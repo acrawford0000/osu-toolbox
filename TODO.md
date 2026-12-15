@@ -18,10 +18,13 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Deliver a first read-only saved-library workflow in both hosts, with shared branding, filters, linked-source membership, sorting, paging, detail and failure recovery.
 - [x] Share [Score Explorer’s](docs/score-explorer.md) monthly table and per-metric sample counts. Enforce a bounded snapshot and IPC response. Measure an upstream-sized synthetic projection.
 - [ ] Validate compatibility with installed release fixtures across schema versions, profile aliases and unsupported calculator revisions. Compare a complete 61,206-play native launch with the original. Profile worker-based search indexing and paged IPC before increasing bounds.
-- [ ] Build independent stable and lazer ingestion adapters with valid, malformed and versioned fixtures. Keep the Realm reader on an app-owned snapshot. Preserve separate installation roots and Songs folders.
-- [ ] Extract reusable beatmap metadata and hash lookup, checked file resolution and audio discovery. Validate local artwork, replay availability and export without modifying originals.
-- [ ] Reproduce PP and FC estimates with pinned calculation versions, mod settings and invalidation. Verify alias merging, duplicate plays and unavailable metrics.
-- [ ] Add advanced filters, saved searches, keyboard selection, retry lists, comparison, progression charts backed by the monthly table, artwork cards, CSV and copy workflows.
+- [x] Build independent stable and lazer ingestion adapters with valid, malformed and versioned fixtures. Keep the Realm reader on an app-owned snapshot. Preserve separate installation roots and Songs folders.
+- [x] Extract reusable beatmap metadata and hash lookup, checked file resolution and audio discovery. Validate local artwork, replay availability and export without modifying originals.
+- [x] Reproduce PP and FC estimates with pinned calculation versions, mod settings and invalidation. Verify alias merging, duplicate plays and unavailable metrics.
+- [x] Port the headless search and analysis worker and exercise it with a real [Rust import](docs/score-explorer-backend.md). Include progression, account linking, comparison, retry, filtering, CSV and clipboard data.
+- [ ] Run the usage-first and screenshot reviews against the Tauri original. Present three same-data designs for a choice before changing the desktop interface.
+- [ ] Connect the approved layout to the full native snapshot, source picker, background controls, advanced filters, saved searches, keyboard selection, retry lists, comparison, charts, audio and artwork, CSV and copy workflows.
+- [ ] Transfer existing history and saved work only through an explicit preview and verified recovery path. Never migrate credentials automatically. Keep the legacy reader.
 - [ ] Validate pause, cancellation, resume, partial failures, offline operation, downloads, credentials, privacy and transfer of existing settings before retiring any old path.
 - [ ] Compare native cold startup, idle RAM, scan throughput, time to first results, large-library scrolling, memory and binary size. Use the same fixtures and hardware. Record unsupported behavior and regression thresholds.
 

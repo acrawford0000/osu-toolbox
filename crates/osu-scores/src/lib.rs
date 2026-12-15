@@ -3,6 +3,11 @@
 //! Rules and fields follow osu-score-explorer d4c00c2, src-tauri/src/library.rs
 //! (GPL-3.0). Hit arithmetic widens every input before adding or weighting it.
 
+#[cfg(feature = "calculator")]
+mod calculation;
+#[cfg(feature = "calculator")]
+pub use calculation::{CalculationInput, LAZER_OVERLAY, LAZER_ROSU, STABLE_ROSU};
+
 /// The four official ruleset IDs in saved libraries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(
@@ -54,6 +59,16 @@ pub enum Client {
     Stable,
     /// osu!lazer, including imported legacy plays.
     Lazer,
+}
+
+impl Client {
+    /// Display name of the game that recorded or imported a play.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Stable => "osu!stable",
+            Self::Lazer => "osu!lazer",
+        }
+    }
 }
 
 /// Selected performance calculator, independent of the client.

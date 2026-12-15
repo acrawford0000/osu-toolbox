@@ -1,4 +1,5 @@
 node_modules/
+runtime/lazer/.lazer-build-*/
 dist/
 target/
 .svelte-kit/

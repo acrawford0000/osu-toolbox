@@ -1,0 +1,201 @@
+//! Full native profile workflow using only generated fixture directories.
+use score_engine::{Calculator, Installation, Profile, Scan};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{error::Error, fs, path::Path, process::Command};
+use tempfile::tempdir;
+
+fn fixture(scenario: &str) -> Result<Vec<u8>, Box<dyn Error>> {
+    fixture_with_hash(scenario, &"a".repeat(64))
+}
+
+fn fixture_with_hash(scenario: &str, hash: &str) -> Result<Vec<u8>, Box<dyn Error>> {
+    let root = tempdir()?;
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/lazer");
+    let runtime =
+        if cfg!(debug_assertions) && std::env::var("OSU_TOOLBOX_LAZER_DEV").as_deref() == Ok("1") {
+            source.join("dist")
+        } else {
+            std::env::current_exe()?
+                .parent()
+                .ok_or("missing test parent")?
+                .join("runtime/lazer")
+        };
+    let node = if cfg!(windows) { "node.exe" } else { "node" };
+    let status = Command::new(runtime.join(node))
+        .env_remove("NODE_PATH")
+        .env_remove("NODE_OPTIONS")
+        .env("REALM_DISABLE_ANALYTICS", "1")
+        .arg(source.join("fixture.cjs"))
+        .arg(&runtime)
+        .arg(scenario)
+        .arg(hash)
+        .current_dir(root.path())
+        .status()?;
+    assert!(status.success());
+    Ok(fs::read(root.path().join("client.realm"))?)
+}
+
+#[test]
+#[ignore = "requires the prepared Node and Realm runtime"]
+fn changing_one_field_on_the_same_guid_refreshes_the_saved_score() -> Result<(), Box<dyn Error>> {
+    let home = tempdir()?;
+    let game = tempdir()?;
+    let selected = game.path().join("client.realm");
+    let profile = Profile::open(home.path())?;
+    profile.select(Calculator::Rosu)?;
+    for step in 0..=4 {
+        fs::write(&selected, fixture(&format!("refresh-{step}"))?)?;
+        if step == 0 {
+            profile.add(Installation::Lazer(game.path()))?;
+        }
+        let report = profile.scan(Scan::Incremental)?;
+        assert_eq!(report.completed, 1, "step {step}: {report:?}");
+        assert!(!report.skipped && report.errors.is_empty());
+        assert_eq!(report.new_scores, usize::from(step == 0));
+        assert_eq!(report.unchanged, 0, "step {step} reused stale inputs");
+        let library: Value = serde_json::from_slice(&profile.snapshot()?)?;
+        assert_eq!(library["lazerScores"], 1);
+        let row = &library["scores"][0];
+        assert_eq!(row["id"], "lazer:12345678-1234-4000-8000-123456789012");
+        assert_eq!(row["mode"], u8::from(step >= 1));
+        assert_eq!(row["rawScore"], if step >= 2 { 234567 } else { 123456 });
+        assert_eq!(row["accuracy"], if step >= 3 { 100.0 } else { 98.0 });
+        assert_eq!(row["ss"], step >= 3);
+        assert_eq!(row["legacyOnlineId"], if step >= 4 { "19" } else { "13" });
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the prepared Node and Realm runtime"]
+fn a_sha_only_map_must_match_its_store_key_before_calculation() -> Result<(), Box<dyn Error>> {
+    let home = tempdir()?;
+    let game = tempdir()?;
+    let objects: String = (0..100)
+        .map(|i| format!("128,192,{},1,0,0:0:0:0:\n", 1000 + 500 * i))
+        .collect();
+    let map = format!(
+        "osu file format v14\n[General]\nMode:0\n[Metadata]\nTitle:Test\nArtist:Test\nCreator:Test\nVersion:Test\n[Difficulty]\nOverallDifficulty:5\nCircleSize:4\n[TimingPoints]\n0,500,4,2,1,100,1,0\n[HitObjects]\n{objects}"
+    );
+    let sha = format!("{:x}", Sha256::digest(map.as_bytes()));
+    let store = game.path().join("files").join(&sha[..1]).join(&sha[..2]);
+    fs::create_dir_all(&store)?;
+    let file = store.join(&sha);
+    fs::write(
+        game.path().join("client.realm"),
+        fixture_with_hash("sha-only", &sha)?,
+    )?;
+    fs::write(&file, map.replace("Title:Test", "Title:Other"))?;
+    let profile = Profile::open(home.path())?;
+    profile.select(Calculator::Rosu)?;
+    profile.add(Installation::Lazer(game.path()))?;
+    let wrong = profile.scan(Scan::Incremental)?;
+    assert!(wrong.errors.is_empty(), "{wrong:?}");
+    assert_eq!(wrong.calculated, 0);
+    let library: Value = serde_json::from_slice(&profile.snapshot()?)?;
+    assert_eq!(library["scores"][0]["mapHash"], sha);
+    assert!(library["scores"][0]["pp"].is_null());
+    assert!(library["scores"][0]["stars"].is_null());
+    fs::write(&file, map)?;
+    let repaired = profile.scan(Scan::Force)?;
+    assert_eq!(repaired.calculated, 1, "{repaired:?}");
+    let library: Value = serde_json::from_slice(&profile.snapshot()?)?;
+    assert!(library["scores"][0]["pp"].is_number());
+    Ok(())
+}
+
+fn assert_projection(profile: &Profile) -> Result<(), Box<dyn Error>> {
+    let library: Value = serde_json::from_slice(&profile.snapshot()?)?;
+    assert_eq!(library["lazerScores"], 1);
+    assert_eq!(library["stableScores"], 0);
+    assert_eq!(library["mergedDuplicates"], 0);
+    assert_eq!(
+        library["scores"].as_array().ok_or("missing scores")?.len(),
+        1
+    );
+    let row = &library["scores"][0];
+    assert_eq!(row["id"], "lazer:12345678-1234-4000-8000-123456789012");
+    assert_eq!(row["source"], "lazer");
+    assert_eq!(row["title"], "曲");
+    assert_eq!(row["player"], "Player");
+    assert_eq!(row["n100"], 3);
+    assert_eq!(row["n300"], 97);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the prepared Node and Realm runtime"]
+fn oversized_metadata_is_rejected_for_new_and_cached_plays() -> Result<(), Box<dyn Error>> {
+    let home = tempdir()?;
+    let game = tempdir()?;
+    let selected = game.path().join("client.realm");
+    let oversized = fixture("wide-title")?;
+    fs::write(&selected, &oversized)?;
+    let profile = Profile::open(home.path())?;
+    profile.add(Installation::Lazer(game.path()))?;
+    let initial = profile.scan(Scan::Incremental)?;
+    assert_eq!((initial.completed, initial.errors.len()), (0, 1));
+    let library: Value = serde_json::from_slice(&profile.snapshot()?)?;
+    assert_eq!(library["lazerScores"], 0);
+
+    fs::write(&selected, fixture("scores")?)?;
+    let valid = profile.scan(Scan::Incremental)?;
+    assert_eq!((valid.completed, valid.new_scores), (1, 1));
+    fs::write(&selected, &oversized)?;
+    let refresh = profile.scan(Scan::Incremental)?;
+    assert_eq!((refresh.completed, refresh.errors.len()), (0, 1));
+    assert_projection(&profile)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the prepared Node and Realm runtime"]
+fn imports_reopens_and_keeps_the_last_valid_lazer_library() -> Result<(), Box<dyn Error>> {
+    let home = tempdir()?;
+    let game = tempdir()?;
+    let selected = game.path().join("client.realm");
+    let original = fixture("scores")?;
+    fs::write(&selected, &original)?;
+    let timestamp = selected.metadata()?.modified()?;
+    let profile = Profile::open(home.path())?;
+    profile.add(Installation::Lazer(game.path()))?;
+    let first = profile.scan(Scan::Incremental)?;
+    assert!(first.errors.is_empty(), "{first:?}");
+    assert!(!first.cancelled && !first.skipped);
+    assert_eq!((first.completed, first.new_scores), (1, 1));
+    assert_projection(&profile)?;
+    let repeat = profile.scan(Scan::Incremental)?;
+    assert!(repeat.errors.is_empty() && repeat.skipped && !repeat.cancelled);
+    assert_eq!(
+        (repeat.completed, repeat.new_scores, repeat.calculated),
+        (1, 0, 0)
+    );
+    assert_projection(&profile)?;
+    drop(profile);
+    assert_eq!(fs::read(&selected)?, original);
+    assert_eq!(selected.metadata()?.modified()?, timestamp);
+    assert_eq!(fs::read_dir(game.path())?.count(), 1);
+
+    let reopened = Profile::open(home.path())?;
+    assert_eq!(reopened.sources()?.len(), 1);
+    assert_projection(&reopened)?;
+    // Simulate a replaced game file with invalid statistics but a readable Realm.
+    let malformed = fixture("malformed")?;
+    fs::write(&selected, &malformed)?;
+    let timestamp = selected.metadata()?.modified()?;
+    let failed = reopened.scan(Scan::Incremental)?;
+    assert_eq!(
+        (failed.completed, failed.new_scores, failed.errors.len()),
+        (0, 0, 1),
+        "{failed:?}"
+    );
+    assert!(!failed.cancelled && !failed.skipped);
+    assert_projection(&reopened)?;
+    drop(reopened);
+    assert_projection(&Profile::open(home.path())?)?;
+    assert_eq!(fs::read(&selected)?, malformed);
+    assert_eq!(selected.metadata()?.modified()?, timestamp);
+    assert_eq!(fs::read_dir(game.path())?.count(), 1);
+    Ok(())
+}

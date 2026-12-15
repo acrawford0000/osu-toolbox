@@ -1,0 +1,30 @@
+//! Headless services for Score Explorer. See THIRD_PARTY_NOTICES.md for provenance.
+//! The only writable library is a dedicated Toolbox profile.
+#![cfg_attr(test, allow(clippy::unwrap_used))]
+
+mod api_settings;
+mod audio;
+mod calculators;
+mod downloads;
+mod lazer;
+mod library;
+mod links;
+mod maps;
+mod online_replays;
+mod osu_api;
+mod player_profiles;
+mod players;
+mod recovery;
+mod replay_actions;
+mod replays;
+mod scan;
+mod sources;
+
+mod profile;
+pub use profile::{Control, Error, Installation, Profile, Report, Scan};
+pub use sources::GameSource;
+
+mod services;
+pub use osu_scores::{Calculator, Client};
+pub use replay_actions::Destination;
+pub use services::{Recovery, Service};

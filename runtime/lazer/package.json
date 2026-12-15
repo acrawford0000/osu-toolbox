@@ -1,0 +1,7 @@
+{
+  "name": "osu-toolbox-lazer",
+  "private": true,
+  "dependencies": {
+    "realm": "20.2.0"
+  }
+}

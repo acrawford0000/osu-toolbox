@@ -1,0 +1,273 @@
+//! Resolve and read native files without following links within a selected root.
+
+use crate::MAX_MAP_BYTES;
+use same_file::Handle;
+use std::{
+    fs,
+    io::{self, ErrorKind, Read},
+    path::{Component, Path, PathBuf},
+};
+
+fn is_link(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // Includes junctions and other reparse points that are not symlinks.
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    metadata.is_symlink()
+}
+
+/// Return a canonical directory, skipping inaccessible, linked and non-directory entries.
+#[must_use]
+pub fn directory(path: &Path) -> Option<PathBuf> {
+    let metadata = path.symlink_metadata().ok()?;
+    if !metadata.is_dir() || is_link(&metadata) {
+        return None;
+    }
+    path.canonicalize().ok()
+}
+
+/// Resolve an existing regular file beneath a selected folder.
+///
+/// Accepts root-relative references and absolute paths from an existing index.
+/// Rejects traversal, hard links and reparse points, including Windows junctions.
+/// The returned path describes the current file, so recheck cached references
+/// at the time of use. Use [read_file] for a bounded, identity-checked read.
+#[must_use]
+pub fn safe_file(root: &Path, path: &Path) -> Option<PathBuf> {
+    let base = directory(root)?;
+    let relative = if path.is_absolute() {
+        // Windows canonical paths can have a verbatim prefix that cached
+        // paths from an older library or another adapter do not have.
+        path.strip_prefix(&base)
+            .or_else(|_| path.strip_prefix(root))
+            .or_else(|_| dunce::simplified(path).strip_prefix(dunce::simplified(&base)))
+            .ok()?
+    } else {
+        path
+    };
+
+    let mut current = base.clone();
+    let mut components = relative.components().peekable();
+    while let Some(component) = components.next() {
+        let Component::Normal(part) = component else {
+            return None;
+        };
+        if part.as_encoded_bytes().contains(&b':') {
+            return None;
+        }
+        current.push(part);
+        if components.peek().is_some() {
+            let metadata = current.symlink_metadata().ok()?;
+            if !metadata.is_dir() || is_link(&metadata) {
+                return None;
+            }
+        }
+    }
+    let _file = open_file(&current).ok()?;
+    let file = current.canonicalize().ok()?;
+    file.starts_with(base).then_some(file)
+}
+
+/// Open a selected native file for read-only streaming.
+///
+/// For references from an external file, resolve the path with [safe_file]
+/// first. Streaming callers enforce their own read limit and identity checks.
+///
+/// # Errors
+///
+/// Rejects inaccessible files, non-regular files, and linked file entries.
+pub fn open_file(path: &Path) -> io::Result<fs::File> {
+    let reject = || io::Error::new(ErrorKind::InvalidInput, "expected an unlinked regular file");
+    let metadata = path.symlink_metadata()?;
+    if !metadata.is_file()
+        || is_link(&metadata)
+        || path
+            .file_name()
+            .is_none_or(|s| s.as_encoded_bytes().contains(&b':'))
+    {
+        return Err(reject());
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_SHARE_READ and FILE_FLAG_OPEN_REPARSE_POINT. A concurrent
+        // writer, deletion or replacement by a link must not redirect a read.
+        options.share_mode(1).custom_flags(0x0020_0000);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || is_link(&metadata) {
+        return Err(reject());
+    }
+    #[cfg(windows)]
+    if winapi_util::file::information(&file)?.number_of_links() != 1 {
+        return Err(reject());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() != 1 {
+            return Err(reject());
+        }
+    }
+    Ok(file)
+}
+
+/// Read a selected regular file, checking its identity and size before returning.
+///
+/// Pass only explicitly selected files or paths resolved by [safe_file].
+///
+/// # Errors
+///
+/// Reports I/O errors for inaccessible, linked, changing or non-regular files,
+/// [ErrorKind::FileTooLarge] for inputs above the byte limit and
+/// [ErrorKind::OutOfMemory] for failed reservations.
+pub fn read_file(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+    let source = Handle::from_file(open_file(path)?)?;
+    let mut file = source.as_file();
+    let before = file.metadata()?;
+    let len = usize::try_from(before.len())
+        .ok()
+        .filter(|&len| len <= limit)
+        .ok_or(ErrorKind::FileTooLarge)?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(len)
+        .map_err(|_| ErrorKind::OutOfMemory)?;
+    bytes.resize(len, 0);
+    file.read_exact(&mut bytes)?;
+    let current = Handle::from_file(open_file(path)?)?;
+    let after = file.metadata()?;
+    if source != current || before.len() != after.len() || before.modified()? != after.modified()? {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "file changed during read",
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Read a selected .osu file or a lazer map store entry.
+///
+/// # Errors
+///
+/// Propagates [read_file] errors, applying the [MAX_MAP_BYTES] limit.
+pub fn read_map(path: &Path) -> io::Result<Vec<u8>> {
+    read_file(path, MAX_MAP_BYTES)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_native_and_relative_paths_but_rechecks_after_deletion() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("Songs");
+        fs::create_dir_all(root.join("曲"))?;
+        let child = Path::new("曲/music.mp3");
+        let file = root.join(child);
+        fs::write(&file, b"audio")?;
+        let canonical = file.canonicalize()?;
+
+        assert_eq!(safe_file(&root, child).as_ref(), Some(&canonical));
+        assert_eq!(safe_file(&root, &file).as_ref(), Some(&canonical));
+        assert_eq!(safe_file(&root, &canonical).as_ref(), Some(&canonical));
+        #[cfg(windows)]
+        assert_eq!(
+            safe_file(&root.canonicalize()?, &file).as_ref(),
+            Some(&canonical)
+        );
+        assert!(safe_file(&root, Path::new("曲")).is_none());
+        assert!(safe_file(&root, Path::new("../Songs/曲/music.mp3")).is_none());
+        let sibling = temp.path().join("Songs-extra");
+        fs::write(&sibling, b"private")?;
+        assert!(safe_file(&root, &sibling).is_none());
+        fs::remove_file(&file)?;
+        assert!(safe_file(&root, &canonical).is_none());
+        assert!(read_file(&canonical, 5).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_links_directories_and_oversized_files_before_allocating() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("input.osu");
+        fs::write(&path, b"data")?;
+        assert_eq!(read_file(&path, 4)?, b"data");
+        assert_eq!(
+            read_file(&path, 3).expect_err("byte limit").kind(),
+            ErrorKind::FileTooLarge
+        );
+        assert!(read_map(temp.path()).is_err());
+        fs::File::create(&path)?.set_len(20_000_001)?;
+        assert_eq!(
+            read_map(&path).expect_err("oversized map").kind(),
+            ErrorKind::FileTooLarge
+        );
+        let alias = temp.path().join("alias");
+        fs::hard_link(&path, &alias)?;
+        assert!(safe_file(temp.path(), &path).is_none());
+        assert!(safe_file(temp.path(), &alias).is_none());
+        assert_eq!(
+            read_map(&alias).expect_err("linked input").kind(),
+            ErrorKind::InvalidInput
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_leaf_and_parent_symlinks() -> io::Result<()> {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        fs::create_dir(root.join("real"))?;
+        fs::write(root.join("real/song"), b"song")?;
+        symlink(root.join("real/song"), root.join("link"))?;
+        symlink(root.join("real"), root.join("linked"))?;
+        assert!(safe_file(root, Path::new("link")).is_none());
+        assert!(read_map(&root.join("link")).is_err());
+        assert!(safe_file(root, Path::new("linked/song")).is_none());
+        assert!(directory(&root.join("linked")).is_none());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn skips_windows_junctions_even_if_they_stay_inside_the_root() -> io::Result<()> {
+        use std::{os::windows::process::CommandExt, process::Command};
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let real = root.join("real");
+        let junction = root.join("junction");
+        fs::create_dir(&real)?;
+        fs::write(real.join("song"), b"song")?;
+        // A junction does not require developer mode or elevation. Keep all
+        // fixture paths out of shell source and avoid opening a console.
+        let status = Command::new("powershell.exe")
+            .creation_flags(0x0800_0000)
+            .env("TEST_JUNCTION", &junction)
+            .env("TEST_TARGET", &real)
+            .args(["-NoProfile", "-NonInteractive", "-Command",
+                "New-Item -ItemType Junction -Path $env:TEST_JUNCTION -Target $env:TEST_TARGET -ErrorAction Stop | Out-Null"])
+            .status()?;
+        assert!(status.success());
+        assert!(junction.join("song").is_file());
+        assert!(directory(&junction).is_none());
+        assert!(safe_file(root, Path::new("junction/song")).is_none());
+        assert!(safe_file(&junction, Path::new("song")).is_none());
+        Ok(())
+    }
+}

@@ -13,9 +13,8 @@ capabilities = { score-cache = "score_cache::read" }
 keywords = ["library.sqlite", "scores", "cache", "sqlite", "calculator", "links", "stable", "lazer"]
 
 [dependencies]
-osu-scores = { path = "../osu-scores", features = ["serde"] }
+osu-scores = { path = "../osu-scores", features = ["calculator"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
-md5 = "0.8"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "serialize", "limits", "hooks"] }
 same-file = "1"
 serde = { version = "1", features = ["derive"] }

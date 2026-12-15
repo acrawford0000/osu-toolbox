@@ -1,0 +1,54 @@
+[package]
+name = "score-engine"
+description = "Managed Score Explorer profile, incremental import and local score services"
+version = "0.1.0"
+license = "GPL-3.0-only"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.toolbox]
+layer = "adapter"
+capabilities = { score-library = "score_engine::Profile", score-scan = "score_engine::Profile::scan", performance = "score_engine::Profile::calculate", map-recovery = "score_engine::Profile::recover", replay-export = "score_engine::Service::Export", audio-track = "score_engine::Service::Track", artwork = "score_engine::Profile::artwork", account-links = "score_engine::Service::Accounts" }
+keywords = ["stable", "lazer", "scores.db", "client.realm", "sources", "scan", "profiles", "osu!.db", "sqlite", "calculators", "pp", "replays", "audio", "artwork", "downloads", "recovery"]
+
+[dependencies]
+osu-media = { path = "../osu-media" }
+osu-lazer = { path = "../osu-lazer" }
+osu-scores = { path = "../osu-scores", features = ["calculator"] }
+osu-stable = { path = "../osu-stable" }
+osu-db = { version = "=0.2.1", default-features = false }
+rayon = "1.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+chrono = "0.4"
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache"] }
+md5 = "0.8"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls", "form", "query"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+rosu-pp = "=4.0.1"
+lazer-pp = { package = "rosu-pp-gemini", git = "https://github.com/Raregendary/rosu-pp-gemini", rev = "ba1741510d798c35f86b8aec6e026d5cb5399571" }
+osu-downloader = { git = "https://github.com/DesireThings/osu-shelf-legacy", rev = "17ee63688d6b29bc8dede70be92aac44534fdc18", default-features = false, features = ["test-helpers"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "macros", "sync"] }
+futures-util = "0.3"
+rosu-mods = { version = "0.4.1", features = ["serde"] }
+sha2 = "0.10"
+opener = {version="0.9", features=["reveal"]}
+thiserror = "2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
+
+[dev-dependencies]
+base64 = "0.22"
+score-cache = { path = "../score-cache" }
+
+[lints]
+workspace = true

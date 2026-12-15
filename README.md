@@ -13,7 +13,7 @@ pnpm install --frozen-lockfile
 pnpm desktop
 ```
 
-Select **Open Score Explorer → Try sample** for fictional scores. To read a saved library, first close the original Score Explorer and choose its `library.sqlite`. [Read the limits](docs/score-explorer.md) before opening a large file. Direct game imports remain on the [migration checklist](https://github.com/acrawford0000/osu-toolbox/issues/1).
+Select **Open Score Explorer → Try sample** for fictional scores. To read a saved library, first close the original Score Explorer and choose its `library.sqlite`. [Read the limits](docs/score-explorer.md) before opening a large file. To import game data into a separate Toolbox profile, use the [offline importer](docs/score-explorer-backend.md). The new engine and query worker are ready for native integration. The current windows still use the smaller saved-library reader.
 
 Run `pnpm score-explorer` for the independent window. Run `pnpm showcase` for [the component showcase](http://127.0.0.1:1421). Use `pnpm dev` to preview that same shell in a browser at [port 1420](http://127.0.0.1:1420) while the desktop dev server is stopped.
 
@@ -23,18 +23,21 @@ Run `pnpm score-explorer` for the independent window. Run `pnpm showcase` for [t
 
 Read [AGENTS.md](AGENTS.md), [the design system](DESIGN_SYSTEM.md) and [the program checklist](docs/new-program.md). After the workflow and reuse review, show three mockups and wait for the user to choose one. Record the choice before running `pnpm new-program <slug>` once. It creates a Svelte module and a standalone Tauri host with the shared shell, theme bootstrap and package boundaries in place. Integration into Toolbox is explicit.
 
-| Location                                                   | Responsibility                                                           |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------ |
-| [apps/desktop/toolbox](apps/desktop/toolbox)               | Desktop host and independent Tauri configuration                         |
-| [apps/desktop/score-explorer](apps/desktop/score-explorer) | Independent Score Explorer host                                          |
-| [modules/score-explorer](modules/score-explorer)           | Both windows render this feature                                         |
-| [packages/score-bridge](packages/score-bridge)             | Native file picker, IPC and cancellation                                 |
-| [crates/osu-scores](crates/osu-scores)                     | Portable rulesets, typed plays and hit accuracy                          |
-| [crates/score-cache](crates/score-cache)                   | Safe snapshot adapter for a closed Score Explorer SQLite library         |
-| [packages/ui](packages/ui)                                 | Public Svelte components, shadcn-svelte sources, tokens, fonts and icons |
-| [apps/showcase](apps/showcase)                             | Developer-only consumer with interactive examples                        |
-| [crates/osu-source](crates/osu-source)                     | Portable stable/lazer input distinction only                             |
-| [tooling](tooling)                                         | Generator, shared Vite setup and consistency checks                      |
+| Location                                                                                             | Responsibility                                                           |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| [apps/desktop/toolbox](apps/desktop/toolbox)                                                         | Desktop host and independent Tauri configuration                         |
+| [apps/desktop/score-explorer](apps/desktop/score-explorer)                                           | Independent Score Explorer host                                          |
+| [modules/score-explorer](modules/score-explorer)                                                     | Both windows render this feature                                         |
+| [packages/score-bridge](packages/score-bridge)                                                       | Native file picker, IPC and cancellation                                 |
+| [crates/osu-scores](crates/osu-scores)                                                               | Portable rulesets, typed plays and hit accuracy                          |
+| [crates/score-cache](crates/score-cache)                                                             | Safe snapshot adapter for a closed Score Explorer SQLite library         |
+| [crates/score-engine](crates/score-engine)                                                           | Managed library, coordinated imports and score services                  |
+| [crates/osu-stable](crates/osu-stable), [osu-lazer](crates/osu-lazer), [osu-media](crates/osu-media) | Shared game readers, checked paths and beatmap metadata                  |
+| [packages/score-queries](packages/score-queries)                                                     | Headless score history, filters, paging, comparisons and retry analysis  |
+| [packages/ui](packages/ui)                                                                           | Public Svelte components, shadcn-svelte sources, tokens, fonts and icons |
+| [apps/showcase](apps/showcase)                                                                       | Developer-only consumer with interactive examples                        |
+| [crates/osu-source](crates/osu-source)                                                               | Portable stable/lazer input distinction only                             |
+| [tooling](tooling)                                                                                   | Generator, shared Vite setup and consistency checks                      |
 
 [Backend discovery](BACKEND.md) · [Roadmap](TODO.md) · [Architecture](docs/architecture.md) · [Agent setup](docs/agent-setup.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 

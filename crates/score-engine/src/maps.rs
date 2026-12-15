@@ -1,0 +1,742 @@
+//! Persist incremental map revisions. All .osu metadata and path validation live in osu-media.
+
+use crate::{library, scan::Session, sources};
+pub(crate) use osu_media::safe_file;
+use rayon::prelude::*;
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct LocalMap {
+    pub path: String,
+    pub root: String,
+    pub hash: String,
+    pub title: String,
+    pub artist: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_romanized: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artist_romanized: Option<String>,
+    pub difficulty: String,
+    pub mapper: String,
+    pub audio: Option<String>,
+    pub background: Option<String>,
+}
+pub(crate) const FILE_INDEX_VERSION: &str = "maps-3";
+const MAX_MAPS: usize = 1_000_000;
+const MAX_ENTRIES: usize = 10_000_000;
+
+pub(crate) fn nonblank(value: &str) -> Option<&str> {
+    let value = value.trim();
+    (!value.is_empty()).then_some(value)
+}
+
+pub struct Index {
+    pub maps: HashMap<String, Vec<LocalMap>>,
+    pub changed: HashSet<String>,
+    pub generation: i64,
+    pub warnings: Vec<String>,
+}
+pub fn schema(c: &Connection) -> Result<(), String> {
+    c.execute_batch("CREATE TABLE IF NOT EXISTS beatmap_files(path TEXT PRIMARY KEY,root TEXT NOT NULL,stamp TEXT NOT NULL,hash TEXT NOT NULL,data TEXT NOT NULL,present INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS beatmaps_hash ON beatmap_files(hash,present); CREATE TABLE IF NOT EXISTS beatmap_changes(hash TEXT PRIMARY KEY,generation INTEGER NOT NULL);").map_err(|e|e.to_string())
+}
+pub(crate) fn parse(root: &Path, file: &Path, bytes: &[u8]) -> Result<LocalMap, String> {
+    let map = osu_media::parse(bytes).map_err(|e| e.to_string())?;
+    let parent = file.parent().ok_or("missing beatmap folder")?;
+    // Keep references even if a mapset is only partially installed. Resolve
+    // physical files at use time so a later copy or removal is respected.
+    let asset = |name: PathBuf| parent.join(name).into_os_string().into_string().ok();
+    Ok(LocalMap {
+        path: file.to_str().ok_or("unsupported beatmap filename")?.into(),
+        root: root.to_str().ok_or("unsupported beatmap folder")?.into(),
+        hash: map.hash,
+        title: map.title,
+        artist: map.artist,
+        title_romanized: map.title_romanized,
+        artist_romanized: map.artist_romanized,
+        difficulty: map.difficulty,
+        mapper: map.mapper,
+        audio: map.audio.and_then(asset),
+        background: map.background.and_then(asset),
+    })
+}
+
+fn collect(
+    root: &Path,
+    files: &mut HashMap<PathBuf, PathBuf>,
+    visited: &mut usize,
+    warnings: &mut Vec<String>,
+    session: &Session<'_>,
+) -> Result<(), String> {
+    let mut dirs = vec![root.to_owned()];
+    let mut unreadable = false;
+    while let Some(dir) = dirs.pop() {
+        let Some(dir) = osu_media::directory(&dir).filter(|p| p.starts_with(root)) else {
+            continue;
+        };
+        let Ok(entries) = fs::read_dir(&dir) else {
+            unreadable = true;
+            continue;
+        };
+        for entry in entries {
+            if (*visited).is_multiple_of(512) {
+                session
+                    .control
+                    .checkpoint("Finding beatmaps", files.len(), 0)?;
+            }
+            *visited += 1;
+            if *visited > MAX_ENTRIES || dirs.len() > MAX_MAPS {
+                return Err("selected folders exceed the directory scan limit".into());
+            }
+            let Ok(entry) = entry else {
+                unreadable = true;
+                continue;
+            };
+            let Ok(kind) = entry.file_type() else {
+                unreadable = true;
+                continue;
+            };
+            if kind.is_dir() {
+                dirs.push(entry.path());
+            } else if kind.is_file()
+                && entry
+                    .path()
+                    .extension()
+                    .is_some_and(|v| v.eq_ignore_ascii_case("osu"))
+            {
+                files.insert(entry.path(), root.to_owned());
+                if files.len() > MAX_MAPS {
+                    return Err("selected folders exceed the beatmap index limit".into());
+                }
+            }
+        }
+    }
+    if unreadable {
+        warnings.push("Some beatmap entries could not be read.".into());
+    }
+    Ok(())
+}
+fn song_roots(c: &Connection, configured: &[sources::GameSource]) -> HashSet<PathBuf> {
+    let mut roots = HashSet::new();
+    if let Some(root) = sources::value(c, "download_songs") {
+        roots.insert(PathBuf::from(root));
+    }
+    if let Some(paths) = sources::value(c, "download_roots")
+        .and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok())
+    {
+        roots.extend(paths.into_iter().map(PathBuf::from));
+    }
+    for source in configured
+        .iter()
+        .filter(|s| s.kind == "stable" && s.available())
+    {
+        roots.insert(PathBuf::from(&source.root).join("Songs"));
+        if let Some(songs) = &source.songs {
+            roots.insert(PathBuf::from(songs));
+        }
+    }
+    roots.retain(|root| root.is_absolute());
+    roots
+}
+
+pub(crate) fn media_roots(c: &Connection) -> Result<HashSet<PathBuf>, String> {
+    let configured = sources::list(c)?;
+    let mut roots = song_roots(c, &configured);
+    for source in configured
+        .iter()
+        .filter(|s| s.kind == "lazer" && s.available())
+    {
+        let store = PathBuf::from(&source.root).join("files");
+        if store.is_absolute() {
+            roots.insert(store);
+        }
+    }
+    Ok(roots)
+}
+
+// Do not let a cached reference grant access to a new folder. Older artwork
+// entries omit their root and can only supply absolute paths.
+pub(crate) fn resolve_cached(
+    roots: &HashSet<PathBuf>,
+    recorded_root: Option<&str>,
+    candidate: &Path,
+) -> Option<PathBuf> {
+    if recorded_root.is_none() && !candidate.is_absolute() {
+        return None;
+    }
+    roots.iter().find_map(|root| {
+        if let Some(recorded) = recorded_root.map(Path::new)
+            && root != recorded
+            && osu_media::directory(root).as_deref() != Some(recorded)
+        {
+            return None;
+        }
+        safe_file(root, candidate)
+    })
+}
+
+// No map bytes, backgrounds or audio are copied. Only hashes, metadata and paths persist.
+#[cfg(test)]
+pub fn refresh(
+    c: &mut Connection,
+    current_root: &Path,
+    current_songs: &Path,
+    since: i64,
+    force: bool,
+) -> Result<Index, String> {
+    let ctl = crate::scan::Controller::default();
+    refresh_shared(
+        c,
+        current_root,
+        current_songs,
+        since,
+        force,
+        &Session::new(&ctl)?,
+    )
+}
+pub(crate) fn refresh_shared(
+    c: &mut Connection,
+    current_root: &Path,
+    current_songs: &Path,
+    since: i64,
+    force: bool,
+    session: &Session<'_>,
+) -> Result<Index, String> {
+    schema(c)?;
+    let configured = sources::list(c)?;
+    let mut roots = song_roots(c, &configured);
+    if osu_media::directory(current_root).is_none() {
+        return Err("The selected installation is unavailable or linked.".into());
+    }
+    roots.insert(current_songs.to_path_buf());
+    // A standalone scores.db folder can point at a different configured map library.
+    if current_root.join("Songs").is_dir() {
+        roots.insert(current_root.join("Songs"));
+    }
+    let mut files = HashMap::new();
+    let mut media: HashMap<PathBuf, serde_json::Value> = HashMap::new();
+    let mut warnings = Vec::new();
+    let mut roots: Vec<_> = roots
+        .into_iter()
+        .filter_map(|p| osu_media::directory(&p))
+        .collect();
+    roots.sort_by(|a, b| {
+        a.components()
+            .count()
+            .cmp(&b.components().count())
+            .then(a.cmp(b))
+    });
+    roots.dedup();
+    let mut visited = 0;
+    for root in roots {
+        collect(&root, &mut files, &mut visited, &mut warnings, session)?;
+    }
+    if let Ok(mut q) = c.prepare("SELECT source_key,path,data FROM map_locations") {
+        let lazer: HashMap<_, _> = configured
+            .into_iter()
+            .filter(|s| s.kind == "lazer" && s.available())
+            .filter_map(|s| {
+                // Keep the selected spelling as well as the canonical one
+                // accepted by safe_file (e.g. macOS /var and /private/var).
+                let root = PathBuf::from(&s.root).join("files");
+                if !root.is_absolute() {
+                    return None;
+                }
+                osu_media::directory(&root)?;
+                Some((sources::key("lazer", Path::new(&s.root)), root))
+            })
+            .collect();
+        if let Ok(rows) = q.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        }) {
+            for (i, (key, file, data)) in rows.flatten().enumerate() {
+                if i % 512 == 0 {
+                    session.control.checkpoint("Checking lazer files", i, 0)?;
+                }
+                if i >= MAX_MAPS {
+                    return Err("lazer library exceeds the beatmap index limit".into());
+                }
+                if let Some(root) = lazer.get(&key)
+                    && let Some(file) = safe_file(root, Path::new(&file))
+                {
+                    media.insert(
+                        file.clone(),
+                        serde_json::from_str(&data).unwrap_or_default(),
+                    );
+                    files.insert(file, root.clone());
+                    if files.len() > MAX_MAPS {
+                        return Err("selected folders exceed the beatmap index limit".into());
+                    }
+                }
+            }
+        }
+    }
+    let old: HashMap<String, (String, String, bool, String)> = {
+        let mut q = c
+            .prepare("SELECT path,stamp,hash,present,root FROM beatmap_files")
+            .map_err(|e| e.to_string())?;
+        q.query_map([], |r| {
+            Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?
+    };
+    let generation = sources::value(c, "map_index_generation")
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or("map index generation exhausted")?;
+    let mut seen = HashSet::with_capacity(files.len());
+    let mut skipped = 0;
+    let mut files: Vec<_> = files.into_iter().collect();
+    // Adjacent difficulties usually live together. Avoid random seeks on HDDs.
+    files.sort_unstable_by(|a, b| a.0.as_os_str().cmp(b.0.as_os_str()));
+    // Compare stamps on worker threads. No SQLite write lock during filesystem work.
+    for (chunk_no, chunk) in files.chunks(1024).enumerate() {
+        session
+            .control
+            .checkpoint("Checking map revisions", chunk_no * 1024, files.len())?;
+        let batch: Vec<_> = session.pool.install(|| {
+            chunk
+                .par_iter()
+                .filter_map(|(file, root)| {
+                    let path = file.to_str()?;
+                    let base = root.to_str()?;
+                    let stamp = library::stamp(file).ok()?;
+                    let fingerprint = format!(
+                        "{FILE_INDEX_VERSION}:{stamp}:{}",
+                        media
+                            .get(file)
+                            .map(serde_json::Value::to_string)
+                            .unwrap_or_default()
+                    );
+                    if !force
+                        && old.get(path).is_some_and(|(s, _, present, cached_root)| {
+                            s == &fingerprint && *present && cached_root == base
+                        })
+                    {
+                        return Some((path, None));
+                    }
+                    let checked = safe_file(root, file)?;
+                    let bytes = osu_media::read_map(&checked).ok()?;
+                    if library::stamp(file).ok().as_deref() != Some(&stamp) {
+                        return None;
+                    }
+                    let mut map = parse(root, file, &bytes).ok()?;
+                    if let Some(extra) = media.get(file) {
+                        map.audio = extra["audio"].as_str().map(String::from);
+                        map.background = extra["background"].as_str().map(String::from);
+                    }
+                    Some((path, Some((fingerprint, map))))
+                })
+                .collect()
+        });
+        // Unreadable or invalid replacements must not keep an older revision live.
+        skipped += chunk.len() - batch.len();
+        seen.extend(batch.iter().map(|(path, _)| *path));
+        let mut batch = batch
+            .into_iter()
+            .filter_map(|(path, update)| update.map(|(fingerprint, map)| (path, fingerprint, map)))
+            .peekable();
+        if batch.peek().is_none() {
+            continue;
+        }
+        // Persist finished chunks even if indexing is interrupted. Publish the
+        // generation with each chunk so every source sees changes on restart.
+        let tx = c.transaction().map_err(|e| e.to_string())?;
+        let mut touched = HashSet::new();
+        let mut write = tx
+            .prepare_cached("INSERT OR REPLACE INTO beatmap_files VALUES(?1,?2,?3,?4,?5,1)")
+            .map_err(|e| e.to_string())?;
+        for (path, fingerprint, map) in batch {
+            touched.insert(map.hash.clone());
+            if let Some((_, hash, _, _)) = old.get(path) {
+                touched.insert(hash.clone());
+            }
+            write
+                .execute(params![
+                    path,
+                    map.root,
+                    fingerprint,
+                    map.hash,
+                    serde_json::to_string(&map).map_err(|e| e.to_string())?
+                ])
+                .map_err(|e| e.to_string())?;
+        }
+        drop(write);
+        save_changes(&tx, &touched, generation)?;
+        tx.commit().map_err(|e| e.to_string())?;
+    }
+    if skipped > 0 {
+        warnings.push(format!(
+            "Skipped {skipped} invalid, unreadable or changing beatmap files."
+        ));
+    }
+    session
+        .control
+        .checkpoint("Saving map index", files.len(), files.len())?;
+    let mut touched = HashSet::new();
+    let tx = c.transaction().map_err(|e| e.to_string())?;
+    for (path, (_, hash, present, _)) in old {
+        if present && !seen.contains(path.as_str()) {
+            tx.execute("UPDATE beatmap_files SET present=0 WHERE path=?1", [path])
+                .map_err(|e| e.to_string())?;
+            touched.insert(hash);
+        }
+    }
+    save_changes(&tx, &touched, generation)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    let actual_generation = sources::value(c, "map_index_generation")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let changed = changes_since(c, since)?;
+    let mut maps: HashMap<String, Vec<LocalMap>> = HashMap::new();
+    let mut q = c
+        .prepare("SELECT data,present FROM beatmap_files ORDER BY present DESC,path")
+        .map_err(|e| e.to_string())?;
+    for row in q
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))
+        .map_err(|e| e.to_string())?
+    {
+        let (json, present) = row.map_err(|e| e.to_string())?;
+        let mut map: LocalMap = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        if !present {
+            map.path.clear();
+        }
+        maps.entry(map.hash.clone()).or_default().push(map);
+    }
+    Ok(Index {
+        maps,
+        changed,
+        generation: actual_generation,
+        warnings,
+    })
+}
+fn save_changes(
+    tx: &rusqlite::Transaction<'_>,
+    touched: &HashSet<String>,
+    generation: i64,
+) -> Result<(), String> {
+    for hash in touched {
+        tx.execute(
+            "INSERT OR REPLACE INTO beatmap_changes VALUES(?1,?2)",
+            params![hash, generation],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    if !touched.is_empty() {
+        tx.execute(
+            "INSERT OR REPLACE INTO metadata VALUES('map_index_generation',?1)",
+            [generation.to_string()],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub(crate) fn changes_since(c: &Connection, since: i64) -> Result<HashSet<String>, String> {
+    let mut q = c
+        .prepare("SELECT hash FROM beatmap_changes WHERE generation>?1")
+        .map_err(|e| e.to_string())?;
+    q.query_map([since], |r| r.get(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())
+}
+pub fn cached(c: &Connection, hash: &str) -> Result<Vec<LocalMap>, String> {
+    let mut q = c
+        .prepare("SELECT data FROM beatmap_files WHERE hash=?1 AND present=1 ORDER BY path")
+        .map_err(|e| e.to_string())?;
+    q.query_map([hash], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .map(|r| serde_json::from_str(&r.map_err(|e| e.to_string())?).map_err(|e| e.to_string()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_a_replaced_map_without_losing_history_and_recovers_on_retry() {
+        let fixture = tempfile::tempdir().expect("temporary map library");
+        let root = fixture.path();
+        let songs = root.join("Songs");
+        fs::create_dir(&songs).unwrap();
+        let path = songs.join("map.osu");
+        let original = b"osu file format v14\n[Metadata]\nTitle:Song\n";
+        let hash = "fd504c8ed931e77a3dcfce8330f23a40";
+        fs::write(&path, original).unwrap();
+        let mut c = library::db(&root.join("cache.sqlite")).unwrap();
+        let first = refresh(&mut c, root, &songs, 0, false).unwrap();
+        assert_eq!(first.maps[hash][0].title, "Song");
+
+        fs::write(&path, b"truncated").unwrap();
+        let second = refresh(&mut c, root, &songs, first.generation, false).unwrap();
+        assert!(second.changed.contains(hash));
+        assert_eq!(second.warnings.len(), 1);
+        assert!(cached(&c, hash).unwrap().is_empty());
+        assert!(second.maps[hash][0].path.is_empty());
+        assert_eq!(second.maps[hash][0].title, "Song");
+
+        fs::write(&path, original).unwrap();
+        let third = refresh(&mut c, root, &songs, second.generation, false).unwrap();
+        assert!(third.warnings.is_empty());
+        assert!(third.changed.contains(hash));
+        assert_eq!(cached(&c, hash).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn cached_media_needs_a_known_root_even_when_the_file_exists() {
+        let fixture = tempfile::tempdir().expect("temporary media library");
+        let root = fixture.path();
+        let songs = root.join("Songs");
+        fs::create_dir(&songs).unwrap();
+        let track = songs.join("audio.ogg");
+        let private = root.join("private.ogg");
+        fs::write(&track, b"audio").unwrap();
+        fs::write(&private, b"outside").unwrap();
+        let roots = HashSet::from([songs.clone()]);
+        assert!(resolve_cached(&roots, root.to_str(), &private).is_none());
+        assert!(resolve_cached(&roots, None, &private).is_none());
+        assert!(resolve_cached(&roots, None, Path::new("audio.ogg")).is_none());
+        let expected = Some(track.canonicalize().unwrap());
+        assert_eq!(resolve_cached(&roots, None, &track), expected);
+        assert_eq!(
+            resolve_cached(&roots, songs.to_str(), Path::new("audio.ogg")),
+            expected
+        );
+    }
+
+    #[test]
+    fn hashed_lazer_maps_keep_store_media_paths_and_changes_for_each_score_source() {
+        let fixture = tempfile::tempdir().expect("temporary map library");
+        let root = fixture.path().to_owned();
+        let store = root.join("lazer/files");
+        fs::create_dir_all(store.join("a/ab")).unwrap();
+        let file = store.join("a/ab/map-hash");
+        fs::write(&file,"osu file format v14\n[Metadata]\nTitle:Fixture\nTitleUnicode:曲\nArtist:Composer: Remix\nVersion:Test\n[General]\nAudioFilename: original.mp3\n[Events]\n0,0,\"original.jpg\",0,0\n").unwrap();
+        let audio = store.join("audio-hash");
+        let image = store.join("image-hash");
+        fs::write(&audio, b"audio").unwrap();
+        fs::write(&image, b"image").unwrap();
+        let mut c = library::db(&root.join("cache.sqlite")).unwrap();
+        sources::save(
+            &c,
+            vec![sources::GameSource {
+                kind: "lazer".into(),
+                root: root.join("lazer").to_string_lossy().into(),
+                songs: None,
+            }],
+        )
+        .unwrap();
+        c.execute_batch("CREATE TABLE map_locations(source_key TEXT,path TEXT,data TEXT)")
+            .unwrap();
+        c.execute(
+            "INSERT INTO map_locations VALUES(?1,?2,?3)",
+            params![
+                sources::key("lazer", &root.join("lazer")),
+                file.to_string_lossy(),
+                serde_json::json!({"audio":audio,"background":image}).to_string()
+            ],
+        )
+        .unwrap();
+        // Importing only lazer still needs a file index for the background engine.
+        let controller = crate::scan::Controller::default();
+        let mut session = Session::new(&controller).unwrap();
+        session
+            .ensure_index(
+                &mut c,
+                &root.join("cache.sqlite"),
+                &root.join("lazer"),
+                &root.join("lazer/Songs"),
+                0,
+                false,
+            )
+            .unwrap();
+        let first = session.index.unwrap();
+        let generation = first.generation;
+        let map = first.maps.values().next().unwrap().first().unwrap();
+        assert_eq!(map.title, "曲");
+        assert_eq!(map.artist, "Composer: Remix");
+        assert_eq!(map.title_romanized.as_deref(), Some("Fixture"));
+        assert_eq!(map.artist_romanized.as_deref(), Some("Composer: Remix"));
+        assert_eq!(
+            safe_file(Path::new(&map.root), Path::new(map.audio.as_ref().unwrap())),
+            Some(audio.canonicalize().unwrap())
+        );
+        assert_eq!(
+            safe_file(
+                Path::new(&map.root),
+                Path::new(map.background.as_ref().unwrap())
+            ),
+            Some(image.canonicalize().unwrap())
+        );
+        let hash = map.hash.clone();
+        assert!(first.changed.contains(&hash));
+        assert!(
+            refresh(&mut c, &root, &root.join("Songs"), 0, false)
+                .unwrap()
+                .changed
+                .contains(&hash),
+            "another source must still see the cached change"
+        );
+        assert!(
+            refresh(&mut c, &root, &root.join("Songs"), generation, false)
+                .unwrap()
+                .changed
+                .is_empty()
+        );
+        c.execute(
+            "UPDATE beatmap_files SET stamp=replace(stamp,?1,'maps-2'),data=json_remove(data,'$.title_romanized','$.artist_romanized')",
+            [FILE_INDEX_VERSION],
+        )
+        .unwrap();
+        let refreshed = refresh(&mut c, &root, &root.join("Songs"), generation, false).unwrap();
+        assert!(refreshed.changed.contains(&hash));
+        assert_eq!(
+            refreshed.maps[&hash][0].title_romanized.as_deref(),
+            Some("Fixture")
+        );
+        assert!(safe_file(&store, &root.join("cache.sqlite")).is_none());
+        drop(c);
+    }
+    #[test]
+    fn standalone_scores_heal_from_another_library_without_a_copied_database() {
+        let fixture = tempfile::tempdir().expect("temporary map library");
+        let root = fixture.path().to_owned();
+        let archive = root.join("friend");
+        let install = root.join("game");
+        let songs = install.join("Songs");
+        fs::create_dir_all(&archive).unwrap();
+        fs::create_dir_all(&songs).unwrap();
+        let cache = root.join("library.sqlite");
+        {
+            let c = library::db(&cache).unwrap();
+            sources::save(
+                &c,
+                vec![
+                    sources::GameSource {
+                        kind: "stable".into(),
+                        root: install.to_string_lossy().into(),
+                        songs: Some(songs.to_string_lossy().into()),
+                    },
+                    sources::GameSource {
+                        kind: "stable".into(),
+                        root: archive.to_string_lossy().into(),
+                        songs: None,
+                    },
+                ],
+            )
+            .unwrap();
+        }
+        let objects = (0..16)
+            .map(|i| format!("256,192,{},1,0,0:0:0:0:", 1000 + i * 300))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let text = format!(
+            "osu file format v14\n[General]\nAudioFilename: audio.mp3\nMode:0\n[Metadata]\nTitle:Shared song\nArtist:Fixture artist\nCreator:Fixture mapper\nVersion:Test difficulty\n[Difficulty]\nHPDrainRate:5\nCircleSize:4\nOverallDifficulty:5\nApproachRate:5\nSliderMultiplier:1.4\nSliderTickRate:1\n[Events]\n0,0,\"background.jpg\",0,0\n[TimingPoints]\n0,500,4,2,0,100,1,0\n[HitObjects]\n{objects}\n"
+        );
+        let hash = format!("{:x}", md5::compute(text.as_bytes()));
+        let replay = osu_db::Replay {
+            mode: osu_db::Mode::Standard,
+            version: 20171101,
+            beatmap_hash: Some(hash.clone()),
+            player_name: Some("Friend".into()),
+            replay_hash: Some("fixture".into()),
+            count_300: 15,
+            count_100: 1,
+            count_50: 0,
+            count_geki: 0,
+            count_katsu: 0,
+            count_miss: 0,
+            score: 123456,
+            max_combo: 16,
+            perfect_combo: true,
+            mods: osu_db::ModSet::from_bits(0),
+            life_graph: None,
+            timestamp: chrono::DateTime::from_timestamp(1500000000, 0).unwrap(),
+            replay_data: None,
+            raw_replay_data: None,
+            online_score_id: 0,
+        };
+        osu_db::ScoreList {
+            version: 20171101,
+            beatmaps: vec![osu_db::score::BeatmapScores {
+                hash: Some(hash.clone()),
+                scores: vec![replay],
+            }],
+        }
+        .save(archive.join("scores.db"))
+        .unwrap();
+        let missing = library::import(&cache, &archive, None).unwrap();
+        assert_eq!(missing.scores[0].title, "Unmatched beatmap");
+        assert!(missing.scores[0].pp.is_none());
+        let set = songs.join("renamed mapset folder");
+        fs::create_dir_all(&set).unwrap();
+        let map = set.join("unusual filename.osu");
+        fs::write(&map, &text).unwrap();
+        fs::write(set.join("background.jpg"), [0xff, 0xd8, 0xff, 1, 2, 3]).unwrap();
+        let healed = library::import(&cache, &archive, None).unwrap();
+        assert_eq!(healed.scores.len(), 1);
+        let score = &healed.scores[0];
+        assert_eq!(score.title, "Shared song");
+        assert_eq!(score.artist, "Fixture artist");
+        assert_eq!(score.mapper, "Fixture mapper");
+        assert_eq!(score.max_combo, Some(16));
+        assert!(score.pp.is_some());
+        assert!(score.stars.is_some());
+        assert!(score.fc_pp.is_some());
+        assert!(score.has_artwork);
+        assert!(
+            library::artwork(&cache, &score.id)
+                .unwrap()
+                .unwrap()
+                .starts_with("data:image/jpeg;base64,")
+        );
+        assert!(crate::audio::track(&cache, &score.id).unwrap().is_none());
+        fs::write(set.join("audio.mp3"), b"fixture audio").unwrap();
+        assert_eq!(
+            crate::audio::track(&cache, &score.id).unwrap(),
+            Some(set.join("audio.mp3").canonicalize().unwrap())
+        );
+        assert!(!archive.join("osu!.db").exists());
+        let again = library::import(&cache, &archive, None).unwrap();
+        assert!(again.source_unchanged);
+        assert_eq!(again.calculated, 0);
+        let renamed = songs.join("moved again");
+        fs::rename(&set, &renamed).unwrap();
+        let moved = library::import(&cache, &archive, None).unwrap();
+        assert_eq!(moved.calculated, 0);
+        assert_eq!(moved.scores[0].pp, score.pp);
+        assert_eq!(
+            crate::audio::track(&cache, &score.id).unwrap(),
+            Some(renamed.join("audio.mp3").canonicalize().unwrap())
+        );
+        fs::write(
+            renamed.join("unusual filename.osu"),
+            text + "// a different map revision\n",
+        )
+        .unwrap();
+        let revised = library::import(&cache, &archive, None).unwrap();
+        assert_eq!(revised.scores[0].title, "Shared song");
+        assert_eq!(
+            revised.scores[0].pp, score.pp,
+            "keep the cached original result, never calculate it against another revision"
+        );
+        assert_eq!(revised.calculated, 0);
+        let c = library::db(&cache).unwrap();
+        assert!(cached(&c, &hash).unwrap().is_empty());
+        drop(c);
+    }
+}

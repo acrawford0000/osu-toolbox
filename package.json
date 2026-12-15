@@ -7,6 +7,10 @@
     "node": ">=24"
   },
   "scripts": {
+    "library": "cargo run -q --locked -p score-engine --bin score-library --",
+    "prepare:lazer": "node runtime/lazer/prepare.mjs",
+    "test:engine": "node --test tooling/score-engine.test.mjs",
+    "test:queries": "pnpm --filter @osu-toolbox/score-queries check && pnpm --filter @osu-toolbox/score-queries test",
     "capability": "node tooling/backend.mjs find",
     "check:backend": "node --test tooling/backend.test.mjs && node tooling/backend.mjs check",
     "new-program": "node tooling/new-program.mjs",
@@ -17,8 +21,8 @@
     "build": "pnpm --filter \"./apps/**\" --fail-if-no-match -r run build",
     "build:desktop": "pnpm --filter @osu-toolbox/toolbox tauri build --no-bundle",
     "check:ui": "node --test tooling/check-ui.test.mjs tooling/design-system.test.mjs tooling/new-program.test.mjs && node tooling/check-ui.mjs",
-    "check": "pnpm check:ui && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
-    "check:rust": "pnpm check:backend && cargo fmt --all --check && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo test --locked --workspace",
+    "check": "pnpm check:ui && pnpm test:queries && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "check:rust": "pnpm check:backend && cargo fmt --all --check && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo test --locked --workspace && pnpm test:engine",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "playwright test",

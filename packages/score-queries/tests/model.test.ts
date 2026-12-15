@@ -1,0 +1,318 @@
+// Adapted from osu! Score Explorer d4c00c2 (GPL-3.0-only). See THIRD_PARTY_NOTICES.md.
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  defaultFilters,
+  filterScores,
+  trends,
+  strongIdentity,
+  modLabel,
+  hitBreakdown,
+  scoreWebsiteLink,
+  clampPage,
+} from '../src/model.ts';
+import { demoScores } from '../src/demo.ts';
+const base = demoScores()[0]!;
+describe('score exploration', () => {
+  it('uses maximum misses as a 1 through N choke range', () => {
+    const rows = [0, 1, 2, 3].map((misses) => ({
+      ...base,
+      id: String(misses),
+      misses,
+      fc: misses === 0,
+    }));
+    assert.deepEqual(
+      filterScores(rows, { ...defaultFilters, maxMisses: 2 })
+        .map((s) => s.misses)
+        .sort(),
+      [1, 2],
+    );
+    assert.equal(filterScores(rows, { ...defaultFilters, maxMisses: 0 }).length, 0);
+    assert.equal(filterScores(rows, { ...defaultFilters, maxMisses: null }).length, 4);
+  });
+  it('sorts by potential FC PP independently of achieved PP or PP gain, with missing values last', () => {
+    const rows = [
+      { ...base, id: 'a', pp: 400, fcPp: 500 },
+      { ...base, id: 'b', pp: 500, fcPp: 650 },
+      { ...base, id: 'c', pp: 100, fcPp: 600 },
+      { ...base, id: 'missing', pp: 999, fcPp: null },
+    ];
+    assert.deepEqual(
+      filterScores(rows, { ...defaultFilters, sort: 'fcPp' }).map((s) => s.id),
+      ['b', 'c', 'a', 'missing'],
+    );
+  });
+  it('clamps first, last and ten-page jumps to valid page boundaries', () => {
+    assert.equal(clampPage(10, 30720, 36), 10);
+    assert.equal(clampPage(-9, 30720, 36), 0);
+    assert.equal(clampPage(900, 30720, 36), 853);
+    assert.equal(clampPage(5, 0, 36), 0);
+    assert.equal(clampPage(10, 37, 36), 1);
+  });
+  it('shows the exact SS choke judgments with mode-specific labels', () => {
+    const s = { ...base, n300: 400, n100: 3, n50: 2, misses: 1, nGeki: 500, nKatu: 4 };
+    assert.deepEqual(hitBreakdown({ ...s, mode: 0 }), {
+      text: '400 / 3 / 2 · 1× miss',
+      label: '300: 400, 100: 3, 50: 2; misses: 1',
+    });
+    assert.equal(hitBreakdown({ ...s, mode: 1 }).text, '400 / 3 · 1× miss');
+    assert.equal(
+      hitBreakdown({ ...s, mode: 2 }).label,
+      'fruits: 400, droplets: 3, tiny droplets: 2, tiny droplet misses: 4; misses: 1',
+    );
+    assert.equal(hitBreakdown({ ...s, mode: 3 }).text, '500 / 400 / 4 / 3 / 2 · 1× miss');
+    assert.equal(
+      hitBreakdown({ ...s, mode: 0, n100: 0, n50: 0, misses: 0 }).text,
+      '400 / 0 / 0 · 0× miss',
+    );
+  });
+  it('defaults to both sources and counts a merged play once under either source', () => {
+    const rows = [
+      { ...base, id: 'stable', source: 'stable' as const },
+      { ...base, id: 'lazer', source: 'lazer' as const },
+      {
+        ...base,
+        id: 'merged',
+        source: 'stable' as const,
+        sources: ['stable', 'lazer'] as ('stable' | 'lazer')[],
+      },
+    ];
+    assert.equal(filterScores(rows, defaultFilters).length, 3);
+    assert.deepEqual(
+      filterScores(rows, { ...defaultFilters, includeStable: false })
+        .map((s) => s.id)
+        .sort(),
+      ['lazer', 'merged'],
+    );
+    assert.deepEqual(
+      filterScores(rows, { ...defaultFilters, includeLazer: false })
+        .map((s) => s.id)
+        .sort(),
+      ['merged', 'stable'],
+    );
+    assert.equal(
+      filterScores(rows, { ...defaultFilters, includeStable: false, includeLazer: false }).length,
+      0,
+    );
+  });
+  it('allows SS farmers to choose the total number of non-300 judgments', () => {
+    const rows = [
+      { ...base, id: 'miss', misses: 1, n100: 0, n50: 0, ss: false },
+      { ...base, id: '100', misses: 0, n100: 1, n50: 0, fc: true, ss: false },
+      { ...base, id: '50s', misses: 0, n100: 0, n50: 2, fc: true, ss: false },
+      { ...base, id: '100s', misses: 0, n100: 3, n50: 0, ss: false },
+      { ...base, id: 'ss', misses: 0, n100: 0, n50: 0, ss: true },
+    ];
+    assert.equal(
+      filterScores(rows, { ...defaultFilters, preset: 'ssChoke', maxNon300: 3 }).length,
+      4,
+    );
+    assert.equal(
+      filterScores(rows, { ...defaultFilters, preset: 'ssChoke', maxNon300: 2 }).length,
+      3,
+    );
+    assert.equal(filterScores(rows, { ...defaultFilters, maxNon300: 0 }).length, 0);
+    assert.deepEqual(
+      filterScores(rows, { ...defaultFilters, maxNon300: 2 })
+        .map((s) => s.id)
+        .sort(),
+      ['100', '50s', 'miss'],
+    );
+    assert.equal(filterScores(rows, { ...defaultFilters, maxNon300: null }).length, 5);
+  });
+  it('uses verified player aliases for a unified history', () => {
+    assert.equal(
+      filterScores([{ ...base, player: 'New name', playerAliases: ['Old name', 'New name'] }], {
+        ...defaultFilters,
+        player: 'Old name',
+      }).length,
+      1,
+    );
+  });
+  it('keeps other players out of exploration and progression for either source', () => {
+    const rows = [
+      {
+        ...base,
+        id: 'mine-stable',
+        source: 'stable' as const,
+        player: 'acrawford69',
+        playerAliases: ['acrawford69'],
+        stars: 4,
+      },
+      {
+        ...base,
+        id: 'mine-lazer',
+        source: 'lazer' as const,
+        player: 'ACrawford69',
+        playerAliases: ['acrawford69', 'ACrawford69'],
+        stars: 6,
+      },
+      {
+        ...base,
+        id: 'other-lazer',
+        source: 'lazer' as const,
+        player: 'WhiteCat',
+        playerAliases: ['WhiteCat'],
+        stars: 10,
+      },
+      {
+        ...base,
+        id: 'other-stable',
+        source: 'stable' as const,
+        player: 'Shinobu',
+        playerAliases: ['Shinobu'],
+        sources: ['stable', 'lazer'] as ('stable' | 'lazer')[],
+        stars: 9,
+      },
+    ];
+    for (const includeStable of [true, false]) {
+      const filtered = filterScores(rows, {
+        ...defaultFilters,
+        player: 'acrawford69',
+        includeStable,
+      });
+      assert.deepEqual(
+        filtered.map((s) => s.id).sort(),
+        includeStable ? ['mine-lazer', 'mine-stable'] : ['mine-lazer'],
+      );
+      for (const unique of [true, false]) {
+        const chart = trends(filtered, 'stars', 'month', unique);
+        assert.equal(
+          chart.reduce((n, p) => n + p.count, 0),
+          unique ? 1 : filtered.length,
+        );
+        assert.equal(chart.find((p) => p.count)?.value, unique || !includeStable ? 6 : 5);
+      }
+    }
+    assert.equal(filterScores(rows, { ...defaultFilters, player: '' }).length, 4);
+  });
+  it('filters all four modes and supports all modes explicitly', () => {
+    const rows = [0, 1, 2, 3].map((mode) => ({ ...base, id: String(mode), mode }));
+    for (const mode of ['0', '1', '2', '3'])
+      assert.deepEqual(
+        filterScores(rows, { ...defaultFilters, mode }).map((s) => s.mode),
+        [Number(mode)],
+      );
+    assert.equal(filterScores(rows, { ...defaultFilters, mode: '' }).length, 4);
+  });
+  it('requires exactly one miss for the one miss preset', () => {
+    const rows = [
+      { ...base, id: 'a', misses: 0 },
+      { ...base, id: 'b', misses: 1 },
+      { ...base, id: 'c', misses: 2 },
+    ];
+    assert.deepEqual(
+      filterScores(rows, { ...defaultFilters, preset: 'oneMiss' }).map((s) => s.id),
+      ['b'],
+    );
+  });
+  it('does not classify every zero-miss play as FC', () => {
+    assert.equal(
+      filterScores([{ ...base, misses: 0, fc: false }], { ...defaultFilters, preset: 'fc' }).length,
+      0,
+    );
+  });
+  it('SS chokes require one imperfect judgement, not just high accuracy', () => {
+    const rows = [
+      { ...base, id: 'a', n100: 1, n50: 0, misses: 0 },
+      { ...base, id: 'b', n100: 2, n50: 0, misses: 0 },
+    ];
+    assert.deepEqual(
+      filterScores(rows, { ...defaultFilters, preset: 'ssChoke' }).map((s) => s.id),
+      ['a'],
+    );
+  });
+  it('keeps unavailable PP last and out of star threshold matches', () => {
+    const missing = { ...base, id: 'missing', pp: null, stars: null };
+    assert.equal(filterScores([missing, base], defaultFilters).at(-1)?.id, 'missing');
+    assert.equal(filterScores([missing], { ...defaultFilters, minStars: 1 }).length, 0);
+  });
+  it('applies artist search, player and date boundaries together', () => {
+    assert.equal(
+      filterScores([base], {
+        ...defaultFilters,
+        search: base.artist,
+        player: base.player,
+        from: base.date.slice(0, 10),
+        to: base.date.slice(0, 10),
+      }).length,
+      1,
+    );
+  });
+  it('does not repeat DT when showing NC', () => assert.equal(modLabel(512 | 64), 'NC'));
+});
+describe('progression', () => {
+  it('leaves missing years empty and excludes unavailable stars from means', () => {
+    const rows = [
+      { ...base, id: 'a', date: '2017-01-01T00:00:00Z', stars: 4 },
+      { ...base, id: 'b', date: '2017-02-01T00:00:00Z', stars: 6 },
+      { ...base, id: 'c', date: '2017-03-01T00:00:00Z', stars: null },
+      { ...base, id: 'd', date: '2019-01-01T00:00:00Z', stars: 8 },
+    ];
+    assert.deepEqual(trends(rows, 'stars', 'year', false), [
+      { period: '2017', value: 5, count: 2, missing: 1 },
+      { period: '2018', value: null, count: 0, missing: 0 },
+      { period: '2019', value: 8, count: 1, missing: 0 },
+    ]);
+  });
+  it('buckets dates by UTC month', () => {
+    const rows = [
+      { ...base, date: '2020-12-31T23:59:59Z' },
+      { ...base, date: '2021-01-01T00:00:00Z' },
+    ];
+    assert.deepEqual(
+      trends(rows, 'stars', 'month', false).map((p) => p.period),
+      ['2020-12', '2021-01'],
+    );
+  });
+  it('selects the best unique map result independently of input sort order', () => {
+    const rows = [
+      { ...base, id: 'a', pp: 100 },
+      { ...base, id: 'b', pp: 200 },
+    ];
+    assert.equal(trends(rows, 'pp', 'year', true)[0]!.value, 200);
+    assert.equal(trends([...rows].reverse(), 'pp', 'year', true)[0]!.value, 200);
+  });
+});
+describe('cross-client identity groundwork', () => {
+  it('matches the same legacy ID across clients but never collides with solo IDs', () => {
+    const s = { origin: 'stable' as const, ruleset: 0, mapHash: 'abc', legacyId: '123' };
+    assert.equal(strongIdentity(s), strongIdentity({ ...s, origin: 'lazer' }));
+    assert.notEqual(
+      strongIdentity(s),
+      strongIdentity({ ...s, legacyId: undefined, onlineId: '123' }),
+    );
+  });
+  it('rejects sentinel IDs and isolates rulesets and map revisions', () => {
+    assert.equal(
+      strongIdentity({ origin: 'lazer', ruleset: 0, mapHash: 'abc', legacyId: '-1' }),
+      null,
+    );
+    assert.notEqual(
+      strongIdentity({ origin: 'lazer', ruleset: 0, mapHash: 'abc', legacyId: '123' }),
+      strongIdentity({ origin: 'lazer', ruleset: 1, mapHash: 'abc', legacyId: '123' }),
+    );
+  });
+});
+
+it('links online scores with the correct unified or legacy ruleset namespace', () => {
+  for (const [mode, name] of ['osu', 'taiko', 'fruits', 'mania'].entries()) {
+    assert.equal(
+      scoreWebsiteLink({ ...base, mode, legacyOnlineId: '7' })?.url,
+      `https://osu.ppy.sh/scores/${name}/7`,
+    );
+  }
+  assert.equal(
+    scoreWebsiteLink({ ...base, legacyOnlineId: '7', soloOnlineId: '900' })?.url,
+    'https://osu.ppy.sh/scores/900',
+  );
+  for (const legacyOnlineId of [
+    null,
+    '',
+    '0',
+    '../7',
+    'https://example.com',
+    '9223372036854775807',
+  ])
+    assert.equal(scoreWebsiteLink({ ...base, legacyOnlineId }), null);
+});

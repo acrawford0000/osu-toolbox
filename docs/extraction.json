@@ -3,69 +3,30 @@
   "revision": "d4c00c27cd1f25ef6381ce60372a4c1c0f4d4a8c",
   "candidates": [
     {
-      "id": "file-paths",
-      "description": "Confine file paths to selected roots, resolve assets and installation folders",
-      "files": ["maps.rs", "library.rs", "audio.rs", "lazer.rs", "replays.rs", "sources.rs"],
-      "symbols": "safe_file, safe_path, local_file, safe_store_file, within, GameSource"
-    },
-    {
-      "id": "stable-db",
-      "description": "Read osu!.db and scores.db. Evaluate osu-db separately for collection.db and collections",
-      "files": ["library.rs", "audio.rs", "scan.rs"],
-      "symbols": "osu_db::Listing, ScoreList, import_scan",
+      "id": "collection-db",
+      "description": "Collection membership is still open. Reuse osu_stable::catalog for beatmaps and osu_media for files. Evaluate collection.db separately.",
+      "files": ["library.rs"],
+      "symbols": "osu_db::CollectionList",
       "github": ["kovaxis/osu-db"]
     },
     {
-      "id": "lazer-db",
-      "description": "Read lazer Realm export from runtime/import-lazer.cjs and runtime/statistics.cjs, validate schema and hashed file store, offline database",
-      "files": ["lazer.rs", "maps.rs"],
-      "symbols": "Export, Row, import, safe_store_file"
-    },
-    {
-      "id": "beatmap",
-      "description": "Parse .osu beatmaps from bytes, metadata, local maps, hashes and lookup",
-      "files": ["maps.rs", "library.rs", "calculators.rs"],
-      "symbols": "LocalMap, Index, cached, Beatmap::from_bytes",
-      "github": ["MaxOhn/rosu-map", "MaxOhn/rosu-pp"]
-    },
-    {
-      "id": "audio",
-      "description": "Resolve music preview and track metadata. Decoding and playback are distinct jobs",
-      "files": ["audio.rs", "maps.rs"],
-      "symbols": "local_file, track, Track, track_details",
+      "id": "audio-playback",
+      "description": "Playback controls and device support remain open. Use score_engine::Service::Track for existing audio lookup.",
+      "files": ["audio.rs"],
+      "symbols": "track_details",
       "github": ["pdeljanov/Symphonia"]
     },
     {
-      "id": "replay",
-      "description": "Verify .osr replay identity, availability, proposed filename and export",
-      "files": ["replays.rs", "replay_actions.rs"],
-      "symbols": "verified, availability_read_only, export_read_only",
-      "github": ["kovaxis/osu-db"]
+      "id": "library-transfer",
+      "description": "Assess explicit, allowlisted transfer of source configuration, manual player links, settings and saved work into an owned profile. Keep credentials separate.",
+      "files": ["sources.rs", "players.rs", "library.rs"],
+      "symbols": "GameSource, manual_links, project_library"
     },
     {
-      "id": "performance",
-      "description": "Extend stable accuracy with lazer rules, calculate PP difficulty and full combo estimates with versioned inputs, modes, mods and cache keys",
-      "files": ["calculators.rs", "calculators_queue.rs", "lazer.rs", "library.rs"],
-      "symbols": "calculate_cached, Controller, attrs, perf",
-      "github": ["MaxOhn/rosu-pp", "Raregendary/rosu-pp-gemini"]
-    },
-    {
-      "id": "library",
-      "description": "Extend score_cache::read for profile identity, recovery and future library schemas",
-      "files": ["library.rs", "players.rs", "player_profiles.rs", "recovery.rs"],
-      "symbols": "load_browser_read_only, project_library, Score, Library"
-    },
-    {
-      "id": "scan",
-      "description": "Coordinate background jobs, cancellation, progress, partial results and resume",
-      "files": ["scan.rs", "sources.rs", "maps.rs"],
-      "symbols": "Controller, Progress, Summary, refresh"
-    },
-    {
-      "id": "network",
-      "description": "Isolate optional osu! API, downloads, online replay and credential adapters",
-      "files": ["osu_api.rs", "api_settings.rs", "downloads.rs", "online_replays.rs"],
-      "symbols": "Inspect transport timeouts, auth scope, redaction and archive validation before reuse"
+      "id": "distribution",
+      "description": "Package verified native runtime and platform credential storage, release signing and updater for each host separately.",
+      "files": ["api_settings.rs", "lib.rs"],
+      "symbols": "vault, desktop"
     }
   ]
 }

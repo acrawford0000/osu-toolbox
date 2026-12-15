@@ -93,7 +93,7 @@ test('lookup separates callable APIs from planned source references', () => {
   assert.equal(rows[0][2], 'beatmap::Read');
 });
 
-test('the actual osu-source crate and planned beats are searchable through the CLI', async () => {
+test('the actual score adapters and outstanding gaps are searchable through the CLI', async () => {
   const { execFileSync } = await import('node:child_process');
   const output = execFileSync(process.execPath, ['tooling/backend.mjs', 'find'], {
     encoding: 'utf8',
@@ -101,5 +101,12 @@ test('the actual osu-source crate and planned beats are searchable through the C
   assert.match(output, /REGISTERED \| client-source \| osu_source::Source/);
   assert.match(output, /REGISTERED \| score-cache \| score_cache::read/);
   assert.match(output, /REGISTERED \| stable-accuracy \| osu_scores::Hits::stable_accuracy/);
-  assert.match(output, /REVIEW ONLY \| beatmap/);
+  assert.match(output, /REGISTERED \| beatmap-metadata \| osu_media::parse/);
+  assert.match(output, /REGISTERED \| file-paths \| osu_media::safe_file/);
+  assert.match(output, /REGISTERED \| stable-catalog \| osu_stable::catalog/);
+  assert.match(output, /REGISTERED \| stable-scores \| osu_stable::scores/);
+  assert.match(output, /REGISTERED \| lazer-scores \| osu_lazer::scores/);
+  assert.match(output, /REGISTERED \| calculator-key \| osu_scores::CalculationInput::key/);
+  assert.match(output, /REGISTERED \| score-library \| score_engine::Profile/);
+  assert.match(output, /REVIEW ONLY \| collection-db/);
 });

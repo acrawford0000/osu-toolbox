@@ -4,9 +4,8 @@ use osu_scores::{Calculator, Client, Ruleset, Score};
 use rusqlite::Row;
 use serde::Deserialize;
 
-pub(super) const ENGINE: &str = "lazer-2026-rust-ba174151-policy1";
-const STABLE_ROSU: &str = "rosu-pp 4.0.1 / stable / policy-2";
-const LAZER_ROSU: &str = "rosu-pp 4.0.1 / lazer / policy-1";
+pub(super) use osu_scores::LAZER_OVERLAY as ENGINE;
+use osu_scores::{LAZER_ROSU, STABLE_ROSU};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -133,28 +132,20 @@ impl Record {
     }
 
     fn input_key(&self, extra: Option<&str>) -> Result<String, Error> {
-        // The exact JSON array and MD5 fingerprint are part of the on-disk format.
-        // This matches calculators.rs::input, not an authenticity check.
         let s = &self.score;
-        let h = &s.hits;
-        let bytes = serde_json::to_vec(&(
-            &self.map_hash,
-            s.mode,
-            s.mods,
-            &self.mods_json,
-            s.gameplay_lazer,
-            s.raw_score,
-            s.combo,
-            h.n300,
-            h.n100,
-            h.n50,
-            h.n_geki,
-            h.n_katu,
-            h.misses,
+        osu_scores::CalculationInput {
+            map_hash: &self.map_hash,
+            mode: s.mode,
+            mods: s.mods,
+            mods_json: &self.mods_json,
+            gameplay_lazer: s.gameplay_lazer,
+            raw_score: s.raw_score,
+            combo: s.combo,
+            hits: s.hits,
             extra,
-        ))
-        .map_err(|_| Error::Invalid)?;
-        Ok(format!("{:x}", md5::compute(bytes)))
+        }
+        .key()
+        .map_err(|_| Error::Invalid)
     }
 
     // Match the play signature used to create links in lazer.rs. Player names

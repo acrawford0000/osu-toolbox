@@ -1,0 +1,132 @@
+//! Explicit opt-in integration tests against real Realm JS and a private fixture.
+use osu_lazer::{Error, media, scores};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+use tempfile::TempDir;
+
+fn fixture(scenario: &str) -> TempDir {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/lazer");
+    let runtime =
+        if cfg!(debug_assertions) && std::env::var("OSU_TOOLBOX_LAZER_DEV").as_deref() == Ok("1") {
+            source.join("dist")
+        } else {
+            std::env::current_exe()
+                .expect("test executable")
+                .parent()
+                .expect("test directory")
+                .join("runtime/lazer")
+        };
+    let root = tempfile::Builder::new()
+        .prefix("synthetic 曲 ")
+        .tempdir()
+        .expect("fixture directory");
+    let node = if cfg!(windows) { "node.exe" } else { "node" };
+    let status = Command::new(runtime.join(node))
+        .env_remove("NODE_PATH")
+        .env_remove("NODE_OPTIONS")
+        .env("REALM_DISABLE_ANALYTICS", "1")
+        .arg(source.join("fixture.cjs"))
+        .arg(runtime)
+        .arg(scenario)
+        .current_dir(root.path())
+        .status()
+        .expect("prepare the lazer runtime first");
+    assert!(status.success());
+    root
+}
+
+fn files(root: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<_> = root
+        .read_dir()
+        .expect("read fixture directory")
+        .map(|entry| entry.expect("file").path())
+        .collect();
+    files.sort();
+    files
+}
+
+#[test]
+#[ignore = "requires the prepared Node and Realm runtime"]
+fn real_realm_scores_media_and_cancellation_leave_original_untouched() {
+    let root = fixture("scores");
+    let root = root.path();
+    let db = root.join("client.realm");
+    let original = fs::read(&db).expect("read original fixture");
+    let timestamp = db
+        .metadata()
+        .expect("metadata")
+        .modified()
+        .expect("timestamp");
+    let initial = files(root);
+    let scores = scores(root, || false).expect("score export");
+    assert_eq!(scores.schema, 42);
+    assert_eq!(scores.rows.len(), 1);
+    let row = &scores.rows[0];
+    assert_eq!(row.player_id, Some(42));
+    assert_eq!(row.title, "曲");
+    assert_eq!(row.title_romanized.as_deref(), Some("Synthetic"));
+    assert_eq!(row.stats["Ok"], 3);
+    assert_eq!(row.maximum["SliderTailHit"], 10);
+    assert_eq!(row.accuracy, 98.0);
+    assert_eq!(row.mods[0]["acronym"], "HD");
+    assert_eq!(row.legacy_score, Some(98765));
+    let stored = |s: &str| {
+        root.join("files")
+            .join(s)
+            .join(s.repeat(2))
+            .join(s.repeat(64))
+    };
+    assert_eq!(row.map_path.as_deref(), stored("a").to_str());
+    assert_eq!(row.artwork.as_deref(), stored("c").to_str());
+
+    let index = media(root, || false).expect("media export");
+    assert_eq!(index.schema, 42);
+    assert_eq!(index.rows.len(), 1);
+    assert_eq!(index.rows[0].id, format!("lazer:{}", row.id));
+    assert_eq!(index.rows[0].path.as_deref(), stored("d").to_str());
+    assert_eq!(index.audio.len(), 1);
+    assert_eq!(index.audio[0].hash, "e".repeat(32));
+    assert_eq!(Path::new(&index.audio[0].path), stored("b"));
+    assert_eq!(index.maps.len(), 1);
+    assert_eq!(index.maps[0].audio.as_deref(), stored("b").to_str());
+    assert_eq!(index.maps[0].background.as_deref(), stored("c").to_str());
+    let mut calls = 0;
+    assert!(matches!(
+        media(root, || {
+            calls += 1;
+            calls == 4
+        }),
+        Err(Error::Cancelled)
+    ));
+    assert_eq!(fs::read(&db).expect("read original after export"), original);
+    assert_eq!(
+        db.metadata()
+            .expect("metadata")
+            .modified()
+            .expect("timestamp"),
+        timestamp
+    );
+    assert_eq!(files(root), initial);
+}
+
+#[test]
+#[ignore = "requires the prepared Node and Realm runtime"]
+fn real_realm_distinguishes_empty_unsupported_invalid_and_excessive_inputs() {
+    assert!(
+        scores(fixture("empty").path(), || false)
+            .expect("empty Realm")
+            .rows
+            .is_empty()
+    );
+    for (scenario, expected) in [
+        ("unsupported", Error::Schema),
+        ("malformed", Error::Invalid),
+        ("large", Error::Limit),
+    ] {
+        let source = fixture(scenario);
+        assert_eq!(scores(source.path(), || false).err(), Some(expected));
+    }
+}

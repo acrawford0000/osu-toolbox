@@ -1,0 +1,84 @@
+# Score Explorer backend migration
+
+The [original Tauri application](https://github.com/acrawford0000/osu-score-explorer/tree/d4c00c27cd1f25ef6381ce60372a4c1c0f4d4a8c) is the reference. The [v0.12.1 release](https://github.com/acrawford0000/osu-score-explorer/releases/tag/v0.12.1) and the pinned main snapshot share the backend. The original author and the optimization author both identified this Rust implementation as the source of truth. The desktop experiments reviewed during the migration shared the same `src-tauri` tree, `0df846a2ac64d33cecb8ea612722a6e3c953ea81`.
+
+**The importer runs today.** The existing Toolbox windows still use the [closed-library viewer](score-explorer.md). Their original picker can open a completed import, subject to the viewer's smaller projection and IPC limits. Native integration of the richer worker, source management and individual score actions awaits the design choice.
+
+## Try the complete offline path
+
+Use the [workspace prerequisites](../README.md). Start with a new directory outside any game or original app folder. The first command refuses to overwrite an existing folder.
+
+```powershell
+cargo run --locked -p score-engine --example synthetic -- ../fictional-stable 200
+pnpm library ../toolbox-data add stable ../fictional-stable
+pnpm library ../toolbox-data scan
+pnpm library ../toolbox-data status
+pnpm library ../toolbox-data scan
+```
+
+Expect 200 visible plays on the first scan and zero new plays with `skipped true` on the second. The fictional map has 16 objects, a placeholder thumbnail and a track reference. Its media files are lookup fixtures. For the existing viewer, wait for the command to exit, then open `../toolbox-data/score-explorer-v1/library.sqlite` in either window. Do not remove SQLite sidecars. A second application cannot write to this profile while another owns it.
+
+For actual imports, supply an explicitly selected installation directory containing `scores.db`. Append a separate Songs path after the stable root if needed. Repeating `add` updates an existing installation. For lazer prepare the [offline Realm runtime](../runtime/lazer/README.md) once, then select the root containing `client.realm`.
+
+```powershell
+pnpm prepare:lazer
+$env:OSU_TOOLBOX_LAZER_DEV = '1'
+pnpm library ../toolbox-data add lazer "D:\Games\osu-lazer"
+pnpm library ../toolbox-data scan
+```
+
+Preparation requires network access. The second line selects the development helper only for debug builds. Release builds require the staged helper beside the binary. Neither a stable scan nor browsing a saved library requires Realm. The helper sees a private snapshot. Close the game if a file is locked or changes while being read.
+
+| Command following the data home         | Behavior                                                                                                                                                             |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `status`                                | Count visible plays and enumerate configured clients without printing private folder names.                                                                          |
+| `scan` or `force`                       | Refresh all sources or explicitly recheck them. Wait for the selected background calculation. Partial errors produce a nonzero exit and preserve successful folders. |
+| `resume` or `discard`                   | Continue a saved interrupted batch or clear that queue. A completed scan with a failed folder needs a new scan.                                                      |
+| `remove 2`                              | Stop scanning the second folder. Preserve imported history.                                                                                                          |
+| `calculator rosu` or `calculator lazer` | Switch between original rosu-pp results and the versioned community lazer overlay. New profiles default to lazer.                                                    |
+
+Treat the data home as private application state. A new profile never adopts a supplied SQLite file. A user with write access to that folder must be trusted. Keep it separate from downloads and game directories. The importer does not discover personal installations, contact osu!, transfer credentials or install maps. The separate native API for online services and map recovery requires an explicit action from a trusted host.
+
+## Find the owner
+
+Run `pnpm capability beatmap`, `pnpm capability replay` or `pnpm capability scores.db` before adding code. The [extraction list](extraction.json) only lists remaining gaps.
+
+| Job                                               | Owner and contract                                                                                                                                                                                                                                                                                                             |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Stable database, map catalog and replay container | [osu-stable](../crates/osu-stable) preflights counts, sizes, field widths and dates before using osu-db 0.2.1. Raw replay frames and lazer extensions stay opaque.                                                                                                                                                             |
+| Lazer scores and media                            | [osu-lazer](../crates/osu-lazer) uses pinned [Realm JS 20.2.0](https://github.com/realm/realm-js/releases/tag/v20.2.0), typed output, cancellation, bounded streams and an isolated input copy.                                                                                                                                |
+| Beatmaps, artwork, audio and path checks          | [osu-media](../crates/osu-media) reads bounded map bytes, preserves the revision MD5 and extracts metadata and references. Score-specific choices stay in the engine.                                                                                                                                                          |
+| Hit counts, client, ruleset and performance keys  | [osu-scores](../crates/osu-scores) owns the portable types and cache format. Both the importer and [score-cache](../crates/score-cache) use these keys. A calculator mismatch invalidates an overlay.                                                                                                                          |
+| Scan, index, identity and performance             | [score-engine](../crates/score-engine/src/profile.rs) owns one session, a coordinated scan with one shared media index, duplicate linking, interruption state and the background calculator. Never run a blocking operation on the UI thread.                                                                                  |
+| Per-play and optional online actions              | [Native services](../crates/score-engine/src/services.rs) cover accounts and aliases, audio lookup, artwork, replay checks, export, launcher settings, API credentials and missing-map recovery. Expose individual operations with native file selection. Never expose this entire dispatcher to JavaScript.                   |
+| Filtering and analysis                            | [score-queries](../packages/score-queries) owns one complete history per worker, account changes, advanced filters, pages, score and group comparisons, attempt history, retry suggestions, progression, CSV and clipboard data. Preserve the original 120 ms search delay in the host. Invalidate derived data after patches. |
+| Presentation                                      | The current small viewer remains a separate compatibility path. The full worker requires `Profile::snapshot()` as UTF-8 bytes. Its score IDs, map hashes, player identities, status and calculator fields matter. `compact()` omits repeated aliases and artwork flags for native catalog users.                               |
+
+## Review decisions and bounds
+
+- **Input validation** follows `api-parse-dont-validate`, `num-overflow-explicit` and `err-result-over-panic`. Stable files are capped at 256 MiB for scores, 512 MiB for the catalog and 64 MiB for replays. Map reads stop at 20,000,000 bytes. Display metadata is limited to 4,096 bytes per field. Managed score data has a 100,000-record limit before linking, 64 KiB per serialized row and a 128 MiB aggregate limit. The closed reader also limits the SQLite file to 512 MiB and the current bridge limits the response to 64 MiB. Other tables, aliases and serialized responses can grow independently.
+- **Ownership and recovery** follow `test-fixture-raii` and `obs-no-sensitive-data`. The owner marker and OS lock prevent accidental profile adoption. A writable SQLite connection remains open through the final projection so SQLite can checkpoint on close. Score rows, installation stamps and duplicate links commit together per source. Map indexes and reusable calculations can be checkpointed separately. Already completed sources survive cancellation. Never log worker snapshots, API secrets or raw paths.
+- **File checks** reject linked files and traversal, revalidate configured roots and match map revisions. Preserve an old score when a map, identity or replay is unavailable. Metadata-only freshness checks cannot detect a deliberate replacement with identical size and modification time. Directory checks cannot exclude all races with another process that controls the parent.
+- **Concurrency** follows `async-spawn-blocking` and `conc-atomic-ordering`. Profile changes exclude competing imports, downloads and settings edits. Pause, resume and cancel remain callable from another thread. A scan waits for in-flight calculation writes, then restarts the selected calculator. Visible play IDs take priority and status returns up to 1,000 updates per call.
+- **Opt-in services** retain the original API rate limits, persistent queue and three concurrent download slots with a single writer. Verify the requested revision in staging before publishing a new folder. 300 MiB is an archive acceptance limit. Progress-based cancellation cannot impose a strict network byte limit. Unattended downloads remain disabled in the CLI. Online credentials use a Toolbox-specific OS keyring entry. A copied standalone database cannot choose a keyring identity. No updater or release credentials are inherited.
+
+## Evidence and next checks
+
+Run `pnpm verify` and `python tooling/check-agents.py`. The [Rust to worker contract](../tooling/score-engine.test.mjs) generates 180 plays, calculates performance, links a player, transfers the complete snapshot and checks two ordered pages. [Profile tests](../crates/score-engine/tests/profile.rs) exercise a second writer, changed files, partial failure, rollback, media, calculator switching, closing and reopening through the old reader. The [Realm tests](../crates/score-engine/tests/realm.rs) require the prepared runtime. All fixtures are generated. No personal history or credentials are required.
+
+On Windows x64, a release-mode comparison used 61,206 distinct synthetic plays on one exact stable revision, a new cache for each importer and rosu-pp 4.0.1. SQL comparison found identical scores, calculations and artwork entries, including their IDs and serialized values. The index stamp differs by design from maps-2 to maps-3. A separate Windows native picker check displayed two stable rows and a Unicode lazer row from a generated managed profile without changing its checksum, modification time or sidecars.
+
+| One synthetic run                      | Original Tauri inspect-library | Toolbox score-library |
+| -------------------------------------- | -----------------------------: | --------------------: |
+| First import, process wall time        |                         4.84 s |                5.50 s |
+| First import, sampled peak working set |                        253 MiB |               237 MiB |
+| Unchanged scan, process wall time      |                         662 ms |                 92 ms |
+
+The Toolbox CLI only returns a summary. The original also builds the display projection. These measurements exclude desktop rendering, use one repeated map and are unsuitable for predicting mixed-library startup. For `perf-profile-first`, repeat on identical mixed fixtures with multiple maps and record CPU time, memory, cancellation latency and time to the first usable page before changing concurrency. Treat the cold import cost as an open optimization target.
+
+### Before an interface cutover
+
+1. **Protect history.** Compare an explicitly supplied, sanitized fixture across released schemas, installations, link aliases and calculators. Check old player IDs, local-only plays and changed revisions. Review [Realm schema compatibility reports](https://osu.ppy.sh/community/forums/topics/2268789?start=10385102). Keep the original app available for saved work and unsupported profiles.
+2. **Preserve the play-first workflow.** Retain dense score browsing, cross-page selection, visible calculator state, replay availability and recovery from a missing map. A missing replay must not hide the score. See this [osu! replay report](https://github.com/ppy/osu/issues/35746). Test unknown, absent and temporarily unavailable states separately.
+3. **Review private operations separately.** Validate the [osu! API](https://osu.ppy.sh/docs/index.html), OS credential stores, user-confirmed destination selection and release packaging with disposable test accounts. The automatic suite uses fixtures and loopback servers. Existing settings, goals, saved searches and account associations need explicit transfer and recovery tests before retiring the standalone app.
+4. **Later reuse.** Test another consumer against the shared media and database crates before extracting more interfaces. [Collection Manager's release notes](https://github.com/Piotrekol/CollectionManager/releases/tag/v1.3.0) are useful for future collection workflows. Collection writes, cross-profile sync and a replacement updater remain separate work.

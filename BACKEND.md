@@ -22,7 +22,10 @@ cargo tree --locked --workspace -d
 ## Shipped examples
 
 - Search `pnpm capability score` or `pnpm capability accuracy`. [osu-scores](crates/osu-scores) owns numeric rulesets, hit counts and stable accuracy. A missing lazer accuracy stays unavailable.
-- [score-cache](crates/score-cache) reads a **closed Score Explorer library** and returns typed plays. It does not parse osu! game databases. For raw formats start with `pnpm capability stable-db` or `pnpm capability lazer-db`.
+- [score-cache](crates/score-cache) reads a **closed Score Explorer library** and returns typed plays. It does not parse osu! game databases. For raw formats, use the adapters below.
+- [osu-stable](crates/osu-stable) reads scores.db, osu!.db and .osr with checked input lengths and counts. [osu-lazer](crates/osu-lazer) reads score and media snapshots with the [pinned Realm helper](runtime/lazer). These are independent of Score Explorer.
+- [osu-media](crates/osu-media) owns confined paths, bounded reads, .osu metadata, revision hashes and media references. Use it first when planning a collection manager. Collection membership parsing is still open.
+- [score-engine](crates/score-engine) owns the managed profile and upload-free local scan. Use [the import guide](docs/score-explorer-backend.md) before adding consumers. Calculator keys and versions are shared with the closed-cache reader in osu-scores.
 - [score-bridge](packages/score-bridge) connects both native windows to the reader. It handles file selection, cancellation and encoding only. See [the workflow, benchmarks and limits](docs/score-explorer.md).
 
 ## Register the owner

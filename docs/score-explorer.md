@@ -43,4 +43,4 @@ The synthetic benchmark creates a 44,732,416-byte library with 52,113 stable and
 
 ## Remaining migration
 
-Continue on [issue 1](https://github.com/acrawford0000/osu-toolbox/issues/1). Direct `scores.db`, `osu!.db` and `client.realm` imports, background refresh, beatmap and audio discovery, replay integration, PP recalculation, advanced analysis, export, settings transfer and distribution remain open. Compatibility with personal libraries and older schema versions is unverified. Keep the original program for those workflows.
+The [backend migration](score-explorer-backend.md) adds a separate native importer, reusable game readers and a query worker. Both desktop windows still show the original Toolbox library viewer. The click path for imports, richer analysis and replay controls awaits the design decision. Keep the standalone app for existing preferences, saved work and unsupported libraries. Track parity in [issue 1](https://github.com/acrawford0000/osu-toolbox/issues/1).
