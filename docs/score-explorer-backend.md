@@ -74,6 +74,8 @@ On Windows x64, a release-mode comparison used 61,206 distinct synthetic plays o
 | First import, sampled peak working set |                        253 MiB |               237 MiB |
 | Unchanged scan, process wall time      |                         662 ms |                 92 ms |
 
+Three further runs alternated importer order and compared the saved rows after rescanning each profile. Scores, calculations, score links and artwork matched in all three comparisons. Median first import took 4.33 seconds in the original and 5.28 seconds in Toolbox. Median unchanged scans took 638 ms and 62 ms respectively.
+
 The Toolbox CLI only returns a summary. The original also builds the display projection. These measurements exclude desktop rendering, use one repeated map and are unsuitable for predicting mixed-library startup. For `perf-profile-first`, repeat on identical mixed fixtures with multiple maps and record CPU time, memory, cancellation latency and time to the first usable page before changing concurrency. Treat the cold import cost as an open optimization target.
 
 ### Before an interface cutover

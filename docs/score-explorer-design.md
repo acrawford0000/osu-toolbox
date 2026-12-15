@@ -13,6 +13,12 @@ The fictional selection has 308.4 PP, 98.61% accuracy, one miss and 832× combo.
 1. Before seeing a screenshot, the workflow reviewer prioritized comparing the selected attempt without losing context. The component reviewer proposed a dense table with either an inline comparison or a persistent panel. The original developers highlighted rapid browsing, exact revision matching, linked identities and responsiveness on large histories.
 2. The [original Tauri project's published screenshot](https://github.com/acrawford0000/osu-score-explorer/blob/d4c00c27cd1f25ef6381ce60372a4c1c0f4d4a8c/docs/images/ss-chokes.png) shows version 0.11.0. The [backend reference](score-explorer-backend.md) is 0.12.1. The image makes three shortcuts clear. Players recognize songs from artwork, diagnose a close play from the hit counts and get a replay directly from the result. Preserve all three. Also retain Library and Discover grouping, persistent audio, active filters, calculator state, settings and the ability to switch views.
 
+### Check against the current desktop app
+
+The [results grid](score-explorer-design/Tauri-results.png) and [attempt history](score-explorer-design/Tauri-attempts.png) were captured from the original Windows Tauri 0.12.1 project, built with a separate app identifier and an isolated profile. The grid shows six complete cards at this size. The attempt dialog verifies that the previous play falls outside the current search and confirms the +21.2 PP difference. Keep the options to compare the previous play, best other PP and best accuracy. Preserve a way to add a new installation from Rescan, save the current search and see the filtered summary.
+
+All shots use fictional data. The real app has nine fixture plays and no replay for Afterglow. The mockups use the same artwork and selected scores with illustrative library totals, replay availability and playback state. Both UI reviewers recommend B because the comparison stays visible beside the three-column grid.
+
 ## Options for a decision
 
 Each concept uses the same 1560 × 970 canvas, shared Bento tokens, Inter type, Toolbox mark, Lucide icons, fictional songs and selected attempt. The intentionally different result counts reflect the space available to each design.

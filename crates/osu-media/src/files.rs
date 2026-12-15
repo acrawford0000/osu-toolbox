@@ -30,6 +30,37 @@ pub fn directory(path: &Path) -> Option<PathBuf> {
     path.canonicalize().ok()
 }
 
+// Windows can put a short name (e.g. RUNNER~1) in TEMP while a saved
+// root has its long name. Verify each alternate spelling from the trusted
+// parent. Resolving the whole candidate first would hide junctions.
+#[cfg(windows)]
+fn local_alias_suffix<'a>(base: &Path, path: &'a Path) -> Option<&'a Path> {
+    use std::path::Prefix::{Disk, VerbatimDisk};
+
+    let mut actual = path.components();
+    let mut parent = PathBuf::new();
+    for expected in base.components() {
+        let candidate = actual.next()?;
+        match (expected, candidate) {
+            (Component::Prefix(a), Component::Prefix(b)) => match (a.kind(), b.kind()) {
+                (Disk(x) | VerbatimDisk(x), Disk(y) | VerbatimDisk(y)) if x == y => {}
+                _ => return None,
+            },
+            (a, b) if a == b => {}
+            (Component::Normal(name), Component::Normal(alias))
+                if !alias.as_encoded_bytes().contains(&b':') =>
+            {
+                if directory(&parent.join(alias))? != parent.join(name) {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        parent.push(expected);
+    }
+    Some(actual.as_path())
+}
+
 /// Resolve an existing regular file beneath a selected folder.
 ///
 /// Accepts root-relative references and absolute paths from an existing index.
@@ -42,10 +73,14 @@ pub fn safe_file(root: &Path, path: &Path) -> Option<PathBuf> {
     let relative = if path.is_absolute() {
         // Windows canonical paths can have a verbatim prefix that cached
         // paths from an older library or another adapter do not have.
-        path.strip_prefix(&base)
+        let suffix = path
+            .strip_prefix(&base)
             .or_else(|_| path.strip_prefix(root))
             .or_else(|_| dunce::simplified(path).strip_prefix(dunce::simplified(&base)))
-            .ok()?
+            .ok();
+        #[cfg(windows)]
+        let suffix = suffix.or_else(|| local_alias_suffix(&base, path));
+        suffix?
     } else {
         path
     };
@@ -189,6 +224,17 @@ mod tests {
             safe_file(&root.canonicalize()?, &file).as_ref(),
             Some(&canonical)
         );
+        #[cfg(windows)]
+        {
+            let other_case = temp.path().join("songs");
+            let resolved = safe_file(&root.canonicalize()?, &other_case.join(child));
+            if other_case.is_dir() {
+                assert_eq!(resolved.as_ref(), Some(&canonical));
+            } else {
+                // Windows allows case-sensitive directories.
+                assert!(resolved.is_none());
+            }
+        }
         assert!(safe_file(&root, Path::new("曲")).is_none());
         assert!(safe_file(&root, Path::new("../Songs/曲/music.mp3")).is_none());
         let sibling = temp.path().join("Songs-extra");
@@ -268,6 +314,7 @@ mod tests {
         assert!(directory(&junction).is_none());
         assert!(safe_file(root, Path::new("junction/song")).is_none());
         assert!(safe_file(&junction, Path::new("song")).is_none());
+        assert!(safe_file(&real.canonicalize()?, &junction.join("song")).is_none());
         Ok(())
     }
 }
