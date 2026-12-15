@@ -87,18 +87,15 @@ pub fn matches_directory(root: &Path, recorded: &Path) -> bool {
     directory(root).is_some_and(|actual| same_spelling(&actual, recorded))
 }
 
+#[cfg(any(windows, target_os = "macos"))]
 fn same_spelling(actual: &Path, path: &Path) -> bool {
-    if dunce::simplified(actual) == dunce::simplified(path) {
-        return true;
-    }
-    #[cfg(any(windows, target_os = "macos"))]
-    {
-        local_alias_suffix(actual, path).is_some_and(|tail| tail.as_os_str().is_empty())
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        false
-    }
+    dunce::simplified(actual) == dunce::simplified(path)
+        || local_alias_suffix(actual, path).is_some_and(|tail| tail.as_os_str().is_empty())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn same_spelling(actual: &Path, path: &Path) -> bool {
+    actual == path
 }
 
 /// Resolve a directory the user explicitly chose, including a junction or symlink.
