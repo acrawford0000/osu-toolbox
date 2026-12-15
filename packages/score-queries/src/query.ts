@@ -1,4 +1,5 @@
 // Adapted from osu! Score Explorer d4c00c2 (GPL-3.0-only). See THIRD_PARTY_NOTICES.md.
+import type { CollectionIndex } from './collection.ts';
 import {
   resultsFor,
   type Drill,
@@ -69,8 +70,8 @@ export function periodCoverage(scores: Score[], bucket: Query['bucket']) {
 }
 // Keep just the latest filtered order. The array points into worker-owned
 // scores, so changing pages doesn't filter, sort or recalculate totals.
-export function prepareQuery(scores: Score[], query: Query) {
-  const filtered = resultsFor(scores, query.filters, query.drill);
+export function prepareQuery(scores: Score[], query: Query, collection?: CollectionIndex) {
+  const filtered = resultsFor(scores, query.filters, query.drill, collection);
   return {
     filtered,
     total: filtered.length,
@@ -91,6 +92,10 @@ export function queryPage(view: ReturnType<typeof prepareQuery>, query: Query) {
   return { ...summary, requestId: query.requestId, ids: rows.map((s) => s.id), rows };
 }
 
-export function queryLibrary(scores: Score[], query: Query): QueryResult {
-  return queryPage(prepareQuery(scores, query), query);
+export function queryLibrary(
+  scores: Score[],
+  query: Query,
+  collection?: CollectionIndex,
+): QueryResult {
+  return queryPage(prepareQuery(scores, query, collection), query);
 }

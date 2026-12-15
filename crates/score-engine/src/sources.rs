@@ -14,7 +14,7 @@ pub struct GameSource {
     pub songs: Option<String>,
 }
 impl GameSource {
-    /// Check the configured client database without reading any game records.
+    /// Check for a readable database or music-only stable installation.
     /// An unavailable installation remains configured for a future retry.
     #[must_use]
     pub fn is_readable(&self) -> bool {
@@ -24,13 +24,24 @@ impl GameSource {
             "lazer" => "client.realm",
             _ => return false,
         };
-        root.is_absolute() && osu_media::safe_file(root, Path::new(database)).is_some()
+        root.is_absolute()
+            && (osu_media::safe_file(root, Path::new(database)).is_some()
+                || (self.kind == "stable"
+                    && music_only(root, self.songs.as_deref().map(Path::new))))
     }
 
     pub(crate) fn available(&self) -> bool {
         let root = Path::new(&self.root);
         root.is_absolute() && osu_media::directory(root).is_some()
     }
+}
+pub(crate) fn music_only(root: &Path, songs: Option<&Path>) -> bool {
+    osu_media::directory(root).is_some()
+        && std::fs::symlink_metadata(root.join("scores.db"))
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        && (songs.and_then(osu_media::directory).is_some()
+            || osu_media::directory(&root.join("Songs")).is_some()
+            || osu_media::safe_file(root, Path::new("osu!.db")).is_some())
 }
 pub fn key(kind: &str, root: &Path) -> String {
     let full = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
@@ -105,8 +116,18 @@ pub fn save_edits(c: &Connection, sources: Vec<GameSource>) -> Result<Vec<GameSo
         if existing.contains(source) {
             continue;
         }
-        let db = root.join(file);
-        let metadata = std::fs::File::open(&db)
+        if source.kind == "stable"
+            && music_only(root, source.songs.as_deref().map(Path::new))
+            && source
+                .songs
+                .as_deref()
+                .is_none_or(|p| osu_media::directory(Path::new(p)).is_some())
+        {
+            continue;
+        }
+        let db = osu_media::safe_file(root, Path::new(file))
+            .ok_or_else(|| format!("folder {folder} needs an unlinked {file} file"))?;
+        let metadata = osu_media::open_file(&db)
             .and_then(|f| f.metadata())
             .map_err(|err| format!("cannot read {} in folder {folder} ({err})", db.display()))?;
         if !metadata.is_file() || metadata.len() == 0 {

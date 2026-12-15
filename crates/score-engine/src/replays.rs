@@ -103,7 +103,7 @@ pub(crate) fn refresh_lazer_with_control(
 }
 fn media_stamp(root: &Path) -> Result<String, String> {
     let stamp = library::stamp(&root.join("client.realm"))?;
-    Ok(format!("media-4:{}:{stamp}", root.display()))
+    Ok(format!("media-5:{}:{stamp}", root.display()))
 }
 
 fn refresh_one(path: &Path, root: &Path, control: &crate::scan::Controller) -> Result<(), String> {
@@ -115,11 +115,18 @@ fn refresh_one(path: &Path, root: &Path, control: &crate::scan::Controller) -> R
     if metadata(&c, &stamp_key).as_deref() == Some(&fingerprint) {
         return Ok(());
     }
-    let export = osu_lazer::media(root, || {
+    let (export, collections) = osu_lazer::media_and_collections(root, || {
         control.checkpoint("Indexing lazer media", 0, 0).is_err()
     })
     .map_err(|error| error.to_string())?;
     let tx = c.transaction().map_err(|e| e.to_string())?;
+    let collection_error = match collections {
+        Ok(lists) => {
+            crate::collections::lazer(&tx, &install, lists, control)?;
+            None
+        }
+        Err(err) => Some(err),
+    };
     tx.execute(
         "DELETE FROM replay_locations WHERE source_key=?1",
         [&install],
@@ -182,11 +189,13 @@ fn refresh_one(path: &Path, root: &Path, control: &crate::scan::Controller) -> R
         )
         .map_err(|e| e.to_string())?;
     }
-    tx.execute(
-        "INSERT OR REPLACE INTO metadata VALUES(?1,?2)",
-        [&stamp_key, &fingerprint],
-    )
-    .map_err(|e| e.to_string())?;
+    if collection_error.is_none() {
+        tx.execute(
+            "INSERT OR REPLACE INTO metadata VALUES(?1,?2)",
+            [&stamp_key, &fingerprint],
+        )
+        .map_err(|e| e.to_string())?;
+    }
     control.checkpoint("Saving lazer media", total, total)?;
     if media_stamp(root)? != fingerprint {
         return Err(
@@ -194,6 +203,9 @@ fn refresh_one(path: &Path, root: &Path, control: &crate::scan::Controller) -> R
         );
     }
     tx.commit().map_err(|e| e.to_string())?;
+    if let Some(err) = collection_error {
+        return Err(err.to_string());
+    }
     Ok(())
 }
 

@@ -1,4 +1,5 @@
 // Adapted from osu! Score Explorer d4c00c2 (GPL-3.0-only). See THIRD_PARTY_NOTICES.md.
+import { CollectionIndex, collectionMatch } from './collection.ts';
 import { indexImportedNames, updateLinkedSearches } from './accountLinks.ts';
 import {
   attemptHistory,
@@ -38,6 +39,7 @@ export type ScanResult = {
 type Relink = { player: string; searches: string | null; lists: RetryLists };
 type Identity = { accounts: PlayerAccount[]; assignments: [string, number | null][] };
 type Comparison = Parameters<typeof pageComparison>[1] & {
+  collection?: Filters['collection'];
   left: string;
   right: string;
   mode: string;
@@ -66,6 +68,7 @@ export class ScoreStore {
   private scores: Score[] = [];
   private positions = new Map<string, number>();
   private rated = 0;
+  private collection?: CollectionIndex;
   private view?: { key: string; result: ReturnType<typeof prepareQuery> };
   private comparison?: { key: string; rows: ReturnType<typeof groupComparison> };
 
@@ -112,6 +115,7 @@ export class ScoreStore {
     }
     const players = this.players(accounts, scores);
     this.invalidate();
+    this.collection = undefined;
     this.scores = scores;
     this.positions = positions;
     this.rated = rated;
@@ -233,11 +237,18 @@ export class ScoreStore {
         playerId: s.playerId,
       };
       this.rated += Number(updated.stars !== null) - Number(s.stars !== null);
+      if (updated.mapHash !== s.mapHash) this.collection?.update(index, updated.mapHash);
       this.scores[index] = updated;
       changed = true;
     }
     if (changed) this.invalidate();
     return { changed, rated: this.rated };
+  }
+
+  // ScoreClient transfers an ArrayBuffer in the first argument.
+  setCollection(bytes: ArrayBuffer, id: string, revision: string, count: number) {
+    this.collection = new CollectionIndex(bytes, id, revision, count, this.scores);
+    this.invalidate();
   }
 
   query(query: Query) {
@@ -249,12 +260,15 @@ export class ScoreStore {
       query.bucket,
       query.unique,
     ]);
-    if (this.view?.key !== key) this.view = { key, result: prepareQuery(this.scores, query) };
+    if (this.view?.key !== key)
+      this.view = { key, result: prepareQuery(this.scores, query, this.collection) };
     return queryPage(this.view.result, query);
   }
 
   rank(filters: Filters, id: string) {
-    return resultsFor(this.scores, filters).findIndex((row) => row.id === id);
+    return resultsFor(this.scores, filters, null, this.collection).findIndex(
+      (row) => row.id === id,
+    );
   }
 
   lookup(ids: string[]) {
@@ -279,12 +293,15 @@ export class ScoreStore {
   }
 
   compare(query: Comparison) {
-    const key = JSON.stringify([query.left, query.right, query.mode]);
-    if (this.comparison?.key !== key)
+    const key = JSON.stringify([query.left, query.right, query.mode, query.collection]);
+    if (this.comparison?.key !== key) {
+      const matches = collectionMatch(query.collection, this.collection);
+      const scores = matches ? this.scores.filter((_, i) => matches(i)) : this.scores;
       this.comparison = {
         key,
-        rows: groupComparison(this.scores, query.left, query.right, query.mode),
+        rows: groupComparison(scores, query.left, query.right, query.mode),
       };
+    }
     return pageComparison(this.comparison.rows, query);
   }
 
@@ -297,7 +314,7 @@ export class ScoreStore {
   }
 
   export(filters: Filters, drill: Drill | null, romanized: boolean) {
-    const rows = resultsFor(this.scores, filters, drill);
+    const rows = resultsFor(this.scores, filters, drill, this.collection);
     return { csv: csv(rows, romanized), count: rows.length };
   }
 }

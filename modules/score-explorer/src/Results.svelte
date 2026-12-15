@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import {
     Button,
     Field,
     HistoryChart,
+    LabelValue,
     Icon,
     Layout,
     Note,
@@ -29,6 +31,14 @@
     session: LibrarySession;
     play: (score: Score) => Promise<boolean>;
   } = $props();
+  // The shared player can discover new sources or refresh collections while
+  // Score Explorer is mounted. Defer refreshing an open play until it closes.
+  function syncCollections() {
+    const current = view;
+    if (session.busy !== 'Scanning scores' && !current.details && current.collections.outdated)
+      untrack(() => current.reloadCollections());
+  }
+  $effect(syncCollections);
   let search = $state<HTMLInputElement | null>(null);
   let filters = $state<Filters>();
   const titles = {
@@ -113,6 +123,33 @@
 {#if view.notice}<Note live>{view.notice}</Note>{/if}
 {#if view.section === 'scores'}
   <Filters {view} bind:search bind:this={filters} />
+{:else if view.filters.collection && view.section !== 'retry'}
+  <Layout kind="row">
+    <Button
+      variant="secondary"
+      size="sm"
+      aria-label="Remove collection filter"
+      onclick={() => view.patch({ collection: null })}
+    >
+      <LabelValue truncate size="tiny" tone="accent">
+        {view.filters.collection.exclude ? 'Outside ' : 'In '}{view.filters.collection.label}
+      </LabelValue>
+      <Icon name="X" size={14} />
+    </Button>
+  </Layout>
+{/if}
+{#if view.collectionError}
+  <StateView kind="error" title="Collection unavailable" description={view.collectionError}>
+    {#snippet action()}
+      <Layout kind="row">
+        <Button variant="outline" onclick={() => view.reloadCollections()}>Try again</Button>
+        <Button variant="outline" onclick={() => view.patch({ collection: null })}>
+          Clear collection
+        </Button>
+      </Layout>
+    {/snippet}
+  </StateView>
+{:else if view.section === 'scores'}
   <Plays {view} {play} reset={() => filters?.reset()} />
 {:else if view.section === 'retry'}
   <Note>

@@ -165,6 +165,7 @@ fn optional(root: &Path, digest: &mut Option<String>) -> Result<(), Error> {
 
 pub(crate) trait Export: Sized {
     const ARG: &'static str;
+    const FILE: &'static str = "export.ndjson";
     fn new(schema: u64) -> Self;
     fn push(&mut self, root: &Path, line: &[u8]) -> Result<(), Error>;
 }

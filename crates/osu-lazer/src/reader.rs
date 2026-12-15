@@ -1,7 +1,9 @@
 //! Launch only the packaged helper with a private working directory.
 use crate::{
-    Error, checkpoint,
+    Collection, Error, checkpoint,
+    collection::CollectionExport,
     export::{self, Export},
+    realm,
     snapshot::Source,
 };
 use std::{
@@ -93,13 +95,19 @@ fn run(
     }
 }
 
-pub(crate) fn read<T: Export>(
+pub(crate) fn read<T: Export>(root: &Path, cancelled: impl FnMut() -> bool) -> Result<T, Error> {
+    snapshot(root, cancelled, |scratch, cancel| {
+        helper(root, scratch, cancel)
+    })
+}
+
+pub(crate) fn snapshot<T, F: FnMut() -> bool>(
     root: &Path,
-    mut cancelled: impl FnMut() -> bool,
+    mut cancelled: F,
+    read: impl FnOnce(&Path, &mut F) -> Result<T, Error>,
 ) -> Result<T, Error> {
     checkpoint(&mut cancelled)?;
     let mut source = Source::open(root)?;
-    let dir = runtime()?;
     let mut builder = tempfile::Builder::new();
     builder.prefix("toolbox-lazer-");
     #[cfg(unix)]
@@ -110,15 +118,35 @@ pub(crate) fn read<T: Export>(
     let scratch = builder.tempdir().map_err(|_| Error::Workspace)?;
     source.copy(scratch.path(), &mut cancelled)?;
     checkpoint(&mut cancelled)?;
-    run(&dir, scratch.path(), T::ARG, &mut cancelled)?;
-    let path = scratch.path().join("export.ndjson");
-    let output = osu_media::open_file(&path).map_err(|_| Error::Workspace)?;
-    if output.metadata().map_err(|_| Error::Workspace)?.len() > export::MAX_OUTPUT {
-        return Err(Error::Limit);
-    }
-    let result = export::decode(BufReader::new(output), root, &mut cancelled)?;
+    let result = read(scratch.path(), &mut cancelled)?;
     source.verify()?;
     checkpoint(&mut cancelled)?;
     scratch.close().map_err(|_| Error::Workspace)?;
     Ok(result)
+}
+
+pub(crate) fn helper<T: Export>(
+    root: &Path,
+    scratch: &Path,
+    cancelled: &mut impl FnMut() -> bool,
+) -> Result<T, Error> {
+    run(&runtime()?, scratch, T::ARG, cancelled)?;
+    let output = osu_media::open_file(&scratch.join(T::FILE)).map_err(|_| Error::Workspace)?;
+    if output.metadata().map_err(|_| Error::Workspace)?.len() > export::MAX_OUTPUT {
+        return Err(Error::Limit);
+    }
+    export::decode(BufReader::new(output), root, cancelled)
+}
+
+pub(crate) fn collections(
+    root: &Path,
+    scratch: &Path,
+    cancelled: &mut impl FnMut() -> bool,
+) -> Result<Vec<Collection>, Error> {
+    let file =
+        osu_media::open_file(&scratch.join("snapshot.realm")).map_err(|_| Error::Workspace)?;
+    match realm::read(file, cancelled) {
+        Err(Error::Schema) => helper::<CollectionExport>(root, scratch, cancelled)?.finish(),
+        result => result,
+    }
 }

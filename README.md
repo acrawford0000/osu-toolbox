@@ -4,7 +4,7 @@
 
 ![Score Explorer in Explorer Dark](tests/score-explorer.spec.ts-snapshots/explorer-dark-win32.png)
 
-Score Explorer opens play details over the current page. Choose **Play song** to start listening. Audio continues while you use other apps in the same Toolbox window. The sample includes original demo music.
+Choose **Browse music** in the Toolbox sidebar to [search songs or shuffle a collection](docs/music.md), even if you have never saved a score. Open a play in Score Explorer and choose **Play song** to switch tracks. Audio continues across apps in the same window. Use **Filters → Collection** to include or exclude exact difficulties.
 
 ## Run it
 

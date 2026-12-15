@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Button, Dialog, Field, Icon, Layout, Note, Select } from '@osu-toolbox/ui';
-  import { formatTable, scoreMods } from '@osu-toolbox/score-queries';
+  import { defaultFilters, formatTable, scoreMods } from '@osu-toolbox/score-queries';
   import type { LibrarySession } from './library.svelte';
   import { pageSizes, type Workspace } from './workspace.svelte';
   import { pp, acc, reason } from './play';
@@ -10,6 +10,7 @@
   let exporting = $state(false);
   let status = $state('');
   let pending = $state(false);
+  let canExport = $derived(!view.loading && !!view.result?.total);
   async function output(copy: boolean) {
     pending = true;
     status = '';
@@ -107,7 +108,7 @@
         <Button
           variant="ghost"
           onclick={() => {
-            view.patch(saved.filters);
+            view.patch({ ...defaultFilters, ...saved.filters });
             searches = false;
           }}
         >
@@ -140,12 +141,12 @@
     icon="Download"
     title="Export results"
     description="Export all filtered plays as CSV, or copy this page as a text table."
-    disabled={view.loading || !view.result?.total}
+    disabled={!canExport}
   >
-    <Button disabled={pending} onclick={() => output(false)}>
+    <Button disabled={pending || !canExport} onclick={() => output(false)}>
       <Icon name="Download" />Export CSV
     </Button>
-    <Button variant="outline" disabled={pending} onclick={() => output(true)}>
+    <Button variant="outline" disabled={pending || !canExport} onclick={() => output(true)}>
       <Icon name="Copy" />Copy page
     </Button>
     <Note live>{pending ? 'Preparing export…' : status}</Note>

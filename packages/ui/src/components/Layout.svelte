@@ -21,6 +21,7 @@
       | 'comparison'
       | 'center'
       | 'pair'
+      | 'field-action'
       | 'options'
       | 'heading';
     children: Snippet;
@@ -30,6 +31,7 @@
 <div
   class={[
     'min-w-0',
+    kind === 'field-action' && 'grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-end',
     kind === 'pair' &&
       'grid grid-cols-1 min-[24rem]:grid-cols-[minmax(0,1fr)_auto] gap-2 items-center',
     kind === 'options' &&

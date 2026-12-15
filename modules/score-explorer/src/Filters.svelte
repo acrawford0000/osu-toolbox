@@ -17,6 +17,38 @@
   let { view, search = $bindable(null) }: { view: Workspace; search?: HTMLInputElement | null } =
     $props();
   let f = $derived(view.filters);
+  let open = $state(false);
+  let collections = $derived(view.collections);
+  let selection = $derived(
+    collections.items.find(
+      (item) => item.id === f.collection?.id && item.revision === f.collection.revision,
+    ),
+  );
+  let options = $derived([
+    { value: '', label: 'All beatmaps' },
+    ...(f.collection && !selection
+      ? [{ value: 'unavailable', label: 'Unavailable · ' + f.collection.label }]
+      : []),
+    ...collections.items.map((item) => ({
+      value: item.id,
+      label: item.label + ' (' + item.count.toLocaleString() + ')',
+    })),
+  ]);
+
+  function selectCollection(id: string) {
+    const item = collections.items.find((choice) => choice.id === id);
+    if (!item && id) return;
+    view.patch({
+      collection: item
+        ? {
+            id: item.id,
+            revision: item.revision,
+            label: item.label,
+            exclude: f.collection?.exclude ?? false,
+          }
+        : null,
+    });
+  }
   let active = $derived(
     criteria(f, presets.find((p) => p.value === f.preset)?.label ?? 'All plays'),
   );
@@ -82,6 +114,13 @@
   />
   <Dialog
     trigger="Filters"
+    bind:open={
+      () => open,
+      (value) => {
+        open = value;
+        if (value) void collections.list();
+      }
+    }
     variant="outline"
     wide
     title="Filters"
@@ -104,6 +143,70 @@
           () => (f.bestPerMap ? 'best' : 'all'), (v) => setValue('bestPerMap', v === 'best')
         }
       />
+      <Layout kind={collections.canRefresh ? 'field-action' : 'tight'}>
+        <Select
+          label="Collection"
+          {options}
+          disabled={collections.refreshing ||
+            collections.loading ||
+            (!collections.items.length && !f.collection)}
+          bind:value={() => selection?.id ?? (f.collection ? 'unavailable' : ''), selectCollection}
+        />
+        {#if collections.canRefresh}
+          <Button
+            variant="outline"
+            aria-label="Refresh collections"
+            title="Refresh collections without rescanning scores or songs"
+            disabled={collections.refreshing || collections.loading}
+            onclick={() => collections.refresh()}
+          >
+            <Icon name="RefreshCw" />
+          </Button>
+        {/if}
+      </Layout>
+      <Select
+        label="Collection filter"
+        options={[
+          { value: 'include', label: 'Include only' },
+          { value: 'exclude', label: 'Exclude' },
+        ]}
+        disabled={!f.collection || !selection}
+        bind:value={
+          () => (f.collection?.exclude ? 'exclude' : 'include'),
+          (value) => {
+            if (f.collection)
+              view.patch({ collection: { ...f.collection, exclude: value === 'exclude' } });
+          }
+        }
+      />
+    </Layout>
+    {#if collections.refreshError}<p role="alert">{collections.refreshError}</p>{/if}
+    {#if collections.refreshing}
+      <Note live>Refreshing collections…</Note>
+    {:else if collections.loading}
+      <Note live>Loading collections…</Note>
+    {:else if view.collectionError || collections.problem}
+      <Layout kind="row">
+        <p role="alert">{view.collectionError || collections.problem}</p>
+        <Button variant="outline" size="sm" onclick={() => view.reloadCollections()}>
+          Try again
+        </Button>
+      </Layout>
+    {:else if !collections.items.length}
+      <Note>
+        No collections found. Add an osu!stable or osu!lazer installation and refresh the music
+        library.
+      </Note>
+    {:else if f.collection && !collections.refreshMessage}
+      <Note>
+        Collections match exact beatmap revisions across stable and lazer. Source filters apply to
+        the plays.
+      </Note>
+    {/if}
+    {#if collections.refreshMessage && !collections.loading}<Note live>
+        {collections.refreshMessage}
+      </Note>{/if}
+    <Layout kind="grid">
       <Select
         label="Mods"
         options={[{ value: '', label: 'Any mods' }, ...choices(view.summary.modChoices)]}
@@ -144,7 +247,11 @@
     </Layout>
     <Layout kind="between">
       <Note live>
-        {view.loading ? 'Filtering…' : (view.result?.total ?? 0) + ' matching plays'}
+        {view.loading
+          ? 'Filtering…'
+          : view.result?.total === 1
+            ? '1 matching play'
+            : (view.result?.total ?? 0) + ' matching plays'}
       </Note><Button variant="outline" onclick={reset}>Reset filters</Button>
     </Layout>
   </Dialog>
@@ -186,7 +293,7 @@
         {view.loading
           ? 'Searching…'
           : (view.result?.total ?? 0).toLocaleString() +
-            ' plays' +
+            (view.result?.total === 1 ? ' play' : ' plays') +
             (f.preset === 'oneMiss' ? ' with exactly one miss' : '')}
       </strong>
     </LabelValue>

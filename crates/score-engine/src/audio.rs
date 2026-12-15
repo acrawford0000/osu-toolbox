@@ -18,7 +18,26 @@ impl crate::Profile {
         let Some(track) = track_details(&self.path, id)? else {
             return Ok(None);
         };
-        let bytes = osu_media::read_file(&track.path, MAX_TRACK_BYTES)?;
+        Self::read_audio(&track.path)
+    }
+
+    /// Read one local audio file by its exact difficulty revision, even without any play.
+    ///
+    /// # Errors
+    /// Rejects invalid IDs, missing permissions, oversized files or unknown media.
+    pub fn song_bytes(&self, id: &str) -> Result<Option<Vec<u8>>, crate::Error> {
+        if osu_source::revision_md5(id).is_none() {
+            return Err("Invalid song reference".to_string().into());
+        }
+        let db = self.music_reader()?;
+        let Some(path) = indexed_path(&db, id)? else {
+            return Ok(None);
+        };
+        Self::read_audio(&path)
+    }
+
+    fn read_audio(path: &Path) -> Result<Option<Vec<u8>>, crate::Error> {
+        let bytes = osu_media::read_file(path, MAX_TRACK_BYTES)?;
         // Lazer stores files by hash without an extension. An untrusted map's
         // audio reference alone must not turn a file into a media response.
         if bytes.starts_with(b"ID3")
@@ -33,6 +52,13 @@ impl crate::Profile {
             Err(crate::Error::Operation("Unrecognized audio file".into()))
         }
     }
+}
+
+fn indexed_path(db: &Connection, hash: &str) -> Result<Option<PathBuf>, String> {
+    let roots = maps::media_roots(db)?;
+    maps::find_cached(db, &hash.to_ascii_lowercase(), |map| {
+        maps::resolve_cached(&roots, Some(&map.root), Path::new(map.audio.as_ref()?))
+    })
 }
 
 #[cfg(test)]
@@ -74,13 +100,8 @@ pub fn track_details(path: &Path, id: &str) -> Result<Option<Track>, String> {
         None => name,
     };
     let track = |path| Ok(Some(Track { path, title }));
-    let roots = maps::media_roots(&c)?;
-    for map in maps::cached(&c, &hash.to_ascii_lowercase())? {
-        if let Some(audio) = map.audio
-            && let Some(file) = maps::resolve_cached(&roots, Some(&map.root), Path::new(&audio))
-        {
-            return track(file);
-        }
+    if let Some(file) = indexed_path(&c, &hash)? {
+        return track(file);
     }
     let indexed: bool = c
         .query_row(

@@ -91,6 +91,8 @@ Use `HistoryChart` for navigable time series with independent observations and e
 
 ## Playback and details
 
-Use the shared `AudioPlayer` with the per-window `playback` controller. The controller owns the audio element and object URL independently of the active view, keeping the same track, position and volume across app changes. Apps offering music set `showPlayer` on AppShell to show idle controls. Cancel pending requests on leaving, while retaining an already playing track. No raw paths leave native code. The user can float, move and dock a player inside the current window.
+Use the shared `AudioPlayer` with the per-window `playback` controller. The controller owns the audio element and object URL independently of the active view, keeping the same track, position and volume across app changes. The host configures `playback.configure(music)` once. Every AppShell with a configured provider shows **Browse music** even before a track is selected. Pass an indexed `Song` to `playback.playSong(song)` from any program. Routes must keep pending requests alive. Use Stop or a newer selection to cancel. See [the shared contract](docs/music.md). No raw paths leave native code. The user can float, move and dock a player inside the current window.
+
+Use `Layout kind="field-action"` for a labeled field with a bottom-aligned action such as Refresh collections.
 
 Use `Modal` when many existing triggers share one controlled, scrollable detail view. Keep the original results mounted, return focus to the opener and support Escape. Use `Dialog` for a confirmation or a single dedicated trigger. See the History showcase.

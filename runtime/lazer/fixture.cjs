@@ -58,8 +58,65 @@ const schema = [
   },
 ];
 if (scenario === 'unsupported') schema.pop();
+const onlyCollections = ['collection-only', 'collection-fallback', 'collection-edit'].includes(
+  scenario,
+);
+if (onlyCollections) schema.length = 0;
+if (scenario !== 'no-collections')
+  schema.push({
+    name: 'BeatmapCollection',
+    primaryKey: 'ID',
+    properties: {
+      ID: 'uuid',
+      Name: 'string?',
+      BeatmapMD5Hashes: 'string?[]',
+      LastModified: 'date',
+      ...(scenario === 'collection-fallback' ? { Extra: 'int?' } : {}),
+    },
+  });
 const realm = new Realm({ path: client, schemaVersion: 42, schema });
-if (!['empty', 'unsupported'].includes(scenario))
+if (!['empty', 'unsupported', 'no-collections'].includes(scenario))
+  realm.write(() => {
+    const name = '練習 🎵';
+    const row = {
+      ID: new Realm.BSON.UUID('01234567-89ab-4def-89ab-000000000001'),
+      Name: name,
+      BeatmapMD5Hashes: ['e'.repeat(32), '0'.repeat(32), 'E'.repeat(32)],
+      LastModified: new Date('2025-01-01T00:00:00.123Z'),
+    };
+    if (onlyCollections)
+      row.BeatmapMD5Hashes = Array.from({ length: 10_001 }, (_, i) =>
+        i.toString(16).padStart(32, '0'),
+      );
+    if (scenario === 'bad-member') row.BeatmapMD5Hashes[1] = 'g'.repeat(32);
+    if (scenario === 'null-member') row.BeatmapMD5Hashes[1] = null;
+    if (scenario === 'null-name') row.Name = null;
+    if (scenario === 'large-name') row.Name = 'x'.repeat(16 * 1024 + 1);
+    if (scenario === 'long-name') row.Name = '曲'.repeat(5000);
+    realm.create('BeatmapCollection', row);
+    realm.create('BeatmapCollection', {
+      ...row,
+      ID: new Realm.BSON.UUID('01234567-89ab-4def-89ab-000000000002'),
+      Name: name,
+      BeatmapMD5Hashes: [],
+    });
+    if (scenario === 'collection-edit')
+      for (let i = 3; i <= 301; ++i)
+        realm.create('BeatmapCollection', {
+          ...row,
+          ID: new Realm.BSON.UUID('01234567-89ab-4def-89ab-' + i.toString(16).padStart(12, '0')),
+          Name: 'Batch ' + i,
+          BeatmapMD5Hashes: [],
+        });
+  });
+if (scenario === 'collection-edit')
+  realm.write(() => {
+    const rows = realm.objects('BeatmapCollection');
+    rows[0].Name = 'Renamed';
+    rows[0].BeatmapMD5Hashes.splice(2, 100);
+    realm.delete(rows[1]);
+  });
+if (!onlyCollections && !['empty', 'unsupported'].includes(scenario))
   realm.write(() => {
     const file = (Filename, marker) => ({ Filename, File: { Hash: marker.repeat(64) } });
     const map = realm.create('Beatmap', {

@@ -7,8 +7,15 @@ const covers = import.meta.glob<string>('./art/*.svg', {
   query: '?url',
   import: 'default',
 });
+// The demo music library assigns the first eight map revisions to the cover
+// scores and reserves revision 9 for a song without any plays.
+function sampleHash(number: number) {
+  return number.toString(16).padStart(32, '0');
+}
 export function illustration(s: Score) {
-  return covers['./art/' + s.mapHash.slice(4).split('-')[0] + '.svg'];
+  const revision = Number.parseInt(s.mapHash, 16);
+  const cover = revision >= 10 ? (revision - 10 + 3) % fictional.length : revision - 1;
+  return revision < 75 ? covers['./art/' + cover + '.svg'] : undefined;
 }
 
 // The same invented scores were used in the Tauri reference and all three mockups.
@@ -17,7 +24,7 @@ export function preview() {
     const source = d.source === 'lazer' ? 'lazer' : 'stable';
     return {
       id: 'cover-' + d.i,
-      mapHash: 'art-' + d.i,
+      mapHash: sampleHash(1 + d.i),
       player: 'Nori',
       mode: 0,
       source,
@@ -65,7 +72,7 @@ export function preview() {
     artistRomanized: s.artistRomanized ?? undefined,
     titleRomanized: s.titleRomanized ?? undefined,
     status: 'sample',
-    mapHash: 'extra-' + (i % 8),
+    mapHash: sampleHash(75 + (i % 8)),
     hasArtwork: false,
   }));
   // Two full 36-play pages plus a partial page exercise browsing without a game install.
@@ -91,7 +98,7 @@ export function preview() {
     return {
       ...score,
       id: 'archive-' + i,
-      mapHash: 'art-' + artwork + '-' + i,
+      mapHash: sampleHash(10 + i),
       title:
         ['Glass', 'Azure', 'Quiet', 'Hidden', 'Silver'][Math.floor(i / places.length)] +
         ' ' +

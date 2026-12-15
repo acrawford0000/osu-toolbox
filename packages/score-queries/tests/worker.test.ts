@@ -52,5 +52,27 @@ test(
     assert.ok('error' in unknown);
     const lookup = await send({ id: 5, method: 'lookup', args: [['demo-0']] });
     assert.deepEqual(lookup, { id: 5, value: [rows[0]] });
+
+    const collection = { id: 'a', revision: 'r1', label: 'Practice', exclude: false };
+    const mapHash = '00000000000000000000000000000001';
+    const members = new Uint8Array(16);
+    members[15] = 1;
+    await send({ id: 6, method: 'closed', args: [[{ ...rows[0]!, mapHash }]] });
+    const installed = await send(
+      {
+        id: 7,
+        method: 'setCollection',
+        args: [members.buffer, collection.id, collection.revision, 1],
+      },
+      [members.buffer],
+    );
+    assert.equal(members.byteLength, 0);
+    assert.equal('error' in installed, false);
+    const filtered = await send({
+      id: 8,
+      method: 'query',
+      args: [{ ...query, page: 0, filters: { ...query.filters, collection } }],
+    });
+    assert.partialDeepStrictEqual(filtered, { value: { total: 1, ids: ['demo-0'] } });
   },
 );

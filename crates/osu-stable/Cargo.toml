@@ -1,6 +1,6 @@
 [package]
 name = "osu-stable"
-description = "Bounded binary input for osu!stable scores.db, osu!.db and .osr replays"
+description = "Bounded binary input for osu!stable scores.db, osu!.db, collection.db and .osr replays"
 version = "0.1.0"
 license = "GPL-3.0-only"
 edition.workspace = true
@@ -9,10 +9,11 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "adapter"
-capabilities = { stable-scores = "osu_stable::scores", stable-catalog = "osu_stable::catalog", stable-replay = "osu_stable::replay" }
-keywords = ["stable-db", "listing", "beatmaps", "scorelist", "replay", "osr", "osu-db", "parser"]
+capabilities = { stable-collections = "osu_stable::collections", stable-scores = "osu_stable::scores", stable-catalog = "osu_stable::catalog", stable-replay = "osu_stable::replay" }
+keywords = ["stable-db", "collection.db", "listing", "beatmaps", "scorelist", "replay", "osr", "osu-db", "parser"]
 
 [dependencies]
+osu-source = { path = "../osu-source" }
 osu-db = { version = "=0.2.1", default-features = false }
 osu-media = { path = "../osu-media" }
 thiserror = "2"

@@ -151,11 +151,14 @@ pub(super) fn restore(path: &Path, ctl: &Controller) -> Result<(), String> {
 }
 
 fn available(c: &Connection, roots: &HashSet<PathBuf>, hash: &str) -> Result<bool, String> {
-    Ok(maps::cached(c, hash)?
-        .iter()
-        .filter_map(|map| maps::resolve_cached(roots, Some(&map.root), Path::new(&map.path)))
-        .filter_map(|file| osu_media::read_map(&file).ok())
-        .any(|bytes| format!("{:x}", md5::compute(&bytes)).eq_ignore_ascii_case(hash)))
+    Ok(maps::find_cached(c, hash, |map| {
+        let file = maps::resolve_cached(roots, Some(&map.root), Path::new(&map.path))?;
+        let bytes = osu_media::read_map(&file).ok()?;
+        format!("{:x}", md5::compute(&bytes))
+            .eq_ignore_ascii_case(hash)
+            .then_some(())
+    })?
+    .is_some())
 }
 
 fn start(

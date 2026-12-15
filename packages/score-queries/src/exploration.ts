@@ -69,6 +69,8 @@ export function criteria(f: Filters, preset: string) {
   }
   if (f.search) add(`“${f.search}”`, 'search');
   if (f.preset !== 'all') add(preset, 'preset');
+  if (f.collection)
+    add((f.collection.exclude ? 'Outside ' : 'In ') + f.collection.label, 'collection');
   if (!f.includeStable) add('No stable', 'includeStable');
   if (!f.includeLazer) add('No lazer', 'includeLazer');
   if (f.mod) add(`${f.modMatch} ${f.mod}`, 'mod');

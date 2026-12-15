@@ -9,10 +9,11 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "adapter"
-capabilities = { score-worker = "score_engine::Profile::worker_snapshot", track-bytes = "score_engine::Profile::track_bytes", score-library = "score_engine::Profile", score-scan = "score_engine::Profile::scan", performance = "score_engine::Profile::calculate", map-recovery = "score_engine::Profile::recover", local-replays = "score_engine::Profile::local_replays", replay-export = "score_engine::Service::Export", audio-track = "score_engine::Service::Track", artwork = "score_engine::Profile::artwork", account-links = "score_engine::Service::Accounts" }
-keywords = ["stable", "lazer", "scores.db", "client.realm", "sources", "scan", "profiles", "osu!.db", "sqlite", "calculators", "pp", "replays", "audio", "artwork", "downloads", "recovery"]
+capabilities = { song-search = "score_engine::Profile::songs", map-audio = "score_engine::Profile::song_bytes", collection-refresh = "score_engine::Profile::refresh_collections", collection-index = "score_engine::Profile::collections", collection-members = "score_engine::Profile::collection_members", music-refresh = "score_engine::Profile::refresh_music", score-worker = "score_engine::Profile::worker_snapshot", track-bytes = "score_engine::Profile::track_bytes", score-library = "score_engine::Profile", score-scan = "score_engine::Profile::scan", performance = "score_engine::Profile::calculate", map-recovery = "score_engine::Profile::recover", local-replays = "score_engine::Profile::local_replays", replay-export = "score_engine::Service::Export", audio-track = "score_engine::Service::Track", artwork = "score_engine::Profile::artwork", account-links = "score_engine::Service::Accounts" }
+keywords = ["stable", "lazer", "scores.db", "client.realm", "sources", "scan", "profiles", "playlists", "collections", "song search", "shuffle", "music queue", "osu!.db", "sqlite", "calculators", "pp", "replays", "audio", "artwork", "downloads", "recovery"]
 
 [dependencies]
+osu-source = { path = "../osu-source" }
 osu-api = { path = "../osu-api" }
 osu-media = { path = "../osu-media" }
 osu-lazer = { path = "../osu-lazer" }

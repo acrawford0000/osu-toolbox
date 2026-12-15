@@ -103,7 +103,7 @@ impl<'a> Input<'a> {
         Ok(hash)
     }
 
-    fn text(&mut self) -> Result<Option<&'a str>, Error> {
+    pub(super) fn text(&mut self) -> Result<Option<&'a str>, Error> {
         match self.byte()? {
             0 => return Ok(None),
             0x0b => (),

@@ -21,6 +21,7 @@ import {
 import type { Desktop, RemoteReplay } from './desktop';
 import { storage, reason, type SavedSearch } from './play';
 import { illustration } from './preview';
+import { ScoreCollections } from './collections.svelte';
 
 type Attempts = ReturnType<ScoreStore['attempts']>;
 export type Kind = 'managed' | 'sample' | 'closed';
@@ -43,6 +44,8 @@ function readLists() {
 
 export class Workspace {
   readonly client: ScoreClient;
+  readonly collections: ScoreCollections;
+  collectionError = $state('');
   readonly kind: Kind;
   readonly desktop?: Desktop;
   readonly summary: LibrarySummary;
@@ -110,6 +113,7 @@ export class Workspace {
     desktop?: Desktop,
   ) {
     this.client = client;
+    this.collections = new ScoreCollections(client, kind === 'sample');
     this.kind = kind;
     this.summary = summary;
     this.calculator = calculator;
@@ -125,6 +129,7 @@ export class Workspace {
     this.navigationId++;
     this.mediaId++;
     clearTimeout(this.timer);
+    this.collections.dispose();
     this.client.close();
     this.releaseImages();
   }
@@ -266,10 +271,27 @@ export class Workspace {
     const job = ++this.queryId;
     this.loading = true;
     this.error = '';
+    this.collectionError = '';
     try {
+      if (this.section === 'retry') return;
+      const collection = this.filters.collection;
+      if (collection) {
+        try {
+          await this.collections.prepare(collection);
+        } catch (error) {
+          if (job === this.queryId) {
+            this.clearResults();
+            this.collectionError =
+              error instanceof Error ? error.message : 'Could not read this collection.';
+          }
+          return;
+        }
+        if (job !== this.queryId) return;
+      }
       if (this.section === 'compare') {
         this.comparison = undefined;
         const result = await this.client.request('compare', {
+          collection,
           left: this.filters.player,
           right: this.playerB,
           mode: this.filters.mode,
@@ -297,7 +319,20 @@ export class Workspace {
       if (job === this.queryId) this.loading = false;
     }
   }
+  private clearResults() {
+    this.comparison = undefined;
+    this.result = undefined;
+    void this.media([]);
+  }
+  reloadCollections() {
+    void this.collections.list(true);
+    if (this.filters.collection) {
+      this.clearResults();
+      void this.refresh(this.page);
+    }
+  }
   patch(patch: Partial<Filters>, delay = false) {
+    if (patch.collection && patch.collection !== this.filters.collection) this.clearResults();
     this.filters = { ...this.filters, ...patch };
     this.notice = '';
     if (delay) {

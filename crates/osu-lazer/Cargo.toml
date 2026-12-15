@@ -1,6 +1,6 @@
 [package]
 name = "osu-lazer"
-description = "Read osu!lazer client.realm snapshots, score metadata and replay or media references"
+description = "Read osu!lazer client.realm snapshots, collections, scores and media references"
 version = "0.1.0"
 license = "GPL-3.0-only"
 edition.workspace = true
@@ -9,11 +9,12 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "adapter"
-capabilities = { lazer-scores = "osu_lazer::scores", lazer-media = "osu_lazer::media", lazer-store = "osu_lazer::store_file" }
-keywords = ["lazer-db", "realm", "client.realm", "snapshot", "scores", "replays", "audio", "artwork"]
+capabilities = { lazer-scores = "osu_lazer::scores", lazer-media = "osu_lazer::media", lazer-store = "osu_lazer::store_file", lazer-collections = "osu_lazer::collections", lazer-media-collections = "osu_lazer::media_and_collections" }
+keywords = ["lazer-db", "realm", "client.realm", "snapshot", "scores", "replays", "audio", "artwork", "collection", "beatmap", "md5"]
 
 [dependencies]
 osu-media = { path = "../osu-media" }
+osu-source = { path = "../osu-source" }
 same-file = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

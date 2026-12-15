@@ -21,6 +21,7 @@ const LOCAL_ONLY: &str = "Choose a local file or folder.";
 #[derive(Default)]
 pub struct Managed {
     profile: Mutex<Option<Arc<Profile>>>,
+    calculator_started: Mutex<bool>,
     picker: Mutex<()>,
     media: Mutex<()>,
     replay_reader: Mutex<()>,
@@ -28,13 +29,22 @@ pub struct Managed {
 
 impl Managed {
     fn open(&self, home: &Path) -> Reply<Arc<Profile>> {
+        let profile = self.open_media(home)?;
+        let mut started = self.calculator_started.lock().map_err(|_| STORAGE)?;
+        if !*started {
+            profile.calculate().map_err(safe_error(STORAGE))?;
+            *started = true;
+        }
+        Ok(profile)
+    }
+
+    // Opening the player alone never starts a score calculation backlog.
+    fn open_media(&self, home: &Path) -> Reply<Arc<Profile>> {
         let mut slot = self.profile.lock().map_err(|_| STORAGE)?;
         if let Some(profile) = slot.as_ref() {
             return Ok(Arc::clone(profile));
         }
         let profile = Arc::new(Profile::open(home).map_err(safe_error(STORAGE))?);
-        // Recheck the local calculation backlog, respecting any saved hold.
-        profile.calculate().map_err(safe_error(STORAGE))?;
         *slot = Some(Arc::clone(&profile));
         Ok(profile)
     }
@@ -70,6 +80,18 @@ async fn library<T: Send + 'static>(
     blocking(window, move |state, window| {
         let home = window.path().app_local_data_dir().map_err(|_| STORAGE)?;
         let profile = state.open(&home)?;
+        task(&profile, state, window)
+    })
+    .await
+}
+
+async fn media_library<T: Send + 'static>(
+    window: Window,
+    task: impl FnOnce(&Profile, &Managed, &Window) -> Reply<T> + Send + 'static,
+) -> Reply<T> {
+    blocking(window, move |state, window| {
+        let home = window.path().app_local_data_dir().map_err(|_| STORAGE)?;
+        let profile = state.open_media(&home)?;
         task(&profile, state, window)
     })
     .await
@@ -130,12 +152,12 @@ pub async fn score_sources(window: Window) -> Reply<Vec<Source>> {
 /// Rejects unavailable storage, conflicting edits and invalid installations.
 #[tauri::command]
 pub async fn score_add_source(window: Window, kind: Client, custom_songs: bool) -> Reply<bool> {
-    library(window, move |profile, state, window| {
+    media_library(window, move |profile, state, window| {
         let _dialog = state.picker.try_lock().map_err(|_| PICKER_BUSY)?;
         let (title, failure) = match kind {
             Client::Stable => (
-                "Choose the osu!stable folder containing scores.db",
-                "Check that scores.db is readable and the Songs folder is available.",
+                "Choose the osu!stable installation containing Songs or scores.db",
+                "Choose an installation containing Songs or scores.db, or select a custom Songs folder.",
             ),
             Client::Lazer if custom_songs => {
                 return Err("Custom Songs folders are for stable only.");
@@ -207,7 +229,7 @@ fn public_report(mut report: Report) -> Report {
         // Preserve those fields only when they parse as the expected values.
         let Some((prefix, cause)) = error.split_once(" — ") else {
             *error =
-                "Some lazer media could not be indexed. Check the lazer reader and rescan.".into();
+                "Some lazer media or collections could not be indexed. Check the lazer reader and rescan.".into();
             continue;
         };
         let Some((client @ ("stable" | "lazer"), index)) = prefix.split_once(" folder ") else {
@@ -218,7 +240,9 @@ fn public_report(mut report: Report) -> Report {
             *error = "Could not scan a configured folder.".into();
             continue;
         };
-        let hint = if cause.contains("lazer reader is unavailable") {
+        let hint = if cause.contains("refresh collections") {
+            "The collection file is unavailable or invalid. Any previous collections were kept."
+        } else if cause.contains("lazer reader is unavailable") {
             "Install the lazer reader beside the app and retry."
         } else if cause.contains("exceeds") {
             "The source or combined library exceeds the supported size limits."
@@ -561,6 +585,98 @@ pub async fn score_save_csv(window: Window, csv: String) -> Reply<bool> {
     .await
 }
 
+/// List lightweight, source-scoped collection labels.
+///
+/// # Errors
+/// Returns a redacted error for unreadable index data.
+#[tauri::command]
+pub async fn music_collections(window: Window) -> Reply<Vec<score_engine::CollectionInfo>> {
+    media_library(window, |profile, _, _| {
+        profile
+            .collections()
+            .map_err(safe_error("Could not read the collection list."))
+    })
+    .await
+}
+
+/// Transfer one revision’s distinct member keys, never a full catalogue.
+///
+/// # Errors
+/// A revision mismatch requires reselecting the collection.
+#[tauri::command]
+pub async fn music_members(window: Window, id: String, revision: String) -> Reply<Response> {
+    media_library(window, move |profile, state, _| {
+        let _read = state.media.lock().map_err(|_| STORAGE)?;
+        profile
+            .collection_members(&id, &revision)
+            .map(Response::new)
+            .map_err(safe_error(
+                "The collection changed or was removed. Select it again.",
+            ))
+    })
+    .await
+}
+
+/// Read a bounded music page, optionally filtered by collection.
+///
+/// # Errors
+/// Rejects oversized, invalid or outdated selections.
+#[tauri::command]
+pub async fn music_songs(
+    window: Window,
+    query: score_engine::SongQuery,
+) -> Reply<score_engine::SongPage> {
+    media_library(window, move |profile, _, _| {
+        profile.songs(&query).map_err(safe_error(
+            "Could not load these songs. Check your search or refresh the library.",
+        ))
+    })
+    .await
+}
+
+/// Resolve an authorized local revision independent of scores.
+///
+/// # Errors
+/// Returns only a safe media failure message.
+#[tauri::command]
+pub async fn music_track(window: Window, id: String) -> Reply<Response> {
+    media_library(window, move |profile, state, _| {
+        let _read = state.media.lock().map_err(|_| STORAGE)?;
+        let data = profile.song_bytes(&id).map_err(safe_error(
+            "Could not play this song. Check the local file and 32 MiB limit.",
+        ))?;
+        Ok(Response::new(data.unwrap_or_default()))
+    })
+    .await
+}
+
+/// Refresh only the collection snapshots, without visiting songs or scores.
+///
+/// # Errors
+/// Rejects competing edits or an inaccessible profile without leaking paths.
+#[tauri::command]
+pub async fn music_refresh_collections(window: Window) -> Reply<score_engine::MusicReport> {
+    media_library(window, |profile, _, _| {
+        profile
+            .refresh_collections()
+            .map_err(safe_error("Could not refresh collections."))
+    })
+    .await
+}
+
+/// Refresh songs and collections using registered installations.
+///
+/// # Errors
+/// Returns a path-free failure on storage or scan errors.
+#[tauri::command]
+pub async fn music_refresh(window: Window) -> Reply<score_engine::MusicReport> {
+    media_library(window, |profile, _, _| {
+        profile.refresh_music().map_err(safe_error(
+            "Could not update the music library. Check your installations and try again.",
+        ))
+    })
+    .await
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -615,6 +731,9 @@ mod tests {
         assert!(export_folder(&profile, sandbox.path()).is_ok());
         let offline = game.join("offline.db");
         fs::rename(&scores, &offline)?;
+        // A custom Songs folder remains usable for listening without any scores.
+        assert!(sources(&profile)?[0].available);
+        fs::remove_dir(&songs)?;
         assert!(!sources(&profile)?[0].available);
         profile.remove(0)?;
         assert_eq!(fs::read(offline)?, empty);

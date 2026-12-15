@@ -3,6 +3,10 @@
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
 mod audio;
+mod collections;
+mod music;
+pub use collections::CollectionInfo;
+pub use music::{MusicReport, Song, SongPage, SongQuery};
 mod calculators;
 mod downloads;
 mod lazer;

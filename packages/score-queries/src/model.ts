@@ -1,4 +1,6 @@
 // Adapted from osu! Score Explorer d4c00c2 (GPL-3.0-only). See THIRD_PARTY_NOTICES.md.
+import { collectionMatch, type CollectionFilter, type CollectionIndex } from './collection.ts';
+
 export type Score = {
   playerId?: number | null;
   recordVersion?: number;
@@ -151,6 +153,7 @@ export function clampPage(page: number, total: number, size: number): number {
   return Math.max(0, Math.min(Math.max(0, Math.ceil(total / size) - 1), Math.trunc(page)));
 }
 export type Filters = {
+  collection: CollectionFilter | null;
   search: string;
   preset: string;
   sort: string;
@@ -176,6 +179,7 @@ export type Filters = {
   maxNon300: number | null;
 };
 export const defaultFilters: Filters = {
+  collection: null,
   search: '',
   preset: 'all',
   sort: 'pp',
@@ -349,7 +353,8 @@ function inRange(value: number | null, min: number | null, max: number | null) {
     (value !== null && (min == null || value >= min) && (max == null || value <= max))
   );
 }
-export function filterScores(scores: Score[], f: Filters): Score[] {
+export function filterScores(scores: Score[], f: Filters, collection?: CollectionIndex): Score[] {
+  const matches = collectionMatch(f.collection, collection);
   const terms = f.search.normalize('NFKC').toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
   const want = f.mod.match(/.{1,2}/g)?.map(canonicalName) ?? [];
   const cleared = new Map<string, number>();
@@ -359,7 +364,8 @@ export function filterScores(scores: Score[], f: Filters): Score[] {
         const key = attemptKey(s, f.hideCleared === 'any');
         cleared.set(key, Math.max(cleared.get(key) ?? -Infinity, Date.parse(s.date)));
       }
-  const selected = scores.filter((s) => {
+  const selected = scores.filter((s, index) => {
+    if (matches && !matches(index)) return false;
     const sources = s.sources?.length ? s.sources : [s.source];
     if (!sources.some((source) => (source === 'stable' ? f.includeStable : f.includeLazer)))
       return false;
@@ -446,8 +452,13 @@ function periodRows(rows: Score[], metric: Metric, unique: boolean) {
   }
   return [...best.values()];
 }
-export function resultsFor(scores: Score[], filters: Filters, drill?: Drill | null) {
-  const rows = filterScores(scores, filters);
+export function resultsFor(
+  scores: Score[],
+  filters: Filters,
+  drill?: Drill | null,
+  collection?: CollectionIndex,
+) {
+  const rows = filterScores(scores, filters, collection);
   if (!drill) return rows;
   const { period, metric, unique } = drill;
   return periodRows(

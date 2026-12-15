@@ -35,3 +35,4 @@ export { default as Checkbox } from './components/Checkbox.svelte';
 export { default as Modal } from './components/Modal.svelte';
 export { default as AudioPlayer } from './components/AudioPlayer.svelte';
 export { playback } from './components/playback.svelte';
+export type { MusicLibrary, CollectionInfo, Song, SongQuery, SongPage } from './music';

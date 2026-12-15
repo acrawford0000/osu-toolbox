@@ -51,6 +51,8 @@ pub struct Progress {
 pub struct Controller {
     status: Mutex<Progress>,
     wake: Condvar,
+    #[cfg(test)]
+    cancel_at: Option<(&'static str, usize)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -214,6 +216,10 @@ impl Controller {
         }
         p.processed = processed;
         p.total = total;
+        #[cfg(test)]
+        if self.cancel_at == Some((stage, processed)) {
+            p.phase = Phase::Cancelling;
+        }
         while p.phase == Phase::Paused {
             p = self.wake.wait(p).map_err(|e| e.to_string())?;
         }
@@ -321,13 +327,22 @@ impl Controller {
                     ],
                 )
                 .map_err(|e| e.to_string())?;
-                self.status.lock().map_err(|e| e.to_string())?.folder =
-                    folders - pending.sources.len() + 1;
+                let folder = folders - pending.sources.len() + 1;
+                self.status.lock().map_err(|e| e.to_string())?.folder = folder;
                 if self.checkpoint("Reading source", 0, 0).is_err() {
                     cancelled = true;
                     break;
                 }
                 let root = Path::new(&source.root);
+                if source.kind == "stable" && crate::collections::stable(&c, root, self).is_err() {
+                    if self.status()?.phase == Phase::Cancelling {
+                        cancelled = true;
+                        break;
+                    }
+                    errors.push(format!(
+                        "stable folder {folder} — Could not refresh collections"
+                    ));
+                }
                 let part = match source.kind.as_str() {
                     "stable" => library::scan_into(
                         path,
@@ -352,11 +367,7 @@ impl Controller {
                         cancelled = true;
                         break;
                     }
-                    Err(error) => errors.push(format!(
-                        "{} folder {} — {error}",
-                        source.kind,
-                        completed + errors.len() + 1
-                    )),
+                    Err(error) => errors.push(format!("{} folder {folder} — {error}", source.kind)),
                 }
                 pending.sources.remove(0);
             }
@@ -415,6 +426,45 @@ mod tests {
             let snapshot = controller.status().unwrap();
             assert_eq!((snapshot.processed, snapshot.total), (3, 10));
         }
+    }
+
+    #[test]
+    fn cancelling_a_collection_write_rolls_back_and_clears_the_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("app.sqlite");
+        let root = dir.path().join("stable");
+        fs::create_dir_all(root.join("Songs")).unwrap();
+        let source = GameSource {
+            kind: "stable".into(),
+            root: root.to_string_lossy().into(),
+            songs: None,
+        };
+        let db = library::db(&cache).unwrap();
+        sources::save(&db, vec![source.clone()]).unwrap();
+        osu_db::CollectionList {
+            version: 20250107,
+            collections: vec![osu_db::collection::Collection {
+                name: Some("Practice".into()),
+                beatmap_hashes: vec![Some("a".repeat(32)); 2050],
+            }],
+        }
+        .to_file(root.join("collection.db"))
+        .unwrap();
+        let ctl = Controller {
+            cancel_at: Some(("Saving collection members", 2048)),
+            ..Controller::default()
+        };
+        let outcome = ctl.run(&cache, Some(vec![source]), false).unwrap();
+        assert!(outcome.cancelled);
+        assert!(outcome.errors.is_empty());
+        assert_eq!(ctl.status().unwrap().phase, Phase::Idle);
+        assert!(sources::value(&db, PENDING).is_none());
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM collection_entries", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
     }
 
     #[test]

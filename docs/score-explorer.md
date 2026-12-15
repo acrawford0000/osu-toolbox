@@ -16,11 +16,17 @@ The page size starts at **36**. Choose 12, 24, 36, 48, 72 or 96. The choice pers
 
 **Progression** plots filtered monthly or yearly averages and retains the period table. **Retry list** collects pins. Save searches, copy a page or export filtered results as CSV. Missing media leaves the play available.
 
+## Filter by collection
+
+Open **Filters → Collection**. Choose the list and include or exclude its exact difficulty revisions. The client and folder number distinguish duplicate names. The same selection applies to counts, searches, pages, summaries and export. Use **Refresh collections** to pick up edits without rescanning songs or scores. A saved selection whose contents changed must be reselected or cleared before export. Filtering leaves the music queue alone.
+
 ## Listen while browsing
+
+**Browse music** is also available in the Toolbox launcher. [Start from an unplayed song or a collection](music.md), then open a score to change the track. Use **Previous song** to return to the interrupted queue.
 
 Open a play and choose **Play song**. A successful load closes the popup. Managed imports use the local game files. The fictional sample includes a short original keyboard tune. A closed database alone has no authorized game folder for playback.
 
-The player is always in Score Explorer's sidebar. Expand it for seeking and volume, or use **Float music player** to move it within the window by dragging the handle or using the arrow keys. Dock it to restore the sidebar controls. Narrow windows put the sidebar in the navigation drawer. The playing or paused track follows you back to Toolbox and into any other app in that window. Stop releases it. Switching apps cancels a pending track change. Standalone processes have separate players.
+The player is always in Score Explorer's sidebar. Expand it for seeking and volume, or use **Float music player** to move it within the window by dragging the handle or using the arrow keys. Dock it to restore the sidebar controls. Narrow windows put the sidebar in the navigation drawer. The playing or paused track follows you back to Toolbox and into any other app in that window. Stop releases it. A new selection or Stop supersedes any pending track change. Standalone processes have separate players.
 
 The original app remains the fallback for preferences, old saved work and unsupported profiles. See [remaining work](../TODO.md).
 

@@ -3,20 +3,6 @@
   "revision": "d4c00c27cd1f25ef6381ce60372a4c1c0f4d4a8c",
   "candidates": [
     {
-      "id": "collection-db",
-      "description": "Collection membership is still open. Reuse osu_stable::catalog for beatmaps and osu_media for files. Evaluate collection.db separately.",
-      "files": ["library.rs"],
-      "symbols": "osu_db::CollectionList",
-      "github": ["kovaxis/osu-db"]
-    },
-    {
-      "id": "audio-playback",
-      "description": "Playback controls and device support remain open. Use score_engine::Service::Track for existing audio lookup.",
-      "files": ["audio.rs"],
-      "symbols": "track_details",
-      "github": ["pdeljanov/Symphonia"]
-    },
-    {
       "id": "library-transfer",
       "description": "Assess explicit, allowlisted transfer of source configuration, manual player links, settings and saved work into an owned profile. Keep credentials separate.",
       "files": ["sources.rs", "players.rs", "library.rs"],

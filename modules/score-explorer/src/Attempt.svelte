@@ -65,7 +65,8 @@
   let checking = $derived(onPage ? view.checking : !extraReplay);
   let warning = $derived(onPage ? view.replayWarning : extraReplay?.warning);
   let remote = $derived(view.remote?.id === s.id ? view.remote.check : undefined);
-  let playing = $derived(playback.track?.id === s.id && playback.playing);
+  let trackId = $derived(view.sample ? 'sample:' + s.mapHash : s.mapHash || s.id);
+  let playing = $derived(playback.track?.id === trackId && playback.playing);
   let pending = $state(false);
   let failure = $state('');
   let active = true;
@@ -97,7 +98,6 @@
     return () => {
       active = false;
       if (extraArtwork) URL.revokeObjectURL(extraArtwork);
-      if (pending) playback.cancelPending();
     };
   });
 
@@ -106,6 +106,10 @@
     pending = true;
     failure = '';
     try {
+      if (playing) {
+        await playback.toggle();
+        return;
+      }
       const started = await play(s);
       if (active && started) view.showDetails();
     } catch (e) {

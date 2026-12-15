@@ -44,24 +44,30 @@
     const desktop = current.desktop;
     const demo = current.sample;
     if (!demo && !desktop) throw new Error('Import the game folder to listen to this beatmap.');
-    return playback.play(
-      { id: s.id, title: s.title, artist: demo ? 'Sample audio · ' + s.artist : s.artist },
-      async () => {
-        if (demo) return (await import('./sampleAudio')).sampleAudio(s.id);
-        return desktop!.track(s.id);
-      },
-    );
+    const song = {
+      id: demo ? 'sample:' + s.mapHash : s.mapHash || s.id,
+      title: s.title,
+      artist: demo ? 'Sample audio · ' + s.artist : s.artist,
+    };
+    if (demo) {
+      return playback.play(song, async () =>
+        (await import('./sampleAudio')).sampleAudio(s.mapHash),
+      );
+    }
+    // Older imports may have score-linked audio but no indexed map yet.
+    const legacy = () => desktop!.track(s.id);
+    return /^[\da-f]{32}$/i.test(song.id) && playback.library
+      ? playback.playSong(song, legacy)
+      : playback.play(song, legacy);
   }
   $effect(() => {
     if (visible && !started) {
       started = true;
       void session.start();
     }
-    if (!visible) playback.cancelPending();
   });
   onDestroy(() => {
     session.dispose();
-    playback.cancelPending();
   });
   function navigate(to: Section, preset?: string) {
     session.settings = false;
@@ -145,7 +151,6 @@
         title="Close library"
         disabled={!!session.busy}
         onclick={() => {
-          playback.cancelPending();
           session.close();
         }}
       >

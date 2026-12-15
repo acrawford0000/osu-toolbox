@@ -1,3 +1,4 @@
+import { sampleMusic, type MusicLibrary } from '@osu-toolbox/module-score-explorer/music';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { Desktop } from '@osu-toolbox/module-score-explorer/desktop';
 
@@ -29,3 +30,16 @@ export const library: Desktop | undefined = isTauri()
       csv: (csv) => invoke('score_save_csv', { csv }),
     }
   : undefined;
+
+/** Shared by every app in this window. Only explicit refresh or import can scan. */
+export const music: MusicLibrary = library
+  ? {
+      collections: () => invoke('music_collections'),
+      members: (id, revision) => bytes('music_members', { id, revision }),
+      songs: (query) => invoke('music_songs', { query }),
+      track: (id) => bytes('music_track', { id }),
+      refreshCollections: () => invoke('music_refresh_collections'),
+      refresh: () => invoke('music_refresh'),
+      add: (kind, customSongs) => invoke('score_add_source', { kind, customSongs }),
+    }
+  : sampleMusic;

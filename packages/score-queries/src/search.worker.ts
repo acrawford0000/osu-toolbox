@@ -9,6 +9,7 @@ const methods = {
   closed: true,
   identity: true,
   patch: true,
+  setCollection: true,
   query: true,
   lookup: true,
   rank: true,

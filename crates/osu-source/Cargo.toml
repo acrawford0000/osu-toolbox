@@ -8,8 +8,8 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "portable"
-capabilities = { client-source = "osu_source::Source" }
-keywords = ["client", "source", "installation", "identity", "stable", "lazer"]
+capabilities = { client-source = "osu_source::Source", revision-md5 = "osu_source::revision_md5" }
+keywords = ["client", "source", "installation", "identity", "beatmap checksum", "collection", "stable", "lazer"]
 
 [lints]
 workspace = true

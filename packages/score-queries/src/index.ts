@@ -1,3 +1,4 @@
+export { type CollectionFilter } from './collection.ts';
 export * from './model.ts';
 export * from './async.ts';
 export * from './replayQueue.ts';

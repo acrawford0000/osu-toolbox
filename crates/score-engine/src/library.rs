@@ -160,6 +160,8 @@ pub(crate) fn db(path: &Path) -> Result<Connection, String> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS score_links(alias_id TEXT PRIMARY KEY,canonical_id TEXT NOT NULL); CREATE INDEX IF NOT EXISTS links_canonical ON score_links(canonical_id);").map_err(|e|e.to_string())?;
     c.execute_batch("CREATE TABLE IF NOT EXISTS score_artwork(id TEXT NOT NULL,source_key TEXT NOT NULL,path TEXT NOT NULL,PRIMARY KEY(id,source_key));").map_err(|e|e.to_string())?;
     crate::maps::schema(&c)?;
+    crate::collections::schema(&c)?;
+    crate::music::schema(&c)?;
     crate::downloads::schema(&c)?;
     crate::calculators::schema(&c)?;
     c.execute_batch(
@@ -536,6 +538,18 @@ pub(crate) fn scan_into(
     session: &mut crate::scan::Session<'_>,
 ) -> Result<crate::scan::Stats, String> {
     use rayon::prelude::*;
+    // An installation with only songs still participates in a shared media scan.
+    if crate::sources::music_only(root, songs) {
+        let mut c = db(path)?;
+        let songs = songs
+            .map(PathBuf::from)
+            .unwrap_or_else(|| root.join("Songs"));
+        session.ensure_index(&mut c, path, root, &songs, 0, force)?;
+        return Ok(crate::scan::Stats {
+            skipped: true,
+            ..Default::default()
+        });
+    }
     let source = osu_media::safe_file(root, Path::new("scores.db"))
         .ok_or("Cannot open the configured scores.db safely")?;
     let before = stamp(&source)?;

@@ -2996,6 +2996,7 @@ name = "osu-lazer"
 version = "0.1.0"
 dependencies = [
  "osu-media",
+ "osu-source",
  "same-file",
  "serde",
  "serde_json",
@@ -3034,6 +3035,7 @@ version = "0.1.0"
 dependencies = [
  "osu-db",
  "osu-media",
+ "osu-source",
  "tempfile",
  "thiserror 2.0.21",
 ]
@@ -3928,6 +3930,7 @@ dependencies = [
  "osu-lazer",
  "osu-media",
  "osu-scores",
+ "osu-source",
  "osu-stable",
  "rayon",
  "reqwest",

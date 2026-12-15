@@ -103,7 +103,7 @@ fn a_sha_only_map_must_match_its_store_key_before_calculation() -> Result<(), Bo
     assert!(library["scores"][0]["pp"].is_null());
     assert!(library["scores"][0]["stars"].is_null());
     profile.select(Calculator::Rosu)?;
-    fs::write(&file, map)?;
+    fs::write(&file, &map)?;
     let repaired = profile.scan(Scan::Force)?;
     assert_eq!(repaired.calculated, 1, "{repaired:?}");
     let library: Value = serde_json::from_slice(&profile.snapshot()?)?;
@@ -112,6 +112,10 @@ fn a_sha_only_map_must_match_its_store_key_before_calculation() -> Result<(), Bo
     profile.wait_for_calculator()?;
     let library: Value = serde_json::from_slice(&profile.worker_snapshot()?)?;
     assert_eq!(library["calculator"], "lazer");
+    assert_eq!(
+        library["scores"][0]["mapHash"],
+        format!("{:x}", md5::compute(map.as_bytes()))
+    );
     assert!(library["scores"][0]["pp"].is_number());
     assert!(library["scores"][0]["stars"].is_number());
     Ok(())
@@ -209,5 +213,77 @@ fn imports_reopens_and_keeps_the_last_valid_lazer_library() -> Result<(), Box<dy
     assert_eq!(fs::read(&selected)?, malformed);
     assert_eq!(selected.metadata()?.modified()?, timestamp);
     assert_eq!(fs::read_dir(game.path())?.count(), 1);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the prepared Node and Realm runtime"]
+fn collection_only_refresh_keeps_last_fully_verified_lazer_membership() -> Result<(), Box<dyn Error>>
+{
+    let home = tempdir()?;
+    let game = tempdir()?;
+    let db = game.path().join("client.realm");
+    let bytes = fixture("collection-only")?;
+    fs::write(&db, &bytes)?;
+    let profile = Profile::open(home.path())?;
+    profile.add(Installation::Lazer(game.path()))?;
+    assert_eq!(profile.refresh_collections()?.warnings, 0);
+    let lists = profile.collections()?;
+    assert_eq!(lists.len(), 2);
+    assert_ne!(lists[0].id, lists[1].id);
+    assert_eq!(lists[0].count, 10_001);
+    assert_eq!(lists[1].count, 0);
+    let members = profile.collection_members(&lists[0].id, &lists[0].revision)?;
+    assert_eq!(members.len(), 10_001 * 16);
+    for (position, hash) in members.as_chunks::<16>().0.iter().enumerate() {
+        assert_eq!(*hash, (position as u128).to_be_bytes());
+    }
+    assert_eq!(profile.play_count()?, 0);
+    assert_eq!(fs::read(&db)?, bytes);
+    fs::write(&db, fixture("bad-member")?)?;
+    assert_eq!(profile.refresh_collections()?.warnings, 1);
+    assert_eq!(
+        profile.collection_members(&lists[0].id, &lists[0].revision)?,
+        members
+    );
+    fs::write(&db, fixture("empty")?)?;
+    assert_eq!(profile.refresh_collections()?.warnings, 0);
+    assert!(profile.collections()?.is_empty());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the prepared Node and Realm runtime"]
+fn lazer_music_can_start_from_an_unplayed_stored_difficulty() -> Result<(), Box<dyn Error>> {
+    use score_engine::SongQuery;
+    let home = tempdir()?;
+    let game = tempdir()?;
+    let map=b"osu file format v14\n[General]\nAudioFilename: old.ogg\n[Metadata]\nArtist:Composer\nTitle:Future\n";
+    let sha = format!("{:x}", Sha256::digest(map));
+    let store = game.path().join("files");
+    let map_dir = store.join(&sha[..1]).join(&sha[..2]);
+    fs::create_dir_all(&map_dir)?;
+    fs::write(map_dir.join(&sha), map)?;
+    fs::create_dir_all(store.join("b/bb"))?;
+    fs::write(store.join("b/bb").join("b".repeat(64)), b"OggSfixture")?;
+    fs::write(
+        game.path().join("client.realm"),
+        fixture_with_hash("sha-only", &sha)?,
+    )?;
+    let profile = Profile::open(home.path())?;
+    profile.add(Installation::Lazer(game.path()))?;
+    assert_eq!(profile.refresh_music()?.warnings, 0);
+    assert_eq!(profile.play_count()?, 0);
+    let page = profile.songs(&SongQuery {
+        limit: 1,
+        ..Default::default()
+    })?;
+    assert_eq!(page.total, 1);
+    assert_eq!(page.tracks[0].title, "Future");
+    assert_eq!(
+        profile.song_bytes(&page.tracks[0].id)?.as_deref(),
+        Some(&b"OggSfixture"[..])
+    );
+    assert_eq!(profile.collections()?.len(), 2);
     Ok(())
 }

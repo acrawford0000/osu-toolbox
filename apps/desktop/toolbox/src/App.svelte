@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import {
     AppShell,
+    playback,
     PageHeader,
     ToolCard,
     Button,
@@ -13,12 +14,13 @@
     RailItem,
   } from '@osu-toolbox/ui';
   import { chart } from '@osu-toolbox/chart-bridge';
-  import { library } from '@osu-toolbox/score-bridge';
+  import { library, music } from '@osu-toolbox/score-bridge';
   import Chart from '@osu-toolbox/module-chart';
   import ScoreExplorer from '@osu-toolbox/module-score-explorer';
   import ApiSettings from '@osu-toolbox/api-bridge/settings';
   import { version } from '../package.json';
 
+  playback.configure(music);
   const titles = {
     '#tools': 'osu! Toolbox',
     '#api': 'API settings · osu! Toolbox',

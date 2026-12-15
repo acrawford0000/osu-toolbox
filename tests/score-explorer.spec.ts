@@ -326,3 +326,221 @@ test('projection · near misses, null ordering and UTC coverage match the source
     { period: '2026-02', count: 1, known: 0, ppKnown: 0, best: null, average: null },
   ]);
 });
+
+for (const host of ['toolbox', 'standalone'] as const) {
+  test(
+    host + ' · score collections combine with source, paging, exclusions and saved filters',
+    async ({ page }) => {
+      await start(page, host);
+      await button(page, 'Try sample').click();
+      await button(page, 'Next page').click();
+      await expect(page.getByText(/37–72 of 73/)).toBeVisible();
+      await button(page, 'Filters').click();
+      const dialog = page.getByRole('dialog', { name: 'Filters' });
+      const collection = dialog.getByLabel('Collection', { exact: true });
+      const mode = dialog.getByLabel('Collection filter', { exact: true });
+      await collection.selectOption('sample-practice');
+      await expect(dialog).toContainText('2 matching plays');
+      await mode.selectOption('exclude');
+      await expect(dialog).toContainText('71 matching plays');
+      await mode.selectOption('include');
+      await button(page, 'Done').click();
+      const cards = page.getByRole('article');
+      await expect(cards).toHaveCount(2);
+      await expect(cards.nth(0)).toContainText('Afterglow');
+      await expect(cards.nth(1)).toContainText('Sea of Glass');
+      await expect(page.getByText(/1–2 of 2/)).toBeVisible();
+      await page.getByLabel('Source', { exact: true }).selectOption('stable');
+      await expect(cards).toHaveCount(1);
+      await expect(cards.first()).toContainText('Afterglow');
+      await button(page, 'Saved searches').click();
+      await page.getByLabel('Search name').fill('Collection scores');
+      await button(page, 'Save current search').click();
+      await button(page, 'Done').click();
+      const remove = page.getByRole('button', { name: /Remove In Practice/ });
+      await remove.click();
+      await expect(remove).toHaveCount(0);
+      await button(page, 'Saved searches').click();
+      await button(page, 'Collection scores').click();
+      await expect(remove).toBeVisible();
+      await expect(cards).toHaveCount(1);
+      await button(page, 'Filters').click();
+      await button(page, 'Reset filters').click();
+      await expect(collection).toHaveValue('');
+      await expect(mode).toBeDisabled();
+      await collection.selectOption('sample-night');
+      await expect(dialog).toContainText('1 matching play');
+      await button(page, 'Done').click();
+      await expect(cards).toHaveCount(1);
+      await expect(cards.first()).toContainText('Scarlet Vow');
+    },
+  );
+}
+
+test('score collections use packed revisions once, reject stale saved filters and recover after a scan', async ({
+  page,
+}) => {
+  await page.addInitScript((base) => {
+    const scores = [1, 2, 3].map((hash, i) => ({
+      ...base,
+      id: 'score-' + hash,
+      title: 'Song ' + hash,
+      source: i === 0 ? 'lazer' : 'stable',
+      sources: undefined,
+      mapHash: hash.toString(16).padStart(32, '0'),
+      status: 'calculated',
+      hasArtwork: false,
+    }));
+    let revision = 'v1';
+    let refreshes = 0;
+    let added = false;
+    let indexed = false;
+    Object.assign(window, {
+      isTauri: true,
+      __TAURI_INTERNALS__: {
+        async invoke(command: string, args?: { id: string; revision: string }) {
+          switch (command) {
+            case 'score_sources':
+              return [{ kind: 'stable', customSongs: false }];
+            case 'score_progress':
+              return { scan: { phase: 'idle' }, calculation: { running: false, updates: [] } };
+            case 'score_snapshot':
+              return new TextEncoder().encode(JSON.stringify({ scores })).buffer;
+            case 'score_prioritize':
+              return;
+            case 'score_replays':
+              return { available: [], warning: false };
+            case 'score_scan':
+              revision = 'v2';
+              return { completed: 1, errors: [], cancelled: false, newScores: 0 };
+            case 'score_add_source':
+              added = true;
+              return true;
+            case 'music_refresh':
+              indexed = added;
+              return { warnings: 0 };
+            case 'music_songs':
+              return { total: 0, tracks: [] };
+            case 'music_refresh_collections':
+              if (++refreshes === 1) throw Error('Fixture refresh failed');
+              revision = 'v3';
+              return { warnings: 1 };
+            case 'music_collections':
+              return [
+                { id: 'a', name: 'Practice', source: 'osu!stable', revision, count: 1 },
+                { id: 'b', name: 'Practice', source: 'osu!lazer', revision, count: 1 },
+                ...(indexed
+                  ? [{ id: 'c', name: 'New maps', source: 'osu!stable', revision, count: 1 }]
+                  : []),
+              ];
+            case 'music_members': {
+              if (args?.revision !== revision) throw Error('Old revision');
+              const members = new Uint8Array(16);
+              members[15] = args.id === 'b' ? 2 : args.id === 'c' || revision === 'v2' ? 3 : 1;
+              window.sessionStorage.setItem(
+                'memberReads',
+                String(1 + Number(sessionStorage.getItem('memberReads'))),
+              );
+              return members.buffer;
+            }
+            default:
+              throw Error('Unexpected command ' + command);
+          }
+        },
+      },
+    });
+  }, sample()[0]!);
+  await start(page, 'standalone');
+  await button(page, 'Open imported scores').click();
+  const cards = page.getByRole('article');
+  await expect(cards).toHaveCount(3);
+  await button(page, 'Filters').click();
+  const collection = page.getByLabel('Collection', { exact: true });
+  await expect(collection.getByRole('option', { name: /Practice · osu!stable/ })).toHaveCount(1);
+  await expect(collection.getByRole('option', { name: /Practice · osu!lazer/ })).toHaveCount(1);
+  await collection.selectOption('a');
+  await button(page, 'Done').click();
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText('Song 1');
+  await button(page, 'Sort ascending').click();
+  await page.getByLabel('Scores per page').selectOption('12');
+  await button(page, 'Saved searches').click();
+  await page.getByLabel('Search name').fill('Original revision');
+  await button(page, 'Save current search').click();
+  await button(page, 'Done').click();
+  expect(await page.evaluate(() => sessionStorage.getItem('memberReads'))).toBe('1');
+  await button(page, 'Rescan').click();
+  await button(page, 'Rescan now').click();
+  await expect(page.getByText('Collection unavailable', { exact: true })).toBeVisible();
+  await expect(cards).toHaveCount(0);
+  await expect(button(page, 'Export')).toBeDisabled();
+  await button(page, 'Filters').click();
+  await collection.selectOption('b');
+  await button(page, 'Done').click();
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText('Song 2');
+  await button(page, 'Saved searches').click();
+  await button(page, 'Original revision').click();
+  await expect(page.getByText('Collection unavailable', { exact: true })).toBeVisible();
+  await expect(cards).toHaveCount(0);
+  await button(page, 'Filters').click();
+  await collection.selectOption('a');
+  await button(page, 'Done').click();
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText('Song 3');
+  expect(await page.evaluate(() => sessionStorage.getItem('memberReads'))).toBe('3');
+  await button(page, 'Filters').click();
+  const dialog = page.getByRole('dialog', { name: 'Filters' });
+  const refresh = button(page, 'Refresh collections');
+  await refresh.click();
+  await expect(dialog.getByRole('alert')).toContainText('Could not refresh collections');
+  await expect(collection).toHaveValue('a');
+  await refresh.click();
+  await expect(dialog).toContainText('1 warning');
+  await expect(dialog).toContainText('This collection changed');
+  await collection.selectOption('a');
+  await button(page, 'Done').click();
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText('Song 1');
+  expect(await page.evaluate(() => sessionStorage.getItem('memberReads'))).toBe('4');
+
+  await button(page, 'Browse music').click();
+  await button(page, 'Add installation').click();
+  await button(page, 'Choose folder').click();
+  await expect(page.getByRole('dialog').getByText('Music library refreshed.')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await button(page, 'Filters').click();
+  await expect(collection).toHaveValue('a');
+  await expect(collection.getByRole('option', { name: /New maps/ })).toHaveCount(1);
+  expect(await page.evaluate(() => sessionStorage.getItem('memberReads'))).toBe('4');
+  await collection.selectOption('c');
+  await button(page, 'Done').click();
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText('Song 3');
+  expect(await page.evaluate(() => sessionStorage.getItem('memberReads'))).toBe('5');
+});
+
+test('score collections leave the music queue intact and Play details pauses the current song', async ({
+  page,
+}) => {
+  await start(page, 'standalone');
+  await button(page, 'Try sample').click();
+  await button(page, 'Browse music').click();
+  await page.getByLabel('Collection', { exact: true }).selectOption('sample-practice');
+  await button(page, 'Play all').click();
+  const player = page.getByRole('region', { name: 'Music player' });
+  await expect(player).toContainText('Afterglow');
+  await expect(button(page, 'Pause audio')).toBeVisible();
+  await button(page, 'Filters').click();
+  await page.getByLabel('Collection', { exact: true }).selectOption('sample-night');
+  await page.getByLabel('Collection filter', { exact: true }).selectOption('exclude');
+  await button(page, 'Done').click();
+  await page.getByRole('button', { name: /^Inspect Afterglow/ }).click();
+  await button(page, 'Pause song').click();
+  await expect(button(page, 'Play song')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(button(page, 'Play audio')).toBeEnabled();
+  await button(page, 'Next song').click();
+  await expect(player).toContainText('Sea of Glass');
+  await expect(button(page, 'Next song')).toBeDisabled();
+});

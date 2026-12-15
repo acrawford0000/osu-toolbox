@@ -39,7 +39,7 @@
   let drawer = $state<HTMLDivElement | null>(null);
   let navigated = false;
   let placingPlayer = false;
-  let playerVisible = $derived(showPlayer || !!playback.track);
+  let playerVisible = $derived(showPlayer || !!playback.library || !!playback.track);
   let compactRail = $derived(desktop.current && shortWindow.current && playerVisible);
 
   function placePlayer(floating: boolean) {

@@ -1,4 +1,5 @@
 import { tick } from 'svelte';
+import { playback } from '@osu-toolbox/ui';
 import { ScoreClient, type LibrarySummary } from '@osu-toolbox/score-queries';
 import type { Desktop, Source, Progress, ScanMode, Control } from './desktop';
 import { storage, reason } from './play';
@@ -168,6 +169,7 @@ export class LibrarySession {
   async add(source: Source) {
     await this.run('Choosing installation', async () => {
       if (!this.desktop || !(await this.desktop.add(source))) return;
+      playback.invalidate();
       this.sources = await this.desktop.sources();
       this.message = 'Installation saved. Scan to import plays.';
     });
@@ -176,6 +178,7 @@ export class LibrarySession {
     return this.run('Removing installation', async () => {
       if (!this.desktop) return;
       await this.desktop.remove(index);
+      playback.invalidate();
       this.sources = await this.desktop.sources();
       this.message = 'Installation removed. Imported scores were kept.';
     });
@@ -201,7 +204,10 @@ export class LibrarySession {
         const task = this.desktop!.scan(mode);
         void this.poll();
         const result = await task;
-        if (!result.cancelled || result.completed) await this.replace('managed', true);
+        if (!result.cancelled || result.completed) {
+          playback.invalidate();
+          await this.replace('managed', true);
+        }
         this.message = result.cancelled
           ? 'Scan stopped. Completed folders are saved.'
           : result.skipped

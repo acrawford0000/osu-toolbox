@@ -1,0 +1,28 @@
+/** A window's library serves bounded results. Raw filesystem paths stay native. */
+export type CollectionInfo = {
+  id: string;
+  name: string;
+  source: string;
+  count: number;
+  revision: string;
+};
+export type Song = { id: string; title: string; artist: string };
+export type SongQuery = {
+  search: string;
+  collection: string;
+  offset: number;
+  limit: number;
+  seed: number;
+};
+export type SongPage = { total: number; revision?: string; tracks: Song[] };
+export interface MusicLibrary {
+  demo?: boolean;
+  collections(): Promise<CollectionInfo[]>;
+  /** Sorted, unique, packed 16-byte revision keys, only for the requested collection. */
+  members(id: string, revision: string): Promise<ArrayBuffer>;
+  songs(query: SongQuery): Promise<SongPage>;
+  track(id: string): Promise<ArrayBuffer>;
+  refreshCollections?(): Promise<{ warnings: number }>;
+  refresh(): Promise<{ warnings: number }>;
+  add(kind: 'stable' | 'lazer', customSongs: boolean): Promise<boolean>;
+}

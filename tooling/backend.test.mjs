@@ -108,5 +108,13 @@ test('the actual score adapters and outstanding gaps are searchable through the 
   assert.match(output, /REGISTERED \| lazer-scores \| osu_lazer::scores/);
   assert.match(output, /REGISTERED \| calculator-key \| osu_scores::CalculationInput::key/);
   assert.match(output, /REGISTERED \| score-library \| score_engine::Profile/);
-  assert.match(output, /REVIEW ONLY \| collection-db/);
+  assert.match(output, /REGISTERED \| stable-collections \| osu_stable::collections/);
+  assert.match(output, /REGISTERED \| lazer-collections \| osu_lazer::collections/);
+  assert.match(
+    output,
+    /REGISTERED \| collection-members \| score_engine::Profile::collection_members/,
+  );
+  assert.match(output, /REGISTERED \| song-search \| score_engine::Profile::songs/);
+  assert.match(output, /REGISTERED \| map-audio \| score_engine::Profile::song_bytes/);
+  assert.match(output, /REVIEW ONLY \| library-transfer/);
 });

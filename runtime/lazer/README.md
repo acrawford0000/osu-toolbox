@@ -1,6 +1,8 @@
 # osu!lazer snapshot reader
 
-The [osu-lazer adapter](../../crates/osu-lazer/src/lib.rs) exposes `scores(root, cancelled)` and `media(root, cancelled)`. Select the installation directory containing `client.realm`. Both calls block, so use a worker thread. Return `true` from the callback to cancel. The profile scanner connects its pause and cancellation controls to these calls.
+The [osu-lazer adapter](../../crates/osu-lazer/src/lib.rs) exposes `scores`, `media`, `collections` and `media_and_collections`. Each takes the selected installation directory containing `client.realm` and a cancellation callback. Run them on a worker thread. Return `true` from the callback to cancel. The profile scanner connects its pause and cancellation controls to these calls.
+
+For [collections](COLLECTIONS.md), Rust reads supported Realm format 24 layouts directly from the private copy. The isolated Realm JS helper covers other supported layouts and still reads scores and media. The combined call shares one copy and returns collection errors separately from valid media.
 
 ## Prepare and test
 
@@ -40,6 +42,8 @@ The helper receives a temporary working directory with a copy named `snapshot.re
 | ------------------------------------ | ------------------------------------- |
 | Source copy                          | 4 GiB                                 |
 | Scores and beatmaps                  | 500,000 per table                     |
+| Collections and memberships          | 50,000 collections, 2 million members |
+| Collection names                     | 16 KiB each, 16 MiB total             |
 | File references inspected            | 100,000 per list and 20 million total |
 | Export                               | 256 MiB, 256 KiB per line             |
 | Export plus estimated path expansion | 512 MiB                               |

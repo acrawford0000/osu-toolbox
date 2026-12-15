@@ -16,10 +16,17 @@
   import { innerHeight, innerWidth } from 'svelte/reactivity/window';
   import { Button } from './ui/button';
   import Icon from './Icon.svelte';
+  import Modal from './Modal.svelte';
+  import MusicBrowser from './MusicBrowser.svelte';
   import { playback } from './playback.svelte';
 
   let { onplace }: { onplace?: (floating: boolean) => void } = $props();
   const id = $props.id();
+  let browsing = $state(false);
+  let browseButton = $state<HTMLButtonElement | null>(null);
+  let previousButton = $state<HTMLButtonElement | null>(null);
+  let nextButton = $state<HTMLButtonElement | null>(null);
+  let queue = $derived(playback.queue);
   let width = $state(288);
   let height = $state(220);
   let left = $derived(clamp(origin.x, innerWidth.current ?? 0, width));
@@ -60,6 +67,16 @@
     document.querySelector<HTMLElement>('[data-player-placement]')?.focus();
   }
 
+  async function step(direction: 1 | -1) {
+    const trigger = direction === 1 ? nextButton : previousButton;
+    const focused = document.activeElement === trigger;
+    await playback.advance(direction);
+    await tick();
+    if (!focused || !trigger?.isConnected || document.activeElement !== document.body) return;
+    const other = direction === 1 ? previousButton : nextButton;
+    (trigger.disabled ? other : trigger)?.focus();
+  }
+
   async function stop() {
     playback.stop();
     await tick();
@@ -71,6 +88,29 @@
     target?.focus({ preventScroll: target.id === 'main' });
   }
 </script>
+
+{#snippet metadata()}
+  <span class="shrink-0 text-primary"><Icon name="Music" /></span>
+  <span id={id + '-track'} class="grid min-w-0 flex-1 gap-0.5">
+    <strong class="truncate font-semibold" title={playback.track?.title}>
+      {playback.track?.title || 'Your soundtrack'}
+    </strong>
+    <span
+      class={[
+        'truncate',
+        playback.track || !playback.library ? 'text-muted-foreground' : 'text-primary',
+      ]}
+      title={playback.track?.artist}
+    >
+      {playback.loading
+        ? 'Loading audio…'
+        : playback.track?.artist || (playback.library ? 'Browse music' : 'Choose a song to play')}
+    </span>
+  </span>
+  {#if playback.library}
+    <span class="shrink-0 text-muted-foreground"><Icon name="Search" size={14} /></span>
+  {/if}
+{/snippet}
 
 <section
   aria-label="Music player"
@@ -109,18 +149,43 @@
       <Icon name="GripHorizontal" />Music player
     </Button>
   {/if}
-  <div class="flex items-center gap-2 text-xs" aria-live="polite" aria-atomic="true">
-    <span class="shrink-0 text-primary"><Icon name="Music" /></span>
-    <div class="grid min-w-0 gap-0.5">
-      <strong class="truncate font-semibold" title={playback.track?.title}>
-        {playback.track?.title || 'Your soundtrack'}
-      </strong>
-      <span class="truncate text-muted-foreground" title={playback.track?.artist}>
-        {playback.loading ? 'Loading audio…' : playback.track?.artist || 'Choose a song to play'}
-      </span>
-    </div>
+  <div class="min-w-0 text-xs" aria-live="polite" aria-atomic="true">
+    {#if playback.library}
+      <Button
+        size="auto"
+        variant="ghost"
+        class="w-full min-w-0 justify-start px-0.5 text-left text-xs"
+        aria-label="Browse music"
+        aria-describedby={id + '-track'}
+        aria-haspopup="dialog"
+        title="Browse music"
+        bind:ref={browseButton}
+        onclick={() => (browsing = true)}
+      >
+        {@render metadata()}
+      </Button>
+    {:else}
+      <div class="flex items-center gap-2">{@render metadata()}</div>
+    {/if}
   </div>
-  <div class="flex flex-wrap items-center gap-0.5">
+  <div
+    class={queue
+      ? 'flex flex-wrap items-center justify-between'
+      : 'flex flex-wrap items-center gap-0.5'}
+  >
+    {#if queue}
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label="Previous song"
+        bind:ref={previousButton}
+        title="Previous song"
+        disabled={!playback.canPrevious || playback.loading}
+        onclick={() => step(-1)}
+      >
+        <Icon name="SkipBack" />
+      </Button>
+    {/if}
     <Button
       variant="secondary"
       size="icon-sm"
@@ -131,6 +196,19 @@
     >
       <Icon name={playback.playing ? 'Pause' : 'Play'} />
     </Button>
+    {#if queue}
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label="Next song"
+        bind:ref={nextButton}
+        title="Next song"
+        disabled={!playback.canNext || playback.loading}
+        onclick={() => step(1)}
+      >
+        <Icon name="SkipForward" />
+      </Button>
+    {/if}
     <Button
       variant="ghost"
       size="icon-sm"
@@ -141,7 +219,25 @@
     >
       <Icon name="Square" size={14} />
     </Button>
-    <span class="mx-auto text-xs text-muted-foreground tabular-nums">
+    {#if queue}
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label="Shuffle"
+        title={queue.seed ? 'Return to library order' : 'Shuffle upcoming songs'}
+        aria-pressed={!!queue.seed}
+        disabled={queue.total < 2 || playback.loading}
+        class="aria-pressed:bg-accent aria-pressed:text-primary"
+        onclick={() => playback.shuffle()}
+      >
+        <Icon name="Shuffle" />
+      </Button>
+      <div class="flex w-full items-center gap-1 text-xs text-muted-foreground">
+        <span class="min-w-0 flex-1 truncate" title={queue.label}>{queue.label}</span>
+        <span class="tabular-nums">{queue.index + 1} of {queue.total.toLocaleString()}</span>
+      </div>
+    {/if}
+    <span class={['text-xs text-muted-foreground tabular-nums', queue ? 'mr-auto' : 'mx-auto']}>
       {time(playback.position)}
     </span>
     <Button
@@ -160,7 +256,7 @@
       data-player-placement=""
       variant="ghost"
       size="icon-sm"
-      disabled={!playback.track}
+      disabled={!playback.track && !playback.library}
       aria-label={playback.floating ? 'Dock music player' : 'Float music player'}
       title={playback.floating ? 'Dock music player' : 'Float music player'}
       onclick={place}
@@ -207,5 +303,20 @@
   </div>
   {#if playback.problem}
     <p role="status" class="text-xs text-destructive">{playback.problem}</p>
+  {:else if playback.notice}
+    <p role="status" class="text-xs text-muted-foreground">{playback.notice}</p>
   {/if}
 </section>
+
+{#if playback.library}
+  <Modal
+    title="Music library"
+    description="Find songs in your osu! installations. Play one song or a whole collection."
+    bind:open={browsing}
+    returnFocus={() => browseButton}
+  >
+    {#if browsing}
+      <MusicBrowser library={playback.library} done={() => (browsing = false)} />
+    {/if}
+  </Modal>
+{/if}

@@ -11,6 +11,8 @@
 //! ```
 
 mod catalog;
+mod collections;
+pub use collections::{Collection, CollectionFile, collections, collections_bytes};
 mod input;
 mod score;
 

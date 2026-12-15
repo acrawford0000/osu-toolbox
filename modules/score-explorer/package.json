@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/Program.svelte",
     "./desktop": "./src/desktop.ts",
+    "./music": "./src/music.ts",
     "./model": "./src/model.ts"
   },
   "dependencies": {

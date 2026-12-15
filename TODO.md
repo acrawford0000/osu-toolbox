@@ -46,8 +46,13 @@ Checked items have working code or a recorded review. Update this list when a ca
 ## Shared audio player
 
 - [x] Keep the player visible in Score Explorer, allow floating and docking, seek and remember volume. Keep the playing track and controls available through Toolbox navigation.
-- [ ] Load an osu! collection as a listening queue. Reuse the shared collection reader, beatmap lookup and checked audio paths.
-- [ ] Search the entire song library from the Toolbox player and start playback without opening a score.
+- [x] Load an osu! collection as a listening queue. Reuse the shared collection reader, beatmap lookup and checked audio paths.
+- [x] Search the entire indexed song library from the Toolbox player and start playback without opening a score.
+- [x] Use one paged queue and one player per window. Keep navigation, a temporary selection from a score, deterministic shuffle and previous/next working together.
+- [x] Read stable and lazer [collections](docs/music.md), refresh them independently and support including or excluding exact difficulties in Score Explorer. Keep last-known-good membership on failure.
+- [x] Adapt the [native Realm format 24 reader](runtime/lazer/COLLECTIONS.md) for collection-only reads and validate against generated JS and .NET fixtures.
+- [ ] Benchmark an authorized large, closed game profile. Verify real lazer schema variants, duplicate installations, missing media and long shuffle sessions. Include Linux and macOS. Consider extending native reading to media and scores only after full parity checks.
+- [ ] Evaluate Collection Manager `.osdb` import/export for sharing and recovery, preserving missing maps and original membership order.
 
 ## Additional programs and distribution
 

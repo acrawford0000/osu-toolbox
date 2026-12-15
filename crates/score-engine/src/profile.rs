@@ -77,7 +77,9 @@ impl Installation<'_> {
             root: directory(root)?,
             songs: songs.map(directory).transpose()?,
         };
-        if osu_media::safe_file(root, Path::new(file)).is_none() {
+        if osu_media::safe_file(root, Path::new(file)).is_none()
+            && !(kind == "stable" && sources::music_only(root, songs))
+        {
             return Err(Error::Operation(format!(
                 "Choose a {kind} installation with a regular, unlinked {file}."
             )));
@@ -250,6 +252,24 @@ impl Profile {
         self.writer.try_lock().map_err(|_| Error::Busy)
     }
 
+    // Long index replacements need exclusive access to SQLite's writer. Resume only
+    // a worker we actually interrupted. Starting the player must never schedule PP.
+    pub(super) fn edit_media<T>(
+        &self,
+        edit: impl FnOnce() -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let _job = self.writer()?;
+        let resume = self.calculating();
+        if resume {
+            self.calculations.stop_and_wait();
+        }
+        let result = edit();
+        if resume {
+            self.calculations.start(self.path.clone());
+        }
+        result
+    }
+
     /// Database for local inspection with the existing closed-library reader after dropping this profile.
     pub fn database(&self) -> &Path {
         &self.path
@@ -296,14 +316,29 @@ impl Profile {
     /// # Errors
     /// Rejects invalid zero-based indices or competing writes.
     pub fn remove(&self, index: usize) -> Result<(), Error> {
-        let _job = self.writer()?;
+        self.edit_media(|| self.remove_source(index))
+    }
+
+    fn remove_source(&self, index: usize) -> Result<(), Error> {
         let db = library::db(&self.path)?;
         let mut list = sources::list(&db)?;
         if index >= list.len() {
             return Err(Error::Operation("Unknown installation".into()));
         }
-        list.remove(index);
-        sources::save_edits(&db, list)?;
+        let removed = list.remove(index);
+        let tx = db
+            .unchecked_transaction()
+            .map_err(crate::collections::sql)?;
+        sources::save_edits(&tx, list)?;
+        let key = sources::key(&removed.kind, Path::new(&removed.root));
+        crate::collections::forget(&tx, &key).map_err(crate::collections::sql)?;
+        tx.execute(
+            "DELETE FROM metadata WHERE key=?1",
+            [format!("replay_stamp:{key}")],
+        )
+        .map_err(crate::collections::sql)?;
+        crate::music::rebuild(&tx, &scan::Controller::default())?;
+        tx.commit().map_err(crate::collections::sql)?;
         Ok(())
     }
 
@@ -404,6 +439,7 @@ impl Profile {
         // can still publish new results after the read transaction begins.
         let idle = !self.calculating();
         let mut history = library::load(&self.path)?;
+        self.resolve_revisions(&mut history.scores)?;
         history.game_sources.clear();
         history.lazer_root = None;
         if !history.warnings.is_empty() {
@@ -432,6 +468,7 @@ impl Profile {
         let mut calculation = self.calculations.status();
         // A failed background task can include private database diagnostics.
         calculation.message.clear();
+        self.resolve_revisions(&mut calculation.updates)?;
         worker_json(&Progress { scan, calculation }, MAX_WORKER_BYTES)
     }
 }

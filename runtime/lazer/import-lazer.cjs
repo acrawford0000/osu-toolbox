@@ -5,16 +5,17 @@ const path = require('node:path');
 const { normalizeStatistics } = require('./statistics.cjs');
 const [mode, limit] = process.argv.slice(2);
 const replayOnly = mode === '--replays';
+const collectionOnly = mode === '--collections';
 const budget = Number(limit);
 if (
-  (!replayOnly && mode !== '--scores') ||
+  (!replayOnly && !collectionOnly && mode !== '--scores') ||
   !Number.isSafeInteger(budget) ||
   budget < 1 ||
   budget > 256 * 1024 * 1024
 )
   process.exit(4);
 const snapshot = path.resolve('snapshot.realm');
-const output = path.resolve('export.ndjson');
+const output = path.resolve(collectionOnly ? 'collections.ndjson' : 'export.ndjson');
 let Realm;
 try {
   Realm = require('./node_modules/realm');
@@ -74,12 +75,52 @@ function asset(map, filename) {
   return fileHash(map?.BeatmapSet?.Files, (candidate) => candidate === key);
 }
 
-try {
-  const info = fs.lstatSync(snapshot);
-  if (!info.isFile() || info.nlink !== 1) throw WORKSPACE;
-  const version = Realm.schemaVersion(snapshot);
-  if (!Number.isSafeInteger(version) || version < 0) throw SCHEMA;
-  realm = new Realm({ path: snapshot, readOnly: true, schemaVersion: version });
+// Keep this path independent of the score and beatmap schemas. The Rust
+// receiver checks the UUID, ordered chunk offsets, lengths and final counts.
+function exportCollections() {
+  const table = realm.schema.find((s) => s.name === 'BeatmapCollection');
+  const fields = table?.properties;
+  if (
+    table?.primaryKey !== 'ID' ||
+    fields.ID?.type !== 'uuid' ||
+    fields.Name?.type !== 'string' ||
+    fields.LastModified?.type !== 'date' ||
+    fields.BeatmapMD5Hashes?.type !== 'list' ||
+    fields.BeatmapMD5Hashes?.objectType !== 'string'
+  )
+    throw SCHEMA;
+  const rows = realm.objects('BeatmapCollection');
+  if (rows.length > 50_000) throw LIMIT;
+  write({ count: rows.length });
+  let names = 0;
+  let members = 0;
+  for (const row of rows) {
+    const name = row.Name;
+    if (typeof name !== 'string') throw Error();
+    const bytes = Buffer.byteLength(name);
+    const list = row.BeatmapMD5Hashes;
+    const count = list.length;
+    names += bytes;
+    members += count;
+    if (bytes > 16 * 1024 || names > 16 * 1024 * 1024 || members > 2_000_000) throw LIMIT;
+    write({
+      collection: { id: row.ID.toString(), name, modified: row.LastModified.getTime(), count },
+    });
+    for (let offset = 0; offset < count; offset += 4096) {
+      const end = Math.min(count, offset + 4096);
+      let hashes = '';
+      for (let i = offset; i < end; ++i) {
+        const value = list[i];
+        if (typeof value !== 'string' || value.length !== 32 || !/^[a-f0-9]{32}$/i.test(value))
+          throw Error();
+        hashes += value;
+      }
+      write({ members: { offset, hashes } });
+    }
+  }
+}
+
+function exportScoresOrMedia() {
   const scores = check('Score', [
     'ID',
     'Date',
@@ -90,12 +131,6 @@ try {
     'BeatmapHash',
   ]);
   const maps = check('Beatmap', ['Hash']);
-  try {
-    fd = fs.openSync(output, 'wx', 0o600);
-  } catch {
-    throw WORKSPACE;
-  }
-  write(version);
   const bySha = new Map();
   for (let index = 0; index < maps.length; ++index) {
     const m = maps[index];
@@ -157,6 +192,22 @@ try {
       accuracy: s.Accuracy * 100,
     });
   }
+}
+
+try {
+  const info = fs.lstatSync(snapshot);
+  if (!info.isFile() || info.nlink !== 1) throw WORKSPACE;
+  const version = Realm.schemaVersion(snapshot);
+  if (!Number.isSafeInteger(version) || version < 0) throw SCHEMA;
+  realm = new Realm({ path: snapshot, readOnly: true, schemaVersion: version });
+  try {
+    fd = fs.openSync(output, 'wx', 0o600);
+  } catch {
+    throw WORKSPACE;
+  }
+  write(version);
+  if (collectionOnly) exportCollections();
+  else exportScoresOrMedia();
   write(null);
 } catch (error) {
   status = [SCHEMA, LIMIT, WORKSPACE].includes(error) ? error : 1;

@@ -9,6 +9,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -43,7 +44,7 @@ pub struct Index {
     pub warnings: Vec<String>,
 }
 pub fn schema(c: &Connection) -> Result<(), String> {
-    c.execute_batch("CREATE TABLE IF NOT EXISTS beatmap_files(path TEXT PRIMARY KEY,root TEXT NOT NULL,stamp TEXT NOT NULL,hash TEXT NOT NULL,data TEXT NOT NULL,present INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS beatmaps_hash ON beatmap_files(hash,present); CREATE TABLE IF NOT EXISTS beatmap_changes(hash TEXT PRIMARY KEY,generation INTEGER NOT NULL);").map_err(|e|e.to_string())
+    c.execute_batch("CREATE TABLE IF NOT EXISTS verified_revisions(sha TEXT PRIMARY KEY,md5 TEXT NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS beatmap_files(path TEXT PRIMARY KEY,root TEXT NOT NULL,stamp TEXT NOT NULL,hash TEXT NOT NULL,data TEXT NOT NULL,present INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS beatmaps_hash ON beatmap_files(hash,present); CREATE TABLE IF NOT EXISTS beatmap_changes(hash TEXT PRIMARY KEY,generation INTEGER NOT NULL);").map_err(|e|e.to_string())
 }
 pub(crate) fn parse(root: &Path, file: &Path, bytes: &[u8]) -> Result<LocalMap, String> {
     let map = osu_media::parse(bytes).map_err(|e| e.to_string())?;
@@ -66,13 +67,28 @@ pub(crate) fn parse(root: &Path, file: &Path, bytes: &[u8]) -> Result<LocalMap, 
     })
 }
 
+// Keep each discovered path once, share its root, and retain only the stamp
+// needed for incremental checks. Historical paths stay in SQLite.
+struct Candidate {
+    root: Arc<Path>,
+    media: Option<String>,
+    prior: Option<Box<Prior>>,
+}
+
+struct Prior {
+    row: i64,
+    stamp: String,
+    hash: String,
+}
+
 fn collect(
     root: &Path,
-    files: &mut HashMap<PathBuf, PathBuf>,
+    files: &mut HashMap<PathBuf, Candidate>,
     visited: &mut usize,
     warnings: &mut Vec<String>,
     session: &Session<'_>,
 ) -> Result<(), String> {
+    let shared: Arc<Path> = Arc::from(root);
     let mut dirs = vec![root.to_owned()];
     let mut unreadable = false;
     while let Some(dir) = dirs.pop() {
@@ -109,7 +125,14 @@ fn collect(
                     .extension()
                     .is_some_and(|v| v.eq_ignore_ascii_case("osu"))
             {
-                files.insert(entry.path(), root.to_owned());
+                files.insert(
+                    entry.path(),
+                    Candidate {
+                        root: Arc::clone(&shared),
+                        media: None,
+                        prior: None,
+                    },
+                );
                 if files.len() > MAX_MAPS {
                     return Err("selected folders exceed the beatmap index limit".into());
                 }
@@ -207,19 +230,32 @@ pub(crate) fn refresh_shared(
     force: bool,
     session: &Session<'_>,
 ) -> Result<Index, String> {
+    let warnings = index_files(c, Some((current_root, current_songs)), force, session)?;
+    load_index(c, since, warnings)
+}
+
+// Music needs only the disk index. Avoid materializing the complete calculation map
+// when a user refreshes songs independently of their score history.
+pub(crate) fn index_files(
+    c: &mut Connection,
+    current: Option<(&Path, &Path)>,
+    force: bool,
+    session: &Session<'_>,
+) -> Result<Vec<String>, String> {
     schema(c)?;
     let configured = sources::list(c)?;
     let mut roots = song_roots(c, &configured);
-    if osu_media::directory(current_root).is_none() {
-        return Err("The selected installation is unavailable or linked.".into());
-    }
-    roots.insert(current_songs.to_path_buf());
-    // A standalone scores.db folder can point at a different configured map library.
-    if current_root.join("Songs").is_dir() {
-        roots.insert(current_root.join("Songs"));
+    if let Some((current_root, current_songs)) = current {
+        if osu_media::directory(current_root).is_none() {
+            return Err("The selected installation is unavailable or linked.".into());
+        }
+        roots.insert(current_songs.to_path_buf());
+        // A standalone scores.db folder can point at a different configured map library.
+        if current_root.join("Songs").is_dir() {
+            roots.insert(current_root.join("Songs"));
+        }
     }
     let mut files = HashMap::new();
-    let mut media: HashMap<PathBuf, serde_json::Value> = HashMap::new();
     let mut warnings = Vec::new();
     let mut roots: Vec<_> = roots
         .into_iter()
@@ -236,43 +272,54 @@ pub(crate) fn refresh_shared(
     for root in roots {
         collect(&root, &mut files, &mut visited, &mut warnings, session)?;
     }
-    if let Ok(mut q) = c.prepare("SELECT source_key,path,data FROM map_locations") {
-        let lazer: HashMap<_, _> = configured
-            .into_iter()
+    // Fresh and pre-media profiles may not have this projection yet. Every
+    // other read error must abort before we mark any previous maps missing.
+    let projected: bool = c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('map_locations') WHERE name='data')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if projected {
+        let mut q = c
+            .prepare("SELECT path,data FROM map_locations WHERE source_key=?1")
+            .map_err(|e| e.to_string())?;
+        let mut checked = 0usize;
+        for source in configured
+            .iter()
             .filter(|s| s.kind == "lazer" && s.available())
-            .filter_map(|s| {
-                // Keep the selected spelling as well as the canonical one
-                // accepted by safe_file (e.g. macOS /var and /private/var).
-                let root = PathBuf::from(&s.root).join("files");
-                if !root.is_absolute() {
-                    return None;
+        {
+            // Keep the selected spelling as well as the canonical one accepted
+            // by safe_file (e.g. macOS /var and /private/var).
+            let root = PathBuf::from(&source.root).join("files");
+            if !root.is_absolute() || osu_media::directory(&root).is_none() {
+                continue;
+            }
+            let root = Arc::<Path>::from(root);
+            let key = sources::key("lazer", Path::new(&source.root));
+            let mut rows = q.query([key]).map_err(|e| e.to_string())?;
+            while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+                if checked.is_multiple_of(512) {
+                    session
+                        .control
+                        .checkpoint("Checking lazer files", checked, 0)?;
                 }
-                osu_media::directory(&root)?;
-                Some((sources::key("lazer", Path::new(&s.root)), root))
-            })
-            .collect();
-        if let Ok(rows) = q.query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        }) {
-            for (i, (key, file, data)) in rows.flatten().enumerate() {
-                if i % 512 == 0 {
-                    session.control.checkpoint("Checking lazer files", i, 0)?;
-                }
-                if i >= MAX_MAPS {
+                if checked >= MAX_MAPS {
                     return Err("lazer library exceeds the beatmap index limit".into());
                 }
-                if let Some(root) = lazer.get(&key)
-                    && let Some(file) = safe_file(root, Path::new(&file))
-                {
-                    media.insert(
-                        file.clone(),
-                        serde_json::from_str(&data).unwrap_or_default(),
+                checked += 1;
+                let file: String = row.get(0).map_err(|e| e.to_string())?;
+                let data: String = row.get(1).map_err(|e| e.to_string())?;
+                if let Some(file) = safe_file(&root, Path::new(&file)) {
+                    files.insert(
+                        file,
+                        Candidate {
+                            root: Arc::clone(&root),
+                            media: Some(data),
+                            prior: None,
+                        },
                     );
-                    files.insert(file, root.clone());
                     if files.len() > MAX_MAPS {
                         return Err("selected folders exceed the beatmap index limit".into());
                     }
@@ -280,23 +327,36 @@ pub(crate) fn refresh_shared(
             }
         }
     }
-    let old: HashMap<String, (String, String, bool, String)> = {
+    let mut absent = Vec::new();
+    {
         let mut q = c
-            .prepare("SELECT path,stamp,hash,present,root FROM beatmap_files")
+            .prepare("SELECT rowid,path,stamp,hash,root FROM beatmap_files WHERE present=1")
             .map_err(|e| e.to_string())?;
-        q.query_map([], |r| {
-            Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<Result<_, _>>()
-        .map_err(|e| e.to_string())?
-    };
+        let mut rows = q.query([]).map_err(|e| e.to_string())?;
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            let id: i64 = row.get(0).map_err(|e| e.to_string())?;
+            let path: String = row.get(1).map_err(|e| e.to_string())?;
+            if let Some(item) = files.get_mut(Path::new(&path)) {
+                let root: String = row.get(4).map_err(|e| e.to_string())?;
+                item.prior = Some(Box::new(Prior {
+                    row: id,
+                    stamp: if item.root.to_str() == Some(&root) {
+                        row.get(2).map_err(|e| e.to_string())?
+                    } else {
+                        String::new()
+                    },
+                    hash: row.get(3).map_err(|e| e.to_string())?,
+                }));
+            } else {
+                absent.push(id);
+            }
+        }
+    }
     let generation = sources::value(c, "map_index_generation")
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(0)
         .checked_add(1)
         .ok_or("map index generation exhausted")?;
-    let mut seen = HashSet::with_capacity(files.len());
     let mut skipped = 0;
     let mut files: Vec<_> = files.into_iter().collect();
     // Adjacent difficulties usually live together. Avoid random seeks on HDDs.
@@ -309,21 +369,22 @@ pub(crate) fn refresh_shared(
         let batch: Vec<_> = session.pool.install(|| {
             chunk
                 .par_iter()
-                .filter_map(|(file, root)| {
+                .map(|(file, item)| {
+                    let root = item.root.as_ref();
                     let path = file.to_str()?;
-                    let base = root.to_str()?;
                     let stamp = library::stamp(file).ok()?;
                     let fingerprint = format!(
                         "{FILE_INDEX_VERSION}:{stamp}:{}",
-                        media
-                            .get(file)
-                            .map(serde_json::Value::to_string)
+                        item.media
+                            .as_ref()
+                            .map(|value| format!("revision-1:{value}"))
                             .unwrap_or_default()
                     );
                     if !force
-                        && old.get(path).is_some_and(|(s, _, present, cached_root)| {
-                            s == &fingerprint && *present && cached_root == base
-                        })
+                        && item
+                            .prior
+                            .as_ref()
+                            .is_some_and(|old| old.stamp == fingerprint)
                     {
                         return Some((path, None));
                     }
@@ -332,21 +393,48 @@ pub(crate) fn refresh_shared(
                     if library::stamp(file).ok().as_deref() != Some(&stamp) {
                         return None;
                     }
+                    // Only link a SHA-only score to the MD5 of these exact verified bytes.
                     let mut map = parse(root, file, &bytes).ok()?;
-                    if let Some(extra) = media.get(file) {
+                    let mut verified = None;
+                    if let Some(data) = &item.media {
+                        let extra: serde_json::Value = serde_json::from_str(data).ok()?;
+                        if let Some(key) = file
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .filter(|s| s.len() == 64)
+                        {
+                            if !crate::lazer::matches_map(&bytes, key, "") {
+                                return None;
+                            }
+                            verified = Some(key.to_ascii_lowercase());
+                        }
                         map.audio = extra["audio"].as_str().map(String::from);
                         map.background = extra["background"].as_str().map(String::from);
                     }
-                    Some((path, Some((fingerprint, map))))
+                    Some((
+                        path,
+                        Some((fingerprint, map, verified, item.prior.as_deref())),
+                    ))
                 })
                 .collect()
         });
         // Unreadable or invalid replacements must not keep an older revision live.
-        skipped += chunk.len() - batch.len();
-        seen.extend(batch.iter().map(|(path, _)| *path));
+        for (result, (_, item)) in batch.iter().zip(chunk) {
+            if result.is_none() {
+                skipped += 1;
+                if let Some(old) = &item.prior {
+                    absent.push(old.row);
+                }
+            }
+        }
         let mut batch = batch
             .into_iter()
-            .filter_map(|(path, update)| update.map(|(fingerprint, map)| (path, fingerprint, map)))
+            .flatten()
+            .filter_map(|(path, update)| {
+                update.map(|(fingerprint, map, verified, old)| {
+                    (path, fingerprint, map, verified, old)
+                })
+            })
             .peekable();
         if batch.peek().is_none() {
             continue;
@@ -358,10 +446,16 @@ pub(crate) fn refresh_shared(
         let mut write = tx
             .prepare_cached("INSERT OR REPLACE INTO beatmap_files VALUES(?1,?2,?3,?4,?5,1)")
             .map_err(|e| e.to_string())?;
-        for (path, fingerprint, map) in batch {
+        for (path, fingerprint, map, verified, old) in batch {
+            if let Some(sha) = verified {
+                tx.prepare_cached("INSERT OR IGNORE INTO verified_revisions VALUES(?1,?2)")
+                    .map_err(|e| e.to_string())?
+                    .execute(params![sha, map.hash])
+                    .map_err(|e| e.to_string())?;
+            }
             touched.insert(map.hash.clone());
-            if let Some((_, hash, _, _)) = old.get(path) {
-                touched.insert(hash.clone());
+            if let Some(previous) = old {
+                touched.insert(previous.hash.clone());
             }
             write
                 .execute(params![
@@ -385,17 +479,32 @@ pub(crate) fn refresh_shared(
     session
         .control
         .checkpoint("Saving map index", files.len(), files.len())?;
+    drop(files);
     let mut touched = HashSet::new();
     let tx = c.transaction().map_err(|e| e.to_string())?;
-    for (path, (_, hash, present, _)) in old {
-        if present && !seen.contains(path.as_str()) {
-            tx.execute("UPDATE beatmap_files SET present=0 WHERE path=?1", [path])
-                .map_err(|e| e.to_string())?;
-            touched.insert(hash);
-        }
+    for id in absent {
+        let hash: String = tx
+            .prepare_cached("UPDATE beatmap_files SET present=0 WHERE rowid=?1 RETURNING hash")
+            .map_err(|e| e.to_string())?
+            .query_row([id], |row| row.get(0))
+            .map_err(|e| e.to_string())?;
+        touched.insert(hash);
     }
     save_changes(&tx, &touched, generation)?;
     tx.commit().map_err(|e| e.to_string())?;
+    let generation = sources::value(c, "map_index_generation").unwrap_or_default();
+    if current.is_none()
+        || force
+        || sources::value(c, "music_generation").as_ref() != Some(&generation)
+    {
+        let tx = c.transaction().map_err(|e| e.to_string())?;
+        crate::music::rebuild(&tx, session.control)?;
+        tx.commit().map_err(|e| e.to_string())?;
+    }
+    Ok(warnings)
+}
+
+fn load_index(c: &Connection, since: i64, warnings: Vec<String>) -> Result<Index, String> {
     let actual_generation = sources::value(c, "map_index_generation")
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
@@ -453,14 +562,24 @@ pub(crate) fn changes_since(c: &Connection, since: i64) -> Result<HashSet<String
         .collect::<Result<_, _>>()
         .map_err(|e| e.to_string())
 }
-pub fn cached(c: &Connection, hash: &str) -> Result<Vec<LocalMap>, String> {
+// A copied difficulty may have many paths. Stop at the first usable file.
+pub(crate) fn find_cached<T>(
+    c: &Connection,
+    hash: &str,
+    mut select: impl FnMut(&LocalMap) -> Option<T>,
+) -> Result<Option<T>, String> {
     let mut q = c
         .prepare("SELECT data FROM beatmap_files WHERE hash=?1 AND present=1 ORDER BY path")
         .map_err(|e| e.to_string())?;
-    q.query_map([hash], |r| r.get::<_, String>(0))
-        .map_err(|e| e.to_string())?
-        .map(|r| serde_json::from_str(&r.map_err(|e| e.to_string())?).map_err(|e| e.to_string()))
-        .collect()
+    let mut rows = q.query([hash]).map_err(|e| e.to_string())?;
+    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        let data: String = row.get(0).map_err(|e| e.to_string())?;
+        let map = serde_json::from_str(&data).map_err(|e| e.to_string())?;
+        if let Some(value) = select(&map) {
+            return Ok(Some(value));
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -485,7 +604,7 @@ mod tests {
         let second = refresh(&mut c, root, &songs, first.generation, false).unwrap();
         assert!(second.changed.contains(hash));
         assert_eq!(second.warnings.len(), 1);
-        assert!(cached(&c, hash).unwrap().is_empty());
+        assert!(find_cached(&c, hash, |_| Some(())).unwrap().is_none());
         assert!(second.maps[hash][0].path.is_empty());
         assert_eq!(second.maps[hash][0].title, "Song");
 
@@ -493,7 +612,7 @@ mod tests {
         let third = refresh(&mut c, root, &songs, second.generation, false).unwrap();
         assert!(third.warnings.is_empty());
         assert!(third.changed.contains(hash));
-        assert_eq!(cached(&c, hash).unwrap().len(), 1);
+        assert!(find_cached(&c, hash, |_| Some(())).unwrap().is_some());
     }
 
     #[test]
@@ -551,6 +670,12 @@ mod tests {
             ],
         )
         .unwrap();
+        // Unconfigured rows, even unreadable ones, must not participate.
+        c.execute(
+            "INSERT INTO map_locations VALUES('removed','stale',X'ff')",
+            [],
+        )
+        .unwrap();
         // Importing only lazer still needs a file index for the background engine.
         let controller = crate::scan::Controller::default();
         let mut session = Session::new(&controller).unwrap();
@@ -604,6 +729,13 @@ mod tests {
         .unwrap();
         let refreshed = refresh(&mut c, &root, &root.join("Songs"), generation, false).unwrap();
         assert!(refreshed.changed.contains(&hash));
+        c.execute(
+            "UPDATE map_locations SET data=X'ff' WHERE source_key<>'removed'",
+            [],
+        )
+        .unwrap();
+        assert!(refresh(&mut c, &root, &root.join("Songs"), generation, false).is_err());
+        assert!(find_cached(&c, &hash, |_| Some(())).unwrap().is_some());
         assert_eq!(
             refreshed.maps[&hash][0].title_romanized.as_deref(),
             Some("Fixture")
@@ -736,7 +868,7 @@ mod tests {
         );
         assert_eq!(revised.calculated, 0);
         let c = library::db(&cache).unwrap();
-        assert!(cached(&c, &hash).unwrap().is_empty());
+        assert!(find_cached(&c, &hash, |_| Some(())).unwrap().is_none());
         drop(c);
     }
 }

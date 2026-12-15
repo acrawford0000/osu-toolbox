@@ -1,5 +1,5 @@
 //! Explicit opt-in integration tests against real Realm JS and a private fixture.
-use osu_lazer::{Error, media, scores};
+use osu_lazer::{Error, collections, media, media_and_collections, scores};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -93,6 +93,21 @@ fn real_realm_scores_media_and_cancellation_leave_original_untouched() {
     assert_eq!(index.maps.len(), 1);
     assert_eq!(index.maps[0].audio.as_deref(), stored("b").to_str());
     assert_eq!(index.maps[0].background.as_deref(), stored("c").to_str());
+    let (combined, rows) = media_and_collections(root, || false).expect("same snapshot");
+    assert_eq!(combined.maps.len(), 1);
+    let rows = rows.expect("collections");
+    assert_eq!(
+        rows,
+        collections(root, || false).expect("collection-only scan")
+    );
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].name, "練習 🎵");
+    assert_eq!(rows[0].id, "01234567-89ab-4def-89ab-000000000001");
+    assert_eq!(rows[0].last_modified_ms, 1_735_689_600_123);
+    assert_eq!(rows[0].hashes, [[0xee; 16], [0; 16], [0xee; 16]]);
+    assert_eq!(rows[1].name, rows[0].name);
+    assert_ne!(rows[1].id, rows[0].id);
+    assert!(rows[1].hashes.is_empty());
     let mut calls = 0;
     assert!(matches!(
         media(root, || {
@@ -110,6 +125,52 @@ fn real_realm_scores_media_and_cancellation_leave_original_untouched() {
         timestamp
     );
     assert_eq!(files(root), initial);
+}
+
+#[test]
+#[ignore = "requires the prepared Node and Realm runtime"]
+fn native_and_fallback_match_across_many_chunks_without_score_or_map_tables() {
+    let root = fixture("collection-only");
+    let native = collections(root.path(), || false).expect("native tree");
+    let helper =
+        collections(fixture("collection-fallback").path(), || false).expect("extended schema");
+    assert_eq!(native, helper);
+    assert_eq!(native[0].hashes.len(), 10_001);
+    for (i, hash) in native[0].hashes.iter().enumerate() {
+        assert_eq!(*hash, (i as u128).to_be_bytes());
+    }
+
+    let edited = collections(fixture("collection-edit").path(), || false).expect("changed tree");
+    assert_eq!(edited.len(), 300);
+    assert_eq!(edited[0].name, "Renamed");
+    assert_eq!(edited[0].hashes.len(), 9901);
+    assert_eq!(&edited[0].hashes[2..], &native[0].hashes[102..]);
+    assert_eq!(edited[1].name, "Batch 3");
+    assert_eq!(edited[299].name, "Batch 301");
+}
+
+#[test]
+#[ignore = "requires the prepared Node and Realm runtime"]
+fn collection_failure_is_not_an_empty_snapshot_and_media_remains_readable() {
+    assert!(
+        collections(fixture("empty").path(), || false)
+            .expect("empty")
+            .is_empty()
+    );
+    let rows = collections(fixture("long-name").path(), || false).expect("large string storage");
+    assert_eq!(rows[0].name, "曲".repeat(5000));
+    for (input, expected) in [
+        ("bad-member", Error::Invalid),
+        ("null-member", Error::Invalid),
+        ("null-name", Error::Invalid),
+        ("large-name", Error::Limit),
+        ("no-collections", Error::Schema),
+    ] {
+        let root = fixture(input);
+        let (media, rows) = media_and_collections(root.path(), || false).expect("media export");
+        assert_eq!(media.rows.len(), 1);
+        assert_eq!(rows, Err(expected));
+    }
 }
 
 #[test]
