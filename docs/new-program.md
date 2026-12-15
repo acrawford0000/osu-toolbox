@@ -12,6 +12,8 @@ Record this brief with the issue or pull request.
 | Reuse           | Existing components and variants by screen, missing interactions, candidate shared Rust code and platform-specific adapters.                                         |
 | Review          | Findings and decisions from `feature_completeness`, `project_reviewer`, `ui_workflow` and `component_reviewer`. Cite comparison sources and distinguish later ideas. |
 
+For a migration, run a usage-only workflow review first. Supply the existing screenshot in a second pass. Compare task speed, information density, accessibility, recovery and reuse. Record what to keep and why. See the [Score Explorer decision](score-explorer.md).
+
 Follow [AGENTS.md](../AGENTS.md) for timing and ownership. For a migration, record source commit, licenses, user data, compatibility and performance baselines. Preserve the original installation.
 
 ## 2. Create the two entry layers
@@ -28,7 +30,7 @@ Replace the angle-bracket placeholders before running commands. Commit both upda
 
 ## 3. Integrate when ready
 
-Declare `@osu-toolbox/module-<slug>` as `workspace:*` in the Toolbox package. Import the same default `Program.svelte` export into its navigation and render it inside the existing shell. Keep the standalone host independent. Wire both hosts to the same Rust capabilities. Remove obsolete empty-state copy when the first tool becomes available. Update the shell smoke tests to reflect the populated catalog while retaining an empty-state fixture.
+Declare `@osu-toolbox/module-<slug>` as `workspace:*` in the Toolbox package. Import the same default `Program.svelte` export into its navigation and render it inside the existing shell. Keep the standalone host independent. Wire both hosts to the same Rust capabilities. Keep one shared brand header. Check returning to another program preserves the active session. Update the shell smoke tests to reflect the populated catalog while retaining an empty-state fixture.
 
 ## 4. Verify both entry points
 

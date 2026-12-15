@@ -1,0 +1,72 @@
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+  import Icon, { type IconName } from './Icon.svelte';
+
+  let {
+    title,
+    description,
+    icon,
+    actions,
+  }: {
+    title: string;
+    description: string;
+    icon: IconName;
+    actions: Snippet;
+  } = $props();
+</script>
+
+<section
+  class="relative isolate flex min-w-0 items-center justify-between overflow-hidden rounded-2xl border bg-card"
+>
+  <div class="grid gap-6 p-6 sm:p-10">
+    <div class="grid gap-3">
+      <span class="mb-1 grid size-12 place-items-center rounded-xl bg-accent text-primary">
+        <Icon name={icon} size={24} />
+      </span>
+      <h2 class="text-2xl font-semibold tracking-tight">{title}</h2>
+      <p class="max-w-md text-base leading-relaxed text-muted-foreground wrap-anywhere">
+        {description}
+      </p>
+    </div>
+    <div class="flex flex-wrap items-center gap-3">{@render actions()}</div>
+  </div>
+  <svg
+    aria-hidden="true"
+    viewBox="0 0 428 304"
+    fill="none"
+    class="hidden w-[42%] max-w-md shrink-0 self-stretch text-primary md:block"
+  >
+    <circle cx="245" cy="150" r="147" fill="currentColor" opacity=".035" />
+    <g stroke="currentColor">
+      <circle cx="245" cy="150" r="120" opacity=".12" />
+      <circle cx="245" cy="150" r="173" opacity=".15" stroke-dasharray="3 7" />
+      <path
+        d="M51 206 166 95Q207 54 248 96L332 184"
+        stroke-width="72"
+        stroke-linecap="round"
+        opacity=".09"
+      />
+      <path
+        d="M51 206 166 95Q207 54 248 96L332 184"
+        stroke-dasharray="3 9"
+        stroke-linecap="round"
+        stroke-width="3"
+        opacity=".6"
+      />
+      {#each [[51, 206], [207, 78], [332, 184]] as point (point[0])}
+        <g transform={'translate(' + point.join(' ') + ')'}>
+          <circle r="47" opacity=".3" />
+          <circle r="35" fill="var(--card)" stroke-width="2.5" />
+          <circle r="28" fill="currentColor" opacity=".16" />
+          <circle r="8" fill="currentColor" />
+        </g>
+      {/each}
+      <circle cx="332" cy="184" r="65" opacity=".55" />
+      <path
+        d="M140 228v18m-9-9h18M311 48v12m-6-6h12M74 74v10m-5-5h10"
+        stroke-width="3"
+        stroke-linecap="round"
+      />
+    </g>
+  </svg>
+</section>

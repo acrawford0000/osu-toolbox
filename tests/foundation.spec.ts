@@ -40,7 +40,7 @@ test('an empty installation needs no account, client, backend or remote assets',
     return route.continue();
   });
   await ready(page, desktop);
-  await expect(page.getByText('No tools yet')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open Score Explorer' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Components' })).toHaveCount(0);
   await page.keyboard.press('Tab');
   await expect(page.getByText('Skip to content')).toBeFocused();

@@ -1,0 +1,14 @@
+{
+  "name": "@osu-toolbox/module-score-explorer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/Program.svelte",
+    "./model": "./src/model.ts"
+  },
+  "dependencies": {
+    "@osu-toolbox/ui": "workspace:*",
+    "svelte": "catalog:"
+  }
+}

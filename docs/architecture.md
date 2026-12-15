@@ -15,9 +15,9 @@ Toolbox window ────┘         │
 
 ## What exists today
 
-- Cargo discovers `crates/*` and `apps/desktop/*/src-tauri`. Central versions, lints, the Rust edition and the release profile live in the [workspace](../Cargo.toml). Each binary owns only its entry point. The current shell has no IPC commands, file permissions, network client or game database.
-- [Source](../crates/osu-source/src/lib.rs) distinguishes differently typed stable and lazer inputs. Its doctest uses arbitrary in-memory samples. No parser or common schema has been assumed. The WebAssembly target check covers this boundary only.
-- pnpm discovers desktop hosts, the showcase, shared packages and future `modules/*`. Svelte 5 and Vite are pinned centrally. `mountApp` initializes the shared CSS and theme before mounting. All views consume the public package. The showcase is a separate build and is absent from the desktop bundle.
+- Cargo discovers `crates/*`, `apps/desktop/*/src-tauri` and the shared `packages/score-bridge` IPC library. Central versions, lints, the Rust edition and the release profile live in the [workspace](../Cargo.toml). Each binary owns only its entry point. Both shells register the same two [Score Explorer commands](../packages/score-bridge/src/lib.rs). Only the native picker supplies a path. The webview has no general filesystem permissions.
+- [Source](../crates/osu-source/src/lib.rs) distinguishes differently typed stable and lazer inputs. Its doctest uses arbitrary in-memory samples. [osu-scores](../crates/osu-scores) supplies the shared ruleset, hit data and score projection. Both portable crates compile for WebAssembly. [score-cache](../crates/score-cache) owns the native SQLite reader.
+- pnpm discovers desktop hosts, the showcase, shared packages and `modules/*`. Svelte 5 and Vite are pinned centrally. `mountApp` initializes the shared CSS and theme before mounting. All views consume the public package. The showcase is a separate build and is absent from the desktop bundle.
 - The [verification workflow](../.github/workflows/verify.yml) runs on Windows, macOS and Linux. It builds every frontend and Rust workspace member, exercises Chromium and checks the portable boundary. Platform webviews need a native check before release.
 
 ## Where new work belongs
@@ -27,7 +27,7 @@ Toolbox window ────┘         │
 3. Move tested algorithms into named Rust crates by capability. Operate on values or input bytes. Introduce a shared abstraction when two real consumers benefit. Avoid Tauri, platform storage, UI and process dependencies in portable crates. Classify every crate following [BACKEND.md](../BACKEND.md) for automatic WASM checks. Keep OS discovery and native storage in adapters with independent fixture tests.
 4. Treat stable and lazer as separate sources. Define support per operation. Distinguish missing installations, unsupported versions, partial reads and empty libraries. Prefer read-only access. Future writes need explicit intent, a preview, validated backups and recovery tests. Use synthetic fixtures.
 5. Use application-specific local storage by default. If a cache needs SQLite, share migration and schema code and keep ownership explicit. Never assume independently installed programs can safely update a common file. User preferences like themes are currently stored per webview origin.
-6. When the first feature needs both shells, compose it inside Toolbox and add a test for each entry point. Defer module management until real programs demand it. Keep existing projects independent until their migrations are approved.
+6. Follow the [Score Explorer module](../modules/score-explorer) when adding a second feature. Test each entry point. Defer module management until real programs demand it. Keep existing projects independent until their migrations are approved.
 
 ## Future surfaces
 

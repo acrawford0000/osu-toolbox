@@ -1,6 +1,8 @@
 # osu! Toolbox
 
-One Rust workspace and one Svelte UI library for osu! desktop programs. This first build contains an empty Tauri shell, an internal component showcase and a program starter. It runs without an osu! installation. [Score Explorer is queued separately](https://github.com/acrawford0000/osu-toolbox/issues/1).
+One Rust workspace and one Svelte UI library for osu! desktop programs. [Score Explorer](docs/score-explorer.md) runs inside Toolbox and as a standalone Tauri app. Both use the same feature, branding, components and read-only Rust library reader. The internal showcase and program generator are for contributors.
+
+![Score Explorer in Explorer Dark](tests/score-explorer.spec.ts-snapshots/explorer-dark-win32.png)
 
 ## Run it
 
@@ -8,10 +10,12 @@ Install [Node.js 24 or newer](https://nodejs.org/), pnpm 11.25.0 (`npm install -
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm showcase
+pnpm desktop
 ```
 
-Open [the component showcase](http://127.0.0.1:1421) and try the theme picker. Run `pnpm desktop` in another terminal for the desktop shell. Use `pnpm dev` to preview that same shell in a browser at [port 1420](http://127.0.0.1:1420) while the desktop dev server is stopped.
+Select **Open Score Explorer → Try sample** for fictional scores. To read a saved library, first close the original Score Explorer and choose its `library.sqlite`. [Read the limits](docs/score-explorer.md) before opening a large file. Direct game imports remain on the [migration checklist](https://github.com/acrawford0000/osu-toolbox/issues/1).
+
+Run `pnpm score-explorer` for the independent window. Run `pnpm showcase` for [the component showcase](http://127.0.0.1:1421). Use `pnpm dev` to preview that same shell in a browser at [port 1420](http://127.0.0.1:1420) while the desktop dev server is stopped.
 
 ![Theme picker with the nine Score Explorer palettes](tests/themes.spec.ts-snapshots/picker-win32.png)
 
@@ -19,13 +23,18 @@ Open [the component showcase](http://127.0.0.1:1421) and try the theme picker. R
 
 Read [AGENTS.md](AGENTS.md), [the design system](DESIGN_SYSTEM.md) and [the program checklist](docs/new-program.md). After the workflow and reuse review, run `pnpm new-program <slug>` once. It creates a Svelte module and a standalone Tauri host with the shared shell, theme bootstrap and package boundaries in place. Integration into Toolbox is explicit.
 
-| Location                                     | Responsibility                                                           |
-| -------------------------------------------- | ------------------------------------------------------------------------ |
-| [apps/desktop/toolbox](apps/desktop/toolbox) | Desktop host and independent Tauri configuration                         |
-| [packages/ui](packages/ui)                   | Public Svelte components, shadcn-svelte sources, tokens, fonts and icons |
-| [apps/showcase](apps/showcase)               | Developer-only consumer with interactive examples                        |
-| [crates/osu-source](crates/osu-source)       | Portable stable/lazer input distinction only                             |
-| [tooling](tooling)                           | Generator, shared Vite setup and consistency checks                      |
+| Location                                                   | Responsibility                                                           |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------ |
+| [apps/desktop/toolbox](apps/desktop/toolbox)               | Desktop host and independent Tauri configuration                         |
+| [apps/desktop/score-explorer](apps/desktop/score-explorer) | Independent Score Explorer host                                          |
+| [modules/score-explorer](modules/score-explorer)           | Both windows render this feature                                         |
+| [packages/score-bridge](packages/score-bridge)             | Native file picker, IPC and cancellation                                 |
+| [crates/osu-scores](crates/osu-scores)                     | Portable rulesets, typed plays and hit accuracy                          |
+| [crates/score-cache](crates/score-cache)                   | Safe snapshot adapter for a closed Score Explorer SQLite library         |
+| [packages/ui](packages/ui)                                 | Public Svelte components, shadcn-svelte sources, tokens, fonts and icons |
+| [apps/showcase](apps/showcase)                             | Developer-only consumer with interactive examples                        |
+| [crates/osu-source](crates/osu-source)                     | Portable stable/lazer input distinction only                             |
+| [tooling](tooling)                                         | Generator, shared Vite setup and consistency checks                      |
 
 [Backend discovery](BACKEND.md) · [Roadmap](TODO.md) · [Architecture](docs/architecture.md) · [Agent setup](docs/agent-setup.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 

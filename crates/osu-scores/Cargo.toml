@@ -1,0 +1,22 @@
+[package]
+name = "osu-scores"
+description = "Portable osu! score projections and stable hit accuracy for all four rulesets"
+version = "0.1.0"
+license = "GPL-3.0-only"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.toolbox]
+layer = "portable"
+capabilities = { score-record = "osu_scores::Score", stable-accuracy = "osu_scores::Hits::stable_accuracy" }
+keywords = ["scores", "hits", "accuracy", "judgements", "taiko", "catch", "mania", "stable", "lazer"]
+
+[features]
+serde = ["dep:serde"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
+
+[lints]
+workspace = true

@@ -15,11 +15,13 @@ Checked items have working code or a recorded review. Update this list when a ca
 ## First migration · [Score Explorer](https://github.com/acrawford0000/osu-toolbox/issues/1)
 
 - [x] Pin upstream source, map candidate capabilities and compare usage-first with screenshot-led UI recommendations.
-- [ ] Deliver a first read-only saved-library workflow in both hosts, with shared branding, filters, linked-source membership, sorting, paging, detail and failure recovery.
+- [x] Deliver a first read-only saved-library workflow in both hosts, with shared branding, filters, linked-source membership, sorting, paging, detail and failure recovery.
+- [x] Share [Score Explorer’s](docs/score-explorer.md) monthly table and per-metric sample counts. Enforce a bounded snapshot and IPC response. Measure an upstream-sized synthetic projection.
+- [ ] Validate compatibility with installed release fixtures across schema versions, profile aliases and unsupported calculator revisions. Compare a complete 61,206-play native launch with the original. Profile worker-based search indexing and paged IPC before increasing bounds.
 - [ ] Build independent stable and lazer ingestion adapters with valid, malformed and versioned fixtures. Keep the Realm reader on an app-owned snapshot. Preserve separate installation roots and Songs folders.
 - [ ] Extract reusable beatmap metadata and hash lookup, checked file resolution and audio discovery. Validate local artwork, replay availability and export without modifying originals.
 - [ ] Reproduce PP and FC estimates with pinned calculation versions, mod settings and invalidation. Verify alias merging, duplicate plays and unavailable metrics.
-- [ ] Add advanced filters, saved searches, keyboard selection, retry lists, comparison, progression with a data table, artwork cards, CSV and copy workflows.
+- [ ] Add advanced filters, saved searches, keyboard selection, retry lists, comparison, progression charts backed by the monthly table, artwork cards, CSV and copy workflows.
 - [ ] Validate pause, cancellation, resume, partial failures, offline operation, downloads, credentials, privacy and transfer of existing settings before retiring any old path.
 - [ ] Compare native cold startup, idle RAM, scan throughput, time to first results, large-library scrolling, memory and binary size. Use the same fixtures and hardware. Record unsupported behavior and regression thresholds.
 

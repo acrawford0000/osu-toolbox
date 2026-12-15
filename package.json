@@ -11,6 +11,7 @@
     "check:backend": "node --test tooling/backend.test.mjs && node tooling/backend.mjs check",
     "new-program": "node tooling/new-program.mjs",
     "dev": "pnpm --filter @osu-toolbox/toolbox dev",
+    "score-explorer": "pnpm --filter @osu-toolbox/score-explorer tauri dev",
     "desktop": "pnpm --filter @osu-toolbox/toolbox tauri dev",
     "showcase": "pnpm --filter @osu-toolbox/showcase dev",
     "build": "pnpm --filter \"./apps/**\" --fail-if-no-match -r run build",

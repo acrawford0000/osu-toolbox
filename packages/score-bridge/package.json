@@ -1,0 +1,10 @@
+{
+  "name": "@osu-toolbox/score-bridge",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "@osu-toolbox/module-score-explorer": "workspace:*"
+  }
+}

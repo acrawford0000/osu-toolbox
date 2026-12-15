@@ -10,7 +10,10 @@ function pkg(name, layer, dependencies = []) {
     manifest_path: resolve(name, 'Cargo.toml'),
     targets: [{ kind: ['lib'], name }],
     metadata: {
-      toolbox: { layer, capabilities: layer === 'desktop' ? {} : { [name]: name + '::Read' } },
+      toolbox: {
+        layer,
+        capabilities: layer === 'desktop' || layer === 'ipc' ? {} : { [name]: name + '::Read' },
+      },
     },
     dependencies,
   };
@@ -24,6 +27,19 @@ test('all portable providers are discovered and a host may use an adapter', () =
     pkg('viewer', 'desktop', [{ name: 'reader', path: resolve('reader') }]),
   ];
   assert.deepEqual(inspect(packages), { portable: ['maps', 'paths'], errors: [] });
+});
+
+test('only hosts may use IPC, and IPC cannot depend on a host or database driver', () => {
+  const bridge = pkg('bridge', 'ipc', [{ name: 'tauri-plugin-dialog' }]);
+  const dep = { name: 'bridge', path: resolve('bridge') };
+  const host = pkg('host', 'desktop', [dep]);
+  assert.deepEqual(inspect([bridge, host]).errors, []);
+  const broken = inspect([
+    pkg('maps', 'adapter', [dep]),
+    host,
+    pkg('bridge', 'ipc', [{ name: 'rusqlite' }, { name: 'host', path: resolve('host') }]),
+  ]);
+  assert.equal(broken.errors.length, 3);
 });
 
 test('rejects unregistered, duplicate, stale and cross-layer APIs', () => {
@@ -83,5 +99,7 @@ test('the actual osu-source crate and planned beats are searchable through the C
     encoding: 'utf8',
   });
   assert.match(output, /REGISTERED \| client-source \| osu_source::Source/);
+  assert.match(output, /REGISTERED \| score-cache \| score_cache::read/);
+  assert.match(output, /REGISTERED \| stable-accuracy \| osu_scores::Hits::stable_accuracy/);
   assert.match(output, /REVIEW ONLY \| beatmap/);
 });

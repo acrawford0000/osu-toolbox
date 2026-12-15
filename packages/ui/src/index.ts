@@ -13,4 +13,8 @@ export { default as Note } from './components/Note.svelte';
 export { default as StateView } from './components/StateView.svelte';
 export { default as Welcome } from './components/Welcome.svelte';
 export { default as Swatches } from './components/Swatches.svelte';
+export { default as Select } from './components/Select.svelte';
+export { default as Metrics } from './components/Metrics.svelte';
+export { default as Brand } from './components/Brand.svelte';
+export { default as ToolCard } from './components/ToolCard.svelte';
 export { mountApp } from './mount';

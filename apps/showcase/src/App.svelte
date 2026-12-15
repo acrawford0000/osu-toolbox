@@ -1,6 +1,10 @@
 <script lang="ts">
   import {
     AppShell,
+    Brand,
+    ToolCard,
+    Select,
+    Metrics,
     NavItem,
     PageHeader,
     Panel,
@@ -23,6 +27,7 @@
   let hash = $state(location.hash);
   let page = $derived(pages.find((p) => '#' + p.id === hash) ?? pages[0]);
   let retried = $state(false);
+  let demo = $state('Library');
 </script>
 
 <svelte:window
@@ -63,6 +68,33 @@
         </StateView>
       </Panel>
     </Layout>
+    <Panel title="Program identity">
+      <Layout kind="between">
+        <Brand name={demo} />
+        <Select
+          label="Program"
+          options={['Library', 'Collections'].map((value) => ({ value, label: value }))}
+          bind:value={demo}
+        />
+      </Layout>
+    </Panel>
+    <ToolCard
+      title={demo}
+      description="Give the program one clear next action in the launcher."
+      icon="Layers"
+    >
+      {#snippet actions()}<Button href="#components">
+          Browse components<Icon name="ArrowRight" />
+        </Button>{/snippet}
+    </ToolCard>
+    <Metrics
+      items={[
+        { label: 'Matching items', value: '24' },
+        { label: 'Reviewed', value: '21' },
+        { label: 'Pending', value: '3' },
+        { label: 'Progress', value: '87.5%', note: '21 of 24' },
+      ]}
+    />
     <Welcome
       title="No tools yet"
       description="Tools will appear here as they’re added to the Toolbox."

@@ -6,7 +6,8 @@ import { pathToFileURL } from 'node:url';
 const layers = {
   portable: ['portable'],
   adapter: ['adapter', 'portable'],
-  desktop: ['portable', 'adapter'],
+  ipc: ['portable', 'adapter'],
+  desktop: ['portable', 'adapter', 'ipc'],
 };
 const hostOnly = /^(tauri(?:-|$)|wry$|egui$|slint$)/;
 const native = /^(rusqlite|windows(?:-.+)?|keyring|webview2-com|rodio|cpal|notify)$/;
@@ -25,7 +26,8 @@ export function inspect(packages) {
       continue;
     }
     const lib = pkg.targets.find((t) => t.kind.includes('lib') || t.kind.includes('rlib'));
-    if (layer === 'desktop') {
+    if (layer === 'desktop' || layer === 'ipc') {
+      if (layer === 'ipc' && !lib) fail('IPC wiring needs a library');
       if (Object.keys(capabilities).length) fail('move reusable APIs to a library');
     } else {
       if (!lib || !pkg.description || !Object.keys(capabilities).length)
@@ -50,10 +52,11 @@ export function inspect(packages) {
         if (!target || !layers[layer].includes(target.metadata?.toolbox?.layer))
           fail('invalid ' + layer + ' dependency on ' + dep.name);
       }
-      if (layer !== 'desktop' && hostOnly.test(dep.name)) fail('keep ' + dep.name + ' in the host');
+      if (layer !== 'desktop' && layer !== 'ipc' && hostOnly.test(dep.name))
+        fail('keep ' + dep.name + ' in the host');
       if (layer === 'portable' && native.test(dep.name))
         fail('keep ' + dep.name + ' in an adapter');
-      if (layer === 'desktop' && !dep.path && shared.test(dep.name))
+      if ((layer === 'desktop' || layer === 'ipc') && !dep.path && shared.test(dep.name))
         fail('use a shared capability for ' + dep.name);
     }
   }

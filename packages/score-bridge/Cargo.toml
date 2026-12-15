@@ -1,0 +1,20 @@
+[package]
+name = "score-bridge"
+description = "Desktop file picker and Score Explorer commands for both Tauri hosts"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.toolbox]
+layer = "ipc"
+
+[dependencies]
+tauri.workspace = true
+tauri-plugin-dialog.workspace = true
+serde_json = "1"
+serde = "1"
+score-cache = { path = "../../crates/score-cache" }
+
+[lints]
+workspace = true

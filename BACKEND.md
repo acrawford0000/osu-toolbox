@@ -19,15 +19,22 @@ cargo tree --locked --workspace -d
 3. Test the smallest non-writing example against known-good, empty, malformed, truncated and oversized synthetic inputs. Measure release-mode time and peak memory on identical inputs. Record the API, version or revision, evidence, alternatives and gap in the issue or PR. Prefer a maintained dependency with a thin typed adapter. Write a new parser only after documenting why available options fail.
 4. Apply the local Rust skill to every imported or adapted file. Report findings by rule ID. Review the minimum code and its tests, preserve notices and pin Git revisions. Do not paste a desktop application into a shared crate.
 
+## Shipped examples
+
+- Search `pnpm capability score` or `pnpm capability accuracy`. [osu-scores](crates/osu-scores) owns numeric rulesets, hit counts and stable accuracy. A missing lazer accuracy stays unavailable.
+- [score-cache](crates/score-cache) reads a **closed Score Explorer library** and returns typed plays. It does not parse osu! game databases. For raw formats start with `pnpm capability stable-db` or `pnpm capability lazer-db`.
+- [score-bridge](packages/score-bridge) connects both native windows to the reader. It handles file selection, cancellation and encoding only. See [the workflow, benchmarks and limits](docs/score-explorer.md).
+
 ## Register the owner
 
 Each reusable capability has one stable ID. Register a library description, a real import path for each ID and searchable aliases in the owner’s manifest. See [osu-source](crates/osu-source/Cargo.toml). Include a compiling doc example, tests and callers. Update the extraction map when behavior moves. Record format versions and unsupported operations.
 
-| Layer    | May depend on     | Responsibility                                                         |
-| -------- | ----------------- | ---------------------------------------------------------------------- |
-| portable | portable          | Types, parsing bytes, transformations, scoring and validation          |
-| adapter  | portable, adapter | Native file discovery, databases, media devices and network boundaries |
-| desktop  | portable, adapter | Thin window, IPC and permission wiring                                 |
+| Layer    | May depend on          | Responsibility                                                                      |
+| -------- | ---------------------- | ----------------------------------------------------------------------------------- |
+| portable | portable               | Types, parsing bytes, transformations, scoring and validation                       |
+| adapter  | portable, adapter      | Native file discovery, databases, media devices and network boundaries              |
+| ipc      | portable, adapter      | Shared Tauri commands, response budgets and cancellation for a feature in two hosts |
+| desktop  | portable, adapter, ipc | Thin window, command registration and permission wiring                             |
 
 The workspace checks reject unclassified crates, duplicate IDs, malformed API paths, illegal local dependency edges and known misplaced dependencies. The check includes declared optional, target-specific, build and dev edges. Every portable library is checked with all features for `wasm32-unknown-unknown`. Keep portable feature combinations additive. Use `cargo tree --locked -e features --target all` for transitive review. A compile check does not demonstrate working filesystem access or browser execution. Review source and exercise real runtimes for shipped features.
 

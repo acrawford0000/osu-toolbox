@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import ThemePicker from './ThemePicker.svelte';
-  import mark from '../mark.svg';
+  import Brand from './Brand.svelte';
 
   let {
     name = 'Toolbox',
@@ -32,10 +32,7 @@
   <div
     class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-4 sm:px-8"
   >
-    <div class="flex items-center gap-2.5 text-lg font-semibold tracking-tight">
-      <img src={mark} width="34" height="34" alt="" />
-      <span>osu! {name}</span>
-    </div>
+    <Brand {name} />
     <div class="flex items-center gap-3">
       {@render actions?.()}
       <ThemePicker />
@@ -53,7 +50,7 @@
 <main
   id="main"
   tabindex="-1"
-  class="mx-auto grid max-w-6xl gap-6 px-5 py-8 sm:px-8 sm:py-10 focus:outline-none"
+  class="mx-auto grid grid-cols-1 max-w-6xl gap-6 px-5 py-8 sm:px-8 sm:py-10 focus:outline-none"
 >
   {@render children()}
 </main>

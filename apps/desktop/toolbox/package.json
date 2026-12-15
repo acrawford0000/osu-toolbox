@@ -10,7 +10,9 @@
   },
   "dependencies": {
     "@osu-toolbox/ui": "workspace:*",
-    "svelte": "catalog:"
+    "svelte": "catalog:",
+    "@osu-toolbox/module-score-explorer": "workspace:*",
+    "@osu-toolbox/score-bridge": "workspace:*"
   },
   "devDependencies": {
     "vite": "catalog:",

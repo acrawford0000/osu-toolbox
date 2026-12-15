@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/desktop/*/src-tauri"]
+members = ["crates/*", "packages/score-bridge", "apps/desktop/*/src-tauri"]
 
 [workspace.package]
 edition = "2024"
@@ -10,6 +10,8 @@ publish = false
 [workspace.dependencies]
 tauri = { version = "2", default-features = false, features = ["wry", "common-controls-v6", "x11", "dbus"] }
 tauri-build = "2"
+tauri-plugin-dialog = "2"
+score-bridge = { path = "packages/score-bridge" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

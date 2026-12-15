@@ -44,14 +44,14 @@
     },
     {
       "id": "performance",
-      "description": "Calculate accuracy for each mode, PP difficulty and full combo estimates with versioned inputs, modes, mods and cache keys",
+      "description": "Extend stable accuracy with lazer rules, calculate PP difficulty and full combo estimates with versioned inputs, modes, mods and cache keys",
       "files": ["calculators.rs", "calculators_queue.rs", "lazer.rs", "library.rs"],
       "symbols": "calculate_cached, Controller, attrs, perf",
       "github": ["MaxOhn/rosu-pp", "Raregendary/rosu-pp-gemini"]
     },
     {
       "id": "library",
-      "description": "Read-only local SQLite score library, player identity, projection and recovery",
+      "description": "Extend score_cache::read for profile identity, recovery and future library schemas",
       "files": ["library.rs", "players.rs", "player_profiles.rs", "recovery.rs"],
       "symbols": "load_browser_read_only, project_library, Score, Library"
     },

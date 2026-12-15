@@ -5,6 +5,7 @@
   import Icon, { type IconName } from './Icon.svelte';
   let {
     trigger,
+    triggerLabel,
     title,
     description,
     icon,
@@ -14,6 +15,7 @@
     destructive = false,
   }: {
     trigger: string;
+    triggerLabel?: string;
     title: string;
     description: string;
     icon?: IconName;
@@ -27,12 +29,12 @@
 <Modal.Root>
   <Modal.Trigger>
     {#snippet child({ props })}
-      <Button variant="secondary" {...props}>
+      <Button variant="secondary" {...props} aria-label={triggerLabel}>
         {#if icon}<Icon name={icon} />{/if}{trigger}
       </Button>
     {/snippet}
   </Modal.Trigger>
-  <Modal.Content>
+  <Modal.Content class="wrap-anywhere">
     <Modal.Header>
       <Modal.Title class="pr-8">{title}</Modal.Title>
       <Modal.Description>{description}</Modal.Description>

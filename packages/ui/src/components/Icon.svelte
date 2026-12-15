@@ -1,5 +1,8 @@
 <script lang="ts" module>
   import {
+    ArrowRight,
+    FolderOpen,
+    ChartNoAxesCombined,
     Blocks,
     ChevronDown,
     Check,
@@ -25,6 +28,9 @@
     X,
   } from '@lucide/svelte';
   const icons = {
+    ArrowRight,
+    FolderOpen,
+    ChartNoAxesCombined,
     Blocks,
     ChevronDown,
     Check,

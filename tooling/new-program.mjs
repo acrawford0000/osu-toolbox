@@ -20,7 +20,11 @@ function checkWorkspace(appName, moduleName, crate, identifier) {
     if (config.identifier === identifier) throw new Error(`App ID ${identifier} already exists.`);
     if (config.build?.devUrl) ports.add(Number(new URL(config.build.devUrl).port));
   }
-  for (const file of globSync(['crates/*/Cargo.toml', 'apps/desktop/*/src-tauri/Cargo.toml'])) {
+  for (const file of globSync([
+    'crates/*/Cargo.toml',
+    'packages/*/Cargo.toml',
+    'apps/desktop/*/src-tauri/Cargo.toml',
+  ])) {
     const name = readFileSync(file, 'utf8').match(/^\s*name\s*=\s*['"]([^'"]+)['"]/m)?.[1];
     if (name === crate) throw new Error(`Crate ${crate} already exists.`);
   }
