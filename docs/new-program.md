@@ -36,7 +36,7 @@ Replace the angle-bracket placeholders before running commands. Commit both upda
 
 Declare `@osu-toolbox/module-<slug>` as `workspace:*` in the Toolbox package. Import the same default `Program.svelte` export into its navigation and render it inside the existing shell. Keep the standalone host independent. Wire both hosts to the same Rust capabilities. Keep one shared brand header. Check returning to another program preserves the active session. Update the shell smoke tests to reflect the populated catalog while retaining an empty-state fixture.
 
-Provide **Back to Toolbox** in the combined AppShell actions, including compact layouts. Keep the module's session alive across launcher visits and restore focus. Keep launcher routing out of the standalone window. Use the [shared API bridge](shared-api.md) already registered by the generator. Add only the native operations the program needs.
+Supply the app's `rail` and `settings` through AppShell. Only the combined host passes `backToToolbox="#tools"`. AppShell renders the name and return action at the top and the shared player, Settings and theme at the bottom. Verify both wide and compact layouts. Keep the module's session alive across launcher visits and restore focus. Keep launcher routing out of the standalone window. Use the [shared API bridge](shared-api.md) already registered by the generator. Add only the native operations the program needs.
 
 ## 4. Verify both entry points
 

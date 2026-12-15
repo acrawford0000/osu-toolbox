@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "packages/score-bridge", "packages/api-bridge", "apps/desktop/*/src-tauri"]
+members = ["crates/*", "packages/score-bridge", "packages/api-bridge", "packages/chart-bridge", "apps/desktop/*/src-tauri"]
 
 [workspace.package]
 edition = "2024"
@@ -9,6 +9,7 @@ publish = false
 
 [workspace.dependencies]
 api-bridge = { path = "packages/api-bridge" }
+chart-bridge = { path = "packages/chart-bridge" }
 tauri = { version = "2", default-features = false, features = ["wry", "common-controls-v6", "x11", "dbus"] }
 tauri-build = "2"
 tauri-plugin-dialog = "2"

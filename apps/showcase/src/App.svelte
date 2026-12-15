@@ -18,12 +18,14 @@
     StateView,
   } from '@osu-toolbox/ui';
   import Controls from './Controls.svelte';
+  import History from './History.svelte';
   import Workspace from './Workspace.svelte';
 
   const pages = [
     { id: 'components', name: 'Components', icon: 'Blocks' },
     { id: 'patterns', name: 'Patterns', icon: 'Layers' },
     { id: 'tokens', name: 'Tokens', icon: 'Palette' },
+    { id: 'history', name: 'History', icon: 'ChartLine' },
   ] as const;
   let hash = $state(location.hash);
   let page = $derived(pages.find((p) => '#' + p.id === hash) ?? pages[0]);
@@ -44,7 +46,9 @@
       <NavItem href={'#' + item.id} current={item === page} icon={item.icon}>{item.name}</NavItem>
     {/each}
   {/snippet}
-  {#if page.id === 'components'}
+  {#if page.id === 'history'}
+    <History />
+  {:else if page.id === 'components'}
     <Controls />
   {:else if page.id === 'patterns'}
     <PageHeader

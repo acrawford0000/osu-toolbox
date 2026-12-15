@@ -24,7 +24,7 @@ On every Rust plan, change or resumption read [BACKEND.md](BACKEND.md) and run `
 
 ## Every program, in both hosts
 
-- The combined shell must expose **Back to Toolbox** through AppShell actions at every width. Keep the current program session and restore focus when returning. The standalone host runs independently and omits the launcher action. Test both paths.
+- Use **app** in user-facing copy. Every desktop app uses the same AppShell with an app name, rail, optional footer and settings. The shell owns the order, with Settings and theme at the bottom. Set `backToToolbox="#tools"` for an embedded app. Omit it for standalone. Retain the session, focus and shared player through launcher navigation. Test both paths.
 - Reuse [the shared osu! connection](docs/shared-api.md) for every online feature. Keep local work available offline. Never add per-program credentials, token IPC or an API secret to a database, web storage, log or fixture.
 
 ## Code boundaries

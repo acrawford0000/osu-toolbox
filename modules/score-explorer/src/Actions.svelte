@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { Button, Dialog, Field, Icon, Layout, Note } from '@osu-toolbox/ui';
+  import { Button, Dialog, Field, Icon, Layout, Note, Select } from '@osu-toolbox/ui';
   import { formatTable, scoreMods } from '@osu-toolbox/score-queries';
   import type { LibrarySession } from './library.svelte';
-  import type { Workspace } from './workspace.svelte';
+  import { pageSizes, type Workspace } from './workspace.svelte';
   import { pp, acc, reason } from './play';
   let { session, view }: { session: LibrarySession; view: Workspace } = $props();
   let name = $state('');
@@ -150,6 +150,12 @@
     </Button>
     <Note live>{pending ? 'Preparing export…' : status}</Note>
   </Dialog>
+  <Select
+    compact
+    label="Scores per page"
+    options={pageSizes.map((size) => ({ value: String(size), label: size + ' per page' }))}
+    bind:value={() => String(view.size), (value) => view.changeSize(Number(value))}
+  />
   <Layout kind="group">
     <Button
       size="sm"

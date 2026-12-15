@@ -54,6 +54,31 @@ importers:
         specifier: 'catalog:'
         version: 8.4.3(@types/node@26.6.12)(jiti@2.7.0)
 
+  apps/desktop/chart:
+    dependencies:
+      '@osu-toolbox/api-bridge':
+        specifier: workspace:*
+        version: link:../../../packages/api-bridge
+      '@osu-toolbox/chart-bridge':
+        specifier: workspace:*
+        version: link:../../../packages/chart-bridge
+      '@osu-toolbox/module-chart':
+        specifier: workspace:*
+        version: link:../../../modules/chart
+      '@osu-toolbox/ui':
+        specifier: workspace:*
+        version: link:../../../packages/ui
+      svelte:
+        specifier: 'catalog:'
+        version: 5.61.0
+    devDependencies:
+      '@tauri-apps/cli':
+        specifier: 2.13.1
+        version: 2.13.1
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.3(@types/node@26.6.12)(jiti@2.7.0)
+
   apps/desktop/score-explorer:
     dependencies:
       '@osu-toolbox/module-score-explorer':
@@ -81,6 +106,12 @@ importers:
       '@osu-toolbox/api-bridge':
         specifier: workspace:*
         version: link:../../../packages/api-bridge
+      '@osu-toolbox/chart-bridge':
+        specifier: workspace:*
+        version: link:../../../packages/chart-bridge
+      '@osu-toolbox/module-chart':
+        specifier: workspace:*
+        version: link:../../../modules/chart
       '@osu-toolbox/module-score-explorer':
         specifier: workspace:*
         version: link:../../../modules/score-explorer
@@ -114,6 +145,18 @@ importers:
         specifier: 'catalog:'
         version: 8.4.3(@types/node@26.6.12)(jiti@2.7.0)
 
+  modules/chart:
+    dependencies:
+      '@osu-toolbox/api-bridge':
+        specifier: workspace:*
+        version: link:../../packages/api-bridge
+      '@osu-toolbox/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      svelte:
+        specifier: 'catalog:'
+        version: 5.61.0
+
   modules/score-explorer:
     dependencies:
       '@osu-toolbox/api-bridge':
@@ -140,6 +183,15 @@ importers:
       svelte:
         specifier: 'catalog:'
         version: 5.61.0
+
+  packages/chart-bridge:
+    dependencies:
+      '@osu-toolbox/module-chart':
+        specifier: workspace:*
+        version: link:../../modules/chart
+      '@tauri-apps/api':
+        specifier: 2.13.0
+        version: 2.13.0
 
   packages/score-bridge:
     dependencies:

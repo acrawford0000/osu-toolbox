@@ -160,6 +160,7 @@ test('compact Toolbox keeps theme and settings accessible across resize', async 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(480);
   expect(bridge.calls.every((call) => call === 'osu_api_status')).toBe(true);
   await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+  await menu.click();
   await expect(page.getByRole('link', { name: 'API settings' })).toBeVisible();
 });
 

@@ -67,49 +67,57 @@ async function narrow(page: Page, width: number) {
 }
 for (const host of ['toolbox', 'standalone'] as const) {
   test(
-    host + ' · inspector, grid, table, pagination, focus and history share selection',
+    host + ' · modal details preserve grid, paging, focus and attempt history',
     async ({ page }) => {
       await page.setViewportSize({ width: 1560, height: 970 });
       await start(page, host);
+      await expect(button(page, 'Play audio')).toBeDisabled();
       await button(page, 'Try sample').click();
-      const inspector = page.getByRole('complementary', { name: 'Selected play' });
+      const cards = page.getByRole('article');
+      const dialog = page.getByRole('dialog', { name: 'Play details' });
       const afterglow = page.getByRole('button', { name: /Inspect Afterglow/ });
-      await expect(inspector).toContainText('Afterglow');
-      await expect(page.getByRole('article')).toHaveCount(6);
-      await expect(afterglow).toHaveAttribute('aria-pressed', 'true');
-      await expect(inspector).toContainText('+41.6');
-      await expect(inspector).toContainText('+21.2');
-      await expect(inspector).toContainText('287.2');
-      await button(page, 'Details for Afterglow').click();
-      const dialog = page.getByRole('dialog');
+      const size = page.getByRole('combobox', { name: 'Scores per page' });
+      await expect(size).toHaveValue('36');
+      await expect(cards).toHaveCount(36);
+      await expect(dialog).toHaveCount(0);
+      const first = page.locator('article').first();
+      const before = await first.boundingBox();
+      await afterglow.click();
+      await expect(dialog).toBeVisible();
+      expect(await first.boundingBox()).toEqual(before);
+      await expect(dialog).toContainText('Afterglow');
+      await expect(dialog).toContainText('+41.6');
+      await expect(dialog).toContainText('+21.2');
+      await expect(dialog).toContainText('287.2');
       await expect(dialog).toContainText('Hit judgments');
-      await expect(dialog).toContainText('3');
       await expect(
         dialog.getByRole('table', { name: 'Attempt history' }).getByRole('row'),
       ).toHaveCount(4);
+      await dialog.getByLabel('Compare against').selectOption('bestAccuracy');
+      await expect(dialog.getByRole('table', { name: 'Attempt comparison' })).toContainText(
+        '281.5',
+      );
       await page.keyboard.press('Escape');
-      await expect(button(page, 'Details for Afterglow')).toBeFocused();
-      await page.getByLabel('Compare against').selectOption('bestAccuracy');
-      await expect(inspector).toContainText('281.5');
-      await button(page, 'Close inspection panel').click();
-      await expect(page.getByRole('article')).toHaveCount(8);
       await expect(afterglow).toBeFocused();
-      await expect(inspector).toContainText('281.5');
-      await button(page, 'Inspect play').click();
-      await expect(inspector).toContainText('281.5');
-      await button(page, 'Next page').press('Enter');
-      await expect(page.getByRole('article')).toHaveCount(2);
-      await expect(button(page, 'Previous page')).toBeFocused();
-      await expect(inspector).toContainText('Above the Alps');
+      expect(await first.boundingBox()).toEqual(before);
+      await button(page, 'Next page').click();
+      await expect(page.getByText(/37–72 of 73/)).toBeVisible();
+      await button(page, 'Next page').click();
+      await expect(cards).toHaveCount(1);
       await button(page, 'Table').click();
-      const active = page.getByRole('button', { name: /Inspect Above the Alps/ });
-      await expect(active).toHaveAttribute('aria-expanded', 'true');
-      await active.click();
-      await expect(active).toHaveAttribute('aria-expanded', 'false');
+      await expect(
+        page.getByRole('table', { name: 'Matching scores' }).getByRole('row'),
+      ).toHaveCount(2);
+      await page
+        .getByRole('button', { name: /^Inspect / })
+        .first()
+        .click();
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press('Escape');
+      await size.selectOption('24');
+      await expect(size).toHaveValue('24');
       await button(page, 'Cards').click();
-      await expect(inspector).toContainText('Above the Alps');
-      await button(page, 'Previous page').click();
-      await expect(inspector).toContainText('Afterglow');
+      await expect(size).toHaveValue('24');
       const search = page.getByRole('searchbox');
       await search.fill('glow');
       await expect(page.getByRole('article')).toHaveCount(1);
@@ -118,14 +126,18 @@ for (const host of ['toolbox', 'standalone'] as const) {
         await expect(page.getByRole('heading', { name: 'Tools' })).toBeVisible();
         await page.goBack();
         await expect(search).toHaveValue('glow');
-        await expect(inspector).toContainText('Afterglow');
+        await expect(afterglow).toBeVisible();
       } else await expect(page.getByText('Back to Toolbox')).toHaveCount(0);
+      await afterglow.click();
       await button(page, 'Pin for retry').click();
+      await page.keyboard.press('Escape');
       await page.getByRole('button', { name: /Retry list/ }).click();
       await expect(page.getByText('Afterglow · Beyond')).toBeVisible();
       await button(page, 'Open play').click();
-      await expect(inspector).toContainText('Afterglow');
+      await expect(dialog).toContainText('Afterglow');
+      await page.keyboard.press('Escape');
       await button(page, 'Progression').click();
+      await expect(page.getByTestId('history-plot')).toBeVisible();
       await expect(page.getByRole('table', { name: 'Monthly progress' })).toContainText('2026-10');
       await button(page, 'Compare players').click();
       await button(page, 'Include unmatched').click();
@@ -234,7 +246,7 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await page.getByRole('button', { name: 'Cancel' }).click();
       await expect(page.getByRole('searchbox')).toHaveValue('TTT');
       await expect(page.getByRole('alert')).toHaveCount(0);
-      await page.getByRole('button', { name: /Details for/ }).click();
+      await page.getByRole('button', { name: /^Inspect / }).click();
       const dialog = page.getByRole('dialog');
       await expect(dialog).toContainText('MAX');
       expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -255,17 +267,17 @@ for (const colorScheme of ['dark', 'light'] as const) {
       await page.setViewportSize({ width: 1560, height: 970 });
       await start(page, 'standalone');
       await button(page, 'Try sample').click();
-      await expect(page.getByRole('table', { name: 'Attempt comparison' })).toContainText('+21.2');
+      await expect(page.getByRole('article')).toHaveCount(36);
       await page.evaluate(() => document.fonts.ready);
       await page.mouse.move(0, 0);
       if (process.platform === 'win32')
-        await expect(page).toHaveScreenshot('explorer-' + colorScheme + '.png', { fullPage: true });
+        await expect(page).toHaveScreenshot('explorer-' + colorScheme + '.png');
       await accessible(page);
       await narrow(page, 480);
       const fifth = page.getByRole('button', { name: /Inspect In the Canopy/ });
       await fifth.click();
-      await expect(button(page, 'Back to results')).toBeVisible();
-      await button(page, 'Back to results').click();
+      await expect(page.getByRole('dialog', { name: 'Play details' })).toBeVisible();
+      await button(page, 'Close').click();
       await expect(fifth).toBeFocused();
       await expect(fifth).toBeInViewport();
       await button(page, 'Table').click();
@@ -277,7 +289,7 @@ for (const colorScheme of ['dark', 'light'] as const) {
       await expect.poll(() => region.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
       await accessible(page);
       await page
-        .getByRole('button', { name: /Details for/ })
+        .getByRole('button', { name: /^Inspect / })
         .first()
         .click();
       await expect(page.getByRole('dialog')).toBeVisible();

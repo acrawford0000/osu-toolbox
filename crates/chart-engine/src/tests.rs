@@ -171,6 +171,79 @@ fn compare_the_three_players_in_the_proposals() {
 }
 
 #[test]
+fn opt_in_updates_only_the_new_player_before_the_first_read() {
+    let (chart, workers) = session(
+        vec![
+            TOKEN,
+            NORI,
+            ("GET /api/v2/users/@former/taiko", 200, NORI.2),
+            (
+                "GET /api/v2/users/@Kiri/taiko",
+                200,
+                r#"{"id":42,"username":"Kiri"}"#,
+            ),
+        ],
+        vec![
+            ("POST /update?user=41&mode=0", 200, r#"{"exists":true}"#),
+            HISTORY,
+            HISTORY,
+            ("GET /stats_history?user=41&mode=2", 200, "[]"),
+            ("GET /stats_history?user=42&mode=1", 200, "[]"),
+        ],
+    );
+    let first = chart.add_with_update("Nori", Ruleset::Osu).unwrap();
+    let key = first.key();
+    first.execute().unwrap();
+    let player = chart.players().unwrap().remove(0);
+    assert_eq!((player.snapshots, player.message), (1, None));
+
+    // A duplicate account must be rejected before a public update, even
+    // when discovered by resolving a different name.
+    assert!(matches!(
+        chart
+            .add_with_update("former", Ruleset::Taiko)
+            .unwrap()
+            .execute(),
+        Err(Error::Duplicate)
+    ));
+    chart.retry(key).unwrap().execute().unwrap();
+    chart
+        .select_mode(key, Ruleset::Catch)
+        .unwrap()
+        .execute()
+        .unwrap();
+    add(&chart, "Kiri", Ruleset::Taiko);
+    for worker in workers {
+        worker.join().unwrap();
+    }
+    assert_eq!(chart.players().unwrap().len(), 2);
+}
+
+#[test]
+fn throttled_update_on_add_still_reads_saved_history_with_a_safe_warning() {
+    let (chart, workers) = session(
+        vec![TOKEN, NORI],
+        vec![
+            ("POST /update?user=41&mode=0", 429, "private response"),
+            HISTORY,
+        ],
+    );
+    chart
+        .add_with_update("Nori", Ruleset::Osu)
+        .unwrap()
+        .execute()
+        .unwrap();
+    for worker in workers {
+        worker.join().unwrap();
+    }
+    let player = chart.players().unwrap().remove(0);
+    assert_eq!((player.status, player.snapshots), (Status::Ready, 1));
+    let warning = player.message.unwrap();
+    assert!(warning.contains("rate limit"));
+    assert!(!warning.contains("private"));
+}
+
+#[test]
 fn mode_cache_explicit_update_fallback_and_failed_retry_keep_good_data() {
     let (chart, workers) = session(
         vec![TOKEN, NORI],
@@ -304,7 +377,7 @@ fn older_jobs_do_not_cancel_a_new_mode_and_failed_loads_are_retryable() {
 #[test]
 fn cache_expires_at_five_minutes_without_sleeping() {
     let mut state = Roster::default();
-    let first = state.add("one", Ruleset::Osu).unwrap();
+    let first = state.add("one", Ruleset::Osu, Intent::Read).unwrap();
     let start = Instant::now();
     state
         .complete(first, vec![Snapshot::default()], None, start)
@@ -362,7 +435,7 @@ fn queued_work_rechecks_the_roster_after_waiting_for_a_slot() {
     let (chart, workers) = session(vec![TOKEN], vec![]);
     let first = chart.workers.enter().unwrap();
     let second = chart.workers.enter().unwrap();
-    let request = chart.add("new", Ruleset::Osu).unwrap();
+    let request = chart.add_with_update("new", Ruleset::Osu).unwrap();
     let (tx, rx) = mpsc::channel();
     let worker = thread::spawn(move || tx.send(request.execute()).unwrap());
     assert!(rx.recv_timeout(Duration::from_millis(40)).is_err());
@@ -394,7 +467,7 @@ fn cache_evicts_inactive_modes_before_rejecting_an_oversize_refresh() {
         ]
     };
     for name in ["first", "second", "third", "fourth"] {
-        let t = state.add(name, Ruleset::Osu).unwrap();
+        let t = state.add(name, Ruleset::Osu, Intent::Read).unwrap();
         state.complete(t, full(), None, now).unwrap();
         keys.push(t.key);
     }
@@ -408,7 +481,7 @@ fn cache_evicts_inactive_modes_before_rejecting_an_oversize_refresh() {
         .unwrap();
     assert!(state.start(again, now).unwrap().is_some());
     state.complete(again, full(), None, now).unwrap();
-    let extra = state.add("fifth", Ruleset::Taiko).unwrap();
+    let extra = state.add("fifth", Ruleset::Taiko, Intent::Read).unwrap();
     state.complete(extra, vec![], None, now).unwrap();
     let retry = state.queue(extra.key, None, Intent::Retry).unwrap();
     assert!(matches!(

@@ -26,6 +26,13 @@ type Attempts = ReturnType<ScoreStore['attempts']>;
 export type Kind = 'managed' | 'sample' | 'closed';
 export type Section = 'scores' | 'progress' | 'compare' | 'retry';
 
+// Keep each visible page within the desktop replay lookup limit (100 scores).
+export const pageSizes = [12, 24, 36, 48, 72, 96];
+function pageSize() {
+  const saved = Number(storage.get('size'));
+  return pageSizes.includes(saved) ? saved : 36;
+}
+
 function readLists() {
   try {
     return readRetryLists(localStorage);
@@ -48,9 +55,13 @@ export class Workspace {
   loading = $state(false);
   page = $state(0);
   table = $state(storage.get('view') === 'table');
-  inspector = $state(true);
-  expanded = $state(true);
-  size = $derived(!this.table && this.inspector ? 6 : 8);
+  size = $state(pageSize());
+  // Browsing other attempts must not change the underlying page or its focus anchor.
+  details = $state.raw<Score>();
+  detailRank = $state(-1);
+  detailError = $state('');
+  detailNotice = $state('');
+  historyError = $state(false);
   selectedId = $state('');
   selected = $derived(this.result?.rows.find((s) => s.id === this.selectedId));
   history = $state.raw<Attempts>();
@@ -87,6 +98,7 @@ export class Workspace {
   );
   private queryId = 0;
   private attemptId = 0;
+  private navigationId = 0;
   private mediaId = 0;
   private timer?: ReturnType<typeof setTimeout>;
   private disposed = false;
@@ -110,6 +122,7 @@ export class Workspace {
     this.disposed = true;
     this.queryId++;
     this.attemptId++;
+    this.navigationId++;
     this.mediaId++;
     clearTimeout(this.timer);
     this.client.close();
@@ -171,10 +184,9 @@ export class Workspace {
     return this.history?.references[this.reference as keyof Attempts['references']];
   }
   async attempts(page = 0, chosen = this.chosen) {
-    const id = this.selectedId;
+    const id = this.details?.id;
     const token = ++this.attemptId;
-    this.chosen = chosen;
-    this.historyPage = page;
+    this.historyError = false;
     if (!id) {
       this.history = undefined;
       return;
@@ -189,6 +201,8 @@ export class Workspace {
         chosen || undefined,
       );
       if (token !== this.attemptId) return;
+      this.chosen = chosen;
+      this.historyPage = page;
       this.history = result;
       if (!chosen && !result.references[this.reference as keyof Attempts['references']]) {
         this.reference = result.references.previous
@@ -200,20 +214,52 @@ export class Workspace {
               : 'previous';
       }
     } catch {
-      if (token === this.attemptId) this.error = 'Could not read the attempt history.';
+      if (token === this.attemptId) this.historyError = true;
     }
   }
-  choose(id: string) {
-    if (this.selectedId === id) return;
-    this.selectedId = id;
-    this.anyMods = false;
+  inspect(score: Score) {
+    this.selectedId = score.id;
+    this.showDetails(score, this.page * this.size + (this.result?.ids.indexOf(score.id) ?? 0));
+  }
+  showDetails(score?: Score, rank = -1) {
+    this.navigationId++;
+    this.details = score;
+    this.detailRank = rank;
+    this.detailError = '';
+    this.detailNotice = '';
+    if (rank >= 0) this.anyMods = false;
     this.chosen = '';
     this.reference = 'previous';
     this.remote = undefined;
     this.history = undefined;
     this.historyPage = 0;
-    this.notice = '';
     void this.attempts();
+  }
+  async step(delta: number) {
+    const rank = this.detailRank + delta;
+    if (!this.result || this.detailRank < 0 || rank < 0 || rank >= this.result.total) return;
+    const token = ++this.navigationId;
+    try {
+      // Adjacent results can be outside this page. Query a single score without
+      // disturbing the grid, its artwork, or its replay availability.
+      const score =
+        this.result.rows[rank - this.page * this.size] ?? (await this.query(rank, 1)).rows[0];
+      if (score && token === this.navigationId) this.showDetails(score, rank);
+    } catch {
+      if (token === this.navigationId) this.detailError = 'Could not open that play.';
+    }
+  }
+  private query(page: number, size: number) {
+    return this.client.request('query', {
+      requestId: this.queryId,
+      filters: this.filters,
+      page,
+      size,
+      metric: this.metric,
+      bucket: this.bucket,
+      unique: this.unique,
+      progression: this.section === 'progress',
+    });
   }
   async refresh(page = 0, anchor = this.selectedId): Promise<void> {
     clearTimeout(this.timer);
@@ -235,25 +281,14 @@ export class Workspace {
         if (job === this.queryId) this.comparison = result;
         return;
       }
-      const result = await this.client.request('query', {
-        requestId: job,
-        filters: this.filters,
-        page,
-        size: this.size,
-        metric: this.metric,
-        bucket: this.bucket,
-        unique: this.unique,
-        progression: this.section === 'progress',
-      });
+      const result = await this.query(page, this.size);
       if (job !== this.queryId) return;
       if (!result.rows.length && page > 0 && result.total) {
         return this.refresh(Math.max(0, Math.ceil(result.total / this.size) - 1), anchor);
       }
       this.result = result;
       this.page = page;
-      const id = result.ids.includes(anchor) ? anchor : (result.ids[0] ?? '');
-      if (id !== this.selectedId) this.choose(id);
-      else if (id && !this.history) void this.attempts();
+      this.selectedId = result.ids.includes(anchor) ? anchor : (result.ids[0] ?? '');
       void this.media(result.rows);
     } catch {
       if (job === this.queryId)
@@ -272,14 +307,17 @@ export class Workspace {
       this.timer = setTimeout(() => void this.refresh(), 110);
     } else void this.refresh();
   }
-  changeView(table: boolean, inspector = this.inspector) {
+  changeView(table: boolean) {
+    this.table = table;
+    storage.set('view', table ? 'table' : 'cards');
+  }
+  changeSize(size: number) {
+    if (!pageSizes.includes(size) || this.size === size) return;
     const rank =
       this.page * this.size + Math.max(0, this.result?.ids.indexOf(this.selectedId) ?? 0);
-    this.table = table;
-    this.inspector = inspector;
-    this.expanded = true;
-    storage.set('view', table ? 'table' : 'cards');
-    return this.refresh(Math.floor(rank / this.size));
+    this.size = size;
+    storage.set('size', String(size));
+    void this.refresh(Math.floor(rank / size));
   }
   sectionTo(section: Section) {
     this.section = section;
@@ -304,8 +342,6 @@ export class Workspace {
         return;
       }
       this.section = 'scores';
-      this.expanded = true;
-      this.inspector = true;
       this.filters = {
         ...defaultFilters,
         player: playerKey(s),
@@ -315,6 +351,7 @@ export class Workspace {
       const rank = await this.client.request('rank', this.filters, id);
       if (this.disposed) return;
       await this.refresh(Math.floor(Math.max(rank, 0) / this.size), id);
+      if (!this.disposed && this.selected?.id === id) this.inspect(this.selected);
     } catch {
       this.error = 'Could not open that play.';
     }
@@ -357,24 +394,31 @@ export class Workspace {
     } catch {
       /* Restricted storage. */
     }
-    this.error = 'The retry list will only last until this window closes.';
+    const warning = 'The retry list will only last until this window closes.';
+    if (this.details) this.detailError = warning;
+    else this.error = warning;
   }
   async replay(id: string, online = false, check = false) {
     if (this.busy || !this.desktop) return;
     this.busy = true;
-    this.notice = '';
-    this.error = '';
+    const detail = this.details;
+    if (detail) this.detailError = this.detailNotice = '';
+    else this.error = this.notice = '';
     const token = this.mediaId;
     try {
       if (check) {
         const result = await this.desktop.check(id);
-        if (token === this.mediaId && this.selectedId === id) this.remote = { id, check: result };
+        if (token === this.mediaId && this.details?.id === id) this.remote = { id, check: result };
       } else {
         const saved = await this.desktop.exportReplay(id, online);
-        if (saved) this.notice = 'Replay exported.';
+        if (saved) {
+          if (this.details === detail && detail) this.detailNotice = 'Replay exported.';
+          else this.notice = 'Replay exported.';
+        }
       }
     } catch (e) {
-      this.error = reason(e);
+      if (this.details === detail && detail) this.detailError = reason(e);
+      else this.error = reason(e);
     } finally {
       this.busy = false;
     }

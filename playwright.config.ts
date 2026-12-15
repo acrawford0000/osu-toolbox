@@ -11,7 +11,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   expect: { toHaveScreenshot: { animations: 'disabled', maxDiffPixelRatio: 0.001 } },
-  webServer: ['toolbox', 'showcase', 'score-explorer'].map((app, index) => ({
+  webServer: ['toolbox', 'showcase', 'score-explorer', 'chart'].map((app, index) => ({
     command:
       'pnpm --filter @osu-toolbox/' +
       app +

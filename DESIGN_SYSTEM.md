@@ -82,3 +82,15 @@ Inspect local wrappers first. The shadcn MCP returns Svelte examples for referen
 ## Verification
 
 `pnpm check:ui` checks the public inventory, shell setup, shared color literals, source boundaries and negative fixtures. Dynamic code still needs review. `pnpm build && pnpm test` exercises both built surfaces, keyboard behavior, responsive layouts, automated accessibility and every palette. On Windows, compare both themes and the picker against the committed Chromium screenshots. Inspect diffs in `test-results` before accepting an intentional visual change with `pnpm test:visual`. Review and commit the new images. A failure is a reason to inspect the affected screen.
+
+## Shared app sidebar and history
+
+Every desktop app uses the same `AppShell` sidebar. Supply `name`, `rail`, and `settings`. Use `backToToolbox="#tools"` when embedded. The shell renders the app name, return link, app sections, optional footer, settings and theme in that order. On narrow windows the header retains the name and return link and the rest moves into the navigation drawer. Keep one module instance when switching apps. The internal showcase may retain its horizontal developer navigation.
+
+Use `HistoryChart` for navigable time series with independent observations and exact per-series timestamps. Keep raw data available for cursor lookup even when visual marks are reduced. `Select` supports grouped options. `Identity` supplies a shared cover, avatar and text fallback. Use `Checkbox` for a labeled, independent option. Preview all four in the History section of the showcase.
+
+## Playback and details
+
+Use the shared `AudioPlayer` with the per-window `playback` controller. The controller owns the audio element and object URL independently of the active view, keeping the same track, position and volume across app changes. Apps offering music set `showPlayer` on AppShell to show idle controls. Cancel pending requests on leaving, while retaining an already playing track. No raw paths leave native code. The user can float, move and dock a player inside the current window.
+
+Use `Modal` when many existing triggers share one controlled, scrollable detail view. Keep the original results mounted, return focus to the opener and support Escape. Use `Dialog` for a confirmation or a single dedicated trigger. See the History showcase.

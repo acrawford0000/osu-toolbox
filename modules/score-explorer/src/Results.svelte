@@ -2,6 +2,7 @@
   import {
     Button,
     Field,
+    HistoryChart,
     Icon,
     Layout,
     Note,
@@ -23,12 +24,10 @@
     view,
     session,
     play,
-    playingId,
   }: {
     view: Workspace;
     session: LibrarySession;
-    play: (score: Score) => void;
-    playingId?: string;
+    play: (score: Score) => Promise<boolean>;
   } = $props();
   let search = $state<HTMLInputElement | null>(null);
   let filters = $state<Filters>();
@@ -43,6 +42,18 @@
   let page = $state(0);
   let coverage = $derived(view.result?.coverage ?? []);
   let offset = $derived(Math.min(page, Math.max(0, Math.ceil(points.length / 18) - 1)));
+  let trendVisible = $state(true);
+  let trendLabel = $derived(
+    { pp: 'Performance points', accuracy: 'Accuracy', stars: 'Stars' }[view.metric],
+  );
+  let trend = $derived(
+    points.flatMap((p) => {
+      const timestamp = Date.parse(
+        p.period + (p.period.length === 4 ? '-01-01' : '-01') + 'T00:00:00Z',
+      );
+      return p.value != null && Number.isFinite(timestamp) ? [{ timestamp, value: p.value }] : [];
+    }),
+  );
   let visiblePoints = $derived(
     points
       .slice()
@@ -102,10 +113,10 @@
 {#if view.notice}<Note live>{view.notice}</Note>{/if}
 {#if view.section === 'scores'}
   <Filters {view} bind:search bind:this={filters} />
-  <Plays {view} {play} {playingId} reset={() => filters?.reset()} />
+  <Plays {view} {play} reset={() => filters?.reset()} />
 {:else if view.section === 'retry'}
   <Note>
-    Pin plays from the inspection panel to revisit them here. Mark them complete when you’re done.
+    Pin plays from their details to revisit them here. Mark them complete when you’re done.
   </Note>
   {#if !view.pins.length}
     <StateView title="No pinned plays yet" description="Select a play and choose Pin for retry." />
@@ -278,6 +289,25 @@
     </Button>
   </Layout>
   {#if points.length}
+    {#if trend.length}
+      {#key view.metric + view.bucket}
+        <HistoryChart
+          title={trendLabel + ' over time'}
+          description={view.bucket === 'month' ? 'Monthly averages · UTC' : 'Yearly averages · UTC'}
+          metric={trendLabel}
+          decimals={2}
+          inverted={false}
+          suffix={view.metric === 'accuracy' ? '%' : view.metric === 'stars' ? '★' : ' pp'}
+          lines={[
+            { key: 1, label: trendLabel, detail: 'Average', visible: trendVisible, points: trend },
+          ]}
+          onToggle={() => {
+            trendVisible = !trendVisible;
+          }}
+          source="Filtered scores"
+        />
+      {/key}
+    {/if}
     <Table.Root aria-label="Progress over time">
       <Table.Header>
         <Table.Row>

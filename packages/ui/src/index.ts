@@ -26,3 +26,12 @@ export { default as MediaCover } from './components/MediaCover.svelte';
 export { default as Pager } from './components/Pager.svelte';
 export { default as RailItem } from './components/RailItem.svelte';
 export { default as RailGroup } from './components/RailGroup.svelte';
+
+export { default as Identity } from './components/Identity.svelte';
+export { default as HistoryChart } from './components/HistoryChart.svelte';
+
+export { default as Checkbox } from './components/Checkbox.svelte';
+
+export { default as Modal } from './components/Modal.svelte';
+export { default as AudioPlayer } from './components/AudioPlayer.svelte';
+export { playback } from './components/playback.svelte';

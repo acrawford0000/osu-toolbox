@@ -1,35 +1,64 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { AppShell, PageHeader, ToolCard, Button, Icon, Dialog, Note } from '@osu-toolbox/ui';
+  import {
+    AppShell,
+    PageHeader,
+    ToolCard,
+    Button,
+    Icon,
+    Dialog,
+    Layout,
+    Note,
+    RailGroup,
+    RailItem,
+  } from '@osu-toolbox/ui';
+  import { chart } from '@osu-toolbox/chart-bridge';
   import { library } from '@osu-toolbox/score-bridge';
+  import Chart from '@osu-toolbox/module-chart';
   import ScoreExplorer from '@osu-toolbox/module-score-explorer';
   import ApiSettings from '@osu-toolbox/api-bridge/settings';
   import { version } from '../package.json';
-  let hash = $state(location.hash);
-  let active = $derived(hash === '#score-explorer');
-  let previous = 0;
+
+  const titles = {
+    '#tools': 'osu! Toolbox',
+    '#api': 'API settings · osu! Toolbox',
+    '#score-explorer': 'Score Explorer · osu! Toolbox',
+    '#chart': 'osu! Chart · osu! Toolbox',
+  };
+  type Route = keyof typeof titles;
+  function currentRoute(): Route {
+    return Object.hasOwn(titles, location.hash) ? (location.hash as Route) : '#tools';
+  }
+
+  let hash = $state(currentRoute());
+  // Restore each program and the launcher after its content has mounted.
+  history.scrollRestoration = 'manual';
+  const positions: Partial<Record<Route, number>> = {};
 
   async function navigate() {
-    if (active) previous = window.scrollY;
-    hash = location.hash;
+    positions[hash] = window.scrollY;
+    hash = currentRoute();
     await tick();
     document.getElementById('main')?.focus({ preventScroll: true });
-    window.scrollTo(0, active ? previous : 0);
+    window.scrollTo(0, positions[hash] ?? 0);
   }
 </script>
 
 <svelte:window onhashchange={navigate} />
-<svelte:head><title>{active ? 'Score Explorer · ' : ''}osu! Toolbox</title></svelte:head>
+<svelte:head><title>{titles[hash]}</title></svelte:head>
 
-{#if !active}
-  <AppShell>
-    {#snippet actions()}
-      {#if hash === '#api'}
-        <Button href="#tools" variant="outline"><Icon name="ArrowLeft" />Back to Toolbox</Button>
-      {:else}
-        <Button href="#api" variant="ghost"><Icon name="KeyRound" />API settings</Button>
-      {/if}
-    {/snippet}
+{#snippet rail()}
+  <RailGroup label="Workspace">
+    <RailItem href="#tools" icon="LayoutGrid" current={hash === '#tools'}>Tools</RailItem>
+  </RailGroup>
+{/snippet}
+
+{#if hash === '#tools' || hash === '#api'}
+  <AppShell
+    {rail}
+    backToToolbox={hash === '#api' ? '#tools' : undefined}
+    settings={{ current: hash === '#api', label: 'API settings', href: '#api' }}
+  >
     {#if hash === '#api'}
       <PageHeader
         title="API settings"
@@ -50,25 +79,28 @@
           </Dialog>
         {/snippet}
       </PageHeader>
-      <ToolCard
-        title="Score Explorer"
-        icon="ChartNoAxesCombined"
-        description="Find near misses, compare personal bests and follow your progress across osu!stable and osu!lazer."
-      >
-        {#snippet actions()}<Button href="#score-explorer">
-            Open Score Explorer<Icon name="ArrowRight" />
-          </Button>{/snippet}
-      </ToolCard>
+      <Layout kind="grid">
+        <ToolCard
+          title="Score Explorer"
+          icon="ChartNoAxesCombined"
+          description="Find near misses, compare personal bests and follow your progress across osu!stable and osu!lazer."
+        >
+          {#snippet actions()}
+            <Button href="#score-explorer">Open Score Explorer<Icon name="ArrowRight" /></Button>
+          {/snippet}
+        </ToolCard>
+        <ToolCard
+          title="osu! Chart"
+          icon="ChartLine"
+          description="Compare players over time using saved stats from osu!track across all four game modes."
+        >
+          {#snippet actions()}
+            <Button href="#chart">Open osu! Chart<Icon name="ArrowRight" /></Button>
+          {/snippet}
+        </ToolCard>
+      </Layout>
     {/if}
   </AppShell>
 {/if}
-<ScoreExplorer {library} visible={active}>
-  {#snippet shell(rail, footer, body)}
-    <AppShell name="Score Explorer" {rail} {footer}>
-      {#snippet actions()}<Button href="#tools" variant="outline" size="sm">
-          <Icon name="ArrowLeft" />Back to Toolbox
-        </Button>{/snippet}
-      {@render body()}
-    </AppShell>
-  {/snippet}
-</ScoreExplorer>
+<ScoreExplorer {library} visible={hash === '#score-explorer'} backToToolbox="#tools" />
+<Chart {chart} visible={hash === '#chart'} backToToolbox="#tools" />

@@ -11,7 +11,7 @@ const MAX_PLAYERS: usize = 32;
 const MAX_OBSERVATIONS: usize = 400_000;
 
 /// Session-local ID. Never use a user name to accept a delayed result.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(transparent)]
 pub struct PlayerKey(u32);
 
@@ -100,7 +100,7 @@ pub(super) struct Roster {
 }
 
 impl Roster {
-    pub fn add(&mut self, username: &str, mode: Ruleset) -> Result<Ticket, Error> {
+    pub fn add(&mut self, username: &str, mode: Ruleset, intent: Intent) -> Result<Ticket, Error> {
         let name = username.trim();
         if name.is_empty() || name.len() > 64 || name.chars().any(char::is_control) {
             return Err(Error::InvalidName);
@@ -138,7 +138,7 @@ impl Roster {
             key,
             mode,
             generation: 0,
-            intent: Intent::Read,
+            intent,
         })
     }
 

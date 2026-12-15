@@ -8,7 +8,7 @@ const covers = import.meta.glob<string>('./art/*.svg', {
   import: 'default',
 });
 export function illustration(s: Score) {
-  return covers['./art/' + s.mapHash.slice(4) + '.svg'];
+  return covers['./art/' + s.mapHash.slice(4).split('-')[0] + '.svg'];
 }
 
 // The same invented scores were used in the Tauri reference and all three mockups.
@@ -68,8 +68,43 @@ export function preview() {
     mapHash: 'extra-' + (i % 8),
     hasArtwork: false,
   }));
+  // Two full 36-play pages plus a partial page exercise browsing without a game install.
+  const places = [
+    'Harbor',
+    'Orbit',
+    'River',
+    'Atlas',
+    'Forest',
+    'Comet',
+    'Pavilion',
+    'Mountain',
+    'Garden',
+    'Waltz',
+    'Horizon',
+    'Signal',
+    'Sky',
+  ];
+  const history: Score[] = Array.from({ length: 65 }, (_, i) => {
+    const artwork = (i + 3) % hits.length;
+    const score = hits[artwork]!;
+    const pp = +(275 - i * 2.4).toFixed(1);
+    return {
+      ...score,
+      id: 'archive-' + i,
+      mapHash: 'art-' + artwork + '-' + i,
+      title:
+        ['Glass', 'Azure', 'Quiet', 'Hidden', 'Silver'][Math.floor(i / places.length)] +
+        ' ' +
+        places[i % places.length],
+      date: new Date(Date.UTC(2026, 5, 1 - i, 16, 25)).toISOString(),
+      pp,
+      fcPp: +(pp + 12 + (i % 19)).toFixed(1),
+      stars: +(5.88 - i * 0.032).toFixed(2),
+    };
+  });
   return [
     ...hits,
+    ...history,
     previous,
     {
       ...previous,

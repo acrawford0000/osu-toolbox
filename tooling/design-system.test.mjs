@@ -47,7 +47,7 @@ test('each desktop app and showcase mounts the shared shell and uses workspace U
   const manifests = globSync(['apps/desktop/*/package.json', 'apps/showcase/package.json']);
   assert.ok(manifests.length >= 2);
   for (const manifest of manifests) {
-    const app = manifest.slice(0, -'package.json'.length);
+    const app = manifest.slice(0, -'package.json'.length).replaceAll('\\', '/');
     assert.equal(
       JSON.parse(read(manifest)).dependencies?.['@osu-toolbox/ui'],
       'workspace:*',
@@ -58,10 +58,18 @@ test('each desktop app and showcase mounts the shared shell and uses workspace U
       /\bmountApp\(App\)/,
       app + ' must use the shared theme bootstrap',
     );
-    assert.match(
-      read(app + 'src/App.svelte'),
-      /<AppShell[\s>]/,
-      app + ' must render the shared AppShell',
-    );
+    const entry = read(app + 'src/App.svelte');
+    // A standalone host may delegate the entire view to its matching shared module.
+    const feature = app.split('/')[2];
+    const mounted = entry.match(/import (\w+) from ['"]@osu-toolbox\/module-([\w-]+)['"]/);
+    const delegated =
+      mounted && mounted[2] === feature && new RegExp('<' + mounted[1] + '[\\s/>]').test(entry);
+    const source = delegated ? read('modules/' + feature + '/src/Program.svelte') : entry;
+    assert.match(source, /<AppShell[\s>]/, app + ' must render the shared AppShell');
+    if (app.startsWith('apps/desktop/')) {
+      const shell = source.match(/<AppShell\b[^>]*>/)?.[0] ?? '';
+      assert.match(shell, /\brail\b/, app + ' must supply sidebar navigation');
+      assert.match(shell, /\bsettings\b/, app + ' must use the shared Settings slot');
+    }
   }
 });

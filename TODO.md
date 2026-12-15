@@ -26,7 +26,9 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Record the [approved design](docs/score-explorer-design.md) with B as default, A when closed and C as the table view.
 - [x] Connect the approved views to the native snapshot, source picker, background controls, advanced filters, saved searches, keyboard selection, retry list, comparison, progression table, audio and artwork, CSV and copy workflows.
 - [x] Return to the launcher from the combined app without losing the session. Keep the standalone program independent. Exercise both Windows hosts with synthetic imports.
-- [ ] Finish progression charts, richer retry lists, account linking and missing-map recovery. Keep the progression table accessible and preserve the local workflow when offline.
+- [x] Replace inline inspection with a shared scrollable popup, retain grid position and persist the page size with a 36-play default.
+- [x] Add a progression plot alongside the accessible table using the shared chart view.
+- [ ] Complete richer retry suggestions and lists, account linking, missing-map recovery and direct score and replay actions. Keep the local workflow available offline.
 - [ ] Transfer existing history and saved work only through an explicit preview and verified recovery path. Never migrate credentials automatically. Keep the legacy reader.
 - [ ] Validate pause, cancellation, resume, partial failures, offline operation, downloads, credentials, privacy and transfer of existing settings before retiring any old path.
 - [ ] Compare native cold startup, idle RAM, scan throughput, time to first results, large-library scrolling, memory and binary size. Use the same fixtures and hardware. Record unsupported behavior and regression thresholds.
@@ -35,15 +37,23 @@ Checked items have working code or a recorded review. Update this list when a ca
 
 - [x] Pin the Wails reference, review the original workflow and screenshots and present three distinct same-data proposals.
 - [x] Add typed player lookup, separate osu!track history and explicit updates, all 13 metrics, nearest saved observations, per-player modes, cache limits and stale-response tests in Rust.
-- [ ] Wait for the user's explicit layout choice. Record it before starting any frontend, launcher entry or standalone app.
-- [ ] Connect the native adapter and both hosts after approval. Use the shared chart component and settings, retain nearest per-player dates, and omit ECharts and Contact.
-- [ ] Verify the desktop interaction, real APIs, public update confirmation, screen readers and large histories before claiming parity.
+- [x] Record the user’s choice of A and the shared app sidebar before starting the frontend.
+- [x] Connect the native adapter and both hosts. Use the shared chart component and settings, retain nearest per-player dates, and omit ECharts and Contact.
+- [x] Add the opt-in osu!track public snapshot checkbox and fall back to saved history when updates fail.
+- [x] Standardize the app sidebar in both apps, launcher and future generated apps. Verify player selection, zoom, closest timestamps and navigation with synthetic Windows checks.
+- [ ] Verify real APIs, public updates with a disposable account, screen readers and large real histories before claiming parity.
+
+## Shared audio player
+
+- [x] Keep the player visible in Score Explorer, allow floating and docking, seek and remember volume. Keep the playing track and controls available through Toolbox navigation.
+- [ ] Load an osu! collection as a listening queue. Reuse the shared collection reader, beatmap lookup and checked audio paths.
+- [ ] Search the entire song library from the Toolbox player and start playback without opening a score.
 
 ## Additional programs and distribution
 
 - [x] Share [one optional osu! connection](docs/shared-api.md) across desktop programs and register its commands in the new-program template.
 - [ ] Test live authentication and credential rotation across two processes with a disposable account. Measure aggregate request pacing and coordinate quotas before enabling simultaneous bulk requests.
-- [x] Build independent Windows release executables for Toolbox and Score Explorer.
+- [x] Build independent Windows release executables for Toolbox, Score Explorer and osu! Chart.
 - [ ] Redesign the Toolbox launcher for a large program catalog. Review navigation, quick search, favorites and recent programs with three mockups before choosing a layout.
 - [ ] Use Collection Manager as a second consumer of the game readers. Reuse beatmap lookup and database adapters. Preview edits, back up before writes and test restore.
 - [ ] Consider a replay viewer, skin editor, beatmap explorer, practice tools and playstyle analysis as independent programs. Validate demand separately.

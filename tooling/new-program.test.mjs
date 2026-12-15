@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { compile } from 'svelte/compiler';
 
 const toolbox = 'apps/desktop/toolbox';
 
@@ -73,14 +74,28 @@ test('builds separate shells with one reusable module each and the shared UI boo
     assert.equal(shell.name, `@osu-toolbox/${slug}`);
     assert.equal(module.name, `@osu-toolbox/module-${slug}`);
     assert.equal(shell.dependencies[module.name], 'workspace:*');
-    assert.equal(shell.dependencies['@osu-toolbox/api-bridge'], 'workspace:*');
-    assert.match(read(`${app}/src/App.svelte`), /<ApiSettings/);
+    assert.equal(module.dependencies['@osu-toolbox/api-bridge'], 'workspace:*');
     assert.match(read(`${app}/src-tauri/src/main.rs`), /api_bridge::with_connection!/);
     assert.match(read(`${app}/src-tauri/Cargo.toml`), /api-bridge.workspace = true/);
     assert.equal(module.dependencies['@osu-toolbox/ui'], 'workspace:*');
     assert.equal(read(`${app}/src/main.ts`), read(`${toolbox}/src/main.ts`));
-    assert.match(read(`${app}/src/App.svelte`), /<AppShell /);
-    assert.match(read(`${feature}/${module.exports}`), /<PageHeader /);
+    const standalone = read(`${app}/src/App.svelte`);
+    const program = read(`${feature}/${module.exports}`);
+    assert.deepEqual(compile(standalone, { filename: 'App.svelte' }).warnings, []);
+    assert.deepEqual(compile(program, { filename: 'Program.svelte' }).warnings, []);
+    assert.ok(standalone.includes(`import Program from '${module.name}'`));
+    assert.match(standalone, /<Program \/>/);
+    assert.doesNotMatch(standalone, /AppShell|backToToolbox/);
+    assert.match(program, /{#if visible}\s*<AppShell\s/);
+    assert.match(program, /<AppShell\b[^>]*{rail}/);
+    assert.match(program, /{backToToolbox}/);
+    assert.match(program, /{#snippet rail\(\)}/);
+    assert.match(program, /<RailItem /);
+    assert.match(program, /settings={{ current: settings,/);
+    assert.match(program, /<ApiSettings \/>/);
+    assert.match(program, /<PageHeader /);
+    assert.ok(result.stdout.includes(`Add #${slug} to the launcher titles`));
+    assert.ok(result.stdout.includes(`visible={hash === '#${slug}'} backToToolbox="#tools"`));
     assert.match(shell.scripts.dev, new RegExp(`--port ${port} --strictPort`));
     assert.equal(config.build.devUrl, `http://127.0.0.1:${port}`);
     assert.equal(config.identifier, `dev.acrawford.osu-toolbox.${slug}`);

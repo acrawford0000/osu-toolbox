@@ -82,14 +82,55 @@ function create(slug) {
       name: moduleName,
       ...manifest,
       exports: './src/Program.svelte',
-      dependencies,
+      dependencies: { ...dependencies, '@osu-toolbox/api-bridge': 'workspace:*' },
     }),
     [`${feature}/src/Program.svelte`]: `<script lang="ts">
-  import { PageHeader, Welcome } from '@osu-toolbox/ui';
+  import { tick } from 'svelte';
+  import { AppShell, PageHeader, RailGroup, RailItem, Welcome } from '@osu-toolbox/ui';
+  import ApiSettings from '@osu-toolbox/api-bridge/settings';
+
+  let {
+    visible = true,
+    backToToolbox,
+  }: {
+    visible?: boolean;
+    backToToolbox?: string;
+  } = $props();
+  let settings = $state(false);
+
+  async function navigate(showSettings: boolean) {
+    settings = showSettings;
+    await tick();
+    if (!visible) return;
+    document.getElementById('main')?.focus();
+    window.scrollTo(0, 0);
+  }
 </script>
 
-<PageHeader title="${name}" />
-<Welcome title="Getting started" description="This program has no tools yet." />
+{#snippet rail()}
+  <RailGroup label="Workspace">
+    <RailItem icon="LayoutGrid" current={!settings} onclick={() => navigate(false)}>
+      Overview
+    </RailItem>
+  </RailGroup>
+{/snippet}
+
+{#if visible}
+  <AppShell
+    name="${name}"
+    {rail}
+    {backToToolbox}
+    settings={{ current: settings, onclick: () => navigate(true) }}
+  >
+    {#if settings}
+      <PageHeader title="Settings" />
+      <ApiSettings />
+    {:else}
+      <PageHeader title="${name}" />
+      <Welcome title="Getting started" description="This program has no tools yet." />
+    {/if}
+  </AppShell>
+{/if}
 `,
     [`${app}/package.json`]: json({
       name: appName,
@@ -102,30 +143,14 @@ function create(slug) {
       dependencies: {
         ...dependencies,
         [moduleName]: 'workspace:*',
-        '@osu-toolbox/api-bridge': 'workspace:*',
       },
       devDependencies: { vite: 'catalog:', '@tauri-apps/cli': cli },
     }),
     [`${app}/src/App.svelte`]: `<script lang="ts">
-  import { AppShell, Button, Icon, PageHeader } from '@osu-toolbox/ui';
-  import ApiSettings from '@osu-toolbox/api-bridge/settings';
   import Program from '${moduleName}';
-  let settings = $state(false);
 </script>
 
-<AppShell name="${name}">
-  {#snippet actions()}
-    <Button variant="outline" onclick={() => (settings = !settings)}>
-      <Icon name={settings ? 'ArrowLeft' : 'KeyRound'} />
-      {settings ? 'Back to program' : 'API settings'}
-    </Button>
-  {/snippet}
-  {#if settings}
-    <PageHeader title="API settings" />
-    <ApiSettings />
-  {/if}
-  <div hidden={settings}><Program /></div>
-</AppShell>
+<Program />
 `,
     [`${app}/vite.config.ts`]: "export { default } from '../../../tooling/vite.ts';\n",
     [`${app}/src/main.ts`]: `import { mountApp } from '@osu-toolbox/ui';
@@ -216,9 +241,10 @@ fn main() -> tauri::Result<()> {
 
 Review the identifier, icons and permissions before release. Run pnpm verify.
 When Toolbox integration is approved, add ${moduleName} as a workspace:* dependency
-of @osu-toolbox/toolbox and render its default export inside the existing AppShell.
-Keep a visible Back to Toolbox action in the combined host. Reuse the shared
-osu-api service and API settings. See docs/new-program.md.`);
+of @osu-toolbox/toolbox. Add #${slug} to the launcher titles and link a ToolCard to it.
+Keep the program mounted alongside the launcher and pass
+visible={hash === '#${slug}'} backToToolbox="#tools". Its AppShell provides the sidebar
+and Back to Toolbox. Reuse the shared osu-api service. See docs/new-program.md.`);
 }
 
 try {

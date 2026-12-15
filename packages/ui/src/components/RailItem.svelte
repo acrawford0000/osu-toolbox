@@ -2,6 +2,8 @@
   import { createContext } from 'svelte';
 
   export const [getCloseDrawer, setCloseDrawer, hasCloseDrawer] = createContext<() => void>();
+  export type RailAction =
+    { href: string; onclick?: never } | { href?: never; onclick: () => void };
 </script>
 
 <script lang="ts">
@@ -12,13 +14,13 @@
   let {
     icon,
     current = false,
+    href,
     onclick,
     count,
     children,
-  }: {
+  }: RailAction & {
     icon: IconName;
     current?: boolean;
-    onclick: () => void;
     count?: string;
     children: Snippet;
   } = $props();
@@ -27,12 +29,13 @@
 
 <Button
   variant="ghost"
+  {href}
   data-rail-item=""
   aria-current={current ? 'page' : undefined}
   class="h-auto min-h-10.5 w-full justify-start gap-2.5 whitespace-normal px-3 py-2 text-left tracking-tight aria-[current]:bg-sidebar-accent aria-[current]:font-semibold aria-[current]:text-sidebar-accent-foreground"
   onclick={() => {
     closeDrawer?.();
-    onclick();
+    onclick?.();
   }}
 >
   <span class={!current ? 'text-muted-foreground' : undefined}><Icon name={icon} /></span>

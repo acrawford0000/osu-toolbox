@@ -1,0 +1,119 @@
+[
+  {
+    "key": "pp_raw",
+    "group": "Performance",
+    "label": "Performance (pp)",
+    "description": "Total performance points",
+    "decimals": 2,
+    "suffix": "",
+    "inverted": false
+  },
+  {
+    "key": "pp_rank",
+    "group": "Performance",
+    "label": "Global rank",
+    "description": "Worldwide player ranking · lower is better",
+    "decimals": 0,
+    "suffix": "",
+    "inverted": true
+  },
+  {
+    "key": "accuracy",
+    "group": "Performance",
+    "label": "Accuracy (%)",
+    "description": "Overall hit accuracy",
+    "decimals": 2,
+    "suffix": "%",
+    "inverted": false
+  },
+  {
+    "key": "level",
+    "group": "Performance",
+    "label": "Level",
+    "description": "Player level",
+    "decimals": 2,
+    "suffix": "",
+    "inverted": false
+  },
+  {
+    "key": "playcount",
+    "group": "Activity",
+    "label": "Play count",
+    "description": "Total plays",
+    "decimals": 0,
+    "suffix": "",
+    "inverted": false
+  },
+  {
+    "key": "ranked_score",
+    "group": "Activity",
+    "label": "Ranked score",
+    "description": "Combined ranked score",
+    "decimals": 0,
+    "suffix": "",
+    "inverted": false
+  },
+  {
+    "key": "total_score",
+    "group": "Activity",
+    "label": "Total score",
+    "description": "Combined score across all plays",
+    "decimals": 0,
+    "suffix": "",
+    "inverted": false
+  },
+  {
+    "key": "count_rank_ss",
+    "group": "Grades",
+    "label": "SS ranks",
+    "description": "Number of SS grades",
+    "decimals": 0,
+    "suffix": "",
+    "inverted": false
+  },
+  {
+    "key": "count_rank_s",
+    "group": "Grades",
+    "label": "S ranks",
+    "description": "Number of S grades",
+    "decimals": 0,
+    "suffix": "",
+    "inverted": false
+  },
+  {
+    "key": "count_rank_a",
+    "group": "Grades",
+    "label": "A ranks",
+    "description": "Number of A grades",
+    "decimals": 0,
+    "suffix": "",
+    "inverted": false
+  },
+  {
+    "key": "count300",
+    "group": "Hit results",
+    "label": "300 hits",
+    "description": "Total 300 hit results",
+    "decimals": 0,
+    "suffix": "",
+    "inverted": false
+  },
+  {
+    "key": "count100",
+    "group": "Hit results",
+    "label": "100 hits",
+    "description": "Total 100 hit results",
+    "decimals": 0,
+    "suffix": "",
+    "inverted": false
+  },
+  {
+    "key": "count50",
+    "group": "Hit results",
+    "label": "50 hits",
+    "description": "Total 50 hit results",
+    "decimals": 0,
+    "suffix": "",
+    "inverted": false
+  }
+]

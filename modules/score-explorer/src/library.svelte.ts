@@ -18,6 +18,7 @@ export class LibrarySession {
   private timer?: ReturnType<typeof setTimeout>;
   private epoch = 0;
   private request = 0;
+  private deferredRefresh = false;
   private disposed = false;
   private retry?: () => Promise<void>;
   constructor(
@@ -71,7 +72,7 @@ export class LibrarySession {
       this.error = 'Cancelled. Any late result will be ignored.';
     }
   }
-  private async replace(kind: Kind, preserve = false) {
+  private async replace(kind: Kind, preserve = false, background = false) {
     const desktop = this.desktop;
     if (kind !== 'sample' && !desktop) return;
     const rows = kind === 'closed' ? await desktop!.open() : undefined;
@@ -94,22 +95,39 @@ export class LibrarySession {
       const old = this.current;
       if (preserve && old?.kind === kind) {
         next.filters = old.filters;
-        next.inspector = old.inspector;
+        next.size = old.size;
         next.table = old.table;
-        next.expanded = old.expanded;
         next.section = old.section;
         next.playerB = old.playerB;
       }
       await next.refresh(preserve ? old?.page : 0, preserve ? old?.selectedId : '');
       if (next.error) throw next.error;
       if (this.cancelled || this.disposed) return;
+      if (background && old?.details) {
+        this.deferredRefresh = true;
+        return;
+      }
+      // A recalculation swaps workers and remounts the results. Preserve the
+      // current viewport and keyboard target while the old markup is detached.
+      const position =
+        background && this.isVisible()
+          ? { top: window.scrollY, focusId: document.activeElement?.id }
+          : undefined;
+      this.deferredRefresh = false;
       this.current = next;
       old?.dispose();
       this.settings = false;
       storage.set('managed', kind === 'managed' ? 'yes' : 'no');
       this.epoch++;
       if (kind === 'managed') void this.poll();
-      await this.focus();
+      if (!background) await this.focus();
+      else if (position) {
+        await tick();
+        if (this.disposed || !this.isVisible()) return;
+        window.scrollTo(0, position.top);
+        if (position.focusId)
+          document.getElementById(position.focusId)?.focus({ preventScroll: true });
+      }
     } finally {
       if (!next) client.close();
       else if (this.current !== next) next.dispose();
@@ -120,6 +138,7 @@ export class LibrarySession {
     clearTimeout(this.timer);
     this.current?.dispose();
     this.current = undefined;
+    this.deferredRefresh = false;
     this.error = '';
     this.message = '';
     this.settings = false;
@@ -228,18 +247,24 @@ export class LibrarySession {
       if (
         view?.kind === 'managed' &&
         this.busy !== 'Scanning scores' &&
-        (calc.updates.length || (previous?.calculation.running && !calc.running))
+        (this.deferredRefresh ||
+          calc.updates.length ||
+          (previous?.calculation.running && !calc.running))
       ) {
-        if (!calc.running && !this.busy) {
+        // Progress drains calculation updates. Keep the visible page stable during
+        // inspection, then pick up any deferred updates from the finished snapshot.
+        if (view.details) this.deferredRefresh = true;
+        else if (!calc.running && !this.busy) {
           // Reload once on completion. This also picks up patches consumed while switching libraries.
           const wasSettings = this.settings;
-          await this.run('Updating calculations', () => this.replace('managed', true));
+          this.deferredRefresh = false;
+          await this.run('Updating calculations', () => this.replace('managed', true, true));
           if (wasSettings) this.settings = true;
         } else if (calc.updates.length) {
           const result = await view.client.request('patch', [], calc.updates, view.calculator);
           if (result.changed && this.current === view) {
-            view.history = undefined;
-            await view.refresh(view.page);
+            if (view.details) this.deferredRefresh = true;
+            else await view.refresh(view.page);
           }
         }
       }
@@ -250,7 +275,8 @@ export class LibrarySession {
       this.epoch === epoch &&
       id === this.request &&
       !this.disposed &&
-      (this.busy === 'Scanning scores' ||
+      (this.deferredRefresh ||
+        this.busy === 'Scanning scores' ||
         this.progress?.calculation.running ||
         (this.progress?.calculation.updates.length ?? 0) >= 1000 ||
         ['running', 'cancelling', 'paused'].includes(this.progress?.scan.phase ?? ''))

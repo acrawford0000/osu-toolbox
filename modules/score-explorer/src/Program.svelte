@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { onDestroy, untrack, type Snippet } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import {
+    AppShell,
+    playback,
     Button,
     Dialog,
     Icon,
@@ -14,7 +16,7 @@
     LabelValue,
   } from '@osu-toolbox/ui';
   import { LibrarySession } from './library.svelte';
-  import { presets, reason } from './play';
+  import { presets } from './play';
   import type { Desktop } from './desktop';
   import type { Section } from './workspace.svelte';
   import type { Score } from '@osu-toolbox/score-queries';
@@ -24,11 +26,11 @@
   let {
     library,
     visible = true,
-    shell,
+    backToToolbox,
   }: {
     library?: Desktop;
     visible?: boolean;
-    shell: Snippet<[Snippet, Snippet, Snippet]>;
+    backToToolbox?: string;
   } = $props();
   const session = new LibrarySession(
     untrack(() => library),
@@ -36,75 +38,30 @@
   );
   let view = $derived(session.current);
   let started = false;
-  let track = $state.raw<Score>();
-  let playing = $state(false);
-  let audio: HTMLAudioElement | undefined;
-  let playId = 0;
-  function stop() {
-    playId++;
-    playing = false;
-    track = undefined;
-    if (audio) {
-      audio.pause();
-      URL.revokeObjectURL(audio.src);
-      audio.removeAttribute('src');
-      audio = undefined;
-    }
-  }
   async function play(s: Score) {
-    const desktop = view?.desktop;
-    if (!desktop) return;
-    if (track?.id === s.id && audio) {
-      if (playing) audio.pause();
-      else
-        try {
-          await audio.play();
-        } catch {
-          session.error = 'This audio format could not be played.';
-        }
-      return;
-    }
-    stop();
-    const job = playId;
-    try {
-      const data = await desktop.track(s.id);
-      if (job !== playId) return;
-      if (!data.byteLength) {
-        session.message = 'No local audio track was found for this beatmap.';
-        return;
-      }
-      track = s;
-      audio = new Audio(URL.createObjectURL(new Blob([data])));
-      audio.onplay = () => {
-        if (job === playId) playing = true;
-      };
-      audio.onpause = () => {
-        if (job === playId) playing = false;
-      };
-      await audio.play();
-    } catch (e) {
-      if (job === playId) {
-        stop();
-        session.error = typeof e === 'string' ? reason(e) : 'This track could not be played.';
-      }
-    }
+    const current = view;
+    if (!current || !visible) return false;
+    const desktop = current.desktop;
+    const demo = current.sample;
+    if (!demo && !desktop) throw new Error('Import the game folder to listen to this beatmap.');
+    return playback.play(
+      { id: s.id, title: s.title, artist: demo ? 'Sample audio · ' + s.artist : s.artist },
+      async () => {
+        if (demo) return (await import('./sampleAudio')).sampleAudio(s.id);
+        return desktop!.track(s.id);
+      },
+    );
   }
   $effect(() => {
     if (visible && !started) {
       started = true;
       void session.start();
     }
-    if (!visible) audio?.pause();
-  });
-  $effect(() => {
-    const current = session.current;
-    return () => {
-      if (current) stop();
-    };
+    if (!visible) playback.cancelPending();
   });
   onDestroy(() => {
     session.dispose();
-    stop();
+    playback.cancelPending();
   });
   function navigate(to: Section, preset?: string) {
     session.settings = false;
@@ -172,23 +129,6 @@
   {/if}
 {/snippet}
 {#snippet footer()}
-  {#if track}
-    {@const song = track}
-    <Layout kind="frame">
-      <Layout kind="inset">
-        <LabelValue truncate title={song.title}><strong>{song.title}</strong></LabelValue>
-        <LabelValue truncate tone="muted" size="tiny">{song.artist}</LabelValue>
-        <Layout kind="row">
-          <Button size="sm" variant="secondary" onclick={() => play(song)}>
-            <Icon name={playing ? 'Pause' : 'Play'} />{playing ? 'Pause' : 'Play'}
-          </Button>
-          <Button size="icon-sm" variant="ghost" aria-label="Stop audio" onclick={stop}>
-            <Icon name="X" />
-          </Button>
-        </Layout>
-      </Layout>
-    </Layout>
-  {/if}
   {#if view}
     <Layout kind="center">
       <LabelValue size="tiny" tone="muted">
@@ -204,22 +144,22 @@
         aria-label="Close library"
         title="Close library"
         disabled={!!session.busy}
-        onclick={() => session.close()}
+        onclick={() => {
+          playback.cancelPending();
+          session.close();
+        }}
       >
         <Icon name="X" size={14} />
       </Button>
     </Layout>
   {/if}
-  <RailItem icon="Settings" current={session.settings} onclick={() => session.showSettings()}>
-    Library & settings
-  </RailItem>
 {/snippet}
 {#snippet body()}
   <ScanStatus {session} />
   {#if session.settings}
     <LibrarySettings {session} />
   {:else if view && view.summary.count}
-    {#key view}<Results {view} {session} {play} playingId={playing ? track?.id : undefined} />{/key}
+    {#key view}<Results {view} {session} {play} />{/key}
   {:else}
     <PageHeader
       title="Explore scores"
@@ -282,4 +222,19 @@
     {/if}
   {/if}
 {/snippet}
-{#if visible}{@render shell(rail, footer, body)}{/if}
+{#if visible}
+  <AppShell
+    name="Score Explorer"
+    showPlayer
+    {rail}
+    {footer}
+    {backToToolbox}
+    settings={{
+      current: session.settings,
+      label: 'Library & settings',
+      onclick: () => session.showSettings(),
+    }}
+  >
+    {@render body()}
+  </AppShell>
+{/if}

@@ -9,6 +9,8 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@osu-toolbox/module-chart": "workspace:*",
+    "@osu-toolbox/chart-bridge": "workspace:*",
     "@osu-toolbox/api-bridge": "workspace:*",
     "@osu-toolbox/ui": "workspace:*",
     "svelte": "catalog:",

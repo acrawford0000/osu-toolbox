@@ -1,7 +1,8 @@
 //! Native, in-memory comparison sessions for both desktop hosts.
 //!
 //! Queue changes on the caller thread. Move each [Load] onto a blocking worker.
-//! Only an explicit [Chart::update] asks osu!track to record a snapshot.
+//! Only [Chart::add_with_update] and [Chart::update] ask osu!track to
+//! record a public snapshot. Both require an explicit user request.
 //! Build one [Comparison] after a data or visibility change, then reuse its
 //! full-resolution indexes for cursor movement without any further network work.
 //! Adapted from osu-chart v1.1.2 playerState and chartData (GPL-3.0).
@@ -102,7 +103,21 @@ impl Chart {
     /// # Errors
     /// Rejects empty, invalid, duplicate or over-capacity entries.
     pub fn add(&self, username: &str, mode: Ruleset) -> Result<Load, Error> {
-        let ticket = self.lock()?.add(username, mode)?;
+        let ticket = self.lock()?.add(username, mode, Intent::Read)?;
+        Ok(self.job(ticket))
+    }
+
+    /// Add one player with an explicit request to record a public snapshot.
+    ///
+    /// After resolving the profile and excluding duplicates, [Load::execute]
+    /// requests an osu!track update before reading history. The request applies
+    /// only to this add. Retries and mode changes still read saved data.
+    ///
+    /// # Errors
+    /// As for [Self::add]. If the update fails but the history read succeeds,
+    /// [Player::message] contains a warning.
+    pub fn add_with_update(&self, username: &str, mode: Ruleset) -> Result<Load, Error> {
+        let ticket = self.lock()?.add(username, mode, Intent::Update)?;
         Ok(self.job(ticket))
     }
 

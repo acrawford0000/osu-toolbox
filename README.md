@@ -1,10 +1,10 @@
 # osu! Toolbox
 
-One Rust workspace and one Svelte UI library for osu! desktop programs. [Score Explorer](docs/score-explorer.md) runs inside Toolbox and as a standalone Tauri app. Both use the same play browser, branding, components, native importer and optional [osu! API connection](docs/shared-api.md). The internal showcase and program generator are for contributors.
+[Score Explorer](docs/score-explorer.md) and [osu! Chart](docs/osu-chart.md) run inside Toolbox and as standalone Tauri apps. They share a Rust workspace, Svelte UI library, sidebar, music player and optional [osu! API connection](docs/shared-api.md). The internal showcase and app generator are for contributors.
 
 ![Score Explorer in Explorer Dark](tests/score-explorer.spec.ts-snapshots/explorer-dark-win32.png)
 
-[osu! Chart](docs/osu-chart.md) has a headless Rust backend and three layout proposals. Its desktop interface is awaiting design selection.
+Score Explorer opens play details over the current page. Choose **Play song** to start listening. Audio continues while you use other apps in the same Toolbox window. The sample includes original demo music.
 
 ## Run it
 
@@ -17,9 +17,11 @@ pnpm desktop
 
 Select **Open Score Explorer → Try sample** for fictional scores. For local data, choose **Import scores → Add installation → Scan scores**. For lazer first [prepare its runtime](docs/score-explorer-backend.md). To read an existing library without importing, close the original Score Explorer and select its `library.sqlite` with **Open library**. See [the guide and limits](docs/score-explorer.md).
 
-**Back to Toolbox** returns to the program list. Reopening Score Explorer in the same window keeps your place. Local browsing works offline. Set up the optional connection in **API settings** or **Library & settings** once per operating system user.
+Select **Open osu! Chart → Try sample** to compare three fictional histories. For real players choose **Manage players**. You can optionally request a public osu!track update when adding a player. The default reads existing history.
 
-Run `pnpm score-explorer` for the independent window. Run `pnpm showcase` for [the component showcase](http://127.0.0.1:1421). Use `pnpm dev` to preview that same shell in a browser at [port 1420](http://127.0.0.1:1420) while the desktop dev server is stopped.
+**Back to Toolbox** returns to the app list. Reopening either app in the same window keeps your place. Local browsing works offline. Set up the optional connection in **API settings** or **Library & settings** once per operating system user.
+
+Run `pnpm score-explorer` or `pnpm chart` for an independent window. Run `pnpm showcase` for [the component showcase](http://127.0.0.1:1421). Use `pnpm dev` to preview that same shell in a browser at [port 1420](http://127.0.0.1:1420) while the desktop dev server is stopped.
 
 ![Theme picker with the nine Score Explorer palettes](tests/themes.spec.ts-snapshots/picker-win32.png)
 
@@ -27,22 +29,24 @@ Run `pnpm score-explorer` for the independent window. Run `pnpm showcase` for [t
 
 Read [AGENTS.md](AGENTS.md), [the design system](DESIGN_SYSTEM.md) and [the program checklist](docs/new-program.md). After the workflow and reuse review, show three mockups and wait for the user to choose one. Record the choice before running `pnpm new-program <slug>` once. It creates a Svelte module and a standalone Tauri host with the shared shell, theme bootstrap and package boundaries in place. Integration into Toolbox is explicit.
 
-| Location                                                                                             | Responsibility                                                           |
-| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| [apps/desktop/toolbox](apps/desktop/toolbox)                                                         | Desktop host and independent Tauri configuration                         |
-| [apps/desktop/score-explorer](apps/desktop/score-explorer)                                           | Independent Score Explorer host                                          |
-| [modules/score-explorer](modules/score-explorer)                                                     | Both windows render this feature                                         |
-| [crates/osu-api](crates/osu-api) and [api-bridge](packages/api-bridge)                               | Shared osu! client, OS credential storage and connection settings        |
-| [packages/score-bridge](packages/score-bridge)                                                       | Native file picker, IPC and cancellation                                 |
-| [crates/osu-scores](crates/osu-scores)                                                               | Portable rulesets, typed plays and hit accuracy                          |
-| [crates/score-cache](crates/score-cache)                                                             | Safe snapshot adapter for a closed Score Explorer SQLite library         |
-| [crates/score-engine](crates/score-engine)                                                           | Managed library, coordinated imports and score services                  |
-| [crates/osu-stable](crates/osu-stable), [osu-lazer](crates/osu-lazer), [osu-media](crates/osu-media) | Shared game readers, checked paths and beatmap metadata                  |
-| [packages/score-queries](packages/score-queries)                                                     | Headless score history, filters, paging, comparisons and retry analysis  |
-| [packages/ui](packages/ui)                                                                           | Public Svelte components, shadcn-svelte sources, tokens, fonts and icons |
-| [apps/showcase](apps/showcase)                                                                       | Developer-only consumer with interactive examples                        |
-| [crates/osu-source](crates/osu-source)                                                               | Portable stable/lazer input distinction only                             |
-| [tooling](tooling)                                                                                   | Generator, shared Vite setup and consistency checks                      |
+| Location                                                                                                                                   | Responsibility                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| [apps/desktop/toolbox](apps/desktop/toolbox)                                                                                               | Desktop host and independent Tauri configuration                                 |
+| [apps/desktop/chart](apps/desktop/chart) and [modules/chart](modules/chart)                                                                | Independent chart host and shared player comparison feature                      |
+| [chart-bridge](packages/chart-bridge), [chart-engine](crates/chart-engine), [chart-data](crates/chart-data), [osu-track](crates/osu-track) | Comparison session, typed native operations, metric history and osu!track access |
+| [apps/desktop/score-explorer](apps/desktop/score-explorer)                                                                                 | Independent Score Explorer host                                                  |
+| [modules/score-explorer](modules/score-explorer)                                                                                           | Both windows render this feature                                                 |
+| [crates/osu-api](crates/osu-api) and [api-bridge](packages/api-bridge)                                                                     | Shared osu! client, OS credential storage and connection settings                |
+| [packages/score-bridge](packages/score-bridge)                                                                                             | Native file picker, IPC and cancellation                                         |
+| [crates/osu-scores](crates/osu-scores)                                                                                                     | Portable rulesets, typed plays and hit accuracy                                  |
+| [crates/score-cache](crates/score-cache)                                                                                                   | Safe snapshot adapter for a closed Score Explorer SQLite library                 |
+| [crates/score-engine](crates/score-engine)                                                                                                 | Managed library, coordinated imports and score services                          |
+| [crates/osu-stable](crates/osu-stable), [osu-lazer](crates/osu-lazer), [osu-media](crates/osu-media)                                       | Shared game readers, checked paths and beatmap metadata                          |
+| [packages/score-queries](packages/score-queries)                                                                                           | Headless score history, filters, paging, comparisons and retry analysis          |
+| [packages/ui](packages/ui)                                                                                                                 | Public Svelte components, shadcn-svelte sources, tokens, fonts and icons         |
+| [apps/showcase](apps/showcase)                                                                                                             | Developer-only consumer with interactive examples                                |
+| [crates/osu-source](crates/osu-source)                                                                                                     | Portable stable/lazer input distinction only                                     |
+| [tooling](tooling)                                                                                                                         | Generator, shared Vite setup and consistency checks                              |
 
 [Backend discovery](BACKEND.md) · [Roadmap](TODO.md) · [Architecture](docs/architecture.md) · [Agent setup](docs/agent-setup.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 

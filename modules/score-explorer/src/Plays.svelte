@@ -1,6 +1,5 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { MediaQuery } from 'svelte/reactivity';
   import {
     Button,
     Collection,
@@ -9,6 +8,7 @@
     Layout,
     MediaCard,
     MediaCover,
+    Modal,
     Pager,
     StateView,
     Table,
@@ -26,95 +26,50 @@
   let {
     view,
     play,
-    playingId,
     reset,
-  }: { view: Workspace; play: (s: Score) => void; playingId?: string; reset: () => void } =
-    $props();
-  const narrow = new MediaQuery('(max-width: 959px)');
-  let inspecting = $state(false);
-  let scroll = 0;
-  let result = $derived(view.result);
-  let selected = $derived(view.selected);
-  let index = $derived(result?.ids.indexOf(view.selectedId) ?? -1);
+  }: { view: Workspace; play: (s: Score) => Promise<boolean>; reset: () => void } = $props();
 
-  function focusCard() {
-    document.getElementById('play-' + view.selectedId)?.focus({ preventScroll: true });
-  }
-  async function inspect() {
-    scroll = window.scrollY;
-    inspecting = true;
-    await tick();
-    const el = document.querySelector<HTMLElement>('[data-slot="inspector"]');
-    el?.focus({ preventScroll: true });
-    el?.scrollIntoView({ block: 'start' });
-  }
-  async function panel(value: boolean) {
-    if (narrow.current) {
-      if (value) {
-        await inspect();
-        return;
-      }
-      inspecting = false;
-      await tick();
-      focusCard();
-      window.scrollTo(0, scroll);
-      document.getElementById('play-' + view.selectedId)?.scrollIntoView({ block: 'nearest' });
-      return;
-    }
-    const pos = window.scrollY;
-    await view.changeView(false, value);
-    await tick();
-    if (value && window.innerWidth < 960)
-      document.querySelector<HTMLElement>('[data-slot="inspector"]')?.focus();
-    else {
-      window.scrollTo(0, pos);
-      focusCard();
-    }
-  }
-  async function move(n: number) {
-    if (!result || !selected || view.loading) return;
-    const rank = view.page * view.size + index + n;
+  let result = $derived(view.result);
+  let modal = $state<Modal>();
+  const trigger = () => document.getElementById('play-' + view.selectedId);
+
+  async function move(id: string, delta: number) {
+    if (!result || view.loading) return;
+    const rank = view.page * view.size + result.ids.indexOf(id) + delta;
     if (rank < 0 || rank >= result.total) return;
-    if (!result.rows[index + n]) await view.refresh(Math.floor(rank / view.size));
-    const id = view.result?.ids[rank % view.size];
-    if (id) view.choose(id);
+    const page = Math.floor(rank / view.size);
+    if (page !== view.page) await view.refresh(page);
+    const next = view.result?.ids[rank % view.size];
+    if (!next || view.page !== page || view.details) return;
+    view.selectedId = next;
+    await tick();
+    trigger()?.focus();
   }
-  function select(s: Score) {
-    view.choose(s.id);
-    if (narrow.current) void inspect();
-    else if (!view.inspector) void panel(true);
+
+  async function step(delta: number) {
+    await view.step(delta);
+    await tick();
+    modal?.resetScroll(document.activeElement === document.body);
   }
-  function toggle(s: Score) {
-    const same = view.selectedId === s.id;
-    view.choose(s.id);
-    view.expanded = same ? !view.expanded : true;
+
+  function showAttempt(score: Score) {
+    view.showDetails(score);
+    modal?.resetScroll(true);
   }
+
   function onkey(event: KeyboardEvent) {
-    if (
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.defaultPrevented ||
-      document.querySelector('[role=dialog][data-state=open]')
-    )
-      return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
     const target = event.target as HTMLElement;
-    if (['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName) || target.isContentEditable)
-      return;
-    if (event.key === 'Escape') {
-      if (view.table && view.expanded) {
-        view.expanded = false;
-        focusCard();
-      } else if (!view.table && (narrow.current ? inspecting : view.inspector)) void panel(false);
-    } else if (
+    if (
       target.id.startsWith('play-') &&
+      !view.details &&
       ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'].includes(event.key)
     ) {
       event.preventDefault();
-      void move(event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1).then(async () => {
-        await tick();
-        document.getElementById('play-' + view.selectedId)?.focus();
-      });
+      void move(
+        target.id.slice(5),
+        event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1,
+      );
     }
   }
 </script>
@@ -152,22 +107,6 @@
       noun="plays"
     />{/if}
 {/snippet}
-{#snippet attempt(mode: 'row' | 'side' | 'bar')}
-  {#if selected}
-    <Attempt
-      {mode}
-      s={selected}
-      {view}
-      {play}
-      {playingId}
-      close={() => panel(false)}
-      {move}
-      show={() => panel(true)}
-    />
-  {/if}
-{/snippet}
-{#snippet detail()}{@render attempt('side')}{/snippet}
-{#snippet bar()}{@render attempt('bar')}{/snippet}
 {#snippet sort(label: string, by: string)}
   <Table.Head
     scope="col"
@@ -223,18 +162,22 @@
       <Table.Body>
         {#each result.rows as s (s.id)}
           {@const active = s.id === view.selectedId}
-          {@const open = active && view.expanded}
-          <Table.Row data-state={active ? 'selected' : undefined}>
+          <Table.Row
+            data-state={active ? 'selected' : undefined}
+            onclick={(e) => {
+              if (!(e.target as Element).closest('button')) view.inspect(s);
+            }}
+          >
             <Table.Cell>
               <Button
                 variant="media"
                 size="auto"
                 id={'play-' + s.id}
-                aria-expanded={open}
+                aria-haspopup="dialog"
                 aria-label={'Inspect ' + s.title + ' · ' + s.difficulty}
-                onclick={() => toggle(s)}
+                onclick={() => view.inspect(s)}
               >
-                <Icon name={open ? 'ChevronDown' : 'ChevronRight'} size={14} />
+                <Icon name="ChevronRight" size={14} />
                 <MediaCover
                   src={view.artwork[s.id]}
                   size="thumb"
@@ -277,39 +220,20 @@
             </Table.Cell>
             <Table.Cell>{@render replay(s)}</Table.Cell>
           </Table.Row>
-          {#if open}
-            <Table.Row data-state="detail">
-              <Table.Cell colspan={10}>{@render attempt('row')}</Table.Cell>
-            </Table.Row>
-          {/if}
         {/each}
       </Table.Body>
     </Table.Root>
   </Layout>
   {@render page()}
-{:else if narrow.current && inspecting}
-  <aside aria-label="Selected play" data-slot="inspector" tabindex="-1">
-    <Layout kind="stack">
-      <Button variant="outline" onclick={() => panel(false)}>
-        <Icon name="ArrowLeft" />Back to results
-      </Button>
-      <Layout kind="frame">{@render detail()}</Layout>
-    </Layout>
-  </aside>
 {:else}
-  <Collection
-    label="Selected play"
-    detail={!narrow.current && view.inspector ? detail : undefined}
-    bar={!view.inspector && !narrow.current ? bar : undefined}
-    pagination={page}
-  >
+  <Collection pagination={page}>
     {#each result.rows as s (s.id)}
       <MediaCard
         id={'play-' + s.id}
         label={'Inspect ' + s.title + ' · ' + s.difficulty + ' · ' + s.player}
         selected={s.id === view.selectedId}
-        compact={!view.inspector}
-        onclick={() => select(s)}
+        compact
+        onclick={() => view.inspect(s)}
       >
         <MediaCover
           src={view.artwork[s.id]}
@@ -318,7 +242,7 @@
           detail={s.difficulty}
           rating={s.stars?.toFixed(2) ?? '—'}
           tag={scoreMods(s)}
-          size={view.inspector ? 'card' : 'compact'}
+          size="compact"
         />
         <Layout kind="summary">
           <Layout kind="split">
@@ -361,3 +285,60 @@
     {/each}
   </Collection>
 {/if}
+
+<Modal
+  title="Play details"
+  description={view.details
+    ? view.details.title + ' · ' + view.details.difficulty
+    : 'Selected play'}
+  bind:this={modal}
+  bind:open={
+    () => !!view.details,
+    (open) => {
+      if (!open) view.showDetails();
+    }
+  }
+  returnFocus={trigger}
+>
+  {#snippet actions()}
+    {#if view.detailRank >= 0}
+      <Layout kind="line">
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Previous play"
+          disabled={view.detailRank === 0}
+          onclick={() => step(-1)}
+        >
+          <Icon name="ChevronLeft" />
+        </Button>
+        <Text size="tiny" tone="muted">{view.detailRank + 1} / {result?.total}</Text>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Next play"
+          disabled={view.detailRank + 1 >= (result?.total ?? 0)}
+          onclick={() => step(1)}
+        >
+          <Icon name="ChevronRight" />
+        </Button>
+      </Layout>
+    {:else if view.selected}
+      <Button
+        size="sm"
+        variant="ghost"
+        onclick={() => {
+          if (view.selected) view.inspect(view.selected);
+          modal?.resetScroll(true);
+        }}
+      >
+        <Icon name="ArrowLeft" />Back to result
+      </Button>
+    {/if}
+  {/snippet}
+  {#if view.details}
+    {#key view.details.id}
+      <Attempt s={view.details} {view} {play} {showAttempt} />
+    {/key}
+  {/if}
+</Modal>

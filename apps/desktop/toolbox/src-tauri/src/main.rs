@@ -5,7 +5,17 @@ fn main() -> tauri::Result<()> {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(score_bridge::managed::Managed::default())
+        .manage(chart_bridge::Session::default())
         .invoke_handler(api_bridge::with_connection![
+            chart_bridge::chart_players,
+            chart_bridge::chart_add,
+            chart_bridge::chart_mode,
+            chart_bridge::chart_retry,
+            chart_bridge::chart_update,
+            chart_bridge::chart_remove,
+            chart_bridge::chart_visible,
+            chart_bridge::chart_clear,
+            chart_bridge::chart_comparison,
             score_bridge::managed::score_save_csv,
             score_bridge::managed::score_sources,
             score_bridge::managed::score_add_source,

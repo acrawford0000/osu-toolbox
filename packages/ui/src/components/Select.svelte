@@ -7,9 +7,14 @@
     disabled,
     compact = false,
     icon,
+    groups,
   }: {
     label: string;
-    options: ReadonlyArray<{ value: string; label: string }>;
+    options?: ReadonlyArray<{ value: string; label: string }>;
+    groups?: ReadonlyArray<{
+      label: string;
+      options: ReadonlyArray<{ value: string; label: string }>;
+    }>;
     value?: string;
     disabled?: boolean;
     compact?: boolean;
@@ -38,7 +43,14 @@
         icon ? 'pl-9' : 'pl-2.5',
       ]}
     >
-      {#each options as option (option.value)}
+      {#each groups ?? [] as group (group.label)}
+        <optgroup label={group.label}>
+          {#each group.options as option (option.value)}
+            <option value={option.value}>{option.label}</option>
+          {/each}
+        </optgroup>
+      {/each}
+      {#each options ?? [] as option (option.value)}
         <option value={option.value}>{option.label}</option>
       {/each}
     </select>

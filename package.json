@@ -7,9 +7,10 @@
     "node": ">=24"
   },
   "scripts": {
+    "chart": "pnpm --filter @osu-toolbox/chart tauri dev",
     "library": "cargo run -q --locked -p score-engine --bin score-library --",
     "prepare:lazer": "node runtime/lazer/prepare.mjs",
-    "test:engine": "node --test tooling/score-engine.test.mjs",
+    "test:engine": "node --test tooling/score-engine.test.mjs tooling/chart-engine.test.mjs",
     "test:queries": "pnpm --filter @osu-toolbox/score-queries check && pnpm --filter @osu-toolbox/score-queries test",
     "capability": "node tooling/backend.mjs find",
     "check:backend": "node --test tooling/backend.test.mjs && node tooling/backend.mjs check",

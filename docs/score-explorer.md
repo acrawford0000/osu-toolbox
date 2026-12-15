@@ -10,9 +10,19 @@ Open **Score Explorer** in Toolbox or start the independent executable. Both ren
 
 ## Compare attempts
 
-Start with Cards and its inspector. Search or select a preset such as one miss, then open a score. The inspector can compare an earlier attempt even if the earlier score falls outside the active filter. Close the inspector for the expanded grid or switch to Table. The query and selected score stay together. In a narrow window use **Back to results** to leave the detail view.
+Choose Cards or Table and open a play. The popup contains the cover, difficulty, judgments, PP, FC estimate, retry and available replay actions, and the attempt comparison. Go to another play using the controls at the top or select an earlier attempt in the history. The comparison can include a play outside the current filters. Escape or Close returns focus to the opener without rearranging the page.
 
-**Progression** summarizes history in a table. **Retry list** collects pins. Save searches, copy a page or export filtered results as CSV. Managed libraries can look up artwork, audio and local replays. Missing media leaves the play available. The original app remains the fallback for preferences, old saved work and unsupported profiles. See [remaining work](../TODO.md).
+The page size starts at **36**. Choose 12, 24, 36, 48, 72 or 96. The choice persists locally across Cards and Table. The offline sample has 73 matching one-miss plays so you can test a partial last page.
+
+**Progression** plots filtered monthly or yearly averages and retains the period table. **Retry list** collects pins. Save searches, copy a page or export filtered results as CSV. Missing media leaves the play available.
+
+## Listen while browsing
+
+Open a play and choose **Play song**. A successful load closes the popup. Managed imports use the local game files. The fictional sample includes a short original keyboard tune. A closed database alone has no authorized game folder for playback.
+
+The player is always in Score Explorer's sidebar. Expand it for seeking and volume, or use **Float music player** to move it within the window by dragging the handle or using the arrow keys. Dock it to restore the sidebar controls. Narrow windows put the sidebar in the navigation drawer. The playing or paused track follows you back to Toolbox and into any other app in that window. Stop releases it. Switching apps cancels a pending track change. Standalone processes have separate players.
+
+The original app remains the fallback for preferences, old saved work and unsupported profiles. See [remaining work](../TODO.md).
 
 ## First closed-library milestone
 
