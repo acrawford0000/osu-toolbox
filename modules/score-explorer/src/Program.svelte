@@ -84,7 +84,7 @@
         {#if data}
           <Button variant="outline" disabled={pending} onclick={close}>Close library</Button>
           {@render picker()}
-        {:else if library}
+        {:else if library && visible}
           <Dialog
             trigger="Find my library"
             title="Where to look"
@@ -129,7 +129,7 @@
   {#if data}
     {#key data}
       {#if data.scores.length}
-        <Results scores={data.scores} />
+        <Results scores={data.scores} {visible} />
       {:else}
         <StateView
           title="No saved scores"

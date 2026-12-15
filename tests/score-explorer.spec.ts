@@ -37,8 +37,14 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await page.getByRole('button', { name: 'Try sample' }).click();
     const table = page.getByRole('table', { name: 'Matching scores' });
     await expect(table.getByRole('row')).toHaveCount(11);
-    await page.getByRole('button', { name: 'Next' }).click();
+    const next = page.getByRole('button', { name: 'Next' });
+    const previous = page.getByRole('button', { name: 'Previous' });
+    await next.press('Enter');
     await expect(table.getByRole('row')).toHaveCount(7);
+    await expect(previous).toBeFocused();
+    await previous.press('Enter');
+    await expect(next).toBeFocused();
+    await next.click();
     await page.getByLabel('Sort by').selectOption('accuracy');
     await expect(table.getByRole('row').nth(1)).toContainText('100.00%');
     const search = page.getByRole('searchbox');
@@ -59,6 +65,13 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await page.keyboard.press('Escape');
     await expect(details).toBeFocused();
     if (host === 'toolbox') {
+      await details.press('Enter');
+      await expect(page.getByRole('dialog')).toBeVisible();
+      await page.goBack();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(page.getByRole('main')).toBeFocused();
+      await page.goForward();
+      await expect(search).toHaveValue('hoshi NAMI');
       await page.getByRole('link', { name: 'Tools', exact: true }).click();
       await page.goBack();
       await expect(search).toHaveValue('hoshi NAMI');

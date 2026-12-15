@@ -28,6 +28,22 @@ test('the theme picker shows every palette and restores focus on Escape', async 
   await expect(picker).toBeFocused();
 });
 
+test('Enter and Space select the highlighted theme before closing', async ({ page }) => {
+  await page.goto(gallery);
+  const picker = page.getByRole('button', { name: /^Change theme,/ });
+  for (const [name, key] of [
+    ['Catppuccin', 'Enter'],
+    ['Paper', 'Space'],
+  ] as const) {
+    await picker.press('Enter');
+    await page.getByRole('dialog').getByRole('button', { name, exact: true }).press(key);
+    await expect(picker).toHaveAccessibleName('Change theme, ' + name);
+    await expect(picker).toBeFocused();
+  }
+  await page.reload();
+  await expect(picker).toHaveAccessibleName('Change theme, Paper');
+});
+
 for (const [id, name] of Object.entries(themeNames)) {
   if (id === 'system') continue;
   test(name + ' persists, has accessible roles and keeps the app readable', async ({ page }) => {

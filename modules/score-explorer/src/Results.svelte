@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { Button, Layout, Metrics, Field, Select, StateView, Table, Note } from '@osu-toolbox/ui';
   import {
     defaults,
@@ -15,7 +16,15 @@
   } from './model';
   import Plays from './Plays.svelte';
 
-  let { scores }: { scores: Score[] } = $props();
+  let { scores, visible }: { scores: Score[]; visible: boolean } = $props();
+  let previous = $state<HTMLElement | null>(null);
+  let next = $state<HTMLElement | null>(null);
+  async function turnPage(direction: 1 | -1) {
+    page += direction;
+    await tick();
+    if (!page) next?.focus();
+    else if (start + size >= total) previous?.focus();
+  }
   let filters = $state({ ...defaults });
   let search = $state<HTMLInputElement | null>(null);
   let monthly = $state(false);
@@ -179,7 +188,7 @@
           {/each}
         </Table.Body>
       </Table.Root>
-    {:else}
+    {:else if visible}
       <Plays rows={matches.slice(start, start + size)} />
     {/if}
     <Layout kind="between">
@@ -189,8 +198,20 @@
       </Note>
       {#if total > size}
         <Layout kind="row">
-          <Button variant="outline" disabled={!page} onclick={() => page--}>Previous</Button>
-          <Button variant="outline" disabled={start + size >= total} onclick={() => page++}>
+          <Button
+            variant="outline"
+            bind:ref={previous}
+            disabled={!page}
+            onclick={() => turnPage(-1)}
+          >
+            Previous
+          </Button>
+          <Button
+            variant="outline"
+            bind:ref={next}
+            disabled={start + size >= total}
+            onclick={() => turnPage(1)}
+          >
             Next
           </Button>
         </Layout>

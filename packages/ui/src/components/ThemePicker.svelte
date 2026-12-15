@@ -8,6 +8,7 @@
   const choices = Object.keys(themeNames) as Theme[];
   let theme = $state<Theme>('system');
   let saved = $state(true);
+  let open = $state(false);
 
   onMount(() => {
     theme = readTheme();
@@ -23,11 +24,12 @@
   function choose(next: Theme) {
     theme = next;
     saved = saveTheme(next);
+    open = false;
   }
 </script>
 
 <div class="flex flex-col items-end gap-1">
-  <Modal.Root>
+  <Modal.Root bind:open>
     <Modal.Trigger>
       {#snippet child({ props })}
         <Button variant="ghost" aria-label={'Change theme, ' + themeNames[theme]} {...props}>
@@ -45,36 +47,32 @@
       </Modal.Header>
       <div class="grid gap-2 sm:grid-cols-2">
         {#each choices as choice (choice)}
-          <Modal.Close onclick={() => choose(choice)}>
-            {#snippet child({ props })}
-              <Button
-                {...props}
-                variant="ghost"
-                aria-pressed={theme === choice}
-                class="h-13 justify-start border-border px-3 text-sm gap-3 aria-pressed:border-primary aria-pressed:bg-accent"
+          <Button
+            onclick={() => choose(choice)}
+            variant="ghost"
+            aria-pressed={theme === choice}
+            class="h-13 justify-start border-border px-3 text-sm gap-3 aria-pressed:border-primary aria-pressed:bg-accent"
+          >
+            {#if choice === 'system'}
+              <span class="grid place-items-center w-12">
+                <Icon name="Monitor" size={20} />
+              </span>
+            {:else}
+              <span
+                data-swatch={choice}
+                aria-hidden="true"
+                class="inline-flex h-6 w-12 overflow-hidden rounded-sm border"
               >
-                {#if choice === 'system'}
-                  <span class="grid place-items-center w-12">
-                    <Icon name="Monitor" size={20} />
-                  </span>
-                {:else}
-                  <span
-                    data-swatch={choice}
-                    aria-hidden="true"
-                    class="inline-flex h-6 w-12 overflow-hidden rounded-sm border"
-                  >
-                    <span class="flex-1 bg-background"></span>
-                    <span class="flex-1 bg-brand"></span>
-                    <span class="flex-1 bg-foreground"></span>
-                  </span>
-                {/if}
-                {themeNames[choice]}
-                {#if theme === choice}<span class="ml-auto text-primary">
-                    <Icon name="Check" />
-                  </span>{/if}
-              </Button>
-            {/snippet}
-          </Modal.Close>
+                <span class="flex-1 bg-background"></span>
+                <span class="flex-1 bg-brand"></span>
+                <span class="flex-1 bg-foreground"></span>
+              </span>
+            {/if}
+            {themeNames[choice]}
+            {#if theme === choice}<span class="ml-auto text-primary">
+                <Icon name="Check" />
+              </span>{/if}
+          </Button>
         {/each}
       </div>
     </Modal.Content>

@@ -24,9 +24,10 @@
     onconfirm?: () => void;
     destructive?: boolean;
   } = $props();
+  let open = $state(false);
 </script>
 
-<Modal.Root>
+<Modal.Root bind:open>
   <Modal.Trigger>
     {#snippet child({ props })}
       <Button variant="secondary" {...props} aria-label={triggerLabel}>
@@ -47,11 +48,15 @@
         {/snippet}
       </Modal.Close>
       {#if confirm}
-        <Modal.Close onclick={onconfirm}>
-          {#snippet child({ props })}
-            <Button variant={destructive ? 'destructive' : 'default'} {...props}>{confirm}</Button>
-          {/snippet}
-        </Modal.Close>
+        <Button
+          variant={destructive ? 'destructive' : 'default'}
+          onclick={() => {
+            onconfirm?.();
+            open = false;
+          }}
+        >
+          {confirm}
+        </Button>
       {/if}
     </Modal.Footer>
   </Modal.Content>

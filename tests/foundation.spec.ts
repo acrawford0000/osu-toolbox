@@ -128,7 +128,7 @@ test('shared fields, feedback, no results, reset and modal keyboard behavior', a
   await expect(trigger).toBeFocused();
   await expect(filter).toHaveValue('Forms');
   await trigger.click();
-  await dialog.getByRole('button', { name: 'Reset examples' }).click();
+  await dialog.getByRole('button', { name: 'Reset examples' }).press('Enter');
   await expect(field).toHaveValue('');
   await expect(filter).toHaveValue('');
   await expect(trigger).toBeFocused();
