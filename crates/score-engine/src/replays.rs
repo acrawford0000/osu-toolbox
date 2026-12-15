@@ -108,7 +108,8 @@ pub(crate) fn refresh_lazer_with_control(
 }
 fn media_stamp(root: &Path) -> Result<String, String> {
     let stamp = library::stamp(&root.join("client.realm"))?;
-    Ok(format!("media-6:{}:{stamp}", root.display()))
+    // library::stamp already includes the canonical path. The picker spelling can vary.
+    Ok(format!("media-6:{stamp}"))
 }
 
 fn refresh_one(path: &Path, root: &Path, control: &crate::scan::Controller) -> Result<(), String> {

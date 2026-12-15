@@ -10,7 +10,7 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "adapter"
-capabilities = { selected-folder = "osu_media::selected_directory", database-probe = "osu_media::database_size", beatmap-metadata = "osu_media::parse", beatmap-bytes = "osu_media::read_map", file-paths = "osu_media::safe_file", bounded-read = "osu_media::read_file", media-paths = "osu_media::relative_asset", file-open = "osu_media::open_file" }
+capabilities = { cached-folder = "osu_media::matches_directory", pinned-folder = "osu_media::pinned_directory", selected-folder = "osu_media::selected_directory", database-probe = "osu_media::database_size", beatmap-metadata = "osu_media::parse", beatmap-bytes = "osu_media::read_map", file-paths = "osu_media::safe_file", bounded-read = "osu_media::read_file", media-paths = "osu_media::relative_asset", file-open = "osu_media::open_file" }
 keywords = ["beatmap", "audio", "background", "artwork", "metadata", "hash", "MD5", "paths", "songs", "file"]
 
 [dependencies]

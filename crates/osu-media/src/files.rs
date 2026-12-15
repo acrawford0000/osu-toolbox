@@ -61,6 +61,46 @@ fn local_alias_suffix<'a>(base: &Path, path: &'a Path) -> Option<&'a Path> {
     Some(actual.as_path())
 }
 
+// macOS may store an asset under /var while the picker resolves its parent
+// to /private/var. Only translate the OS prefix. Never resolve the untrusted
+// tail before safe_file has examined every component.
+#[cfg(target_os = "macos")]
+fn local_alias_suffix<'a>(base: &Path, path: &'a Path) -> Option<&'a Path> {
+    for (alias, target) in [("/var", "/private/var"), ("/tmp", "/private/tmp")] {
+        if let Ok(rest) = path.strip_prefix(alias)
+            && let Ok(root) = base.strip_prefix(target)
+            && Path::new(alias).canonicalize().ok()?.as_path() == Path::new(target)
+        {
+            return rest.strip_prefix(root).ok();
+        }
+    }
+    None
+}
+
+/// Check whether an absolute cached root names this specific directory.
+/// OS aliases may affect the spelling of a root in an older index.
+#[must_use]
+pub fn matches_directory(root: &Path, recorded: &Path) -> bool {
+    if root == recorded {
+        return true;
+    }
+    directory(root).is_some_and(|actual| same_spelling(&actual, recorded))
+}
+
+fn same_spelling(actual: &Path, path: &Path) -> bool {
+    if dunce::simplified(actual) == dunce::simplified(path) {
+        return true;
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        local_alias_suffix(actual, path).is_some_and(|tail| tail.as_os_str().is_empty())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        false
+    }
+}
+
 /// Resolve a directory the user explicitly chose, including a junction or symlink.
 ///
 /// Persist this destination so a later alias change cannot retarget an installation.
@@ -90,23 +130,7 @@ pub fn pinned_directory(path: &Path) -> bool {
     let Some(actual) = directory(path) else {
         return false;
     };
-    if dunce::simplified(&actual) == dunce::simplified(path) {
-        return true;
-    }
-    // Some system temp paths use OS aliases instead of the canonical spelling.
-    #[cfg(windows)]
-    if local_alias_suffix(&actual, path).is_some_and(|tail| tail.as_os_str().is_empty()) {
-        return true;
-    }
-    #[cfg(target_os = "macos")]
-    if (path.starts_with("/var") || path.starts_with("/tmp"))
-        && actual
-            .strip_prefix("/private")
-            .is_ok_and(|tail| Path::new("/").join(tail) == path)
-    {
-        return true;
-    }
-    false
+    same_spelling(&actual, path)
 }
 
 /// Resolve an existing regular file beneath a selected folder.
@@ -126,7 +150,7 @@ pub fn safe_file(root: &Path, path: &Path) -> Option<PathBuf> {
             .or_else(|_| path.strip_prefix(root))
             .or_else(|_| dunce::simplified(path).strip_prefix(dunce::simplified(&base)))
             .ok();
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let suffix = suffix.or_else(|| local_alias_suffix(&base, path));
         suffix?
     } else {
@@ -275,6 +299,23 @@ pub fn read_map(path: &Path) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_cached_aliases_use_only_the_trusted_system_prefix() -> io::Result<()> {
+        let tmp = tempfile::tempdir_in("/tmp")?;
+        let root = tmp.path().canonicalize()?;
+        let file = tmp.path().join("song.ogg");
+        fs::write(&file, b"music")?;
+        assert!(matches_directory(&root, tmp.path()));
+        assert!(pinned_directory(tmp.path()));
+        assert_eq!(safe_file(&root, &file), Some(file.canonicalize()?));
+        let redirect = tmp.path().join("redirect");
+        std::os::unix::fs::symlink(&root, &redirect)?;
+        assert!(!matches_directory(&root, &redirect));
+        assert!(safe_file(&root, &redirect.join("song.ogg")).is_none());
+        Ok(())
+    }
 
     #[test]
     fn resolves_native_and_relative_paths_but_rechecks_after_deletion() -> io::Result<()> {

@@ -194,8 +194,7 @@ pub(crate) fn resolve_cached(
     }
     roots.iter().find_map(|root| {
         if let Some(recorded) = recorded_root.map(Path::new)
-            && root != recorded
-            && osu_media::directory(root).as_deref() != Some(recorded)
+            && !osu_media::matches_directory(root, recorded)
         {
             return None;
         }
