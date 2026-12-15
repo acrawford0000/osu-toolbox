@@ -22,7 +22,8 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Extract reusable beatmap metadata and hash lookup, checked file resolution and audio discovery. Validate local artwork, replay availability and export without modifying originals.
 - [x] Reproduce PP and FC estimates with pinned calculation versions, mod settings and invalidation. Verify alias merging, duplicate plays and unavailable metrics.
 - [x] Port the headless search and analysis worker and exercise it with a real [Rust import](docs/score-explorer-backend.md). Include progression, account linking, comparison, retry, filtering, CSV and clipboard data.
-- [ ] Run the usage-first and screenshot reviews against the Tauri original. Present three same-data designs for a choice before changing the desktop interface.
+- [x] Run usage-first and screenshot reviews against the Tauri original. Prepare [three same-data mockups](docs/score-explorer-design.md).
+- [ ] Record the user's explicit choice before changing the desktop interface.
 - [ ] Connect the approved layout to the full native snapshot, source picker, background controls, advanced filters, saved searches, keyboard selection, retry lists, comparison, charts, audio and artwork, CSV and copy workflows.
 - [ ] Transfer existing history and saved work only through an explicit preview and verified recovery path. Never migrate credentials automatically. Keep the legacy reader.
 - [ ] Validate pause, cancellation, resume, partial failures, offline operation, downloads, credentials, privacy and transfer of existing settings before retiring any old path.
