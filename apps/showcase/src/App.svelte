@@ -1,0 +1,95 @@
+<script lang="ts">
+  import {
+    AppShell,
+    NavItem,
+    PageHeader,
+    Panel,
+    Swatches,
+    Layout,
+    Note,
+    Welcome,
+    Dialog,
+    Button,
+    Icon,
+    StateView,
+  } from '@osu-toolbox/ui';
+  import Controls from './Controls.svelte';
+
+  const pages = [
+    { id: 'components', name: 'Components', icon: 'Blocks' },
+    { id: 'patterns', name: 'Patterns', icon: 'Layers' },
+    { id: 'tokens', name: 'Tokens', icon: 'Palette' },
+  ] as const;
+  let hash = $state(location.hash);
+  let page = $derived(pages.find((p) => '#' + p.id === hash) ?? pages[0]);
+  let retried = $state(false);
+</script>
+
+<svelte:window
+  onhashchange={() => {
+    hash = location.hash;
+  }}
+/>
+<svelte:head><title>{page.name} · osu! Toolbox UI</title></svelte:head>
+
+<AppShell name="Toolbox UI">
+  {#snippet navigation()}
+    {#each pages as item (item.id)}
+      <NavItem href={'#' + item.id} current={item === page} icon={item.icon}>{item.name}</NavItem>
+    {/each}
+  {/snippet}
+  {#if page.id === 'components'}
+    <Controls />
+  {:else if page.id === 'patterns'}
+    <PageHeader
+      title="Patterns"
+      description="Use the same feedback for the same outcome across programs."
+    />
+    <Layout kind="grid">
+      <Panel title="Loading">
+        <StateView kind="loading" title="Loading items" description="Preparing a preview…" />
+      </Panel>
+      <Panel title="Recovery">
+        <StateView
+          kind={retried ? 'empty' : 'error'}
+          title={retried ? 'No items' : 'Couldn’t load items'}
+          description={retried ? 'The list loaded successfully.' : 'The source was unavailable.'}
+        >
+          {#snippet action()}
+            <Button variant={retried ? 'outline' : 'default'} onclick={() => (retried = !retried)}>
+              {#if retried}Reset example{:else}<Icon name="Redo2" />Try again{/if}
+            </Button>
+          {/snippet}
+        </StateView>
+      </Panel>
+    </Layout>
+    <Welcome
+      title="No tools yet"
+      description="Tools will appear here as they’re added to the Toolbox."
+    >
+      {#snippet action()}
+        <Dialog
+          trigger="About this pattern"
+          icon="Info"
+          title="First launch"
+          description="Explain what belongs here and give the next available action."
+        />
+      {/snippet}
+    </Welcome>
+  {:else}
+    <PageHeader
+      title="Tokens"
+      description="Semantic colors follow the selected theme. Change it above to compare."
+    />
+    <Panel title="Color roles" icon="Palette"><Swatches /></Panel>
+    <Panel title="Typography" icon="TextCursorInput">
+      <p>
+        Inter Variable is bundled locally. Page titles, section headings and controls use shared
+        type styles.
+      </p>
+      <Note>
+        Supporting text uses a quieter color while keeping essential instructions legible.
+      </Note>
+    </Panel>
+  {/if}
+</AppShell>

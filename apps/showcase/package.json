@@ -1,0 +1,17 @@
+{
+  "name": "@osu-toolbox/showcase",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 1421 --strictPort",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@osu-toolbox/ui": "workspace:*",
+    "svelte": "catalog:"
+  },
+  "devDependencies": {
+    "vite": "catalog:"
+  }
+}

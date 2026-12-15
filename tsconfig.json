@@ -1,0 +1,29 @@
+{
+  "extends": "@tsconfig/svelte/tsconfig.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "target": "ES2022",
+    "strict": true,
+    "allowImportingTsExtensions": true,
+    "noUncheckedIndexedAccess": true,
+    "noEmit": true,
+    "types": ["node", "vite/client"],
+    "skipLibCheck": true,
+    "allowJs": true,
+    "checkJs": false,
+    "verbatimModuleSyntax": true
+  },
+  "include": [
+    "apps/**/*.ts",
+    "apps/**/*.svelte",
+    "packages/**/*.ts",
+    "packages/**/*.svelte",
+    "modules/**/*.ts",
+    "modules/**/*.svelte",
+    "tooling/**/*.ts",
+    "tests/**/*.ts",
+    "playwright.config.ts"
+  ],
+  "exclude": ["**/node_modules", "**/dist", "**/gen"]
+}

@@ -1,0 +1,7 @@
+.agents
+target
+**/gen
+**/dist
+pnpm-lock.yaml
+playwright-report
+test-results

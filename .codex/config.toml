@@ -1,0 +1,14 @@
+[agents]
+max_threads = 6
+max_depth = 1
+
+[mcp_servers.svelte]
+command = "npx"
+args = ["-y", "@sveltejs/mcp@0.1.31"]
+startup_timeout_sec = 60
+
+[mcp_servers.shadcn]
+command = "npx"
+args = ["-y", "@jpisnice/shadcn-ui-mcp-server@3.0.0", "--framework", "svelte", "--mode", "stdio"]
+startup_timeout_sec = 60
+disabled_tools = ["apply_theme"]
