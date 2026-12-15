@@ -1,9 +1,15 @@
 [package]
 name = "osu-source"
+description = "Keep osu!stable and osu!lazer inputs distinct without opening files or databases"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+
+[package.metadata.toolbox]
+layer = "portable"
+capabilities = { client-source = "osu_source::Source" }
+keywords = ["client", "source", "installation", "identity", "stable", "lazer"]
 
 [lints]
 workspace = true

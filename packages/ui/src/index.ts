@@ -13,4 +13,4 @@ export { default as Note } from './components/Note.svelte';
 export { default as StateView } from './components/StateView.svelte';
 export { default as Welcome } from './components/Welcome.svelte';
 export { default as Swatches } from './components/Swatches.svelte';
-export { applyTheme, readTheme, type Theme } from './theme';
+export { mountApp } from './mount';

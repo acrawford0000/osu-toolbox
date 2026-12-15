@@ -83,7 +83,9 @@
     </Layout>
     <Layout kind="row">
       <Badge variant="success"><Icon name="CircleCheck" size={14} />Ready</Badge>
-      <Badge variant="destructive"><Icon name="CircleAlert" size={14} />Failed</Badge>
+      <Badge variant="info"><Icon name="Info" size={14} />Details</Badge><Badge variant="warning">
+        <Icon name="CircleAlert" size={14} />Pending
+      </Badge><Badge variant="destructive"><Icon name="CircleAlert" size={14} />Failed</Badge>
     </Layout>
     <Note>Use both text and color to describe a status.</Note>
   </Panel>

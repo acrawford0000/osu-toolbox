@@ -1,0 +1,69 @@
+# Toolbox design system
+
+Every desktop program, feature and internal preview uses [one public UI package](packages/ui/src/index.ts). Run `pnpm showcase` and open [the library](http://127.0.0.1:1421). Change the theme from the header. Try a keyboard-only dialog, enter a long name, filter the table to zero rows, and try the retry path on Patterns.
+
+![Shared components in Explorer Dark](tests/foundation.spec.ts-snapshots/components-dark-win32.png)
+
+## Before building a screen
+
+1. Ask `ui_workflow` to map the task, keyboard path and recovery. Ask `component_reviewer` for a reuse map. Read the inventory and inspect the existing source and showcase.
+2. Compose public exports from `@osu-toolbox/ui`. Modules own workflow, content and placement. The host owns the window, navigation and active theme. A dense results view and a full-window editor can have different layouts.
+3. When an interaction is missing, extend a shared variant if the behavior is the same. Put a new reusable component in `packages/ui` only after explaining the gap. Keep domain-specific interaction in the module. Never introduce another UI library without approval.
+4. Update the inventory, live examples, relevant behavior checks and visual baselines together. Verify each consumer. A generated component needs the same review as hand-written code.
+
+## Public inventory
+
+Props below are the intended composition surface. Read the exported source for exact TypeScript types. Content and actions are Svelte snippets.
+
+| Export       | Use and contract                                                                                                                                                                                                                                |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mountApp`   | Call once with the root Svelte component. Loads the shared stylesheet, applies the stored palette before mount and mounts at `#app`.                                                                                                            |
+| `AppShell`   | One per window. Accepts `name`, `navigation`, `actions` and children. Supplies the brand, skip link, theme picker, main landmark and content width.                                                                                             |
+| `NavItem`    | Inside shell navigation. Pass `href`, `current`, `icon` and link text. Exactly one current page.                                                                                                                                                |
+| `PageHeader` | One visible page title. Pass `title`, optional `description` and `actions`.                                                                                                                                                                     |
+| `Layout`     | Choose `kind` of `stack` (default), wrapping `row` or responsive two-column `grid`. Compose these instead of adding CSS to a program.                                                                                                           |
+| `Panel`      | Named section with `title`, optional `icon` and `action`, plus children. Group related controls only.                                                                                                                                           |
+| `Note`       | Supporting text. Set `live` for a concise non-urgent status change.                                                                                                                                                                             |
+| `Icon`       | Choose a Lucide `name` from `IconName`. Sizes 14, 16, 18, 20, 24 and 32. Icons are decorative. Give an icon-only control its own accessible name.                                                                                               |
+| `Button`     | Native button semantics by default. Use `onclick` for actions or `href` for navigation. Variants are default, secondary, outline, ghost and destructive. Sizes are sm, default, lg and icon-sm. Use `disabled` only with a clear reason.        |
+| `Field`      | Text or search input with a visible `label`, `bind:value`, optional `placeholder`, `disabled`, `error` and `bind:ref`. The error is linked to its input. Restore focus with the ref after clearing a filter.                                    |
+| `Badge`      | Short labels. Variants are default, secondary, outline, success, info, warning and destructive. Always name the status.                                                                                                                         |
+| `Dialog`     | `trigger`, optional `icon`, `title`, `description`, optional children. Supply `confirm` and `onconfirm` together for an action, plus `destructive` when relevant. Escape cancels and returns focus. Use a separate progress view for long work. |
+| `Table`      | Compose Root, Header, Body, Row, Head and Cell. Name the table with `aria-label`, use `scope` for headings and a stable row key. Caption and Footer are available for summaries. Horizontal overflow becomes keyboard scrollable.               |
+| `Welcome`    | A sparse first-use screen with `title`, `description` and optional `action`.                                                                                                                                                                    |
+| `StateView`  | Inline `kind` of empty, loading or error. Supply `title`, `description` and an optional retry, reset or cancel `action`. Preserve focus when content changes.                                                                                   |
+| `Swatches`   | Developer reference for every color role in the active palette.                                                                                                                                                                                 |
+
+### Example
+
+```svelte
+<script lang="ts">
+  import { Button, Field, Layout, PageHeader } from '@osu-toolbox/ui';
+  let filter = $state('');
+</script>
+
+<PageHeader title="Library" />
+<Layout>
+  <Field type="search" label="Filter library" bind:value={filter} />
+  <Layout kind="row">
+    <Button variant="outline" disabled={!filter} onclick={() => (filter = '')}>Clear filter</Button>
+  </Layout>
+</Layout>
+```
+
+## Style ownership
+
+- [tokens.css](packages/ui/src/tokens.css) owns 45 semantic color entries and the base radius. [styles.css](packages/ui/src/styles.css) maps them to Tailwind, loads local Inter Variable and handles focus and reduced motion. Keep styles within the package. Use the Tailwind spacing scale, shared type hierarchy and sizes. Only use computed geometry for a documented layout or visualization need.
+- The System preference follows device changes. Explorer Dark and Explorer Light are the system pair. Seven other palettes are selectable in every shell. The setting persists per webview origin. There is no dependency on Score Explorer, a network request or a shared database.
+- Use `brand` only for palette samples and decoration. Use `primary` for interactive emphasis, `ring` for focus, `field` for input surfaces and `input` for their boundaries. Pair a solid fill with its foreground role. Reserve `border` for subtle dividers. Error text accompanies the invalid outline.
+- Use `primary` for one series, `chart-1` through `chart-5` in stable order for comparisons and the chart surface, axis, cursor and grid tokens for supporting elements. Provide labels, distinct shapes, patterns or line styles. Use separating strokes for adjacent colors. Do not rely on hue to distinguish series, clients or outcomes.
+- Keep normal text at 4.5∶1 or better, meaningful controls, focus and graphics at 3∶1 or better. Test against each actual surface, including hover and selection. See [text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) and [non-text contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html).
+- For new themes, add a named choice and scheme in `theme.ts`, supply every palette entry, and verify preview, persistence, defaults, status tints and chart colors. Preserve source attribution. For a new role update tokens, Tailwind mapping, Swatches and contrast tests together.
+
+## Adding a primitive
+
+Inspect local wrappers first. The shadcn MCP returns Svelte examples for reference. Only the shared library has a [components.json](packages/ui/components.json). For an approved addition run `pnpm --filter @osu-toolbox/ui exec shadcn-svelte add <component> --no-deps-install`. Never overwrite curated code in bulk. Review generated imports, replace `$lib` paths with package-relative imports, retain accessible ref forwarding, normalize variants and semantic tokens, and review dependency changes before `pnpm install`. Keep a narrow public export with typed props. Do not expose raw styling as an app extension point.
+
+## Verification
+
+`pnpm check:ui` checks the public inventory, shell setup, shared color literals, source boundaries and negative fixtures. Dynamic code still needs review. `pnpm build && pnpm test` exercises both built surfaces, keyboard behavior, responsive layouts, automated accessibility and every palette. On Windows, compare both themes and the picker against the committed Chromium screenshots. Inspect diffs in `test-results` before accepting an intentional visual change with `pnpm test:visual`. Review and commit the new images. A failure is a reason to inspect the affected screen.

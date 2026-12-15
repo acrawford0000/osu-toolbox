@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
+import { find, inspect } from './backend.mjs';
+
+function pkg(name, layer, dependencies = []) {
+  return {
+    name,
+    description: 'test',
+    manifest_path: resolve(name, 'Cargo.toml'),
+    targets: [{ kind: ['lib'], name }],
+    metadata: {
+      toolbox: { layer, capabilities: layer === 'desktop' ? {} : { [name]: name + '::Read' } },
+    },
+    dependencies,
+  };
+}
+
+test('all portable providers are discovered and a host may use an adapter', () => {
+  const packages = [
+    pkg('maps', 'portable'),
+    pkg('paths', 'portable'),
+    pkg('reader', 'adapter', [{ name: 'maps', path: resolve('maps') }]),
+    pkg('viewer', 'desktop', [{ name: 'reader', path: resolve('reader') }]),
+  ];
+  assert.deepEqual(inspect(packages), { portable: ['maps', 'paths'], errors: [] });
+});
+
+test('rejects unregistered, duplicate, stale and cross-layer APIs', () => {
+  const adapter = pkg('reader', 'adapter');
+  adapter.metadata.toolbox.capabilities = { maps: 'wrong::Read', invalid: 'reader::not a path' };
+  const result = inspect([
+    pkg('unknown', undefined),
+    pkg('maps', 'portable', [
+      {
+        name: 'reader',
+        path: resolve('reader'),
+        kind: 'build',
+        optional: true,
+        target: 'cfg(windows)',
+      },
+      { name: 'tauri', rename: 'alias' },
+      { name: 'windows-sys', target: 'cfg(windows)', rename: 'win' },
+      { name: 'rusqlite' },
+      { name: 'other', path: resolve('other') },
+    ]),
+    adapter,
+    pkg('viewer', 'desktop', [{ name: 'osu-db' }]),
+  ]);
+  for (const phrase of [
+    'classify',
+    'invalid capability',
+    'already provided',
+    'reader',
+    'tauri',
+    'windows-sys',
+    'rusqlite',
+    'other',
+    'osu-db',
+  ])
+    assert.ok(
+      result.errors.some((e) => e.includes(phrase)),
+      phrase,
+    );
+});
+
+test('lookup separates callable APIs from planned source references', () => {
+  const rows = find(
+    [pkg('beatmap', 'portable')],
+    { candidates: [{ id: 'beatmap', description: 'decode', files: ['a.rs'] }] },
+    ['BeatMap'],
+  );
+  assert.deepEqual(
+    rows.map((row) => row[0]),
+    ['REGISTERED', 'REVIEW ONLY'],
+  );
+  assert.equal(rows[0][2], 'beatmap::Read');
+});
+
+test('the actual osu-source crate and planned beats are searchable through the CLI', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const output = execFileSync(process.execPath, ['tooling/backend.mjs', 'find'], {
+    encoding: 'utf8',
+  });
+  assert.match(output, /REGISTERED \| client-source \| osu_source::Source/);
+  assert.match(output, /REVIEW ONLY \| beatmap/);
+});

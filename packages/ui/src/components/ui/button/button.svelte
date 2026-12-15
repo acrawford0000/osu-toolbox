@@ -7,9 +7,11 @@
     base: 'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-transparent text-sm font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0',
     variants: {
       variant: {
-        default: 'bg-primary text-primary-foreground hover:brightness-95',
+        default:
+          'bg-primary text-primary-foreground hover:shadow-sm hover:ring-2 hover:ring-ring/40',
         outline: 'border-input bg-transparent hover:bg-muted',
-        secondary: 'bg-secondary text-secondary-foreground hover:brightness-95',
+        secondary:
+          'bg-secondary text-secondary-foreground hover:shadow-sm hover:ring-2 hover:ring-ring/40',
         ghost: 'hover:bg-muted hover:text-foreground',
         destructive: 'bg-destructive/10 hover:bg-destructive/15 text-destructive',
       },

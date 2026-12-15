@@ -8,6 +8,8 @@
         default: 'bg-accent text-accent-foreground',
         secondary: 'bg-secondary text-secondary-foreground',
         success: 'bg-success/10 text-success',
+        warning: 'bg-warning/10 text-warning',
+        info: 'bg-info/10 text-info',
         destructive: 'bg-destructive/10 text-destructive',
         outline: 'border-border text-foreground',
       },

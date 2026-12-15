@@ -1,0 +1,36 @@
+# Architecture
+
+A program has a reusable feature and a thin host. The same feature can appear inside Toolbox or a standalone window. Give each host a distinct identifier, capabilities, version, data directory and release process. Shared UI changes ship when a host is rebuilt.
+
+```text
+Standalone window ─┐
+                   ├─ Svelte feature ── @osu-toolbox/ui
+Toolbox window ────┘         │
+                      typed operations supplied by host
+                             │
+                 Tauri commands and OS adapters
+                      ↙                 ↘
+           stable/lazer readers     portable Rust crates
+```
+
+## What exists today
+
+- Cargo discovers `crates/*` and `apps/desktop/*/src-tauri`. Central versions, lints, the Rust edition and the release profile live in the [workspace](../Cargo.toml). Each binary owns only its entry point. The current shell has no IPC commands, file permissions, network client or game database.
+- [Source](../crates/osu-source/src/lib.rs) distinguishes differently typed stable and lazer inputs. Its doctest uses arbitrary in-memory samples. No parser or common schema has been assumed. The WebAssembly target check covers this boundary only.
+- pnpm discovers desktop hosts, the showcase, shared packages and future `modules/*`. Svelte 5 and Vite are pinned centrally. `mountApp` initializes the shared CSS and theme before mounting. All views consume the public package. The showcase is a separate build and is absent from the desktop bundle.
+- The [verification workflow](../.github/workflows/verify.yml) runs on Windows, macOS and Linux. It builds every frontend and Rust workspace member, exercises Chromium and checks the portable boundary. Platform webviews need a native check before release.
+
+## Where new work belongs
+
+1. Put a program’s pages, filters, selection and domain-specific interactions under `modules/<slug>`. Accept typed operations from the host. Keep filesystem paths, credentials and WebView globals out of shared components. A module can own its layout through composition. A shell renders the module directly.
+2. Keep the desktop adapter narrow. Validate command inputs, limit permissions per window and return typed results. Add shared TypeScript contracts when real payloads exist. Avoid separate copies of a wire format. Use background work for expensive scans with bounded progress, cancellation and cleanup.
+3. Move tested algorithms into named Rust crates by capability. Operate on values or input bytes. Introduce a shared abstraction when two real consumers benefit. Avoid Tauri, platform storage, UI and process dependencies in portable crates. Classify every crate following [BACKEND.md](../BACKEND.md) for automatic WASM checks. Keep OS discovery and native storage in adapters with independent fixture tests.
+4. Treat stable and lazer as separate sources. Define support per operation. Distinguish missing installations, unsupported versions, partial reads and empty libraries. Prefer read-only access. Future writes need explicit intent, a preview, validated backups and recovery tests. Use synthetic fixtures.
+5. Use application-specific local storage by default. If a cache needs SQLite, share migration and schema code and keep ownership explicit. Never assume independently installed programs can safely update a common file. User preferences like themes are currently stored per webview origin.
+6. When the first feature needs both shells, compose it inside Toolbox and add a test for each entry point. Defer module management until real programs demand it. Keep existing projects independent until their migrations are approved.
+
+## Future surfaces
+
+For a hosted version, use a separate SvelteKit static frontend consuming the same Svelte feature and UI packages. Provide browser file selection, worker-hosted Rust/WASM and optional IndexedDB. Keep calculations on the user's machine. There is no server, account dependency, synchronization service, deployment or standalone release pipeline in this foundation.
+
+For a native UI experiment, benchmark a representative program against the same fixtures on each OS before committing to another frontend. Track launch-to-interactive, idle memory, scrolling, filtering, accessibility and bundle size.

@@ -1,7 +1,7 @@
 <script lang="ts" module>
   import {
     Blocks,
-    BookOpen,
+    ChevronDown,
     Check,
     CircleAlert,
     CircleCheck,
@@ -26,7 +26,7 @@
   } from '@lucide/svelte';
   const icons = {
     Blocks,
-    BookOpen,
+    ChevronDown,
     Check,
     CircleAlert,
     CircleCheck,

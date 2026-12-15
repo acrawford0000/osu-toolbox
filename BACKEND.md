@@ -1,0 +1,43 @@
+# Find and reuse a backend capability
+
+Before a Rust plan, implementation, migration or resumed change, search by **job and data shape**. For a collection manager, search for beatmap, metadata, hash, collection, paths and audio before writing a parser.
+
+```sh
+pnpm capability
+pnpm capability beatmap
+pnpm capability "stable"
+git grep -n -E 'Beatmap|from_bytes|map_hash' -- crates apps/desktop
+cargo tree --locked --workspace -d
+```
+
+`REGISTERED` gives a workspace API, owning crate, layer and path from [Cargo metadata](https://doc.rust-lang.org/cargo/commands/cargo-metadata.html). Open its exports, tests and callers, and compile an example before relying on it. `REVIEW ONLY` points to upstream behavior or an external candidate in [the extraction map](docs/extraction.json). These are leads and may overlap a partially migrated API. They are neither installed dependencies nor verified implementations.
+
+## Decision rule
+
+1. Reuse an existing API. If it lacks a behavior, extend its owner and test all affected consumers. Keep client-specific differences behind adapters. Search tests and the exact input type even when names differ.
+2. If a gap remains, check the pinned upstream [Score Explorer source](https://github.com/acrawford0000/osu-score-explorer/tree/d4c00c27cd1f25ef6381ce60372a4c1c0f4d4a8c/src-tauri/src), then search GitHub, crates.io and docs.rs for an existing implementation. Follow the canonical repository, inspect the selected release, maintenance, tests, open data-loss or performance issues, license, notices, MSRV, platform support, enabled features and [RustSec advisories](https://rustsec.org/). Verify that the published artifact matches the code reviewed. Respect any user research limits.
+3. Test the smallest non-writing example against known-good, empty, malformed, truncated and oversized synthetic inputs. Measure release-mode time and peak memory on identical inputs. Record the API, version or revision, evidence, alternatives and gap in the issue or PR. Prefer a maintained dependency with a thin typed adapter. Write a new parser only after documenting why available options fail.
+4. Apply the local Rust skill to every imported or adapted file. Report findings by rule ID. Review the minimum code and its tests, preserve notices and pin Git revisions. Do not paste a desktop application into a shared crate.
+
+## Register the owner
+
+Each reusable capability has one stable ID. Register a library description, a real import path for each ID and searchable aliases in the owner’s manifest. See [osu-source](crates/osu-source/Cargo.toml). Include a compiling doc example, tests and callers. Update the extraction map when behavior moves. Record format versions and unsupported operations.
+
+| Layer    | May depend on     | Responsibility                                                         |
+| -------- | ----------------- | ---------------------------------------------------------------------- |
+| portable | portable          | Types, parsing bytes, transformations, scoring and validation          |
+| adapter  | portable, adapter | Native file discovery, databases, media devices and network boundaries |
+| desktop  | portable, adapter | Thin window, IPC and permission wiring                                 |
+
+The workspace checks reject unclassified crates, duplicate IDs, malformed API paths, illegal local dependency edges and known misplaced dependencies. The check includes declared optional, target-specific, build and dev edges. Every portable library is checked with all features for `wasm32-unknown-unknown`. Keep portable feature combinations additive. Use `cargo tree --locked -e features --target all` for transitive review. A compile check does not demonstrate working filesystem access or browser execution. Review source and exercise real runtimes for shipped features.
+
+## Safety and performance
+
+- Keep stable databases and lazer Realm adapters separate. Read only explicitly selected inputs. Never run an upstream scan or mutating cache initializer to inspect user data. Independently check file identity, containment, regular-file type, links, changed sources and deletion races. Use OS paths, avoid lossy identity keys and test Windows junctions and Unix symlinks.
+- Cap bytes, nesting, declared strings, record counts, decompressed sizes and aggregate work before allocation. Validate mode, timestamps, checksums, IDs, field ranges and arithmetic. Reject ambiguous joins and preserve provenance. No paths, credentials, replay bytes or score histories in logs.
+- Keep computation off the UI thread. Bound workers, queues, response sizes and memory. Provide progress, cancel, stale-result rejection and safe retry. Release resources and preserve the last valid data on failure. For future writes require a preview, explicit consent, atomic replacement, backups and tested recovery.
+- Benchmark cold, unchanged and changed imports, indexed lookups, first useful view and repeated queries in release builds. Track latency, peak memory and recalculation count on equal inputs. Verify semantic parity before optimizing. Reuse parsed maps and calculated difficulty only with matching revision, mode, mods, rules and calculator version. Separate metadata reads from decoding large media.
+
+## Review precedents
+
+[crates.io](https://github.com/rust-lang/crates.io/blob/main/AGENTS.md) maps its Rust and Svelte workspace for contributors. [Fallow](https://github.com/fallow-rs/fallow/blob/main/docs/architecture-invariants.md) pairs metadata checks with source checks. [OpenAI's engineering guidance](https://openai.com/index/harness-engineering/) explains why repeatable architectural constraints belong in tools. Review remains responsible for semantic duplication, runtime-generated UI and evidence of behavior.

@@ -1,0 +1,44 @@
+# Add a program
+
+## 1. Describe the user task before writing code
+
+Record this brief with the issue or pull request.
+
+| Decision        | Evidence to record                                                                                                                                                   |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Outcome         | First launch, ordinary task, return visit and recovery. Identify standalone and Toolbox entry points.                                                                |
+| Client and data | Per-operation stable/lazer coverage, coexistence, read/write intent, offline behavior and the source of safe fixtures.                                               |
+| Workflow        | Primary action, shortcuts, focus after navigation, cancellation and errors. Record the next action for empty, loading, partial, success and failure states.          |
+| Reuse           | Existing components and variants by screen, missing interactions, candidate shared Rust code and platform-specific adapters.                                         |
+| Review          | Findings and decisions from `feature_completeness`, `project_reviewer`, `ui_workflow` and `component_reviewer`. Cite comparison sources and distinguish later ideas. |
+
+Follow [AGENTS.md](../AGENTS.md) for timing and ownership. For a migration, record source commit, licenses, user data, compatibility and performance baselines. Preserve the original installation.
+
+## 2. Create the two entry layers
+
+Run `pnpm new-program <slug>` with a lowercase kebab-case name. This writes files and refuses existing destinations. It creates a standalone shell in `apps/desktop/<slug>` and reusable `@osu-toolbox/module-<slug>` in `modules/<slug>`. The generated development port avoids other declared ports. Check for external processes using it. Inspect the name, identifier, window and temporary Toolbox icons before release.
+
+```sh
+pnpm install
+cargo check -p osu-toolbox-<slug>
+pnpm --filter @osu-toolbox/<slug> tauri dev
+```
+
+Replace the angle-bracket placeholders before running commands. Commit both updated lockfiles. Keep host permissions empty until an operation requires them. Develop UI in the feature module. Import [shared components](../DESIGN_SYSTEM.md) and inject host operations. The shared library owns primitive styling.
+
+## 3. Integrate when ready
+
+Declare `@osu-toolbox/module-<slug>` as `workspace:*` in the Toolbox package. Import the same default `Program.svelte` export into its navigation and render it inside the existing shell. Keep the standalone host independent. Wire both hosts to the same Rust capabilities. Remove obsolete empty-state copy when the first tool becomes available. Update the shell smoke tests to reflect the populated catalog while retaining an empty-state fixture.
+
+## 4. Verify both entry points
+
+- Exercise clean startup without osu! or a network. Use stable-only, lazer-only, both, missing, corrupt and unsupported-version fixtures as relevant. Cover long work, cancellation, retry, partial success, retained selection and safe rollback for changes.
+- Try the ordinary workflow with keyboard alone, narrow and wide windows, zoom, both system schemes and a named palette. Check names, live feedback, focus return, local scrolling, theme persistence and reduced motion.
+- Update the inventory and showcase before accepting new shared components. Run `pnpm verify`, then run the standalone and integrated builds. Check WebView2, WKWebView and WebKitGTK, including X11 and Wayland for changes to Linux window behavior.
+- Have the independent reviewer repeat the normal user path. Report results, differences and remaining gaps. Keep optional ideas in the backlog.
+
+## Why these checks matter
+
+[PowerToys’ contribution guide](https://microsoft.github.io/PowerToys/development/new-powertoy/) treats design review and clean installation as part of adding a utility. [CollectionManager 1.0.270](https://github.com/Piotrekol/CollectionManager/releases/tag/1.0.270) addressed offline startup and cancellation of lazer loading. [Version 1.0.277](https://github.com/Piotrekol/CollectionManager/releases/tag/1.0.277) addressed selection visibility and export. These are useful scenarios for the first migration.
+
+Later, once there are enough programs to make navigation hard, trial a [keyboard command palette](https://learn.microsoft.com/en-us/windows/powertoys/command-palette/settings). Compare time to find an unfamiliar tool against the normal navigation. No player study or program benchmark has been conducted for this foundation.

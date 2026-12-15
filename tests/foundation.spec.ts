@@ -4,6 +4,14 @@ import AxeBuilder from '@axe-core/playwright';
 const desktop = 'http://127.0.0.1:4420/';
 const gallery = 'http://127.0.0.1:4421/';
 
+async function chooseTheme(page: Page, name: string) {
+  const trigger = page.getByRole('button', { name: /^Change theme,/ });
+  await trigger.click();
+  await page.getByRole('dialog').getByRole('button', { name, exact: true }).click();
+  await expect(trigger).toHaveAccessibleName('Change theme, ' + name);
+  await expect(trigger).toBeFocused();
+}
+
 async function ready(page: Page, url: string) {
   await page.goto(url);
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
@@ -50,9 +58,9 @@ test('the shell and the gallery render the same shared button and theme', async 
   const styles = [];
   for (const url of [desktop, gallery]) {
     await ready(page, url);
-    const theme = page.getByRole('button', { name: 'Dark theme' });
-    await theme.click();
-    await expect(theme).toHaveAttribute('aria-pressed', 'true');
+    await chooseTheme(page, 'Explorer Dark');
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     const button = page.getByRole('button', { name: url === desktop ? 'About' : 'Preview dialog' });
     await expect(button).toHaveCSS('height', '36px');
     styles.push(
@@ -69,7 +77,7 @@ test('the shell and the gallery render the same shared button and theme', async 
     );
     await page.reload();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-    await page.getByRole('button', { name: 'System theme' }).click();
+    await chooseTheme(page, 'System');
     for (const colorScheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme });
       await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme);
@@ -87,7 +95,7 @@ test('theme selection still works if storage is unavailable', async ({ page }) =
     });
   });
   await ready(page, desktop);
-  await page.getByRole('button', { name: 'Dark theme' }).click();
+  await chooseTheme(page, 'Explorer Dark');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(page.getByRole('status')).toContainText('this window');
 });
