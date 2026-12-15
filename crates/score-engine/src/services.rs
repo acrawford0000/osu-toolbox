@@ -176,6 +176,7 @@ impl Profile {
     /// Fails if the database is busy or cannot be updated.
     pub fn select(&self, calculator: Calculator) -> Result<(), Error> {
         let _job = self.writer()?;
+        self.sync_folders_locked()?;
         let value = match calculator {
             Calculator::Lazer => "lazer",
             Calculator::Rosu => "rosu",
@@ -202,6 +203,7 @@ impl Profile {
     /// Fails if a conflicting operation is active or settings cannot be read.
     pub fn calculate(&self) -> Result<(), Error> {
         let _job = self.writer()?;
+        self.sync_folders_locked()?;
         self.restart_calculator()
     }
 
@@ -229,6 +231,9 @@ impl Profile {
     /// Fails when the profile is busy or the hold cannot be saved.
     pub fn control_calculator(&self, control: Control) -> Result<(), Error> {
         let _job = self.writer()?;
+        if matches!(control, Control::Resume) {
+            self.sync_folders_locked()?;
+        }
         if calculators::selected(&library::db(&self.path)?) != "lazer" {
             return Err(Error::Operation("Select the lazer calculator first".into()));
         }

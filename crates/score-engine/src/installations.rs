@@ -189,6 +189,18 @@ fn validate_sources(folders: &[GameSource]) -> Result<BTreeSet<String>, Error> {
     Ok(ids)
 }
 
+// Earlier releases saved the picker's spelling. Accept only aliases verified
+// by the platform adapter. Leave disconnected or redirected paths untouched.
+fn migrate_spelling(path: &mut String) {
+    let previous = Path::new(path);
+    if let Ok(resolved) = selected(previous)
+        && resolved != *path
+        && osu_media::matches_directory(Path::new(&resolved), previous)
+    {
+        *path = resolved;
+    }
+}
+
 impl Settings {
     fn validate(&self) -> Result<(), Error> {
         let ids = validate_sources(&self.folders)?;
@@ -199,7 +211,11 @@ impl Settings {
     }
 
     fn merge(&mut self, prior: &[GameSource]) {
-        for source in prior {
+        for mut source in prior.iter().cloned() {
+            migrate_spelling(&mut source.root);
+            if let Some(songs) = &mut source.songs {
+                migrate_spelling(songs);
+            }
             let id = source.id();
             if self.removed.contains(&id) {
                 continue;
@@ -209,10 +225,10 @@ impl Settings {
                     && source.songs.is_some()
                     && !self.explicit_default.contains(&id)
                 {
-                    saved.songs.clone_from(&source.songs);
+                    saved.songs = source.songs;
                 }
             } else {
-                self.folders.push(source.clone());
+                self.folders.push(source);
             }
         }
     }

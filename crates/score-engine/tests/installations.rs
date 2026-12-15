@@ -293,3 +293,33 @@ fn upgrade_keeps_custom_songs_until_explicitly_reset() -> Test {
     assert_eq!(first.sources()?, third.sources()?);
     Ok(())
 }
+
+#[test]
+fn starting_calculations_applies_remote_removals_before_loading_maps() -> Test {
+    use score_engine::{Calculator, Control};
+    let dir = tempdir()?;
+    let shared = dir.path().join("shared");
+    let first = Profile::open_shared(&dir.path().join("first"), &shared)?;
+    let second = Profile::open_shared(&dir.path().join("second"), &shared)?;
+    let game = dir.path().join("stable");
+    common::fixture(&game, 1)?;
+    let database = rusqlite::Connection::open(second.database())?;
+    for step in 0..3 {
+        second.add(Installation::Stable(&game, None))?;
+        first.remove_source(&second.sources()?[0].id())?;
+        match step {
+            0 => second.select(Calculator::Lazer)?,
+            1 => second.calculate()?,
+            _ => second.control_calculator(Control::Resume)?,
+        }
+        second.wait_for_calculator()?;
+        // Reading via sources() would itself synchronize and mask a stale worker.
+        let local: String = database.query_row(
+            "SELECT data FROM metadata WHERE key='game_sources'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(local, "[]");
+    }
+    Ok(())
+}

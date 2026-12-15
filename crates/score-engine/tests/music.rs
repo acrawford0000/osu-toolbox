@@ -313,3 +313,31 @@ fn removing_an_installation_revokes_the_next_track_in_an_open_host() -> Test {
     assert!(second.song_bytes(&hash)?.is_none());
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn upgrading_a_macos_system_alias_preserves_collections_and_identity() -> Test {
+    let home = tempdir()?;
+    let game = tempfile::tempdir_in("/tmp")?;
+    let songs = game.path().join("Songs");
+    fs::create_dir(&songs)?;
+    let easy = map(&songs, "Afterglow", "Easy")?;
+    collections(game.path(), &[&easy])?;
+    let legacy = Profile::open(home.path())?;
+    legacy.add(Installation::Stable(game.path(), None))?;
+    legacy.refresh_music()?;
+    let id = legacy.collections()?[0].id.clone();
+    let mut old = legacy.sources()?;
+    old[0].root = game.path().display().to_string();
+    let db = rusqlite::Connection::open(legacy.database())?;
+    db.execute(
+        "UPDATE metadata SET data=?1 WHERE key='game_sources'",
+        [serde_json::to_string(&old)?],
+    )?;
+    drop((db, legacy));
+    let shared = Profile::open_shared(home.path(), &home.path().join("shared"))?;
+    assert_eq!(shared.collections()?[0].id, id);
+    shared.add(Installation::Stable(&game.path().canonicalize()?, None))?;
+    assert_eq!(shared.sources()?.len(), 1);
+    Ok(())
+}
