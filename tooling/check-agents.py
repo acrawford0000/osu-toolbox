@@ -13,7 +13,8 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 AGENTS = ("project_reviewer", "feature_completeness", "ui_workflow",
-          "component_reviewer", "backend_reviewer", "svelte-file-editor")
+          "component_reviewer", "ui_designer", "visual_design_reviewer",
+          "backend_reviewer", "svelte-file-editor")
 SKILLS = ("rust-skills", "svelte-code-writer", "svelte-core-bestpractices", "ui-ux-pro-max")
 SERVERS = {
     "svelte": ("@sveltejs/mcp", []),

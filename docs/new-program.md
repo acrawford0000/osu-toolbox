@@ -14,7 +14,11 @@ Record this brief with the issue or pull request.
 
 For a migration, run a usage-only workflow review first. Supply the existing screenshot in a second pass. Compare task speed, information density, accessibility, recovery and reuse. Record what to keep and why. See the [Score Explorer decision](score-explorer.md).
 
-Follow [AGENTS.md](../AGENTS.md) for timing and ownership. For a migration, record source commit, licenses, user data, compatibility and performance baselines. Preserve the original installation.
+For a migration, record source commit, licenses, user data, compatibility and performance baselines. Preserve the original installation.
+
+### Before scaffolding or implementation
+
+Follow [the design choice process](../AGENTS.md#get-the-users-design-choice-before-implementation) for new programs, UI migrations and major redesigns. Use `ui_designer` to plan alternatives and `visual_design_reviewer` to critique the rendered mockups. Present A, B and C together. Wait for the user's explicit choice and record it with the selected mockup reference in `docs/` before proceeding.
 
 ## 2. Create the two entry layers
 
@@ -37,7 +41,7 @@ Declare `@osu-toolbox/module-<slug>` as `workspace:*` in the Toolbox package. Im
 - Exercise clean startup without osu! or a network. Use stable-only, lazer-only, both, missing, corrupt and unsupported-version fixtures as relevant. Cover long work, cancellation, retry, partial success, retained selection and safe rollback for changes.
 - Try the ordinary workflow with keyboard alone, narrow and wide windows, zoom, both system schemes and a named palette. Check names, live feedback, focus return, local scrolling, theme persistence and reduced motion.
 - Update the inventory and showcase before accepting new shared components. Run `pnpm verify`, then run the standalone and integrated builds. Check WebView2, WKWebView and WebKitGTK, including X11 and Wayland for changes to Linux window behavior.
-- Have the independent reviewer repeat the normal user path. Report results, differences and remaining gaps. Keep optional ideas in the backlog.
+- Have `visual_design_reviewer` compare both rendered hosts with the selected mockup. Have `project_reviewer` repeat the normal user path. Report results, differences and remaining gaps. Keep optional ideas in the backlog.
 
 ## Why these checks matter
 

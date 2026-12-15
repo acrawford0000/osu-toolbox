@@ -21,7 +21,7 @@ Run `pnpm score-explorer` for the independent window. Run `pnpm showcase` for [t
 
 ## Start a program
 
-Read [AGENTS.md](AGENTS.md), [the design system](DESIGN_SYSTEM.md) and [the program checklist](docs/new-program.md). After the workflow and reuse review, run `pnpm new-program <slug>` once. It creates a Svelte module and a standalone Tauri host with the shared shell, theme bootstrap and package boundaries in place. Integration into Toolbox is explicit.
+Read [AGENTS.md](AGENTS.md), [the design system](DESIGN_SYSTEM.md) and [the program checklist](docs/new-program.md). After the workflow and reuse review, show three mockups and wait for the user to choose one. Record the choice before running `pnpm new-program <slug>` once. It creates a Svelte module and a standalone Tauri host with the shared shell, theme bootstrap and package boundaries in place. Integration into Toolbox is explicit.
 
 | Location                                                   | Responsibility                                                           |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------ |
