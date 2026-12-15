@@ -1,6 +1,6 @@
 # osu! Toolbox
 
-One Rust workspace and one Svelte UI library for osu! desktop programs. [Score Explorer](docs/score-explorer.md) runs inside Toolbox and as a standalone Tauri app. Both use the same feature, branding, components and read-only Rust library reader. The internal showcase and program generator are for contributors.
+One Rust workspace and one Svelte UI library for osu! desktop programs. [Score Explorer](docs/score-explorer.md) runs inside Toolbox and as a standalone Tauri app. Both use the same play browser, branding, components, native importer and optional [osu! API connection](docs/shared-api.md). The internal showcase and program generator are for contributors.
 
 ![Score Explorer in Explorer Dark](tests/score-explorer.spec.ts-snapshots/explorer-dark-win32.png)
 
@@ -13,7 +13,9 @@ pnpm install --frozen-lockfile
 pnpm desktop
 ```
 
-Select **Open Score Explorer → Try sample** for fictional scores. To read a saved library, first close the original Score Explorer and choose its `library.sqlite`. [Read the limits](docs/score-explorer.md) before opening a large file. To import game data into a separate Toolbox profile, use the [offline importer](docs/score-explorer-backend.md). The new engine and query worker are ready for native integration. The current windows still use the smaller saved-library reader.
+Select **Open Score Explorer → Try sample** for fictional scores. For local data, choose **Import scores → Add installation → Scan scores**. For lazer first [prepare its runtime](docs/score-explorer-backend.md). To read an existing library without importing, close the original Score Explorer and select its `library.sqlite` with **Open library**. See [the guide and limits](docs/score-explorer.md).
+
+**Back to Toolbox** returns to the program list. Reopening Score Explorer in the same window keeps your place. Local browsing works offline. Set up the optional connection in **API settings** or **Library & settings** once per operating system user.
 
 Run `pnpm score-explorer` for the independent window. Run `pnpm showcase` for [the component showcase](http://127.0.0.1:1421). Use `pnpm dev` to preview that same shell in a browser at [port 1420](http://127.0.0.1:1420) while the desktop dev server is stopped.
 
@@ -28,6 +30,7 @@ Read [AGENTS.md](AGENTS.md), [the design system](DESIGN_SYSTEM.md) and [the prog
 | [apps/desktop/toolbox](apps/desktop/toolbox)                                                         | Desktop host and independent Tauri configuration                         |
 | [apps/desktop/score-explorer](apps/desktop/score-explorer)                                           | Independent Score Explorer host                                          |
 | [modules/score-explorer](modules/score-explorer)                                                     | Both windows render this feature                                         |
+| [crates/osu-api](crates/osu-api) and [api-bridge](packages/api-bridge)                               | Shared osu! client, OS credential storage and connection settings        |
 | [packages/score-bridge](packages/score-bridge)                                                       | Native file picker, IPC and cancellation                                 |
 | [crates/osu-scores](crates/osu-scores)                                                               | Portable rulesets, typed plays and hit accuracy                          |
 | [crates/score-cache](crates/score-cache)                                                             | Safe snapshot adapter for a closed Score Explorer SQLite library         |

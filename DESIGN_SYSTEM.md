@@ -13,6 +13,15 @@ For a new program, UI migration or major redesign, follow the [three-mockup proc
 3. When an interaction is missing, extend a shared variant if the behavior is the same. Put a new reusable component in `packages/ui` only after explaining the gap. Keep domain-specific interaction in the module. Never introduce another UI library without approval.
 4. Update the inventory, live examples, relevant behavior checks and visual baselines together. Verify each consumer. A generated component needs the same review as hand-written code.
 
+## Collection workspaces
+
+Use the [Patterns preview](apps/showcase/src/Workspace.svelte) for interactive examples. A collection needs separate keyboard targets for selection and secondary actions, plus a persistent detail surface that can be removed without clearing the selection. The launcher card and generic panels keep their existing roles.
+
+- `AppShell` accepts a rail and footer. Put `RailItem` actions in labeled `RailGroup` sections. Use the shell actions for **Back to Toolbox** in embedded workspaces. The compact header exposes the same actions and a navigation drawer.
+- `Collection` arranges cards with optional detail, pagination or a selection bar. `MediaCard` takes an accessible selection label, children and independent footer actions. `MediaCover` accepts a trusted image URL or falls back to a themed graphic. Its media foreground and shade stay readable across palettes.
+- `LabelValue` provides tabular type, emphasis and tone. `Pager` owns keyboard navigation and boundary focus. `RangeField` accepts bounded numeric values. Compact Field and Select keep accessible labels. Use password mode for secrets.
+- Use `Layout` for toolbars, grouped controls, comparison rows and insets. Table density can be normal, compact or dense. Keep the same data, focus target and selection when changing presentations.
+
 ## Public inventory
 
 Props below are the intended composition surface. Read the exported source for exact TypeScript types. Content and actions are Svelte snippets.

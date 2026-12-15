@@ -26,7 +26,8 @@ cargo tree --locked --workspace -d
 - [osu-stable](crates/osu-stable) reads scores.db, osu!.db and .osr with checked input lengths and counts. [osu-lazer](crates/osu-lazer) reads score and media snapshots with the [pinned Realm helper](runtime/lazer). These are independent of Score Explorer.
 - [osu-media](crates/osu-media) owns confined paths, bounded reads, .osu metadata, revision hashes and media references. Use it first when planning a collection manager. Collection membership parsing is still open.
 - [score-engine](crates/score-engine) owns the managed profile and upload-free local scan. Use [the import guide](docs/score-explorer-backend.md) before adding consumers. Calculator keys and versions are shared with the closed-cache reader in osu-scores.
-- [score-bridge](packages/score-bridge) connects both native windows to the reader. It handles file selection, cancellation and encoding only. See [the workflow, benchmarks and limits](docs/score-explorer.md).
+- [score-bridge](packages/score-bridge) connects both native windows to the closed reader and the managed session. It owns native selection, scan and calculation controls, bounded snapshots, local media and replay exports. See [the workflow, benchmarks and limits](docs/score-explorer.md).
+- Run `pnpm capability osu-api` before adding online work. [osu-api](crates/osu-api) owns authentication, rate limiting, beatmap lookup and replay requests. [api-bridge](packages/api-bridge) owns the shared connection UI and IPC. Follow [the connection contract](docs/shared-api.md) for every host.
 
 ## Register the owner
 

@@ -1,0 +1,17 @@
+[package]
+name = "api-bridge"
+description = "Toolbox-wide osu! connection commands for desktop hosts"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.toolbox]
+layer = "ipc"
+
+[dependencies]
+osu-api = { path = "../../crates/osu-api" }
+tauri.workspace = true
+
+[lints]
+workspace = true

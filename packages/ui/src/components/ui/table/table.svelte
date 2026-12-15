@@ -9,8 +9,9 @@
     ref = $bindable(null),
     class: className,
     children,
+    density = 'normal',
     ...restProps
-  }: WithElementRef<HTMLTableAttributes> = $props();
+  }: WithElementRef<HTMLTableAttributes> & { density?: 'normal' | 'compact' | 'dense' } = $props();
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users must be able to scroll an overflowing table.) -->
@@ -26,7 +27,14 @@
     bind:offsetWidth={tableWidth}
     bind:this={ref}
     data-slot="table"
-    class={cn('w-full caption-bottom text-sm', className)}
+    class={cn(
+      'w-full caption-bottom text-sm',
+      density === 'compact' &&
+        'text-[13px] [&>tbody>tr>td]:py-1 [&>tbody>tr>td]:px-2 [&>thead>tr>th]:text-xs',
+      density === 'dense' &&
+        'text-xs [&>tbody>tr>td]:p-1.5 [&>thead>tr>th]:px-1.5 [&>thead>tr>th]:h-7',
+      className,
+    )}
     {...restProps}
   >
     {@render children?.()}

@@ -1,0 +1,14 @@
+{
+  "name": "@osu-toolbox/api-bridge",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/api.ts",
+    "./settings": "./src/ApiSettings.svelte"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "@osu-toolbox/ui": "workspace:*",
+    "svelte": "catalog:"
+  }
+}

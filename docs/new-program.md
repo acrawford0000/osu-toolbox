@@ -36,7 +36,11 @@ Replace the angle-bracket placeholders before running commands. Commit both upda
 
 Declare `@osu-toolbox/module-<slug>` as `workspace:*` in the Toolbox package. Import the same default `Program.svelte` export into its navigation and render it inside the existing shell. Keep the standalone host independent. Wire both hosts to the same Rust capabilities. Keep one shared brand header. Check returning to another program preserves the active session. Update the shell smoke tests to reflect the populated catalog while retaining an empty-state fixture.
 
+Provide **Back to Toolbox** in the combined AppShell actions, including compact layouts. Keep the module's session alive across launcher visits and restore focus. Keep launcher routing out of the standalone window. Use the [shared API bridge](shared-api.md) already registered by the generator. Add only the native operations the program needs.
+
 ## 4. Verify both entry points
+
+Check a round trip from selected results to the launcher and back at wide and narrow widths. Start the standalone executable with Toolbox closed. Exercise local tasks offline and verify that a changed or forgotten connection is respected on the next online request.
 
 - Exercise clean startup without osu! or a network. Use stable-only, lazer-only, both, missing, corrupt and unsupported-version fixtures as relevant. Cover long work, cancellation, retry, partial success, retained selection and safe rollback for changes.
 - Try the ordinary workflow with keyboard alone, narrow and wide windows, zoom, both system schemes and a named palette. Check names, live feedback, focus return, local scrolling, theme persistence and reduced motion.

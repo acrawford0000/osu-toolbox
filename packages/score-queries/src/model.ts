@@ -61,8 +61,11 @@ export function scoreSearchText(score: Score): string {
     score.difficulty,
     score.mapper,
     score.mapHash,
+    score.player,
+    scoreMods(score),
   ]
     .join(' ')
+    .normalize('NFKC')
     .toLocaleLowerCase();
 }
 
@@ -347,7 +350,7 @@ function inRange(value: number | null, min: number | null, max: number | null) {
   );
 }
 export function filterScores(scores: Score[], f: Filters): Score[] {
-  const terms = f.search.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
+  const terms = f.search.normalize('NFKC').toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
   const want = f.mod.match(/.{1,2}/g)?.map(canonicalName) ?? [];
   const cleared = new Map<string, number>();
   if (f.hideCleared)

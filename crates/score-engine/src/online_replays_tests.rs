@@ -4,6 +4,7 @@ use std::{
     io::{Read, Write},
     net::TcpListener,
     sync::Arc,
+    time::{Duration, Instant},
 };
 fn fixture() -> (PathBuf, PathBuf, PathBuf, Score) {
     let root = std::env::temp_dir().join(format!(
@@ -41,7 +42,7 @@ fn server(
 ) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
+    let port = listener.local_addr().unwrap().port();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let log = seen.clone();
     let worker = std::thread::spawn(move || {
@@ -87,8 +88,7 @@ fn server(
     });
     (
         Service {
-            api: format!("{base}/api/v2"),
-            oauth: format!("{base}/oauth/token"),
+            api: osu_api::OsuApi::fixture(port),
             ..Service::default()
         },
         seen,
@@ -107,12 +107,7 @@ fn details(s: &Score, available: bool) -> Vec<u8> {
     serde_json::json!({"id":900,"legacy_score_id":7,"ruleset_id":s.mode,"ended_at":s.date,"has_replay":available,"beatmap":{"checksum":s.map_hash}}).to_string().into_bytes()
 }
 fn connect(service: &Service) {
-    service
-        .connect(Credentials {
-            client_id: "123".into(),
-            client_secret: "fixture-secret".into(),
-        })
-        .unwrap();
+    service.api.connect("123", "fixture-secret".into()).unwrap();
 }
 #[test]
 fn namespace_ids_are_strict_and_all_four_legacy_rulesets_are_supported() {
@@ -181,7 +176,7 @@ fn exports_verified_original_bytes_preserves_extensions_and_reuses_the_saved_cop
     assert_eq!(service.check(&path, &s.id).unwrap().state, "available");
     let first = service.export(&path, &s.id, &output).unwrap();
     assert_eq!(fs::read(&first).unwrap(), bytes);
-    service.disconnect();
+    service.api.disconnect().unwrap();
     let second = replays::export(&path, &s.id, &output).unwrap();
     assert_ne!(first, second);
     assert_eq!(fs::read(second).unwrap(), bytes);
@@ -361,84 +356,6 @@ fn wrong_replay_and_html_downloads_are_rejected_without_writing_an_export() {
     }
 }
 
-#[cfg(windows)]
-#[test]
-fn shared_api_credentials_reconnect_after_restart_and_failed_replacement_keeps_working_details() {
-    let (root, path, _, _) = fixture();
-    let (service, _, worker) = server(vec![
-        auth(),
-        ("/oauth/token".into(), 401, String::new(), b"{}".to_vec()),
-        auth(),
-    ]);
-    let state = crate::api_settings::connect(
-        &path,
-        &service,
-        Credentials {
-            client_id: "123".into(),
-            client_secret: "fixture-secret".into(),
-        },
-    )
-    .unwrap();
-    assert!(state.connected && state.saved);
-    let json = serde_json::to_string(&state).unwrap();
-    assert!(!json.contains("secret"));
-    assert!(
-        crate::api_settings::connect(
-            &path,
-            &service,
-            Credentials {
-                client_id: "456".into(),
-                client_secret: "invalid-replacement".into()
-            }
-        )
-        .is_err()
-    );
-    assert_eq!(service.credentials().unwrap().unwrap().client_id, "123");
-    assert!(
-        crate::api_settings::connect(
-            &root.join("nonexistent-directory/library.sqlite"),
-            &service,
-            Credentials {
-                client_id: "789".into(),
-                client_secret: "valid-but-unsaved".into()
-            }
-        )
-        .is_err()
-    );
-    assert_eq!(service.credentials().unwrap().unwrap().client_id, "123");
-    worker.join().unwrap();
-    let (next_version, _, worker) = server(vec![auth(), auth()]);
-    let restored = crate::api_settings::restore(&path, &next_version).unwrap();
-    assert!(restored.connected && restored.saved);
-    assert_eq!(restored.client_id, "123");
-    assert_eq!(
-        next_version.credentials().unwrap().unwrap().client_secret,
-        "fixture-secret"
-    );
-    crate::api_settings::disconnect(&path, &next_version).unwrap();
-    assert!(
-        !crate::api_settings::restore(&path, &next_version)
-            .unwrap()
-            .connected
-    );
-    assert!(
-        crate::api_settings::connect(
-            &path,
-            &next_version,
-            Credentials {
-                client_id: "123".into(),
-                client_secret: String::new()
-            }
-        )
-        .unwrap()
-        .connected
-    );
-    worker.join().unwrap();
-    crate::api_settings::forget(&path, &next_version).unwrap();
-    assert!(next_version.credentials().unwrap().is_none());
-    fs::remove_dir_all(root).unwrap();
-}
-
 #[test]
 fn mismatching_online_id_does_not_hide_a_valid_alternative() {
     let (root, path, _, mut s) = fixture();
@@ -549,4 +466,37 @@ fn catch_and_mania_meaningful_auxiliary_judgments_still_must_match() {
             assert!(verify(&bytes, &[s]).is_err());
         }
     }
+}
+
+#[test]
+fn profile_operations_use_the_shared_entry_without_reading_or_writing_library_settings() {
+    use crate::{Profile, Service as Action};
+    let home = tempfile::tempdir().unwrap();
+    let mut left = Profile::open(&home.path().join("left")).unwrap();
+    let mut right = Profile::open(&home.path().join("right")).unwrap();
+    let (service, _, worker) = server(vec![auth()]);
+    right.online.api = service.api.clone();
+    left.online = service;
+    let output = left
+        .request(Action::Connect("123".into(), "fixture-secret".into()))
+        .unwrap();
+    assert!(
+        !String::from_utf8(output)
+            .unwrap()
+            .contains("fixture-secret")
+    );
+    assert!(right.online.api.status().unwrap().connected);
+    right.request(Action::Disconnect).unwrap();
+    assert!(!left.online.api.status().unwrap().enabled);
+    left.request(Action::Forget).unwrap();
+    assert!(!right.online.api.status().unwrap().saved);
+    for profile in [left, right] {
+        let db = library::db(profile.database()).unwrap();
+        let count: i64 = db.query_row(
+            "SELECT count(*) FROM metadata WHERE key LIKE 'osu_api%' OR data LIKE '%fixture-secret%' OR data LIKE '%fixture-token%'",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(count, 0);
+    }
+    worker.join().unwrap();
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Input } from './ui/input';
+  import { cn } from '../utils';
   import Icon from './Icon.svelte';
   let {
     label,
@@ -9,6 +10,8 @@
     disabled,
     error,
     type = 'text',
+    compact = false,
+    shortcut,
   }: {
     label: string;
     ref?: HTMLInputElement | null;
@@ -16,14 +19,16 @@
     placeholder?: string;
     disabled?: boolean;
     error?: string;
-    type?: 'text' | 'search';
+    type?: 'text' | 'search' | 'password' | 'date';
+    compact?: boolean;
+    shortcut?: string;
   } = $props();
   const id = $props.id();
 </script>
 
 <div class="grid gap-2 min-w-0">
-  <label for={id} class="text-sm font-medium">{label}</label>
-  <div class="relative">
+  <label for={id} class={compact ? 'sr-only' : 'text-sm font-medium'}>{label}</label>
+  <div class="relative min-w-0">
     {#if type === 'search'}
       <span
         class="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
@@ -35,13 +40,28 @@
       bind:ref
       {id}
       {type}
-      class={type === 'search' ? 'pl-9' : undefined}
+      class={cn(
+        type === 'search' && (compact ? 'pl-10' : 'pl-9'),
+        compact && 'h-10',
+        shortcut && 'pr-10',
+      )}
+      autocomplete={type === 'password' ? 'off' : undefined}
+      spellcheck={type === 'password' ? false : undefined}
+      aria-keyshortcuts={shortcut}
       {placeholder}
       bind:value
       {disabled}
       aria-invalid={error ? true : undefined}
       aria-describedby={error ? id + '-error' : undefined}
     />
+    {#if shortcut}
+      <kbd
+        aria-hidden="true"
+        class="pointer-events-none absolute right-3 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded-sm border bg-card font-sans text-xs text-muted-foreground"
+      >
+        {shortcut}
+      </kbd>
+    {/if}
   </div>
   {#if error}<span id={id + '-error'} class="text-sm text-destructive">{error}</span>{/if}
 </div>

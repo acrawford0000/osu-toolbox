@@ -1,6 +1,6 @@
 # Score Explorer design review
 
-**Decision pending.** These are isolated mockups. No layout has been approved. Keep the current read-only viewer working until a design is selected, implemented in both hosts and checked against the selected image.
+**Approved December 15, 2026.** The user chose [B](score-explorer-design/B.png) as the default, [A](score-explorer-design/A.png) when the inspector is closed, and [C](score-explorer-design/C.png) for table view in both hosts. Keep the same selection and search while switching. Use shared shadcn-svelte components and one optional osu! API credential across Toolbox programs.
 
 ## Task
 
@@ -19,7 +19,7 @@ The [results grid](score-explorer-design/Tauri-results.png) and [attempt history
 
 All shots use fictional data. The real app has nine fixture plays and no replay for Afterglow. The mockups use the same artwork and selected scores with illustrative library totals, replay availability and playback state. Both UI reviewers recommend B because the comparison stays visible beside the three-column grid.
 
-## Options for a decision
+## Approved views
 
 Each concept uses the same 1560 × 970 canvas, shared Bento tokens, Inter type, Toolbox mark, Lucide icons, fictional songs and selected attempt. The intentionally different result counts reflect the space available to each design.
 
@@ -33,7 +33,13 @@ The app should remember the preferred card or table view. At the hosts' 1100 × 
 
 The independent visual review found the three layouts distinct. The revised designs retain the original sort-direction shortcut, distinguish local replay coverage from optional online checks, and identify which previous attempt is being compared. The badge tint was removed to improve contrast.
 
-## Shared implementation after selection
+## Implementation and verification
+
+Both hosts start in B on wide screens. Close the inspector for A or switch to Table for C. Cards and Table retain the active query and selection. Narrow windows show the selected play on demand with a return to results, following the [Windows list/details pattern](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/list-details). Only the combined shell includes **Back to Toolbox**. The internal showcase covers the shared controls.
+
+The Windows walkthrough imported nine synthetic plays through the native folder picker in each host. A one-miss filter kept the matching play visible and the inspector could still compare it to an earlier three-miss attempt. See [browser regressions](../tests/score-explorer.spec.ts) and the [remaining parity work](../TODO.md).
+
+## Design review criteria
 
 - Use one AppShell and Brand in each host. Extend AppShell centrally for a full-width workspace and optional grouped navigation. Keep the single theme picker and shared mark. Avoid a second brand or redundant header when embedded.
 - Compose Field, Select, Button, Badge, Layout, Panel, Note, Table and StateView. Add a general-purpose media card with optional media, body, footer and fallback only in the shared package. Keep judgments, scores, mod formatting and game logic in the feature. Extend the shared Icon vocabulary and add gallery coverage for every new variant.

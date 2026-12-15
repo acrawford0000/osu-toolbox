@@ -9,10 +9,11 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "adapter"
-capabilities = { score-library = "score_engine::Profile", score-scan = "score_engine::Profile::scan", performance = "score_engine::Profile::calculate", map-recovery = "score_engine::Profile::recover", replay-export = "score_engine::Service::Export", audio-track = "score_engine::Service::Track", artwork = "score_engine::Profile::artwork", account-links = "score_engine::Service::Accounts" }
+capabilities = { score-worker = "score_engine::Profile::worker_snapshot", track-bytes = "score_engine::Profile::track_bytes", score-library = "score_engine::Profile", score-scan = "score_engine::Profile::scan", performance = "score_engine::Profile::calculate", map-recovery = "score_engine::Profile::recover", local-replays = "score_engine::Profile::local_replays", replay-export = "score_engine::Service::Export", audio-track = "score_engine::Service::Track", artwork = "score_engine::Profile::artwork", account-links = "score_engine::Service::Accounts" }
 keywords = ["stable", "lazer", "scores.db", "client.realm", "sources", "scan", "profiles", "osu!.db", "sqlite", "calculators", "pp", "replays", "audio", "artwork", "downloads", "recovery"]
 
 [dependencies]
+osu-api = { path = "../osu-api" }
 osu-media = { path = "../osu-media" }
 osu-lazer = { path = "../osu-lazer" }
 osu-scores = { path = "../osu-scores", features = ["calculator"] }
@@ -25,7 +26,7 @@ tempfile = "3"
 chrono = "0.4"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache"] }
 md5 = "0.8"
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls", "form", "query"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 rosu-pp = "=4.0.1"
 lazer-pp = { package = "rosu-pp-gemini", git = "https://github.com/Raregendary/rosu-pp-gemini", rev = "ba1741510d798c35f86b8aec6e026d5cb5399571" }
@@ -37,16 +38,8 @@ sha2 = "0.10"
 opener = {version="0.9", features=["reveal"]}
 thiserror = "2"
 
-[target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3.6.3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
-
-[target.'cfg(windows)'.dependencies]
-keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
-
 [dev-dependencies]
+osu-api = { path = "../osu-api", features = ["test-helpers"] }
 base64 = "0.22"
 score-cache = { path = "../score-cache" }
 

@@ -23,6 +23,8 @@
     'info',
     'info-foreground',
     'input',
+    'media-ink',
+    'media-shade',
     'muted',
     'muted-foreground',
     'popover',

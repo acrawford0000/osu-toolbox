@@ -4,6 +4,8 @@
   import Program from '@osu-toolbox/module-score-explorer';
 </script>
 
-<AppShell name="Score Explorer">
-  <Program {library} />
-</AppShell>
+<Program {library}>
+  {#snippet shell(rail, footer, body)}
+    <AppShell name="Score Explorer" {rail} {footer}>{@render body()}</AppShell>
+  {/snippet}
+</Program>

@@ -6,10 +6,12 @@ const library = new ScoreStore();
 const methods = {
   load: true,
   sample: true,
+  closed: true,
   identity: true,
   patch: true,
   query: true,
   lookup: true,
+  rank: true,
   attempts: true,
   compare: true,
   clearComparison: true,

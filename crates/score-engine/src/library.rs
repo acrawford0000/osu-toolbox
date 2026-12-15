@@ -331,12 +331,12 @@ fn project_library<const BROWSER: bool>(c: &Connection) -> Result<Library, Strin
     scores.retain(|s| !merged.contains(s.id.as_str()));
     drop(merged);
     drop(links);
+    let mut budget = crate::players::AliasBudget::default();
     for s in &mut scores {
-        s.player_aliases = s
-            .player_id
-            .and_then(|id| aliases.get(&id))
-            .map(|a| a.iter().cloned().collect())
-            .unwrap_or_default();
+        s.player_aliases = match s.player_id.and_then(|id| aliases.get(&id)) {
+            Some(names) => budget.copy(names.iter())?,
+            None => Vec::new(),
+        };
         if BROWSER {
             // resolve() includes the player's own name and returns all aliases
             // on the account after resolving any ambiguous identities.
@@ -353,9 +353,9 @@ fn project_library<const BROWSER: bool>(c: &Connection) -> Result<Library, Strin
             .flatten()
     };
     let player_accounts = if BROWSER {
-        crate::players::resolve_accounts(c, &mut scores, false)
+        crate::players::resolve_accounts(c, &mut scores, false)?
     } else {
-        crate::players::resolve(c, &mut scores)
+        crate::players::resolve(c, &mut scores)?
     };
     Ok(Library {
         player_accounts,

@@ -16,7 +16,7 @@ mod export;
 mod reader;
 mod snapshot;
 
-pub use export::{Audio, Map, Media, Replay, Score, Scores};
+pub use export::{Audio, Map, Media, Replay, Score, Scores, store_file};
 use std::path::Path;
 
 /// Import failures safe for display without revealing source data or paths.

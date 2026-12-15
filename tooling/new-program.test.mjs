@@ -73,6 +73,10 @@ test('builds separate shells with one reusable module each and the shared UI boo
     assert.equal(shell.name, `@osu-toolbox/${slug}`);
     assert.equal(module.name, `@osu-toolbox/module-${slug}`);
     assert.equal(shell.dependencies[module.name], 'workspace:*');
+    assert.equal(shell.dependencies['@osu-toolbox/api-bridge'], 'workspace:*');
+    assert.match(read(`${app}/src/App.svelte`), /<ApiSettings/);
+    assert.match(read(`${app}/src-tauri/src/main.rs`), /api_bridge::with_connection!/);
+    assert.match(read(`${app}/src-tauri/Cargo.toml`), /api-bridge.workspace = true/);
     assert.equal(module.dependencies['@osu-toolbox/ui'], 'workspace:*');
     assert.equal(read(`${app}/src/main.ts`), read(`${toolbox}/src/main.ts`));
     assert.match(read(`${app}/src/App.svelte`), /<AppShell /);

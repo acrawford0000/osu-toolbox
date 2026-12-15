@@ -1,0 +1,43 @@
+[package]
+name = "osu-api"
+description = "Shared native osu! OAuth connection, beatmap lookup and replay requests"
+version = "0.1.0"
+license = "GPL-3.0-only"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.toolbox]
+layer = "adapter"
+capabilities = { osu-api = "osu_api::OsuApi", osu-credentials = "osu_api::OsuApi::connect", beatmap-lookup = "osu_api::OsuApi::beatmap" }
+keywords = ["toolbox", "oauth", "api key", "keyring", "credentials", "token", "replays", "beatmap", "checksum"]
+
+[features]
+test-helpers = []
+
+[dependencies]
+dirs = "7"
+osu-media = { path = "../osu-media" }
+opener = "0.9"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls", "form", "query"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+zeroize = "1"
+httpdate = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -99,16 +99,32 @@ function create(slug) {
         build: 'vite build',
         tauri: 'tauri',
       },
-      dependencies: { ...dependencies, [moduleName]: 'workspace:*' },
+      dependencies: {
+        ...dependencies,
+        [moduleName]: 'workspace:*',
+        '@osu-toolbox/api-bridge': 'workspace:*',
+      },
       devDependencies: { vite: 'catalog:', '@tauri-apps/cli': cli },
     }),
     [`${app}/src/App.svelte`]: `<script lang="ts">
-  import { AppShell } from '@osu-toolbox/ui';
+  import { AppShell, Button, Icon, PageHeader } from '@osu-toolbox/ui';
+  import ApiSettings from '@osu-toolbox/api-bridge/settings';
   import Program from '${moduleName}';
+  let settings = $state(false);
 </script>
 
 <AppShell name="${name}">
-  <Program />
+  {#snippet actions()}
+    <Button variant="outline" onclick={() => (settings = !settings)}>
+      <Icon name={settings ? 'ArrowLeft' : 'KeyRound'} />
+      {settings ? 'Back to program' : 'API settings'}
+    </Button>
+  {/snippet}
+  {#if settings}
+    <PageHeader title="API settings" />
+    <ApiSettings />
+  {/if}
+  <div hidden={settings}><Program /></div>
 </AppShell>
 `,
     [`${app}/vite.config.ts`]: "export { default } from '../../../tooling/vite.ts';\n",
@@ -161,6 +177,7 @@ tauri-build.workspace = true
 
 [dependencies]
 tauri.workspace = true
+api-bridge.workspace = true
 
 [lints]
 workspace = true
@@ -174,7 +191,9 @@ fn main() {
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() -> tauri::Result<()> {
-    tauri::Builder::default().run(tauri::generate_context!())
+    tauri::Builder::default()
+        .invoke_handler(api_bridge::with_connection![])
+        .run(tauri::generate_context!())
 }
 `,
   };
@@ -198,7 +217,8 @@ fn main() -> tauri::Result<()> {
 Review the identifier, icons and permissions before release. Run pnpm verify.
 When Toolbox integration is approved, add ${moduleName} as a workspace:* dependency
 of @osu-toolbox/toolbox and render its default export inside the existing AppShell.
-See docs/new-program.md.`);
+Keep a visible Back to Toolbox action in the combined host. Reuse the shared
+osu-api service and API settings. See docs/new-program.md.`);
 }
 
 try {

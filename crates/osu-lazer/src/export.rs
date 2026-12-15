@@ -5,7 +5,7 @@ use serde::Deserialize;
 use std::{
     collections::HashMap,
     io::{BufRead, Read},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 pub(crate) const MAX_OUTPUT: u64 = 256 * 1024 * 1024;
@@ -130,21 +130,36 @@ fn hash(value: &str, length: usize) -> bool {
     value.len() == length && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn reference(root: &Path, digest: String) -> Result<String, Error> {
-    if !hash(&digest, 64) {
+fn reference_path(root: &Path, digest: &str) -> Result<PathBuf, Error> {
+    if !hash(digest, 64) {
         return Err(Error::Invalid);
     }
-    root.join("files")
+    Ok(root
+        .join("files")
         .join(&digest[..1])
         .join(&digest[..2])
-        .join(digest)
+        .join(digest))
+}
+
+/// Locate a regular, unlinked file in a selected lazer installation by SHA-256.
+/// The caller must verify the bytes against the digest before using them.
+#[must_use]
+pub fn store_file(root: &Path, digest: &str) -> Option<PathBuf> {
+    if !root.is_absolute() {
+        return None;
+    }
+    osu_media::safe_file(root, &reference_path(root, digest).ok()?)
+}
+
+fn reference(root: &Path, digest: &str) -> Result<String, Error> {
+    reference_path(root, digest)?
         .into_os_string()
         .into_string()
         .map_err(|_| Error::Source)
 }
 
 fn optional(root: &Path, digest: &mut Option<String>) -> Result<(), Error> {
-    *digest = digest.take().map(|v| reference(root, v)).transpose()?;
+    *digest = digest.as_deref().map(|v| reference(root, v)).transpose()?;
     Ok(())
 }
 
@@ -235,14 +250,14 @@ impl Export for Media {
                 if !hash(&value.hash, 32) && !hash(&value.hash, 64) {
                     return Err(Error::Invalid);
                 }
-                value.path = reference(root, value.path)?;
+                value.path = reference(root, &value.path)?;
                 self.audio.push(value);
             }
             Item::Map(mut value) => {
                 if self.maps.len() >= MAX_MAPS {
                     return Err(Error::Limit);
                 }
-                value.path = reference(root, value.path)?;
+                value.path = reference(root, &value.path)?;
                 optional(root, &mut value.audio)?;
                 optional(root, &mut value.background)?;
                 self.maps.push(value);

@@ -22,6 +22,11 @@ The main agent owns integration and delegates only bounded edits with explicit f
 
 On every Rust plan, change or resumption read [BACKEND.md](BACKEND.md) and run `pnpm capability <terms>`. Search names, synonyms, types, tests and callers. Reuse or extend an owner. When a gap remains and research is allowed, search GitHub and crates.io before designing a replacement. Document the API or gap and evaluation in the task. Consult `backend_reviewer` on every new program, backend migration or shared Rust API change. Require its independent Rust skill review after importing code, in addition to project review. Register real capabilities in Cargo metadata and update [TODO.md](TODO.md).
 
+## Every program, in both hosts
+
+- The combined shell must expose **Back to Toolbox** through AppShell actions at every width. Keep the current program session and restore focus when returning. The standalone host runs independently and omits the launcher action. Test both paths.
+- Reuse [the shared osu! connection](docs/shared-api.md) for every online feature. Keep local work available offline. Never add per-program credentials, token IPC or an API secret to a database, web storage, log or fixture.
+
 ## Code boundaries
 
 - Read [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) before any UI work. Inspect `packages/ui/src/index.ts`, the implementations and `apps/showcase` before creating a component. Reuse → compose → extend centrally → add a shared primitive only if justified. Programs own workflow and placement. All controls, icons, styles and tokens live in `packages/ui`. No second UI library without explicit approval. No per-program shadcn install, theme, copied UI or direct Bits UI.

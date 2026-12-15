@@ -6,43 +6,25 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
-    io::Read,
     path::{Path, PathBuf},
     sync::Mutex,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
-const MAX_REPLAY: u64 = 64 * 1024 * 1024;
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Credentials {
-    pub client_id: String,
-    pub client_secret: String,
-}
-struct Auth {
-    id: String,
-    secret: String,
-    token: String,
-    expires: Instant,
-    client: reqwest::blocking::Client,
-}
+#[cfg_attr(not(test), derive(Default))]
 pub struct Service {
-    auth: Mutex<Option<Auth>>,
+    pub(crate) api: osu_api::OsuApi,
     checks: Mutex<()>,
-    api: String,
-    oauth: String,
-    cooldown: Mutex<Option<Instant>>,
 }
+#[cfg(test)]
 impl Default for Service {
     fn default() -> Self {
         Self {
-            auth: Mutex::new(None),
-            checks: Mutex::new(()),
-            api: "https://osu.ppy.sh/api/v2".into(),
-            oauth: "https://osu.ppy.sh/oauth/token".into(),
-            cooldown: Mutex::new(None),
+            api: osu_api::OsuApi::fixture(0),
+            checks: Mutex::default(),
         }
     }
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
@@ -153,186 +135,7 @@ fn remember_mismatch(c: &Connection, v: &Candidate<'_>) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     Ok(())
 }
-fn limited(mut response: reqwest::blocking::Response, max: u64) -> Result<Vec<u8>, String> {
-    if response.content_length().is_some_and(|n| n > max) {
-        return Err("Server response exceeds the supported size limit".into());
-    }
-    let mut bytes = Vec::new();
-    response
-        .by_ref()
-        .take(max + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "Replay request failed while reading the response")?;
-    if bytes.len() as u64 > max {
-        return Err("Server response exceeds the supported size limit".into());
-    }
-    Ok(bytes)
-}
 impl Service {
-    pub fn disconnect(&self) {
-        *self
-            .auth
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-    }
-    pub fn connect(&self, credentials: Credentials) -> Result<(), String> {
-        self.connect_committing(credentials, |_| Ok(()))
-    }
-    /// Credentials for authenticated beatmap lookups using this connection.
-    pub fn credentials(&self) -> Result<Option<Credentials>, String> {
-        Ok(self
-            .auth
-            .lock()
-            .map_err(|e| e.to_string())?
-            .as_ref()
-            .map(|a| Credentials {
-                client_id: a.id.clone(),
-                client_secret: a.secret.clone(),
-            }))
-    }
-    pub(crate) fn connect_committing(
-        &self,
-        credentials: Credentials,
-        save: impl FnOnce(&Credentials) -> Result<(), String>,
-    ) -> Result<(), String> {
-        if credentials.client_id.parse::<u64>().is_err()
-            || credentials.client_secret.trim().is_empty()
-        {
-            return Err("Enter your osu! API client ID and client secret".into());
-        }
-        let client = reqwest::blocking::Client::builder()
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(25))
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("osu-score-explorer/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|e| e.to_string())?;
-        let (token, expires) =
-            self.authorize(&client, &credentials.client_id, &credentials.client_secret)?;
-        save(&credentials)?;
-        *self.auth.lock().map_err(|e| e.to_string())? = Some(Auth {
-            id: credentials.client_id,
-            secret: credentials.client_secret,
-            token,
-            expires,
-            client,
-        });
-        Ok(())
-    }
-    fn authorize(
-        &self,
-        client: &reqwest::blocking::Client,
-        id: &str,
-        secret: &str,
-    ) -> Result<(String, Instant), String> {
-        crate::osu_api::pace(&self.oauth, || false)?;
-        let r = client
-            .post(&self.oauth)
-            .form(&[
-                ("client_id", id),
-                ("client_secret", secret),
-                ("grant_type", "client_credentials"),
-                ("scope", "public"),
-            ])
-            .send()
-            .map_err(|_| "Could not connect to the osu! API")?;
-        if !r.status().is_success() {
-            return Err(
-                "osu! API connection failed. Check your application client ID and secret.".into(),
-            );
-        }
-        let value: serde_json::Value = serde_json::from_slice(&limited(r, 1024 * 1024)?)
-            .map_err(|_| "Invalid osu! authorization response")?;
-        let token = value["access_token"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or("osu! did not return an access token")?
-            .to_string();
-        let seconds = value["expires_in"]
-            .as_u64()
-            .unwrap_or(3600)
-            .clamp(1, 86400)
-            .saturating_sub(30)
-            .max(1);
-        Ok((token, Instant::now() + Duration::from_secs(seconds)))
-    }
-    fn session(&self) -> Result<(reqwest::blocking::Client, String), String> {
-        let mut auth = self.auth.lock().map_err(|e| e.to_string())?;
-        let a = auth
-            .as_mut()
-            .ok_or("Connect the osu! API in Settings to check online replays")?;
-        if a.expires <= Instant::now() {
-            let (token, expires) = self.authorize(&a.client, &a.id, &a.secret)?;
-            a.token = token;
-            a.expires = expires;
-        }
-        Ok((a.client.clone(), a.token.clone()))
-    }
-    fn get(&self, key: &str, download: bool) -> Result<reqwest::blocking::Response, String> {
-        if let Some(until) = *self.cooldown.lock().map_err(|e| e.to_string())?
-            && until > Instant::now()
-        {
-            return Err("osu! API is cooling down after a rate limit; try again shortly".into());
-        }
-        let (client, token) = self.session()?;
-        let url = format!(
-            "{}/{}{}",
-            self.api,
-            key,
-            if download { "/download" } else { "" }
-        );
-        crate::osu_api::pace(&url, || false)?;
-        let r = client
-            .get(&url)
-            .timeout(Duration::from_secs(if download { 120 } else { 25 }))
-            .bearer_auth(token)
-            .header("x-api-version", "20220705")
-            .header(
-                "Accept",
-                if download {
-                    "application/x-osu-replay"
-                } else {
-                    "application/json"
-                },
-            )
-            .send()
-            .map_err(|_| "osu! replay request failed or timed out")?;
-        if r.status().as_u16() == 429 {
-            let wait = r
-                .headers()
-                .get("retry-after")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.parse::<u64>().ok())
-                .unwrap_or(60)
-                .clamp(1, 300);
-            *self
-                .cooldown
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some(Instant::now() + Duration::from_secs(wait));
-            if self.api.starts_with("https://osu.ppy.sh/") {
-                crate::osu_api::cooldown(wait);
-            }
-        }
-        if r.status().as_u16() == 401
-            && let Some(a) = self
-                .auth
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .as_mut()
-        {
-            a.expires = Instant::now();
-        }
-        Ok(r)
-    }
-    fn retry_after(&self) -> Option<u64> {
-        self.cooldown
-            .lock()
-            .ok()
-            .and_then(|v| *v)
-            .filter(|t| *t > Instant::now())
-            .map(|t| t.saturating_duration_since(Instant::now()).as_secs() + 1)
-    }
     pub fn check(&self, path: &Path, id: &str) -> Result<Status, String> {
         let c = library::db(path)?;
         self.check_records(&c, id, &replays::records(&c, id)?)
@@ -361,7 +164,7 @@ impl Service {
                 }
                 continue;
             }
-            if let Some(wait) = self.retry_after() {
+            if let Some(wait) = self.api.retry_after() {
                 let mut s = Status::new(
                     id,
                     "rate-limited",
@@ -370,8 +173,11 @@ impl Service {
                 s.retry_after = Some(wait);
                 return Ok(s);
             }
-            let r = self.get(&choice.key, false)?;
-            match r.status().as_u16() {
+            let r = self
+                .api
+                .score(&choice.key)
+                .map_err(|error| error.to_string())?;
+            match r.status {
                 404 => {
                     remember(c, &choice, false)?;
                     continue;
@@ -382,7 +188,7 @@ impl Service {
                         "rate-limited",
                         "Online checks paused by osu! API rate limit",
                     );
-                    s.retry_after = self.retry_after();
+                    s.retry_after = self.api.retry_after();
                     return Ok(s);
                 }
                 401 | 403 => {
@@ -397,7 +203,7 @@ impl Service {
                 }
                 _ => {}
             }
-            let value: serde_json::Value = serde_json::from_slice(&limited(r, 2 * 1024 * 1024)?)
+            let value: serde_json::Value = serde_json::from_slice(&r.body)
                 .map_err(|_| "osu! returned an invalid score response")?;
             if !metadata_matches(&value, &choice) {
                 remember_mismatch(c, &choice)?;
@@ -447,18 +253,21 @@ impl Service {
             if cached_mismatch(c, &choice)? || cached(c, &choice) == Some(false) {
                 continue;
             }
-            let r = self.get(&choice.key, true)?;
-            if r.status().as_u16() == 404 {
+            let r = self
+                .api
+                .replay(&choice.key)
+                .map_err(|error| error.to_string())?;
+            if r.status == 404 {
                 remember(c, &choice, false)?;
                 continue;
             }
-            if !r.status().is_success() {
+            if !(200..300).contains(&r.status) {
                 return Err(format!(
                     "Replay download unavailable (HTTP {}). Reconnect or retry later.",
-                    r.status().as_u16()
+                    r.status
                 ));
             }
-            let bytes = limited(r, MAX_REPLAY)?;
+            let bytes = r.body;
             verify(&bytes, &rows)?;
             let file = replays::save_into(source, directory, &rows, &bytes)?;
             c.execute(
@@ -555,7 +364,8 @@ fn saved_bytes_for_records(
         {
             let p = Path::new(&file);
             if p.is_absolute()
-                && std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() <= MAX_REPLAY)
+                && std::fs::metadata(p)
+                    .is_ok_and(|m| m.is_file() && m.len() <= osu_stable::MAX_REPLAY_BYTES as u64)
                 && let Ok(bytes) = osu_media::read_file(p, osu_stable::MAX_REPLAY_BYTES)
                 && verify(&bytes, rows).is_ok()
             {

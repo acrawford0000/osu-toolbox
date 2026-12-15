@@ -4,7 +4,24 @@
 fn main() -> tauri::Result<()> {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![
+        .manage(score_bridge::managed::Managed::default())
+        .invoke_handler(api_bridge::with_connection![
+            score_bridge::managed::score_save_csv,
+            score_bridge::managed::score_sources,
+            score_bridge::managed::score_add_source,
+            score_bridge::managed::score_remove_source,
+            score_bridge::managed::score_snapshot,
+            score_bridge::managed::score_scan,
+            score_bridge::managed::score_scan_control,
+            score_bridge::managed::score_progress,
+            score_bridge::managed::score_calculator,
+            score_bridge::managed::score_calculator_control,
+            score_bridge::managed::score_prioritize,
+            score_bridge::managed::score_artwork,
+            score_bridge::managed::score_track,
+            score_bridge::managed::score_replays,
+            score_bridge::managed::score_online_replay,
+            score_bridge::managed::score_export_replay,
             score_bridge::commands::choose_scores,
             score_bridge::commands::cancel_scores
         ])

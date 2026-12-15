@@ -366,7 +366,10 @@ pub(super) fn run_with(
         .map_err(|e| e.to_string())?;
     let scratch = scratch_dir.path();
     let mut seen = HashSet::new();
-    let mut http = Http::new(&options)?;
+    let http = Http::new(&options)?;
+    // Probe a missing or locked credential only once per batch. The API
+    // itself rechecks the shared entry before every authenticated request.
+    let api_unavailable = std::cell::OnceCell::new();
     loop {
         if ctl.pause.load(Ordering::Acquire) {
             break;
@@ -385,14 +388,14 @@ pub(super) fn run_with(
                 break;
             }
             let Some(hash) = unknown.pop() else { break };
-            if options.client_id.is_empty() || options.client_secret.is_empty() {
-                job(
-                    &c,
-                    &root,
-                    &hash,
-                    "needs_api",
-                    "No catalog ID found. Add osu! API credentials.",
-                )?;
+            if let Some(message) = api_unavailable.get_or_init(|| match http.api.status() {
+                Ok(state) if state.enabled => None,
+                Ok(_) => {
+                    Some("No catalog ID found. Connect the osu! API in Toolbox settings.".into())
+                }
+                Err(error) => Some(error.to_string()),
+            }) {
+                job(&c, &root, &hash, "needs_api", message)?;
                 continue;
             }
             ctl.change(|s| {
@@ -409,7 +412,7 @@ pub(super) fn run_with(
                     if saved_batch::ready_on_disk(&c, &root, &media, &hash)? {
                         continue;
                     }
-                    if seen.contains(&(set as u32)) {
+                    if seen.contains(&set) {
                         job(
                             &c,
                             &root,
@@ -418,7 +421,7 @@ pub(super) fn run_with(
                             "Downloaded mapset lacks this historical revision",
                         )?;
                     } else {
-                        known.entry(set as u32).or_default().push(hash);
+                        known.entry(set).or_default().push(hash);
                     }
                 }
                 Ok(None) => job(

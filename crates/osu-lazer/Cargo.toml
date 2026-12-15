@@ -9,7 +9,7 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "adapter"
-capabilities = { lazer-scores = "osu_lazer::scores", lazer-media = "osu_lazer::media" }
+capabilities = { lazer-scores = "osu_lazer::scores", lazer-media = "osu_lazer::media", lazer-store = "osu_lazer::store_file" }
 keywords = ["lazer-db", "realm", "client.realm", "snapshot", "scores", "replays", "audio", "artwork"]
 
 [dependencies]

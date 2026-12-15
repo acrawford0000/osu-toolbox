@@ -2,7 +2,6 @@
 //! The only writable library is a dedicated Toolbox profile.
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
-mod api_settings;
 mod audio;
 mod calculators;
 mod downloads;
@@ -11,7 +10,6 @@ mod library;
 mod links;
 mod maps;
 mod online_replays;
-mod osu_api;
 mod player_profiles;
 mod players;
 mod recovery;
@@ -27,4 +25,5 @@ pub use sources::GameSource;
 mod services;
 pub use osu_scores::{Calculator, Client};
 pub use replay_actions::Destination;
+pub use replays::LocalReplays;
 pub use services::{Recovery, Service};

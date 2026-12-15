@@ -10,11 +10,14 @@ publish.workspace = true
 layer = "ipc"
 
 [dependencies]
+score-engine = { path = "../../crates/score-engine" }
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true
 serde_json = "1"
-serde = "1"
+serde = { version = "1", features = ["derive"] }
 score-cache = { path = "../../crates/score-cache" }
+
+tempfile = "3"
 
 [lints]
 workspace = true

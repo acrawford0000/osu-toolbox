@@ -37,7 +37,8 @@ impl From<String> for Error {
 }
 
 /// Choose a new import or resume the last interrupted batch.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Scan {
     /// Reuse cached data when the inputs are unchanged.
     Incremental,
@@ -383,13 +384,55 @@ impl Profile {
         encode(&library::load_browser_read_only(&self.path)?)
     }
 
-    /// Serialize one full worker snapshot directly to UTF-8.
+    /// Serialize a trusted native snapshot, including source paths and diagnostics.
+    /// Use [Self::worker_snapshot] for a webview.
     ///
     /// # Errors
     /// Returns database, projection or serialization errors.
     pub fn snapshot(&self) -> Result<Vec<u8>, Error> {
         let _job = self.writer()?;
         encode(&library::load(&self.path)?)
+    }
+
+    /// Return the worker history without local directories or native diagnostics.
+    ///
+    /// # Errors
+    /// Rejects concurrent writes, unreadable profiles and responses above 64 MiB.
+    pub fn worker_snapshot(&self) -> Result<Vec<u8>, Error> {
+        let _job = self.writer()?;
+        // No calculation can start while holding the writer. An active run
+        // can still publish new results after the read transaction begins.
+        let idle = !self.calculating();
+        let mut history = library::load(&self.path)?;
+        history.game_sources.clear();
+        history.lazer_root = None;
+        if !history.warnings.is_empty() {
+            history.warnings = vec![
+                "Some local data was unavailable. Check the configured folders and rescan.".into(),
+            ];
+        }
+        let bytes = worker_json(&history, MAX_WORKER_BYTES)?;
+        if idle {
+            self.calculations.discard_published_updates();
+        }
+        Ok(bytes)
+    }
+
+    /// Return import progress and consume at most 1,000 committed calculator updates.
+    ///
+    /// # Errors
+    /// Rejects inaccessible progress or an oversized response.
+    pub fn worker_progress(&self) -> Result<Vec<u8>, Error> {
+        #[derive(Serialize)]
+        struct Progress {
+            scan: scan::Progress,
+            calculation: calculators::Status,
+        }
+        let scan = self.scans.status()?;
+        let mut calculation = self.calculations.status();
+        // A failed background task can include private database diagnostics.
+        calculation.message.clear();
+        worker_json(&Progress { scan, calculation }, MAX_WORKER_BYTES)
     }
 }
 impl Drop for Profile {
@@ -400,4 +443,71 @@ impl Drop for Profile {
 
 pub(super) fn encode(value: &impl Serialize) -> Result<Vec<u8>, Error> {
     serde_json::to_vec(value).map_err(|e| Error::Operation(e.to_string()))
+}
+
+const MAX_WORKER_BYTES: usize = 64 << 20;
+
+// Limit the output while serializing, before handing ownership to the IPC layer.
+fn worker_json(value: &impl Serialize, limit: usize) -> Result<Vec<u8>, Error> {
+    struct Buffer {
+        bytes: Vec<u8>,
+        limit: usize,
+    }
+    impl Write for Buffer {
+        fn write(&mut self, part: &[u8]) -> io::Result<usize> {
+            if part.len() > self.limit - self.bytes.len() {
+                return Err(io::ErrorKind::FileTooLarge.into());
+            }
+            self.bytes.extend_from_slice(part);
+            Ok(part.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut output = Buffer {
+        bytes: Vec::with_capacity(limit.min(1024)),
+        limit,
+    };
+    serde_json::to_writer(&mut output, value).map_err(|e| {
+        if e.io_error_kind() == Some(io::ErrorKind::FileTooLarge) {
+            Error::Storage(io::ErrorKind::FileTooLarge.into())
+        } else {
+            Error::Operation(e.to_string())
+        }
+    })?;
+    Ok(output.bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_warnings_and_last_lazer_path_stay_in_the_profile()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let home = tempfile::tempdir()?;
+        let profile = Profile::open(home.path())?;
+        let db = library::db(profile.database())?;
+        db.execute_batch(
+            "INSERT INTO metadata VALUES ('lazer_root','private/game'), ('warnings','[\"private/source\"]')",
+        )?;
+        let trusted = String::from_utf8(profile.snapshot()?)?;
+        assert!(trusted.contains("private/game") && trusted.contains("private/source"));
+        let public = String::from_utf8(profile.worker_snapshot()?)?;
+        assert!(!public.contains("private/"));
+        assert!(public.contains("Some local data was unavailable"));
+        Ok(())
+    }
+
+    #[test]
+    fn worker_budget_includes_json_escaping_and_utf8() -> Result<(), Error> {
+        let text = "雪\n";
+        assert_eq!(worker_json(&text, 7)?, b"\"\xe9\x9b\xaa\\n\"");
+        assert!(matches!(
+            worker_json(&text, 6),
+            Err(Error::Storage(e)) if e.kind() == io::ErrorKind::FileTooLarge
+        ));
+        Ok(())
+    }
 }

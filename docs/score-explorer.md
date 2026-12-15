@@ -1,15 +1,22 @@
-# Score Explorer · saved libraries
+# Score Explorer
 
-## Open a library
+Open **Score Explorer** in Toolbox or start the independent executable. Both render the [same feature](../modules/score-explorer) and follow the [approved design](score-explorer-design.md). In the combined app, **Back to Toolbox** returns to the launcher. Open Score Explorer again to resume the current session.
 
-Run `pnpm desktop` and choose **Open Score Explorer**, or run `pnpm score-explorer` for a standalone window. Both use the same module. **Try sample** opens 16 invented plays. Browser previews are sample-only.
+## Choose your data
 
-1. Close the original Score Explorer normally. On Windows choose **Open library** and enter `%LOCALAPPDATA%\dev.score-explorer.desktop\library.sqlite` in the system picker. On other platforms look in the original app’s local application data folder. The reader targets the [0.12.1 source snapshot](https://github.com/acrawford0000/osu-score-explorer/tree/d4c00c27cd1f25ef6381ce60372a4c1c0f4d4a8c).
-2. Start with all players, clients and modes. Search for parts of a song, original or romanized artist or title, player, mapper, difficulty or mod. Filter by client, player, mode and result. Choose the newest date, highest PP or best accuracy. Missing values sort last.
-3. Use **Details** for mode-specific hit counts, combo, stored PP and FC estimate. Escape returns focus to that play. **Monthly** uses the same filters, UTC months and counts of known values. Mean accuracy is the arithmetic mean of plays with accuracy. Linked records count once and remain visible under either client.
-4. **Change library** replaces the current results only on success. Cancel or retry a failed read without losing filters. Visiting **Tools** keeps the current session in that window. **Close library** releases the view. Reopen the file on the next launch. Theme preference is local to each host.
+- **Try sample** uses fictional scores. Browser previews use this path.
+- **Import scores → Add installation** selects a stable or lazer installation with a native folder picker. Choose the game client first. Select **Scan scores** to import to the current app's managed profile. Return through **Library & settings** to change sources or calculator. Keep the [lazer runtime](score-explorer-backend.md) beside release executables. Local features work without [API credentials](shared-api.md).
+- **Open library** reads a closed `library.sqlite` without adopting it as a managed profile. On Windows, start in `%LOCALAPPDATA%\dev.score-explorer.desktop`. Close the original app normally and leave journal, WAL and SHM files intact. A file copied without its [write-ahead log](https://sqlite.org/wal.html) may look valid and omit plays. Use a complete backup or the closed original.
 
-If opening fails, close the original app normally and retry. Leave journal, WAL and SHM files intact. A database copied without its write-ahead log may omit plays. Use the original closed library or a known complete backup. See [SQLite WAL](https://sqlite.org/wal.html). An incomplete copy can look valid to a reader.
+## Compare attempts
+
+Start with Cards and its inspector. Search or select a preset such as one miss, then open a score. The inspector can compare an earlier attempt even if the earlier score falls outside the active filter. Close the inspector for the expanded grid or switch to Table. The query and selected score stay together. In a narrow window use **Back to results** to leave the detail view.
+
+**Progression** summarizes history in a table. **Retry list** collects pins. Save searches, copy a page or export filtered results as CSV. Managed libraries can look up artwork, audio and local replays. Missing media leaves the play available. The original app remains the fallback for preferences, old saved work and unsupported profiles. See [remaining work](../TODO.md).
+
+## First closed-library milestone
+
+The original read-only viewer informed the new design. Its review and closed-file benchmark follow. Native import and calculation have separate [limits and tests](score-explorer-backend.md).
 
 ## How this design was chosen
 
@@ -25,7 +32,7 @@ The table fits more comparable information in one view and works without local a
 
 ## Reuse, safety and performance
 
-- [osu-scores](../crates/osu-scores) supplies a portable score model and stable accuracy with widened integer arithmetic. [score-cache](../crates/score-cache) validates a snapshot and projects saved plays. Lazer accuracy stays unknown when absent. Saved calculator overlays must match their engine and inputs. The app does no fresh PP calculation. The player filter uses saved display names. Account profiles and aliases still need migration.
+- [osu-scores](../crates/osu-scores) supplies a portable score model and stable accuracy with widened integer arithmetic. [score-cache](../crates/score-cache) validates a snapshot and projects saved plays. Lazer accuracy stays unknown when absent. Saved calculator overlays must match their engine and inputs. The closed-file reader does no fresh PP calculation. The player filter uses saved display names. Account profiles and aliases still need migration.
 - [rusqlite 0.44](https://github.com/rusqlite/rusqlite) exposes [SQLite byte-image reads](https://sqlite.org/c3ref/deserialize.html) and query limits. SQLite only sees a private in-memory image. Changes to WAL header bytes apply to that image alone. A read-only connection to the original path can still involve sidecars. The adapter refuses non-regular files, symbolic links, multiple hard links, active sidecars, conflicting identities, malformed rows and ambiguous aliases.
 - [score-bridge](../packages/score-bridge) owns the [Tauri 2 dialog](https://v2.tauri.app/plugin/dialog/). Rust opens the selected file on a worker. Only one read runs per app process. Cancellation is checked during copy, queries, projection and encoding. Closing the picker leaves the active library intact. Paths, replay bytes and credentials stay out of the response.
 - Bounds are 512 MiB for a closed file, 100,000 raw rows and 100,000 links, 128 MiB of selected inputs, 64 KiB per SQLite record, 1,024 bytes per display string and 64 MiB for the complete JSON response. Unusually complex inputs can also hit the SQL work budget. Rejection leaves the previous results in place. The frontend currently holds the whole projected library in memory and renders one page of results at a time.
@@ -40,7 +47,3 @@ cargo test --release -p score-cache --test library -- --ignored --nocapture
 The fixture command requires a new file path. Open it from both windows. Expect four plays from five stored rows, including Skyline under either client. Search for Yoake, inspect mania judgments, press Escape, then cancel a replacement. Check the source hash and directory contents before and after.
 
 The synthetic benchmark creates a 44,732,416-byte library with 52,113 stable and 20,384 lazer rows. It merges 11,291 aliases to 61,206 plays and separately tests oversize rejection. A Windows release run measured 265–277 ms for three reader passes. The test process peaked around 143.5 MiB of working set, including fixture generation and the rejection test. Input contents, cache state and hardware matter. These figures exclude IPC, WebView parsing, indexing and rendering. They do not measure parity against an installed release.
-
-## Remaining migration
-
-The [backend migration](score-explorer-backend.md) adds a separate native importer, reusable game readers and a query worker. Both desktop windows still show the original Toolbox library viewer. The click path for imports, richer analysis and replay controls awaits the design decision. Keep the standalone app for existing preferences, saved work and unsupported libraries. Track parity in [issue 1](https://github.com/acrawford0000/osu-toolbox/issues/1).

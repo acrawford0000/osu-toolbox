@@ -40,10 +40,17 @@ pub enum Request {
 pub struct Options {
     #[serde(flatten)]
     pub request: Request,
-    #[serde(skip)]
-    pub client_id: String,
-    #[serde(skip)]
-    pub client_secret: String,
+    #[serde(skip, default = "default_api")]
+    pub api: osu_api::OsuApi,
+}
+
+#[cfg(test)]
+fn default_api() -> osu_api::OsuApi {
+    osu_api::OsuApi::fixture(0)
+}
+#[cfg(not(test))]
+fn default_api() -> osu_api::OsuApi {
+    osu_api::OsuApi::default()
 }
 
 #[derive(Clone, Serialize)]
@@ -198,43 +205,34 @@ fn wait(ctl: &Controller, d: Duration) -> Result<(), String> {
     Ok(())
 }
 struct Http {
+    api: osu_api::OsuApi,
+    #[cfg(test)]
     client: reqwest::blocking::Client,
-    client_id: String,
-    secret: String,
-    token: Option<String>,
-    last_api: Option<Instant>,
-    oauth: String,
-    api: String,
     #[cfg(test)]
     mirror: String,
 }
 impl Http {
     fn new(o: &Options) -> Result<Self, String> {
         Ok(Self {
+            api: o.api.clone(),
+            #[cfg(test)]
             client: reqwest::blocking::Client::builder()
-                .user_agent(concat!("osu-score-explorer/", env!("CARGO_PKG_VERSION")))
                 .connect_timeout(Duration::from_secs(15))
                 .timeout(Duration::from_secs(180))
                 .https_only(true)
                 .build()
                 .map_err(|_| "Could not initialize HTTPS downloads")?,
-            client_id: o.client_id.clone(),
-            secret: o.client_secret.clone(),
-            token: None,
-            last_api: None,
-            oauth: "https://osu.ppy.sh/oauth/token".into(),
-            api: "https://osu.ppy.sh/api/v2/beatmaps/lookup".into(),
             #[cfg(test)]
             mirror: "https://mirror.nekoha.moe/api/download".into(),
         })
     }
+    #[cfg(test)]
     fn response(
         &self,
         make: impl Fn() -> reqwest::blocking::RequestBuilder,
         ctl: &Controller,
     ) -> Result<reqwest::blocking::Response, String> {
         for attempt in 0..3 {
-            crate::osu_api::pace(&self.api, || ctl.pause.load(Ordering::Acquire))?;
             if ctl.pause.load(Ordering::Acquire) {
                 return Err("Paused".into());
             }
@@ -268,63 +266,23 @@ impl Http {
         }
         Err("Network request failed".into())
     }
-    fn resolve(&mut self, hash: &str, ctl: &Controller) -> Result<Option<(i64, i64)>, String> {
-        if self.token.is_none() {
-            let r = self.response(
-                || {
-                    self.client.post(&self.oauth).form(&[
-                        ("client_id", self.client_id.as_str()),
-                        ("client_secret", self.secret.as_str()),
-                        ("grant_type", "client_credentials"),
-                        ("scope", "public"),
-                    ])
-                },
-                ctl,
-            )?;
-            let v: serde_json::Value = r
-                .json()
-                .map_err(|_| "osu! API authentication returned an invalid response")?;
-            self.token = Some(
-                v["access_token"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .ok_or("osu! API authentication failed. Check your client ID and secret.")?
-                    .into(),
-            );
+    fn resolve(&self, hash: &str, ctl: &Controller) -> Result<Option<(u32, u32)>, String> {
+        for attempt in 0..3 {
+            let result = self.api.beatmap(hash, || ctl.pause.load(Ordering::Acquire));
+            let delay = match result {
+                Ok(map) => return Ok(map.map(|map| (map.id, map.set_id))),
+                Err(osu_api::Error::RateLimited(seconds)) if attempt < 2 && seconds <= 300 => {
+                    seconds
+                }
+                Err(osu_api::Error::Network | osu_api::Error::Http(500..=599)) if attempt < 2 => {
+                    2u64.pow(attempt + 1)
+                }
+                Err(error) => return Err(error.to_string()),
+            };
+            ctl.change(|s| s.message = format!("Service is busy. Retrying in {delay}s…"));
+            wait(ctl, Duration::from_secs(delay))?;
         }
-        if let Some(last) = self.last_api {
-            let elapsed = last.elapsed();
-            if elapsed < Duration::from_millis(1100) {
-                wait(ctl, Duration::from_millis(1100) - elapsed)?;
-            }
-        }
-        self.last_api = Some(Instant::now());
-        let token = self.token.as_ref().ok_or("API authentication required")?;
-        let r = self.response(
-            || {
-                self.client
-                    .get(&self.api)
-                    .query(&[("checksum", hash)])
-                    .bearer_auth(token)
-            },
-            ctl,
-        )?;
-        if r.status().as_u16() == 404 {
-            return Ok(None);
-        }
-        let v: serde_json::Value = r
-            .json()
-            .map_err(|_| "osu! API returned an invalid beatmap response")?;
-        if v["checksum"]
-            .as_str()
-            .is_none_or(|v| !v.eq_ignore_ascii_case(hash))
-        {
-            return Ok(None);
-        }
-        Ok(v["id"]
-            .as_i64()
-            .zip(v["beatmapset_id"].as_i64())
-            .filter(|(a, b)| *a > 0 && *b > 0))
+        Err("Network request failed".into())
     }
     #[cfg(test)]
     fn download(&self, id: i64, path: &Path, ctl: &Controller) -> Result<(), String> {
@@ -545,34 +503,11 @@ fn extract(archive: File, stage: &Path, ctl: &Controller) -> Result<Vec<PathBuf>
     }
     Ok(maps)
 }
-/// Reuse the current API connection for missing-map lookup when available.
-pub fn run_with_service(
-    path: &Path,
-    mut options: Options,
-    ctl: Arc<Controller>,
-    service: Option<&crate::online_replays::Service>,
-) -> Result<(), String> {
-    if let Some(credentials) = service
-        .map(|service| service.credentials())
-        .transpose()?
-        .flatten()
-    {
-        options.client_id = credentials.client_id;
-        options.client_secret = credentials.client_secret;
-    }
-    run(path, options, ctl)
-}
-
 pub fn run(path: &Path, options: Options, ctl: Arc<Controller>) -> Result<(), String> {
     queue::run(path, options, ctl)
 }
 #[cfg(test)]
-fn run_http(
-    path: &Path,
-    options: Options,
-    ctl: Arc<Controller>,
-    mut http: Http,
-) -> Result<(), String> {
+fn run_http(path: &Path, options: Options, ctl: Arc<Controller>, http: Http) -> Result<(), String> {
     ctl.change(|s| {
         s.running = true;
         s.phase = "preparing".into();
@@ -611,7 +546,7 @@ fn run_http(
             .map_err(|e| e.to_string())?;
         let ids = if let Some(ids) = cached {
             Some(ids)
-        } else if options.client_id.trim().is_empty() || options.client_secret.trim().is_empty() {
+        } else if !http.api.status().is_ok_and(|state| state.enabled) {
             job(
                 &c,
                 &root,
@@ -628,7 +563,7 @@ fn run_http(
                         params![hash, ids.0, ids.1],
                     )
                     .map_err(|e| e.to_string())?;
-                    Some(ids)
+                    Some((i64::from(ids.0), i64::from(ids.1)))
                 }
                 Ok(None) => {
                     job(

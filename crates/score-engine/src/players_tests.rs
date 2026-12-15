@@ -1,4 +1,15 @@
 use super::*;
+
+#[test]
+fn expanded_alias_limit_applies_across_rows_before_the_next_clone() {
+    let names = [String::from("雪")];
+    let mut budget = AliasBudget {
+        used: AliasBudget::LIMIT - size_of::<String>() - 3,
+    };
+    assert_eq!(budget.copy(names.iter()).unwrap(), names);
+    assert!(budget.copy(names.iter()).is_err());
+}
+
 fn row(name: &str, id: Option<u64>, date: &str) -> Score {
     serde_json::from_value(serde_json::json!({"id":name,"mapHash":"map","player":name,"playerId":id,"date":date,"mode":0,"title":"Map","artist":"","difficulty":"","mapper":"","mods":0,"n300":1,"n100":0,"n50":0,"misses":0,"combo":1,"maxCombo":null,"rawScore":100,"accuracy":100.0,"fc":false,"ss":true,"stars":null,"pp":null,"fcPp":null,"source":"stable","status":"","hasArtwork":false})).unwrap()
 }
@@ -15,7 +26,7 @@ fn stable_and_lazer_names_resolve_to_one_id_across_case_and_renames() {
         row("Other", Some(99), "2026"),
     ];
     let original = rows[2].player.clone();
-    let accounts = resolve(&c, &mut rows);
+    let accounts = resolve(&c, &mut rows).unwrap();
     assert_eq!(accounts.len(), 2);
     for s in &rows[..4] {
         assert_eq!(s.player_id, Some(42));
@@ -49,7 +60,7 @@ fn ambiguous_names_stay_unlinked_and_manual_history_never_overrides_verified_ids
         },
     )
     .unwrap();
-    resolve(&c, &mut rows);
+    resolve(&c, &mut rows).unwrap();
     assert_eq!(rows[0].player_id, Some(42));
     assert_eq!(rows[1].player_id, Some(99));
     assert_eq!(rows[2].player_id, None);
@@ -86,13 +97,13 @@ fn removing_manual_links_detaches_only_manually_assigned_plays() {
     )
     .unwrap();
     let mut linked = raw.clone();
-    resolve(&c, &mut linked);
+    resolve(&c, &mut linked).unwrap();
     assert_eq!(linked[1].player_id, None, "Shared names are ambiguous");
     assert_eq!(linked[3].player_id, Some(42));
 
     remove(&c, 42).unwrap();
     let mut remaining = raw.clone();
-    resolve(&c, &mut remaining);
+    resolve(&c, &mut remaining).unwrap();
 
     assert_eq!(remaining[0].player_id, Some(42));
     assert_eq!(remaining[1].player_id, Some(99));
@@ -103,7 +114,7 @@ fn removing_manual_links_detaches_only_manually_assigned_plays() {
 
     save(&c, original).unwrap();
     let mut restored = raw;
-    resolve(&c, &mut restored);
+    resolve(&c, &mut restored).unwrap();
     assert_eq!(restored[3].player_id, Some(42));
 }
 
@@ -264,7 +275,7 @@ fn reused_username_does_not_assign_old_scores_to_an_account_created_later() {
         row("old name", None, "2026-02-01T00:00:00Z"),
         genuine,
     ];
-    resolve(&c, &mut rows);
+    resolve(&c, &mut rows).unwrap();
     assert_eq!(rows[0].player_id, Some(42));
     assert_eq!(rows[1].player_id, Some(42));
     assert_eq!(

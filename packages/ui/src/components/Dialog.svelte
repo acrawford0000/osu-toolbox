@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { Button } from './ui/button';
+  import { Button, type ButtonVariant } from './ui/button';
   import * as Modal from './ui/dialog';
   import Icon, { type IconName } from './Icon.svelte';
   let {
@@ -13,6 +13,10 @@
     confirm,
     onconfirm,
     destructive = false,
+    open = $bindable(false),
+    variant = 'secondary',
+    wide = false,
+    disabled = false,
   }: {
     trigger: string;
     triggerLabel?: string;
@@ -23,19 +27,22 @@
     confirm?: string;
     onconfirm?: () => void;
     destructive?: boolean;
+    open?: boolean;
+    variant?: ButtonVariant;
+    wide?: boolean;
+    disabled?: boolean;
   } = $props();
-  let open = $state(false);
 </script>
 
 <Modal.Root bind:open>
-  <Modal.Trigger>
+  <Modal.Trigger {disabled}>
     {#snippet child({ props })}
-      <Button variant="secondary" {...props} aria-label={triggerLabel}>
+      <Button {variant} {...props} aria-label={triggerLabel}>
         {#if icon}<Icon name={icon} />{/if}{trigger}
       </Button>
     {/snippet}
   </Modal.Trigger>
-  <Modal.Content class="wrap-anywhere">
+  <Modal.Content class={wide ? 'wrap-anywhere sm:max-w-3xl' : 'wrap-anywhere'}>
     <Modal.Header>
       <Modal.Title class="pr-8">{title}</Modal.Title>
       <Modal.Description>{description}</Modal.Description>
@@ -50,6 +57,7 @@
       {#if confirm}
         <Button
           variant={destructive ? 'destructive' : 'default'}
+          {disabled}
           onclick={() => {
             onconfirm?.();
             open = false;

@@ -161,6 +161,31 @@ export class ScoreStore {
     };
   }
 
+  // Import the portable, read-only score-cache projection on the worker.
+  // A closed profile cannot grant access to assets on the user's disk.
+  closed(
+    rows: (Omit<
+      Score,
+      'mapHash' | 'status' | 'hasArtwork' | 'artistRomanized' | 'titleRomanized'
+    > & {
+      artistRomanized?: string | null;
+      titleRomanized?: string | null;
+      mapHash?: string;
+    })[],
+  ) {
+    return this.replace(
+      rows.map((s) => ({
+        ...s,
+        date: new Date(s.date).toISOString(),
+        artistRomanized: s.artistRomanized ?? undefined,
+        titleRomanized: s.titleRomanized ?? undefined,
+        mapHash: s.mapHash ?? '',
+        status: 'cached',
+        hasArtwork: false,
+      })),
+    );
+  }
+
   sample(enabled: boolean) {
     return this.replace(enabled ? demoScores() : []);
   }
@@ -226,6 +251,10 @@ export class ScoreStore {
     ]);
     if (this.view?.key !== key) this.view = { key, result: prepareQuery(this.scores, query) };
     return queryPage(this.view.result, query);
+  }
+
+  rank(filters: Filters, id: string) {
+    return resultsFor(this.scores, filters).findIndex((row) => row.id === id);
   }
 
   lookup(ids: string[]) {

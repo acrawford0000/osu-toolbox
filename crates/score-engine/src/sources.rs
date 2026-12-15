@@ -14,6 +14,19 @@ pub struct GameSource {
     pub songs: Option<String>,
 }
 impl GameSource {
+    /// Check the configured client database without reading any game records.
+    /// An unavailable installation remains configured for a future retry.
+    #[must_use]
+    pub fn is_readable(&self) -> bool {
+        let root = Path::new(&self.root);
+        let database = match self.kind.as_str() {
+            "stable" => "scores.db",
+            "lazer" => "client.realm",
+            _ => return false,
+        };
+        root.is_absolute() && osu_media::safe_file(root, Path::new(database)).is_some()
+    }
+
     pub(crate) fn available(&self) -> bool {
         let root = Path::new(&self.root);
         root.is_absolute() && osu_media::directory(root).is_some()

@@ -1,225 +1,342 @@
 <script lang="ts">
-  import { tick } from 'svelte';
-  import { Button, Layout, Metrics, Field, Select, StateView, Table, Note } from '@osu-toolbox/ui';
   import {
-    defaults,
-    indexScores,
-    ordered,
-    matching,
-    modes,
-    presets,
-    months,
-    summary,
-    percent,
-    points,
-    type Score,
-  } from './model';
+    Button,
+    Field,
+    Icon,
+    Layout,
+    Note,
+    PageHeader,
+    Pager,
+    Panel,
+    Select,
+    StateView,
+    Table,
+  } from '@osu-toolbox/ui';
+  import { scoreMods, type Score } from '@osu-toolbox/score-queries';
+  import type { LibrarySession } from './library.svelte';
+  import type { Workspace } from './workspace.svelte';
+  import { pp, acc, modes } from './play';
+  import Actions from './Actions.svelte';
+  import Filters from './Filters.svelte';
   import Plays from './Plays.svelte';
-
-  let { scores, visible }: { scores: Score[]; visible: boolean } = $props();
-  let previous = $state<HTMLElement | null>(null);
-  let next = $state<HTMLElement | null>(null);
-  async function turnPage(direction: 1 | -1) {
-    page += direction;
-    await tick();
-    if (!page) next?.focus();
-    else if (start + size >= total) previous?.focus();
-  }
-  let filters = $state({ ...defaults });
+  let {
+    view,
+    session,
+    play,
+    playingId,
+  }: {
+    view: Workspace;
+    session: LibrarySession;
+    play: (score: Score) => void;
+    playingId?: string;
+  } = $props();
   let search = $state<HTMLInputElement | null>(null);
-  let monthly = $state(false);
+  let filters = $state<Filters>();
+  const titles = {
+    scores: 'Explore scores',
+    progress: 'Progression',
+    retry: 'Retry list',
+    compare: 'Compare players',
+  };
+  let points = $derived(view.result?.points ?? []);
+  let choices = $derived(view.summary.players);
   let page = $state(0);
-  const size = 10;
-  const fmt = new Intl.NumberFormat('en-US');
-  let rows = $derived(indexScores(scores));
-  let sorted = $derived(ordered(rows, filters.order));
-  let matches = $derived(matching(sorted, filters));
-  let stats = $derived(summary(matches));
-  let progress = $derived(months(matches));
-  let total = $derived(monthly ? progress.length : matches.length);
-  let start = $derived(page * size);
-  let players = $derived([
-    { value: '', label: 'All players' },
-    ...[...new Set(scores.map((s) => s.player))]
-      .filter(Boolean)
-      .sort()
-      .map((value) => ({ value, label: value })),
-  ]);
-  const rulesets = [
-    { value: '', label: 'All modes' },
-    ...modes.map((label, i) => ({ value: String(i), label })),
-  ];
-  const clients = [
-    { value: '', label: 'All clients' },
-    { value: 'stable', label: 'stable' },
-    { value: 'lazer', label: 'lazer' },
-  ];
-  const orders = [
-    { value: 'date', label: 'Newest first' },
-    { value: 'pp', label: 'Highest PP' },
-    { value: 'accuracy', label: 'Best accuracy' },
-  ];
-
-  function set(key: keyof typeof defaults, value: string) {
-    filters[key] = value;
-    page = 0;
+  let coverage = $derived(view.result?.coverage ?? []);
+  let offset = $derived(Math.min(page, Math.max(0, Math.ceil(points.length / 18) - 1)));
+  let visiblePoints = $derived(
+    points
+      .slice()
+      .reverse()
+      .slice(offset * 18, offset * 18 + 18),
+  );
+  let visiblePeriods = $derived(new Set(visiblePoints.map((p) => p.period)));
+  let rows = $derived(view.comparison);
+  let left = $derived(choices.find((p) => p.value === view.filters.player)?.label ?? 'Player A');
+  let right = $derived(choices.find((p) => p.value === view.playerB)?.label ?? 'Player B');
+  function shortcut(e: KeyboardEvent) {
+    if (
+      e.defaultPrevented ||
+      e.altKey ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.key !== '/' ||
+      document.querySelector('[role=dialog][data-state=open]')
+    )
+      return;
+    if (['INPUT', 'SELECT', 'TEXTAREA'].includes((e.target as HTMLElement).tagName)) return;
+    if (search) {
+      e.preventDefault();
+      search.focus();
+    }
   }
-  function reset() {
-    filters = { ...defaults };
-    page = 0;
-    search?.focus();
-  }
-  function toggle() {
-    monthly = !monthly;
-    page = 0;
+  function switchPlayer(value: string) {
+    if (view.playerB === value) view.playerB = view.filters.player;
+    view.patch({ player: value });
   }
 </script>
 
-<Metrics
-  items={[
-    {
-      label: 'Matching plays',
-      value: fmt.format(stats.count),
-      note: 'of ' + fmt.format(scores.length) + ' total',
-    },
-    {
-      label: 'Full combos',
-      value: fmt.format(stats.fc),
-      note: stats.count ? percent((100 * stats.fc) / stats.count) + ' of matches' : 'No matches',
-    },
-    {
-      label: 'Mean accuracy',
-      value: percent(stats.average),
-      note: fmt.format(stats.known) + ' with accuracy',
-    },
-    { label: 'Best PP', value: points(stats.best), note: fmt.format(stats.ppKnown) + ' with PP' },
-  ]}
-/>
-
-<Layout>
-  <Layout kind="filters">
-    <Field
-      label="Search"
-      type="search"
-      placeholder="Map, artist…"
-      bind:ref={search}
-      bind:value={() => filters.query, (v) => set('query', v)}
-    />
-    <Select
-      label="Player"
-      options={players}
-      bind:value={() => filters.player, (v) => set('player', v)}
-    />
-    <Select
-      label="Mode"
-      options={rulesets}
-      bind:value={() => filters.mode, (v) => set('mode', v)}
-    />
-    <Select
-      label="Source"
-      options={clients}
-      bind:value={() => filters.client, (v) => set('client', v)}
-    />
-    <Select
-      label="Result"
-      options={presets}
-      bind:value={() => filters.result, (v) => set('result', v)}
-    />
-    {#if !monthly}
-      <Select
-        label="Sort by"
-        options={orders}
-        bind:value={() => filters.order, (v) => set('order', v)}
-      />
+<svelte:window onkeydown={shortcut} />
+<PageHeader title={titles[view.section]}>
+  {#snippet actions()}
+    {#if view.section === 'scores'}
+      <Actions {session} {view} />
+    {:else}
+      <Button variant="outline" onclick={() => view.sectionTo('scores')}>
+        <Icon name="ArrowLeft" />Back to scores
+      </Button>
     {/if}
-  </Layout>
-  <Layout kind="between">
-    <Layout kind="row">
-      <Button
-        variant={monthly ? 'ghost' : 'secondary'}
-        aria-pressed={!monthly}
-        onclick={() => monthly && toggle()}
+  {/snippet}
+</PageHeader>
+{#if view.error}
+  <StateView kind="error" title="Couldn’t finish that action" description={view.error}>
+    {#snippet action()}<Button
+        variant="outline"
+        onclick={() => {
+          view.error = '';
+        }}
       >
-        Scores
-      </Button>
-      <Button
-        variant={monthly ? 'secondary' : 'ghost'}
-        aria-pressed={monthly}
-        onclick={() => !monthly && toggle()}
-      >
-        Monthly
-      </Button>
-    </Layout>
-    <Button variant="outline" onclick={reset}>Reset filters</Button>
-  </Layout>
-  {#if filters.result === 'near'}<Note>
-      SS chokes have exactly one non-perfect judgment and no SS.
-    </Note>
-  {:else if filters.result === 'combo'}<Note>
-      Combo chokes have no recorded misses and finish below the known maximum combo without an FC.
-    </Note>{/if}
-
-  {#if !matches.length}
-    <StateView
-      title="No matching plays"
-      description="Try a different search or reset the filters to see every play."
+        Dismiss
+      </Button>{/snippet}
+  </StateView>
+{/if}
+{#if view.notice}<Note live>{view.notice}</Note>{/if}
+{#if view.section === 'scores'}
+  <Filters {view} bind:search bind:this={filters} />
+  <Plays {view} {play} {playingId} reset={() => filters?.reset()} />
+{:else if view.section === 'retry'}
+  <Note>
+    Pin plays from the inspection panel to revisit them here. Mark them complete when you’re done.
+  </Note>
+  {#if !view.pins.length}
+    <StateView title="No pinned plays yet" description="Select a play and choose Pin for retry." />
+  {:else}
+    <Panel title="Pinned plays">
+      {#each view.pins as { scope, pin } (scope + pin.key)}
+        <Layout kind="between">
+          <Layout kind="tight">
+            <strong>{pin.title} · {pin.difficulty}</strong><Note>
+              {pin.date.slice(0, 10)} · {pin.done ? 'Completed' : 'To retry'}
+            </Note>
+          </Layout>
+          <Layout kind="row">
+            <Button variant="outline" onclick={() => view.find(pin.scoreId)}>Open play</Button>
+            <Button variant="secondary" onclick={() => view.updateList(scope, pin.key, true)}>
+              {pin.done ? 'Undo' : 'Mark complete'}
+            </Button>
+            <Button
+              variant="ghost"
+              aria-label={'Unpin ' + pin.title}
+              onclick={() => view.updateList(scope, pin.key)}
+            >
+              <Icon name="Trash2" />
+            </Button>
+          </Layout>
+        </Layout>
+      {/each}
+    </Panel>
+  {/if}
+{:else if view.section === 'compare'}
+  {#if choices.length < 2}<StateView
+      title="Two players needed"
+      description="Import scores from another player to compare their best plays."
     />
   {:else}
-    {#if monthly}
-      <Table.Root aria-label="Monthly progress">
+    <Layout kind="grid">
+      <Select
+        label="First player"
+        options={choices}
+        bind:value={() => view.filters.player, switchPlayer}
+      />
+      <Select
+        label="Second player"
+        options={choices.filter((p) => p.value !== view.filters.player)}
+        bind:value={
+          () => view.playerB,
+          (v) => {
+            view.playerB = v;
+            void view.refresh();
+          }
+        }
+      />
+      <Select
+        label="Mode"
+        options={modes}
+        bind:value={() => view.filters.mode, (mode) => view.patch({ mode })}
+      />
+      <Field
+        label="Search comparisons"
+        type="search"
+        bind:ref={search}
+        bind:value={() => view.filters.search, (search) => view.patch({ search }, true)}
+      />
+    </Layout>
+    <Layout kind="between">
+      <Note>
+        Best PP on the same map revision, ruleset and settings. {rows?.shared ?? 0} shared · {rows?.onlyA ??
+          0} only for {left} · {rows?.onlyB ?? 0} only for {right}.
+      </Note>
+      <Button
+        variant="outline"
+        aria-pressed={view.unmatched}
+        onclick={() => {
+          view.unmatched = !view.unmatched;
+          void view.refresh();
+        }}
+      >
+        {view.unmatched ? 'Show shared only' : 'Include unmatched'}
+      </Button>
+    </Layout>
+    {#if rows?.total}
+      <Table.Root aria-label="Player comparisons">
         <Table.Header>
           <Table.Row>
-            {#each ['Month (UTC)', 'Plays', 'Full combos', 'Mean accuracy', 'With accuracy', 'Best PP', 'With PP'] as label (label)}
-              <Table.Head scope="col">{label}</Table.Head>
-            {/each}
+            {#each ['Beatmap', 'Mods', left + ' PP', right + ' PP', left + ' accuracy', right + ' accuracy'] as field, i (i)}<Table.Head
+                scope="col"
+              >
+                {field}
+              </Table.Head>{/each}
           </Table.Row>
         </Table.Header>
         <Table.Body>
-          {#each progress.slice(start, start + size) as month (month.month)}
+          {#each rows.rows as r (r.key)}
+            {@const s = r.a ?? r.b}
+            {#if s}
+              <Table.Row>
+                <Table.Cell wrap>
+                  <strong>{s.title}</strong> · {s.difficulty}
+                </Table.Cell><Table.Cell>{scoreMods(s)}</Table.Cell>
+                <Table.Cell numeric>{pp(r.a?.pp ?? null)}</Table.Cell><Table.Cell numeric>
+                  {pp(r.b?.pp ?? null)}
+                </Table.Cell>
+                <Table.Cell numeric>{acc(r.a?.accuracy ?? null)}</Table.Cell><Table.Cell numeric>
+                  {acc(r.b?.accuracy ?? null)}
+                </Table.Cell>
+              </Table.Row>
+            {/if}
+          {/each}
+        </Table.Body>
+      </Table.Root>
+      <Pager page={rows.page} size={10} total={rows.total} change={(p) => view.refresh(p)} />
+    {:else if !view.loading}<StateView
+        title="No comparisons"
+        description="Try including unmatched scores or choosing another player."
+      />{/if}
+  {/if}
+{:else}
+  <Layout kind="grid">
+    <Select
+      label="Player"
+      options={choices}
+      bind:value={() => view.filters.player, (player) => view.patch({ player })}
+    />
+    <Select
+      label="Mode"
+      options={modes.slice(1)}
+      bind:value={() => view.filters.mode, (mode) => view.patch({ mode })}
+    />
+    <Select
+      label="Average"
+      options={[
+        { value: 'pp', label: 'Performance points' },
+        { value: 'accuracy', label: 'Accuracy' },
+        { value: 'stars', label: 'Stars' },
+      ]}
+      bind:value={
+        () => view.metric,
+        (v) => {
+          view.metric = v as typeof view.metric;
+          void view.refresh();
+        }
+      }
+    />
+    <Select
+      label="Group by"
+      options={[
+        { value: 'month', label: 'Monthly' },
+        { value: 'year', label: 'Yearly' },
+      ]}
+      bind:value={
+        () => view.bucket,
+        (v) => {
+          view.bucket = v === 'month' ? 'month' : 'year';
+          void view.refresh();
+        }
+      }
+    />
+  </Layout>
+  <Layout kind="between">
+    <Note>Showing filtered plays. Missing values are excluded from averages.</Note>
+    <Button
+      variant="outline"
+      aria-pressed={view.unique}
+      onclick={() => {
+        view.unique = !view.unique;
+        void view.refresh();
+      }}
+    >
+      {view.unique ? 'Best per map and mods' : 'Every play'}
+    </Button>
+  </Layout>
+  {#if points.length}
+    <Table.Root aria-label="Progress over time">
+      <Table.Header>
+        <Table.Row>
+          {#each ['Period · UTC', 'Average', 'Known', 'Unavailable'] as name (name)}<Table.Head
+              scope="col"
+            >
+              {name}
+            </Table.Head>{/each}
+        </Table.Row>
+      </Table.Header>
+      <Table.Body>
+        {#each visiblePoints as point (point.period)}
+          <Table.Row>
+            <Table.Cell>{point.period}</Table.Cell><Table.Cell>
+              {view.metric === 'accuracy' ? acc(point.value) : (point.value?.toFixed(2) ?? '—')}
+            </Table.Cell><Table.Cell>{point.count}</Table.Cell><Table.Cell>
+              {point.missing}
+            </Table.Cell>
+          </Table.Row>
+        {/each}
+      </Table.Body>
+    </Table.Root>
+    <Pager
+      page={offset}
+      size={18}
+      total={points.length}
+      change={async (p) => {
+        page = p;
+      }}
+    />
+    <Panel title={view.bucket === 'month' ? 'Monthly progress' : 'Yearly progress'}>
+      <Note>All matching plays per UTC period, including those with missing estimates.</Note>
+      <Table.Root aria-label={view.bucket === 'month' ? 'Monthly progress' : 'Yearly progress'}>
+        <Table.Header>
+          <Table.Row>
+            {#each ['Period', 'Plays', 'Full combos', 'Mean accuracy', 'Known accuracy', 'Best PP', 'Known PP'] as label (label)}<Table.Head
+                scope="col"
+              >
+                {label}
+              </Table.Head>{/each}
+          </Table.Row>
+        </Table.Header>
+        <Table.Body>
+          {#each coverage.filter((row) => visiblePeriods.has(row.period)) as row (row.period)}
             <Table.Row>
-              <Table.Cell>{month.month}</Table.Cell>
-              <Table.Cell numeric>{month.count}</Table.Cell>
-              <Table.Cell numeric>{month.fc}</Table.Cell>
-              <Table.Cell numeric>{percent(month.average)}</Table.Cell>
-              <Table.Cell numeric>{month.known}</Table.Cell>
-              <Table.Cell numeric>{points(month.best)}</Table.Cell>
-              <Table.Cell numeric>{month.ppKnown}</Table.Cell>
+              <Table.Cell>{row.period}</Table.Cell><Table.Cell>{row.count}</Table.Cell><Table.Cell>
+                {row.fc}
+              </Table.Cell><Table.Cell>{acc(row.average)}</Table.Cell><Table.Cell>
+                {row.known}
+              </Table.Cell><Table.Cell>{pp(row.best)}</Table.Cell><Table.Cell>
+                {row.ppKnown}
+              </Table.Cell>
             </Table.Row>
           {/each}
         </Table.Body>
       </Table.Root>
-    {:else if visible}
-      <Plays rows={matches.slice(start, start + size)} />
-    {/if}
-    <Layout kind="between">
-      <Note live>
-        {start + 1}–{Math.min(start + size, total)} of {fmt.format(total)}
-        {monthly ? 'months' : 'plays'}
-      </Note>
-      {#if total > size}
-        <Layout kind="row">
-          <Button
-            variant="outline"
-            bind:ref={previous}
-            disabled={!page}
-            onclick={() => turnPage(-1)}
-          >
-            Previous
-          </Button>
-          <Button
-            variant="outline"
-            bind:ref={next}
-            disabled={start + size >= total}
-            onclick={() => turnPage(1)}
-          >
-            Next
-          </Button>
-        </Layout>
-      {/if}
-    </Layout>
-    <Note>
-      Linked plays count once under either client. A dash means unavailable. Averages use only
-      recorded values.
-    </Note>
-  {/if}
-</Layout>
+    </Panel>
+  {:else}<StateView
+      title="No progress to show"
+      description="Try a different mode or clear your search filters."
+    />{/if}
+{/if}

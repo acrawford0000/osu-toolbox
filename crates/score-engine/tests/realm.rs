@@ -97,11 +97,23 @@ fn a_sha_only_map_must_match_its_store_key_before_calculation() -> Result<(), Bo
     assert_eq!(library["scores"][0]["mapHash"], sha);
     assert!(library["scores"][0]["pp"].is_null());
     assert!(library["scores"][0]["stars"].is_null());
+    profile.select(Calculator::Lazer)?;
+    profile.wait_for_calculator()?;
+    let library: Value = serde_json::from_slice(&profile.worker_snapshot()?)?;
+    assert!(library["scores"][0]["pp"].is_null());
+    assert!(library["scores"][0]["stars"].is_null());
+    profile.select(Calculator::Rosu)?;
     fs::write(&file, map)?;
     let repaired = profile.scan(Scan::Force)?;
     assert_eq!(repaired.calculated, 1, "{repaired:?}");
     let library: Value = serde_json::from_slice(&profile.snapshot()?)?;
     assert!(library["scores"][0]["pp"].is_number());
+    profile.select(Calculator::Lazer)?;
+    profile.wait_for_calculator()?;
+    let library: Value = serde_json::from_slice(&profile.worker_snapshot()?)?;
+    assert_eq!(library["calculator"], "lazer");
+    assert!(library["scores"][0]["pp"].is_number());
+    assert!(library["scores"][0]["stars"].is_number());
     Ok(())
 }
 

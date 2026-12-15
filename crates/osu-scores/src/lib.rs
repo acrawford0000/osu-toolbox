@@ -160,6 +160,11 @@ impl Hits {
 pub struct Score {
     /// Unique canonical play ID in the selected library.
     pub id: String,
+    /// Exact map revision. An empty hash must never link separate attempts.
+    pub map_hash: String,
+    /// Settings distinguish plays with the same displayed mods but different rates.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub mods_json: String,
     /// Recorded player name.
     pub player: String,
     /// RFC 3339 timestamp with offset.

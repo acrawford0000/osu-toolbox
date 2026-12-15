@@ -36,14 +36,42 @@ pub fn manual_links(c: &Connection) -> Result<Vec<Account>, String> {
         },
     )
 }
-pub fn resolve(c: &Connection, scores: &mut [Score]) -> Vec<Account> {
+// A single imported ID can have thousands of names. Bound the total expanded
+// strings before cloning them into every associated play, including aliases
+// collected from duplicate stable/lazer rows.
+#[derive(Default)]
+pub(crate) struct AliasBudget {
+    used: usize,
+}
+
+impl AliasBudget {
+    const LIMIT: usize = 128 << 20;
+
+    pub(crate) fn copy<'a>(
+        &mut self,
+        names: impl Iterator<Item = &'a String>,
+    ) -> Result<Vec<String>, String> {
+        names
+            .map(|name| {
+                let bytes = size_of::<String>().saturating_add(name.len());
+                if bytes > Self::LIMIT - self.used {
+                    return Err("Expanded player aliases exceed 128 MiB".into());
+                }
+                self.used += bytes;
+                Ok(name.clone())
+            })
+            .collect()
+    }
+}
+
+pub fn resolve(c: &Connection, scores: &mut [Score]) -> Result<Vec<Account>, String> {
     resolve_accounts(c, scores, true)
 }
 pub(crate) fn resolve_accounts(
     c: &Connection,
     scores: &mut [Score],
     include_score_aliases: bool,
-) -> Vec<Account> {
+) -> Result<Vec<Account>, String> {
     let profiles = crate::player_profiles::cached(c);
     // Legacy lazer imports may have looked up a reused username and assigned
     // its current holder. A score cannot belong to an account created later.
@@ -108,6 +136,7 @@ pub(crate) fn resolve_accounts(
             owners.entry(norm(name)).or_default().insert(a.id);
         }
     }
+    let mut budget = AliasBudget::default();
     for score in scores {
         if score.player_id.is_none()
             && let Some(owners) = owners.get(&norm(&score.player))
@@ -125,13 +154,12 @@ pub(crate) fn resolve_accounts(
             score.player_aliases = Vec::new();
             continue;
         }
-        score.player_aliases = score
-            .player_id
-            .and_then(|id| accounts.get(&id))
-            .map(|a| a.aliases.clone())
-            .unwrap_or_else(|| vec![score.player.clone()]);
+        score.player_aliases = match score.player_id.and_then(|id| accounts.get(&id)) {
+            Some(account) => budget.copy(account.aliases.iter())?,
+            None => budget.copy(std::iter::once(&score.player))?,
+        };
     }
-    accounts.into_values().collect()
+    Ok(accounts.into_values().collect())
 }
 pub fn save(c: &Connection, mut account: Account) -> Result<(), String> {
     if account.id <= 1 || account.name.trim().is_empty() || account.aliases.len() > 64 {

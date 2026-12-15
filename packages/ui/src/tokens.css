@@ -1,6 +1,8 @@
 /* Source palettes are credited in THIRD_PARTY_NOTICES.md.
    Brand is the source accent. Primary and text roles are contrast adjusted. */
 :root {
+  --media-ink: #ffffff;
+  --media-shade: #080e1b;
   --radius: 0.625rem;
   --scrim: #120e1e85;
   --card-foreground: var(--foreground);

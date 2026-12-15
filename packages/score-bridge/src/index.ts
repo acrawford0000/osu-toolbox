@@ -1,10 +1,31 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import type { Score } from '@osu-toolbox/module-score-explorer/model';
+import type { Desktop } from '@osu-toolbox/module-score-explorer/desktop';
 
-// Browser previews have a sample. Only the native picker grants access to a file.
-export const library = isTauri()
+// Only explicit native dialogs grant access to new files or directories.
+async function bytes(command: string, args?: Record<string, unknown>) {
+  const data = await invoke<ArrayBuffer | number[]>(command, args);
+  return data instanceof ArrayBuffer ? data : Uint8Array.from(data).buffer;
+}
+
+export const library: Desktop | undefined = isTauri()
   ? {
-      open: () => invoke<Score[] | null>('choose_scores'),
-      cancel: () => invoke<void>('cancel_scores'),
+      open: () => invoke('choose_scores'),
+      cancel: () => invoke('cancel_scores'),
+      sources: () => invoke('score_sources'),
+      add: ({ kind, customSongs }) => invoke('score_add_source', { kind, customSongs }),
+      remove: (index) => invoke('score_remove_source', { index }),
+      snapshot: () => bytes('score_snapshot'),
+      scan: (mode) => invoke('score_scan', { mode }),
+      control: (action) => invoke('score_scan_control', { action }),
+      progress: () => invoke('score_progress'),
+      calculator: (calculator) => invoke('score_calculator', { calculator }),
+      controlCalculator: (action) => invoke('score_calculator_control', { action }),
+      prioritize: (ids) => invoke('score_prioritize', { ids }),
+      artwork: (id) => bytes('score_artwork', { id }),
+      track: (id) => bytes('score_track', { id }),
+      replays: (ids) => invoke('score_replays', { ids }),
+      check: (id) => invoke('score_online_replay', { id }),
+      exportReplay: (id, online) => invoke('score_export_replay', { id, online }),
+      csv: (csv) => invoke('score_save_csv', { csv }),
     }
   : undefined;

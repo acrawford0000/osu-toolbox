@@ -19,6 +19,48 @@ pub struct Availability {
     pub warning: Option<String>,
 }
 
+/// Path-free results for a page of scores from the last committed scan.
+#[derive(Serialize)]
+pub struct LocalReplays {
+    /// IDs with a matching, verified local recording.
+    pub available: Vec<String>,
+    /// An installation is offline or its replay index needs a rescan.
+    pub warning: bool,
+}
+
+impl crate::Profile {
+    /// Verify up to 100 local replays without reserving the writer or starting Realm.
+    ///
+    /// # Errors
+    /// Rejects oversized pages and unreadable score libraries.
+    pub fn local_replays(&self, ids: &[String]) -> Result<LocalReplays, crate::Error> {
+        if ids.len() > 100 {
+            return Err(crate::Error::Operation(
+                "Check at most 100 scores at a time".into(),
+            ));
+        }
+        let mut reader = open_read_only(&self.path)?;
+        let snapshot = reader.transaction().map_err(|e| e.to_string())?;
+        let warning = crate::sources::list(&snapshot)?.iter().any(|source| {
+            if !source.is_readable() {
+                return true;
+            }
+            if source.kind != "lazer" {
+                return false;
+            }
+            let root = Path::new(&source.root);
+            let install = crate::sources::key("lazer", root);
+            let saved = metadata(&snapshot, &format!("replay_stamp:{install}"));
+            !media_stamp(root).is_ok_and(|stamp| saved.as_ref() == Some(&stamp))
+        });
+        let matches = check_local(&snapshot, ids, None)?;
+        Ok(LocalReplays {
+            available: matches.available.into_iter().map(|item| item.id).collect(),
+            warning,
+        })
+    }
+}
+
 fn metadata(c: &Connection, key: &str) -> Option<String> {
     c.query_row("SELECT data FROM metadata WHERE key=?1", [key], |r| {
         r.get(0)
@@ -59,13 +101,17 @@ pub(crate) fn refresh_lazer_with_control(
         Err(errors.join("; "))
     }
 }
+fn media_stamp(root: &Path) -> Result<String, String> {
+    let stamp = library::stamp(&root.join("client.realm"))?;
+    Ok(format!("media-4:{}:{stamp}", root.display()))
+}
+
 fn refresh_one(path: &Path, root: &Path, control: &crate::scan::Controller) -> Result<(), String> {
     let mut c = library::db(path)?;
     table(&c)?;
     let install = crate::sources::key("lazer", root);
     let stamp_key = format!("replay_stamp:{install}");
-    let source = root.join("client.realm");
-    let fingerprint = format!("media-4:{}:{}", root.display(), library::stamp(&source)?);
+    let fingerprint = media_stamp(root)?;
     if metadata(&c, &stamp_key).as_deref() == Some(&fingerprint) {
         return Ok(());
     }
@@ -142,7 +188,7 @@ fn refresh_one(path: &Path, root: &Path, control: &crate::scan::Controller) -> R
     )
     .map_err(|e| e.to_string())?;
     control.checkpoint("Saving lazer media", total, total)?;
-    if format!("media-4:{}:{}", root.display(), library::stamp(&source)?) != fingerprint {
+    if media_stamp(root)? != fingerprint {
         return Err(
             "client.realm changed during replay indexing. Retry when saving finishes.".into(),
         );
@@ -456,6 +502,60 @@ pub(crate) mod tests {
         play.combo += 1;
         play.n100 += 1;
         assert!(verified(&path, &play).is_err());
+    }
+
+    #[test]
+    fn page_checks_keep_using_the_last_replay_index_while_the_writer_is_busy() {
+        let home = tempfile::tempdir().unwrap();
+        let game = tempfile::tempdir().unwrap();
+        let root = game.path();
+        let realm = root.join("client.realm");
+        fs::write(&realm, b"synthetic stamp").unwrap();
+        let profile = crate::Profile::open(home.path()).unwrap();
+        profile.add(crate::Installation::Lazer(root)).unwrap();
+        let c = library::db(profile.database()).unwrap();
+        table(&c).unwrap();
+        let play = score("lazer");
+        let install = crate::sources::key("lazer", root);
+        let file = root.join("files/recording");
+        fs::create_dir(root.join("files")).unwrap();
+        fs::write(&file, replay_bytes(&play, 30_000_019)).unwrap();
+        c.execute(
+            "INSERT INTO scores VALUES(?1,?2,NULL)",
+            params![play.id, serde_json::to_string(&play).unwrap()],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO replay_locations VALUES(?1,?2,?3)",
+            params![play.id, install, file.to_string_lossy()],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO metadata VALUES(?1,?2)",
+            params![
+                format!("replay_stamp:{install}"),
+                media_stamp(root).unwrap()
+            ],
+        )
+        .unwrap();
+
+        let _writer = profile.writer().unwrap();
+        c.execute_batch("BEGIN IMMEDIATE; DELETE FROM replay_locations;")
+            .unwrap();
+        let ids = [play.id];
+        let page = profile.local_replays(&ids).unwrap();
+        assert_eq!(
+            serde_json::to_value(page).unwrap(),
+            serde_json::json!({
+                "available": ids, "warning": false
+            })
+        );
+        fs::write(&realm, b"changed since last scan").unwrap();
+        let stale = profile.local_replays(&ids).unwrap();
+        assert!(stale.warning);
+        assert_eq!(stale.available, ids);
+        assert!(profile.local_replays(&vec![ids[0].clone(); 101]).is_err());
+        c.execute_batch("ROLLBACK;").unwrap();
     }
 
     #[test]

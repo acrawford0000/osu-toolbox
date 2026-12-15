@@ -5,6 +5,36 @@ use osu_media::{relative_asset, safe_file};
 use rusqlite::{Connection, OpenFlags, params};
 use std::path::{Path, PathBuf};
 
+const MAX_TRACK_BYTES: usize = 32 << 20;
+
+impl crate::Profile {
+    /// Read a selected play's local track without disclosing its storage path.
+    ///
+    /// A missing track returns `None`. The playback client decodes the media.
+    ///
+    /// # Errors
+    /// Rejects unknown plays, changed or oversized files and unrecognized media.
+    pub fn track_bytes(&self, id: &str) -> Result<Option<Vec<u8>>, crate::Error> {
+        let Some(track) = track_details(&self.path, id)? else {
+            return Ok(None);
+        };
+        let bytes = osu_media::read_file(&track.path, MAX_TRACK_BYTES)?;
+        // Lazer stores files by hash without an extension. An untrusted map's
+        // audio reference alone must not turn a file into a media response.
+        if bytes.starts_with(b"ID3")
+            || bytes.starts_with(b"OggS")
+            || bytes.starts_with(b"fLaC")
+            || matches!(bytes.as_slice(), [0xff, sync, ..] if sync & 0xe0 == 0xe0)
+            || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE"))
+            || bytes.get(4..12) == Some(b"ftypM4A ")
+        {
+            Ok(Some(bytes))
+        } else {
+            Err(crate::Error::Operation("Unrecognized audio file".into()))
+        }
+    }
+}
+
 #[cfg(test)]
 pub fn track(path: &Path, id: &str) -> Result<Option<PathBuf>, String> {
     track_details(path, id).map(|track| track.map(|track| track.path))
@@ -166,7 +196,8 @@ mod tests {
         std::fs::create_dir_all(second.join("files")).unwrap();
         let file = second.join("files/audio");
         std::fs::write(&file, b"fixture audio").unwrap();
-        let path = root.join("cache.sqlite");
+        let profile = crate::Profile::open(root).unwrap();
+        let path = profile.database().to_owned();
         let c = library::db(&path).unwrap();
         sources::save(
             &c,
@@ -200,6 +231,20 @@ mod tests {
             track(&path, "fixture").unwrap(),
             Some(file.canonicalize().unwrap())
         );
+        assert!(profile.track_bytes("fixture").is_err());
+        std::fs::write(&file, b"OggS example").unwrap();
+        assert_eq!(
+            profile.track_bytes("fixture").unwrap().as_deref(),
+            Some(b"OggS example".as_slice())
+        );
+        std::fs::File::create(&file)
+            .unwrap()
+            .set_len((MAX_TRACK_BYTES + 1) as u64)
+            .unwrap();
+        assert!(matches!(
+            profile.track_bytes("fixture"),
+            Err(crate::Error::Storage(e)) if e.kind() == std::io::ErrorKind::FileTooLarge
+        ));
         let outside = root.join("outside");
         std::fs::write(&outside, b"private file").unwrap();
         c.execute(
@@ -208,6 +253,7 @@ mod tests {
         )
         .unwrap();
         assert!(track(&path, "fixture").unwrap().is_none());
+        assert!(profile.track_bytes("fixture").unwrap().is_none());
         assert!(track(&path, "missing").is_err());
         drop(c);
     }

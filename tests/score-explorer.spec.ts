@@ -2,17 +2,14 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { sample } from '../modules/score-explorer/src/sample';
 import {
-  matching,
-  defaults,
-  indexScores,
-  mods,
-  months,
-  ordered,
-  summary,
-} from '../modules/score-explorer/src/model';
+  ScoreStore,
+  defaultFilters,
+  scoreMods,
+  type Query,
+} from '../packages/score-queries/src/index';
 
 const hosts = { toolbox: 'http://127.0.0.1:4420/', standalone: 'http://127.0.0.1:4422/' };
-
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 async function start(page: Page, host: keyof typeof hosts) {
   await page.goto(hosts[host]);
   if (host === 'toolbox') {
@@ -22,6 +19,38 @@ async function start(page: Page, host: keyof typeof hosts) {
   await expect(page.getByRole('banner')).toHaveCount(1);
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
 }
+test('compact launcher keeps focus during a background library load', async ({ page }) => {
+  await page.setViewportSize({ width: 480, height: 720 });
+  await page.addInitScript((play) => {
+    Object.assign(window, {
+      isTauri: true,
+      __TAURI_INTERNALS__: {
+        invoke(command: string) {
+          if (command !== 'choose_scores') throw Error('Unexpected command');
+          return new Promise((resolve) => {
+            window.addEventListener('finish-read', () => resolve([play]), { once: true });
+          });
+        },
+      },
+    });
+  }, sample()[4]!);
+  await start(page, 'toolbox');
+  await button(page, 'Open library').click();
+  await expect(button(page, 'Cancel')).toBeVisible();
+  await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+  const open = page.getByRole('link', { name: 'Open Score Explorer' });
+  await expect(page.getByRole('main')).toBeFocused();
+  await open.focus();
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-read')));
+  await expect
+    .poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.includes('managed'))))
+    .toBe(true);
+  await expect(open).toBeFocused();
+  await open.click();
+  await expect(page.getByRole('article')).toHaveCount(1);
+  await expect(page.getByRole('link', { name: 'Back to Toolbox' })).toBeVisible();
+});
+
 async function accessible(page: Page) {
   const check = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
@@ -30,65 +59,122 @@ async function accessible(page: Page) {
     check.violations.map((v) => [v.id, v.nodes.map((n) => [n.target, n.failureSummary])]),
   ).toEqual([]);
 }
-
+async function narrow(page: Page, width: number) {
+  await page.setViewportSize({ width, height: 420 });
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(width);
+}
 for (const host of ['toolbox', 'standalone'] as const) {
-  test(host + ' · filters, identity, linked plays and keyboard details', async ({ page }) => {
+  test(
+    host + ' · inspector, grid, table, pagination, focus and history share selection',
+    async ({ page }) => {
+      await page.setViewportSize({ width: 1560, height: 970 });
+      await start(page, host);
+      await button(page, 'Try sample').click();
+      const inspector = page.getByRole('complementary', { name: 'Selected play' });
+      const afterglow = page.getByRole('button', { name: /Inspect Afterglow/ });
+      await expect(inspector).toContainText('Afterglow');
+      await expect(page.getByRole('article')).toHaveCount(6);
+      await expect(afterglow).toHaveAttribute('aria-pressed', 'true');
+      await expect(inspector).toContainText('+41.6');
+      await expect(inspector).toContainText('+21.2');
+      await expect(inspector).toContainText('287.2');
+      await button(page, 'Details for Afterglow').click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toContainText('Hit judgments');
+      await expect(dialog).toContainText('3');
+      await expect(
+        dialog.getByRole('table', { name: 'Attempt history' }).getByRole('row'),
+      ).toHaveCount(4);
+      await page.keyboard.press('Escape');
+      await expect(button(page, 'Details for Afterglow')).toBeFocused();
+      await page.getByLabel('Compare against').selectOption('bestAccuracy');
+      await expect(inspector).toContainText('281.5');
+      await button(page, 'Close inspection panel').click();
+      await expect(page.getByRole('article')).toHaveCount(8);
+      await expect(afterglow).toBeFocused();
+      await expect(inspector).toContainText('281.5');
+      await button(page, 'Inspect play').click();
+      await expect(inspector).toContainText('281.5');
+      await button(page, 'Next page').press('Enter');
+      await expect(page.getByRole('article')).toHaveCount(2);
+      await expect(button(page, 'Previous page')).toBeFocused();
+      await expect(inspector).toContainText('Above the Alps');
+      await button(page, 'Table').click();
+      const active = page.getByRole('button', { name: /Inspect Above the Alps/ });
+      await expect(active).toHaveAttribute('aria-expanded', 'true');
+      await active.click();
+      await expect(active).toHaveAttribute('aria-expanded', 'false');
+      await button(page, 'Cards').click();
+      await expect(inspector).toContainText('Above the Alps');
+      await button(page, 'Previous page').click();
+      await expect(inspector).toContainText('Afterglow');
+      const search = page.getByRole('searchbox');
+      await search.fill('glow');
+      await expect(page.getByRole('article')).toHaveCount(1);
+      if (host === 'toolbox') {
+        await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+        await expect(page.getByRole('heading', { name: 'Tools' })).toBeVisible();
+        await page.goBack();
+        await expect(search).toHaveValue('glow');
+        await expect(inspector).toContainText('Afterglow');
+      } else await expect(page.getByText('Back to Toolbox')).toHaveCount(0);
+      await button(page, 'Pin for retry').click();
+      await page.getByRole('button', { name: /Retry list/ }).click();
+      await expect(page.getByText('Afterglow · Beyond')).toBeVisible();
+      await button(page, 'Open play').click();
+      await expect(inspector).toContainText('Afterglow');
+      await button(page, 'Progression').click();
+      await expect(page.getByRole('table', { name: 'Monthly progress' })).toContainText('2026-10');
+      await button(page, 'Compare players').click();
+      await button(page, 'Include unmatched').click();
+      await expect(page.getByRole('table', { name: 'Player comparisons' })).toContainText(
+        'Afterglow',
+      );
+      await button(page, 'Close library').click();
+      await expect(button(page, 'Try sample')).toBeVisible();
+    },
+  );
+  test(host + ' · source aliases, filters, saved search and CSV', async ({ page }) => {
     await start(page, host);
-    await page.getByRole('button', { name: 'Try sample' }).click();
-    const table = page.getByRole('table', { name: 'Matching scores' });
-    await expect(table.getByRole('row')).toHaveCount(11);
-    const next = page.getByRole('button', { name: 'Next' });
-    const previous = page.getByRole('button', { name: 'Previous' });
-    await next.press('Enter');
-    await expect(table.getByRole('row')).toHaveCount(7);
-    await expect(previous).toBeFocused();
-    await previous.press('Enter');
-    await expect(next).toBeFocused();
-    await next.click();
-    await page.getByLabel('Sort by').selectOption('accuracy');
-    await expect(table.getByRole('row').nth(1)).toContainText('100.00%');
-    const search = page.getByRole('searchbox');
-    await search.fill('hoshi NAMI');
-    await expect(table.getByRole('row')).toHaveCount(3);
+    await button(page, 'Try sample').click();
+    await page.getByRole('searchbox').fill('no results');
+    await button(page, 'Reset filters').click();
+    await expect(page.getByRole('searchbox')).toBeFocused();
+    await page.getByRole('searchbox').fill('hoshi NAMI');
+    await expect(page.getByRole('article')).toHaveCount(2);
     await page.getByLabel('Source', { exact: true }).selectOption('lazer');
-    await expect(table.getByRole('row')).toHaveCount(2);
-    await expect(table).toContainText('stable + lazer');
-    await page.getByLabel('Source', { exact: true }).selectOption('stable');
-    await page.getByLabel('Player', { exact: true }).selectOption('Rin');
+    await expect(page.getByRole('article')).toHaveCount(1);
+    await expect(page.getByRole('article')).toContainText('stable + lazer');
+    await page.getByLabel('Player', { exact: true }).selectOption('name:rin');
     await page.getByLabel('Mode', { exact: true }).selectOption('0');
-    await page.getByLabel('Result', { exact: true }).selectOption('miss');
-    await expect(table.getByRole('row')).toHaveCount(2);
-    const details = page.getByRole('button', { name: /Details for 星の波/ });
-    await details.press('Enter');
-    await expect(page.getByRole('dialog')).toHaveAccessibleName('星の波');
-    await expect(page.getByRole('table', { name: 'Hit judgments' })).toContainText('Misses');
-    await page.keyboard.press('Escape');
-    await expect(details).toBeFocused();
-    if (host === 'toolbox') {
-      await details.press('Enter');
-      await expect(page.getByRole('dialog')).toBeVisible();
-      await page.goBack();
-      await expect(page.getByRole('dialog')).toHaveCount(0);
-      await expect(page.getByRole('main')).toBeFocused();
-      await page.goForward();
-      await expect(search).toHaveValue('hoshi NAMI');
-      await page.getByRole('link', { name: 'Tools', exact: true }).click();
-      await page.goBack();
-      await expect(search).toHaveValue('hoshi NAMI');
-    }
-    await page.getByRole('button', { name: 'Monthly' }).click();
-    await expect(
-      page.getByRole('table', { name: 'Monthly progress' }).getByRole('row'),
-    ).toHaveCount(2);
-    await search.fill('no results');
+    await button(page, 'Filters').click();
+    await page.getByLabel('Result', { exact: true }).selectOption('oneMiss');
+    await button(page, 'Done').click();
+    await button(page, 'Saved searches').click();
+    await page.getByLabel('Search name').fill('My picks');
+    await button(page, 'Save current search').click();
+    await button(page, 'Done').click();
+    await page.getByRole('searchbox').fill('zzz');
     await expect(page.getByText('No matching plays')).toBeVisible();
-    await page.getByRole('button', { name: 'Reset filters' }).click();
-    await expect(search).toBeFocused();
-    await expect(page.getByRole('table', { name: 'Monthly progress' })).toContainText('2026-06');
-    await page.getByRole('button', { name: 'Close library' }).click();
-    await expect(page.getByRole('button', { name: 'Try sample' })).toBeVisible();
+    await button(page, 'Saved searches').click();
+    await button(page, 'My picks').click();
+    await expect(page.getByRole('article')).toContainText('星の波');
+    await button(page, 'Export').click();
+    const file = page.waitForEvent('download');
+    await button(page, 'Export CSV').click();
+    expect((await file).suggestedFilename()).toBe('scores.csv');
+    await button(page, 'Done').click();
+    await button(page, 'Table').click();
+    await page.getByLabel('Sort by').selectOption('accuracy');
+    await button(page, 'Sort ascending').click();
+    await expect(
+      page
+        .getByRole('columnheader', { name: 'Accuracy' })
+        .filter({ has: page.getByRole('button', { name: 'Accuracy' }) }),
+    ).toHaveAttribute('aria-sort', 'ascending');
   });
-
   test(
     host + ' · picker cancellation, replacement error, retry and an empty library',
     async ({ page }) => {
@@ -133,6 +219,7 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await page.setViewportSize({ width: 480, height: 720 });
       await start(page, host);
       await page.getByRole('button', { name: 'Open library' }).click();
+      await page.getByRole('button', { name: 'Table', exact: true }).click();
       const table = page.getByRole('table', { name: 'Matching scores' });
       await expect(table).toContainText('osu!mania');
       await expect(table).toContainText('—');
@@ -160,31 +247,34 @@ for (const host of ['toolbox', 'standalone'] as const) {
 
 for (const colorScheme of ['dark', 'light'] as const) {
   test(
-    'Score Explorer · ' + colorScheme + ' · responsive table and accessible dialogs',
+    'Score Explorer · ' +
+      colorScheme +
+      ' · responsive layouts, keyboard details and accessible dialogs',
     async ({ page }) => {
       await page.emulateMedia({ colorScheme });
+      await page.setViewportSize({ width: 1560, height: 970 });
       await start(page, 'standalone');
-      await page.getByRole('button', { name: 'Try sample' }).click();
-      await expect(page.getByRole('table')).toBeVisible();
+      await button(page, 'Try sample').click();
+      await expect(page.getByRole('table', { name: 'Attempt comparison' })).toContainText('+21.2');
       await page.evaluate(() => document.fonts.ready);
       await page.mouse.move(0, 0);
-      const filterTop = await page
-        .getByRole('searchbox')
-        .evaluate((el) => el.getBoundingClientRect().top);
-      expect(
-        await page.getByLabel('Sort by').evaluate((el) => el.getBoundingClientRect().top),
-      ).toBe(filterTop);
       if (process.platform === 'win32')
         await expect(page).toHaveScreenshot('explorer-' + colorScheme + '.png', { fullPage: true });
       await accessible(page);
-      await page.setViewportSize({ width: 375, height: 725 });
-      await expect(page.getByRole('region', { name: 'Matching scores' })).toHaveAttribute(
-        'tabindex',
-        '0',
-      );
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-        375,
-      );
+      await narrow(page, 480);
+      const fifth = page.getByRole('button', { name: /Inspect In the Canopy/ });
+      await fifth.click();
+      await expect(button(page, 'Back to results')).toBeVisible();
+      await button(page, 'Back to results').click();
+      await expect(fifth).toBeFocused();
+      await expect(fifth).toBeInViewport();
+      await button(page, 'Table').click();
+      await narrow(page, 375);
+      const region = page.getByRole('region', { name: 'Matching scores' });
+      await expect(region).toHaveAttribute('tabindex', '0');
+      await region.focus();
+      await page.keyboard.press('ArrowRight');
+      await expect.poll(() => region.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
       await accessible(page);
       await page
         .getByRole('button', { name: /Details for/ })
@@ -192,28 +282,35 @@ for (const colorScheme of ['dark', 'light'] as const) {
         .click();
       await expect(page.getByRole('dialog')).toBeVisible();
       await accessible(page);
+      await page.keyboard.press('Escape');
+      await narrow(page, 240);
     },
   );
 }
 
 test('projection · near misses, null ordering and UTC coverage match the source rules', () => {
+  const worker = new ScoreStore();
   const plays = sample();
-  const rows = indexScores(plays);
-  expect(mods(plays[2]!)).toBe('NC');
-  expect(matching(rows, { ...defaults, result: 'combo' }).map((r) => r.score.id)).toEqual([
-    'sample-2',
-  ]);
-  expect(matching(rows, { ...defaults, result: 'near' }).map((r) => r.score.id)).toContain(
-    'sample-0',
-  );
-  expect(matching(rows, { ...defaults, result: 'fc' }).every((row) => row.score.fc)).toBe(true);
-  const sorted = ordered(rows, 'pp');
-  expect(sorted.at(-1)?.score.pp).toBeNull();
-  expect(summary(rows).known).toBe(15);
-  const edge = indexScores([
-    { ...plays[0]!, date: '2026-03-01T00:10:00+01:00', accuracy: null, pp: null },
-  ]);
-  expect(months(edge)).toMatchObject([
-    { month: '2026-02', count: 1, known: 0, ppKnown: 0, best: null, average: null },
+  worker.closed(plays);
+  const q: Query = {
+    requestId: 1,
+    filters: { ...defaultFilters, mode: '' },
+    page: 0,
+    size: 30,
+    metric: 'pp',
+    bucket: 'month',
+    unique: false,
+    progression: true,
+  };
+  const result = (preset = 'all') => worker.query({ ...q, filters: { ...q.filters, preset } });
+  expect(scoreMods(worker.lookup(['sample-2'])[0]!)).toBe('NC');
+  expect(result('comboChoke').ids).toEqual(['sample-2']);
+  expect(result('ssChoke').ids).toContain('sample-0');
+  expect(result('fc').rows.every((row) => row.fc)).toBe(true);
+  expect(result().rows.at(-1)?.pp).toBeNull();
+  expect(result().coverage.reduce((n, row) => n + row.known, 0)).toBe(15);
+  worker.closed([{ ...plays[0]!, date: '2026-03-01T00:10:00+01:00', accuracy: null, pp: null }]);
+  expect(result().coverage).toMatchObject([
+    { period: '2026-02', count: 1, known: 0, ppKnown: 0, best: null, average: null },
   ]);
 });

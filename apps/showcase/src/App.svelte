@@ -18,6 +18,7 @@
     StateView,
   } from '@osu-toolbox/ui';
   import Controls from './Controls.svelte';
+  import Workspace from './Workspace.svelte';
 
   const pages = [
     { id: 'components', name: 'Components', icon: 'Blocks' },
@@ -68,6 +69,7 @@
         </StateView>
       </Panel>
     </Layout>
+    <Workspace />
     <Panel title="Program identity">
       <Layout kind="between">
         <Brand name={demo} />

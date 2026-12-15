@@ -40,8 +40,7 @@ fn options(songs: &Path) -> Options {
             player: Some("Friend".into()),
             player_label: Some("Friend".into()),
         }),
-        client_id: String::new(),
-        client_secret: String::new(),
+        api: default_api(),
     }
 }
 fn server(
@@ -117,8 +116,6 @@ fn local_http(o: &Options, base: &str) -> Http {
         .timeout(Duration::from_secs(5))
         .build()
         .unwrap();
-    h.oauth = format!("{base}/oauth");
-    h.api = format!("{base}/lookup");
     h.mirror = format!("{base}/download");
     h
 }
@@ -245,15 +242,15 @@ fn api_fallback_uses_checksum_oauth_and_caches_ids_without_saving_credentials() 
         (200, "", zip),
     ]);
     let mut o = options(&songs);
-    o.client_id = "123".into();
-    o.client_secret = "test-client-secret".into();
+    o.api = osu_api::OsuApi::fixture(base.rsplit_once(':').unwrap().1.parse().unwrap());
+    o.api.connect("123", "test-client-secret".into()).unwrap();
     let ctl = Arc::new(Controller::default());
     run_http(&cache, o.clone(), ctl.clone(), local_http(&o, &base)).unwrap();
     worker.join().unwrap();
     let requests = requests.lock().unwrap();
-    assert!(requests[0].starts_with("POST /oauth "));
+    assert!(requests[0].starts_with("POST /oauth/token "));
     assert!(requests[0].contains("grant_type=client_credentials"));
-    assert!(requests[1].starts_with(&format!("GET /lookup?checksum={hash} ")));
+    assert!(requests[1].starts_with(&format!("GET /api/v2/beatmaps/lookup?checksum={hash} ")));
     assert!(
         requests[1]
             .to_ascii_lowercase()
@@ -375,8 +372,7 @@ fn paused_batch_resumes_original_revisions_and_destination_after_restart() {
             player: Some("Other player".into()),
             player_label: Some("Other player".into()),
         }),
-        client_id: String::new(),
-        client_secret: String::new(),
+        api: default_api(),
     };
     run(&path, automatic, resumed.clone()).unwrap();
     assert_eq!(
@@ -457,7 +453,7 @@ fn older_queue_preserves_retryable_jobs_at_its_last_destination() {
         "clientSecret": "from payload",
     }))
     .unwrap();
-    assert!(opts.client_secret.is_empty());
+    assert!(!opts.api.status().unwrap().saved);
     let (c, songs) = prepare(&path, &opts, &ctl).unwrap().unwrap();
     assert_eq!(pending_jobs(&c, &songs).unwrap(), [pending, interrupted]);
     drop(c);

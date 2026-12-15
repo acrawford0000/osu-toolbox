@@ -20,6 +20,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         "Friend".into(),
         vec!["Old Name".into()],
     ))?;
-    std::io::stdout().lock().write_all(&profile.snapshot()?)?;
+    std::io::stdout()
+        .lock()
+        .write_all(&profile.worker_snapshot()?)?;
     Ok(())
 }

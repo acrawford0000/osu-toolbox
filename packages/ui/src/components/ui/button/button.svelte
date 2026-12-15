@@ -13,12 +13,14 @@
         secondary:
           'bg-secondary text-secondary-foreground hover:shadow-sm hover:ring-2 hover:ring-ring/40',
         ghost: 'hover:bg-muted hover:text-foreground',
+        media: 'text-left justify-start hover:text-primary',
         destructive: 'bg-destructive/10 hover:bg-destructive/15 text-destructive',
       },
       size: {
         default: 'h-9 px-3.5',
         sm: 'h-8 gap-1.5 px-3 text-xs',
         lg: 'h-10 px-5',
+        auto: 'h-auto py-0.5 px-1',
         'icon-sm': 'size-8',
       },
     },

@@ -83,7 +83,7 @@ fn display_mods(mods: &Value) -> String {
 fn safe_store_file(root: &Path, file: Option<&str>) -> Option<PathBuf> {
     osu_media::safe_file(&root.join("files"), Path::new(file?))
 }
-fn matches_map(bytes: &[u8], sha: &str, md5: &str) -> bool {
+pub(crate) fn matches_map(bytes: &[u8], sha: &str, md5: &str) -> bool {
     (!sha.is_empty() || !md5.is_empty())
         && (sha.is_empty() || sha.eq_ignore_ascii_case(&format!("{:x}", Sha256::digest(bytes))))
         && (md5.is_empty() || md5.eq_ignore_ascii_case(&format!("{:x}", md5::compute(bytes))))

@@ -1,10 +1,10 @@
 //! Schedule distinct beatmap revisions and commit bounded batches on one writer.
 use super::{Cached, Controller, ENGINE, Map, Phase, calculate_cached, input, lock};
-use crate::{library, maps};
+use crate::{lazer, library, maps, sources};
 use rusqlite::{Connection, OpenFlags, params};
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
-    path::Path,
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::Ordering,
@@ -177,15 +177,19 @@ impl Controller {
             if saved.get(&score.id) == Some(&key) {
                 continue;
             }
-            groups
-                .entry(score.map_hash.to_ascii_lowercase())
-                .or_default()
-                .push(Job {
-                    score,
-                    score_json,
-                    extra,
-                    key,
-                });
+            // SHA-only hashes also name physical files. Keep the exact spelling
+            // supplied by Realm on case-sensitive stores. Indexed MD5s are lower case.
+            let revision = if score.map_hash.len() == 64 {
+                score.map_hash.clone()
+            } else {
+                score.map_hash.to_ascii_lowercase()
+            };
+            groups.entry(revision).or_default().push(Job {
+                score,
+                score_json,
+                extra,
+                key,
+            });
         }
         Ok(groups)
     }
@@ -202,6 +206,7 @@ impl Controller {
             .busy_timeout(Duration::from_secs(20))
             .map_err(|e| e.to_string())?;
         let roots = maps::media_roots(&reader)?;
+        let lazer_roots = configured_lazer_roots(&reader)?;
         loop {
             let group = {
                 let mut work = lock(pending);
@@ -217,7 +222,7 @@ impl Controller {
             let Some((Group { hash, mut jobs }, priority)) = group else {
                 return Ok(());
             };
-            let bytes = map_bytes(&reader, &roots, &hash)?;
+            let bytes = map_bytes(&reader, &roots, &lazer_roots, &hash)?;
             let Some(mut map) = bytes.as_deref().and_then(|b| Map::new(b).ok()) else {
                 let batch = Batch {
                     missing: jobs.len(),
@@ -310,11 +315,29 @@ fn prioritize_jobs(jobs: &mut [Job], ids: &[String]) {
     }
 }
 
+fn configured_lazer_roots(c: &Connection) -> Result<Vec<PathBuf>, String> {
+    Ok(sources::list(c)?
+        .into_iter()
+        .filter(|source| source.kind == "lazer" && source.available())
+        .map(|source| PathBuf::from(source.root))
+        .collect())
+}
+
 fn map_bytes(
     c: &Connection,
-    roots: &std::collections::HashSet<std::path::PathBuf>,
+    roots: &HashSet<PathBuf>,
+    lazer_roots: &[PathBuf],
     hash: &str,
 ) -> Result<Option<Vec<u8>>, String> {
+    // The shared index uses MD5. SHA-only lazer scores instead identify the
+    // exact object in a registered content store. Never trust its name alone.
+    if hash.len() == 64 {
+        return Ok(lazer_roots.iter().find_map(|root| {
+            let file = osu_lazer::store_file(root, hash)?;
+            let bytes = osu_media::read_map(&file).ok()?;
+            lazer::matches_map(&bytes, hash, "").then_some(bytes)
+        }));
+    }
     let mut paths = c
         .prepare_cached(
             "SELECT root,path FROM beatmap_files WHERE hash=?1 AND present=1 ORDER BY path",
@@ -326,7 +349,7 @@ fn map_bytes(
         let path: String = row.get(1).map_err(|e| e.to_string())?;
         if let Some(bytes) = maps::resolve_cached(roots, Some(&root), Path::new(&path))
             .and_then(|p| osu_media::read_map(&p).ok())
-            .filter(|b| format!("{:x}", md5::compute(b)) == hash)
+            .filter(|b| lazer::matches_map(b, "", hash))
         {
             return Ok(Some(bytes));
         }
@@ -385,6 +408,42 @@ fn commit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sha_only_lookup_uses_registered_lazer_stores_and_skips_mismatched_files() {
+        use sha2::{Digest, Sha256};
+        use std::fs;
+
+        let dir = tempfile::tempdir().unwrap();
+        let c = library::db(&dir.path().join("library.sqlite")).unwrap();
+        let bytes = b"osu file format v14\n[Metadata]\nTitle:Fixture\n";
+        let sha = format!("{:x}", Sha256::digest(bytes));
+        let stable = dir.path().join("stable");
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        let write_map = |root: &Path, data: &[u8]| {
+            let folder = root.join("files").join(&sha[..1]).join(&sha[..2]);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join(&sha), data).unwrap();
+        };
+        write_map(&stable, bytes);
+        write_map(&first, b"wrong revision");
+        write_map(&second, bytes);
+        sources::remember(&c, "stable", &stable, None).unwrap();
+        sources::remember(&c, "lazer", &first, None).unwrap();
+        let lookup = || {
+            map_bytes(
+                &c,
+                &maps::media_roots(&c).unwrap(),
+                &configured_lazer_roots(&c).unwrap(),
+                &sha,
+            )
+            .unwrap()
+        };
+        assert!(lookup().is_none());
+        sources::remember(&c, "lazer", &second, None).unwrap();
+        assert_eq!(lookup().as_deref(), Some(bytes.as_slice()));
+    }
 
     fn job(id: &str) -> Job {
         let mut score = crate::replays::tests::score("stable");

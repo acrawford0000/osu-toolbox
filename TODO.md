@@ -23,14 +23,20 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Reproduce PP and FC estimates with pinned calculation versions, mod settings and invalidation. Verify alias merging, duplicate plays and unavailable metrics.
 - [x] Port the headless search and analysis worker and exercise it with a real [Rust import](docs/score-explorer-backend.md). Include progression, account linking, comparison, retry, filtering, CSV and clipboard data.
 - [x] Run usage-first and screenshot reviews against the Tauri original. Prepare [three same-data mockups](docs/score-explorer-design.md).
-- [ ] Record the user's explicit choice before changing the desktop interface.
-- [ ] Connect the approved layout to the full native snapshot, source picker, background controls, advanced filters, saved searches, keyboard selection, retry lists, comparison, charts, audio and artwork, CSV and copy workflows.
+- [x] Record the [approved design](docs/score-explorer-design.md) with B as default, A when closed and C as the table view.
+- [x] Connect the approved views to the native snapshot, source picker, background controls, advanced filters, saved searches, keyboard selection, retry list, comparison, progression table, audio and artwork, CSV and copy workflows.
+- [x] Return to the launcher from the combined app without losing the session. Keep the standalone program independent. Exercise both Windows hosts with synthetic imports.
+- [ ] Finish progression charts, richer retry lists, account linking and missing-map recovery. Keep the progression table accessible and preserve the local workflow when offline.
 - [ ] Transfer existing history and saved work only through an explicit preview and verified recovery path. Never migrate credentials automatically. Keep the legacy reader.
 - [ ] Validate pause, cancellation, resume, partial failures, offline operation, downloads, credentials, privacy and transfer of existing settings before retiring any old path.
 - [ ] Compare native cold startup, idle RAM, scan throughput, time to first results, large-library scrolling, memory and binary size. Use the same fixtures and hardware. Record unsupported behavior and regression thresholds.
 
 ## Additional programs and distribution
 
+- [x] Share [one optional osu! connection](docs/shared-api.md) across desktop programs and register its commands in the new-program template.
+- [ ] Test live authentication and credential rotation across two processes with a disposable account. Measure aggregate request pacing and coordinate quotas before enabling simultaneous bulk requests.
+- [x] Build independent Windows release executables for Toolbox and Score Explorer.
+- [ ] Redesign the Toolbox launcher for a large program catalog. Review navigation, quick search, favorites and recent programs with three mockups before choosing a layout.
 - [ ] Use Collection Manager as the second consumer. Reuse beatmap lookup and database adapters. Preview edits, back up before writes and test restore.
 - [ ] Consider a replay viewer, skin editor, beatmap explorer, practice tools and playstyle analysis as independent programs. Validate demand separately.
 - [ ] Add shared preferences and module management when real workflows require them. Preserve program-specific databases by default. Integrate features directly without launching separate executables.
@@ -39,6 +45,6 @@ Checked items have working code or a recorded review. Update this list when a ca
 
 ## Experiments after parity
 
-- [ ] Compare Slint against the same Svelte/Tauri workflow and existing egui/Nuklear experiments. Measure startup, idle memory, 20,000 maps, filtering, charts, accessibility and development effort.
+- [ ] Build a Slint version for native performance. Compare it against the same Svelte/Tauri workflow and existing egui/Nuklear experiments. Measure startup, idle memory, 20,000 maps, filtering, charts, accessibility and development effort.
 - [ ] Trial a command palette when the catalog grows. Measure time to find an unfamiliar tool.
 - [ ] For a web edition, share the feature packages with a static SvelteKit host. Run Rust/WASM in workers with local file selection and IndexedDB. Test native/browser output parity before publishing. Keep accounts and sync optional.

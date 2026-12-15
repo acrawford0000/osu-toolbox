@@ -12,6 +12,7 @@ layer = "desktop"
 tauri-build.workspace = true
 
 [dependencies]
+api-bridge.workspace = true
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true
 score-bridge.workspace = true

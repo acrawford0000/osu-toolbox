@@ -5,10 +5,13 @@
   "type": "module",
   "exports": {
     ".": "./src/Program.svelte",
+    "./desktop": "./src/desktop.ts",
     "./model": "./src/model.ts"
   },
   "dependencies": {
+    "@osu-toolbox/api-bridge": "workspace:*",
     "@osu-toolbox/ui": "workspace:*",
+    "@osu-toolbox/score-queries": "workspace:*",
     "svelte": "catalog:"
   }
 }

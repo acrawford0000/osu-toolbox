@@ -3,9 +3,6 @@ fn open_browser(address: &str) -> Result<(), String> {
     opener::open_browser(address)
         .map_err(|_| "Could not open the osu! page in your browser.".into())
 }
-pub fn open_registration() -> Result<(), String> {
-    open_browser("https://osu.ppy.sh/home/account/edit#new-oauth-application")
-}
 pub fn score_url(id: &str, mode: u8, legacy: bool) -> Result<String, String> {
     if !id.bytes().all(|b| b.is_ascii_digit())
         || !id

@@ -1,7 +1,7 @@
 //! Typed native operations. Never register a general-purpose service dispatcher with a webview.
 use crate::{
-    Control, Error, Profile, api_settings, audio, calculators, downloads, library, links,
-    online_replays, player_profiles, players, profile::encode, replay_actions, replays,
+    Control, Error, Profile, audio, calculators, downloads, library, links, online_replays,
+    player_profiles, players, profile::encode, replay_actions, replays,
 };
 use serde::Serialize;
 use std::{
@@ -99,20 +99,19 @@ impl Profile {
                 encode(&())
             }
             Register => {
-                api_settings::open_registration()?;
+                osu_api::OsuApi::register().map_err(|error| error.to_string())?;
                 encode(&())
             }
-            Connect(client_id, client_secret) => encode(&api_settings::connect(
-                path,
-                &self.online,
-                online_replays::Credentials {
-                    client_id,
-                    client_secret,
-                },
-            )?),
-            Restore => encode(&api_settings::restore(path, &self.online)?),
-            Disconnect => encode(&api_settings::disconnect(path, &self.online)?),
-            Forget => encode(&api_settings::forget(path, &self.online)?),
+            Connect(client_id, client_secret) => encode(
+                &self
+                    .online
+                    .api
+                    .connect(&client_id, client_secret)
+                    .map_err(|e| e.to_string())?,
+            ),
+            Restore => encode(&self.online.api.restore().map_err(|e| e.to_string())?),
+            Disconnect => encode(&self.online.api.disconnect().map_err(|e| e.to_string())?),
+            Forget => encode(&self.online.api.forget().map_err(|e| e.to_string())?),
             Replays(ids) => {
                 if ids.len() > 100 {
                     return Err(Error::Operation(
@@ -285,18 +284,12 @@ impl Profile {
         };
         let options = downloads::Options {
             request,
-            client_id: String::new(),
-            client_secret: String::new(),
+            api: self.online.api.clone(),
         };
         self.calculations.stop_and_wait();
         self.downloads.running.store(true, Ordering::Release);
         self.downloads.pause.store(false, Ordering::Release);
-        let outcome = downloads::run_with_service(
-            &self.path,
-            options,
-            self.downloads.clone(),
-            Some(&self.online),
-        );
+        let outcome = downloads::run(&self.path, options, self.downloads.clone());
         downloads::finish(&self.downloads, outcome.clone());
         self.restart_calculator()?;
         Ok(outcome?)

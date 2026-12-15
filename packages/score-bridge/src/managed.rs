@@ -1,0 +1,700 @@
+//! Shared native operations for the managed Score Explorer library.
+//! Each Tauri application owns one lazy profile. Only native dialogs supply paths.
+use score_engine::{
+    Calculator, Client, Control, Error, Installation, LocalReplays, Profile, Report, Scan, Service,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    io::{ErrorKind, Write},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+use tauri::{Manager, Window, ipc::Response};
+use tauri_plugin_dialog::DialogExt;
+
+type Reply<T> = Result<T, &'static str>;
+const STORAGE: &str = "Could not open the local score library. Check your app data folder.";
+const PICKER_BUSY: &str = "Finish the open folder or file selection first.";
+const LOCAL_ONLY: &str = "Choose a local file or folder.";
+
+/// Per-application profile and limits on concurrent native dialogs and media reads.
+#[derive(Default)]
+pub struct Managed {
+    profile: Mutex<Option<Arc<Profile>>>,
+    picker: Mutex<()>,
+    media: Mutex<()>,
+    replay_reader: Mutex<()>,
+}
+
+impl Managed {
+    fn open(&self, home: &Path) -> Reply<Arc<Profile>> {
+        let mut slot = self.profile.lock().map_err(|_| STORAGE)?;
+        if let Some(profile) = slot.as_ref() {
+            return Ok(Arc::clone(profile));
+        }
+        let profile = Arc::new(Profile::open(home).map_err(safe_error(STORAGE))?);
+        // Recheck the local calculation backlog, respecting any saved hold.
+        profile.calculate().map_err(safe_error(STORAGE))?;
+        *slot = Some(Arc::clone(&profile));
+        Ok(profile)
+    }
+}
+
+// Internal errors can contain paths, SQL, or server diagnostics. Only static
+// messages and explicitly selected response fields may cross this boundary.
+fn safe_error(fallback: &'static str) -> impl FnOnce(Error) -> &'static str {
+    move |error| match error {
+        Error::Busy => "Wait for the active library operation to finish and try again.",
+        Error::Locked => "Close the other window using this profile and try again.",
+        Error::Unmanaged => "This local profile is unrecognized or contains linked files.",
+        Error::Storage(_) | Error::Operation(_) => fallback,
+    }
+}
+
+async fn blocking<T: Send + 'static>(
+    window: Window,
+    task: impl FnOnce(&Managed, &Window) -> Reply<T> + Send + 'static,
+) -> Reply<T> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = window.try_state::<Managed>().ok_or(STORAGE)?;
+        task(&state, &window)
+    })
+    .await
+    .map_err(|_| "The score worker stopped. Try again.")?
+}
+
+async fn library<T: Send + 'static>(
+    window: Window,
+    task: impl FnOnce(&Profile, &Managed, &Window) -> Reply<T> + Send + 'static,
+) -> Reply<T> {
+    blocking(window, move |state, window| {
+        let home = window.path().app_local_data_dir().map_err(|_| STORAGE)?;
+        let profile = state.open(&home)?;
+        task(&profile, state, window)
+    })
+    .await
+}
+
+fn folder(window: &Window, title: &str) -> Reply<Option<PathBuf>> {
+    window
+        .dialog()
+        .file()
+        .set_parent(window)
+        .set_title(title)
+        .blocking_pick_folder()
+        .map(|selection| selection.into_path().map_err(|_| LOCAL_ONLY))
+        .transpose()
+}
+
+/// Public description in the same order as the profile's installation list.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Source {
+    kind: Client,
+    custom_songs: bool,
+    available: bool,
+}
+
+fn sources(profile: &Profile) -> Reply<Vec<Source>> {
+    profile
+        .sources()
+        .map_err(safe_error(STORAGE))?
+        .into_iter()
+        .map(|source| {
+            let kind = match source.kind.as_str() {
+                "stable" => Client::Stable,
+                "lazer" => Client::Lazer,
+                _ => return Err("An installed client is not supported."),
+            };
+            Ok(Source {
+                kind,
+                custom_songs: source.songs.is_some(),
+                available: source.is_readable(),
+            })
+        })
+        .collect()
+}
+
+/// List configured installations, including offline drives.
+///
+/// # Errors
+/// Returns a path-free message if the profile cannot be read.
+#[tauri::command]
+pub async fn score_sources(window: Window) -> Reply<Vec<Source>> {
+    library(window, |profile, _, _| sources(profile)).await
+}
+
+/// Add or update one installation. Cancelling either dialog leaves it unchanged.
+///
+/// # Errors
+/// Rejects unavailable storage, conflicting edits and invalid installations.
+#[tauri::command]
+pub async fn score_add_source(window: Window, kind: Client, custom_songs: bool) -> Reply<bool> {
+    library(window, move |profile, state, window| {
+        let _dialog = state.picker.try_lock().map_err(|_| PICKER_BUSY)?;
+        let (title, failure) = match kind {
+            Client::Stable => (
+                "Choose the osu!stable folder containing scores.db",
+                "Check that scores.db is readable and the Songs folder is available.",
+            ),
+            Client::Lazer if custom_songs => {
+                return Err("Custom Songs folders are for stable only.");
+            }
+            Client::Lazer => (
+                "Choose the osu!lazer folder containing client.realm",
+                "Select an unlinked osu!lazer folder with a readable client.realm.",
+            ),
+        };
+        let Some(root) = folder(window, title)? else {
+            return Ok(false);
+        };
+        let songs = if custom_songs {
+            let Some(songs) = folder(window, "Choose the custom Songs folder")? else {
+                return Ok(false);
+            };
+            Some(songs)
+        } else {
+            None
+        };
+        let source = match kind {
+            Client::Stable => Installation::Stable(&root, songs.as_deref()),
+            Client::Lazer => Installation::Lazer(&root),
+        };
+        profile.add(source).map_err(safe_error(failure))?;
+        Ok(true)
+    })
+    .await
+}
+
+/// Stop scanning a zero-based installation index while preserving imported plays.
+///
+/// # Errors
+/// Rejects unknown indices, active edits and storage failures.
+#[tauri::command]
+pub async fn score_remove_source(window: Window, index: usize) -> Reply<()> {
+    library(window, move |profile, state, _| {
+        let _edit = state.picker.try_lock().map_err(|_| PICKER_BUSY)?;
+        profile.remove(index).map_err(safe_error(
+            "Could not remove that folder. Refresh the source list.",
+        ))
+    })
+    .await
+}
+
+/// Transfer a complete UTF-8 history as binary data directly to the query worker.
+///
+/// # Errors
+/// Rejects active writes, unreadable profiles and snapshots above 64 MiB.
+#[tauri::command]
+pub async fn score_snapshot(window: Window) -> Reply<Response> {
+    library(window, |profile, _, _| {
+        profile
+            .worker_snapshot()
+            .map(Response::new)
+            .map_err(|error| match error {
+                Error::Storage(e) if e.kind() == ErrorKind::FileTooLarge => {
+                    "This history exceeds the 64 MiB display limit. Your local data is preserved."
+                }
+                other => safe_error("Could not read the local score history.")(other),
+            })
+    })
+    .await
+}
+
+fn public_report(mut report: Report) -> Report {
+    for error in &mut report.errors {
+        // The engine prefixes each folder failure with client and position.
+        // Preserve those fields only when they parse as the expected values.
+        let Some((prefix, cause)) = error.split_once(" — ") else {
+            *error =
+                "Some lazer media could not be indexed. Check the lazer reader and rescan.".into();
+            continue;
+        };
+        let Some((client @ ("stable" | "lazer"), index)) = prefix.split_once(" folder ") else {
+            *error = "Could not scan a configured folder.".into();
+            continue;
+        };
+        let Ok(index) = index.parse::<usize>() else {
+            *error = "Could not scan a configured folder.".into();
+            continue;
+        };
+        let hint = if cause.contains("lazer reader is unavailable") {
+            "Install the lazer reader beside the app and retry."
+        } else if cause.contains("exceeds") {
+            "The source or combined library exceeds the supported size limits."
+        } else if client == "lazer" {
+            "Close osu!lazer and check that client.realm is accessible and supported."
+        } else {
+            "Close osu!stable and check that scores.db is accessible and supported."
+        };
+        *error = format!("{client} folder {index} — {hint}");
+    }
+    report
+}
+
+/// Run a scan through completion on a blocking worker.
+///
+/// # Errors
+/// Rejects an empty source list, invalid checkpoint or competing operation.
+#[tauri::command]
+pub async fn score_scan(window: Window, mode: Scan) -> Reply<Report> {
+    library(window, move |profile, _, _| {
+        profile.scan(mode).map(public_report).map_err(safe_error(
+            "Could not start the import. Check your sources and start a new scan.",
+        ))
+    })
+    .await
+}
+
+/// Commands for an active scan or a saved interruption.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScanAction {
+    /// Wait at the next checkpoint.
+    Pause,
+    /// Continue an active paused job.
+    Resume,
+    /// Keep completed folders and stop this job.
+    Cancel,
+    /// Clear an interrupted batch after restarting the application.
+    Discard,
+}
+
+/// Pause, resume, cancel or discard a scan.
+///
+/// # Errors
+/// Returns a path-free message if the operation is no longer available.
+#[tauri::command]
+pub async fn score_scan_control(window: Window, action: ScanAction) -> Reply<()> {
+    library(window, move |profile, _, _| {
+        match action {
+            ScanAction::Pause => profile.control(Control::Pause),
+            ScanAction::Resume => profile.control(Control::Resume),
+            ScanAction::Cancel => profile.control(Control::Cancel),
+            ScanAction::Discard => profile.discard_interrupted(),
+        }
+        .map_err(safe_error("This import no longer supports that action."))
+    })
+    .await
+}
+
+/// Poll scan and calculator status, including up to 1,000 committed updates.
+///
+/// # Errors
+/// Returns a path-free message when progress cannot be read or encoded.
+#[tauri::command]
+pub async fn score_progress(window: Window) -> Reply<Response> {
+    library(window, |profile, _, _| {
+        const FAILED: &str = "Could not read progress. Refresh the score history.";
+        let bytes = profile.worker_progress().map_err(safe_error(FAILED))?;
+        String::from_utf8(bytes)
+            .map(Response::new)
+            .map_err(|_| FAILED)
+    })
+    .await
+}
+
+/// Select the active local calculator and keep previous results.
+///
+/// # Errors
+/// Rejects conflicting operations or failed settings changes.
+#[tauri::command]
+pub async fn score_calculator(window: Window, calculator: Calculator) -> Reply<()> {
+    library(window, move |profile, _, _| {
+        profile
+            .select(calculator)
+            .map_err(safe_error("Could not switch calculators."))
+    })
+    .await
+}
+
+/// Persist a hold on the lazer calculator or start pending work again.
+///
+/// # Errors
+/// Rejects unavailable actions, conflicting jobs and storage failures.
+#[tauri::command]
+pub async fn score_calculator_control(window: Window, action: Control) -> Reply<()> {
+    library(window, move |profile, _, _| {
+        profile.control_calculator(action).map_err(safe_error(
+            "Could not change the lazer calculation. Check the selected calculator.",
+        ))
+    })
+    .await
+}
+
+/// A stable fingerprint or lazer record ID from the worker history.
+#[derive(Deserialize)]
+#[serde(try_from = "String")]
+pub struct ScoreId(String);
+
+impl TryFrom<String> for ScoreId {
+    type Error = &'static str;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let valid = match value.split_once(':') {
+            Some(("stable", key)) => key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit()),
+            Some(("lazer", key)) => {
+                (1..=128).contains(&key.len())
+                    && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            }
+            _ => false,
+        };
+        valid.then_some(Self(value)).ok_or("Invalid score ID.")
+    }
+}
+
+/// Give the selected score and current page calculation priority.
+///
+/// # Errors
+/// Rejects unavailable storage or an oversized page.
+#[tauri::command]
+pub async fn score_prioritize(window: Window, ids: Vec<ScoreId>) -> Reply<()> {
+    if ids.len() > 128 {
+        return Err("Prioritize at most 128 scores.");
+    }
+    library(window, move |profile, _, _| {
+        profile.prioritize(ids.into_iter().map(|id| id.0).collect());
+        Ok(())
+    })
+    .await
+}
+
+/// Read a confined image by score ID. Empty bytes indicate missing artwork.
+///
+/// # Errors
+/// Rejects storage and media index failures.
+#[tauri::command]
+pub async fn score_artwork(window: Window, id: ScoreId) -> Reply<Response> {
+    library(window, move |profile, state, _| {
+        let _read = state.media.lock().map_err(|_| STORAGE)?;
+        let image = profile
+            .artwork(&id.0)
+            .map_err(safe_error("Could not read the artwork."))?;
+        Ok(Response::new(image.unwrap_or_default()))
+    })
+    .await
+}
+
+/// Read a confined audio track by score ID. Empty bytes indicate missing audio.
+///
+/// # Errors
+/// Rejects unknown scores, unsupported formats and tracks above 32 MiB.
+#[tauri::command]
+pub async fn score_track(window: Window, id: ScoreId) -> Reply<Response> {
+    library(window, move |profile, state, _| {
+        let _read = state.media.lock().map_err(|_| STORAGE)?;
+        let audio = profile.track_bytes(&id.0).map_err(safe_error(
+            "Could not play this audio. Check the local track, its format and the 32 MiB limit.",
+        ))?;
+        Ok(Response::new(audio.unwrap_or_default()))
+    })
+    .await
+}
+
+/// Check local recordings only. Missing recordings leave their plays available.
+///
+/// # Errors
+/// Rejects oversized batches and unreadable score libraries.
+#[tauri::command]
+pub async fn score_replays(window: Window, ids: Vec<ScoreId>) -> Reply<LocalReplays> {
+    if ids.len() > 100 {
+        return Err("Check at most 100 scores at a time.");
+    }
+    library(window, move |profile, state, _| {
+        let _read = state.replay_reader.lock().map_err(|_| STORAGE)?;
+        let ids: Vec<_> = ids.into_iter().map(|id| id.0).collect();
+        profile
+            .local_replays(&ids)
+            .map_err(safe_error("Could not check local replay files."))
+    })
+    .await
+}
+
+/// Result of one explicit online replay check, without server diagnostics.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineReplay {
+    state: OnlineState,
+    retry_after: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum OnlineState {
+    Available,
+    Unavailable,
+    NoId,
+    Mismatch,
+    RateLimited,
+}
+
+/// Check online availability for one selected play using the shared connection.
+///
+/// # Errors
+/// Rejects competing requests, unavailable credentials and API failures.
+#[tauri::command]
+pub async fn score_online_replay(window: Window, id: ScoreId) -> Reply<OnlineReplay> {
+    library(window, move |profile, _, _| {
+        const FAILED: &str =
+            "Could not check this replay. Check your osu! API connection and retry.";
+        let bytes = profile
+            .request(Service::CheckOnline(&id.0))
+            .map_err(safe_error(FAILED))?;
+        serde_json::from_slice(&bytes).map_err(|_| FAILED)
+    })
+    .await
+}
+
+fn export_folder(profile: &Profile, selected: &Path) -> Reply<PathBuf> {
+    let folder = selected.canonicalize().map_err(|_| LOCAL_ONLY)?;
+    let inside = |root: &Path| {
+        root.canonicalize()
+            .is_ok_and(|root| folder.starts_with(root))
+    };
+    if profile.database().parent().is_some_and(inside)
+        || profile
+            .sources()
+            .map_err(safe_error(STORAGE))?
+            .iter()
+            .any(|s| {
+                inside(Path::new(&s.root))
+                    || s.songs
+                        .as_deref()
+                        .is_some_and(|path| inside(Path::new(path)))
+            })
+    {
+        return Err("Choose an export folder outside your game and profile folders.");
+    }
+    Ok(folder)
+}
+
+/// Export one validated recording to a chosen folder. Only online mode may download it.
+///
+/// # Errors
+/// Rejects unsafe destinations, missing or mismatched recordings and I/O failures.
+#[tauri::command]
+pub async fn score_export_replay(window: Window, id: ScoreId, online: bool) -> Reply<bool> {
+    library(window, move |profile, state, window| {
+        let _dialog = state.picker.try_lock().map_err(|_| PICKER_BUSY)?;
+        let Some(selected) = folder(window, "Choose a folder for the replay copy")? else {
+            return Ok(false);
+        };
+        let folder = export_folder(profile, &selected)?;
+        let action = if online {
+            Service::ExportOnline(&id.0, &folder)
+        } else {
+            Service::Export(&id.0, &folder)
+        };
+        // The successful native response contains a private path.
+        profile.request(action).map_err(safe_error(if online {
+            "Replay export failed. Check your osu! API connection and destination."
+        } else {
+            "Local replay export failed. Check its availability and destination."
+        }))?;
+        Ok(true)
+    })
+    .await
+}
+
+const MAX_CSV_BYTES: usize = 32 << 20;
+const CSV_FAILED: &str = "Could not save the CSV. Choose a writable folder and try again.";
+
+fn save_csv(mut path: PathBuf, csv: &str) -> Reply<()> {
+    if path.extension().is_none() {
+        path.set_extension("csv");
+    }
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"))
+        || path
+            .file_name()
+            .is_none_or(|name| name.as_encoded_bytes().contains(&b':'))
+    {
+        return Err("Choose a filename ending in .csv.");
+    }
+    let parent = path.parent().ok_or(LOCAL_ONLY)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|_| CSV_FAILED)?;
+    file.write_all(csv.as_bytes())
+        .and_then(|()| file.as_file().sync_all())
+        .map_err(|_| CSV_FAILED)?;
+    file.persist_noclobber(path).map_err(|e| {
+        if e.error.kind() == ErrorKind::AlreadyExists {
+            "That file already exists. Choose a new CSV filename."
+        } else {
+            CSV_FAILED
+        }
+    })?;
+    Ok(())
+}
+
+/// Save the query worker's CSV to a new local file via the native dialog.
+///
+/// # Errors
+/// Rejects empty or oversized exports, other file types and existing files.
+#[tauri::command]
+pub async fn score_save_csv(window: Window, csv: String) -> Reply<bool> {
+    if csv.is_empty() || csv.len() > MAX_CSV_BYTES || csv.contains('\0') {
+        return Err("Choose a nonempty selection up to 32 MiB and retry the CSV export.");
+    }
+    blocking(window, move |state, window| {
+        let _dialog = state.picker.try_lock().map_err(|_| PICKER_BUSY)?;
+        let Some(file) = window
+            .dialog()
+            .file()
+            .set_parent(window)
+            .set_title("Save scores to a new CSV file")
+            .add_filter("CSV", &["csv"])
+            .set_file_name("scores.csv")
+            .blocking_save_file()
+        else {
+            return Ok(false);
+        };
+        let path = file.into_path().map_err(|_| LOCAL_ONLY)?;
+        // Closed-library and sample exports need no managed library. If one
+        // is open, keep output out of its known game and profile directories.
+        let profile = state.profile.lock().map_err(|_| STORAGE)?.clone();
+        if let Some(profile) = profile {
+            export_folder(&profile, path.parent().ok_or(LOCAL_ONLY)?)?;
+        }
+        save_csv(path, &csv)?;
+        Ok(true)
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+    use std::fs;
+
+    type Test = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn one_app_reuses_its_session_while_the_other_keeps_separate_sources() -> Test {
+        let sandbox = tempfile::tempdir()?;
+        let game = sandbox.path().join("private-stable");
+        let songs = sandbox.path().join("custom-songs");
+        fs::create_dir(&game)?;
+        fs::create_dir(&songs)?;
+        let scores = game.join("scores.db");
+        let mut empty = 20171101_u32.to_le_bytes().to_vec();
+        empty.extend(0_u32.to_le_bytes());
+        fs::write(&scores, &empty)?;
+        let home = sandbox.path().join("toolbox");
+        let host = Managed::default();
+        let profile = host.open(&home)?;
+        assert!(Arc::ptr_eq(&profile, &host.open(&home)?));
+        let standalone = Managed::default().open(&sandbox.path().join("standalone"))?;
+        profile.add(Installation::Stable(&game, Some(&songs)))?;
+        assert!(sources(&standalone)?.is_empty());
+        assert_eq!(
+            serde_json::to_value(sources(&profile)?)?,
+            json!([{"kind":"stable","customSongs":true,"available":true}])
+        );
+        let report = profile.scan(Scan::Incremental)?;
+        assert_eq!(report.completed, 1);
+        profile.wait_for_calculator()?;
+        let history: Value = serde_json::from_slice(&profile.worker_snapshot()?)?;
+        assert_eq!(history["scores"], json!([]));
+        assert_eq!(history["gameSources"], json!([]));
+        assert!(history["lazerRoot"].is_null());
+        assert!(!history.to_string().contains("private-stable"));
+        let progress: Value = serde_json::from_slice(&profile.worker_progress()?)?;
+        assert_eq!(progress["scan"]["phase"], "idle");
+        assert_eq!(progress["calculation"]["running"], false);
+        assert_eq!(progress["calculation"]["message"], "");
+        assert!(export_folder(&profile, &songs).is_err());
+        assert!(export_folder(&profile, &game).is_err());
+        assert!(
+            export_folder(
+                &profile,
+                profile.database().parent().ok_or("missing profile")?
+            )
+            .is_err()
+        );
+        assert!(export_folder(&profile, sandbox.path()).is_ok());
+        let offline = game.join("offline.db");
+        fs::rename(&scores, &offline)?;
+        assert!(!sources(&profile)?[0].available);
+        profile.remove(0)?;
+        assert_eq!(fs::read(offline)?, empty);
+        Ok(())
+    }
+
+    #[test]
+    fn diagnostics_and_replay_paths_never_enter_public_results() -> Test {
+        let report = public_report(Report {
+            completed: 1,
+            errors: vec![
+                "stable folder 2 — inaccessible C:/private".into(),
+                "lazer folder 3 — the lazer reader is unavailable, private".into(),
+                "private folder 19 — private".into(),
+                "lazer folder private — private".into(),
+                "private /home/account".into(),
+            ],
+            cancelled: false,
+            skipped: false,
+            new_scores: 4,
+            calculated: 0,
+            reused: 0,
+            unchanged: 0,
+            elapsed_ms: 78,
+        });
+        let encoded = serde_json::to_value(report)?;
+        assert!(!encoded.to_string().contains("private"));
+        assert_eq!(encoded["newScores"], 4);
+        assert!(
+            encoded["errors"][0]
+                .as_str()
+                .is_some_and(|s| s.contains("stable folder 2"))
+        );
+        assert!(
+            encoded["errors"][1]
+                .as_str()
+                .is_some_and(|s| s.contains("Install the lazer reader"))
+        );
+        let online: OnlineReplay = serde_json::from_value(json!({
+            "state":"rate-limited", "message":"private", "retryAfter":9,
+        }))?;
+        assert_eq!(
+            serde_json::to_value(online)?,
+            json!({"state":"rate-limited","retryAfter":9})
+        );
+        assert_eq!(
+            safe_error("retry")(Error::Operation("private".into())),
+            "retry"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn ids_accept_generated_keys_and_reject_paths_and_oversized_input() {
+        for key in ["lazer:0123-4567", "stable:fd504c8ed931e77a3dcfce8330f23a40"] {
+            assert!(serde_json::from_value::<ScoreId>(json!(key)).is_ok());
+        }
+        for key in [
+            "",
+            "stable:1",
+            "lazer:../../private",
+            "lazer:C:\\private",
+            "lazer:",
+        ] {
+            assert!(serde_json::from_value::<ScoreId>(json!(key)).is_err());
+        }
+        assert!(ScoreId::try_from(format!("lazer:{}", "x".repeat(129))).is_err());
+    }
+
+    #[test]
+    fn csv_save_is_utf8_and_never_overwrites_an_existing_file() -> Test {
+        let sandbox = tempfile::tempdir()?;
+        let name = sandbox.path().join("scores");
+        let path = name.with_extension("csv");
+        let text = "\u{feff}Player,Title\r\nFox,雪\r\n";
+        save_csv(name, text)?;
+        assert!(save_csv(path.clone(), "replacement").is_err());
+        assert_eq!(fs::read_to_string(path)?, text);
+        assert!(save_csv(sandbox.path().join("wrong.extension"), text).is_err());
+        assert_eq!(fs::read_dir(sandbox.path())?.count(), 1);
+        Ok(())
+    }
+}

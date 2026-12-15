@@ -12,10 +12,7 @@ use osu_scores::{LAZER_ROSU, STABLE_ROSU};
 pub(super) struct Record {
     #[serde(flatten)]
     pub score: Score,
-    map_hash: String,
     player_id: Option<u64>,
-    #[serde(default)]
-    mods_json: String,
     #[serde(default)]
     calculation_version: String,
     #[serde(skip)]
@@ -49,7 +46,8 @@ impl Record {
                 .id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b":-_.".contains(&b))
-            || record.map_hash.len() > 128
+            || s.map_hash.len() > 128
+            || s.mods_json.len() > 16_384
             || s.date.len() > 64
             || (s.source == Client::Stable && s.gameplay_lazer)
             || s.accuracy.is_some_and(|v| !(0.0..=100.0).contains(&v))
@@ -134,10 +132,10 @@ impl Record {
     fn input_key(&self, extra: Option<&str>) -> Result<String, Error> {
         let s = &self.score;
         osu_scores::CalculationInput {
-            map_hash: &self.map_hash,
+            map_hash: &s.map_hash,
             mode: s.mode,
             mods: s.mods,
-            mods_json: &self.mods_json,
+            mods_json: &s.mods_json,
             gameplay_lazer: s.gameplay_lazer,
             raw_score: s.raw_score,
             combo: s.combo,
@@ -154,8 +152,8 @@ impl Record {
         let (s, a) = (&self.score, &alias.score);
         if a.source != Client::Lazer
             || a.gameplay_lazer != s.gameplay_lazer
-            || self.map_hash.is_empty()
-            || self.map_hash != alias.map_hash
+            || s.map_hash.is_empty()
+            || s.map_hash != a.map_hash
             || self.date_ms != alias.date_ms
             || s.mode != a.mode
             || s.raw_score != a.raw_score
@@ -177,10 +175,10 @@ impl Record {
                 }
                 _ => false,
             };
-            return same_owner && self.mods_json == alias.mods_json && s.hits == a.hits;
+            return same_owner && s.mods_json == a.mods_json && s.hits == a.hits;
         }
-        if !alias.mods_json.is_empty() {
-            let Ok(mods) = serde_json::from_str::<Vec<serde_json::Value>>(&alias.mods_json) else {
+        if !a.mods_json.is_empty() {
+            let Ok(mods) = serde_json::from_str::<Vec<serde_json::Value>>(&a.mods_json) else {
                 return false;
             };
             if mods.iter().any(|m| {
