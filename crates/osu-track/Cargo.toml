@@ -1,0 +1,29 @@
+[package]
+name = "osu-track"
+description = "Native osu!track player history reads and explicit user updates"
+version = "0.1.0"
+license = "GPL-3.0-only"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.toolbox]
+layer = "adapter"
+capabilities = { osutrack-history = "osu_track::TrackClient::history", osutrack-update = "osu_track::TrackClient::update" }
+keywords = ["chart", "history", "osutrack", "osu!track", "stats_history", "player", "update", "snapshot"]
+
+[features]
+test-helpers = []
+
+[dependencies]
+chart-data = { path = "../chart-data", default-features = false }
+httpdate = "1"
+osu-scores = { path = "../osu-scores" }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls", "query"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+thiserror = "2"
+time = { version = "0.3", default-features = false, features = ["parsing", "macros"] }
+
+[lints]
+workspace = true

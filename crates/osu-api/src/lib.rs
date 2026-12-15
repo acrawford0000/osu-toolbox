@@ -7,7 +7,7 @@
 mod http;
 mod vault;
 
-pub use http::{Beatmap, ScoreResponse};
+pub use http::{Beatmap, ScoreResponse, UserProfile};
 use http::{Budget, Token};
 use serde::Serialize;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -51,7 +51,7 @@ pub enum Error {
     #[error("osu! rate limit reached. Retry in {0} seconds.")]
     RateLimited(u64),
     /// Input would create an invalid API path or query.
-    #[error("Invalid osu! score ID or beatmap checksum.")]
+    #[error("Invalid osu! username, score ID or beatmap checksum.")]
     InvalidRequest,
     /// The server returned malformed or excessive data.
     #[error("The osu! API returned an invalid or oversized response.")]
@@ -91,6 +91,7 @@ struct Host {
     vault: Arc<dyn Vault>,
     session: Mutex<Session>,
     budget: Mutex<Budget>,
+    token_refresh: Mutex<()>,
     origin: String,
 }
 
@@ -127,6 +128,7 @@ impl OsuApi {
             origin,
             session: Mutex::default(),
             budget: Mutex::default(),
+            token_refresh: Mutex::default(),
         }))
     }
 
@@ -216,7 +218,7 @@ impl OsuApi {
     }
 
     /// Validate a saved, enabled credential with osu! on explicit user request.
-    /// Ordinary score and beatmap requests reuse an unexpired token automatically.
+    /// Ordinary API requests reuse an unexpired token automatically.
     ///
     /// # Errors
     /// Returns storage errors. Network failures leave the entry saved and

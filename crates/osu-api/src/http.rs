@@ -1,4 +1,6 @@
 //! Public-scope OAuth and bounded, fixed-origin osu! v2 requests.
+mod user;
+
 use super::{Error, OsuApi, Saved};
 use reqwest::blocking::{Client, Response};
 use serde::Deserialize;
@@ -6,6 +8,7 @@ use std::{
     io::Read,
     time::{Duration, Instant, SystemTime},
 };
+pub use user::UserProfile;
 use zeroize::Zeroizing;
 
 const JSON_LIMIT: u64 = 2 * 1024 * 1024;
@@ -216,6 +219,12 @@ impl OsuApi {
         verify: bool,
         cancel: impl Fn() -> bool,
     ) -> Result<(), Error> {
+        // Serialize lazy token grants. Other callers recheck the resulting
+        // token and the shared entry before spending another grant request.
+        let _grant = self.0.token_refresh.lock().map_err(|_| Error::Network)?;
+        if cancel() {
+            return Err(Error::Paused);
+        }
         let key = {
             let mut session = self.session()?;
             let Some(key) = self
@@ -242,13 +251,19 @@ impl OsuApi {
         Ok(())
     }
 
-    fn get(
+    fn get<'a>(
         &self,
-        path: &str,
+        path: impl IntoIterator<Item = &'a str>,
         query: &[(&str, &str)],
         download: bool,
         cancel: impl Fn() -> bool,
     ) -> Result<ScoreResponse, Error> {
+        // Escape each segment once, including any user-supplied path delimiters.
+        let mut url = reqwest::Url::parse(&self.0.origin).map_err(|_| Error::InvalidRequest)?;
+        url.path_segments_mut()
+            .map_err(|_| Error::InvalidRequest)?
+            .extend(["api", "v2"])
+            .extend(path);
         self.ensure_token(false, &cancel)?;
         self.pace(&cancel)?;
         // Check the current entry again after waiting. A different window may
@@ -268,7 +283,7 @@ impl OsuApi {
                 .ok_or(Error::Changed)?;
             let request = token
                 .client
-                .get(format!("{}/api/v2/{path}", self.0.origin))
+                .get(url)
                 .query(query)
                 .timeout(Duration::from_secs(if download { 120 } else { 25 }))
                 .bearer_auth(token.value.as_str())
@@ -315,7 +330,7 @@ impl OsuApi {
         if !valid_score(key) {
             return Err(Error::InvalidRequest);
         }
-        self.get(key, &[], false, || false)
+        self.get(key.split('/'), &[], false, || false)
     }
 
     /// Download a score's public replay. Verify it against local data before export.
@@ -326,7 +341,7 @@ impl OsuApi {
         if !valid_score(key) {
             return Err(Error::InvalidRequest);
         }
-        self.get(&format!("{key}/download"), &[], true, || false)
+        self.get(key.split('/').chain(["download"]), &[], true, || false)
     }
 
     /// Resolve an exact beatmap checksum. Unknown and mismatched revisions return `None`.
@@ -341,7 +356,12 @@ impl OsuApi {
         if checksum.len() != 32 || !checksum.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(Error::InvalidRequest);
         }
-        let response = self.get("beatmaps/lookup", &[("checksum", checksum)], false, cancel)?;
+        let response = self.get(
+            ["beatmaps", "lookup"],
+            &[("checksum", checksum)],
+            false,
+            cancel,
+        )?;
         match response.status {
             404 => return Ok(None),
             429 => return Err(Error::RateLimited(self.retry_after().unwrap_or(60))),

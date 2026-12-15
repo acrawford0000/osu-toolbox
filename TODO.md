@@ -31,17 +31,25 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [ ] Validate pause, cancellation, resume, partial failures, offline operation, downloads, credentials, privacy and transfer of existing settings before retiring any old path.
 - [ ] Compare native cold startup, idle RAM, scan throughput, time to first results, large-library scrolling, memory and binary size. Use the same fixtures and hardware. Record unsupported behavior and regression thresholds.
 
+## [osu! Chart migration](docs/osu-chart.md)
+
+- [x] Pin the Wails reference, review the original workflow and screenshots and present three distinct same-data proposals.
+- [x] Add typed player lookup, separate osu!track history and explicit updates, all 13 metrics, nearest saved observations, per-player modes, cache limits and stale-response tests in Rust.
+- [ ] Wait for the user's explicit layout choice. Record it before starting any frontend, launcher entry or standalone app.
+- [ ] Connect the native adapter and both hosts after approval. Use the shared chart component and settings, retain nearest per-player dates, and omit ECharts and Contact.
+- [ ] Verify the desktop interaction, real APIs, public update confirmation, screen readers and large histories before claiming parity.
+
 ## Additional programs and distribution
 
 - [x] Share [one optional osu! connection](docs/shared-api.md) across desktop programs and register its commands in the new-program template.
 - [ ] Test live authentication and credential rotation across two processes with a disposable account. Measure aggregate request pacing and coordinate quotas before enabling simultaneous bulk requests.
 - [x] Build independent Windows release executables for Toolbox and Score Explorer.
 - [ ] Redesign the Toolbox launcher for a large program catalog. Review navigation, quick search, favorites and recent programs with three mockups before choosing a layout.
-- [ ] Use Collection Manager as the second consumer. Reuse beatmap lookup and database adapters. Preview edits, back up before writes and test restore.
+- [ ] Use Collection Manager as a second consumer of the game readers. Reuse beatmap lookup and database adapters. Preview edits, back up before writes and test restore.
 - [ ] Consider a replay viewer, skin editor, beatmap explorer, practice tools and playstyle analysis as independent programs. Validate demand separately.
 - [ ] Add shared preferences and module management when real workflows require them. Preserve program-specific databases by default. Integrate features directly without launching separate executables.
 - [ ] Establish independent and full-suite release workflows. Test Windows and Linux package formats and macOS signing and notarization. Plan signed updates, rollback and opt-in channels.
-- [ ] Keep existing Go projects independent unless interoperability has a measured benefit.
+- [ ] Keep the original Go apps available while their approved migrations are verified.
 
 ## Experiments after parity
 

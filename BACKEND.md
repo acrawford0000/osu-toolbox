@@ -29,6 +29,8 @@ cargo tree --locked --workspace -d
 - [score-bridge](packages/score-bridge) connects both native windows to the closed reader and the managed session. It owns native selection, scan and calculation controls, bounded snapshots, local media and replay exports. See [the workflow, benchmarks and limits](docs/score-explorer.md).
 - Run `pnpm capability osu-api` before adding online work. [osu-api](crates/osu-api) owns authentication, rate limiting, beatmap lookup and replay requests. [api-bridge](packages/api-bridge) owns the shared connection UI and IPC. Follow [the connection contract](docs/shared-api.md) for every host.
 
+- For player histories, run `pnpm capability chart`. Reuse [chart-engine](crates/chart-engine) for the roster and comparison cache, [chart-data](crates/chart-data) for metrics and nearest observations, [osu-track](crates/osu-track) for history and [osu-api](crates/osu-api) for player profiles. See [the port and fixtures](docs/osu-chart.md).
+
 ## Register the owner
 
 Each reusable capability has one stable ID. Register a library description, a real import path for each ID and searchable aliases in the owner’s manifest. See [osu-source](crates/osu-source/Cargo.toml). Include a compiling doc example, tests and callers. Update the extraction map when behavior moves. Record format versions and unsupported operations.

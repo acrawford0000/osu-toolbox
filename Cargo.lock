@@ -520,6 +520,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "chart-data"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "chart-engine"
+version = "0.1.0"
+dependencies = [
+ "chart-data",
+ "osu-api",
+ "osu-scores",
+ "osu-track",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "chrono"
 version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2916,6 +2937,7 @@ dependencies = [
  "keyring",
  "opener",
  "osu-media",
+ "osu-scores",
  "reqwest",
  "serde",
  "serde_json",
@@ -3022,6 +3044,20 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+]
+
+[[package]]
+name = "osu-track"
+version = "0.1.0"
+dependencies = [
+ "chart-data",
+ "httpdate",
+ "osu-scores",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "time",
 ]
 
 [[package]]

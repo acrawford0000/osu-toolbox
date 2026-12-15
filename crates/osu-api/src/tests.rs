@@ -1,5 +1,6 @@
 use super::*;
 use crate::vault::MockVault;
+use osu_scores::Ruleset;
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
@@ -17,12 +18,12 @@ type Worker = thread::JoinHandle<Vec<String>>;
 // Every host gets independent token and rate-limit state, but the same
 // synthetic OS entry. No credential test can name the native provider.
 fn hosts(replies: Vec<Reply>) -> (OsuApi, OsuApi, Arc<MockVault>, Worker) {
-    hosts_with(replies, |_, _| {})
+    hosts_with(replies, |_, _, _| {})
 }
 
 fn hosts_with(
     replies: Vec<Reply>,
-    mut before_reply: impl FnMut(&MockVault, usize) + Send + 'static,
+    mut before_reply: impl FnMut(&MockVault, usize, &mut usize) + Send + 'static,
 ) -> (OsuApi, OsuApi, Arc<MockVault>, Worker) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -63,8 +64,9 @@ fn hosts_with(
             reader.read_exact(&mut payload).unwrap();
             request.push_str(std::str::from_utf8(&payload).unwrap());
             requests.push(request);
-            before_reply(&server_vault, requests.len());
-            write!(socket, "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\nRetry-After: 37\r\n\r\n{body}", body.len()).unwrap();
+            let mut length = body.len();
+            before_reply(&server_vault, requests.len(), &mut length);
+            write!(socket, "HTTP/1.1 {status} Test\r\nContent-Length: {length}\r\nConnection: close\r\nRetry-After: 37\r\n\r\n{body}").unwrap();
         }
         requests
     });
@@ -106,6 +108,10 @@ fn two_hosts_share_manual_disconnect_rotation_and_forget_without_secret_readback
     assert!(standalone.restore().unwrap().connected);
     assert!(standalone.status().unwrap().connected);
     assert!(!toolbox.disconnect().unwrap().enabled);
+    assert_eq!(
+        standalone.user("example", Ruleset::Osu),
+        Err(Error::Disconnected)
+    );
     assert!(matches!(
         standalone.score("scores/73"),
         Err(Error::Disconnected)
@@ -154,6 +160,7 @@ fn two_hosts_share_manual_disconnect_rotation_and_forget_without_secret_readback
             .contains("authorization: bearer rotated-bearer")
     );
     assert!(!log[6].contains("secret"));
+    assert!(log[6].starts_with(&format!("GET /api/v2/beatmaps/lookup?checksum={MAP} ")));
 }
 
 #[test]
@@ -194,6 +201,7 @@ fn locked_vault_fails_closed_and_unlock_allows_retry() {
     let (api, other, store, worker) = hosts(vec![(200, GRANT)]);
     api.connect("1", "fixture-secret".into()).unwrap();
     store.locked.store(true, Ordering::Relaxed);
+    assert_eq!(api.user("example", Ruleset::Mania), Err(Error::Storage));
     assert!(matches!(api.score("scores/3"), Err(Error::Storage)));
     assert_eq!(api.forget().unwrap_err(), Error::Storage);
     assert_eq!(other.status().unwrap_err(), Error::Storage);
@@ -228,6 +236,9 @@ fn invalid_inputs_and_corrupt_vault_entries_do_not_contact_the_server() {
         assert!(matches!(api.score(key), Err(Error::InvalidRequest)));
     }
     assert_eq!(api.beatmap("a", || false), Err(Error::InvalidRequest));
+    for name in ["", " ", " @ ", "a\nb", &"x".repeat(65)] {
+        assert_eq!(api.user(name, Ruleset::Taiko), Err(Error::InvalidRequest));
+    }
     for bytes in [vec![], b"{\"id\":\"someone".to_vec(), vec![0; 2049]] {
         *store.entry.lock().unwrap() = Some(bytes);
         assert_eq!(api.restore().unwrap_err(), Error::InvalidEntry);
@@ -285,11 +296,12 @@ fn an_explicit_connection_check_verifies_even_an_unexpired_client() {
 
 #[test]
 fn a_slow_reconnect_cannot_resurrect_a_key_forgotten_during_oauth() {
-    let (api, other, _, worker) = hosts_with(vec![(200, GRANT), (200, GRANT)], |vault, count| {
-        if count == 2 {
-            vault.remove().unwrap();
-        }
-    });
+    let (api, other, _, worker) =
+        hosts_with(vec![(200, GRANT), (200, GRANT)], |vault, count, _| {
+            if count == 2 {
+                vault.remove().unwrap();
+            }
+        });
     api.connect("1", "fixture-secret".into()).unwrap();
     assert_eq!(
         other.connect("1", String::new()).unwrap_err(),
@@ -298,4 +310,164 @@ fn a_slow_reconnect_cannot_resurrect_a_key_forgotten_during_oauth() {
     assert!(!api.status().unwrap().saved);
     assert!(!other.status().unwrap().connected);
     worker.join().unwrap();
+}
+
+#[test]
+fn profile_lookup_escapes_one_username_segment_and_projects_only_display_fields() {
+    let profile = r#"{
+        "id":42, "username":"Current Name", "country_code":"GB",
+        "country":{"code":"GB","name":"United Kingdom"},
+        "avatar_url":"https://a.ppy.sh/42?12.png",
+        "cover":{"url":"https://assets.ppy.sh/user-profile-covers/42/a.jpeg"},
+        "cover_url":"https://assets.ppy.sh/legacy.jpeg",
+        "discord":"ignored", "page":{"html":"ignored"}
+    }"#;
+    let cases = [
+        (" 007 ", Ruleset::Osu, "@007/osu"),
+        ("@space name", Ruleset::Taiko, "@space%20name/taiko"),
+        ("a/b?x#y%+", Ruleset::Catch, "@a%2Fb%3Fx%23y%25+/fruits"),
+        ("星", Ruleset::Mania, "@%E6%98%9F/mania"),
+    ];
+    let mut replies = vec![(200, GRANT)];
+    replies.extend([(200, profile); 4]);
+    let (api, _, _, worker) = hosts(replies);
+    api.connect("1", "fixture-secret".into()).unwrap();
+    for (name, mode, _) in cases {
+        let user = api.user(name, mode).unwrap();
+        assert_eq!(
+            serde_json::to_value(user).unwrap(),
+            serde_json::json!({
+                "id":42, "username":"Current Name", "countryCode":"GB", "country":"United Kingdom",
+                "avatarUrl":"https://a.ppy.sh/42?12.png",
+                "coverUrl":"https://assets.ppy.sh/user-profile-covers/42/a.jpeg",
+            })
+        );
+    }
+    let log = worker.join().unwrap();
+    for (request, (_, _, path)) in log[1..].iter().zip(cases) {
+        assert!(request.starts_with(&format!("GET /api/v2/users/{path} ")));
+        assert!(
+            request
+                .to_lowercase()
+                .contains("authorization: bearer fixture-bearer")
+        );
+        assert!(!request.contains("fixture-secret"));
+    }
+}
+
+#[test]
+fn profile_omits_untrusted_artwork_and_accepts_legacy_or_missing_details() {
+    let (api, _, _, worker) = hosts(vec![
+        (200, GRANT),
+        (
+            200,
+            r#"{"id":1,"username":"demo","country":null,"cover_url":"https://assets.ppy.sh/old.jpg"}"#,
+        ),
+        (
+            200,
+            r#"{"id":1,"username":"demo","avatar_url":"https://a.ppy.sh.example.org/1","cover":{"url":"https://other@assets.ppy.sh/cover"}}"#,
+        ),
+        (
+            200,
+            r#"{"id":1,"username":"demo","avatar_url":"http://a.ppy.sh/1","cover_url":"https://assets.ppy.sh:123/cover"}"#,
+        ),
+    ]);
+    api.connect("1", "fixture-secret".into()).unwrap();
+    let legacy = api.user("demo", Ruleset::Osu).unwrap();
+    assert!(legacy.country_code.is_empty() && legacy.country.is_empty());
+    assert_eq!(legacy.avatar_url, None);
+    assert_eq!(
+        legacy.cover_url.as_deref(),
+        Some("https://assets.ppy.sh/old.jpg")
+    );
+    for _ in 0..2 {
+        let user = api.user("demo", Ruleset::Osu).unwrap();
+        assert_eq!(user.avatar_url, None);
+        assert_eq!(user.cover_url, None);
+    }
+    worker.join().unwrap();
+}
+
+#[test]
+fn invalid_or_excessive_profile_responses_fail_without_returning_server_text() {
+    let invalid = [
+        "",
+        r#"{"id":1,"username":"cut off"#,
+        r#"{"id":0,"username":"demo"}"#,
+        r#"[1,"demo",null,null,null,null,null]"#,
+        r#"{"id":4294967296,"username":"demo"}"#,
+        r#"{"id":1,"username":"\n"}"#,
+        r#"{"id":1,"username":"demo","country_code":"USA"}"#,
+        r#"{"id":1,"username":"demo","country_code":"GB","country":{"code":"US","name":"Example"}}"#,
+    ];
+    let mut replies = vec![(200, GRANT)];
+    replies.extend(invalid.map(|body| (200, body)));
+    replies.push((200, r#"{"id":1,"username":"demo"}"#));
+    let oversized = replies.len();
+    let (api, _, _, worker) = hosts_with(replies, move |_, count, length| {
+        if count == oversized {
+            *length = 2 * 1024 * 1024 + 1;
+        }
+    });
+    api.connect("1", "fixture-secret".into()).unwrap();
+    for _ in 0..=invalid.len() {
+        assert_eq!(api.user("demo", Ruleset::Osu), Err(Error::Response));
+    }
+    worker.join().unwrap();
+}
+
+#[test]
+fn profile_errors_share_cooldown_with_scores_and_replays() {
+    let (api, _, _, worker) = hosts(vec![
+        (200, GRANT),
+        (200, "{}"),
+        (200, "bytes"),
+        (404, "ignored"),
+        (429, "ignored"),
+    ]);
+    api.connect("1", "fixture-secret".into()).unwrap();
+    api.score("scores/123").unwrap();
+    api.replay("scores/mania/123").unwrap();
+    assert_eq!(api.user("demo", Ruleset::Osu), Err(Error::Http(404)));
+    assert!(matches!(
+        api.user("demo", Ruleset::Osu),
+        Err(Error::RateLimited(1..=37))
+    ));
+    assert!(matches!(
+        api.score("scores/123"),
+        Err(Error::RateLimited(_))
+    ));
+    assert!(matches!(
+        api.replay("scores/123"),
+        Err(Error::RateLimited(_))
+    ));
+    let log = worker.join().unwrap();
+    assert!(log[1].starts_with("GET /api/v2/scores/123 "));
+    assert!(log[2].starts_with("GET /api/v2/scores/mania/123/download "));
+}
+
+#[test]
+fn simultaneous_cold_profile_lookups_reuse_a_single_grant() {
+    let user = (200, r#"{"id":1,"username":"demo"}"#);
+    let (first, cold, _, worker) = hosts(vec![(200, GRANT), (200, GRANT), user, user]);
+    first.connect("1", "fixture-secret".into()).unwrap();
+    assert_eq!(
+        cold.user_until("demo", Ruleset::Osu, || true),
+        Err(Error::Paused)
+    );
+    let results = thread::scope(|scope| {
+        let a = scope.spawn(|| cold.user("demo", Ruleset::Osu));
+        let b = scope.spawn(|| cold.user("demo", Ruleset::Mania));
+        [a.join().unwrap(), b.join().unwrap()]
+    });
+    for r in results {
+        assert_eq!(r.unwrap().id, 1);
+    }
+    let log = worker.join().unwrap();
+    assert_eq!(
+        log.iter()
+            .filter(|s| s.starts_with("POST /oauth/token "))
+            .count(),
+        2
+    );
 }

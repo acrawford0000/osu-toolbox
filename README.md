@@ -4,6 +4,8 @@ One Rust workspace and one Svelte UI library for osu! desktop programs. [Score E
 
 ![Score Explorer in Explorer Dark](tests/score-explorer.spec.ts-snapshots/explorer-dark-win32.png)
 
+[osu! Chart](docs/osu-chart.md) has a headless Rust backend and three layout proposals. Its desktop interface is awaiting design selection.
+
 ## Run it
 
 Install [Node.js 24 or newer](https://nodejs.org/), pnpm 11.25.0 (`npm install --global pnpm@11.25.0`), [rustup](https://rustup.rs/) and the [Tauri desktop prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS. Use Python 3.11+ for agent checks. Rustup reads the pinned toolchain, Clippy, rustfmt and WebAssembly target from this repo.

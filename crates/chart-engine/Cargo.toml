@@ -1,0 +1,29 @@
+[package]
+name = "chart-engine"
+description = "Independent player comparisons, cached osu!track history and nearest readings"
+version = "0.1.0"
+license = "GPL-3.0-only"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.toolbox]
+layer = "adapter"
+capabilities = { player-comparison = "chart_engine::Chart", player-history = "chart_engine::Chart::comparison", chart-tooltip = "chart_engine::Comparison::nearest" }
+keywords = ["chart", "player", "roster", "osutrack", "history", "cursor", "snapshots", "compare", "tooltip"]
+
+[dependencies]
+chart-data = { path = "../chart-data" }
+osu-api = { path = "../osu-api" }
+osu-scores = { path = "../osu-scores", features = ["serde"] }
+osu-track = { path = "../osu-track" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+osu-api = { path = "../osu-api", features = ["test-helpers"] }
+osu-track = { path = "../osu-track", features = ["test-helpers"] }
+serde_json = "1"
+
+[lints]
+workspace = true
