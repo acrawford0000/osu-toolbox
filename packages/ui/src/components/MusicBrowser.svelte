@@ -41,10 +41,11 @@
   let active = true;
 
   // A scan can finish in another view. Drop stale pages and resolve the selection again.
-  $effect(() => {
+  function syncLibrary() {
     playback.revision;
     untrack(() => void load(true));
-  });
+  }
+  $effect(syncLibrary);
 
   onDestroy(() => {
     active = false;
@@ -106,12 +107,15 @@
   async function refresh(add: boolean) {
     updating = true;
     failure = message = '';
+    let saved = false;
     try {
-      if (
-        add &&
-        !(await library.add(kind === 'lazer' ? 'lazer' : 'stable', kind === 'stable' && custom))
-      )
-        return;
+      if (add) {
+        saved = await library.add(
+          kind === 'lazer' ? 'lazer' : 'stable',
+          kind === 'stable' && custom,
+        );
+        if (!saved) return;
+      }
       const { warnings } = await library.refresh();
       message = warnings
         ? 'Some files could not be read. Check your game folders and refresh again.'
@@ -119,8 +123,15 @@
       setup = false;
       playback.invalidate();
     } catch {
-      failure =
-        'Couldn’t update the library. Check that the game folder is available and try again.';
+      if (saved) {
+        // The installation is shared even if indexing its music failed.
+        setup = false;
+        message = 'Installation saved. Music could not be indexed. Try Refresh library.';
+        playback.invalidate();
+      } else {
+        failure =
+          'Couldn’t update the library. Check that the game folder is available and try again.';
+      }
     } finally {
       updating = false;
     }

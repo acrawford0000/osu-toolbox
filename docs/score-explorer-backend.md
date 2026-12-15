@@ -4,6 +4,20 @@ The [original Tauri application](https://github.com/acrawford0000/osu-score-expl
 
 Both [desktop hosts](score-explorer.md) run the managed importer, query worker and [approved layouts](score-explorer-design.md). They also support read-only access to a closed database. The desktop bridge exposes individual operations and keeps filesystem selection native. Both hosts use the [shared osu! connection](shared-api.md).
 
+## Shared game folders
+
+Use `Profile::open_shared` for native hosts. Keep one app-specific database and lock per host and share only `dev.acrawford.osu-toolbox.folders/game-folders-v1.json` under the OS local data directory. The desktop bridge chooses the directory. The CLI uses a private `Profile::open`. During the first upgrade each desktop profile contributes its existing approved folders once. The same client and resolved root count once. A prior custom Songs path wins over an inherited default. A subsequent user selection takes priority. Two different custom paths for the same root retain the first shared choice. Removed IDs prevent a later upgrade from restoring a removed folder. No scores or credentials are stored in this file.
+
+Only **Detect installations** checks the following known locations. Review the resolved folders before adding. Neither the detector nor the folder picker imports scores automatically.
+
+| Platform | stable                                                                      | lazer                                                                         |
+| -------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Windows  | Local AppData `osu!` and registered stable client associations              | Roaming AppData `osu`                                                         |
+| macOS    | The osu!.app Wine bundle under system or user Applications                  | Application Support `osu`                                                     |
+| Linux    | Standard Wine prefix or WINEPREFIX, including the user Local AppData folder | XDG data home, `~/.local/share/osu` and the sh.ppy.osu Flatpak data directory |
+
+The detector reads one bounded local `FullPath` in [lazer storage.ini](https://github.com/ppy/osu/blob/670af6679e8effa40d08fde85ab6344343d09f19/osu.Game/IO/OsuStorage.cs#L63-L66). Use the picker for other [stable](https://github.com/ppy/osu-wiki/blob/master/wiki/Client/Program_files/en.md) or [lazer](https://github.com/ppy/osu-wiki/blob/master/wiki/Client/Release_stream/Lazer/File_storage/en.md) locations. Selected junctions and symlinks resolve to their destination once. Linked database files, linked descendants and changed destinations are rejected. Stored paths must be representable as Unicode. The webview receives display paths only in installation settings and submits IDs for confirmations and removal.
+
 ## Try the complete offline path
 
 Use the [workspace prerequisites](../README.md). Start with a new directory outside any game or original app folder. The first command refuses to overwrite an existing folder.
@@ -18,16 +32,14 @@ pnpm library ../toolbox-data scan
 
 Expect 200 visible plays on the first scan and zero new plays with `skipped true` on the second. The fictional map has 16 objects, a placeholder thumbnail and a track reference. Its media files are lookup fixtures. For the existing viewer, wait for the command to exit, then open `../toolbox-data/score-explorer-v1/library.sqlite` in either window. Do not remove SQLite sidecars. A second application cannot write to this profile while another owns it.
 
-For actual imports, supply an explicitly selected installation directory containing `scores.db`. Append a separate Songs path after the stable root if needed. Repeating `add` updates an existing installation. For lazer prepare the [offline Realm runtime](../runtime/lazer/README.md) once, then select the root containing `client.realm`.
+For actual imports, supply an explicitly selected installation directory containing `scores.db`. Append a separate Songs path after the stable root if needed. Repeating `add` updates an existing installation. For lazer select the data directory containing `client.realm`.
 
 ```powershell
-pnpm prepare:lazer
-$env:OSU_TOOLBOX_LAZER_DEV = '1'
 pnpm library ../toolbox-data add lazer "D:\Games\osu-lazer"
 pnpm library ../toolbox-data scan
 ```
 
-Preparation requires network access. The second line selects the development helper only for debug builds. Release builds require the staged helper beside the binary. Neither a stable scan nor browsing a saved library requires Realm. The helper sees a private snapshot. Close the game if a file is locked or changes while being read.
+Both clients use local Rust adapters. The [Realm reader](../crates/osu-lazer/README.md) works on a private copy. Close the game before importing.
 
 | Command following the data home         | Behavior                                                                                                                                                             |
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -37,7 +49,7 @@ Preparation requires network access. The second line selects the development hel
 | `remove 2`                              | Stop scanning the second folder. Preserve imported history.                                                                                                          |
 | `calculator rosu` or `calculator lazer` | Switch between original rosu-pp results and the versioned community lazer overlay. New profiles default to lazer.                                                    |
 
-Treat the data home as private application state. A new profile never adopts a supplied SQLite file. A user with write access to that folder must be trusted. Keep it separate from downloads and game directories. The importer does not discover personal installations, contact osu!, transfer credentials or install maps. The separate native API for online services and map recovery requires an explicit action from a trusted host.
+Treat the data home as private application state. A new profile never adopts a supplied SQLite file. A user with write access to that folder must be trusted. Keep it separate from downloads and game directories. The CLI uses explicit paths. The importer does not contact osu!, transfer credentials or install maps. The separate native API for online services and map recovery requires an explicit action from a trusted host.
 
 ## Find the owner
 
@@ -46,7 +58,7 @@ Run `pnpm capability beatmap`, `pnpm capability replay` or `pnpm capability scor
 | Job                                               | Owner and contract                                                                                                                                                                                                                                                                                                             |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Stable database, map catalog and replay container | [osu-stable](../crates/osu-stable) preflights counts, sizes, field widths and dates before using osu-db 0.2.1. Raw replay frames and lazer extensions stay opaque.                                                                                                                                                             |
-| Lazer scores and media                            | [osu-lazer](../crates/osu-lazer) uses pinned [Realm JS 20.2.0](https://github.com/realm/realm-js/releases/tag/v20.2.0), typed output, cancellation, bounded streams and an isolated input copy.                                                                                                                                |
+| Lazer scores and media                            | [osu-lazer](../crates/osu-lazer) uses a bounded, cancellable Rust reader for unencrypted Realm file format 24. It checks an isolated copy before publishing results.                                                                                                                                                           |
 | Beatmaps, artwork, audio and path checks          | [osu-media](../crates/osu-media) reads bounded map bytes, preserves the revision MD5 and extracts metadata and references. Score-specific choices stay in the engine.                                                                                                                                                          |
 | Hit counts, client, ruleset and performance keys  | [osu-scores](../crates/osu-scores) owns the portable types and cache format. Both the importer and [score-cache](../crates/score-cache) use these keys. A calculator mismatch invalidates an overlay.                                                                                                                          |
 | Scan, index, identity and performance             | [score-engine](../crates/score-engine/src/profile.rs) owns one session, a coordinated scan with one shared media index, duplicate linking, interruption state and the background calculator. Never run a blocking operation on the UI thread.                                                                                  |
@@ -64,7 +76,7 @@ Run `pnpm capability beatmap`, `pnpm capability replay` or `pnpm capability scor
 
 ## Evidence and next checks
 
-Run `pnpm verify` and `python tooling/check-agents.py`. The [Rust to worker contract](../tooling/score-engine.test.mjs) generates 180 plays, calculates performance, links a player, transfers the complete snapshot and checks two ordered pages. [Profile tests](../crates/score-engine/tests/profile.rs) exercise a second writer, changed files, partial failure, rollback, media, calculator switching, closing and reopening through the old reader. The [Realm tests](../crates/score-engine/tests/realm.rs) require the prepared runtime. All fixtures are generated. No personal history or credentials are required.
+Run `pnpm verify` and `python tooling/check-agents.py`. The [Rust to worker contract](../tooling/score-engine.test.mjs) generates 180 plays, calculates performance, links a player, transfers the complete snapshot and checks two ordered pages. [Profile tests](../crates/score-engine/tests/profile.rs) exercise a second writer, changed files, partial failure, rollback, media, calculator switching, closing and reopening through the old reader. The [Realm tests](../crates/score-engine/tests/realm.rs) use a [developer-only fixture generator](../runtime/lazer/README.md). All fixtures are generated. No personal history or credentials are required.
 
 On Windows x64, a release-mode comparison used 61,206 distinct synthetic plays on one exact stable revision, a new cache for each importer and rosu-pp 4.0.1. SQL comparison found identical scores, calculations and artwork entries, including their IDs and serialized values. The index stamp differs by design from maps-2 to maps-3. A separate Windows native picker check displayed two stable rows and a Unicode lazer row from a generated managed profile without changing its checksum, modification time or sidecars.
 

@@ -13,6 +13,7 @@ capabilities = { lazer-scores = "osu_lazer::scores", lazer-media = "osu_lazer::m
 keywords = ["lazer-db", "realm", "client.realm", "snapshot", "scores", "replays", "audio", "artwork", "collection", "beatmap", "md5"]
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 osu-media = { path = "../osu-media" }
 osu-source = { path = "../osu-source" }
 same-file = "1"
@@ -20,6 +21,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 thiserror = "2"
+
+[dev-dependencies]
+# Read the oracle's serialized double values without changing the last bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [lints]
 workspace = true

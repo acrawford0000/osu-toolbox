@@ -1,7 +1,15 @@
 import { tick } from 'svelte';
 import { playback } from '@osu-toolbox/ui';
 import { ScoreClient, type LibrarySummary } from '@osu-toolbox/score-queries';
-import type { Desktop, Source, Progress, ScanMode, Control } from './desktop';
+import type {
+  Desktop,
+  Source,
+  SourceChoice,
+  DetectedSource,
+  Progress,
+  ScanMode,
+  Control,
+} from './desktop';
 import { storage, reason } from './play';
 import { preview } from './preview';
 import { Workspace, type Kind } from './workspace.svelte';
@@ -11,6 +19,10 @@ export class LibrarySession {
   current = $state.raw<Workspace>();
   settings = $state(false);
   sources = $state.raw<Source[]>([]);
+  detected = $state.raw<DetectedSource[]>();
+  sourceError = $state(false);
+  sourceRevision = -1;
+  private sourceRequest = 0;
   progress = $state.raw<Progress>();
   busy = $state('');
   message = $state('');
@@ -157,39 +169,70 @@ export class LibrarySession {
     this.error = '';
     this.message = '';
     this.retry = undefined;
+    this.detected = undefined;
+    void this.refreshSources();
     await this.focus();
+    await this.poll();
+  }
+  async refreshSources() {
     if (!this.desktop) return;
+    const request = ++this.sourceRequest;
+    this.sourceRevision = playback.revision;
     try {
-      this.sources = await this.desktop.sources();
-      await this.poll();
-    } catch (e) {
-      this.error = reason(e);
+      const sources = await this.desktop.sources();
+      if (request !== this.sourceRequest || this.disposed) return;
+      this.sourceError = false;
+      this.sources = sources;
+      this.detected = this.detected?.map((item) => ({
+        ...item,
+        added: sources.some(({ id }) => id === item.id),
+      }));
+    } catch {
+      if (request === this.sourceRequest) this.sourceError = true;
     }
   }
-  async add(source: Source) {
-    await this.run('Choosing installation', async () => {
-      if (!this.desktop || !(await this.desktop.add(source))) return;
-      playback.invalidate();
-      this.sources = await this.desktop.sources();
-      this.message = 'Installation saved. Scan to import plays.';
+  detect() {
+    return this.run('Looking for installations', async () => {
+      if (!this.desktop) return;
+      this.detected = undefined;
+      try {
+        this.detected = await this.desktop.detect();
+      } catch {
+        this.error =
+          'Could not detect installations. Try again or use Add installation to choose a folder.';
+      }
     });
   }
-  remove(index: number) {
+  add(choice: SourceChoice | { id: string }) {
+    const detected = 'id' in choice;
+    return this.run(detected ? 'Adding installation' : 'Choosing installation', async () => {
+      if (!this.desktop) return;
+      const added = detected
+        ? await this.desktop.addDetected(choice.id)
+        : await this.desktop.add(choice);
+      if (!added && !detected) return;
+      if (added) playback.invalidate();
+      await this.refreshSources();
+      this.message = added
+        ? 'Installation saved. Select Scan scores to import plays.'
+        : 'This folder was not added. Detect installations again or choose the folder manually.';
+    });
+  }
+  remove(id: string) {
     return this.run('Removing installation', async () => {
       if (!this.desktop) return;
-      await this.desktop.remove(index);
+      await this.desktop.remove(id);
       playback.invalidate();
-      this.sources = await this.desktop.sources();
+      await this.refreshSources();
       this.message = 'Installation removed. Imported scores were kept.';
     });
   }
   async scan(mode: ScanMode = 'incremental') {
     if (!this.desktop || this.busy) return;
-    if (!this.sources.length) {
-      try {
-        this.sources = await this.desktop.sources();
-      } catch (e) {
-        this.error = reason(e);
+    if (!this.sources.length || this.sourceRevision !== playback.revision || this.sourceError) {
+      await this.refreshSources();
+      if (this.sourceError) {
+        this.error = 'Could not read your installations. Try again in Library & settings.';
         return;
       }
       if (!this.sources.length) {

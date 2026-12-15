@@ -19,5 +19,8 @@ score-cache = { path = "../../crates/score-cache" }
 
 tempfile = "3"
 
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+
 [lints]
 workspace = true

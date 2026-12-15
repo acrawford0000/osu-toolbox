@@ -51,7 +51,9 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Use one paged queue and one player per window. Keep navigation, a temporary selection from a score, deterministic shuffle and previous/next working together.
 - [x] Read stable and lazer [collections](docs/music.md), refresh them independently and support including or excluding exact difficulties in Score Explorer. Keep last-known-good membership on failure.
 - [x] Adapt the [native Realm format 24 reader](runtime/lazer/COLLECTIONS.md) for collection-only reads and validate against generated JS and .NET fixtures.
-- [ ] Benchmark an authorized large, closed game profile. Verify real lazer schema variants, duplicate installations, missing media and long shuffle sessions. Include Linux and macOS. Consider extending native reading to media and scores only after full parity checks.
+- [x] Read [lazer scores, media and replay references](runtime/lazer/README.md) in Rust, compare the generated Realm .NET fixtures with the old reader and remove the release dependency on Node.
+- [x] Share [approved stable and lazer folders](docs/score-explorer.md) across desktop apps, offer bounded installation detection and pin the destinations of user-selected junctions and symlinks.
+- [ ] Benchmark an authorized large, closed game profile. Verify real lazer schema variants, duplicate installations, missing media and long shuffle sessions. Include Linux and macOS.
 - [ ] Evaluate Collection Manager `.osdb` import/export for sharing and recovery, preserving missing maps and original membership order.
 
 ## Additional programs and distribution

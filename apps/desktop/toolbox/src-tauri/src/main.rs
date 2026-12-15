@@ -19,6 +19,8 @@ fn main() -> tauri::Result<()> {
             score_bridge::managed::score_save_csv,
             score_bridge::managed::score_sources,
             score_bridge::managed::score_add_source,
+            score_bridge::managed::score_detect_sources,
+            score_bridge::managed::score_add_detected,
             score_bridge::managed::score_remove_source,
             score_bridge::managed::score_snapshot,
             score_bridge::managed::score_scan,

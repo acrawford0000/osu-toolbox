@@ -15,7 +15,7 @@ pnpm install --frozen-lockfile
 pnpm desktop
 ```
 
-Select **Open Score Explorer → Try sample** for fictional scores. For local data, choose **Import scores → Add installation → Scan scores**. For lazer first [prepare its runtime](docs/score-explorer-backend.md). To read an existing library without importing, close the original Score Explorer and select its `library.sqlite` with **Open library**. See [the guide and limits](docs/score-explorer.md).
+Select **Open Score Explorer → Try sample** for fictional scores. For local data, choose **Import scores → Detect installations**, add the stable and lazer folders you want, then choose **Scan scores**. Use **Add installation** for custom folders. Released apps read both clients locally in Rust. To read an existing library without importing, close the original Score Explorer and select its `library.sqlite` with **Open library**. See [the guide and limits](docs/score-explorer.md).
 
 Select **Open osu! Chart → Try sample** to compare three fictional histories. For real players choose **Manage players**. You can optionally request a public osu!track update when adding a player. The default reads existing history.
 

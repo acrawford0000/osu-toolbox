@@ -401,7 +401,16 @@ test('score collections use packed revisions once, reject stale saved filters an
         async invoke(command: string, args?: { id: string; revision: string }) {
           switch (command) {
             case 'score_sources':
-              return [{ kind: 'stable', customSongs: false }];
+              return [
+                {
+                  id: 'stable1',
+                  path: 'D:/osu!',
+                  kind: 'stable',
+                  customSongs: false,
+                  songsPath: null,
+                  available: true,
+                },
+              ];
             case 'score_progress':
               return { scan: { phase: 'idle' }, calculation: { running: false, updates: [] } };
             case 'score_snapshot':
@@ -544,3 +553,140 @@ test('score collections leave the music queue intact and Play details pauses the
   await expect(player).toContainText('Sea of Glass');
   await expect(button(page, 'Next song')).toBeDisabled();
 });
+
+for (const host of ['toolbox', 'standalone'] as const) {
+  test(
+    host + ' · installation detection is opt-in, displays native paths and only sends IDs',
+    async ({ page }) => {
+      const stable = { id: 's1', kind: 'stable', path: 'D:\\Games\\音楽\\osu! のコピー' };
+      const lazer = {
+        id: 'l1',
+        kind: 'lazer',
+        path: '/Users/fixture/Library/Application Support/osu',
+      };
+      const music = {
+        id: 's2',
+        kind: 'stable',
+        path: '/home/fixture/.wine/drive_c/' + 'VeryLong'.repeat(16) + '/osu!',
+      };
+      const songsPath = '\\\\fixture\\music\\Songs';
+      let saved = [stable];
+      const calls: Array<[string, unknown]> = [];
+      let detection: 'ready' | 'empty' | 'failed' = 'ready';
+      let selecting = false;
+      await page.exposeFunction('folderFixture', (command: string, args?: unknown) => {
+        calls.push([command, args]);
+        switch (command) {
+          case 'osu_api_status':
+            return { saved: false, clientId: '', enabled: false, connected: false, message: '' };
+          case 'score_progress':
+            return { scan: { phase: 'idle' }, calculation: { running: false, updates: [] } };
+          case 'score_sources':
+            return saved.map((row) => ({
+              ...row,
+              customSongs: row.id === stable.id,
+              songsPath: row.id === stable.id ? songsPath : null,
+              available: row.id !== stable.id,
+            }));
+          case 'score_detect_sources':
+            if (detection === 'failed') throw Error('Do not expose a native error');
+            if (detection === 'empty') return [];
+            return [stable, lazer, music].map((row) => ({ ...row, added: saved.includes(row) }));
+          case 'score_add_detected':
+            saved.push(lazer);
+            return true;
+          case 'score_remove_source':
+            saved = saved.filter((item) => item.id !== lazer.id);
+            return;
+          case 'score_add_source':
+            if (!selecting) return false;
+            saved.push(music);
+            return true;
+          case 'music_collections':
+            return [];
+          case 'music_songs':
+            return { tracks: [], total: 0 };
+          case 'music_refresh':
+            throw Error('Music indexing failed after saving the source');
+          default:
+            throw Error('Unexpected command ' + command);
+        }
+      });
+      await page.addInitScript(() => {
+        Object.assign(window, {
+          isTauri: true,
+          __TAURI_INTERNALS__: {
+            invoke(command: string, args: unknown) {
+              return (
+                window as unknown as {
+                  folderFixture(command: string, args: unknown): Promise<unknown>;
+                }
+              ).folderFixture(command, args);
+            },
+          },
+        });
+      });
+      await start(page, host);
+      await button(page, 'Import scores').click();
+      const detect = button(page, 'Detect installations');
+      await expect(page.getByText(stable.path, { exact: true })).toBeVisible();
+      await expect(page.getByText(songsPath, { exact: true })).toBeVisible();
+      await expect(page.getByText(/osu!stable · Unavailable/)).toBeVisible();
+      await expect(page.getByText(/local index of scores/)).toBeVisible();
+      expect(calls.some(([name]) => name === 'score_detect_sources')).toBe(false);
+      await page.getByLabel('Beatmap folder').selectOption('custom');
+      await button(page, 'Add installation').click();
+      await expect(detect).toBeEnabled();
+      expect(calls).toContainEqual(['score_add_source', { kind: 'stable', customSongs: true }]);
+      await expect(page.getByRole('button', { name: /^Remove installation/ })).toHaveCount(1);
+
+      await detect.press('Enter');
+      await expect(page.getByText('Already added')).toHaveCount(1);
+      await expect(page.getByText(lazer.path, { exact: true })).toBeVisible();
+      await expect(page.getByText(music.path, { exact: true })).toBeVisible();
+      expect(calls.some(([name]) => name === 'score_add_detected')).toBe(false);
+      const addLazer = button(page, 'Add osu!lazer installation 2');
+      await addLazer.click();
+      await expect(page.getByText('Already added')).toHaveCount(2);
+      await expect(detect).toBeFocused();
+      expect(calls).toContainEqual(['score_add_detected', { id: lazer.id }]);
+      await button(page, 'Remove installation 2').click();
+      const dialog = page.getByRole('dialog', { name: 'Remove this installation?' });
+      await expect(dialog).toContainText(lazer.path);
+      await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
+      await expect(addLazer).toBeVisible();
+      expect(calls).toContainEqual(['score_remove_source', { id: lazer.id }]);
+
+      selecting = true;
+      await button(page, 'Browse music').click();
+      const browser = page.getByRole('dialog', { name: 'Music library' });
+      await browser.getByRole('button', { name: 'Add installation' }).click();
+      await browser.getByRole('button', { name: 'Choose folder' }).click();
+      await expect(browser).toContainText('Installation saved. Music could not be indexed.');
+      await page.keyboard.press('Escape');
+      await expect(page.getByText(music.path, { exact: true })).toHaveCount(2);
+      await expect(page.getByText('Already added')).toHaveCount(2);
+      await narrow(page, 320);
+      await expect(detect).toBeEnabled();
+
+      detection = 'empty';
+      await detect.click();
+      await expect(page.getByText(/No installations found in common locations/)).toBeVisible();
+      detection = 'failed';
+      await detect.click();
+      await expect(page.getByText(/Could not detect installations/)).toBeVisible();
+      await expect(page.getByText(/Do not expose/)).toHaveCount(0);
+      await expect(button(page, 'Add installation')).toBeEnabled();
+      expect(calls.some(([name]) => name === 'score_scan' || name === 'score_snapshot')).toBe(
+        false,
+      );
+      const browserState = await page.evaluate(() =>
+        [...Object.values(localStorage), ...Object.values(sessionStorage)].join(''),
+      );
+      for (const path of [stable.path, lazer.path, music.path, songsPath]) {
+        expect(browserState).not.toContain(path);
+        expect(JSON.stringify(calls)).not.toContain(JSON.stringify(path));
+      }
+    },
+  );
+}

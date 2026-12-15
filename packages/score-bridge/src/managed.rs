@@ -1,5 +1,6 @@
 //! Shared native operations for the managed Score Explorer library.
-//! Each Tauri application owns one lazy profile. Only native dialogs supply paths.
+//! Each Tauri application owns one lazy profile. Only native dialogs and platform probes supply paths.
+mod discovery;
 use score_engine::{
     Calculator, Client, Control, Error, Installation, LocalReplays, Profile, Report, Scan, Service,
 };
@@ -27,6 +28,20 @@ pub struct Managed {
     replay_reader: Mutex<()>,
 }
 
+// All shipping app identifiers use the same prefix. Keep development / review
+// identifiers outside the release store even if they share a data directory.
+fn shared_home(home: &Path) -> PathBuf {
+    const TOOLBOX: &str = "dev.acrawford.osu-toolbox";
+    match home.file_name().and_then(|value| value.to_str()) {
+        Some(
+            TOOLBOX
+            | "dev.acrawford.osu-toolbox.score-explorer"
+            | "dev.acrawford.osu-toolbox.chart",
+        ) => home.with_file_name("dev.acrawford.osu-toolbox.folders"),
+        _ => home.join("folders"),
+    }
+}
+
 impl Managed {
     fn open(&self, home: &Path) -> Reply<Arc<Profile>> {
         let profile = self.open_media(home)?;
@@ -44,7 +59,8 @@ impl Managed {
         if let Some(profile) = slot.as_ref() {
             return Ok(Arc::clone(profile));
         }
-        let profile = Arc::new(Profile::open(home).map_err(safe_error(STORAGE))?);
+        let profile =
+            Arc::new(Profile::open_shared(home, &shared_home(home)).map_err(safe_error(STORAGE))?);
         *slot = Some(Arc::clone(&profile));
         Ok(profile)
     }
@@ -54,6 +70,7 @@ impl Managed {
 // messages and explicitly selected response fields may cross this boundary.
 fn safe_error(fallback: &'static str) -> impl FnOnce(Error) -> &'static str {
     move |error| match error {
+        Error::Folder(error) => error.message(),
         Error::Busy => "Wait for the active library operation to finish and try again.",
         Error::Locked => "Close the other window using this profile and try again.",
         Error::Unmanaged => "This local profile is unrecognized or contains linked files.",
@@ -112,6 +129,9 @@ fn folder(window: &Window, title: &str) -> Reply<Option<PathBuf>> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Source {
+    id: String,
+    path: String,
+    songs_path: Option<String>,
     kind: Client,
     custom_songs: bool,
     available: bool,
@@ -129,9 +149,12 @@ fn sources(profile: &Profile) -> Reply<Vec<Source>> {
                 _ => return Err("An installed client is not supported."),
             };
             Ok(Source {
+                id: source.id(),
                 kind,
                 custom_songs: source.songs.is_some(),
                 available: source.is_readable(),
+                path: source.root,
+                songs_path: source.songs,
             })
         })
         .collect()
@@ -143,7 +166,61 @@ fn sources(profile: &Profile) -> Reply<Vec<Source>> {
 /// Returns a path-free message if the profile cannot be read.
 #[tauri::command]
 pub async fn score_sources(window: Window) -> Reply<Vec<Source>> {
-    library(window, |profile, _, _| sources(profile)).await
+    media_library(window, |profile, _, _| sources(profile)).await
+}
+
+/// One preview for the native settings panel. Only the ID can be submitted.
+#[derive(Serialize)]
+pub struct Candidate {
+    id: String,
+    kind: String,
+    path: String,
+    added: bool,
+}
+
+/// Probe known game locations on request without saving any suggested path.
+///
+/// # Errors
+/// Rejects inaccessible settings.
+#[tauri::command]
+pub async fn score_detect_sources(window: Window) -> Reply<Vec<Candidate>> {
+    media_library(window, |profile, _, window| {
+        let saved = profile.sources().map_err(safe_error(STORAGE))?;
+        let ids: std::collections::HashSet<_> =
+            saved.iter().map(score_engine::GameSource::id).collect();
+        Ok(discovery::candidates(window)
+            .into_iter()
+            .map(|candidate| {
+                let id = candidate.id();
+                Candidate {
+                    added: ids.contains(&id),
+                    id,
+                    kind: candidate.kind,
+                    path: candidate.root,
+                }
+            })
+            .collect())
+    })
+    .await
+}
+
+/// Confirm a detection. Resolve again in native code so a changed shortcut
+/// cannot grant access to a destination the user never saw.
+///
+/// # Errors
+/// Rejects stale IDs, inaccessible storage and conflicting edits.
+#[tauri::command]
+pub async fn score_add_detected(window: Window, id: String) -> Reply<bool> {
+    media_library(window, move |profile, state, window| {
+        let _edit = state.picker.try_lock().map_err(|_| PICKER_BUSY)?;
+        let source = discovery::candidates(window)
+            .into_iter()
+            .find(|source| source.id() == id)
+            .ok_or("That installation has changed. Detect installations again.")?;
+        profile.add_detected(source).map_err(safe_error(STORAGE))?;
+        Ok(true)
+    })
+    .await
 }
 
 /// Add or update one installation. Cancelling either dialog leaves it unchanged.
@@ -154,18 +231,12 @@ pub async fn score_sources(window: Window) -> Reply<Vec<Source>> {
 pub async fn score_add_source(window: Window, kind: Client, custom_songs: bool) -> Reply<bool> {
     media_library(window, move |profile, state, window| {
         let _dialog = state.picker.try_lock().map_err(|_| PICKER_BUSY)?;
-        let (title, failure) = match kind {
-            Client::Stable => (
-                "Choose the osu!stable installation containing Songs or scores.db",
-                "Choose an installation containing Songs or scores.db, or select a custom Songs folder.",
-            ),
+        let title = match kind {
+            Client::Stable => "Choose the osu!stable installation containing Songs or scores.db",
             Client::Lazer if custom_songs => {
                 return Err("Custom Songs folders are for stable only.");
             }
-            Client::Lazer => (
-                "Choose the osu!lazer folder containing client.realm",
-                "Select an unlinked osu!lazer folder with a readable client.realm.",
-            ),
+            Client::Lazer => "Choose the osu!lazer folder containing client.realm",
         };
         let Some(root) = folder(window, title)? else {
             return Ok(false);
@@ -182,21 +253,21 @@ pub async fn score_add_source(window: Window, kind: Client, custom_songs: bool) 
             Client::Stable => Installation::Stable(&root, songs.as_deref()),
             Client::Lazer => Installation::Lazer(&root),
         };
-        profile.add(source).map_err(safe_error(failure))?;
+        profile.add(source).map_err(safe_error(STORAGE))?;
         Ok(true)
     })
     .await
 }
 
-/// Stop scanning a zero-based installation index while preserving imported plays.
+/// Stop scanning a configured installation while preserving imported plays.
 ///
 /// # Errors
-/// Rejects unknown indices, active edits and storage failures.
+/// Rejects stale IDs, active edits and storage failures.
 #[tauri::command]
-pub async fn score_remove_source(window: Window, index: usize) -> Reply<()> {
+pub async fn score_remove_source(window: Window, id: String) -> Reply<()> {
     library(window, move |profile, state, _| {
         let _edit = state.picker.try_lock().map_err(|_| PICKER_BUSY)?;
-        profile.remove(index).map_err(safe_error(
+        profile.remove_source(&id).map_err(safe_error(
             "Could not remove that folder. Refresh the source list.",
         ))
     })
@@ -229,7 +300,8 @@ fn public_report(mut report: Report) -> Report {
         // Preserve those fields only when they parse as the expected values.
         let Some((prefix, cause)) = error.split_once(" — ") else {
             *error =
-                "Some lazer media or collections could not be indexed. Check the lazer reader and rescan.".into();
+                "Some lazer media or collections could not be indexed. Close osu!lazer and rescan."
+                    .into();
             continue;
         };
         let Some((client @ ("stable" | "lazer"), index)) = prefix.split_once(" folder ") else {
@@ -242,8 +314,10 @@ fn public_report(mut report: Report) -> Report {
         };
         let hint = if cause.contains("refresh collections") {
             "The collection file is unavailable or invalid. Any previous collections were kept."
-        } else if cause.contains("lazer reader is unavailable") {
-            "Install the lazer reader beside the app and retry."
+        } else if cause.contains("Installation moved or unavailable") {
+            "This folder moved or is offline. Reconnect the drive or select the folder again."
+        } else if cause.contains("schema is unsupported") {
+            "This version of the osu!lazer database is unsupported. Your previous scores were kept."
         } else if cause.contains("exceeds") {
             "The source or combined library exceeds the supported size limits."
         } else if client == "lazer" {
@@ -686,7 +760,7 @@ mod tests {
     type Test = Result<(), Box<dyn std::error::Error>>;
 
     #[test]
-    fn one_app_reuses_its_session_while_the_other_keeps_separate_sources() -> Test {
+    fn hosts_share_game_folders_but_keep_independent_profiles() -> Test {
         let sandbox = tempfile::tempdir()?;
         let game = sandbox.path().join("private-stable");
         let songs = sandbox.path().join("custom-songs");
@@ -696,16 +770,22 @@ mod tests {
         let mut empty = 20171101_u32.to_le_bytes().to_vec();
         empty.extend(0_u32.to_le_bytes());
         fs::write(&scores, &empty)?;
-        let home = sandbox.path().join("toolbox");
+        let home = sandbox.path().join("dev.acrawford.osu-toolbox");
         let host = Managed::default();
         let profile = host.open(&home)?;
         assert!(Arc::ptr_eq(&profile, &host.open(&home)?));
-        let standalone = Managed::default().open(&sandbox.path().join("standalone"))?;
+        let standalone = Managed::default().open(
+            &sandbox
+                .path()
+                .join("dev.acrawford.osu-toolbox.score-explorer"),
+        )?;
         profile.add(Installation::Stable(&game, Some(&songs)))?;
-        assert!(sources(&standalone)?.is_empty());
+        assert_ne!(profile.database(), standalone.database());
+        assert_eq!(profile.sources()?, standalone.sources()?);
+        let saved = &standalone.sources()?[0];
         assert_eq!(
             serde_json::to_value(sources(&profile)?)?,
-            json!([{"kind":"stable","customSongs":true,"available":true}])
+            json!([{"id": saved.id(),"kind":"stable","path":saved.root,"customSongs":true,"songsPath":saved.songs,"available":true}])
         );
         let report = profile.scan(Scan::Incremental)?;
         assert_eq!(report.completed, 1);
@@ -746,7 +826,7 @@ mod tests {
             completed: 1,
             errors: vec![
                 "stable folder 2 — inaccessible C:/private".into(),
-                "lazer folder 3 — the lazer reader is unavailable, private".into(),
+                "lazer folder 3 — this osu!lazer schema is unsupported, private".into(),
                 "private folder 19 — private".into(),
                 "lazer folder private — private".into(),
                 "private /home/account".into(),
@@ -770,7 +850,7 @@ mod tests {
         assert!(
             encoded["errors"][1]
                 .as_str()
-                .is_some_and(|s| s.contains("Install the lazer reader"))
+                .is_some_and(|s| s.contains("database is unsupported"))
         );
         let online: OnlineReplay = serde_json::from_value(json!({
             "state":"rate-limited", "message":"private", "retryAfter":9,

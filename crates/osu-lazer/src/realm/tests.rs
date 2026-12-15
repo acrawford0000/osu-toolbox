@@ -126,3 +126,117 @@ fn caps_allocations_and_depth_and_honors_cancellation() {
     file.rewind().expect("rewind");
     assert_eq!(read(file, &mut || true), Err(Error::Cancelled));
 }
+
+#[test]
+fn nullable_hash_slots_are_counted_without_fabricating_a_digest() {
+    let mut bytes = fixture();
+    bytes[888] = 1;
+    node(&mut bytes, 896, 17, 1, &[0]);
+    node(&mut bytes, 952, 1, 1, &[1]);
+    let rows = parse(&bytes).expect("explicitly nullable membership");
+    assert_eq!(rows[0].empty_slots, 1);
+    assert!(rows[0].hashes.is_empty());
+
+    // Remove nullability from both the spec and the column key.
+    bytes[490] = 32;
+    bytes[520..528].copy_from_slice(&(2u64 | 2 << 16 | 32 << 22).to_le_bytes());
+    assert_eq!(parse(&bytes), Err(Error::Invalid));
+}
+
+#[test]
+fn migrated_link_list_requires_both_list_flag_and_link_key() {
+    fn valid(spec_type: u8, flags: u8, key_type: u64) -> Result<(), Error> {
+        use schema::{Type, fields, require};
+        let mut bytes = fixture();
+        // Substitute a link list for the text list in this schema-only test.
+        bytes[330] = spec_type;
+        bytes[490] = flags;
+        let key = 2 | (key_type << 16) | (u64::from(flags) << 22);
+        bytes[520..528].copy_from_slice(&key.to_le_bytes());
+        bytes[208..216].copy_from_slice(&1024u64.to_le_bytes());
+        words(&mut bytes, 1024, 0, &[0, 0, 42, 0]);
+        let mut file = tempfile::tempfile().expect("synthetic file");
+        file.write_all(&bytes).expect("write tree");
+        file.rewind().expect("rewind");
+        let (mut reader, _) = Reader::open(file, || false)?;
+        let table = reader.at(144)?;
+        let columns = fields(&mut reader, &table)?;
+        require(&columns, "BeatmapMD5Hashes", Type::Links)?;
+        Ok(())
+    }
+    assert_eq!(valid(12, 32, 12), Ok(()));
+    assert_eq!(valid(13, 32, 12), Ok(()));
+    assert_eq!(valid(13, 0, 12), Err(Error::Invalid));
+    assert_eq!(valid(13, 32, 13), Err(Error::Invalid));
+}
+
+#[test]
+fn cluster_keys_use_sparse_offsets_and_reject_duplicate_ids() {
+    fn keys(explicit: &[u64]) -> Result<Vec<u64>, Error> {
+        let mut bytes = fixture();
+        words(&mut bytes, 560, 0xc0, &[1024, 3, 7, 608, 1080]);
+        words(&mut bytes, 1024, 0, &[0, 500]);
+        words(&mut bytes, 1080, 0x40, &[1128]);
+        words(&mut bytes, 1128, 0, explicit);
+        let mut file = tempfile::tempfile().expect("synthetic file");
+        file.write_all(&bytes).expect("write tree");
+        file.rewind().expect("rewind");
+        let (mut reader, _) = Reader::open(file, || false)?;
+        let mut keys = Vec::new();
+        reader.scan(560, 3, |_, leaf| {
+            keys.extend(&leaf.keys);
+            Ok(())
+        })?;
+        Ok(keys)
+    }
+    assert_eq!(keys(&[1, 30]), Ok(vec![0, 501, 530]));
+    assert_eq!(keys(&[1, 1]), Err(Error::Invalid));
+    assert_eq!(keys(&[1, u64::MAX]), Err(Error::Invalid));
+}
+
+#[test]
+fn removed_table_slots_preserve_live_tables_and_reject_malformed_tags() {
+    fn group_with_hole(generation: u64, padding: u8) -> Vec<u8> {
+        let mut bytes = fixture();
+        // Empty slot 0 precedes a live table at slot 1. Keep the collection's
+        // columns, leaf and membership list unchanged.
+        words(&mut bytes, 32, 0x40, &[1024, 1104, 4097]);
+        node(&mut bytes, 1024, 0x0e, 2, &[]);
+        bytes[1063] = padding;
+        bytes.copy_within(88..120, 1064);
+        words(&mut bytes, 1104, 0x40, &[generation * 2 + 1, 144]);
+        bytes[176..184].copy_from_slice(&3u64.to_le_bytes()); // tagged table key 1
+        bytes
+    }
+
+    fn game_catalog(bytes: &[u8]) -> Result<(), Error> {
+        let mut file = tempfile::tempfile().expect("synthetic file");
+        file.write_all(bytes).expect("write tree");
+        file.rewind().expect("rewind");
+        let (mut reader, group) = Reader::open(file, || false)?;
+        let catalog = schema::Catalog::read(&mut reader, &group)?;
+        let table = catalog.named(&mut reader, "class_BeatmapCollection")?;
+        let mut count = 0;
+        table.scan(&mut reader, 1, |p| {
+            count += p.leaf.len();
+            assert_eq!(p.text("Name")?.get(0)?, "Example");
+            Ok(())
+        })?;
+        assert_eq!(count, 1);
+        Ok(())
+    }
+
+    let original = parse(&fixture()).expect("original collection");
+    for (generation, padding) in [(0, 31), (1, 32), (0x7fff, 31)] {
+        let bytes = group_with_hole(generation, padding);
+        assert_eq!(parse(&bytes).as_ref(), Ok(&original));
+        assert_eq!(game_catalog(&bytes), Ok(()));
+    }
+
+    let mut named = group_with_hole(1, 30);
+    named[1032] = b'X';
+    for bytes in [named, group_with_hole(0x8000, 31), group_with_hole(1, 33)] {
+        assert_eq!(parse(&bytes), Err(Error::Invalid));
+        assert_eq!(game_catalog(&bytes), Err(Error::Invalid));
+    }
+}

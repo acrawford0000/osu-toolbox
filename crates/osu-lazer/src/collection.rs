@@ -1,8 +1,9 @@
 //! Shared collection validation for direct reads and chunked Realm JS exports.
 
-use crate::{Error, export::Export};
-use serde::Deserialize;
-use std::{collections::HashSet, path::Path};
+use crate::Error;
+use std::collections::HashSet;
+#[cfg(test)]
+use {crate::export::Export, serde::Deserialize, std::path::Path};
 
 pub(crate) const MAX_COLLECTIONS: usize = 50_000;
 const MAX_MEMBERS: usize = 2_000_000;
@@ -19,6 +20,9 @@ pub struct Collection {
     pub name: String,
     /// Ordered difficulty MD5s. Duplicates are significant.
     pub hashes: Vec<[u8; 16]>,
+    /// Nulls in explicitly nullable lists. These slots are counted against the
+    /// membership limit but have no beatmap identity and are omitted from hashes.
+    pub empty_slots: usize,
     /// Milliseconds since the Unix epoch. Do not use this as a content revision.
     pub last_modified_ms: i64,
 }
@@ -33,10 +37,12 @@ pub(crate) struct Rows {
 }
 
 impl Rows {
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.rows.len()
     }
 
+    #[cfg(test)]
     fn offset(&self) -> Option<usize> {
         self.rows.last().map(|row| row.hashes.len())
     }
@@ -74,8 +80,15 @@ impl Rows {
             id,
             name: name.to_owned(),
             hashes: Vec::with_capacity(count),
+            empty_slots: 0,
             last_modified_ms,
         });
+        Ok(())
+    }
+
+    pub(crate) fn empty_slot(&mut self) -> Result<(), Error> {
+        self.remaining = self.remaining.checked_sub(1).ok_or(Error::Invalid)?;
+        self.rows.last_mut().ok_or(Error::Invalid)?.empty_slots += 1;
         Ok(())
     }
 
@@ -98,12 +111,14 @@ impl Rows {
     }
 }
 
+#[cfg(test)]
 #[derive(Default)]
 pub(crate) struct CollectionExport {
     rows: Rows,
     count: Option<usize>,
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 enum Record<'a> {
@@ -120,6 +135,7 @@ enum Record<'a> {
     },
 }
 
+#[cfg(test)]
 impl Export for CollectionExport {
     const ARG: &'static str = "--collections";
     const FILE: &'static str = "collections.ndjson";
@@ -164,6 +180,7 @@ impl Export for CollectionExport {
     }
 }
 
+#[cfg(test)]
 impl CollectionExport {
     pub(crate) fn finish(self) -> Result<Vec<Collection>, Error> {
         if self.count != Some(self.rows.len()) {

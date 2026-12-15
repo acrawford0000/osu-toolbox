@@ -136,7 +136,10 @@ fn valid_hash(h: &str) -> bool {
     h.len() == 32 && h.bytes().all(|b| b.is_ascii_hexdigit())
 }
 fn catalogs(c: &mut Connection) -> Result<(), String> {
-    for source in sources::list(c)?.into_iter().filter(|s| s.kind == "stable") {
+    for source in sources::list(c)?
+        .into_iter()
+        .filter(|s| s.kind == "stable" && s.available())
+    {
         let Some(path) = osu_media::safe_file(Path::new(&source.root), Path::new("osu!.db")) else {
             continue;
         };

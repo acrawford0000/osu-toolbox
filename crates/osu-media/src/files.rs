@@ -61,6 +61,54 @@ fn local_alias_suffix<'a>(base: &Path, path: &'a Path) -> Option<&'a Path> {
     Some(actual.as_path())
 }
 
+/// Resolve a directory the user explicitly chose, including a junction or symlink.
+///
+/// Persist this destination so a later alias change cannot retarget an installation.
+/// Never call this on a database, a path from a game file, or a stored media root.
+///
+/// # Errors
+/// Rejects relative paths, inaccessible destinations and non-directories.
+pub fn selected_directory(path: &Path) -> io::Result<PathBuf> {
+    if !path.is_absolute() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let target = dunce::canonicalize(path)?;
+    let meta = target.symlink_metadata()?;
+    if !meta.is_dir() || is_link(&meta) {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    Ok(target)
+}
+
+/// Check that a stored destination still resolves to itself. A replaced parent
+/// must not redirect access even if the last path component is still a folder.
+#[must_use]
+pub fn pinned_directory(path: &Path) -> bool {
+    if !path.is_absolute() {
+        return false;
+    }
+    let Some(actual) = directory(path) else {
+        return false;
+    };
+    if dunce::simplified(&actual) == dunce::simplified(path) {
+        return true;
+    }
+    // Some system temp paths use OS aliases instead of the canonical spelling.
+    #[cfg(windows)]
+    if local_alias_suffix(&actual, path).is_some_and(|tail| tail.as_os_str().is_empty()) {
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    if (path.starts_with("/var") || path.starts_with("/tmp"))
+        && actual
+            .strip_prefix("/private")
+            .is_ok_and(|tail| Path::new("/").join(tail) == path)
+    {
+        return true;
+    }
+    false
+}
+
 /// Resolve an existing regular file beneath a selected folder.
 ///
 /// Accepts root-relative references and absolute paths from an existing index.
@@ -116,6 +164,21 @@ pub fn safe_file(root: &Path, path: &Path) -> Option<PathBuf> {
 ///
 /// Rejects inaccessible files, non-regular files, and linked file entries.
 pub fn open_file(path: &Path) -> io::Result<fs::File> {
+    open_regular(path, false)
+}
+
+/// Check an installation's database type and size without reading any bytes.
+/// The game may have it open while a user saves a folder.
+///
+/// # Errors
+/// Returns an error for an inaccessible, linked or non-regular file.
+pub fn database_size(path: &Path) -> io::Result<u64> {
+    open_regular(path, true)?.metadata().map(|m| m.len())
+}
+
+fn open_regular(path: &Path, metadata_only: bool) -> io::Result<fs::File> {
+    #[cfg(not(windows))]
+    let _ = metadata_only;
     let reject = || io::Error::new(ErrorKind::InvalidInput, "expected an unlinked regular file");
     let metadata = path.symlink_metadata()?;
     if !metadata.is_file()
@@ -133,7 +196,14 @@ pub fn open_file(path: &Path) -> io::Result<fs::File> {
         use std::os::windows::fs::OpenOptionsExt;
         // FILE_SHARE_READ and FILE_FLAG_OPEN_REPARSE_POINT. A concurrent
         // writer, deletion or replacement by a link must not redirect a read.
-        options.share_mode(1).custom_flags(0x0020_0000);
+        if metadata_only {
+            // No data access. Registration may coexist with the game. Actual
+            // imports below still require exclusive access against writers.
+            options.access_mode(0).share_mode(7);
+        } else {
+            options.share_mode(1);
+        }
+        options.custom_flags(0x0020_0000);
     }
     #[cfg(unix)]
     {

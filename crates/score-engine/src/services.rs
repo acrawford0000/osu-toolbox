@@ -66,6 +66,7 @@ impl Profile {
     /// # Errors
     /// Returns database or media-index errors.
     pub fn artwork(&self, id: &str) -> Result<Option<Vec<u8>>, Error> {
+        self.check_folders()?;
         Ok(library::artwork_read_only(&self.path, id)?)
     }
 
@@ -77,6 +78,7 @@ impl Profile {
         use Service::*;
         let path = &self.path;
         let _job = self.writer()?;
+        self.sync_folders_locked()?;
         match action {
             Track(id) => encode(&audio::track_details(path, id)?),
             Accounts => encode(&players::manual_links(&library::db(path)?)?),
@@ -257,6 +259,7 @@ impl Profile {
     /// Fails on unsafe destinations, conflicting jobs, storage or network errors.
     pub fn recover(&self, job: Recovery) -> Result<(), Error> {
         let _job = self.writer()?;
+        self.sync_folders_locked()?;
         let automatic = matches!(job, Recovery::Automatic(..));
         let request = match job {
             Recovery::Resume => downloads::Request::Resume,

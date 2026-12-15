@@ -19,6 +19,7 @@ pub(super) struct Reader<F> {
     position: u64,
     length: u64,
     visited: HashSet<u64>,
+    max_nodes: usize,
     budget: usize,
     cancel: F,
 }
@@ -51,6 +52,7 @@ impl<F: FnMut() -> bool> Reader<F> {
             position: HEADER,
             length,
             visited: HashSet::new(),
+            max_nodes: MAX_NODES,
             budget: READ_BUDGET,
             cancel,
         };
@@ -63,6 +65,17 @@ impl<F: FnMut() -> bool> Reader<F> {
         Ok((reader, group))
     }
 
+    // Game tables include a separate blob node for almost every SHA-256,
+    // plus one link-list tree per set or replay. Keep collection-only limits.
+    pub(super) fn game_tables(&mut self) {
+        self.max_nodes = 4_000_000;
+        self.budget = 1024 * 1024 * 1024;
+    }
+
+    pub(super) fn poll(&mut self) -> Result<(), Error> {
+        checkpoint(&mut self.cancel)
+    }
+
     pub(super) fn child(&mut self, parent: &Node, slot: usize, kind: Kind) -> Result<Node, Error> {
         self.at(parent.get(slot)?)?.require(kind)
     }
@@ -71,7 +84,7 @@ impl<F: FnMut() -> bool> Reader<F> {
         if self.visited.len().is_multiple_of(64) {
             checkpoint(&mut self.cancel)?;
         }
-        if self.visited.len() >= MAX_NODES {
+        if self.visited.len() >= self.max_nodes {
             return Err(Error::Limit);
         }
         // A tree cannot reuse a child. This also catches cycles before descent.
@@ -120,6 +133,7 @@ pub(super) enum Kind {
     Inline,
     Blob,
     BigStrings,
+    NullBlob,
 }
 
 fn layout(header: [u8; 8]) -> Result<(Kind, usize, usize, usize), Error> {
@@ -137,11 +151,12 @@ fn layout(header: [u8; 8]) -> Result<(Kind, usize, usize, usize), Error> {
         0x08 => Kind::Inline,
         0x10 if width == 1 => Kind::Blob,
         0x60 => Kind::BigStrings,
+        0x30 if width == 1 => Kind::NullBlob,
         _ => return Err(Error::Invalid),
     };
     // At most 24 bits of count times 64 bits/bytes per item.
     let bytes = match kind {
-        Kind::Inline | Kind::Blob => len * width,
+        Kind::Inline | Kind::Blob | Kind::NullBlob => len * width,
         _ => (len * width).div_ceil(8),
     };
     if bytes > MAX_NODE_BYTES || (kind != Kind::Blob && len > 65_536) {
@@ -166,7 +181,12 @@ impl Node {
     }
 
     pub(super) fn get(&self, index: usize) -> Result<u64, Error> {
-        if index >= self.len || !matches!(self.kind, Kind::Int | Kind::Refs | Kind::Branch) {
+        if index >= self.len
+            || !matches!(
+                self.kind,
+                Kind::Int | Kind::Refs | Kind::Branch | Kind::BigStrings
+            )
+        {
             return Err(Error::Invalid);
         }
         let bit = index * self.width;
@@ -203,11 +223,15 @@ impl Node {
     }
 
     pub(super) fn short(&self, index: usize) -> Result<&str, Error> {
+        self.short_value(index, false)?.ok_or(Error::Invalid)
+    }
+
+    pub(super) fn short_value(&self, index: usize, nullable: bool) -> Result<Option<&str>, Error> {
         if index >= self.len || self.kind != Kind::Inline {
             return Err(Error::Invalid);
         }
         if self.width == 0 {
-            return Ok("");
+            return Ok((!nullable).then_some(""));
         }
         let start = index * self.width;
         let item = self
@@ -215,10 +239,15 @@ impl Node {
             .get(start..start + self.width)
             .ok_or(Error::Invalid)?;
         let (&padding, body) = item.split_last().ok_or(Error::Invalid)?;
+        if nullable && usize::from(padding) == self.width {
+            return Ok(None);
+        }
         let length = body
             .len()
             .checked_sub(usize::from(padding))
             .ok_or(Error::Invalid)?;
-        str::from_utf8(&body[..length]).map_err(|_| Error::Invalid)
+        str::from_utf8(&body[..length])
+            .map(Some)
+            .map_err(|_| Error::Invalid)
     }
 }

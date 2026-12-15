@@ -1,8 +1,8 @@
 //! Read scores, media references or collections from a private copy of a selected client.realm.
 //!
-//! The native helper never receives the selected directory. Rust maps its file
-//! hashes to the local store. Paths are references, so consumers must still
-//! verify containment, file identity and size when opening an asset.
+//! The native reader supports unencrypted Realm file format 24. It maps file
+//! hashes to the local store. Verify containment, file identity and size before
+//! opening any referenced asset.
 //!
 //! ```
 //! use osu_lazer::{Error, collections, media, media_and_collections, scores};
@@ -16,6 +16,8 @@
 
 mod collection;
 mod export;
+#[cfg(test)]
+mod oracle;
 mod reader;
 mod realm;
 mod snapshot;
@@ -37,8 +39,8 @@ pub enum Error {
     /// Temporary files could not be created, read or written.
     #[error("cannot use the temporary lazer workspace")]
     Workspace,
-    /// The trusted helper cannot be located or started.
-    #[error("the lazer reader is unavailable, install runtime/lazer beside the executable")]
+    /// The development reference reader cannot be located or started.
+    #[error("the reference lazer reader is unavailable")]
     Runtime,
     /// The schema does not contain the required tables or fields.
     #[error("this osu!lazer schema is unsupported")]
@@ -60,10 +62,12 @@ pub enum Error {
 /// Read non-deleted plays and calculation inputs. Return true to cancel.
 ///
 /// # Errors
-/// Returns an [`Error`] for an unsafe or changing source, missing runtime,
+/// Returns an [`Error`] for an unsafe or changing source, unsupported schema,
 /// invalid data, resource limits, temporary I/O failures or cancellation.
 pub fn scores(root: &Path, cancelled: impl FnMut() -> bool) -> Result<Scores, Error> {
-    reader::read(root, cancelled)
+    reader::snapshot(root, cancelled, |scratch, cancel| {
+        realm::game::scores(root, reader::file(scratch)?, cancel)
+    })
 }
 
 /// Read replay and media references without doing performance calculations.
@@ -71,20 +75,22 @@ pub fn scores(root: &Path, cancelled: impl FnMut() -> bool) -> Result<Scores, Er
 /// # Errors
 /// Returns the same [`Error`] variants as [`scores`].
 pub fn media(root: &Path, cancelled: impl FnMut() -> bool) -> Result<Media, Error> {
-    reader::read(root, cancelled)
+    reader::snapshot(root, cancelled, |scratch, cancel| {
+        realm::game::media(root, reader::file(scratch)?, cancel)
+    })
 }
 
 /// Read collection memberships without loading score or media tables.
 ///
-/// Uses the native format-24 reader where supported and the isolated Realm
-/// helper for other supported layouts. Returns an empty vector for an empty table.
+/// Returns an empty vector for an empty table.
 ///
 /// # Errors
 /// Returns the same [`Error`] variants as [`scores`]. A missing table is a
-/// schema error. An invalid membership rejects the whole collection snapshot.
+/// schema error. Malformed hashes reject the whole collection snapshot.
+/// Nulls in nullable lists are counted separately in [`Collection::empty_slots`].
 pub fn collections(root: &Path, cancelled: impl FnMut() -> bool) -> Result<Vec<Collection>, Error> {
     reader::snapshot(root, cancelled, |scratch, cancel| {
-        reader::collections(root, scratch, cancel)
+        realm::read(reader::file(scratch)?, cancel)
     })
 }
 
@@ -102,8 +108,8 @@ pub fn media_and_collections(
     cancelled: impl FnMut() -> bool,
 ) -> Result<MediaAndCollections, Error> {
     reader::snapshot(root, cancelled, |scratch, cancel| {
-        let media = reader::helper(root, scratch, cancel)?;
-        let rows = reader::collections(root, scratch, cancel);
+        let media = realm::game::media(root, reader::file(scratch)?, cancel)?;
+        let rows = realm::read(reader::file(scratch)?, cancel);
         if matches!(rows, Err(Error::Cancelled)) {
             return Err(Error::Cancelled);
         }

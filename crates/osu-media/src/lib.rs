@@ -3,7 +3,10 @@
 mod files;
 mod metadata;
 
-pub use files::{directory, open_file, read_file, read_map, safe_file};
+pub use files::{
+    database_size, directory, open_file, pinned_directory, read_file, read_map, safe_file,
+    selected_directory,
+};
 pub use metadata::{Metadata, parse, relative_asset};
 
 /// Maximum .osu file size accepted by the original Score Explorer map index.

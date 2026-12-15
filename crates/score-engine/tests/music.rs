@@ -295,3 +295,21 @@ fn measure_large_library_pages() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn removing_an_installation_revokes_the_next_track_in_an_open_host() -> Test {
+    let home = tempdir()?;
+    let shared = home.path().join("shared");
+    let first = Profile::open_shared(&home.path().join("one"), &shared)?;
+    let second = Profile::open_shared(&home.path().join("two"), &shared)?;
+    let install = tempdir()?;
+    let songs = install.path().join("Songs");
+    fs::create_dir(&songs)?;
+    let hash = map(&songs, "Last Song", "Hard")?;
+    first.add(Installation::Stable(install.path(), None))?;
+    second.refresh_music()?;
+    assert!(second.song_bytes(&hash)?.is_some());
+    first.remove_source(&first.sources()?[0].id())?;
+    assert!(second.song_bytes(&hash)?.is_none());
+    Ok(())
+}

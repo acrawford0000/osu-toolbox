@@ -1,4 +1,5 @@
 //! Full native profile workflow using only generated fixture directories.
+mod common;
 use score_engine::{Calculator, Installation, Profile, Scan};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -12,15 +13,7 @@ fn fixture(scenario: &str) -> Result<Vec<u8>, Box<dyn Error>> {
 fn fixture_with_hash(scenario: &str, hash: &str) -> Result<Vec<u8>, Box<dyn Error>> {
     let root = tempdir()?;
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/lazer");
-    let runtime =
-        if cfg!(debug_assertions) && std::env::var("OSU_TOOLBOX_LAZER_DEV").as_deref() == Ok("1") {
-            source.join("dist")
-        } else {
-            std::env::current_exe()?
-                .parent()
-                .ok_or("missing test parent")?
-                .join("runtime/lazer")
-        };
+    let runtime = source.join("dist");
     let node = if cfg!(windows) { "node.exe" } else { "node" };
     let status = Command::new(runtime.join(node))
         .env_remove("NODE_PATH")
@@ -37,7 +30,7 @@ fn fixture_with_hash(scenario: &str, hash: &str) -> Result<Vec<u8>, Box<dyn Erro
 }
 
 #[test]
-#[ignore = "requires the prepared Node and Realm runtime"]
+#[ignore = "requires the development Realm fixture generator"]
 fn changing_one_field_on_the_same_guid_refreshes_the_saved_score() -> Result<(), Box<dyn Error>> {
     let home = tempdir()?;
     let game = tempdir()?;
@@ -68,7 +61,7 @@ fn changing_one_field_on_the_same_guid_refreshes_the_saved_score() -> Result<(),
 }
 
 #[test]
-#[ignore = "requires the prepared Node and Realm runtime"]
+#[ignore = "requires the development Realm fixture generator"]
 fn a_sha_only_map_must_match_its_store_key_before_calculation() -> Result<(), Box<dyn Error>> {
     let home = tempdir()?;
     let game = tempdir()?;
@@ -141,7 +134,7 @@ fn assert_projection(profile: &Profile) -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-#[ignore = "requires the prepared Node and Realm runtime"]
+#[ignore = "requires the development Realm fixture generator"]
 fn oversized_metadata_is_rejected_for_new_and_cached_plays() -> Result<(), Box<dyn Error>> {
     let home = tempdir()?;
     let game = tempdir()?;
@@ -166,7 +159,7 @@ fn oversized_metadata_is_rejected_for_new_and_cached_plays() -> Result<(), Box<d
 }
 
 #[test]
-#[ignore = "requires the prepared Node and Realm runtime"]
+#[ignore = "requires the development Realm fixture generator"]
 fn imports_reopens_and_keeps_the_last_valid_lazer_library() -> Result<(), Box<dyn Error>> {
     let home = tempdir()?;
     let game = tempdir()?;
@@ -217,7 +210,7 @@ fn imports_reopens_and_keeps_the_last_valid_lazer_library() -> Result<(), Box<dy
 }
 
 #[test]
-#[ignore = "requires the prepared Node and Realm runtime"]
+#[ignore = "requires the development Realm fixture generator"]
 fn collection_only_refresh_keeps_last_fully_verified_lazer_membership() -> Result<(), Box<dyn Error>>
 {
     let home = tempdir()?;
@@ -253,7 +246,7 @@ fn collection_only_refresh_keeps_last_fully_verified_lazer_membership() -> Resul
 }
 
 #[test]
-#[ignore = "requires the prepared Node and Realm runtime"]
+#[ignore = "requires the development Realm fixture generator"]
 fn lazer_music_can_start_from_an_unplayed_stored_difficulty() -> Result<(), Box<dyn Error>> {
     use score_engine::SongQuery;
     let home = tempdir()?;
@@ -285,5 +278,37 @@ fn lazer_music_can_start_from_an_unplayed_stored_difficulty() -> Result<(), Box<
         Some(&b"OggSfixture"[..])
     );
     assert_eq!(profile.collections()?.len(), 2);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the development Realm fixture generator"]
+fn one_scan_imports_all_three_stable_folders_and_lazer() -> Result<(), Box<dyn Error>> {
+    let dir = tempdir()?;
+    let shared = dir.path().join("folders");
+    let profile = Profile::open_shared(&dir.path().join("toolbox"), &shared)?;
+    let second = Profile::open_shared(&dir.path().join("explorer"), &shared)?;
+    profile.select(Calculator::Rosu)?;
+    for index in 1..=3 {
+        let stable = dir.path().join(format!("Game {index}"));
+        common::fixture(&stable, index)?;
+        profile.add(Installation::Stable(&stable, None))?;
+    }
+    let lazer = dir.path().join("osu");
+    fs::create_dir(&lazer)?;
+    let db = lazer.join("client.realm");
+    let bytes = fixture("refresh-0")?;
+    fs::write(&db, &bytes)?;
+    second.add(Installation::Lazer(&lazer))?;
+    let report = profile.scan(Scan::Incremental)?;
+    assert_eq!(report.completed, 4, "{report:?}");
+    assert!(report.errors.is_empty(), "{report:?}");
+    assert_eq!(profile.sources()?.len(), 4);
+    let library: Value = serde_json::from_slice(&profile.snapshot()?)?;
+    assert_eq!(library["stableScores"], 3);
+    assert_eq!(library["lazerScores"], 1);
+    assert_eq!(second.play_count()?, 0);
+    assert_eq!(fs::read(&db)?, bytes);
+    assert!(profile.scan(Scan::Incremental)?.skipped);
     Ok(())
 }

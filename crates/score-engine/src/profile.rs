@@ -17,6 +17,9 @@ pub enum Error {
         "Choose a private Toolbox data directory. This profile is not owned by Toolbox or contains linked files."
     )]
     Unmanaged,
+    /// A selected game installation cannot be registered.
+    #[error(transparent)]
+    Folder(#[from] crate::FolderError),
     /// File access or storage failed.
     #[error("Profile I/O failed: {0}")]
     Storage(#[from] io::Error),
@@ -56,38 +59,6 @@ pub enum Installation<'a> {
     /// Lazer root containing client.realm and its content store.
     Lazer(&'a Path),
 }
-impl Installation<'_> {
-    fn source(self) -> Result<sources::GameSource, Error> {
-        let (kind, root, songs, file) = match self {
-            Self::Stable(root, songs) => ("stable", root, songs, "scores.db"),
-            Self::Lazer(root) => ("lazer", root, None, "client.realm"),
-        };
-        let directory = |p: &Path| {
-            if !p.is_absolute() || osu_media::directory(p).is_none() {
-                return Err(Error::Operation(
-                    "Choose an existing, absolute, unlinked installation or Songs folder.".into(),
-                ));
-            }
-            p.to_str()
-                .map(str::to_owned)
-                .ok_or_else(|| Error::Operation("Folder names must be UTF-8.".into()))
-        };
-        let source = sources::GameSource {
-            kind: kind.into(),
-            root: directory(root)?,
-            songs: songs.map(directory).transpose()?,
-        };
-        if osu_media::safe_file(root, Path::new(file)).is_none()
-            && !(kind == "stable" && sources::music_only(root, songs))
-        {
-            return Err(Error::Operation(format!(
-                "Choose a {kind} installation with a regular, unlinked {file}."
-            )));
-        }
-        Ok(source)
-    }
-}
-
 /// Pause, continue or cancel an active job.
 #[derive(Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -204,6 +175,7 @@ fn acquire(home: &Path) -> Result<(PathBuf, File), Error> {
 /// ```
 pub struct Profile {
     pub(super) path: PathBuf,
+    pub(super) shared_folders: Option<crate::installations::SharedFolders>,
     scans: scan::Controller,
     pub(super) calculations: Arc<calculators::Controller>,
     pub(super) downloads: Arc<downloads::Controller>,
@@ -238,6 +210,7 @@ impl Profile {
         Ok(Self {
             path,
             scans,
+            shared_folders: None,
             downloads,
             calculations: Arc::default(),
             online: Default::default(),
@@ -259,6 +232,14 @@ impl Profile {
         edit: impl FnOnce() -> Result<T, Error>,
     ) -> Result<T, Error> {
         let _job = self.writer()?;
+        self.sync_folders_locked()?;
+        self.with_calculator_stopped(edit)
+    }
+
+    pub(super) fn with_calculator_stopped<T>(
+        &self,
+        edit: impl FnOnce() -> Result<T, Error>,
+    ) -> Result<T, Error> {
         let resume = self.calculating();
         if resume {
             self.calculations.stop_and_wait();
@@ -284,74 +265,17 @@ impl Profile {
         c.query_row("SELECT count(*) FROM scores s WHERE NOT EXISTS (SELECT 1 FROM score_links l WHERE l.alias_id=s.id)",[],|r|r.get(0)).map_err(|e|Error::Operation(e.to_string()))
     }
 
-    /// Return configured sources, including currently offline drives.
-    ///
-    /// # Errors
-    /// Returns an error if the profile cannot be read.
-    pub fn sources(&self) -> Result<Vec<sources::GameSource>, Error> {
-        Ok(sources::list(&library::db(&self.path)?)?)
-    }
-
-    /// Add one installation or update the Songs directory of an existing installation.
-    ///
-    /// # Errors
-    /// Rejects unreadable sources and competing writes.
-    pub fn add(&self, installation: Installation<'_>) -> Result<(), Error> {
-        let _job = self.writer()?;
-        let source = installation.source()?;
-        let db = library::db(&self.path)?;
-        let mut list = sources::list(&db)?;
-        let key = |s: &sources::GameSource| sources::key(&s.kind, Path::new(&s.root));
-        if let Some(old) = list.iter_mut().find(|s| key(s) == key(&source)) {
-            *old = source;
-        } else {
-            list.push(source);
-        }
-        sources::save_edits(&db, list)?;
-        Ok(())
-    }
-
-    /// Remove a folder from future scans, preserving imported history.
-    ///
-    /// # Errors
-    /// Rejects invalid zero-based indices or competing writes.
-    pub fn remove(&self, index: usize) -> Result<(), Error> {
-        self.edit_media(|| self.remove_source(index))
-    }
-
-    fn remove_source(&self, index: usize) -> Result<(), Error> {
-        let db = library::db(&self.path)?;
-        let mut list = sources::list(&db)?;
-        if index >= list.len() {
-            return Err(Error::Operation("Unknown installation".into()));
-        }
-        let removed = list.remove(index);
-        let tx = db
-            .unchecked_transaction()
-            .map_err(crate::collections::sql)?;
-        sources::save_edits(&tx, list)?;
-        let key = sources::key(&removed.kind, Path::new(&removed.root));
-        crate::collections::forget(&tx, &key).map_err(crate::collections::sql)?;
-        tx.execute(
-            "DELETE FROM metadata WHERE key=?1",
-            [format!("replay_stamp:{key}")],
-        )
-        .map_err(crate::collections::sql)?;
-        crate::music::rebuild(&tx, &scan::Controller::default())?;
-        tx.commit().map_err(crate::collections::sql)?;
-        Ok(())
-    }
-
     /// Scan on a blocking worker. One media index is shared across all folders.
     ///
     /// # Errors
     /// Returns job-level failures. Check the report for cancellation and per-folder errors.
     pub fn scan(&self, mode: Scan) -> Result<Report, Error> {
         let _job = self.writer()?;
+        self.sync_folders_locked()?;
         let requested = if matches!(mode, Scan::Resume) {
             None
         } else {
-            Some(self.sources()?)
+            Some(sources::list(&library::db(&self.path)?)?)
         };
         self.calculations.stop_and_wait();
         let outcome = self

@@ -22,6 +22,10 @@ mod replays;
 mod scan;
 mod sources;
 
+mod discovery;
+pub use discovery::discover;
+mod installations;
+pub use installations::FolderError;
 mod profile;
 pub use profile::{Control, Error, Installation, Profile, Report, Scan};
 pub use sources::GameSource;

@@ -26,10 +26,8 @@ const pins = {
 }[target];
 if (!pins) throw Error('Expected Windows x64, Linux x64 or macOS arm64');
 const source = import.meta.dirname;
-const args = process.argv.slice(2);
-if (args.length && (args.length !== 2 || args[0] !== '--stage' || !args[1]))
-  throw Error('Usage: node runtime/lazer/prepare.mjs [--stage executable-directory]');
-const location = args.length ? path.resolve(args[1], 'runtime/lazer') : path.join(source, 'dist');
+if (process.argv.length !== 2) throw Error('Usage: node runtime/lazer/prepare.mjs');
+const location = path.join(source, 'dist');
 if (fs.existsSync(location))
   throw Error(
     'Runtime destination already exists. Use a fresh staging directory or move the old runtime aside.',
@@ -140,7 +138,12 @@ try {
   );
   fs.renameSync(stage, location);
   console.log(
-    'Prepared ' + target + ' lazer reader with Node ' + nodeVersion + ' and Realm ' + realmVersion,
+    'Prepared ' +
+      target +
+      ' test reference reader with Node ' +
+      nodeVersion +
+      ' and Realm ' +
+      realmVersion,
   );
 } finally {
   // Only this invocation's private temporary directory is removed.

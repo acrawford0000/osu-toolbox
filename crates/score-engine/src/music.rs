@@ -170,7 +170,9 @@ impl Profile {
         let session = scan::Session::new(&ctl)?;
         let mut warnings = 0;
         for source in sources.iter().filter(|s| s.kind == "stable") {
-            if collections::stable(&db, Path::new(&source.root), &ctl).is_err() {
+            if !source.available()
+                || collections::stable(&db, Path::new(&source.root), &ctl).is_err()
+            {
                 warnings += 1;
             }
         }
@@ -193,6 +195,7 @@ impl Profile {
         {
             return Err("Invalid song page".to_string().into());
         }
+        self.check_folders()?;
         let mut db = self.music_reader()?;
         let tx = db.transaction().map_err(sql)?;
         let mut args = Vec::<rusqlite::types::Value>::new();

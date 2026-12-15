@@ -1,20 +1,25 @@
-//! Decode the helper's bounded, line-oriented export.
+//! Validate native rows, bound expanded results and resolve store references.
 
-use crate::{Error, checkpoint};
+use crate::Error;
+#[cfg(test)]
+use crate::checkpoint;
+#[cfg(test)]
 use serde::Deserialize;
+use serde::Serialize;
+#[cfg(test)]
+use std::io::{BufRead, Read};
 use std::{
     collections::HashMap,
-    io::{BufRead, Read},
     path::{Path, PathBuf},
 };
 
 pub(crate) const MAX_OUTPUT: u64 = 256 * 1024 * 1024;
 const MAX_RECORD: u64 = 256 * 1024;
-const MAX_SCORES: usize = 500_000;
-const MAX_MAPS: usize = 500_000;
+pub(crate) const MAX_SCORES: usize = 500_000;
+pub(crate) const MAX_MAPS: usize = 500_000;
 
 /// Scores from one snapshot.
-#[derive(Default)]
+#[derive(Default, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Scores {
     /// Realm schema version.
@@ -24,7 +29,7 @@ pub struct Scores {
 }
 
 /// A lazer play with the original statistics and calculation inputs.
-#[derive(Deserialize)]
+#[derive(Debug, PartialEq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct Score {
@@ -81,7 +86,7 @@ pub struct Score {
 }
 
 /// Media references from one snapshot.
-#[derive(Default)]
+#[derive(Default, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Media {
     /// Realm schema version.
@@ -95,7 +100,8 @@ pub struct Media {
 }
 
 /// Replay reference for one local score.
-#[derive(Deserialize)]
+#[derive(Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 #[non_exhaustive]
 pub struct Replay {
     /// Score ID prefixed with `lazer:`.
@@ -105,7 +111,8 @@ pub struct Replay {
 }
 
 /// Audio reference for a beatmap.
-#[derive(Deserialize)]
+#[derive(Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 #[non_exhaustive]
 pub struct Audio {
     /// Beatmap MD5 or SHA-256.
@@ -115,7 +122,8 @@ pub struct Audio {
 }
 
 /// Beatmap and associated media references.
-#[derive(Deserialize)]
+#[derive(Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 #[non_exhaustive]
 pub struct Map {
     /// Beatmap file path.
@@ -126,7 +134,7 @@ pub struct Map {
     pub background: Option<String>,
 }
 
-fn hash(value: &str, length: usize) -> bool {
+pub(crate) fn hash(value: &str, length: usize) -> bool {
     value.len() == length && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -163,6 +171,52 @@ fn optional(root: &Path, digest: &mut Option<String>) -> Result<(), Error> {
     Ok(())
 }
 
+/// Count bytes without allocating an intermediate JSON string. This keeps
+/// the old per-record and total export bounds, including path expansion.
+pub(crate) struct Budget {
+    total: u64,
+    expanded: u64,
+    overhead: u64,
+}
+
+impl Budget {
+    pub(crate) fn new(root: &Path, schema: u64) -> Self {
+        let framing = schema.to_string().len() as u64 + 6;
+        let overhead = 3 * (root.as_os_str().len() as u64 + 16);
+        Self {
+            total: framing,
+            expanded: framing + 2 * overhead,
+            overhead,
+        }
+    }
+
+    pub(crate) fn charge(&mut self, entry: &impl Serialize) -> Result<(), Error> {
+        let mut count = Count(1);
+        serde_json::to_writer(&mut count, entry).map_err(|_| Error::Limit)?;
+        self.total += count.0;
+        self.expanded += count.0 + self.overhead;
+        if self.total > MAX_OUTPUT || self.expanded > 2 * MAX_OUTPUT {
+            return Err(Error::Limit);
+        }
+        Ok(())
+    }
+}
+
+struct Count(u64);
+impl std::io::Write for Count {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 += bytes.len() as u64;
+        if self.0 > MAX_RECORD {
+            return Err(std::io::ErrorKind::FileTooLarge.into());
+        }
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 pub(crate) trait Export: Sized {
     const ARG: &'static str;
     const FILE: &'static str = "export.ndjson";
@@ -170,6 +224,7 @@ pub(crate) trait Export: Sized {
     fn push(&mut self, root: &Path, line: &[u8]) -> Result<(), Error>;
 }
 
+#[cfg(test)]
 impl Export for Scores {
     const ARG: &'static str = "--scores";
 
@@ -181,10 +236,18 @@ impl Export for Scores {
     }
 
     fn push(&mut self, root: &Path, line: &[u8]) -> Result<(), Error> {
+        self.accept(
+            root,
+            serde_json::from_slice(line).map_err(|_| Error::Invalid)?,
+        )
+    }
+}
+
+impl Scores {
+    pub(crate) fn accept(&mut self, root: &Path, mut row: Score) -> Result<(), Error> {
         if self.rows.len() >= MAX_SCORES {
             return Err(Error::Limit);
         }
-        let mut row: Score = serde_json::from_slice(line).map_err(|_| Error::Invalid)?;
         if row.id.is_empty()
             || row.id.len() > 128
             || row.mode > 3
@@ -214,14 +277,16 @@ impl Export for Scores {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(rename_all = "camelCase")]
-enum Item {
+pub(crate) enum Item {
     Replay(Replay),
     Audio(Audio),
     Map(Map),
 }
 
+#[cfg(test)]
 impl Export for Media {
     const ARG: &'static str = "--replays";
 
@@ -233,7 +298,16 @@ impl Export for Media {
     }
 
     fn push(&mut self, root: &Path, line: &[u8]) -> Result<(), Error> {
-        match serde_json::from_slice(line).map_err(|_| Error::Invalid)? {
+        self.accept(
+            root,
+            serde_json::from_slice(line).map_err(|_| Error::Invalid)?,
+        )
+    }
+}
+
+impl Media {
+    pub(crate) fn accept(&mut self, root: &Path, item: Item) -> Result<(), Error> {
+        match item {
             Item::Replay(mut value) => {
                 if self.rows.len() >= MAX_SCORES {
                     return Err(Error::Limit);
@@ -270,6 +344,7 @@ impl Export for Media {
 
 /// First line is the numeric schema. Last line is a mandatory null sentinel.
 /// A failed or truncated read must never look like a smaller valid library.
+#[cfg(test)]
 pub(crate) fn decode<T: Export>(
     mut input: impl BufRead,
     root: &Path,

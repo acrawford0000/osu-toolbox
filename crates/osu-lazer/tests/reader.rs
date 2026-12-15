@@ -3,40 +3,9 @@ use osu_lazer::{Error, collections, media, media_and_collections, scores};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
-use tempfile::TempDir;
-
-fn fixture(scenario: &str) -> TempDir {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/lazer");
-    let runtime =
-        if cfg!(debug_assertions) && std::env::var("OSU_TOOLBOX_LAZER_DEV").as_deref() == Ok("1") {
-            source.join("dist")
-        } else {
-            std::env::current_exe()
-                .expect("test executable")
-                .parent()
-                .expect("test directory")
-                .join("runtime/lazer")
-        };
-    let root = tempfile::Builder::new()
-        .prefix("synthetic 曲 ")
-        .tempdir()
-        .expect("fixture directory");
-    let node = if cfg!(windows) { "node.exe" } else { "node" };
-    let status = Command::new(runtime.join(node))
-        .env_remove("NODE_PATH")
-        .env_remove("NODE_OPTIONS")
-        .env("REALM_DISABLE_ANALYTICS", "1")
-        .arg(source.join("fixture.cjs"))
-        .arg(runtime)
-        .arg(scenario)
-        .current_dir(root.path())
-        .status()
-        .expect("prepare the lazer runtime first");
-    assert!(status.success());
-    root
-}
+mod common;
+use common::fixture;
 
 fn files(root: &Path) -> Vec<PathBuf> {
     let mut files: Vec<_> = root
@@ -129,12 +98,12 @@ fn real_realm_scores_media_and_cancellation_leave_original_untouched() {
 
 #[test]
 #[ignore = "requires the prepared Node and Realm runtime"]
-fn native_and_fallback_match_across_many_chunks_without_score_or_map_tables() {
+fn native_reader_accepts_extra_columns_and_multi_leaf_lists_without_game_tables() {
     let root = fixture("collection-only");
     let native = collections(root.path(), || false).expect("native tree");
-    let helper =
+    let extended =
         collections(fixture("collection-fallback").path(), || false).expect("extended schema");
-    assert_eq!(native, helper);
+    assert_eq!(native, extended);
     assert_eq!(native[0].hashes.len(), 10_001);
     for (i, hash) in native[0].hashes.iter().enumerate() {
         assert_eq!(*hash, (i as u128).to_be_bytes());
@@ -157,11 +126,13 @@ fn collection_failure_is_not_an_empty_snapshot_and_media_remains_readable() {
             .expect("empty")
             .is_empty()
     );
+    let rows = collections(fixture("null-member").path(), || false).expect("nullable list");
+    assert_eq!(rows[0].hashes, [[0xee; 16], [0xee; 16]]);
+    assert_eq!(rows[0].empty_slots, 1);
     let rows = collections(fixture("long-name").path(), || false).expect("large string storage");
     assert_eq!(rows[0].name, "曲".repeat(5000));
     for (input, expected) in [
         ("bad-member", Error::Invalid),
-        ("null-member", Error::Invalid),
         ("null-name", Error::Invalid),
         ("large-name", Error::Limit),
         ("no-collections", Error::Schema),

@@ -193,6 +193,7 @@ impl Profile {
     /// # Errors
     /// Rejects a damaged or oversized picker projection.
     pub fn collections(&self) -> Result<Vec<CollectionInfo>, Error> {
+        self.check_folders()?;
         let db = self.music_reader()?;
         let mut out = Vec::new();
         let mut stmt = db
@@ -202,7 +203,7 @@ impl Profile {
             )
             .map_err(sql)?;
         for (i, src) in sources::list(&db)?.iter().enumerate() {
-            let scope = sources::key(&src.kind, Path::new(&src.root));
+            let scope = src.id();
             let rows = stmt
                 .query_map([scope], |r| {
                     let ordinal: u32 = r.get(4)?;
@@ -243,6 +244,7 @@ impl Profile {
         if osu_source::revision_md5(id).is_none() || osu_source::revision_md5(revision).is_none() {
             return Err("Invalid collection".to_string().into());
         }
+        self.check_folders()?;
         let mut db = self.music_reader()?;
         let tx = db.transaction().map_err(sql)?;
         let n: u32 = tx
@@ -295,6 +297,10 @@ impl Profile {
         let control = Controller::default();
         let mut warnings = 0;
         for source in sources::list(&db)? {
+            if !source.available() {
+                warnings += 1;
+                continue;
+            }
             let root = Path::new(&source.root);
             let mut refresh = || -> Result<(), String> {
                 if source.kind == "stable" {
@@ -321,6 +327,7 @@ impl Profile {
         if !scores.iter().any(|s| s.map_hash.len() == 64) {
             return Ok(());
         }
+        self.check_folders()?;
         let db = self.music_reader()?;
         let mut lookup = db
             .prepare("SELECT md5 FROM verified_revisions WHERE sha=?1")

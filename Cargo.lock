@@ -2995,6 +2995,7 @@ dependencies = [
 name = "osu-lazer"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "osu-media",
  "osu-source",
  "same-file",
@@ -3897,6 +3898,7 @@ dependencies = [
  "tauri",
  "tauri-plugin-dialog",
  "tempfile",
+ "winreg",
 ]
 
 [[package]]

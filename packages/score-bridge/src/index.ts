@@ -2,7 +2,7 @@ import { sampleMusic, type MusicLibrary } from '@osu-toolbox/module-score-explor
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { Desktop } from '@osu-toolbox/module-score-explorer/desktop';
 
-// Only explicit native dialogs grant access to new files or directories.
+// Folder paths are display-only. Use a native picker or an opaque detection ID for additions.
 async function bytes(command: string, args?: Record<string, unknown>) {
   const data = await invoke<ArrayBuffer | number[]>(command, args);
   return data instanceof ArrayBuffer ? data : Uint8Array.from(data).buffer;
@@ -13,8 +13,10 @@ export const library: Desktop | undefined = isTauri()
       open: () => invoke('choose_scores'),
       cancel: () => invoke('cancel_scores'),
       sources: () => invoke('score_sources'),
+      detect: () => invoke('score_detect_sources'),
+      addDetected: (id) => invoke('score_add_detected', { id }),
       add: ({ kind, customSongs }) => invoke('score_add_source', { kind, customSongs }),
-      remove: (index) => invoke('score_remove_source', { index }),
+      remove: (id) => invoke('score_remove_source', { id }),
       snapshot: () => bytes('score_snapshot'),
       scan: (mode) => invoke('score_scan', { mode }),
       control: (action) => invoke('score_scan_control', { action }),

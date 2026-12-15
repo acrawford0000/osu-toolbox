@@ -18,21 +18,15 @@ impl GameSource {
     /// An unavailable installation remains configured for a future retry.
     #[must_use]
     pub fn is_readable(&self) -> bool {
-        let root = Path::new(&self.root);
-        let database = match self.kind.as_str() {
-            "stable" => "scores.db",
-            "lazer" => "client.realm",
-            _ => return false,
-        };
-        root.is_absolute()
-            && (osu_media::safe_file(root, Path::new(database)).is_some()
-                || (self.kind == "stable"
-                    && music_only(root, self.songs.as_deref().map(Path::new))))
+        self.check().is_ok()
     }
 
     pub(crate) fn available(&self) -> bool {
-        let root = Path::new(&self.root);
-        root.is_absolute() && osu_media::directory(root).is_some()
+        osu_media::pinned_directory(Path::new(&self.root))
+            && self
+                .songs
+                .as_deref()
+                .is_none_or(|path| osu_media::pinned_directory(Path::new(path)))
     }
 }
 pub(crate) fn music_only(root: &Path, songs: Option<&Path>) -> bool {
@@ -45,6 +39,11 @@ pub(crate) fn music_only(root: &Path, songs: Option<&Path>) -> bool {
 }
 pub fn key(kind: &str, root: &Path) -> String {
     let full = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    pinned_key(kind, &full)
+}
+
+// Settings identities must remain stable while a drive is offline or an alias changes.
+pub(super) fn pinned_key(kind: &str, full: &Path) -> String {
     #[cfg(windows)]
     let name = full
         .to_string_lossy()
@@ -60,23 +59,33 @@ pub fn key(kind: &str, root: &Path) -> String {
     format!("{kind}-{:x}", md5::compute(name))
 }
 pub fn value(c: &Connection, key: &str) -> Option<String> {
+    checked_value(c, key).ok().flatten()
+}
+
+pub(super) fn checked_value(c: &Connection, key: &str) -> Result<Option<String>, String> {
     c.query_row("SELECT data FROM metadata WHERE key=?1", [key], |r| {
         r.get(0)
     })
     .optional()
-    .ok()
-    .flatten()
+    .map_err(|e| e.to_string())
 }
 pub fn list(c: &Connection) -> Result<Vec<GameSource>, String> {
-    if let Some(json) = value(c, "game_sources") {
+    if let Some(json) = checked_value(c, "game_sources")? {
         return serde_json::from_str(&json).map_err(|e| e.to_string());
     }
     let mut sources = Vec::new();
     for kind in ["stable", "lazer"] {
-        if let Some(root) = value(c, &format!("{kind}_root")) {
+        if let Some(root) = checked_value(c, &format!("{kind}_root"))? {
             let songs = if kind == "stable" {
-                value(c, "stable_configuration")
-                    .and_then(|s| s.split_once('|').map(|(_, p)| p.to_string()))
+                checked_value(c, "stable_configuration")?
+                    .and_then(|s| {
+                        s.split_once('|').map(|(_, path)| {
+                            path.rsplit_once("|catalog:")
+                                .map_or(path, |(path, _)| path)
+                                .to_owned()
+                        })
+                    })
+                    .filter(|path| !path.is_empty())
             } else {
                 None
             };
@@ -89,66 +98,10 @@ pub fn list(c: &Connection) -> Result<Vec<GameSource>, String> {
     }
     Ok(sources)
 }
-// Only validate explicit edits. An offline drive must not prevent another source
-// from being rescanned or make its existing history disappear.
-pub fn save_edits(c: &Connection, sources: Vec<GameSource>) -> Result<Vec<GameSource>, String> {
-    let existing = list(c)?;
-    let mut seen = std::collections::HashSet::new();
-    for (index, source) in sources.iter().enumerate() {
-        let folder = index + 1;
-        let root = Path::new(source.root.trim());
-        let file = match source.kind.as_str() {
-            "stable" => "scores.db",
-            "lazer" => "client.realm",
-            _ => return Err(format!("folder {folder} has an unknown client")),
-        };
-        if !root.is_absolute() {
-            return Err(format!(
-                "choose an absolute folder for entry {folder} containing {file}"
-            ));
-        }
-        if !seen.insert(key(&source.kind, root)) {
-            return Err(format!(
-                "folder {folder} repeats another {} library",
-                source.kind
-            ));
-        }
-        if existing.contains(source) {
-            continue;
-        }
-        if source.kind == "stable"
-            && music_only(root, source.songs.as_deref().map(Path::new))
-            && source
-                .songs
-                .as_deref()
-                .is_none_or(|p| osu_media::directory(Path::new(p)).is_some())
-        {
-            continue;
-        }
-        let db = osu_media::safe_file(root, Path::new(file))
-            .ok_or_else(|| format!("folder {folder} needs an unlinked {file} file"))?;
-        let metadata = osu_media::open_file(&db)
-            .and_then(|f| f.metadata())
-            .map_err(|err| format!("cannot read {} in folder {folder} ({err})", db.display()))?;
-        if !metadata.is_file() || metadata.len() == 0 {
-            return Err(format!("folder {folder} needs a nonempty {file} file"));
-        }
-        if source.kind == "stable"
-            && let Some(path) = source.songs.as_deref().filter(|p| !p.trim().is_empty())
-            && !Path::new(path).is_dir()
-        {
-            return Err(format!(
-                "cannot find the custom Songs directory for folder {folder}"
-            ));
-        }
-    }
-    save(c, sources)
-}
 pub fn save(c: &Connection, sources: Vec<GameSource>) -> Result<Vec<GameSource>, String> {
     let mut normalized: Vec<GameSource> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for mut s in sources {
-        s.root = s.root.trim().to_string();
         if !matches!(s.kind.as_str(), "stable" | "lazer") || !Path::new(&s.root).is_absolute() {
             return Err("Each game source needs a client type and an absolute folder path".into());
         }
@@ -161,7 +114,7 @@ pub fn save(c: &Connection, sources: Vec<GameSource>) -> Result<Vec<GameSource>,
         {
             return Err("Songs folders must be absolute paths".into());
         }
-        if seen.insert(key(&s.kind, Path::new(&s.root))) {
+        if seen.insert(s.id()) {
             normalized.push(s);
         }
     }
@@ -184,10 +137,7 @@ pub fn remember(
         root: root.to_string_lossy().to_string(),
         songs: songs.map(|p| p.to_string_lossy().to_string()),
     };
-    if let Some(old) = sources
-        .iter_mut()
-        .find(|s| key(&s.kind, Path::new(&s.root)) == key(kind, root))
-    {
+    if let Some(old) = sources.iter_mut().find(|s| s.id() == source.id()) {
         *old = source;
     } else {
         sources.push(source);
@@ -297,10 +247,10 @@ mod tests {
                 root: root.join("new").display().to_string(),
                 songs: None,
             };
-            let error = save_edits(&db, vec![draft]).unwrap_err();
-            assert!(error.contains(expected), "{error}");
+            let error = draft.check().unwrap_err();
+            assert!(error.to_string().contains(expected), "{error}");
             assert_eq!(list(&db).unwrap()[0].root, root.display().to_string());
         }
-        assert!(save_edits(&db, vec![]).unwrap().is_empty());
+        assert!(save(&db, vec![]).unwrap().is_empty());
     }
 }

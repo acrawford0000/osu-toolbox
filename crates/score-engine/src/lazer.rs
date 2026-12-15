@@ -10,7 +10,7 @@ use std::{
 };
 
 pub use osu_scores::LAZER_ROSU as ENGINE;
-const ADAPTER: &str = "realm-adapter-6";
+const ADAPTER: &str = "realm-adapter-7";
 fn same_inputs(saved: &str, current: &str) -> bool {
     let (Ok(mut old), Ok(mut new)) = (
         serde_json::from_str::<Value>(saved),

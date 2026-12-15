@@ -8,9 +8,9 @@ The adapter preserves source order, duplicate names and duplicate MD5s. Each row
 
 The [Rust implementation](../../crates/osu-lazer/src/realm.rs) adapts the format 24 subset of [Ohdmire/realm-db-reader 21b7d2d](https://github.com/Ohdmire/realm-db-reader/tree/21b7d2daee9b51059be604a3fe03a689e16ba9cf) by Maarten Staa and ATRI1024. The [upstream MIT license](../../crates/osu-lazer/realm-db-reader.LICENSE) is reproduced verbatim, including its placeholder copyright line. The [registry release](https://docs.rs/realm-db-reader/0.2.1/realm_db_reader/) predates this fork's modern layout support.
 
-Rust selects the active header slot, locates `class_BeatmapCollection` by name and resolves each column key to its cluster slot. It checks types, attributes and the primary key. Bounded buffered reads replace the fork's file mapping. Only the collection tree is walked. The reader rejects bad offsets, repeated references, inconsistent child counts, malformed strings, duplicate UUIDs, invalid timestamps, null values and malformed hashes. Realm .NET may mark the name and list elements nullable. The adapter accepts those schema flags and still checks every value.
+Rust selects the active header slot, locates `class_BeatmapCollection` by name and resolves each column key to its cluster slot. It checks types, attributes and the primary key. Bounded buffered reads replace the fork's file mapping. Only the collection tree is walked. The reader rejects bad offsets, repeated references, inconsistent child counts, malformed strings, duplicate UUIDs, invalid timestamps, null names and malformed hashes. A schema-declared null member has no beatmap reference. Rust counts it in `empty_slots` and charges the slot against the size limit.
 
-For layouts outside the native subset, such as additional columns or individually stored long names, the isolated [Realm JS helper](import-lazer.cjs) can read the same private snapshot. It sends at most 4,096 memberships per record. Rust verifies the declared row and member counts, each chunk's offset, the stream terminator and all values. Missing tables fail as schema errors. Corruption, cancellation and budget errors in the native path do not trigger a fallback. Neither reader migrates a database or opens the original file for writing.
+Unknown layouts fail the affected import without attempting a migration. The [Realm JS reference](import-lazer.cjs) is only used for development comparisons on synthetic fixtures.
 
 | Boundary                                     | Limit                                                          |
 | -------------------------------------------- | -------------------------------------------------------------- |
@@ -20,13 +20,13 @@ For layouts outside the native subset, such as additional columns or individuall
 | Name size in UTF-8                           | 16 KiB per row and 16 MiB per source                           |
 | Native traversal                             | 300,000 distinct nodes, 192 MiB of node data, 256 KiB per node |
 | Cluster and member trees                     | 8 levels of branches per tree, 1,024 children per node         |
-| Helper export                                | 256 MiB per stream, 256 KiB per record                         |
+| Test-only helper export                      | 256 MiB per stream, 256 KiB per record                         |
 
-This is a read-only projection of one table. It does not validate unrelated Realm contents or repair corruption. The [snapshot and helper limits](README.md#read-boundaries) still apply.
+This is a read-only projection of one table. It does not validate unrelated Realm contents or repair corruption. The [snapshot limits](README.md#read-boundaries) still apply.
 
 ## Compatibility checks
 
-Run the [normal adapter tests](README.md#prepare-and-test). The optional integration suite generates fresh fixtures in temporary directories. It compares the native and fallback results for 10,001 ordered hashes, checks a multi-leaf tree after a rename, list splice and deletion, and covers unsupported schemas, nulls, oversized names, cancellation and unchanged source files. Rust-only tests construct small malformed trees independently of the helper.
+Run the [normal adapter tests](README.md#prepare-and-test). The optional integration suite generates fresh fixtures in temporary directories. It compares the native and reference results for 10,001 ordered hashes, checks a multi-leaf tree after a rename, list splice and deletion, and covers unsupported schemas, nulls, oversized names, cancellation and unchanged source files. Rust-only tests construct small malformed trees independently of the helper.
 
 ### Optional .NET fixture for testing
 

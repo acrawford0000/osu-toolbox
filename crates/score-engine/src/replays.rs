@@ -39,6 +39,7 @@ impl crate::Profile {
                 "Check at most 100 scores at a time".into(),
             ));
         }
+        self.check_folders()?;
         let mut reader = open_read_only(&self.path)?;
         let snapshot = reader.transaction().map_err(|e| e.to_string())?;
         let warning = crate::sources::list(&snapshot)?.iter().any(|source| {
@@ -91,6 +92,10 @@ pub(crate) fn refresh_lazer_with_control(
         .filter(|s| s.kind == "lazer")
     {
         control.checkpoint("Indexing lazer media", 0, 0)?;
+        if !source.available() {
+            errors.push("Installation moved or unavailable".into());
+            continue;
+        }
         if let Err(e) = refresh_one(path, Path::new(&source.root), control) {
             errors.push(e);
         }
@@ -103,7 +108,7 @@ pub(crate) fn refresh_lazer_with_control(
 }
 fn media_stamp(root: &Path) -> Result<String, String> {
     let stamp = library::stamp(&root.join("client.realm"))?;
-    Ok(format!("media-5:{}:{stamp}", root.display()))
+    Ok(format!("media-6:{}:{stamp}", root.display()))
 }
 
 fn refresh_one(path: &Path, root: &Path, control: &crate::scan::Controller) -> Result<(), String> {

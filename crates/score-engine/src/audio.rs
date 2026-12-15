@@ -15,6 +15,7 @@ impl crate::Profile {
     /// # Errors
     /// Rejects unknown plays, changed or oversized files and unrecognized media.
     pub fn track_bytes(&self, id: &str) -> Result<Option<Vec<u8>>, crate::Error> {
+        self.check_folders()?;
         let Some(track) = track_details(&self.path, id)? else {
             return Ok(None);
         };
@@ -29,6 +30,7 @@ impl crate::Profile {
         if osu_source::revision_md5(id).is_none() {
             return Err("Invalid song reference".to_string().into());
         }
+        self.check_folders()?;
         let db = self.music_reader()?;
         let Some(path) = indexed_path(&db, id)? else {
             return Ok(None);

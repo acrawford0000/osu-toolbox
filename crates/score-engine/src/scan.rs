@@ -333,6 +333,14 @@ impl Controller {
                     cancelled = true;
                     break;
                 }
+                if !source.available() {
+                    errors.push(format!(
+                        "{} folder {folder} — Installation moved or unavailable",
+                        source.kind
+                    ));
+                    pending.sources.remove(0);
+                    continue;
+                }
                 let root = Path::new(&source.root);
                 if source.kind == "stable" && crate::collections::stable(&c, root, self).is_err() {
                     if self.status()?.phase == Phase::Cancelling {

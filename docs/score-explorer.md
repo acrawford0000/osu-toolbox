@@ -5,7 +5,9 @@ Open **Score Explorer** in Toolbox or start the independent executable. Both ren
 ## Choose your data
 
 - **Try sample** uses fictional scores. Browser previews use this path.
-- **Import scores → Add installation** selects a stable or lazer installation with a native folder picker. Choose the game client first. Select **Scan scores** to import to the current app's managed profile. Return through **Library & settings** to change sources or calculator. Keep the [lazer runtime](score-explorer-backend.md) beside release executables. Local features work without [API credentials](shared-api.md).
+- Choose **Import scores → Detect installations** or open **Library & settings**. Review the resolved paths and click **Add** for each installation you want. Use **Add installation** to choose another stable or lazer folder or a separate stable Songs directory. Multiple stable folders and lazer work together. Close osu! before **Scan scores**. Neither client needs a separate runtime or [API credentials](shared-api.md).
+- A **library** is the app's own searchable index of imported plays. Original game files stay in place. Linked copies of the same stable and lazer play appear once. Removing a folder stops future reads and keeps the imported scores. Use **Open imported scores** to return from a read-only external library.
+- Desktop Toolbox and standalone Score Explorer share approved folders. Each has its own history, so run **Scan scores** in each app that should have an index. The music player can refresh from these folders before you import any scores.
 - **Open library** reads a closed `library.sqlite` without adopting it as a managed profile. On Windows, start in `%LOCALAPPDATA%\dev.score-explorer.desktop`. Close the original app normally and leave journal, WAL and SHM files intact. A file copied without its [write-ahead log](https://sqlite.org/wal.html) may look valid and omit plays. Use a complete backup or the closed original.
 
 ## Compare attempts
