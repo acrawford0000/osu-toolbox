@@ -13,6 +13,7 @@
     playback,
   } from '@osu-toolbox/ui';
   import ApiSettings from '@osu-toolbox/api-bridge/settings';
+  import PlayerNames from './PlayerNames.svelte';
   import type { LibrarySession } from './library.svelte';
   let { session }: { session: LibrarySession } = $props();
   let client = $state('stable');
@@ -201,11 +202,16 @@
             </Button>
           {/each}
         </Layout>
+      {:else}
+        <Note>Open imported scores to group previous usernames under one display name.</Note>
       {/if}
       {#if session.current}<Button {disabled} variant="outline" onclick={() => session.close()}>
           Close library
         </Button>{/if}
     </Panel>
   </Layout>
+  {#if session.current?.kind === 'managed'}
+    <PlayerNames {session} summary={session.current.summary} />
+  {/if}
 {/if}
 <ApiSettings />

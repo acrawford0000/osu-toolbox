@@ -2,8 +2,10 @@ using System.Security.Cryptography;
 using System.Text;
 using Realms;
 
+bool store = args.LastOrDefault() == "--store";
+if (store) args = args[..^1];
 if (args.Length is < 1 or > 3 || string.IsNullOrWhiteSpace(args[0]))
-    throw new ArgumentException("Usage: Fixture OUTPUT_DIR [MAP_COUNT [SCORE_COUNT]]");
+    throw new ArgumentException("Usage: Fixture OUTPUT_DIR [MAP_COUNT [SCORE_COUNT]] [--store]");
 // The final transaction removes six maps and three scores.
 int maps = args.Length >= 2 ? int.Parse(args[1]) : 634;
 if (maps is < 634 or > 100_000 || maps % 2 != 0)
@@ -29,6 +31,27 @@ var rules = new[] { "osu", "taiko", "fruits", "mania", "custom" }
     .Select((name, i) => new Ruleset { ShortName = name, OnlineID = i }).ToArray();
 db.Write(() => db.Add(rules));
 
+string Store(string text)
+{
+    var hash = Digest(text);
+    if (store)
+    {
+        var dir = Path.Combine(folder, "files", hash[..1], hash[..2]);
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, hash), Encoding.UTF8.GetBytes(text));
+    }
+    return hash;
+}
+
+// Per-difficulty ruleset and metadata, a shared audio file, and real PP inputs.
+static string BeatmapText(int j) =>
+    $"osu file format v14\n[General]\nAudioFilename: track.mp3\nMode:{j % 4}\n" +
+    $"[Metadata]\nTitle:Track {j / 2}\nArtist:Artist {j % 7}\nVersion:Level {j}\nCreator:Fixture\n" +
+    "[Difficulty]\nOverallDifficulty:6\nCircleSize:4\nSliderMultiplier:1.4\n" +
+    "[TimingPoints]\n0,500,4,2,1,50,1,0\n[HitObjects]\n" +
+    string.Concat(Enumerable.Range(0, 100).Select(k =>
+        $"{64 + (k % 4) * 128},{96 + (k % 3) * 96},{1000 + 500 * k},1,0,0:0:0:0:\n"));
+
 void AddSet(int i)
 {
     var set = db.Add(new BeatmapSet { ID = Key(1, i), OnlineID = i, DateAdded = Timestamp(i) });
@@ -36,15 +59,18 @@ void AddSet(int i)
     if (i == 0)
         for (int n = 0; n < 300; n++)
             set.Files.Add(Usage($"extra-{n}.wav", Digest($"extra-{n}")));
-    set.Files.Add(Usage(@"audio\track.mp3", Digest($"audio-{i}")));
-    set.Files.Add(Usage("COVER.JPG", Digest($"cover-{i}")));
+    set.Files.Add(Usage(@"audio\track.mp3", store ? Store($"OggSaudio-{i}") : Digest($"audio-{i}")));
+    set.Files.Add(Usage("COVER.JPG", Store($"cover-{i}")));
     for (int j = 2 * i; j < 2 * i + 2; j++)
     {
         var mode = rules[j % 29 == 28 ? 4 : j % 4];
-        var hash = Digest($"map-{(j == 5 ? 4 : j)}");
+        var id = j == 5 ? 4 : j;
+        var text = store ? BeatmapText(id) : $"map-{id}";
+        var hash = Store(text);
+        var md5 = store ? Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(text))) : hash[..32];
         var map = db.Add(new Beatmap
         {
-            ID = Key(2, j), OnlineID = j, Hash = hash, MD5Hash = j % 19 == 18 ? "" : hash[..32],
+            ID = Key(2, j), OnlineID = j, Hash = hash, MD5Hash = j % 19 == 18 ? "" : md5,
             BeatmapSet = set, Ruleset = mode, DifficultyName = j % 2 == 0 ? "Normal" : "Hard",
             Metadata = new BeatmapMetadata
             {

@@ -112,6 +112,8 @@ pub(crate) struct Session<'a> {
     pub(crate) control: &'a Controller,
     pub(crate) pool: ThreadPool,
     pub(crate) index: Option<Index>,
+    inventory: Option<(i64, Vec<String>)>,
+    changes_since: Option<i64>,
     pub(crate) media_warning: Option<String>,
 }
 impl<'a> Session<'a> {
@@ -129,32 +131,48 @@ impl<'a> Session<'a> {
             control,
             pool,
             index: None,
+            inventory: None,
+            changes_since: None,
             media_warning: None,
         })
     }
 }
 impl Session<'_> {
-    // Build once even when lazer is the only selected client. The queued
-    // calculator reads beatmap_files, not the replay index's map_locations.
-    pub(crate) fn ensure_index(
+    // Every scan reconciles the files once. Do not deserialize all beatmap
+    // metadata into a second library just to skip an unchanged scores.db.
+    pub(crate) fn ensure_inventory(
         &mut self,
         c: &mut rusqlite::Connection,
         path: &Path,
         root: &Path,
         songs: &Path,
-        since: i64,
         force: bool,
-    ) -> Result<(), String> {
-        if let Some(index) = &mut self.index {
-            index.changed = crate::maps::changes_since(c, since)?;
-        } else {
-            self.control.checkpoint("Checking media libraries", 0, 0)?;
-            self.media_warning =
-                crate::replays::refresh_lazer_with_control(path, self.control).err();
-            self.index = Some(crate::maps::refresh_shared(
-                c, root, songs, since, force, self,
-            )?);
+    ) -> Result<i64, String> {
+        if let Some((generation, _)) = &self.inventory {
+            return Ok(*generation);
         }
+        self.control.checkpoint("Checking media libraries", 0, 0)?;
+        self.media_warning = crate::replays::refresh_lazer_with_control(path, self.control).err();
+        let warnings = crate::maps::index_files(c, Some((root, songs)), force, self)?;
+        let generation = crate::maps::generation(c);
+        self.inventory = Some((generation, warnings));
+        Ok(generation)
+    }
+
+    pub(crate) fn load_stable_index(
+        &mut self,
+        c: &rusqlite::Connection,
+        since: i64,
+    ) -> Result<(), String> {
+        let (generation, warnings) = self.inventory.as_ref().ok_or("missing beatmap inventory")?;
+        if let Some(index) = &mut self.index {
+            if self.changes_since != Some(since) {
+                index.changed = crate::maps::changes_since(c, since, *generation)?;
+            }
+        } else {
+            self.index = Some(crate::maps::load_index(c, since, warnings.clone())?);
+        }
+        self.changes_since = Some(since);
         Ok(())
     }
 }
@@ -434,6 +452,80 @@ mod tests {
             let snapshot = controller.status().unwrap();
             assert_eq!((snapshot.processed, snapshot.total), (3, 10));
         }
+    }
+
+    #[test]
+    fn music_batches_keep_the_first_playable_copy_and_rollback_cancellation() {
+        let dir = tempfile::tempdir().unwrap();
+        let songs = dir.path().join("Songs");
+        fs::create_dir_all(&songs).unwrap();
+        fs::write(songs.join("first.ogg"), b"OggSfirst").unwrap();
+        fs::write(songs.join("last.ogg"), b"OggSlast").unwrap();
+        let mut db = library::db(&dir.path().join("index.sqlite")).unwrap();
+        sources::save(
+            &db,
+            vec![GameSource {
+                kind: "stable".into(),
+                root: dir.path().to_string_lossy().into(),
+                songs: None,
+            }],
+        )
+        .unwrap();
+        let root = songs.canonicalize().unwrap();
+        let tx = db.transaction().unwrap();
+        // Copies of one revision straddle a 512-row boundary. Its first
+        // playable copy also shares a track with a different difficulty.
+        for n in 0..514 {
+            let (key, audio) = match n {
+                510 => (2, "missing.ogg"),
+                511 => (2, "first.ogg"),
+                512 => (2, "last.ogg"),
+                513 => (3, "first.ogg"),
+                _ => (1, "../outside.ogg"),
+            };
+            let hash = format!("{key:032x}");
+            let path = format!("map-{n:04}");
+            let data = serde_json::json!({
+                "title":path, "artist":"Artist", "difficulty":"Hard", "mapper":"Mapper",
+                "path":path, "root":root, "hash":hash, "audio":audio
+            });
+            tx.execute(
+                "INSERT INTO beatmap_files VALUES(?1,?2,'stamp',?3,?4,1)",
+                rusqlite::params![path, root.to_string_lossy(), hash, data.to_string()],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+        let rebuild = |db: &mut rusqlite::Connection, ctl: &Controller| -> Result<(), String> {
+            let tx = db.transaction().unwrap();
+            crate::music::rebuild(&tx, &Session::new(ctl)?)?;
+            tx.commit().unwrap();
+            Ok(())
+        };
+        let selected = |db: &rusqlite::Connection| {
+            db.query_row(
+                "SELECT min(title), count(*) FROM music_maps JOIN music_songs USING(asset)
+                 HAVING count(DISTINCT asset)=1",
+                [],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .unwrap()
+        };
+        rebuild(&mut db, &Controller::default()).unwrap();
+        assert_eq!(selected(&db), ("map-0511".into(), 2));
+        let before = sources::value(&db, "music_revision").unwrap();
+        rebuild(&mut db, &Controller::default()).unwrap();
+        assert_eq!(sources::value(&db, "music_revision").unwrap(), before);
+        fs::remove_file(songs.join("first.ogg")).unwrap();
+        let cancel = Controller {
+            cancel_at: Some(("Indexing music", 512)),
+            ..Controller::default()
+        };
+        cancel.status.lock().unwrap().phase = Phase::Running;
+        assert_eq!(rebuild(&mut db, &cancel).unwrap_err(), "import cancelled");
+        assert_eq!(selected(&db), ("map-0511".into(), 2));
+        rebuild(&mut db, &Controller::default()).unwrap();
+        assert_eq!(selected(&db), ("map-0512".into(), 1));
     }
 
     #[test]

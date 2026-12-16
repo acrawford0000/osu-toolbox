@@ -1,9 +1,8 @@
 import {
   ScoreClient,
   defaultFilters,
-  attemptKey,
+  findRetryPin,
   playerKey,
-  retryScope,
   readRetryLists,
   writeRetryLists,
   pinRetry,
@@ -12,6 +11,7 @@ import {
   type QueryResult,
   type Query,
   type LibrarySummary,
+  type NameLink,
   type Filters,
   type ScoreStore,
   type RetryLists,
@@ -48,7 +48,7 @@ export class Workspace {
   collectionError = $state('');
   readonly kind: Kind;
   readonly desktop?: Desktop;
-  readonly summary: LibrarySummary;
+  summary: LibrarySummary;
   readonly calculator: string;
   error = $state('');
   notice = $state('');
@@ -115,7 +115,7 @@ export class Workspace {
     this.client = client;
     this.collections = new ScoreCollections(client, kind === 'sample');
     this.kind = kind;
-    this.summary = summary;
+    this.summary = $state.raw(summary);
     this.calculator = calculator;
     this.desktop = kind === 'managed' ? desktop : undefined;
     if (kind === 'sample')
@@ -324,6 +324,27 @@ export class Workspace {
     this.result = undefined;
     void this.media([]);
   }
+  private resolvePlayer(key: string) {
+    const link = this.summary.nameLinks.find((l) => !l.problem && l.from === key);
+    return link?.to ?? this.summary.players.find((p) => p.value === key)?.value ?? '';
+  }
+  restorePlayers(filters: Filters, second: string) {
+    const players = this.summary.players;
+    let player = this.resolvePlayer(filters.player);
+    if (!player && (this.section === 'compare' || this.section === 'progress'))
+      player = players[0]?.value ?? '';
+    this.filters = { ...filters, player };
+    const other = this.resolvePlayer(second);
+    this.playerB =
+      other && other !== player ? other : (players.find((p) => p.value !== player)?.value ?? '');
+  }
+  async setNameLinks(links: NameLink[]) {
+    const groups = await this.client.request('setNameLinks', links);
+    this.summary = { ...this.summary, ...groups };
+    this.restorePlayers(this.filters, this.playerB);
+    this.clearResults();
+    await this.refresh(this.page);
+  }
   reloadCollections() {
     void this.collections.list(true);
     if (this.filters.collection) {
@@ -332,6 +353,16 @@ export class Workspace {
     }
   }
   patch(patch: Partial<Filters>, delay = false) {
+    // Resolve saved searches when applied. Keeping their original key makes
+    // unlinking reversible and leaves searches for other libraries untouched.
+    if (patch.player) {
+      const player = this.resolvePlayer(patch.player);
+      if (!player) {
+        this.error = 'The player in this search is no longer in the open library.';
+        return;
+      }
+      patch = { ...patch, player };
+    }
     if (patch.collection && patch.collection !== this.filters.collection) this.clearResults();
     this.filters = { ...this.filters, ...patch };
     this.notice = '';
@@ -405,11 +436,8 @@ export class Workspace {
   get sample() {
     return this.kind === 'sample';
   }
-  pinScope(s: Score) {
-    return retryScope(playerKey(s), String(s.mode), this.sample);
-  }
   pinned(s: Score) {
-    return this.lists[this.pinScope(s)]?.pins.some((p) => p.key === attemptKey(s)) ?? false;
+    return !!findRetryPin(this.lists, s, this.sample, this.summary.nameLinks);
   }
   updateList(scope: string, key: string, toggle = false) {
     const list = this.lists[scope] ?? emptyRetryList;
@@ -419,7 +447,8 @@ export class Workspace {
     this.setLists({ ...this.lists, [scope]: { ...list, pins } });
   }
   togglePin(s: Score) {
-    if (this.pinned(s)) this.updateList(this.pinScope(s), attemptKey(s));
+    const pin = findRetryPin(this.lists, s, this.sample, this.summary.nameLinks);
+    if (pin) this.updateList(pin.scope, pin.key);
     else this.setLists(pinRetry(this.lists, s, this.sample));
   }
   private setLists(next: RetryLists) {

@@ -4,6 +4,7 @@ export * from './async.ts';
 export * from './replayQueue.ts';
 export * from './table-copy.ts';
 export * from './accountLinks.ts';
+export * from './playerGroups.ts';
 export * from './query.ts';
 export * from './scoreStore.ts';
 export * from './scoreClient.ts';

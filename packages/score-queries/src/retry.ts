@@ -1,5 +1,6 @@
 // Adapted from osu! Score Explorer d4c00c2 (GPL-3.0-only). See THIRD_PARTY_NOTICES.md.
-import { attemptKey, matchesPlayer, playerKey, type Score } from './model.ts';
+import { attemptKey, importedPlayerKey, matchesPlayer, playerKey, type Score } from './model.ts';
+import type { NameLink } from './playerGroups.ts';
 
 const storageKey = 'sx-retry-lists-v1';
 const day = 86_400_000;
@@ -107,10 +108,29 @@ export function reassignRetryPins(lists: RetryLists, before: Score[], after: Sco
   return next;
 }
 
+// Keep each original goal and note intact. Linked attempts can find one
+// another's pins, preferring the play's own list when both contain a goal.
+export function findRetryPin(
+  lists: RetryLists,
+  score: Score,
+  sample: boolean,
+  links: (NameLink & { problem: string })[],
+) {
+  const display = playerKey(score);
+  const members = new Set([importedPlayerKey(score), display]);
+  for (const link of links) if (!link.problem && link.to === display) members.add(link.from);
+  for (const member of members) {
+    const scope = retryScope(member, String(score.mode), sample);
+    const key = attemptKey(score, false, member);
+    if (lists[scope]?.pins.some((p) => p.key === key)) return { scope, key };
+  }
+}
+
 export function pinRetry(lists: RetryLists, score: Score, sample: boolean): RetryLists {
-  const scope = retryScope(playerKey(score), String(score.mode), sample);
+  const player = importedPlayerKey(score);
+  const scope = retryScope(player, String(score.mode), sample);
   const list = lists[scope] ?? emptyRetryList;
-  const key = attemptKey(score);
+  const key = attemptKey(score, false, player);
   if (list.pins.some((pin) => pin.key === key)) return lists;
   const pin: RetryPin = {
     key,

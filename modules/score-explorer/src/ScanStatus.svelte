@@ -30,9 +30,20 @@
 {#if session.message}<Note live>{session.message}</Note>{/if}
 {#if session.busy === 'Scanning scores'}
   <Panel title="Scanning scores" icon="RefreshCw">
-    {#if scan}<Note live>
-        Folder {scan.folder} of {scan.folders} · {scan.stage} · {scan.processed} / {scan.total}
-      </Note>{/if}
+    <Note live>
+      {#if scan?.phase === 'cancelling'}
+        Cancelling scan…
+      {:else if scan?.folder && scan.folders && scan.stage}
+        Folder {scan.folder} of {scan.folders} · {scan.stage}
+        {#if scan.total > 0}
+          · {scan.processed.toLocaleString()} of {scan.total.toLocaleString()}
+        {:else if scan.processed > 0}
+          · {scan.processed.toLocaleString()} processed
+        {/if}
+      {:else}
+        Preparing scan…
+      {/if}
+    </Note>
     <Layout kind="row">
       {#if scan?.phase === 'paused'}<Button onclick={() => session.control('resume')}>
           Resume scan

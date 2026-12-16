@@ -300,6 +300,196 @@ for (const colorScheme of ['dark', 'light'] as const) {
   );
 }
 
+async function importedNames(page: Page, empty = false) {
+  await page.addInitScript(
+    ({ base, empty }) => {
+      const scores = empty
+        ? []
+        : ['Rin', 'Noa', 'NOA', 'Aki', 'Mika'].map((player, i) => ({
+            ...base,
+            id: 'play-' + i,
+            player,
+            playerId: i < 3 ? null : i === 3 ? 42 : 99,
+            title: 'Song ' + i,
+            mapHash: 'a'.repeat(32),
+            hasArtwork: false,
+            status: 'Ready',
+            pp: 100 + i,
+          }));
+      let scans = 0;
+      Object.assign(window, {
+        isTauri: true,
+        __TAURI_INTERNALS__: {
+          async invoke(command: string) {
+            switch (command) {
+              case 'osu_api_status':
+                return {
+                  saved: false,
+                  clientId: '',
+                  enabled: false,
+                  connected: false,
+                  message: '',
+                };
+              case 'score_sources':
+                return [{ id: 'fixture', kind: 'stable', path: 'D:/fixture', available: true }];
+              case 'score_progress':
+                return { scan: { phase: 'idle' }, calculation: { running: false, updates: [] } };
+              case 'choose_scores':
+                return scores;
+              case 'score_snapshot':
+                return new TextEncoder().encode(JSON.stringify({ scores })).buffer;
+              case 'score_prioritize':
+                return;
+              case 'score_replays':
+                return { available: [], warning: false };
+              case 'score_scan':
+                if (++scans === 1) scores.push({ ...scores[1]!, id: 'another' });
+                else
+                  for (const score of scores)
+                    if (score.player.toLowerCase() === 'noa') score.playerId = 99;
+                return { completed: 1, errors: [], cancelled: false, newScores: 1 };
+              default:
+                throw Error('Unexpected command ' + command);
+            }
+          },
+        },
+      });
+    },
+    { base: sample()[0]!, empty },
+  );
+}
+
+for (const host of ['toolbox', 'standalone'] as const) {
+  test(
+    host +
+      ' · player names link offline, survive reload and rescan, and split without losing pins or searches',
+    async ({ page }) => {
+      await importedNames(page);
+      await start(page, host);
+      await button(page, 'Open imported scores').click();
+      const player = page.getByLabel('Player', { exact: true });
+      const cards = page.getByRole('article');
+      const settings = button(page, 'Library & settings');
+      const display = page.getByLabel('Display name', { exact: true });
+      const previous = page.getByLabel('Previous username');
+      const link = button(page, 'Link names');
+      const unlink = button(page, 'Unlink Noa from Rin');
+      await player.selectOption('name:noa');
+      await expect(cards).toHaveCount(2);
+      await page.getByRole('button', { name: /^Inspect Song 1/ }).click();
+      await button(page, 'Pin for retry').click();
+      await page.keyboard.press('Escape');
+      await button(page, 'Saved searches').click();
+      await page.getByLabel('Search name').fill('Before rename');
+      await button(page, 'Save current search').click();
+      await button(page, 'Done').click();
+      await button(page, 'Compare players').click();
+      await page.getByLabel('Second player').selectOption('name:rin');
+      await settings.click();
+      await expect(link).toBeDisabled();
+      await display.selectOption('id:42');
+      await previous.selectOption('id:99');
+      await expect(page.getByText(/different osu! accounts/)).toBeVisible();
+      await expect(link).toBeDisabled();
+      await display.selectOption('name:rin');
+      await previous.selectOption('name:rin');
+      await expect(link).toBeDisabled();
+      await previous.focus();
+      await previous.press('n');
+      await expect(previous).toHaveValue('name:noa');
+      await expect(page.getByText(/3 plays will appear under Rin/)).toBeVisible();
+      await page.keyboard.press('Tab');
+      await expect(link).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(unlink).toBeEnabled();
+      await expect(display).toBeFocused();
+      await narrow(page, 320);
+      await page.setViewportSize({ width: 1200, height: 860 });
+      await button(page, 'Back to scores').click();
+      await expect(page.getByLabel('First player')).toHaveValue('name:rin');
+      await expect(page.getByLabel('Second player')).toHaveValue('id:42');
+      await button(page, 'Back to scores').click();
+      await expect(cards).toHaveCount(3);
+      await page.getByRole('button', { name: /^Inspect Song 1 .*Rin/ }).click();
+      await expect(page.getByRole('dialog')).toContainText('Played as Noa');
+      await expect(page.getByRole('dialog')).toContainText('3 attempts');
+      await expect(button(page, 'Pinned')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await page.reload();
+      await expect(cards).toHaveCount(5);
+      await expect(player.getByRole('option', { name: 'Noa' })).toHaveCount(0);
+      await button(page, 'Saved searches').click();
+      await button(page, 'Before rename').click();
+      await expect(player).toHaveValue('name:rin');
+      await expect(cards).toHaveCount(3);
+      await button(page, 'Rescan').click();
+      await button(page, 'Rescan now').click();
+      await expect(cards).toHaveCount(4);
+      await button(page, 'Close library').click();
+      await button(page, 'Open library').click();
+      await player.selectOption('name:noa');
+      await expect(cards).toHaveCount(3);
+      await button(page, 'Close library').click();
+      await button(page, 'Try sample').click();
+      await expect(player.getByRole('option', { name: 'Noa' })).toHaveCount(1);
+      await button(page, 'Close library').click();
+      await button(page, 'Open imported scores').click();
+      await expect(cards).toHaveCount(6);
+      await settings.click();
+      await unlink.press('Enter');
+      await expect(display).toBeFocused();
+      await button(page, 'Back to scores').click();
+      await button(page, 'Saved searches').click();
+      await button(page, 'Before rename').click();
+      await expect(player).toHaveValue('name:noa');
+      await expect(cards).toHaveCount(3);
+      await page.getByRole('button', { name: /Retry list/ }).click();
+      await button(page, 'Open play').click();
+      await expect(button(page, 'Pinned')).toBeVisible();
+      await expect(page.getByRole('dialog')).toContainText('3 attempts');
+    },
+  );
+}
+
+test('player names explain empty imports', async ({ page }) => {
+  await importedNames(page, true);
+  await start(page, 'standalone');
+  await button(page, 'Open imported scores').click();
+  await expect(page.getByText('No saved scores')).toBeVisible();
+  await button(page, 'Library & settings').click();
+  await expect(page.getByText(/at least two different names/)).toBeVisible();
+  await expect(button(page, 'Link names')).toHaveCount(0);
+});
+
+test('player names deactivate a link when a rescan identifies a different account', async ({
+  page,
+}) => {
+  await importedNames(page);
+  await start(page, 'standalone');
+  await button(page, 'Open imported scores').click();
+  const player = page.getByLabel('Player', { exact: true });
+  await player.selectOption('id:42');
+  await button(page, 'Library & settings').click();
+  await page.getByLabel('Display name', { exact: true }).selectOption('id:42');
+  await page.getByLabel('Previous username').selectOption('name:noa');
+  await button(page, 'Link names').click();
+  await expect(button(page, 'Unlink Noa from Aki')).toBeEnabled();
+  await button(page, 'Back to scores').click();
+  await expect(page.getByRole('article')).toHaveCount(3);
+  for (const count of [4, 1]) {
+    await button(page, 'Rescan').click();
+    await button(page, 'Rescan now').click();
+    await expect(page.getByRole('article')).toHaveCount(count);
+    await expect(player).toHaveValue('id:42');
+  }
+  await player.selectOption('id:99');
+  await expect(page.getByRole('article')).toHaveCount(4);
+  await button(page, 'Library & settings').click();
+  await expect(page.getByText(/Link inactive/)).toBeVisible();
+  await button(page, 'Unlink noa from Aki').click();
+  await expect(page.getByText(/Link inactive/)).toHaveCount(0);
+});
+
 test('projection · near misses, null ordering and UTC coverage match the source rules', () => {
   const worker = new ScoreStore();
   const plays = sample();

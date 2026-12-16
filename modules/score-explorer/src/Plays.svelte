@@ -230,7 +230,12 @@
     {#each result.rows as s (s.id)}
       <MediaCard
         id={'play-' + s.id}
-        label={'Inspect ' + s.title + ' · ' + s.difficulty + ' · ' + s.player}
+        label={'Inspect ' +
+          s.title +
+          ' · ' +
+          s.difficulty +
+          ' · ' +
+          (s.playerGroup?.label ?? s.player)}
         selected={s.id === view.selectedId}
         compact
         onclick={() => view.inspect(s)}
@@ -276,7 +281,7 @@
           <Layout kind="tight">
             <span>{day(s)}</span>
             <Text size="tiny" truncate tone="muted" title={s.player}>
-              {sources(s)}{view.filters.player ? '' : ' · ' + s.player}
+              {sources(s)}{view.filters.player ? '' : ' · ' + (s.playerGroup?.label ?? s.player)}
             </Text>
           </Layout>
           {@render replay(s)}

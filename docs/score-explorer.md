@@ -10,6 +10,12 @@ Open **Score Explorer** in Toolbox or start the independent executable. Both ren
 - Desktop Toolbox and standalone Score Explorer share approved folders. Each has its own history, so run **Scan scores** in each app that should have an index. The music player can refresh from these folders before you import any scores.
 - **Open library** reads a closed `library.sqlite` without adopting it as a managed profile. On Windows, start in `%LOCALAPPDATA%\dev.score-explorer.desktop`. Close the original app normally and leave journal, WAL and SHM files intact. A file copied without its [write-ahead log](https://sqlite.org/wal.html) may look valid and omit plays. Use a complete backup or the closed original.
 
+## Combine previous usernames
+
+Open your imported scores and go to **Library & settings → Player names**. Choose the **Display name** to keep and a **Previous username**. Check the combined play count and choose **Link names**. Repeat for additional names. Use **Unlink** to split them again.
+
+Capitalization variants and names already associated with the same account are grouped automatically. A manual link combines histories for browsing, progression, comparisons and retry lists. It preserves original play records, account IDs and CSV names. The link is local to this app's managed history. Sample data and external read-only libraries stay separate. Two known osu! accounts cannot be joined. If a later import changes an identity, the affected link can become inactive. Unlink it and check the imported names before linking again.
+
 ## Compare attempts
 
 Choose Cards or Table and open a play. The popup contains the cover, difficulty, judgments, PP, FC estimate, retry and available replay actions, and the attempt comparison. Go to another play using the controls at the top or select an earlier attempt in the history. The comparison can include a play outside the current filters. Escape or Close returns focus to the opener without rearranging the page.

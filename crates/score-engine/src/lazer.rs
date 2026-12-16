@@ -244,15 +244,12 @@ pub(crate) fn scan_into(
     let fingerprint = format!("{ENGINE}|{ADAPTER}|{}", library::stamp(&source)?);
     let mut c = library::db(path)?;
     let install = crate::sources::scope(&c, "lazer", root)?;
-    if session.index.is_none() {
-        // Interactive imports already have a configured source. The standalone
-        // inspection command also supports a new cache with no configured roots.
-        if crate::sources::list(&c)?
-            .iter()
-            .any(|s| s.kind == "lazer" && Path::new(&s.root) == root)
-        {
-            session.ensure_index(&mut c, path, root, &root.join("Songs"), 0, force)?;
-        }
+    // An unconfigured inspection command must not consult other installations.
+    let configured = crate::sources::list(&c)?
+        .iter()
+        .any(|s| s.kind == "lazer" && Path::new(&s.root) == root);
+    if configured {
+        session.ensure_inventory(&mut c, path, root, &root.join("Songs"), force)?;
     }
     let previous: Option<String> = c
         .query_row(
@@ -294,202 +291,231 @@ pub(crate) fn scan_into(
     let mut updates = Vec::new();
     let mut inputs = Vec::new();
     let mut budget = library::ImportBudget::default();
-    for (i, row) in exported.rows.iter().enumerate() {
-        if i % 256 == 0 {
-            session
-                .control
-                .checkpoint("Matching lazer scores", i, exported.rows.len())?;
-        }
-        if row.mode > 3 {
-            continue;
-        }
-        let id = format!("lazer:{}", row.id);
-        let map_hash = if row.map_hash.is_empty() {
-            &row.map_sha
-        } else {
-            &row.map_hash
-        };
-        let previous: Option<Score> = known
-            .get(&id)
-            .map(|json| serde_json::from_str(json))
-            .transpose()
-            .map_err(|e| e.to_string())?;
-        let previous_names = previous
-            .as_ref()
-            .filter(|s| s.map_hash.eq_ignore_ascii_case(map_hash));
-        let local = session
-            .index
-            .as_ref()
-            .and_then(|index| index.maps.get(&map_hash.to_ascii_lowercase()))
-            .and_then(|maps| maps.first());
-        let title = crate::maps::nonblank(&row.title)
-            .filter(|name| *name != "Unmatched beatmap")
-            .or_else(|| local.and_then(|m| crate::maps::nonblank(&m.title)))
-            .or_else(|| previous_names.map(|s| s.title.as_str()))
-            .unwrap_or("Unmatched beatmap");
-        let artist = crate::maps::nonblank(&row.artist)
-            .or_else(|| local.and_then(|m| crate::maps::nonblank(&m.artist)))
-            .or_else(|| previous_names.map(|s| s.artist.as_str()))
-            .unwrap_or_default();
-        let title_romanized = row
-            .title_romanized
-            .as_deref()
-            .or_else(|| local.and_then(|m| m.title_romanized.as_deref()))
-            .or_else(|| previous_names.and_then(|s| s.title_romanized.as_deref()));
-        let artist_romanized = row
-            .artist_romanized
-            .as_deref()
-            .or_else(|| local.and_then(|m| m.artist_romanized.as_deref()))
-            .or_else(|| previous_names.and_then(|s| s.artist_romanized.as_deref()));
-        // Recovery and the background calculator consume slots 0 through 10.
-        // Append fields so older records remain recoverable but miss this cache.
-        let input = serde_json::to_string(&serde_json::json!([
-            ADAPTER,
-            ENGINE,
-            row.date,
-            row.stats,
-            row.maximum,
-            row.mods,
-            row.combo,
-            row.map_sha,
-            row.map_hash,
-            row.legacy,
-            row.legacy_score,
-            row.mode,
-            row.raw_score,
-            row.accuracy,
-            row.legacy_id
-        ]))
+    // A lazer-only scan needs at most one metadata fallback per played map.
+    // Match load_index's preference for a present file, then its path order.
+    let mut fallback = c
+        .prepare_cached(
+            "SELECT data FROM beatmap_files WHERE hash=?1 ORDER BY present DESC,path LIMIT 1",
+        )
         .map_err(|e| e.to_string())?;
-        let input_key = format!("lazer-input:{id}");
-        let saved: Option<String> = c
-            .prepare_cached("SELECT data FROM metadata WHERE key=?1")
-            .map_err(|e| e.to_string())?
-            .query_row([&input_key], |r| r.get(0))
-            .optional()
+    let mut saved_input = c
+        .prepare_cached("SELECT data FROM metadata WHERE key=?1")
+        .map_err(|e| e.to_string())?;
+    for (batch_no, batch) in exported.rows.chunks(256).enumerate() {
+        session
+            .control
+            .checkpoint("Matching lazer scores", batch_no * 256, exported.rows.len())?;
+        // The exact same artwork check is needed for reused and new plays.
+        // Keep paths aligned with their rows and never buffer a whole library.
+        let images: Vec<_> = session.pool.install(|| {
+            batch
+                .par_iter()
+                .map(|row| {
+                    safe_store_file(root, row.artwork.as_deref())
+                        .map(|p| p.to_string_lossy().into_owned())
+                })
+                .collect()
+        });
+        for (row, image) in batch.iter().zip(images) {
+            if row.mode > 3 {
+                continue;
+            }
+            let id = format!("lazer:{}", row.id);
+            let map_hash = if row.map_hash.is_empty() {
+                &row.map_sha
+            } else {
+                &row.map_hash
+            };
+            let previous: Option<Score> = known
+                .get(&id)
+                .map(|json| serde_json::from_str(json))
+                .transpose()
+                .map_err(|e| e.to_string())?;
+            let previous_names = previous
+                .as_ref()
+                .filter(|s| s.map_hash.eq_ignore_ascii_case(map_hash));
+            let stored;
+            let local = if !configured || map_hash.len() != 32 {
+                None
+            } else if let Some(index) = &session.index {
+                index
+                    .maps
+                    .get(&map_hash.to_ascii_lowercase())
+                    .and_then(|maps| maps.first())
+            } else {
+                stored = fallback
+                    .query_row([map_hash.to_ascii_lowercase()], |r| r.get::<_, String>(0))
+                    .optional()
+                    .map_err(|e| e.to_string())?
+                    .map(|json| serde_json::from_str::<crate::maps::LocalMap>(&json))
+                    .transpose()
+                    .map_err(|e| e.to_string())?;
+                stored.as_ref()
+            };
+            let title = crate::maps::nonblank(&row.title)
+                .filter(|name| *name != "Unmatched beatmap")
+                .or_else(|| local.and_then(|m| crate::maps::nonblank(&m.title)))
+                .or_else(|| previous_names.map(|s| s.title.as_str()))
+                .unwrap_or("Unmatched beatmap");
+            let artist = crate::maps::nonblank(&row.artist)
+                .or_else(|| local.and_then(|m| crate::maps::nonblank(&m.artist)))
+                .or_else(|| previous_names.map(|s| s.artist.as_str()))
+                .unwrap_or_default();
+            let title_romanized = row
+                .title_romanized
+                .as_deref()
+                .or_else(|| local.and_then(|m| m.title_romanized.as_deref()))
+                .or_else(|| previous_names.and_then(|s| s.title_romanized.as_deref()));
+            let artist_romanized = row
+                .artist_romanized
+                .as_deref()
+                .or_else(|| local.and_then(|m| m.artist_romanized.as_deref()))
+                .or_else(|| previous_names.and_then(|s| s.artist_romanized.as_deref()));
+            // Recovery and the background calculator consume slots 0 through 10.
+            // Append fields so older records remain recoverable but miss this cache.
+            let input = serde_json::to_string(&serde_json::json!([
+                ADAPTER,
+                ENGINE,
+                row.date,
+                row.stats,
+                row.maximum,
+                row.mods,
+                row.combo,
+                row.map_sha,
+                row.map_hash,
+                row.legacy,
+                row.legacy_score,
+                row.mode,
+                row.raw_score,
+                row.accuracy,
+                row.legacy_id
+            ]))
             .map_err(|e| e.to_string())?;
-        let inputs_match = saved.as_deref().is_some_and(|old| same_inputs(old, &input));
-        if !force
-            && inputs_match
-            && let Some(old) = previous.as_ref()
-        {
-            let image = safe_store_file(root, row.artwork.as_deref())
-                .map(|p| p.to_string_lossy().to_string());
+            let input_key = format!("lazer-input:{id}");
+            let saved: Option<String> = saved_input
+                .query_row([&input_key], |r| r.get(0))
+                .optional()
+                .map_err(|e| e.to_string())?;
+            let inputs_match = saved
+                .as_deref()
+                .is_some_and(|old| old == input || same_inputs(old, &input));
             if let Some(image) = &image {
                 artwork.push((id.clone(), image.clone()));
             }
-            if old.player != row.player
-                || old.player_id != row.player_id
-                || old.title != title
-                || old.artist != artist
-                || old.title_romanized.as_deref() != title_romanized
-                || old.artist_romanized.as_deref() != artist_romanized
-                || old.difficulty != row.difficulty
-                || old.mapper != row.mapper
-                || old.solo_online_id != row.online_id
-                || old.has_artwork != image.is_some()
+            if !force
+                && inputs_match
+                && let Some(old) = previous.as_ref()
             {
-                let mut old = old.clone();
-                old.player = row.player.clone();
-                old.player_id = row.player_id;
-                old.title = title.into();
-                old.artist = artist.into();
-                old.title_romanized = title_romanized.map(String::from);
-                old.artist_romanized = artist_romanized.map(String::from);
-                old.difficulty = row.difficulty.clone();
-                old.mapper = row.mapper.clone();
-                old.solo_online_id = row.online_id.clone();
-                old.has_artwork = image.is_some();
-                budget.accept(&old)?;
-                updates.push((old, image));
+                if old.player != row.player
+                    || old.player_id != row.player_id
+                    || old.title != title
+                    || old.artist != artist
+                    || old.title_romanized.as_deref() != title_romanized
+                    || old.artist_romanized.as_deref() != artist_romanized
+                    || old.difficulty != row.difficulty
+                    || old.mapper != row.mapper
+                    || old.solo_online_id != row.online_id
+                    || old.has_artwork != image.is_some()
+                {
+                    let mut old = old.clone();
+                    old.player = row.player.clone();
+                    old.player_id = row.player_id;
+                    old.title = title.into();
+                    old.artist = artist.into();
+                    old.title_romanized = title_romanized.map(String::from);
+                    old.artist_romanized = artist_romanized.map(String::from);
+                    old.difficulty = row.difficulty.clone();
+                    old.mapper = row.mapper.clone();
+                    old.solo_online_id = row.online_id.clone();
+                    old.has_artwork = image.is_some();
+                    budget.accept(&old)?;
+                    updates.push((old, image));
+                }
+                unchanged += 1;
+                continue;
             }
-            unchanged += 1;
-            continue;
-        }
-        if !known.contains_key(&id) {
-            new_scores += 1;
-        }
-        let count = |key: &str| row.stats.get(key).copied().unwrap_or(0);
-        let mut score = Score {
-            id: id.clone(),
-            map_hash: map_hash.clone(),
-            player: row.player.clone(),
-            date: row.date.clone(),
-            mode: row.mode,
-            title: title.into(),
-            artist: artist.into(),
-            title_romanized: title_romanized.map(String::from),
-            artist_romanized: artist_romanized.map(String::from),
-            difficulty: row.difficulty.clone(),
-            mapper: row.mapper.clone(),
-            mods: mod_bits(&row.mods),
-            n300: count("Great"),
-            n100: if row.mode == 0 {
-                row.stats
-                    .get("Ok")
-                    .copied()
-                    .unwrap_or_else(|| count("Good"))
-            } else {
-                count(if row.mode == 2 { "LargeTickHit" } else { "Ok" })
-            },
-            n50: count(if row.mode == 2 { "SmallTickHit" } else { "Meh" }),
-            misses: count("Miss")
-                + if row.mode == 2 {
-                    count("LargeTickMiss")
+            if !known.contains_key(&id) {
+                new_scores += 1;
+            }
+            let count = |key: &str| row.stats.get(key).copied().unwrap_or(0);
+            let mut score = Score {
+                id: id.clone(),
+                map_hash: map_hash.clone(),
+                player: row.player.clone(),
+                date: row.date.clone(),
+                mode: row.mode,
+                title: title.into(),
+                artist: artist.into(),
+                title_romanized: title_romanized.map(String::from),
+                artist_romanized: artist_romanized.map(String::from),
+                difficulty: row.difficulty.clone(),
+                mapper: row.mapper.clone(),
+                mods: mod_bits(&row.mods),
+                n300: count("Great"),
+                n100: if row.mode == 0 {
+                    row.stats
+                        .get("Ok")
+                        .copied()
+                        .unwrap_or_else(|| count("Good"))
+                } else {
+                    count(if row.mode == 2 { "LargeTickHit" } else { "Ok" })
+                },
+                n50: count(if row.mode == 2 { "SmallTickHit" } else { "Meh" }),
+                misses: count("Miss")
+                    + if row.mode == 2 {
+                        count("LargeTickMiss")
+                    } else {
+                        0
+                    },
+                n_geki: if row.mode == 3 { count("Perfect") } else { 0 },
+                n_katu: if row.mode == 3 {
+                    count("Good")
+                } else if row.mode == 2 {
+                    count("SmallTickMiss")
                 } else {
                     0
                 },
-            n_geki: if row.mode == 3 { count("Perfect") } else { 0 },
-            n_katu: if row.mode == 3 {
-                count("Good")
-            } else if row.mode == 2 {
-                count("SmallTickMiss")
-            } else {
-                0
-            },
-            calculation_version: ENGINE.into(),
-            record_version: 3,
-            legacy_online_id: row.legacy_id.clone(),
-            replay_hash: None,
-            combo: row.combo,
-            max_combo: None,
-            raw_score: row
-                .legacy_score
-                .unwrap_or(row.raw_score)
-                .min(u32::MAX as u64) as u32,
-            accuracy: Some(row.accuracy),
-            fc: false,
-            ss: row.accuracy == 100.,
-            stars: None,
-            pp: None,
-            fc_pp: None,
-            source: "lazer".into(),
-            status: "Exact map file unavailable".into(),
-            has_artwork: false,
-            sources: vec!["lazer".into()],
-            player_id: row.player_id,
-            player_aliases: vec![],
-            mods_display: display_mods(&row.mods),
-            mods_json: row.mods.to_string(),
-            gameplay_lazer: !row.legacy,
-            solo_online_id: row.online_id.clone(),
-        };
-        let image =
-            safe_store_file(root, row.artwork.as_deref()).map(|p| p.to_string_lossy().to_string());
-        if let Some(image) = &image {
-            artwork.push((id.clone(), image.clone()));
+                calculation_version: ENGINE.into(),
+                record_version: 3,
+                legacy_online_id: row.legacy_id.clone(),
+                replay_hash: None,
+                combo: row.combo,
+                max_combo: None,
+                raw_score: row
+                    .legacy_score
+                    .unwrap_or(row.raw_score)
+                    .min(u32::MAX as u64) as u32,
+                accuracy: Some(row.accuracy),
+                fc: false,
+                ss: row.accuracy == 100.,
+                stars: None,
+                pp: None,
+                fc_pp: None,
+                source: "lazer".into(),
+                status: "Exact map file unavailable".into(),
+                has_artwork: false,
+                sources: vec!["lazer".into()],
+                player_id: row.player_id,
+                player_aliases: vec![],
+                mods_display: display_mods(&row.mods),
+                mods_json: row.mods.to_string(),
+                gameplay_lazer: !row.legacy,
+                solo_online_id: row.online_id.clone(),
+            };
+            score.has_artwork = image.is_some();
+            budget.accept(&score)?;
+            // The calculator cache keys use the stored JSON bytes. Keep an
+            // equivalent input unchanged when only the reader version changes.
+            if !inputs_match {
+                inputs.push((input_key, input));
+            }
+            jobs.entry((&row.map_sha, &row.map_hash))
+                .or_insert_with(Vec::new)
+                .push((row, score, image));
         }
-        score.has_artwork = image.is_some();
-        budget.accept(&score)?;
-        // The calculator cache keys use the stored JSON bytes. Keep an
-        // equivalent input unchanged when only the reader version changes.
-        if !inputs_match {
-            inputs.push((input_key, input));
-        }
-        jobs.entry((&row.map_sha, &row.map_hash))
-            .or_insert_with(Vec::new)
-            .push((row, score, image));
     }
+    drop(fallback);
+    drop(saved_input);
     let total = jobs.len();
     let mut groups = jobs.into_values();
     let mut done = 0;
@@ -583,27 +609,35 @@ pub(crate) fn scan_into(
         return Err("client.realm changed during calculation. Retry after saving finishes".into());
     }
     let tx = c.transaction().map_err(|e| e.to_string())?;
-    for (id, image) in artwork {
-        tx.prepare_cached("INSERT OR REPLACE INTO score_artwork VALUES(?1,?2,?3)")
-            .map_err(|e| e.to_string())?
-            .execute(params![id, install, image])
+    {
+        let mut save_score_artwork = tx
+            .prepare("INSERT OR REPLACE INTO score_artwork VALUES(?1,?2,?3)")
             .map_err(|e| e.to_string())?;
-    }
-    for (score, image) in updates {
-        tx.prepare_cached("INSERT OR REPLACE INTO scores VALUES(?1,?2,?3)")
-            .map_err(|e| e.to_string())?
-            .execute(params![
-                score.id,
-                serde_json::to_string(&score).map_err(|e| e.to_string())?,
-                image
-            ])
+        let mut save_scores = tx
+            .prepare("INSERT OR REPLACE INTO scores VALUES(?1,?2,?3)")
             .map_err(|e| e.to_string())?;
-    }
-    for (key, input) in inputs {
-        tx.prepare_cached("INSERT OR REPLACE INTO metadata VALUES(?1,?2)")
-            .map_err(|e| e.to_string())?
-            .execute(params![key, input])
+        let mut save_metadata = tx
+            .prepare("INSERT OR REPLACE INTO metadata VALUES(?1,?2)")
             .map_err(|e| e.to_string())?;
+        for (id, image) in artwork {
+            save_score_artwork
+                .execute(params![id, install, image])
+                .map_err(|e| e.to_string())?;
+        }
+        for (score, image) in updates {
+            save_scores
+                .execute(params![
+                    score.id,
+                    serde_json::to_string(&score).map_err(|e| e.to_string())?,
+                    image
+                ])
+                .map_err(|e| e.to_string())?;
+        }
+        for (key, input) in inputs {
+            save_metadata
+                .execute(params![key, input])
+                .map_err(|e| e.to_string())?;
+        }
     }
     crate::sources::remember(&tx, "lazer", root, None)?;
     tx.execute(

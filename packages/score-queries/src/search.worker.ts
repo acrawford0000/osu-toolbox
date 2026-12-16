@@ -8,6 +8,7 @@ const methods = {
   sample: true,
   closed: true,
   identity: true,
+  setNameLinks: true,
   patch: true,
   setCollection: true,
   query: true,

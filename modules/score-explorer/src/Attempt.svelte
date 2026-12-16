@@ -234,9 +234,12 @@
   />
   <Layout kind="tight">
     <Layout kind="split">
-      <strong>{s.player} · {comparisonModes[s.mode]} · {sources(s)}</strong>
+      <strong>{s.playerGroup?.label ?? s.player} · {comparisonModes[s.mode]} · {sources(s)}</strong>
       <Text size="small" tone="muted">{day(s)} · {scoreTime(s)} UTC</Text>
     </Layout>
+    {#if s.playerGroup && s.player !== s.playerGroup.label}
+      <Text size="small" tone="muted">Played as <bdi>{s.player}</bdi></Text>
+    {/if}
     <Layout kind="split">
       <Text size="small">{modDescription(s)} · {s.rawScore.toLocaleString()} score</Text>
       {#if s.ss || s.fc}

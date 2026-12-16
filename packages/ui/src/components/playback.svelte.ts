@@ -51,6 +51,8 @@ class Playback {
   track = $state.raw<Song>();
   library = $state.raw<MusicLibrary>();
   revision = $state(0);
+  // Score Explorer owns scan progress and drains its calculation updates.
+  scanning = $state(false);
   queue = $state.raw<Queue>();
   canPrevious = $derived(
     !!this.queue && (this.queue.index > 0 || this.queue.current.id !== this.track?.id),

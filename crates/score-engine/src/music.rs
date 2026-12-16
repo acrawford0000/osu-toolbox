@@ -4,9 +4,10 @@ use crate::{
     collections::{self, sql},
     library, maps, replays, scan, sources,
 };
+use rayon::prelude::*;
 use rusqlite::{Connection, OpenFlags, params};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 /// An opaque revision and display fields, suitable for any Toolbox window.
 #[derive(Debug, Serialize)]
@@ -69,13 +70,21 @@ pub(super) fn schema(c: &Connection) -> Result<(), String> {
 // No directory traversal, game database decoding or audio hashing at query time.
 pub(super) fn rebuild(
     tx: &rusqlite::Transaction<'_>,
-    ctl: &scan::Controller,
+    session: &scan::Session<'_>,
 ) -> Result<(), String> {
     let roots = maps::media_roots(tx)?;
+    // Stable maps store canonical paths. The picker can omit a Windows verbatim
+    // prefix or use a macOS alias. Always validate files under a granted root.
+    let canonical: HashMap<_, _> = roots
+        .iter()
+        .filter_map(|root| Some((osu_media::directory(root)?, root)))
+        .collect();
     let mut read = tx
         .prepare("SELECT data FROM beatmap_files WHERE present=1 ORDER BY hash,path")
         .map_err(|e| e.to_string())?;
-    let mut rows = read.query([]).map_err(|e| e.to_string())?;
+    let mut rows = read
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
     tx.execute_batch("DELETE FROM music_maps; DELETE FROM music_songs;")
         .map_err(|e| e.to_string())?;
     let mut insert = tx
@@ -87,47 +96,68 @@ pub(super) fn rebuild(
     let mut n = 0usize;
     let mut previous = String::new();
     let mut revision = md5::Context::new();
-    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-        if n.is_multiple_of(512) {
-            ctl.checkpoint("Indexing music", n, 0)?;
+    loop {
+        session.control.checkpoint("Indexing music", n, 0)?;
+        let batch = rows
+            .by_ref()
+            .take(512)
+            .map(|row| {
+                let encoded = row.map_err(|e| e.to_string())?;
+                serde_json::from_str::<maps::LocalMap>(&encoded).map_err(|e| e.to_string())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if batch.is_empty() {
+            break;
         }
-        n += 1;
-        let encoded: String = row.get(0).map_err(|e| e.to_string())?;
-        let map: maps::LocalMap = serde_json::from_str(&encoded).map_err(|e| e.to_string())?;
-        if map.hash == previous {
-            continue;
+        n += batch.len();
+        // Probe audio in parallel. Keep the SQL order so a duplicate revision
+        // always selects the same first playable copy, even across batches.
+        let checked: Vec<_> = session.pool.install(|| {
+            batch
+                .par_chunk_by(|a, b| a.hash == b.hash)
+                .filter(|group| group[0].hash != previous)
+                .filter_map(|group| {
+                    group.iter().find_map(|map| {
+                        let audio = Path::new(map.audio.as_deref()?);
+                        let file = if let Some(root) = canonical.get(Path::new(&map.root)) {
+                            maps::safe_file(root, audio)
+                        } else {
+                            maps::resolve_cached(&roots, Some(&map.root), audio)
+                        }?;
+                        Some((map, md5::compute(file.as_os_str().as_encoded_bytes())))
+                    })
+                })
+                .collect()
+        });
+        for (map, digest) in checked {
+            let asset = format!("{digest:x}");
+            let random =
+                u32::from_le_bytes([digest[0], digest[1], digest[2], digest[3]]) & 0x7fff_ffff;
+            let terms = format!(
+                "{} {} {} {}",
+                map.title,
+                map.artist,
+                map.title_romanized.as_deref().unwrap_or_default(),
+                map.artist_romanized.as_deref().unwrap_or_default()
+            )
+            .to_lowercase();
+            // Include every difficulty mapping, even those sharing a song. A
+            // collection can reference a different difficulty of the same set.
+            for field in [&map.hash, &asset, &map.title, &map.artist, &terms] {
+                revision.consume(field.len().to_le_bytes());
+                revision.consume(field.as_bytes());
+            }
+            insert
+                .execute(params![
+                    asset, map.hash, map.title, map.artist, terms, random
+                ])
+                .map_err(|e| e.to_string())?;
+            link.execute(params![map.hash, asset])
+                .map_err(|e| e.to_string())?;
+            previous.clone_from(&map.hash);
         }
-        let Some(audio) = map.audio else { continue };
-        let Some(file) = maps::resolve_cached(&roots, Some(&map.root), Path::new(&audio)) else {
-            continue;
-        };
-        let digest = md5::compute(file.as_os_str().as_encoded_bytes());
-        let asset = format!("{digest:x}");
-        let random = u32::from_le_bytes([digest[0], digest[1], digest[2], digest[3]]) & 0x7fff_ffff;
-        let terms = format!(
-            "{} {} {} {}",
-            map.title,
-            map.artist,
-            map.title_romanized.as_deref().unwrap_or_default(),
-            map.artist_romanized.as_deref().unwrap_or_default()
-        )
-        .to_lowercase();
-        // Include every difficulty mapping, even those sharing a song. A
-        // collection can reference a different difficulty of the same set.
-        for field in [&map.hash, &asset, &map.title, &map.artist, &terms] {
-            revision.consume(field.len().to_le_bytes());
-            revision.consume(field.as_bytes());
-        }
-        insert
-            .execute(params![
-                asset, map.hash, map.title, map.artist, terms, random
-            ])
-            .map_err(|e| e.to_string())?;
-        link.execute(params![map.hash, asset])
-            .map_err(|e| e.to_string())?;
-        previous = map.hash;
     }
-    ctl.checkpoint("Indexing music", n, n)?;
+    session.control.checkpoint("Indexing music", n, n)?;
     tx.execute(
         "INSERT OR REPLACE INTO metadata VALUES('music_revision',?1)",
         [format!("{:x}", revision.finalize())],

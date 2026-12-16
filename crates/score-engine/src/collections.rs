@@ -327,7 +327,9 @@ impl Profile {
         if !scores.iter().any(|s| s.map_hash.len() == 64) {
             return Ok(());
         }
-        self.check_folders()?;
+        // Only immutable content hashes are read here. Reapplying folder
+        // permissions would try to acquire worker_snapshot's writer twice
+        // if another host changed its folders just before this projection.
         let db = self.music_reader()?;
         let mut lookup = db
             .prepare("SELECT md5 FROM verified_revisions WHERE sha=?1")

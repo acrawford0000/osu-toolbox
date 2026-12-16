@@ -197,6 +197,8 @@ test('a bounded library survives stale pages, failed replacements and a stopped 
           switch (command) {
             case 'music_collections':
               return [];
+            case 'score_sources':
+              return added ? [{ available: true }] : [];
             case 'score_add_source':
               added = args.kind === 'stable' && args.customSongs;
               return added;
@@ -236,6 +238,7 @@ test('a bounded library survives stale pages, failed replacements and a stopped 
   const browse = button(page, 'Browse music');
   await browse.click();
   await expect(browser(page)).toContainText('No songs yet');
+  await expect(browser(page)).toContainText('Add an osu!stable or osu!lazer installation');
   await button(page, 'Add installation').click();
   await page.getByRole('checkbox', { name: 'Use a separate Songs folder' }).check();
   await button(page, 'Choose folder').click();
@@ -288,4 +291,188 @@ test('a bounded library survives stale pages, failed replacements and a stopped 
   await expect(player(page)).toContainText('Your soundtrack');
   await expect(button(page, 'Play audio')).toBeDisabled();
   await expect(button(page, 'Next song')).toHaveCount(0);
+});
+
+async function musicIndexFixture(page: Page) {
+  const calls: string[] = [];
+  let complete: () => void;
+  let indexed = false;
+  let scanning = false;
+  const state = {
+    available: 4,
+    saved: 4,
+    scanTotal: 0,
+    offline: false,
+    cancel: false,
+    finish: () => complete(),
+    calls: (command: string) => calls.filter((name) => name === command).length,
+  };
+  await page.exposeFunction('musicFixture', async (command: string) => {
+    calls.push(command);
+    switch (command) {
+      case 'osu_api_status':
+        return { saved: false, clientId: '', enabled: false, connected: false, message: '' };
+      case 'score_sources':
+        if (state.offline) throw Error('Private folder information.');
+        return Array.from({ length: state.saved }, (_, i) => ({
+          id: 'root-' + i,
+          kind: i % 2 ? 'stable' : 'lazer',
+          path: '/private/installations/' + i,
+          customSongs: false,
+          songsPath: null,
+          available: i < state.available,
+        }));
+      case 'score_progress':
+        return {
+          scan: {
+            phase: scanning ? 'running' : 'idle',
+            folder: 1,
+            folders: 4,
+            stage: 'Checking lazer files',
+            processed: 512,
+            total: state.scanTotal,
+          },
+          calculation: { running: false, updates: [] },
+        };
+      case 'score_snapshot':
+        return Array.from(new TextEncoder().encode(JSON.stringify({ scores: [] })));
+      case 'music_collections':
+        return [];
+      case 'music_songs':
+        return indexed
+          ? { total: 1, tracks: [{ id: 'found', title: 'Afterglow', artist: 'Mori' }] }
+          : { total: 0, tracks: [] };
+      case 'score_scan':
+      case 'music_refresh':
+        scanning = command === 'score_scan';
+        await new Promise<void>((resolve) => {
+          complete = resolve;
+        });
+        scanning = false;
+        if (state.cancel) return { completed: 0, errors: [], cancelled: true, newScores: 0 };
+        indexed = true;
+        return command === 'score_scan'
+          ? { completed: 4, errors: [], cancelled: false, newScores: 0 }
+          : { warnings: 0 };
+      default:
+        throw Error('Unexpected request ' + command);
+    }
+  });
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      isTauri: true,
+      __TAURI_INTERNALS__: {
+        invoke(command: string) {
+          return (
+            window as unknown as { musicFixture(name: string): Promise<unknown> }
+          ).musicFixture(command);
+        },
+      },
+    });
+  });
+  return state;
+}
+
+for (const host of ['toolbox', 'score-explorer']) {
+  test(
+    host + ' · saved folders appear before a score scan and music follows its completion',
+    async ({ page }) => {
+      const state = await musicIndexFixture(page);
+      await page.goto(host === 'toolbox' ? toolbox : 'http://127.0.0.1:4422/');
+      const open = button(page, 'Browse music');
+      const dialog = browser(page);
+      await open.click();
+      await expect(dialog).toContainText('4 saved folders');
+      await expect(dialog).toContainText('No songs indexed in this app');
+      await expect(dialog).toContainText('Scan scores');
+      await expect(dialog).not.toContainText('Add an osu!');
+      await expect(dialog).not.toContainText('/private/');
+      await expect(button(page, 'Add installation')).toBeEnabled();
+      await expect(button(page, 'Refresh library')).toBeEnabled();
+      await dialog.getByRole('searchbox').fill('missing');
+      await expect(dialog).toContainText('No matching songs');
+      await button(page, 'Clear filters').click();
+      await expect(dialog).toContainText('No songs indexed in this app');
+      expect(state.calls('score_sources')).toBe(1);
+      expect(state.calls('score_progress')).toBe(0);
+      expect(state.calls('score_scan')).toBe(0);
+      expect(state.calls('music_refresh')).toBe(0);
+      await page.keyboard.press('Escape');
+
+      if (host === 'toolbox') await page.getByRole('link', { name: 'Open Score Explorer' }).click();
+      await button(page, 'Import scores').click();
+      await button(page, 'Scan scores').click();
+      await expect.poll(() => state.calls('score_scan')).toBe(1);
+      await expect(page.getByText(/Checking lazer files · 512 processed/)).toBeVisible();
+      state.scanTotal = 900;
+      await expect(page.getByText(/Checking lazer files · 512 of 900/)).toBeVisible();
+      if (host === 'toolbox') await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+      await open.click();
+      await expect(dialog).toContainText('Scanning game folders');
+      await expect(dialog).toContainText('4 saved folders');
+      await expect(button(page, 'Refresh library')).toBeDisabled();
+      await expect(dialog.getByRole('button', { name: 'Add installation' })).toBeDisabled();
+      if (host === 'score-explorer') {
+        await page.keyboard.press('Escape');
+        state.finish();
+        await expect(page.getByText(/4 folders scanned/)).toBeVisible();
+        await open.click();
+      } else state.finish();
+      await expect(button(page, 'Play Afterglow by Mori')).toBeVisible();
+      await expect(dialog).not.toContainText('Scanning game folders');
+      await expect(button(page, 'Refresh library')).toBeEnabled();
+      expect(state.calls('score_scan')).toBe(1);
+      expect(state.calls('music_refresh')).toBe(0);
+      expect(state.calls('score_add_source')).toBe(0);
+    },
+  );
+}
+
+test('saved folders distinguish read failures and offline drives, and a refresh survives reopening', async ({
+  page,
+}) => {
+  const state = await musicIndexFixture(page);
+  state.offline = true;
+  state.saved = 1;
+  state.available = 0;
+  await page.goto(toolbox);
+  const open = button(page, 'Browse music');
+  const dialog = browser(page);
+  await open.click();
+  await expect(dialog).toContainText('Couldn’t check saved folders');
+  await expect(dialog).not.toContainText('Private folder information');
+  state.offline = false;
+  await button(page, 'Try again').click();
+  await expect(dialog).toContainText('1 saved folder · 1 unavailable');
+  await expect(dialog).toContainText('Saved folders unavailable');
+  await page.keyboard.press('Escape');
+
+  state.available = 1;
+  await open.click();
+  await expect(dialog).toContainText('No songs indexed in this app');
+  await button(page, 'Refresh library').click();
+  await expect.poll(() => state.calls('music_refresh')).toBe(1);
+  await page.keyboard.press('Escape');
+  await open.click();
+  await expect(dialog).toContainText('Updating music library');
+  await expect(button(page, 'Refresh library')).toBeDisabled();
+  state.finish();
+  await expect(button(page, 'Play Afterglow by Mori')).toBeVisible();
+  expect(state.calls('music_refresh')).toBe(1);
+  expect(state.calls('score_scan')).toBe(0);
+});
+
+test('a cancelled score scan leaves saved folders ready for manual refresh', async ({ page }) => {
+  const state = await musicIndexFixture(page);
+  state.cancel = true;
+  await page.goto('http://127.0.0.1:4422/');
+  await button(page, 'Import scores').click();
+  await button(page, 'Scan scores').click();
+  await expect.poll(() => state.calls('score_scan')).toBe(1);
+  await button(page, 'Browse music').click();
+  await expect(browser(page)).toContainText('Scanning game folders');
+  state.finish();
+  await expect(browser(page)).toContainText('No songs indexed in this app');
+  await expect(button(page, 'Refresh library')).toBeEnabled();
+  expect(state.calls('music_refresh')).toBe(0);
 });

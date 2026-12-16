@@ -20,6 +20,8 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [ ] Validate compatibility with installed release fixtures across schema versions, profile aliases and unsupported calculator revisions. Compare a complete 61,206-play native launch with the original. Profile worker-based search indexing and paged IPC before increasing bounds.
 - [x] Build independent stable and lazer ingestion adapters with valid, malformed and versioned fixtures. Keep the Realm reader on an app-owned snapshot. Preserve separate installation roots and Songs folders.
 - [x] Extract reusable beatmap metadata and hash lookup, checked file resolution and audio discovery. Validate local artwork, replay availability and export without modifying originals.
+- [x] Support reversible previous usernames in the [managed score history](docs/score-explorer.md#combine-previous-usernames). Preserve original names, ID boundaries and saved searches.
+- [x] [Profile a populated lazer store](runtime/lazer/fixtures-dotnet/README.md#time-a-scan-with-files-on-disk). Parallelize file checks, artwork and song selection in the bounded scan pool and skip redundant map loads.
 - [x] Reproduce PP and FC estimates with pinned calculation versions, mod settings and invalidation. Verify alias merging, duplicate plays and unavailable metrics.
 - [x] Port the headless search and analysis worker and exercise it with a real [Rust import](docs/score-explorer-backend.md). Include progression, account linking, comparison, retry, filtering, CSV and clipboard data.
 - [x] Run usage-first and screenshot reviews against the Tauri original. Prepare [three same-data mockups](docs/score-explorer-design.md).
@@ -47,6 +49,7 @@ Checked items have working code or a recorded review. Update this list when a ca
 
 - [x] Keep the player visible in Score Explorer, allow floating and docking, seek and remember volume. Keep the playing track and controls available through Toolbox navigation.
 - [x] Load an osu! collection as a listening queue. Reuse the shared collection reader, beatmap lookup and checked audio paths.
+- [x] Show saved folder availability while browsing music and update the song list after Score Explorer scans.
 - [x] Search the entire indexed song library from the Toolbox player and start playback without opening a score.
 - [x] Use one paged queue and one player per window. Keep navigation, a temporary selection from a score, deterministic shuffle and previous/next working together.
 - [x] Read stable and lazer [collections](docs/music.md), refresh them independently and support including or excluding exact difficulties in Score Explorer. Keep last-known-good membership on failure.

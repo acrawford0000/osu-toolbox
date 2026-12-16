@@ -40,6 +40,8 @@ export type Score = {
   hasArtwork: boolean;
   sources?: ('stable' | 'lazer')[];
   playerAliases?: string[];
+  // A local display preference, never a replacement for the imported account.
+  playerGroup?: { value: string; label: string; names: string[] };
   modsDisplay?: string;
   modsJson?: string;
   gameplayLazer?: boolean;
@@ -63,7 +65,7 @@ export function scoreSearchText(score: Score): string {
     score.difficulty,
     score.mapper,
     score.mapHash,
-    score.player,
+    ...(score.playerGroup?.names ?? [score.player]),
     scoreMods(score),
   ]
     .join(' ')
@@ -94,35 +96,43 @@ export type Library = {
 };
 export type GameSource = { kind: 'stable' | 'lazer'; root: string; songs: string | null };
 export type PlayerAccount = { id: number; name: string; aliases: string[] };
-export function playerKey(score: Score): string {
+export function importedPlayerKey(score: Score): string {
   return score.playerId && score.playerId > 1
     ? `id:${score.playerId}`
     : `name:${score.player.trim().toLowerCase()}`;
 }
+export function playerKey(score: Score): string {
+  return score.playerGroup?.value ?? importedPlayerKey(score);
+}
 export function matchesPlayer(score: Score, filter: string): boolean {
   if (filter.startsWith('id:') || filter.startsWith('name:')) return playerKey(score) === filter;
   const name = filter.trim().toLowerCase();
-  return [score.player, ...(score.playerAliases || [])].some(
+  return (score.playerGroup?.names ?? [score.player, ...(score.playerAliases || [])]).some(
     (v) => v.trim().toLowerCase() === name,
   );
 }
-export function playerChoices(
-  scores: Score[],
-  accounts: PlayerAccount[] = [],
-): { value: string; label: string; names: string[] }[] {
+export type PlayerChoice = { value: string; label: string; names: string[]; count: number };
+export function playerChoices(scores: Score[], accounts: PlayerAccount[] = []): PlayerChoice[] {
   const known = new Map(accounts.map((a) => [a.id, a]));
   const choices = new Map<
     string,
-    { value: string; label: string; names: Set<string>; date: string }
+    { value: string; label: string; names: Set<string>; date: string; count: number }
   >();
   for (const s of scores) {
     const account = s.playerId && s.playerId > 1 ? known.get(s.playerId) : undefined;
-    const key = playerKey(s);
+    const key = importedPlayerKey(s);
     let c = choices.get(key);
     if (!c) {
-      c = { value: key, label: account?.name || s.player, names: new Set(), date: s.date };
+      c = {
+        value: key,
+        label: account?.name || s.player,
+        names: new Set(),
+        date: s.date,
+        count: 0,
+      };
       choices.set(key, c);
     }
+    c.count++;
     c.names.add(s.player);
     for (const name of s.playerAliases ?? []) c.names.add(name);
     for (const name of account?.aliases ?? []) c.names.add(name);
@@ -326,8 +336,8 @@ export function comparisonKey(s: Score, anyMods = false) {
   const map = `${s.mode}:${s.mapHash.toLowerCase() || s.id}`;
   return anyMods ? map : `${map}:${Number(!!s.gameplayLazer)}:${modsFor(s).key}`;
 }
-export function attemptKey(s: Score, anyMods = false) {
-  return JSON.stringify([playerKey(s), comparisonKey(s, anyMods)]);
+export function attemptKey(s: Score, anyMods = false, player = playerKey(s)) {
+  return JSON.stringify([player, comparisonKey(s, anyMods)]);
 }
 export function fcGain(s: Score) {
   return s.pp === null || s.fcPp === null ? null : s.fcPp - s.pp;

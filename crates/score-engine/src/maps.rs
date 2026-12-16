@@ -192,6 +192,11 @@ pub(crate) fn resolve_cached(
     if recorded_root.is_none() && !candidate.is_absolute() {
         return None;
     }
+    // Most current references already name a configured root exactly. Avoid
+    // probing every unrelated installation for an OS-specific alias first.
+    if let Some(root) = recorded_root.and_then(|r| roots.get(Path::new(r))) {
+        return safe_file(root, candidate);
+    }
     roots.iter().find_map(|root| {
         if let Some(recorded) = recorded_root.map(Path::new)
             && !osu_media::matches_directory(root, recorded)
@@ -212,24 +217,8 @@ pub fn refresh(
     force: bool,
 ) -> Result<Index, String> {
     let ctl = crate::scan::Controller::default();
-    refresh_shared(
-        c,
-        current_root,
-        current_songs,
-        since,
-        force,
-        &Session::new(&ctl)?,
-    )
-}
-pub(crate) fn refresh_shared(
-    c: &mut Connection,
-    current_root: &Path,
-    current_songs: &Path,
-    since: i64,
-    force: bool,
-    session: &Session<'_>,
-) -> Result<Index, String> {
-    let warnings = index_files(c, Some((current_root, current_songs)), force, session)?;
+    let session = Session::new(&ctl)?;
+    let warnings = index_files(c, Some((current_root, current_songs)), force, &session)?;
     load_index(c, since, warnings)
 }
 
@@ -297,31 +286,48 @@ pub(crate) fn index_files(
             }
             let root = Arc::<Path>::from(root);
             let key = sources::key("lazer", Path::new(&source.root));
-            let mut rows = q.query([key]).map_err(|e| e.to_string())?;
-            while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-                if checked.is_multiple_of(512) {
-                    session
-                        .control
-                        .checkpoint("Checking lazer files", checked, 0)?;
+            let mut rows = q
+                .query_map([key], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|e| e.to_string())?;
+            // The cursor and index stay on this thread. Only the bounded path
+            // probes enter the scan pool, preserving SQLite's order on return.
+            loop {
+                session
+                    .control
+                    .checkpoint("Checking lazer files", checked, 0)?;
+                let batch = rows
+                    .by_ref()
+                    .take(512)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| e.to_string())?;
+                if batch.is_empty() {
+                    break;
                 }
-                if checked >= MAX_MAPS {
+                checked += batch.len();
+                if checked > MAX_MAPS {
                     return Err("lazer library exceeds the beatmap index limit".into());
                 }
-                checked += 1;
-                let file: String = row.get(0).map_err(|e| e.to_string())?;
-                let data: String = row.get(1).map_err(|e| e.to_string())?;
-                if let Some(file) = safe_file(&root, Path::new(&file)) {
-                    files.insert(
-                        file,
-                        Candidate {
-                            root: Arc::clone(&root),
-                            media: Some(data),
-                            prior: None,
-                        },
-                    );
-                    if files.len() > MAX_MAPS {
-                        return Err("selected folders exceed the beatmap index limit".into());
-                    }
+                let found: Vec<_> = session.pool.install(|| {
+                    batch
+                        .into_par_iter()
+                        .filter_map(|(file, data)| {
+                            let path = safe_file(&root, Path::new(&file))?;
+                            Some((
+                                path,
+                                Candidate {
+                                    root: Arc::clone(&root),
+                                    media: Some(data),
+                                    prior: None,
+                                },
+                            ))
+                        })
+                        .collect()
+                });
+                files.extend(found);
+                if files.len() > MAX_MAPS {
+                    return Err("selected folders exceed the beatmap index limit".into());
                 }
             }
         }
@@ -445,10 +451,12 @@ pub(crate) fn index_files(
         let mut write = tx
             .prepare_cached("INSERT OR REPLACE INTO beatmap_files VALUES(?1,?2,?3,?4,?5,1)")
             .map_err(|e| e.to_string())?;
+        let mut verify = tx
+            .prepare_cached("INSERT OR IGNORE INTO verified_revisions VALUES(?1,?2)")
+            .map_err(|e| e.to_string())?;
         for (path, fingerprint, map, verified, old) in batch {
             if let Some(sha) = verified {
-                tx.prepare_cached("INSERT OR IGNORE INTO verified_revisions VALUES(?1,?2)")
-                    .map_err(|e| e.to_string())?
+                verify
                     .execute(params![sha, map.hash])
                     .map_err(|e| e.to_string())?;
             }
@@ -466,6 +474,7 @@ pub(crate) fn index_files(
                 ])
                 .map_err(|e| e.to_string())?;
         }
+        drop(verify);
         drop(write);
         save_changes(&tx, &touched, generation)?;
         tx.commit().map_err(|e| e.to_string())?;
@@ -497,17 +506,25 @@ pub(crate) fn index_files(
         || sources::value(c, "music_generation").as_ref() != Some(&generation)
     {
         let tx = c.transaction().map_err(|e| e.to_string())?;
-        crate::music::rebuild(&tx, session.control)?;
+        crate::music::rebuild(&tx, session)?;
         tx.commit().map_err(|e| e.to_string())?;
     }
     Ok(warnings)
 }
 
-fn load_index(c: &Connection, since: i64, warnings: Vec<String>) -> Result<Index, String> {
-    let actual_generation = sources::value(c, "map_index_generation")
+pub(crate) fn generation(c: &Connection) -> i64 {
+    sources::value(c, "map_index_generation")
         .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    let changed = changes_since(c, since)?;
+        .unwrap_or(0)
+}
+
+pub(crate) fn load_index(
+    c: &Connection,
+    since: i64,
+    warnings: Vec<String>,
+) -> Result<Index, String> {
+    let actual_generation = generation(c);
+    let changed = changes_since(c, since, actual_generation)?;
     let mut maps: HashMap<String, Vec<LocalMap>> = HashMap::new();
     let mut q = c
         .prepare("SELECT data,present FROM beatmap_files ORDER BY present DESC,path")
@@ -535,14 +552,15 @@ fn save_changes(
     touched: &HashSet<String>,
     generation: i64,
 ) -> Result<(), String> {
-    for hash in touched {
-        tx.execute(
-            "INSERT OR REPLACE INTO beatmap_changes VALUES(?1,?2)",
-            params![hash, generation],
-        )
-        .map_err(|e| e.to_string())?;
-    }
     if !touched.is_empty() {
+        let mut write = tx
+            .prepare_cached("INSERT OR REPLACE INTO beatmap_changes VALUES(?1,?2)")
+            .map_err(|e| e.to_string())?;
+        for hash in touched {
+            write
+                .execute(params![hash, generation])
+                .map_err(|e| e.to_string())?;
+        }
         tx.execute(
             "INSERT OR REPLACE INTO metadata VALUES('map_index_generation',?1)",
             [generation.to_string()],
@@ -552,7 +570,14 @@ fn save_changes(
     Ok(())
 }
 
-pub(crate) fn changes_since(c: &Connection, since: i64) -> Result<HashSet<String>, String> {
+pub(crate) fn changes_since(
+    c: &Connection,
+    since: i64,
+    current: i64,
+) -> Result<HashSet<String>, String> {
+    if since == current {
+        return Ok(HashSet::new());
+    }
     let mut q = c
         .prepare("SELECT hash FROM beatmap_changes WHERE generation>?1")
         .map_err(|e| e.to_string())?;
@@ -679,15 +704,16 @@ mod tests {
         let controller = crate::scan::Controller::default();
         let mut session = Session::new(&controller).unwrap();
         session
-            .ensure_index(
+            .ensure_inventory(
                 &mut c,
                 &root.join("cache.sqlite"),
                 &root.join("lazer"),
                 &root.join("lazer/Songs"),
-                0,
                 false,
             )
             .unwrap();
+        assert!(session.index.is_none());
+        session.load_stable_index(&c, 0).unwrap();
         let first = session.index.unwrap();
         let generation = first.generation;
         let map = first.maps.values().next().unwrap().first().unwrap();

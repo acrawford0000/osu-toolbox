@@ -2,11 +2,13 @@
   // Remember the last view across shell changes, separately from the playing queue.
   const filter = $state({ search: '', collection: '', page: 0 });
   const pageSize = 12;
+  // Closing the dialog does not cancel a native music refresh.
+  let updating = $state(false);
 </script>
 
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import type { CollectionInfo, MusicLibrary, SongPage } from '../music';
+  import type { CollectionInfo, MusicFolders, MusicLibrary, SongPage } from '../music';
   import { Button } from './ui/button';
   import Checkbox from './Checkbox.svelte';
   import Field from './Field.svelte';
@@ -29,7 +31,11 @@
     })),
   ]);
   let loading = $state(true);
-  let updating = $state(false);
+  let folders = $state.raw<MusicFolders>();
+  let readingFolders = $state(false);
+  let busy = $derived(updating || playback.scanning);
+  let filtered = $derived(!!(filter.search.trim() || filter.collection));
+  let folderRequest = 0;
   let message = $state('');
   let failure = $state('');
   let setup = $state(false);
@@ -43,7 +49,10 @@
   // A scan can finish in another view. Drop stale pages and resolve the selection again.
   function syncLibrary() {
     playback.revision;
-    untrack(() => void load(true));
+    untrack(() => {
+      void readFolders();
+      void load(true);
+    });
   }
   $effect(syncLibrary);
 
@@ -52,6 +61,21 @@
     clearTimeout(debounce);
     sequence++;
   });
+
+  // Fetch counts once per open or library change, independently of song paging.
+  async function readFolders() {
+    if (!library.folders) return;
+    const request = ++folderRequest;
+    readingFolders = true;
+    try {
+      const next = await library.folders();
+      if (active && request === folderRequest) folders = next;
+    } catch {
+      if (active && request === folderRequest) folders = undefined;
+    } finally {
+      if (active && request === folderRequest) readingFolders = false;
+    }
+  }
 
   async function load(reloadCollections = false) {
     const token = ++sequence;
@@ -105,6 +129,7 @@
   }
 
   async function refresh(add: boolean) {
+    if (busy) return;
     updating = true;
     failure = message = '';
     let saved = false;
@@ -168,17 +193,34 @@
     <Note>Sample songs and collections. Open the desktop app to browse your own music.</Note>
   {:else}
     <div class="flex flex-wrap items-center gap-2">
+      {#if folders?.total}
+        <span class="mr-auto text-sm text-muted-foreground">
+          {folders.total.toLocaleString()} saved {folders.total === 1 ? 'folder' : 'folders'}
+          {#if folders.available < folders.total}
+            · {folders.total - folders.available} unavailable
+          {/if}
+        </span>
+      {/if}
       <Button
-        variant="outline"
+        variant={folders?.available && results?.total === 0 && !filtered
+          ? 'default'
+          : folders?.total
+            ? 'outline'
+            : 'ghost'}
+        size="sm"
+        disabled={busy}
+        onclick={() => refresh(false)}
+      >
+        <Icon name="RefreshCw" />Refresh library
+      </Button>
+      <Button
+        variant={folders?.total ? 'ghost' : 'outline'}
         size="sm"
         aria-expanded={setup}
-        disabled={updating}
+        disabled={busy}
         onclick={() => (setup = !setup)}
       >
         <Icon name="FolderOpen" />Add installation
-      </Button>
-      <Button variant="ghost" size="sm" disabled={updating} onclick={() => refresh(false)}>
-        <Icon name="RefreshCw" />Refresh library
       </Button>
     </div>
     {#if setup}
@@ -190,7 +232,7 @@
             { value: 'lazer', label: 'osu!lazer' },
           ]}
           bind:value={kind}
-          disabled={updating}
+          disabled={busy}
         />
         <Note>
           {kind === 'stable'
@@ -199,14 +241,18 @@
           You can listen without importing scores.
         </Note>
         {#if kind === 'stable'}
-          <Checkbox label="Use a separate Songs folder" bind:checked={custom} disabled={updating} />
+          <Checkbox label="Use a separate Songs folder" bind:checked={custom} disabled={busy} />
         {/if}
-        <Button disabled={updating} onclick={() => refresh(true)}>Choose folder</Button>
+        <Button disabled={busy} onclick={() => refresh(true)}>Choose folder</Button>
       </div>
     {/if}
   {/if}
-  {#if message || updating}
-    <Note live>{updating ? 'Updating music library…' : message}</Note>
+  {#if busy && (filtered || results?.total)}
+    <Note live>
+      {updating ? 'Updating music library…' : 'Score Explorer is scanning your game folders…'}
+    </Note>
+  {:else if message && !busy}
+    <Note live>{message}</Note>
   {/if}
   <div class="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
     <Field
@@ -224,7 +270,7 @@
       disabled={updating}
     />
   </div>
-  {#if failure}
+  {#if failure && (!busy || results?.total)}
     <div class="flex flex-wrap items-center gap-2">
       <span role="alert" class="text-destructive">{failure}</span>
       {#if !results}
@@ -285,28 +331,50 @@
         </li>
       {/each}
     </ul>
-  {:else if loading}
-    <StateView kind="loading" title="Finding songs" />
-  {:else if results}
+  {:else if busy && !filtered}
     <StateView
-      title={filter.search || filter.collection ? 'No matching songs' : 'No songs yet'}
-      description={filter.search || filter.collection
-        ? 'Try another title, artist or collection.'
-        : 'Add an installation or refresh your music library. You don’t need any saved scores.'}
-    >
+      kind="loading"
+      title={updating ? 'Updating music library' : 'Scanning game folders'}
+      description="Songs will appear here when the scan finishes."
+    />
+  {:else if loading || (readingFolders && !filtered)}
+    <StateView kind="loading" title="Finding songs" />
+  {:else if results && filtered}
+    <StateView title="No matching songs" description="Try another title, artist or collection.">
       {#snippet action()}
-        {#if filter.search || filter.collection}
-          <Button
-            variant="outline"
-            onclick={() => {
-              update('', '');
-              search?.focus();
-            }}
-          >
-            Clear filters
-          </Button>
-        {/if}
+        <Button
+          variant="outline"
+          onclick={() => {
+            update('', '');
+            search?.focus();
+          }}
+        >
+          Clear filters
+        </Button>
       {/snippet}
     </StateView>
+  {:else if results && folders?.total}
+    {#if folders.available}
+      <StateView
+        title="No songs indexed in this app"
+        description="Use Refresh library to load songs from your saved folders. You can also choose Scan scores in Score Explorer."
+      />
+    {:else}
+      <StateView
+        title="Saved folders unavailable"
+        description="Check that your game folders are accessible, then choose Refresh library."
+      />
+    {/if}
+  {:else if results && library.folders && !folders}
+    <StateView kind="error" title="Couldn’t check saved folders">
+      {#snippet action()}
+        <Button variant="outline" onclick={readFolders}>Try again</Button>
+      {/snippet}
+    </StateView>
+  {:else if results}
+    <StateView
+      title="No songs yet"
+      description="Add an osu!stable or osu!lazer installation to listen. You don’t need any saved scores."
+    />
   {/if}
 </div>

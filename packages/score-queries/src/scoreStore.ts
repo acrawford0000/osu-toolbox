@@ -1,6 +1,7 @@
 // Adapted from osu! Score Explorer d4c00c2 (GPL-3.0-only). See THIRD_PARTY_NOTICES.md.
 import { CollectionIndex, collectionMatch } from './collection.ts';
 import { indexImportedNames, updateLinkedSearches } from './accountLinks.ts';
+import { groupPlayers, projectPlayers, type NameLink } from './playerGroups.ts';
 import {
   attemptHistory,
   comparisonReferences,
@@ -19,6 +20,7 @@ import {
   type Filters,
   type Library,
   type PlayerAccount,
+  type PlayerChoice,
   type Score,
 } from './model.ts';
 import { prepareQuery, queryPage, type Query } from './query.ts';
@@ -68,6 +70,8 @@ export class ScoreStore {
   private scores: Score[] = [];
   private positions = new Map<string, number>();
   private rated = 0;
+  private importedPlayers?: PlayerChoice[];
+  private nameLinks: NameLink[] = [];
   private collection?: CollectionIndex;
   private view?: { key: string; result: ReturnType<typeof prepareQuery> };
   private comparison?: { key: string; rows: ReturnType<typeof groupComparison> };
@@ -77,14 +81,7 @@ export class ScoreStore {
     this.comparison = undefined;
   }
 
-  private players(accounts?: PlayerAccount[], scores = this.scores) {
-    return {
-      players: playerChoices(scores, accounts),
-      names: indexImportedNames(scores),
-    };
-  }
-
-  private replace(scores: Score[], accounts?: PlayerAccount[]) {
+  private replace(scores: Score[], accounts?: PlayerAccount[], links?: NameLink[]) {
     // Build the replacement first so a bad import leaves the previous queryable history intact.
     const positions = new Map<string, number>();
     let rated = 0;
@@ -113,10 +110,17 @@ export class ScoreStore {
       for (const mod of modNames(score)) mods.add(mod);
       choices.add(scoreMods(score));
     }
-    const players = this.players(accounts, scores);
+    const names = indexImportedNames(scores);
+    const players = groupPlayers(playerChoices(scores, accounts), links ?? []);
+    const projected =
+      players.nameLinks.length || scores.some((s) => s.playerGroup)
+        ? projectPlayers(scores, players)
+        : scores;
     this.invalidate();
     this.collection = undefined;
-    this.scores = scores;
+    this.scores = projected;
+    this.importedPlayers = links ? players.importedPlayers : undefined;
+    this.nameLinks = players.nameLinks;
     this.positions = positions;
     this.rated = rated;
     return {
@@ -124,11 +128,12 @@ export class ScoreStore {
       rated,
       allMods: [...mods].sort(),
       modChoices: [...new Set([...choices, ...mods])].sort(),
+      names,
       ...players,
     };
   }
 
-  load(input: ArrayBuffer | Library | ScanResult, links?: Relink) {
+  load(input: ArrayBuffer | Library | ScanResult, links?: Relink, nameLinks: NameLink[] = []) {
     // Only the worker decodes the transferred native response. Plain objects
     // are supported by the in-browser fixture.
     let decoded: Library | ScanResult;
@@ -154,7 +159,7 @@ export class ScoreStore {
       );
     const { scores, ...library } = outcome.library;
     const linked = links && relinkHistory(this.scores, scores, links);
-    const summary = this.replace(scores, library.playerAccounts);
+    const summary = this.replace(scores, library.playerAccounts, nameLinks);
     return {
       library,
       summary,
@@ -194,20 +199,37 @@ export class ScoreStore {
     return this.replace(enabled ? demoScores() : []);
   }
 
+  setNameLinks(links: NameLink[]) {
+    if (!this.importedPlayers) throw Error('Open imported scores to link names.');
+    const summary = groupPlayers(this.importedPlayers, links);
+    this.scores = projectPlayers(this.scores, summary);
+    this.nameLinks = summary.nameLinks;
+    this.invalidate();
+    return summary;
+  }
+
   identity(identity: Identity, player: string) {
     const ids = new Map(identity.assignments);
     const aliases = new Map(identity.accounts.map((a) => [a.id, a.aliases]));
     const reassigned = new Set<number | null | undefined>();
     const selected = player.startsWith('id:') ? Number(player.slice(3)) : 0;
-    for (const row of this.scores) {
-      const previous = row.playerId;
-      if (ids.has(row.id)) row.playerId = ids.get(row.id) ?? undefined;
-      if (selected && previous === selected) reassigned.add(row.playerId);
-      row.playerAliases = row.playerId ? (aliases.get(row.playerId) ?? [row.player]) : [row.player];
-    }
+    const scores = this.scores.map((row) => {
+      const playerId = ids.has(row.id) ? (ids.get(row.id) ?? undefined) : row.playerId;
+      if (selected && row.playerId === selected) reassigned.add(playerId);
+      const playerAliases = playerId ? (aliases.get(playerId) ?? [row.player]) : [row.player];
+      return { ...row, playerId, playerAliases };
+    });
+    const players = groupPlayers(playerChoices(scores, identity.accounts), this.nameLinks);
+    this.scores = projectPlayers(scores, players);
+    if (this.importedPlayers) this.importedPlayers = players.importedPlayers;
+    this.nameLinks = players.nameLinks;
     this.invalidate();
     const newId = reassigned.size === 1 ? [...reassigned][0] : undefined;
-    return { ...this.players(identity.accounts), player: newId ? 'id:' + newId : player };
+    return {
+      ...players,
+      names: indexImportedNames(scores),
+      player: newId ? 'id:' + newId : player,
+    };
   }
 
   patch(downloaded: Score[], calculated: Score[], calculator: string) {
@@ -233,6 +255,8 @@ export class ScoreStore {
         artistRomanized: map.artistRomanized ?? s.artistRomanized,
         hasArtwork: map.hasArtwork,
         sources: s.sources,
+        player: s.player,
+        playerGroup: s.playerGroup,
         playerAliases: s.playerAliases,
         playerId: s.playerId,
       };

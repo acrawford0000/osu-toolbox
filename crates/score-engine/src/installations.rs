@@ -486,7 +486,8 @@ fn reconcile(
         .map_err(collections::sql)?;
     }
     if changed {
-        music::rebuild(&tx, &scan::Controller::default())?;
+        let control = scan::Controller::default();
+        music::rebuild(&tx, &scan::Session::new(&control)?)?;
     }
     tx.commit().map_err(collections::sql)?;
     Ok(())

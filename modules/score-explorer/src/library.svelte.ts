@@ -1,6 +1,11 @@
 import { tick } from 'svelte';
 import { playback } from '@osu-toolbox/ui';
-import { ScoreClient, type LibrarySummary } from '@osu-toolbox/score-queries';
+import {
+  ScoreClient,
+  validNameLink,
+  type LibrarySummary,
+  type NameLink,
+} from '@osu-toolbox/score-queries';
 import type {
   Desktop,
   Source,
@@ -34,6 +39,7 @@ export class LibrarySession {
   private deferredRefresh = false;
   private disposed = false;
   private retry?: () => Promise<void>;
+  private nameLinks = storage.list<NameLink>('nameLinks', validNameLink);
   constructor(
     desktop?: Desktop,
     private readonly isVisible: () => boolean = () => true,
@@ -96,7 +102,12 @@ export class LibrarySession {
       let summary: LibrarySummary;
       let calculator = 'lazer';
       if (kind === 'managed') {
-        const result = await client.request('load', await desktop!.snapshot());
+        const result = await client.request(
+          'load',
+          await desktop!.snapshot(),
+          undefined,
+          this.nameLinks,
+        );
         summary = result.summary;
         calculator = result.library.calculator ?? 'lazer';
       } else {
@@ -107,11 +118,10 @@ export class LibrarySession {
       next = new Workspace(client, kind, summary, calculator, desktop);
       const old = this.current;
       if (preserve && old?.kind === kind) {
-        next.filters = old.filters;
         next.size = old.size;
         next.table = old.table;
         next.section = old.section;
-        next.playerB = old.playerB;
+        next.restorePlayers(old.filters, old.playerB);
       }
       await next.refresh(preserve ? old?.page : 0, preserve ? old?.selectedId : '');
       if (next.error) throw next.error;
@@ -173,6 +183,16 @@ export class LibrarySession {
     void this.refreshSources();
     await this.focus();
     await this.poll();
+  }
+  async setNameLinks(links: NameLink[]) {
+    const view = this.current;
+    if (view?.kind !== 'managed') return;
+    await this.run('Updating player names', async () => {
+      await view.setNameLinks(links);
+      this.nameLinks = view.summary.nameLinks.map(({ from, to }) => ({ from, to }));
+      if (!storage.set('nameLinks', JSON.stringify(this.nameLinks)))
+        this.error = 'Player name changes will only last until this window closes.';
+    });
   }
   async refreshSources() {
     if (!this.desktop) return;
@@ -245,8 +265,11 @@ export class LibrarySession {
       'Scanning scores',
       async () => {
         const task = this.desktop!.scan(mode);
+        playback.scanning = true;
         void this.poll();
-        const result = await task;
+        const result = await task.finally(() => {
+          playback.scanning = false;
+        });
         if (!result.cancelled || result.completed) {
           playback.invalidate();
           await this.replace('managed', true);

@@ -36,6 +36,13 @@ export const library: Desktop | undefined = isTauri()
 /** Shared by every app in this window. Only explicit refresh or import can scan. */
 export const music: MusicLibrary = library
   ? {
+      async folders() {
+        const sources = await library.sources();
+        return {
+          total: sources.length,
+          available: sources.filter((source) => source.available).length,
+        };
+      },
       collections: () => invoke('music_collections'),
       members: (id, revision) => bytes('music_members', { id, revision }),
       songs: (query) => invoke('music_songs', { query }),

@@ -15,8 +15,11 @@ export type SongQuery = {
   seed: number;
 };
 export type SongPage = { total: number; revision?: string; tracks: Song[] };
+export type MusicFolders = { total: number; available: number };
 export interface MusicLibrary {
   demo?: boolean;
+  /** Shared installations, independent of this app's music index. */
+  folders?(): Promise<MusicFolders>;
   collections(): Promise<CollectionInfo[]>;
   /** Sorted, unique, packed 16-byte revision keys, only for the requested collection. */
   members(id: string, revision: string): Promise<ArrayBuffer>;

@@ -544,7 +544,7 @@ pub(crate) fn scan_into(
         let songs = songs
             .map(PathBuf::from)
             .unwrap_or_else(|| root.join("Songs"));
-        session.ensure_index(&mut c, path, root, &songs, 0, force)?;
+        session.ensure_inventory(&mut c, path, root, &songs, force)?;
         return Ok(crate::scan::Stats {
             skipped: true,
             ..Default::default()
@@ -568,10 +568,8 @@ pub(crate) fn scan_into(
         crate::sources::value(&c, &format!("stable_map_generation:{install}"))
             .and_then(|s| s.parse().ok())
             .unwrap_or(0);
-    session.ensure_index(&mut c, path, root, &song_root, previous_generation, force)?;
-    let index = session.index.as_ref().ok_or("missing beatmap index")?;
-    let media_warning = session.media_warning.clone();
-    let source_key = format!("{source_key}|map-index-1:{}", index.generation);
+    let generation = session.ensure_inventory(&mut c, path, root, &song_root, force)?;
+    let source_key = format!("{source_key}|map-index-1:{generation}");
     let configuration = format!(
         "{}|{}|catalog:{catalog_stamp}",
         root.canonicalize().map_err(|e| e.to_string())?.display(),
@@ -603,6 +601,9 @@ pub(crate) fn scan_into(
             ..Default::default()
         });
     }
+    session.load_stable_index(&c, previous_generation)?;
+    let index = session.index.as_ref().ok_or("missing beatmap index")?;
+    let media_warning = session.media_warning.clone();
     session.control.checkpoint("Reading stable scores", 0, 0)?;
     let score_bytes = osu_media::read_file(&source, osu_stable::MAX_SCORES_BYTES)
         .map_err(|_| "Cannot read scores.db safely. Close the client and check the file size.")?;
@@ -1037,23 +1038,27 @@ pub(crate) fn scan_into(
         )
         .map_err(|e| e.to_string())?;
     }
-    for (id, (score, image)) in &records {
-        if let Some(image) = image {
-            tx.execute(
-                "INSERT OR REPLACE INTO score_artwork VALUES(?1,?2,?3)",
-                params![id, install, image],
-            )
+    {
+        let mut save_score_artwork = tx
+            .prepare("INSERT OR REPLACE INTO score_artwork VALUES(?1,?2,?3)")
             .map_err(|e| e.to_string())?;
+        let mut save_scores = tx
+            .prepare("INSERT OR REPLACE INTO scores VALUES(?1,?2,?3)")
+            .map_err(|e| e.to_string())?;
+        for (id, (score, image)) in &records {
+            if let Some(image) = image {
+                save_score_artwork
+                    .execute(params![id, install, image])
+                    .map_err(|e| e.to_string())?;
+            }
+            save_scores
+                .execute(params![
+                    id,
+                    serde_json::to_string(score).map_err(|e| e.to_string())?,
+                    image
+                ])
+                .map_err(|e| e.to_string())?;
         }
-        tx.execute(
-            "INSERT OR REPLACE INTO scores VALUES(?1,?2,?3)",
-            params![
-                id,
-                serde_json::to_string(score).map_err(|e| e.to_string())?,
-                image
-            ],
-        )
-        .map_err(|e| e.to_string())?;
     }
     let now = chrono::Utc::now().to_rfc3339();
     tx.execute(

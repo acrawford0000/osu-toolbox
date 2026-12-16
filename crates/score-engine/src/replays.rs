@@ -147,25 +147,31 @@ fn refresh_one(path: &Path, root: &Path, control: &crate::scan::Controller) -> R
         indexed += 1;
         Ok(())
     };
-    for row in export.rows {
-        progress()?;
-        if let Some(file) = row.path {
-            tx.execute(
-                "INSERT OR REPLACE INTO replay_locations VALUES(?1,?2,?3)",
-                params![row.id, install, file],
-            )
+    {
+        let mut insert = tx
+            .prepare("INSERT OR REPLACE INTO replay_locations VALUES(?1,?2,?3)")
             .map_err(|e| e.to_string())?;
+        for row in export.rows {
+            progress()?;
+            if let Some(file) = row.path {
+                insert
+                    .execute(params![row.id, install, file])
+                    .map_err(|e| e.to_string())?;
+            }
         }
     }
     tx.execute("DELETE FROM audio_files WHERE source_key=?1", [&install])
         .map_err(|e| e.to_string())?;
-    for audio in export.audio {
-        progress()?;
-        tx.execute(
-            "INSERT OR REPLACE INTO audio_files VALUES(?1,?2,?3)",
-            params![audio.hash, install, audio.path],
-        )
-        .map_err(|e| e.to_string())?;
+    {
+        let mut insert = tx
+            .prepare("INSERT OR REPLACE INTO audio_files VALUES(?1,?2,?3)")
+            .map_err(|e| e.to_string())?;
+        for audio in export.audio {
+            progress()?;
+            insert
+                .execute(params![audio.hash, install, audio.path])
+                .map_err(|e| e.to_string())?;
+        }
     }
     tx.execute_batch("CREATE TABLE IF NOT EXISTS map_locations(source_key TEXT NOT NULL,path TEXT NOT NULL,data TEXT NOT NULL DEFAULT '{}',PRIMARY KEY(source_key,path));").map_err(|e|e.to_string())?;
     let has_data = {
@@ -183,17 +189,20 @@ fn refresh_one(path: &Path, root: &Path, control: &crate::scan::Controller) -> R
     }
     tx.execute("DELETE FROM map_locations WHERE source_key=?1", [&install])
         .map_err(|e| e.to_string())?;
-    for map in export.maps {
-        progress()?;
-        tx.execute(
-            "INSERT OR REPLACE INTO map_locations(source_key,path,data) VALUES(?1,?2,?3)",
-            params![
-                install,
-                map.path,
-                serde_json::json!({"audio":map.audio,"background":map.background}).to_string()
-            ],
-        )
-        .map_err(|e| e.to_string())?;
+    {
+        let mut insert = tx
+            .prepare("INSERT OR REPLACE INTO map_locations(source_key,path,data) VALUES(?1,?2,?3)")
+            .map_err(|e| e.to_string())?;
+        for map in export.maps {
+            progress()?;
+            insert
+                .execute(params![
+                    install,
+                    map.path,
+                    serde_json::json!({"audio":map.audio,"background":map.background}).to_string()
+                ])
+                .map_err(|e| e.to_string())?;
+        }
     }
     if collection_error.is_none() {
         tx.execute(

@@ -80,7 +80,8 @@ fn a_sha_only_map_must_match_its_store_key_before_calculation() -> Result<(), Bo
         fixture_with_hash("sha-only", &sha)?,
     )?;
     fs::write(&file, map.replace("Title:Test", "Title:Other"))?;
-    let profile = Profile::open(home.path())?;
+    let shared = home.path().join("folders");
+    let profile = Profile::open_shared(&home.path().join("toolbox"), &shared)?;
     profile.select(Calculator::Rosu)?;
     profile.add(Installation::Lazer(game.path()))?;
     let wrong = profile.scan(Scan::Incremental)?;
@@ -111,6 +112,17 @@ fn a_sha_only_map_must_match_its_store_key_before_calculation() -> Result<(), Bo
     );
     assert!(library["scores"][0]["pp"].is_number());
     assert!(library["scores"][0]["stars"].is_number());
+
+    // A second window can change folders during the import. The read-only
+    // snapshot must still resolve the verified hash without a nested writer.
+    let other = Profile::open_shared(&home.path().join("standalone"), &shared)?;
+    other.remove(0)?;
+    let after: Value = serde_json::from_slice(&profile.worker_snapshot()?)?;
+    assert_eq!(
+        after["scores"][0]["mapHash"],
+        library["scores"][0]["mapHash"]
+    );
+    assert!(profile.sources()?.is_empty());
     Ok(())
 }
 
