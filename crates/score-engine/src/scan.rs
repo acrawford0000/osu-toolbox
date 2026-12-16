@@ -455,6 +455,75 @@ mod tests {
     }
 
     #[test]
+    fn map_batches_discard_prefetch_on_write_failure_and_cancellation()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::maps;
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let songs = root.join("Songs");
+        fs::create_dir(&songs)?;
+        for n in 0..2050 {
+            fs::write(
+                songs.join(format!("{n:04}.osu")),
+                format!("osu file format v14\n[Metadata]\nTitle:Song {n}\n"),
+            )?;
+        }
+        let mut db = library::db(&root.join("index.sqlite"))?;
+        let run = |db: &mut rusqlite::Connection, control: &Controller| {
+            maps::index_files(db, Some((root, &songs)), false, &Session::new(control)?)
+        };
+        let present = |db: &rusqlite::Connection| {
+            db.query_row(
+                "SELECT count(*) FROM beatmap_files WHERE present=1",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+        };
+        let idle = Controller::default();
+        db.execute_batch(
+            "CREATE TEMP TRIGGER fail_batch BEFORE INSERT ON beatmap_files
+            WHEN NEW.path LIKE '%0512.osu' BEGIN SELECT RAISE(ABORT,'batch rejected'); END;",
+        )?;
+        assert!(run(&mut db, &idle).is_err_and(|e| e.contains("batch rejected")));
+        assert_eq!(present(&db)?, 0);
+        assert_eq!(maps::generation(&db), 0);
+        db.execute_batch("DROP TRIGGER fail_batch")?;
+
+        // Batch one committed while two was read. Cancel before committing two.
+        let cancel = Controller {
+            cancel_at: Some(("Checking map revisions", 2048)),
+            ..Controller::default()
+        };
+        cancel.status.lock().unwrap().phase = Phase::Running;
+        assert_eq!(run(&mut db, &cancel).unwrap_err(), "import cancelled");
+        assert_eq!(present(&db)?, 1024);
+        assert_eq!(maps::generation(&db), 1);
+        assert!(sources::value(&db, "music_generation").is_none());
+
+        fs::write(
+            songs.join("1024.osu"),
+            b"osu file format v14\n[Metadata]\nTitle:Replaced\n",
+        )?;
+        fs::remove_file(songs.join("1025.osu"))?;
+        assert!(run(&mut db, &idle)?.is_empty());
+        assert_eq!(present(&db)?, 2049);
+        assert_eq!(maps::generation(&db), 2);
+        let index = |db: &rusqlite::Connection| -> rusqlite::Result<Vec<(String, String)>> {
+            let mut query =
+                db.prepare("SELECT hash,data FROM beatmap_files WHERE present=1 ORDER BY path")?;
+            query
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect()
+        };
+        let mut clean = library::db(&root.join("clean.sqlite"))?;
+        assert!(run(&mut clean, &idle)?.is_empty());
+        assert_eq!(index(&db)?, index(&clean)?);
+        assert!(run(&mut db, &idle)?.is_empty());
+        assert_eq!(maps::generation(&db), 2);
+        Ok(())
+    }
+
+    #[test]
     fn music_batches_keep_the_first_playable_copy_and_rollback_cancellation() {
         let dir = tempfile::tempdir().unwrap();
         let songs = dir.path().join("Songs");

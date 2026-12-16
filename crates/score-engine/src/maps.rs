@@ -375,114 +375,43 @@ pub(crate) fn index_files(
     let mut files: Vec<_> = files.into_iter().collect();
     // Adjacent difficulties usually live together. Avoid random seeks on HDDs.
     files.sort_unstable_by(|a, b| a.0.as_os_str().cmp(b.0.as_os_str()));
-    // Compare stamps on worker threads. No SQLite write lock during filesystem work.
-    for (chunk_no, chunk) in files.chunks(1024).enumerate() {
+    // Validate at most one batch ahead. The caller owns SQLite, the
+    // checkpoints and the ordered writes. No transaction waits for a worker.
+    const BATCH: usize = 1024;
+    let mut ready = Vec::new();
+    let mut checked = Vec::new();
+    for (chunk_no, chunk) in files.chunks(BATCH).enumerate() {
         session
             .control
-            .checkpoint("Checking map revisions", chunk_no * 1024, files.len())?;
-        let batch: Vec<_> = session.pool.install(|| {
-            chunk
-                .par_iter()
-                .map(|(file, item)| {
-                    let root = item.root.as_ref();
-                    let path = file.to_str()?;
-                    // Only cached entries need a separate probe. Fresh and
-                    // forced reads already validate the file and its metadata.
-                    let probe = if !force && let Some(old) = &item.prior {
-                        let stamp = library::stamp(file).ok()?;
-                        if old.stamp == item.fingerprint(&stamp) {
-                            return Some((path, None));
-                        }
-                        Some(stamp)
-                    } else {
-                        None
-                    };
-                    let (bytes, metadata) = osu_media::read_indexed_map(root, file).ok()?;
-                    let stamp = library::file_stamp(file, &metadata).ok()?;
-                    if probe.is_some_and(|before| before != stamp) {
-                        return None;
+            .checkpoint("Checking map revisions", chunk_no * BATCH, files.len())?;
+        session.pool.in_place_scope(|scope| {
+            scope.spawn(|_| {
+                chunk
+                    .par_iter()
+                    .map(|(file, item)| check_revision(file, item, force))
+                    .collect_into_vec(&mut checked);
+            });
+            save_revisions(c, generation, &mut ready)
+        })?;
+        // Defer removal until all batches have finished.
+        for (result, (_, item)) in checked.drain(..).zip(chunk) {
+            match result {
+                Ok(Some(update)) => ready.push(update),
+                Ok(None) => {}
+                Err(InvalidMap) => {
+                    skipped += 1;
+                    if let Some(old) = &item.prior {
+                        absent.push(old.row);
                     }
-                    let fingerprint = item.fingerprint(&stamp);
-                    // Only link a SHA-only score to the MD5 of these exact verified bytes.
-                    let mut map = parse(root, file, &bytes).ok()?;
-                    let mut verified = None;
-                    if let Some(data) = &item.media {
-                        let extra: serde_json::Value = serde_json::from_str(data).ok()?;
-                        if let Some(key) = file
-                            .file_name()
-                            .and_then(|s| s.to_str())
-                            .filter(|s| s.len() == 64)
-                        {
-                            if !crate::lazer::matches_map(&bytes, key, "") {
-                                return None;
-                            }
-                            verified = Some(key.to_ascii_lowercase());
-                        }
-                        map.audio = extra["audio"].as_str().map(String::from);
-                        map.background = extra["background"].as_str().map(String::from);
-                    }
-                    Some((
-                        path,
-                        Some((fingerprint, map, verified, item.prior.as_deref())),
-                    ))
-                })
-                .collect()
-        });
-        // Unreadable or invalid replacements must not keep an older revision live.
-        for (result, (_, item)) in batch.iter().zip(chunk) {
-            if result.is_none() {
-                skipped += 1;
-                if let Some(old) = &item.prior {
-                    absent.push(old.row);
                 }
             }
         }
-        let mut batch = batch
-            .into_iter()
-            .flatten()
-            .filter_map(|(path, update)| {
-                update.map(|(fingerprint, map, verified, old)| {
-                    (path, fingerprint, map, verified, old)
-                })
-            })
-            .peekable();
-        if batch.peek().is_none() {
-            continue;
-        }
-        // Persist finished chunks even if indexing is interrupted. Publish the
-        // generation with each chunk so every source sees changes on restart.
-        let tx = c.transaction().map_err(|e| e.to_string())?;
-        let mut touched = HashSet::new();
-        let mut write = tx
-            .prepare_cached("INSERT OR REPLACE INTO beatmap_files VALUES(?1,?2,?3,?4,?5,1)")
-            .map_err(|e| e.to_string())?;
-        let mut verify = tx
-            .prepare_cached("INSERT OR IGNORE INTO verified_revisions VALUES(?1,?2)")
-            .map_err(|e| e.to_string())?;
-        for (path, fingerprint, map, verified, old) in batch {
-            if let Some(sha) = verified {
-                verify
-                    .execute(params![sha, map.hash])
-                    .map_err(|e| e.to_string())?;
-            }
-            touched.insert(map.hash.clone());
-            if let Some(previous) = old {
-                touched.insert(previous.hash.clone());
-            }
-            write
-                .execute(params![
-                    path,
-                    map.root,
-                    fingerprint,
-                    map.hash,
-                    serde_json::to_string(&map).map_err(|e| e.to_string())?
-                ])
-                .map_err(|e| e.to_string())?;
-        }
-        drop(verify);
-        drop(write);
-        save_changes(&tx, &touched, generation)?;
-        tx.commit().map_err(|e| e.to_string())?;
+    }
+    if !ready.is_empty() {
+        session
+            .control
+            .checkpoint("Checking map revisions", files.len(), files.len())?;
+        save_revisions(c, generation, &mut ready)?;
     }
     if skipped > 0 {
         warnings.push(format!(
@@ -492,6 +421,8 @@ pub(crate) fn index_files(
     session
         .control
         .checkpoint("Saving map index", files.len(), files.len())?;
+    drop(checked);
+    drop(ready);
     drop(files);
     let mut touched = HashSet::new();
     let tx = c.transaction().map_err(|e| e.to_string())?;
@@ -515,6 +446,118 @@ pub(crate) fn index_files(
         tx.commit().map_err(|e| e.to_string())?;
     }
     Ok(warnings)
+}
+
+// An unreadable file is distinct from an unchanged cache entry. Only
+// invalid candidates retire a previously usable path.
+fn check_revision<'a>(
+    file: &Path,
+    item: &'a Candidate,
+    force: bool,
+) -> Result<Option<Revision<'a>>, InvalidMap> {
+    let root = item.root.as_ref();
+    file.to_str().ok_or(InvalidMap)?;
+    // Only cached entries need a separate probe. Fresh and
+    // forced reads already validate the file and its metadata.
+    let probe = if !force && let Some(old) = &item.prior {
+        let stamp = library::stamp(file).map_err(|_| InvalidMap)?;
+        if old.stamp == item.fingerprint(&stamp) {
+            return Ok(None);
+        }
+        Some(stamp)
+    } else {
+        None
+    };
+    let (bytes, metadata) = osu_media::read_indexed_map(root, file).map_err(|_| InvalidMap)?;
+    let stamp = library::file_stamp(file, &metadata).map_err(|_| InvalidMap)?;
+    if probe.is_some_and(|before| before != stamp) {
+        return Err(InvalidMap);
+    }
+    let fingerprint = item.fingerprint(&stamp);
+    // Only link a SHA-only score to the MD5 of these exact verified bytes.
+    let mut map = parse(root, file, &bytes).map_err(|_| InvalidMap)?;
+    let mut verified = None;
+    if let Some(data) = &item.media {
+        let extra: serde_json::Value = serde_json::from_str(data).map_err(|_| InvalidMap)?;
+        if let Some(key) = file
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| s.len() == 64)
+        {
+            if !crate::lazer::matches_map(&bytes, key, "") {
+                return Err(InvalidMap);
+            }
+            verified = Some(key.to_ascii_lowercase());
+        }
+        map.audio = extra["audio"].as_str().map(String::from);
+        map.background = extra["background"].as_str().map(String::from);
+    }
+    Ok(Some(Revision {
+        fingerprint,
+        map,
+        verified,
+        old: item.prior.as_deref(),
+    }))
+}
+
+struct InvalidMap;
+
+struct Revision<'a> {
+    fingerprint: String,
+    map: LocalMap,
+    verified: Option<String>,
+    old: Option<&'a Prior>,
+}
+
+fn save_revisions(
+    c: &mut Connection,
+    generation: i64,
+    batch: &mut Vec<Revision<'_>>,
+) -> Result<(), String> {
+    if batch.is_empty() {
+        return Ok(());
+    }
+    // Persist finished chunks even if indexing is interrupted. Publish the
+    // generation with each chunk so every source sees changes on restart.
+    let tx = c.transaction().map_err(|e| e.to_string())?;
+    let mut touched = HashSet::new();
+    let mut write = tx
+        .prepare_cached("INSERT OR REPLACE INTO beatmap_files VALUES(?1,?2,?3,?4,?5,1)")
+        .map_err(|e| e.to_string())?;
+    let mut verify = tx
+        .prepare_cached("INSERT OR IGNORE INTO verified_revisions VALUES(?1,?2)")
+        .map_err(|e| e.to_string())?;
+    for Revision {
+        fingerprint,
+        map,
+        verified,
+        old,
+    } in batch.drain(..)
+    {
+        if let Some(sha) = verified {
+            verify
+                .execute(params![sha, map.hash])
+                .map_err(|e| e.to_string())?;
+        }
+        touched.insert(map.hash.clone());
+        if let Some(previous) = old {
+            touched.insert(previous.hash.clone());
+        }
+        write
+            .execute(params![
+                map.path,
+                map.root,
+                fingerprint,
+                map.hash,
+                serde_json::to_string(&map).map_err(|e| e.to_string())?
+            ])
+            .map_err(|e| e.to_string())?;
+    }
+    drop(verify);
+    drop(write);
+    save_changes(&tx, &touched, generation)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 pub(crate) fn generation(c: &Connection) -> i64 {
