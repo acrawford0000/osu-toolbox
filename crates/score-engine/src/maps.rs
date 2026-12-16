@@ -75,6 +75,15 @@ struct Candidate {
     prior: Option<Box<Prior>>,
 }
 
+impl Candidate {
+    fn fingerprint(&self, stamp: &str) -> String {
+        match &self.media {
+            Some(data) => format!("{FILE_INDEX_VERSION}:{stamp}:revision-1:{data}"),
+            None => format!("{FILE_INDEX_VERSION}:{stamp}:"),
+        }
+    }
+}
+
 struct Prior {
     row: i64,
     stamp: String,
@@ -377,27 +386,23 @@ pub(crate) fn index_files(
                 .map(|(file, item)| {
                     let root = item.root.as_ref();
                     let path = file.to_str()?;
-                    let stamp = library::stamp(file).ok()?;
-                    let fingerprint = format!(
-                        "{FILE_INDEX_VERSION}:{stamp}:{}",
-                        item.media
-                            .as_ref()
-                            .map(|value| format!("revision-1:{value}"))
-                            .unwrap_or_default()
-                    );
-                    if !force
-                        && item
-                            .prior
-                            .as_ref()
-                            .is_some_and(|old| old.stamp == fingerprint)
-                    {
-                        return Some((path, None));
-                    }
-                    let checked = safe_file(root, file)?;
-                    let bytes = osu_media::read_map(&checked).ok()?;
-                    if library::stamp(file).ok().as_deref() != Some(&stamp) {
+                    // Only cached entries need a separate probe. Fresh and
+                    // forced reads already validate the file and its metadata.
+                    let probe = if !force && let Some(old) = &item.prior {
+                        let stamp = library::stamp(file).ok()?;
+                        if old.stamp == item.fingerprint(&stamp) {
+                            return Some((path, None));
+                        }
+                        Some(stamp)
+                    } else {
+                        None
+                    };
+                    let (bytes, metadata) = osu_media::read_indexed_map(root, file).ok()?;
+                    let stamp = library::file_stamp(file, &metadata).ok()?;
+                    if probe.is_some_and(|before| before != stamp) {
                         return None;
                     }
+                    let fingerprint = item.fingerprint(&stamp);
                     // Only link a SHA-only score to the MD5 of these exact verified bytes.
                     let mut map = parse(root, file, &bytes).ok()?;
                     let mut verified = None;
@@ -611,6 +616,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn canonical_revision_stamps_survive_cache_hits_renames_and_removals()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let songs = root.join("Songs");
+        fs::create_dir(&songs)?;
+        let path = songs.join("曲.osu");
+        let content = b"osu file format v14\n[Metadata]\nTitle:Song\n";
+        let hash = "fd504c8ed931e77a3dcfce8330f23a40";
+        fs::write(&path, content)?;
+        let mut c = library::db(&root.join("cache.sqlite"))?;
+        let first = refresh(&mut c, root, &songs, 0, false)?;
+        let legacy = format!("maps-3:{}:", library::stamp(&path)?);
+        let stored: String = c.query_row("SELECT stamp FROM beatmap_files", [], |r| r.get(0))?;
+        assert_eq!(stored, legacy);
+        let warm = refresh(&mut c, root, &songs, first.generation, false)?;
+        assert_eq!(warm.generation, first.generation);
+        assert!(warm.changed.is_empty());
+
+        let forced = refresh(&mut c, root, &songs, first.generation, true)?;
+        assert!(forced.changed.contains(hash));
+        let new = songs.join("renamed.osu");
+        fs::rename(&path, &new)?;
+        let moved = refresh(&mut c, root, &songs, forced.generation, false)?;
+        assert!(moved.changed.contains(hash));
+        assert_eq!(
+            find_cached(&c, hash, |m| Some(PathBuf::from(&m.path)))?,
+            Some(new.canonicalize()?)
+        );
+        fs::remove_file(&new)?;
+        let gone = refresh(&mut c, root, &songs, moved.generation, false)?;
+        assert!(gone.changed.contains(hash));
+        assert!(find_cached(&c, hash, |_| Some(()))?.is_none());
+        Ok(())
+    }
+
+    #[test]
     fn rejects_a_replaced_map_without_losing_history_and_recovers_on_retry() {
         let fixture = tempfile::tempdir().expect("temporary map library");
         let root = fixture.path();
@@ -717,6 +759,17 @@ mod tests {
         let first = session.index.unwrap();
         let generation = first.generation;
         let map = first.maps.values().next().unwrap().first().unwrap();
+        let (stamp, data): (String, String) = c.query_row(
+            "SELECT b.stamp, m.data FROM beatmap_files b, map_locations m WHERE m.source_key <> 'removed'",
+            [], |row| Ok((row.get(0)?, row.get(1)?))
+        ).unwrap();
+        assert_eq!(
+            stamp,
+            format!(
+                "maps-3:{}:revision-1:{data}",
+                library::stamp(&file).unwrap()
+            )
+        );
         assert_eq!(map.title, "曲");
         assert_eq!(map.artist, "Composer: Remix");
         assert_eq!(map.title_romanized.as_deref(), Some("Fixture"));

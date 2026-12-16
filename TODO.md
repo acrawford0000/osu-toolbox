@@ -21,6 +21,7 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Build independent stable and lazer ingestion adapters with valid, malformed and versioned fixtures. Keep the Realm reader on an app-owned snapshot. Preserve separate installation roots and Songs folders.
 - [x] Extract reusable beatmap metadata and hash lookup, checked file resolution and audio discovery. Validate local artwork, replay availability and export without modifying originals.
 - [x] Support reversible previous usernames in the [managed score history](docs/score-explorer.md#combine-previous-usernames). Preserve original names, ID boundaries and saved searches.
+- [x] Preserve stable lists with null members, and reuse a verified file handle and its metadata during [revision checks](docs/score-explorer-backend.md#scan-performance).
 - [x] [Profile a populated lazer store](runtime/lazer/fixtures-dotnet/README.md#time-a-scan-with-files-on-disk). Parallelize file checks, artwork and song selection in the bounded scan pool and skip redundant map loads.
 - [x] Reproduce PP and FC estimates with pinned calculation versions, mod settings and invalidation. Verify alias merging, duplicate plays and unavailable metrics.
 - [x] Port the headless search and analysis worker and exercise it with a real [Rust import](docs/score-explorer-backend.md). Include progression, account linking, comparison, retry, filtering, CSV and clipboard data.

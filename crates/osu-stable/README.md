@@ -2,6 +2,8 @@
 
 Read-only adapter for the legacy binary formats used by [Score Explorer d4c00c2](https://github.com/acrawford0000/osu-score-explorer/tree/d4c00c27cd1f25ef6381ce60372a4c1c0f4d4a8c/src-tauri/src). Use `scores(&bytes)` for `scores.db`, `catalog(path)` or `catalog_bytes(&bytes)` for `osu!.db` and `replay(&bytes)` for a single `.osr`. Supply bytes from an explicitly selected source via `osu_media::read_file` with the corresponding `MAX_*_BYTES` limit. Resolve any paths in decoded metadata separately.
 
+For `collection.db`, use `collections(path)` or `collections_bytes(&bytes)`. Each list keeps the order and duplicates of its valid MD5s. The one-byte null marker increments `Collection::empty_slots` and consumes the membership budget. An explicit empty string, malformed hash or incomplete list invalidates the snapshot.
+
 ## Format and dependency review
 
 [osu-db 0.2.1](https://docs.rs/osu-db/0.2.1/osu_db/) is the published build of [4cc3b83](https://github.com/kovaxis/osu-db/tree/4cc3b836e1ee0e29eeadc7acad6e38824dd67243), matching the pinned Explorer parser. The crate uses the Unlicense. The newer 0.3 series and alternative readers would introduce a different implementation without matching this pinned revision. Re-evaluate updates against the same fixtures. Keep default features disabled across the workspace. Enabling compression through another dependency would allow automatic replay decompression.
@@ -16,6 +18,7 @@ The dependency trusts declared counts for vector allocations, shifts variable st
 
 | Input            | Limit                                                                                 |
 | ---------------- | ------------------------------------------------------------------------------------- |
+| `collection.db`  | 128 MiB, 50,000 lists, 2,000,000 total slots including nulls, 16 MiB of names         |
 | `scores.db`      | 256 MiB, 500,000 groups, 1,000,000 scores in total                                    |
 | `osu!.db`        | 512 MiB, 500,000 maps, 65,536 ratings per mode per map, 100,000 timing points per map |
 | `.osr`           | 64 MiB including all extensions                                                       |

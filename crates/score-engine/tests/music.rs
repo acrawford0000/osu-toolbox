@@ -27,6 +27,42 @@ fn collections(root: &Path, hashes: &[&str]) -> Test {
 }
 
 #[test]
+fn stable_null_member_preserves_all_collections_and_a_bad_refresh_keeps_the_index() -> Test {
+    let home = tempdir()?;
+    let game = tempdir()?;
+    fs::create_dir(game.path().join("Songs"))?;
+    let path = game.path().join("collection.db");
+    let mut lists = CollectionList {
+        version: 20250107,
+        collections: (0..49)
+            .map(|i| Collection {
+                name: Some(format!("List {i}")),
+                beatmap_hashes: vec![Some("ab".repeat(16))],
+            })
+            .collect(),
+    };
+    lists.collections[48]
+        .beatmap_hashes
+        .extend([None, Some("cd".repeat(16))]);
+    lists.to_file(&path)?;
+    let profile = Profile::open(home.path())?;
+    profile.add(Installation::Stable(game.path(), None))?;
+    assert_eq!(profile.refresh_collections()?.warnings, 0);
+    let all = profile.collections()?;
+    assert_eq!(all.len(), 49);
+    let last = &all[48];
+    let members = || profile.collection_members(&last.id, &last.revision);
+    let expected = [[0xab; 16], [0xcd; 16]].concat();
+    assert_eq!(members()?, expected);
+    lists.collections[48].beatmap_hashes[1] = Some("zz".repeat(16));
+    lists.to_file(&path)?;
+    assert_eq!(profile.refresh_collections()?.warnings, 1);
+    assert_eq!(profile.collections()?.len(), 49);
+    assert_eq!(members()?, expected);
+    Ok(())
+}
+
+#[test]
 fn unplayed_tracks_deduplicate_real_audio_and_keep_exact_difficulties() -> Test {
     let home = tempdir()?;
     let install = tempdir()?;

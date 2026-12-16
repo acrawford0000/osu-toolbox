@@ -477,17 +477,17 @@ pub(crate) fn performance(attrs: rosu_pp::any::DifficultyAttributes, s: &Score) 
 pub(crate) fn stamp(path: &Path) -> Result<String, String> {
     let metadata =
         fs::metadata(path).map_err(|e| format!("Cannot inspect {}: {e}", path.display()))?;
+    file_stamp(&path.canonicalize().map_err(|e| e.to_string())?, &metadata)
+}
+
+pub(crate) fn file_stamp(canonical: &Path, metadata: &fs::Metadata) -> Result<String, String> {
     let time = metadata
         .modified()
         .map_err(|e| e.to_string())?
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_nanos();
-    Ok(format!(
-        "{}:{}:{time}",
-        path.canonicalize().map_err(|e| e.to_string())?.display(),
-        metadata.len()
-    ))
+    Ok(format!("{}:{}:{time}", canonical.display(), metadata.len()))
 }
 fn score_id(r: &osu_db::Replay, hash: &str) -> String {
     let fingerprint = format!(

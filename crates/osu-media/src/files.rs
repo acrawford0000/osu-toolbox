@@ -138,6 +138,10 @@ pub fn pinned_directory(path: &Path) -> bool {
 /// at the time of use. Use [read_file] for a bounded, identity-checked read.
 #[must_use]
 pub fn safe_file(root: &Path, path: &Path) -> Option<PathBuf> {
+    resolve_file(root, path).map(|(path, _)| path)
+}
+
+fn resolve_file(root: &Path, path: &Path) -> Option<(PathBuf, fs::File)> {
     let base = directory(root)?;
     let relative = if path.is_absolute() {
         // Windows canonical paths can have a verbatim prefix that cached
@@ -171,9 +175,9 @@ pub fn safe_file(root: &Path, path: &Path) -> Option<PathBuf> {
             }
         }
     }
-    let _file = open_file(&current).ok()?;
-    let file = current.canonicalize().ok()?;
-    file.starts_with(base).then_some(file)
+    let file = open_file(&current).ok()?;
+    let canonical = current.canonicalize().ok()?;
+    canonical.starts_with(base).then_some((canonical, file))
 }
 
 /// Open a selected native file for read-only streaming.
@@ -260,7 +264,11 @@ fn open_regular(path: &Path, metadata_only: bool) -> io::Result<fs::File> {
 /// [ErrorKind::FileTooLarge] for inputs above the byte limit and
 /// [ErrorKind::OutOfMemory] for failed reservations.
 pub fn read_file(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
-    let source = Handle::from_file(open_file(path)?)?;
+    read_opened(path, open_file(path)?, limit).map(|(bytes, _)| bytes)
+}
+
+fn read_opened(path: &Path, file: fs::File, limit: usize) -> io::Result<(Vec<u8>, fs::Metadata)> {
+    let source = Handle::from_file(file)?;
     let mut file = source.as_file();
     let before = file.metadata()?;
     let len = usize::try_from(before.len())
@@ -281,7 +289,27 @@ pub fn read_file(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
             "file changed during read",
         ));
     }
-    Ok(bytes)
+    Ok((bytes, after))
+}
+
+/// Read an enumerated map and return the metadata for those exact bytes.
+///
+/// Pass a canonical absolute path from directory enumeration or [safe_file].
+/// The file is opened under the selected root and checked again after reading.
+/// Use the returned metadata for the index stamp, never as an access grant.
+///
+/// # Errors
+/// Rejects paths outside the root, aliases of the indexed path and changes
+/// during the read. Applies the same bounds and identity checks as [read_map].
+pub fn read_indexed_map(root: &Path, path: &Path) -> io::Result<(Vec<u8>, fs::Metadata)> {
+    let (_, file) = resolve_file(root, path)
+        .filter(|(canonical, _)| canonical == path)
+        .ok_or(ErrorKind::InvalidInput)?;
+    let result = read_opened(path, file, MAX_MAP_BYTES)?;
+    if path.canonicalize()? != path {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    Ok(result)
 }
 
 /// Read a selected .osu file or a lazer map store entry.
@@ -343,11 +371,17 @@ mod tests {
                 assert!(resolved.is_none());
             }
         }
+        let (bytes, metadata) = read_indexed_map(&root, &canonical)?;
+        assert_eq!(bytes, b"audio");
+        assert_eq!(metadata.len(), 5);
+        assert_eq!(metadata.modified()?, file.metadata()?.modified()?);
+        assert!(read_indexed_map(&root, child).is_err());
         assert!(safe_file(&root, Path::new("曲")).is_none());
         assert!(safe_file(&root, Path::new("../Songs/曲/music.mp3")).is_none());
         let sibling = temp.path().join("Songs-extra");
         fs::write(&sibling, b"private")?;
         assert!(safe_file(&root, &sibling).is_none());
+        assert!(read_indexed_map(&root, &sibling.canonicalize()?).is_err());
         fs::remove_file(&file)?;
         assert!(safe_file(&root, &canonical).is_none());
         assert!(read_file(&canonical, 5).is_err());
@@ -370,10 +404,22 @@ mod tests {
             read_map(&path).expect_err("oversized map").kind(),
             ErrorKind::FileTooLarge
         );
+        assert_eq!(
+            read_indexed_map(temp.path(), &path.canonicalize()?)
+                .expect_err("oversized map")
+                .kind(),
+            ErrorKind::FileTooLarge
+        );
         let alias = temp.path().join("alias");
         fs::hard_link(&path, &alias)?;
         assert!(safe_file(temp.path(), &path).is_none());
         assert!(safe_file(temp.path(), &alias).is_none());
+        assert_eq!(
+            read_indexed_map(temp.path(), &path.canonicalize()?)
+                .expect_err("hard link")
+                .kind(),
+            ErrorKind::InvalidInput
+        );
         assert_eq!(
             read_map(&alias).expect_err("linked input").kind(),
             ErrorKind::InvalidInput

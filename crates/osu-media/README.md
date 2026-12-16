@@ -2,6 +2,8 @@
 
 Read metadata, match local revisions and resolve audio or backgrounds from a selected folder. This adapter adapts [Score Explorer d4c00c2](https://github.com/acrawford0000/osu-score-explorer/blob/d4c00c27cd1f25ef6381ce60372a4c1c0f4d4a8c/src-tauri/src/maps.rs) under GPL-3.0-only. The file checks extend the existing score-cache snapshot policy.
 
+Use `read_indexed_map(root, path)` during map indexing when enumeration has already supplied a canonical absolute path. It opens the file under the selected root and returns the bounded bytes and checked file metadata together. A cached path must still be validated at each use.
+
 ## Examples
 
 ```rust

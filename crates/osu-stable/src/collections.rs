@@ -25,6 +25,8 @@ pub struct Collection {
     pub name: String,
     /// MD5 digests in original order. Repeats remain distinct.
     pub hashes: Vec<[u8; 16]>,
+    /// Explicit null entries omitted from the ordered hashes.
+    pub empty_slots: usize,
 }
 
 /// Read a bounded regular file from an authorized installation.
@@ -41,6 +43,7 @@ pub fn collections(path: &Path) -> Result<CollectionFile, Error> {
 }
 
 /// Decode a complete collection list without a second owned string per hash.
+/// A null member is an empty slot. Every present string must be a valid MD5.
 ///
 /// ```
 /// let mut data=20250107_u32.to_le_bytes().to_vec();
@@ -68,19 +71,19 @@ pub fn collections_bytes(bytes: &[u8]) -> Result<CollectionFile, Error> {
             return Err(Error::Invalid);
         }
         names_left = names_left.checked_sub(name.len()).ok_or(Error::Limit)?;
-        let n = input.count::<[u8; 16]>(members_left, 34)?;
+        // A null slot costs one byte. Charge the full declared count, but
+        // only reserve space for hashes that could fit in the remaining input.
+        let n = input.count::<[u8; 16]>(members_left, 1)?;
         members_left -= n;
-        let mut hashes = Vec::with_capacity(n);
+        let mut hashes = Vec::with_capacity(n.min(input.left() / 34));
         for _ in 0..n {
-            hashes.push(
-                input
-                    .hash()?
-                    .and_then(osu_source::revision_md5)
-                    .ok_or(Error::Invalid)?,
-            );
+            if let Some(hash) = input.hash()? {
+                hashes.push(osu_source::revision_md5(hash).ok_or(Error::Invalid)?);
+            }
         }
         collections.push(Collection {
             name: name.to_owned(),
+            empty_slots: n - hashes.len(),
             hashes,
         });
     }
@@ -147,6 +150,51 @@ mod tests {
     }
 
     #[test]
+    fn null_members_keep_order_duplicates_and_empty_lists() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let hashes = vec![
+            None,
+            Some("ab".repeat(16)),
+            None,
+            Some("cd".repeat(16)),
+            Some("AB".repeat(16)),
+            None,
+        ];
+        let mut buf = Vec::new();
+        CollectionList {
+            version: 20250107,
+            collections: [hashes, vec![None, None]]
+                .map(|beatmap_hashes| Raw {
+                    name: Some("Practice".into()),
+                    beatmap_hashes,
+                })
+                .into(),
+        }
+        .to_writer(&mut buf)?;
+        let lists = collections_bytes(&buf)?.collections;
+        assert_eq!(lists.len(), 2);
+        assert_eq!(lists[0].hashes, [[0xab; 16], [0xcd; 16], [0xab; 16]]);
+        assert_eq!(lists[0].empty_slots, 3);
+        assert_eq!(lists[1].name, "Practice");
+        assert_eq!(lists[1].empty_slots, 2);
+        assert!(lists[1].hashes.is_empty());
+        assert!(collections_bytes(&buf[..buf.len() - 1]).is_err());
+        buf.push(0);
+        assert!(collections_bytes(&buf).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn null_slots_consume_the_total_member_budget() {
+        let mut buf = [20250107_u32.to_le_bytes(), 2_u32.to_le_bytes()].concat();
+        buf.extend([0, 1, 0, 0, 0, 0]); // First collection has one null.
+        buf.push(0);
+        buf.extend((MAX_MEMBERS as u32).to_le_bytes());
+        // The limit must trigger before checking the truncated second list.
+        assert_eq!(collections_bytes(&buf), Err(Error::Limit));
+    }
+
+    #[test]
     fn rejects_bad_lengths_hashes_and_counts() {
         let prefix = [20250107_u32.to_le_bytes(), 1_u32.to_le_bytes()].concat();
         for suffix in [
@@ -154,6 +202,9 @@ mod tests {
             &[11, 1, 255],
             &[0, 255, 255, 255, 255],
             &[3, 0, 0, 0, 0],
+            &[0, 1, 0, 0, 0, 11, 0], // present but empty
+            &[0, 1, 0, 0, 0, 11, 1, b'a'],
+            &[0, 1, 0, 0, 0, 3],
         ] {
             assert!(collections_bytes(&[&prefix[..], suffix].concat()).is_err());
         }
