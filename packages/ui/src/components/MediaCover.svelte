@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import Icon from './Icon.svelte';
   let {
     src,
@@ -7,6 +8,7 @@
     detail,
     rating,
     tag,
+    actions,
     size = 'card',
   }: {
     src?: string;
@@ -15,7 +17,8 @@
     detail?: string;
     rating?: string;
     tag?: string;
-    size?: 'thumb' | 'card' | 'hero' | 'compact';
+    actions?: Snippet;
+    size?: 'thumb' | 'card' | 'hero' | 'compact' | 'banner';
   } = $props();
   let failed = $state('');
 </script>
@@ -25,6 +28,7 @@
     'relative isolate flex min-w-0 overflow-hidden bg-sidebar text-media-ink text-left',
     size === 'thumb' ? 'w-16 h-11 shrink-0 rounded-md' : 'flex-col justify-end',
     size === 'hero' && 'h-[164px]',
+    size === 'banner' && 'min-h-32 rounded-xl p-5 sm:p-6',
     size === 'card' && 'h-[clamp(148px,18.5vh,222px)]',
     size === 'compact' && 'h-[clamp(130px,14.6vh,188px)]',
   ]}
@@ -45,7 +49,19 @@
       <Icon name="Music" size={size === 'thumb' ? 18 : 32} />
     </span>
   {/if}
-  {#if size !== 'thumb'}
+  {#if size === 'banner'}
+    <span
+      class="absolute inset-0 -z-10 bg-linear-to-r from-media-shade/95 via-media-shade/25 to-media-shade/20"
+    ></span>
+    <span class="flex flex-wrap justify-between gap-4 items-center">
+      <span class="min-w-0 grid gap-1 drop-shadow-md">
+        {#if detail}<span class="text-xs font-semibold">{detail}</span>{/if}
+        <strong class="text-2xl sm:text-3xl tracking-tight wrap-anywhere">{heading}</strong>
+        <span class="text-sm font-medium wrap-anywhere">{byline}</span>
+      </span>
+      <span class="flex flex-wrap gap-2 text-foreground">{@render actions?.()}</span>
+    </span>
+  {:else if size !== 'thumb'}
     <span
       class="absolute inset-0 -z-10 bg-linear-to-t from-media-shade/95 via-media-shade/65 via-35% to-transparent"
     ></span>

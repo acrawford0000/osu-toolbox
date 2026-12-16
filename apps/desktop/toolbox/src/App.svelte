@@ -14,7 +14,8 @@
     RailItem,
   } from '@osu-toolbox/ui';
   import { chart } from '@osu-toolbox/chart-bridge';
-  import { library, music } from '@osu-toolbox/score-bridge';
+  import { library, music, verifier } from '@osu-toolbox/score-bridge';
+  import MapsetVerifier from '@osu-toolbox/module-mapset-verifier';
   import Chart from '@osu-toolbox/module-chart';
   import ScoreExplorer from '@osu-toolbox/module-score-explorer';
   import ApiSettings from '@osu-toolbox/api-bridge/settings';
@@ -26,6 +27,7 @@
     '#api': 'API settings · osu! Toolbox',
     '#score-explorer': 'Score Explorer · osu! Toolbox',
     '#chart': 'osu! Chart · osu! Toolbox',
+    '#mapset-verifier': 'Mapset Verifier · osu! Toolbox',
   };
   type Route = keyof typeof titles;
   function currentRoute(): Route {
@@ -94,10 +96,21 @@
         <ToolCard
           title="osu! Chart"
           icon="ChartLine"
+          illustration="chart"
           description="Compare players over time using saved stats from osu!track across all four game modes."
         >
           {#snippet actions()}
             <Button href="#chart">Open osu! Chart<Icon name="ArrowRight" /></Button>
+          {/snippet}
+        </ToolCard>
+        <ToolCard
+          title="Mapset Verifier"
+          icon="Layers"
+          illustration="timing"
+          description="Check saved beatmaps, inspect timing conflicts and compare difficulties across an entire mapset."
+        >
+          {#snippet actions()}
+            <Button href="#mapset-verifier">Open Mapset Verifier<Icon name="ArrowRight" /></Button>
           {/snippet}
         </ToolCard>
       </Layout>
@@ -106,3 +119,4 @@
 {/if}
 <ScoreExplorer {library} visible={hash === '#score-explorer'} backToToolbox="#tools" />
 <Chart {chart} visible={hash === '#chart'} backToToolbox="#tools" />
+<MapsetVerifier {verifier} visible={hash === '#mapset-verifier'} backToToolbox="#tools" />

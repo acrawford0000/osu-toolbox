@@ -24,6 +24,7 @@ mod snapshot;
 
 pub use collection::Collection;
 pub use export::{Audio, Map, Media, Replay, Score, Scores, store_file};
+pub use realm::mapsets::{Difficulty, Manifest, Mapset, NamedFile, manifest, mapsets};
 use std::path::Path;
 
 /// Import failures safe for display without revealing source data or paths.

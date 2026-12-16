@@ -96,3 +96,5 @@ Use the shared `AudioPlayer` with the per-window `playback` controller. The cont
 Use `Layout kind="field-action"` for a labeled field with a bottom-aligned action such as Refresh collections.
 
 Use `Modal` when many existing triggers share one controlled, scrollable detail view. Keep the original results mounted, return focus to the opener and support Escape. Use `Dialog` for a confirmation or a single dedicated trigger. See the History showcase.
+
+Use `EventTimeline` for elapsed milliseconds in an ordered recording. Supply sorted events, selection and a keyboard-accessible list alongside it. Dense locations form buttons that cycle through nearby events. Use `MediaCover` with size `banner` for selected media and actions. The responsive `Layout` variants `inspector`, `details`, `review`, `item`, `selected` and `search` place evidence beside a list, group review actions and stack content in compact windows.

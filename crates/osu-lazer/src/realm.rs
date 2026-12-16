@@ -7,6 +7,7 @@
 mod columns;
 pub(crate) mod game;
 mod gameplay_budget;
+pub(crate) mod mapsets;
 mod node;
 mod schema;
 mod score;

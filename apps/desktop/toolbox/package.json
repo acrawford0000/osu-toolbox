@@ -9,6 +9,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@osu-toolbox/module-mapset-verifier": "workspace:*",
     "@osu-toolbox/module-chart": "workspace:*",
     "@osu-toolbox/chart-bridge": "workspace:*",
     "@osu-toolbox/api-bridge": "workspace:*",

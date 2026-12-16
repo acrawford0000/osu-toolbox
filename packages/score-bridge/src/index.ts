@@ -1,5 +1,6 @@
 import { sampleMusic, type MusicLibrary } from '@osu-toolbox/module-score-explorer/music';
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import type { Verifier } from '@osu-toolbox/module-mapset-verifier/desktop';
 import type { Desktop } from '@osu-toolbox/module-score-explorer/desktop';
 
 // Folder paths are display-only. Use a native picker or an opaque detection ID for additions.
@@ -52,3 +53,17 @@ export const music: MusicLibrary = library
       add: (kind, customSongs) => invoke('score_add_source', { kind, customSongs }),
     }
   : sampleMusic;
+
+export const verifier: Verifier | undefined = library
+  ? {
+      sources: () => library.sources(),
+      add: (kind, customSongs) =>
+        invoke('score_add_source', { kind, customSongs, preserveExisting: !customSongs }),
+      search: (installation, query, offset) =>
+        invoke('verifier_search', { installation, query, offset }),
+      check: (request, overrides) => invoke('verifier_run', { request, overrides }),
+      cancel: () => invoke('verifier_cancel'),
+      jump: (run, issue) => invoke('verifier_jump', { run, issue }),
+      criterion: (id) => invoke('verifier_criterion', { id }),
+    }
+  : undefined;

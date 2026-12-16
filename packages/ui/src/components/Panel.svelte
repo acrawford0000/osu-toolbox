@@ -3,13 +3,25 @@
   import Icon, { type IconName } from './Icon.svelte';
   let {
     title,
+    compact = false,
     icon,
     children,
     action,
-  }: { title: string; icon?: IconName; children: Snippet; action?: Snippet } = $props();
+  }: {
+    compact?: boolean;
+    title: string;
+    icon?: IconName;
+    children: Snippet;
+    action?: Snippet;
+  } = $props();
 </script>
 
-<section class="flex min-w-0 flex-col gap-5 rounded-xl border bg-card p-5 sm:p-6">
+<section
+  class={[
+    'flex min-w-0 flex-col rounded-xl border bg-card',
+    compact ? 'gap-2 p-3 sm:px-5' : 'gap-5 p-5 sm:p-6',
+  ]}
+>
   <div class="flex flex-wrap items-center justify-between gap-3">
     <h2 class="flex items-center gap-2.5 text-base font-semibold tracking-tight">
       {#if icon}<span class="text-primary"><Icon name={icon} size={18} /></span>{/if}

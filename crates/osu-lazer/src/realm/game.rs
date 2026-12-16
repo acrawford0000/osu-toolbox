@@ -12,7 +12,7 @@ use crate::{
 };
 use std::{collections::HashSet, fs::File, path::Path};
 
-const MAX_FILES: usize = 2_000_000;
+pub(super) const MAX_FILES: usize = 2_000_000;
 const MAX_VISITS: usize = 20_000_000;
 const MAX_INDEX: usize = 384 * 1024 * 1024;
 

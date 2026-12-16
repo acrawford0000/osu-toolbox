@@ -6,11 +6,13 @@
     title,
     description,
     icon,
+    illustration = 'scores',
     actions,
   }: {
     title: string;
     description: string;
     icon: IconName;
+    illustration?: 'scores' | 'chart' | 'timing';
     actions: Snippet;
   } = $props();
 </script>
@@ -36,7 +38,7 @@
     fill="none"
     class="hidden w-[36%] max-w-md shrink-0 self-stretch text-primary @min-[26rem]:block"
   >
-    {#if icon === 'ChartLine'}
+    {#if illustration === 'chart'}
       <g stroke="currentColor" stroke-width="2">
         {#each [60, 120, 180, 240] as y (y)}<path d={'M12 ' + y + 'h388'} opacity=".16" />{/each}
         <path
@@ -63,6 +65,26 @@
           stroke="var(--chart-1)"
           stroke-width="5"
         />
+      </g>
+    {:else if illustration === 'timing'}
+      <g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+        {#each [62, 122, 182, 242] as y (y)}
+          <path d={'M22 ' + y + 'h362'} stroke-width="3" opacity=".22" />
+        {/each}
+        <path d="M228 24V280" stroke-width="3" stroke-dasharray="5 8" opacity=".75" />
+        {#each [[58, 62], [228, 62], [338, 62], [120, 122], [286, 122], [78, 182], [294, 182], [158, 242], [228, 242], [368, 242]] as point (point.join(','))}
+          <circle cx={point[0]} cy={point[1]} r="11" fill="var(--card)" stroke-width="4" />
+        {/each}
+        <path
+          d="M58 122h62M131 182h40M289 242h35"
+          stroke="var(--chart-1)"
+          stroke-width="12"
+          opacity=".75"
+        />
+        <circle cx="228" cy="182" r="53" fill="currentColor" opacity=".09" />
+        <circle cx="228" cy="182" r="36" stroke-width="4" fill="var(--card)" />
+        <path d="m212 181 11 11 21-23" stroke-width="7" />
+        <path d="m217 19 11 12 11-12Z" fill="currentColor" />
       </g>
     {:else}
       <circle cx="245" cy="150" r="147" fill="currentColor" opacity=".035" />

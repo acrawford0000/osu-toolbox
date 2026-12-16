@@ -1,0 +1,28 @@
+[package]
+name = "verifier-core"
+description = "Read-only mapset diagnostics, source evidence and timing analysis for saved beatmaps"
+version = "0.1.0"
+license = "GPL-3.0-only"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.toolbox]
+layer = "portable"
+capabilities = { mapset-verification = "verifier_core::verify", editor-time = "verifier_core::timestamp" }
+keywords = ["mapper", "timing", "verification", "beatmap", "diagnostics", "mapset", "osu"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+regex = "1"
+imagesize = {version = "0.15", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"]}
+rosu-map = "0.2.1"
+rosu-pp = "=4.0.1"
+symphonia = { version = "0.6.1", default-features = false, features = ["mp3","ogg","vorbis","wav","pcm","flac","all-meta"] }
+md5 = "0.8"
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true

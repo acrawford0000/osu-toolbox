@@ -13,7 +13,11 @@
         secondary:
           'bg-secondary text-secondary-foreground hover:shadow-sm hover:ring-2 hover:ring-ring/40',
         ghost: 'hover:bg-muted hover:text-foreground',
+        inline:
+          'h-auto flex-1 min-w-36 justify-start whitespace-normal text-left wrap-anywhere hover:bg-accent aria-pressed:bg-accent aria-pressed:text-accent-foreground',
         media: 'text-left justify-start hover:text-primary',
+        row: 'h-auto w-full justify-start text-left whitespace-normal wrap-anywhere py-2 px-2 hover:bg-accent aria-pressed:bg-accent aria-pressed:text-accent-foreground',
+        link: 'text-primary hover:underline underline-offset-4 whitespace-normal h-auto tabular-nums',
         destructive: 'bg-destructive/10 hover:bg-destructive/15 text-destructive',
       },
       size: {

@@ -112,6 +112,9 @@ importers:
       '@osu-toolbox/module-chart':
         specifier: workspace:*
         version: link:../../../modules/chart
+      '@osu-toolbox/module-mapset-verifier':
+        specifier: workspace:*
+        version: link:../../../modules/mapset-verifier
       '@osu-toolbox/module-score-explorer':
         specifier: workspace:*
         version: link:../../../modules/score-explorer
@@ -157,6 +160,15 @@ importers:
         specifier: 'catalog:'
         version: 5.61.0
 
+  modules/mapset-verifier:
+    dependencies:
+      '@osu-toolbox/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      svelte:
+        specifier: 'catalog:'
+        version: 5.61.0
+
   modules/score-explorer:
     dependencies:
       '@osu-toolbox/api-bridge':
@@ -195,6 +207,9 @@ importers:
 
   packages/score-bridge:
     dependencies:
+      '@osu-toolbox/module-mapset-verifier':
+        specifier: workspace:*
+        version: link:../../modules/mapset-verifier
       '@osu-toolbox/module-score-explorer':
         specifier: workspace:*
         version: link:../../modules/score-explorer

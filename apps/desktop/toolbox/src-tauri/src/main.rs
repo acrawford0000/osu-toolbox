@@ -5,8 +5,14 @@ fn main() -> tauri::Result<()> {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(score_bridge::managed::Managed::default())
+        .manage(score_bridge::managed::verifier::Session::default())
         .manage(chart_bridge::Session::default())
         .invoke_handler(api_bridge::with_connection![
+            score_bridge::managed::verifier::verifier_search,
+            score_bridge::managed::verifier::verifier_run,
+            score_bridge::managed::verifier::verifier_cancel,
+            score_bridge::managed::verifier::verifier_jump,
+            score_bridge::managed::verifier::verifier_criterion,
             chart_bridge::chart_players,
             chart_bridge::chart_add,
             chart_bridge::chart_mode,

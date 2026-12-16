@@ -1,5 +1,7 @@
 # osu! Toolbox
 
+[Mapset Verifier](docs/mapset-verifier.md) is available inside Toolbox. Select **Open Mapset Verifier → Try example** for a guided starting point, or check a saved stable or lazer mapset directly. Start with **Findings**, step through times in **Timeline**, or use the **Difficulty matrix** to compare checks across the entire set. This is an early implementation with [measured coverage](docs/mapset-verifier-parity.csv). Always review skipped checks and mapping intent yourself.
+
 [Score Explorer](docs/score-explorer.md) and [osu! Chart](docs/osu-chart.md) run inside Toolbox and as standalone Tauri apps. They share a Rust workspace, Svelte UI library, sidebar, music player and optional [osu! API connection](docs/shared-api.md). The internal showcase and app generator are for contributors.
 
 ![Score Explorer in Explorer Dark](tests/score-explorer.spec.ts-snapshots/explorer-dark-win32.png)

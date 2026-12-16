@@ -13,6 +13,7 @@ mod lazer;
 mod library;
 mod links;
 mod maps;
+pub mod mapsets;
 mod online_replays;
 mod player_profiles;
 mod players;

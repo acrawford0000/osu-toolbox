@@ -10,6 +10,11 @@ publish.workspace = true
 layer = "ipc"
 
 [dependencies]
+opener = "0.9"
+base64 = "0.22"
+imagesize = { version = "0.15", default-features = false, features = ["jpeg", "png"] }
+verifier-core = { path = "../../crates/verifier-core" }
+osu-media = { path = "../../crates/osu-media" }
 score-engine = { path = "../../crates/score-engine" }
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true

@@ -1,0 +1,14 @@
+{
+  "name": "@osu-toolbox/module-mapset-verifier",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "exports": {
+    ".": "./src/Program.svelte",
+    "./desktop": "./src/desktop.ts"
+  },
+  "dependencies": {
+    "@osu-toolbox/ui": "workspace:*",
+    "svelte": "catalog:"
+  }
+}

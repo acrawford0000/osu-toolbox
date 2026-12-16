@@ -36,6 +36,15 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [ ] Validate pause, cancellation, resume, partial failures, offline operation, downloads, credentials, privacy and transfer of existing settings before retiring any old path.
 - [ ] Compare native cold startup, idle RAM, scan throughput, time to first results, large-library scrolling, memory and binary size. Use the same fixtures and hardware. Record unsupported behavior and regression thresholds.
 
+## [Mapset Verifier](docs/mapset-verifier.md)
+
+- [x] Add the three approved views to Toolbox with Findings as the default. Keep the **difficulty matrix** available for comparing the same rule across an entire spread, including guest difficulties.
+- [x] Check saved folders and shared stable and lazer installations without importing any scores. Recheck with F5, compare recent results, copy findings and hand validated times to the system osu! handler.
+- [x] Add a repeatable [synthetic comparison](tooling/verifier-oracle/README.md) against the pinned 2.2.0 release and [record evidence for each check](docs/mapset-verifier-parity.csv).
+- [ ] Before declaring parity, test editor seeking and client selection on supported systems, compare object selectors, secondary timestamps, criteria, thresholds and evidence on broader maps, and verify Vorbis and video fixtures. Review every exception and eligibility difference.
+- [ ] Extend session history to persistent saved snapshots, object-level comparisons and detailed media inspection. Measure cold and warm rechecks on large sets before adding incremental caches.
+- [ ] Evaluate the 45 additional beta checks and later ranking criteria separately. Revisit standalone packaging after Toolbox workflows are verified.
+
 ## [osu! Chart migration](docs/osu-chart.md)
 
 - [x] Pin the Wails reference, review the original workflow and screenshots and present three distinct same-data proposals.

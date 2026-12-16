@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { EventTimeline } from '@osu-toolbox/ui';
+  let selectedEvent = $state(1);
   import {
     Button,
     Modal,
@@ -29,6 +31,19 @@
     lines = lines.map((l) => (l.key === key ? { ...l, visible: !l.visible } : l));
   }
 </script>
+
+{#snippet events()}
+  <EventTimeline
+    duration={180000}
+    current={selectedEvent}
+    select={(id) => (selectedEvent = id)}
+    items={[
+      { id: 0, time: 48749, label: 'Intro', urgent: false },
+      { id: 1, time: 84375, label: 'Timing', urgent: true },
+      { id: 2, time: 126012, label: 'Outro', urgent: false },
+    ]}
+  />
+{/snippet}
 
 <PageHeader title="History" description="Compare independent observations at a shared cursor." />
 <HistoryChart
@@ -70,3 +85,4 @@
 >
   <Identity name="North" description="Example observation" />
 </Modal>
+{@render events()}

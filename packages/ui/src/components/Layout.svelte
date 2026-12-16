@@ -19,6 +19,12 @@
       | 'split'
       | 'group'
       | 'comparison'
+      | 'inspector'
+      | 'details'
+      | 'review'
+      | 'selected'
+      | 'item'
+      | 'search'
       | 'center'
       | 'pair'
       | 'field-action'
@@ -31,6 +37,17 @@
 <div
   class={[
     'min-w-0',
+    kind === 'inspector' &&
+      'grid grid-cols-1 min-[1024px]:grid-cols-[minmax(0,1.45fr)_minmax(21rem,1fr)] items-start gap-4',
+    kind === 'details' &&
+      'grid grid-cols-1 min-[1000px]:grid-cols-[minmax(0,1.15fr)_minmax(18rem,1fr)_minmax(16rem,0.85fr)] items-center gap-5',
+    kind === 'review' &&
+      'flex flex-wrap items-center justify-between gap-2 bg-card border rounded-xl px-3 py-2',
+    (kind === 'selected' || kind === 'item') &&
+      'grid min-w-0 grid-cols-1 gap-2 border p-3 rounded-xl wrap-anywhere',
+    kind === 'selected' && 'border-primary/70 bg-accent/50',
+    kind === 'item' && 'bg-background/30',
+    kind === 'search' && 'grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(9rem,0.4fr)] items-end',
     kind === 'field-action' && 'grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-end',
     kind === 'pair' &&
       'grid grid-cols-1 min-[24rem]:grid-cols-[minmax(0,1fr)_auto] gap-2 items-center',

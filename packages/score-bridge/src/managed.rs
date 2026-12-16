@@ -1,6 +1,8 @@
 //! Shared native operations for the managed Score Explorer library.
 //! Each Tauri application owns one lazy profile. Only native dialogs and platform probes supply paths.
 mod discovery;
+/// Score-independent verification of a selected stable or lazer mapset.
+pub mod verifier;
 use score_engine::{
     Calculator, Client, Control, Error, Installation, LocalReplays, Profile, Report, Scan, Service,
 };
@@ -228,7 +230,12 @@ pub async fn score_add_detected(window: Window, id: String) -> Reply<bool> {
 /// # Errors
 /// Rejects unavailable storage, conflicting edits and invalid installations.
 #[tauri::command]
-pub async fn score_add_source(window: Window, kind: Client, custom_songs: bool) -> Reply<bool> {
+pub async fn score_add_source(
+    window: Window,
+    kind: Client,
+    custom_songs: bool,
+    preserve_existing: Option<bool>,
+) -> Reply<bool> {
     media_library(window, move |profile, state, window| {
         let _dialog = state.picker.try_lock().map_err(|_| PICKER_BUSY)?;
         let title = match kind {
@@ -253,7 +260,12 @@ pub async fn score_add_source(window: Window, kind: Client, custom_songs: bool) 
             Client::Stable => Installation::Stable(&root, songs.as_deref()),
             Client::Lazer => Installation::Lazer(&root),
         };
-        profile.add(source).map_err(safe_error(STORAGE))?;
+        if preserve_existing == Some(true) {
+            profile.link_if_absent(source)
+        } else {
+            profile.add(source)
+        }
+        .map_err(safe_error(STORAGE))?;
         Ok(true)
     })
     .await

@@ -372,6 +372,17 @@ impl Profile {
         Ok(())
     }
 
+    /// Link a new shared installation without replacing an existing custom Songs grant.
+    ///
+    /// # Errors
+    /// Reports missing game folders, a busy profile or storage errors.
+    pub fn link_if_absent(&self, installation: Installation<'_>) -> Result<(), Error> {
+        let source = installation.resolve()?;
+        let _job = self.writer()?;
+        self.update_folders(Edit::Add(source, false))?;
+        Ok(())
+    }
+
     /// Register a confirmed candidate only if its destination still matches the preview.
     /// Never replace a custom Songs location set by another host.
     ///
