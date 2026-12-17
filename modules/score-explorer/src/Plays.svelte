@@ -8,7 +8,6 @@
     Layout,
     MediaCard,
     MediaCover,
-    Modal,
     Pager,
     StateView,
     Table,
@@ -22,15 +21,9 @@
   } from '@osu-toolbox/score-queries';
   import { acc, pp, sources, day, combo } from './play';
   import type { Workspace } from './workspace.svelte';
-  import Attempt from './Attempt.svelte';
-  let {
-    view,
-    play,
-    reset,
-  }: { view: Workspace; play: (s: Score) => Promise<boolean>; reset: () => void } = $props();
+  let { view, reset }: { view: Workspace; reset: () => void } = $props();
 
   let result = $derived(view.result);
-  let modal = $state<Modal>();
   const trigger = () => document.getElementById('play-' + view.selectedId);
 
   async function move(id: string, delta: number) {
@@ -44,17 +37,6 @@
     view.selectedId = next;
     await tick();
     trigger()?.focus();
-  }
-
-  async function step(delta: number) {
-    await view.step(delta);
-    await tick();
-    modal?.resetScroll(document.activeElement === document.body);
-  }
-
-  function showAttempt(score: Score) {
-    view.showDetails(score);
-    modal?.resetScroll(true);
   }
 
   function onkey(event: KeyboardEvent) {
@@ -290,60 +272,3 @@
     {/each}
   </Collection>
 {/if}
-
-<Modal
-  title="Play details"
-  description={view.details
-    ? view.details.title + ' · ' + view.details.difficulty
-    : 'Selected play'}
-  bind:this={modal}
-  bind:open={
-    () => !!view.details,
-    (open) => {
-      if (!open) view.showDetails();
-    }
-  }
-  returnFocus={trigger}
->
-  {#snippet actions()}
-    {#if view.detailRank >= 0}
-      <Layout kind="line">
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Previous play"
-          disabled={view.detailRank === 0}
-          onclick={() => step(-1)}
-        >
-          <Icon name="ChevronLeft" />
-        </Button>
-        <Text size="tiny" tone="muted">{view.detailRank + 1} / {result?.total}</Text>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Next play"
-          disabled={view.detailRank + 1 >= (result?.total ?? 0)}
-          onclick={() => step(1)}
-        >
-          <Icon name="ChevronRight" />
-        </Button>
-      </Layout>
-    {:else if view.selected}
-      <Button
-        size="sm"
-        variant="ghost"
-        onclick={() => {
-          if (view.selected) view.inspect(view.selected);
-          modal?.resetScroll(true);
-        }}
-      >
-        <Icon name="ArrowLeft" />Back to result
-      </Button>
-    {/if}
-  {/snippet}
-  {#if view.details}
-    {#key view.details.id}
-      <Attempt s={view.details} {view} {play} {showAttempt} />
-    {/key}
-  {/if}
-</Modal>

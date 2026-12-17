@@ -22,6 +22,16 @@ Use the [Patterns preview](apps/showcase/src/Workspace.svelte) for interactive e
 - `LabelValue` provides tabular type, emphasis and tone. `Pager` owns keyboard navigation and boundary focus. `RangeField` accepts bounded numeric values. Compact Field and Select keep accessible labels. Use password mode for secrets.
 - Use `Layout` for toolbars, grouped controls, comparison rows and insets. Table density can be normal, compact or dense. Keep the same data, focus target and selection when changing presentations.
 
+### Comparing two results
+
+Use `ComparisonPanel` when a paged set of pairs needs filters, counts and a pager that stay visible while the results scroll. Give the results a descriptive `label`. Supply the `controls`, `summary` and `pagination` snippets as needed. A change to `pageKey` scrolls the results back to the start. Set `busy` while refreshing.
+
+Use `ComparisonRow` for a single subject with two independently inspectable sides. Supply `heading`, `byline` and two records named `left` and `right`. Add artwork in `src`, a `meta` snippet and a short `tag` with optional `tagTitle` as needed. Each side has a `name`, a position `label` and up to four uniquely labeled `metrics` with a formatted `value` and optional `detail`. Set `empty` for a missing side. Supply `onclick` and an unambiguous `actionLabel` together to open a dialog. The app decides when to display a `lead` badge. For the denser presentation, render the same rows with `list` inside a three-column `Table.Body` with subject and side headings.
+
+### Related collections
+
+Use `SplitCollection` for related lists with their own headings and scroll areas, such as recommendations and pins. Pass `resetKey` to reset only the main list on a filter or page change. In a panel with its own height, use `compact`. Use `MediaRow` for horizontal artwork with a title, byline, optional metrics and separate actions. The optional `open` control covers only the media area. Keep secondary buttons outside it. `MediaCover` size `tile` fills an existing frame with artwork or its fallback.
+
 ## Public inventory
 
 Props below are the intended composition surface. Read the exported source for exact TypeScript types. Content and actions are Svelte snippets.

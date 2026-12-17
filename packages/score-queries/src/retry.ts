@@ -1,5 +1,14 @@
 // Adapted from osu! Score Explorer d4c00c2 (GPL-3.0-only). See THIRD_PARTY_NOTICES.md.
-import { attemptKey, importedPlayerKey, matchesPlayer, playerKey, type Score } from './model.ts';
+import { collectionMatch, type CollectionFilter, type CollectionIndex } from './collection.ts';
+import {
+  attemptKey,
+  fcGain,
+  importedPlayerKey,
+  matchesPlayer,
+  non300,
+  playerKey,
+  type Score,
+} from './model.ts';
 import type { NameLink } from './playerGroups.ts';
 
 const storageKey = 'sx-retry-lists-v1';
@@ -8,8 +17,8 @@ const recentDays = 120;
 const currentDays = 30;
 const minDistinctMaps = 6;
 const defaultMargin = 0.15;
-const maxSuggestions = 5;
 
+export type RetryGoal = 'pp' | 'ss';
 export type RetryPin = {
   key: string;
   scoreId: string;
@@ -19,6 +28,8 @@ export type RetryPin = {
   date: string;
   note: string;
   done: boolean;
+  goal?: RetryGoal;
+  baseline?: number;
 };
 export type RetryListState = {
   pins: RetryPin[];
@@ -58,6 +69,8 @@ function validList(value: unknown): value is RetryListState {
         typeof pin.date === 'string' &&
         typeof pin.note === 'string' &&
         typeof pin.done === 'boolean' &&
+        (pin.goal === undefined || pin.goal === 'pp' || pin.goal === 'ss') &&
+        (pin.baseline === undefined || Number.isFinite(pin.baseline)) &&
         (pin.titleRomanized === undefined || typeof pin.titleRomanized === 'string'),
     )
   );
@@ -126,7 +139,12 @@ export function findRetryPin(
   }
 }
 
-export function pinRetry(lists: RetryLists, score: Score, sample: boolean): RetryLists {
+export function pinRetry(
+  lists: RetryLists,
+  score: Score,
+  sample: boolean,
+  goal?: RetryGoal,
+): RetryLists {
   const player = importedPlayerKey(score);
   const scope = retryScope(player, String(score.mode), sample);
   const list = lists[scope] ?? emptyRetryList;
@@ -141,6 +159,8 @@ export function pinRetry(lists: RetryLists, score: Score, sample: boolean): Retr
     date: score.date,
     note: '',
     done: false,
+    ...(goal && { goal }),
+    ...(goal === 'pp' && score.pp !== null && Number.isFinite(score.pp) && { baseline: score.pp }),
   };
   return { ...lists, [scope]: { ...list, pins: [...list.pins, pin] } };
 }
@@ -151,6 +171,8 @@ export type RetryOptions = {
   sample: boolean;
   now: number;
   list: RetryListState;
+  goal?: RetryGoal;
+  collection?: CollectionFilter | null;
 };
 type SkillBand = {
   label: string;
@@ -158,16 +180,17 @@ type SkillBand = {
   comfortable: number | null;
   ceiling: number | null;
 };
-type RetrySuggestion = {
+export type RetrySuggestion = {
   score: Score;
   attempts: number;
   lastPlayed: string;
-  ceiling: number;
+  ceiling: number | null;
   manualLimit: boolean;
 };
 type PinStatus = {
   key: string;
   target?: Score;
+  completion?: Score;
   fc?: Score;
 };
 export type RetryReport = {
@@ -175,6 +198,7 @@ export type RetryReport = {
   suggestions: RetrySuggestion[];
   pins: PinStatus[];
 };
+export type RetryPage = RetryReport & { total: number; page: number };
 
 const keyMods = [25, 26, 28, 27, 15, 16, 17, 18, 19, 24];
 
@@ -240,8 +264,31 @@ function strongPlay(score: Score): boolean {
   return score.accuracy !== null && score.accuracy >= 94 && (score.fc || isClose(score));
 }
 
+function eligible(score: Score, goal?: RetryGoal): boolean {
+  if (goal === 'ss') {
+    const errors = non300(score);
+    return (
+      !score.ss &&
+      score.accuracy !== null &&
+      score.accuracy >= 99 &&
+      score.accuracy < 100 &&
+      Number.isSafeInteger(errors) &&
+      errors > 0
+    );
+  }
+  if (score.fc || !isClose(score)) return false;
+  const gain = fcGain(score);
+  return !goal || (gain !== null && Number.isFinite(gain) && gain > 0);
+}
+
 function hasKnownMap(score: Score, sample: boolean): boolean {
-  return score.status === 'Ready' || (sample && score.status === 'Illustrative sample values');
+  return (
+    score.status === 'Ready' ||
+    // Read-only libraries and the built-in preview have cached calculations.
+    // We already require a map hash and a finite star rating for these rows.
+    score.status === 'cached' ||
+    (sample && ['Illustrative sample values', 'calculated', 'sample'].includes(score.status))
+  );
 }
 
 function percentile(values: number[], rank: number): number {
@@ -274,30 +321,108 @@ type ScoredAttempt = {
   exact: string;
   map: string;
   group: string;
+  improved?: boolean;
 };
 
-export function buildRetryReport(scores: readonly Score[], options: RetryOptions): RetryReport {
+// The workspace sends the selected player's linked lists together. Match the
+// projected identity without replacing any stored key, note or original ID.
+function projectedKey(raw: string, links: readonly NameLink[]) {
+  try {
+    const key: unknown = JSON.parse(raw);
+    if (
+      !Array.isArray(key) ||
+      key.length !== 2 ||
+      typeof key[0] !== 'string' ||
+      typeof key[1] !== 'string'
+    )
+      return;
+    const [mode, hash] = key[1].split(':', 2);
+    if (!mode || !hash) return;
+    const identity = links.find((link) => link.from === key[0])?.to ?? key[0];
+    return {
+      exact: JSON.stringify([identity, key[1]]),
+      map: JSON.stringify([identity, mode + ':' + hash]),
+    };
+  } catch {
+    return;
+  }
+}
+
+function completes(score: Score, pin: RetryPin) {
+  if (pin.goal === 'ss') return score.ss;
+  if (pin.goal === 'pp')
+    return (
+      pin.baseline !== undefined &&
+      score.pp !== null &&
+      Number.isFinite(score.pp) &&
+      score.pp > pin.baseline
+    );
+  return score.fc;
+}
+
+function pinTracker(options: RetryOptions, links: readonly NameLink[]) {
+  type Saved = { pin: RetryPin; status: PinStatus; exact: string; date: number };
+  const targets = new Map<string, Saved[]>();
+  const pinnedMaps = new Set<string>();
+  const pins = options.list.pins.map((pin) => {
+    const status: PinStatus = { key: pin.key };
+    const key = projectedKey(pin.key, links);
+    if (!key) return status;
+    pinnedMaps.add(key.map);
+    const completionKey = options.list.anyMods ? key.map : key.exact;
+    const saved = { pin, status, exact: key.exact, date: Date.parse(pin.date) };
+    const entries = targets.get(completionKey);
+    if (entries) entries.push(saved);
+    else targets.set(completionKey, [saved]);
+    return status;
+  });
+
+  function record(key: string, { score, date, exact }: ScoredAttempt) {
+    const entries = targets.get(key);
+    if (!entries) return;
+    for (const { pin, status, exact: original, date: pinned } of entries) {
+      // Only the legacy FC report used another attempt when the original was missing.
+      const previous = status.target;
+      const fallback =
+        !options.goal &&
+        !pin.goal &&
+        (!previous || (previous.id !== pin.scoreId && date > Date.parse(previous.date)));
+      if (exact === original && (score.id === pin.scoreId || fallback)) status.target = score;
+      if (
+        date > pinned &&
+        completes(score, pin) &&
+        (!status.completion || date > Date.parse(status.completion.date))
+      ) {
+        status.completion = score;
+        if (!pin.goal) status.fc = score;
+      }
+    }
+  }
+  return { pins, pinnedMaps, record };
+}
+
+export function buildRetryReport(
+  scores: readonly Score[],
+  options: RetryOptions,
+  collection?: CollectionIndex,
+  activeLinks: readonly NameLink[] = [],
+): RetryReport {
+  const matches = collectionMatch(options.collection, collection);
   const bands = new Map<string, SkillBand>();
   const skillMaps: SkillMaps = new Map(),
     currentMaps: SkillMaps = new Map();
   const currentCutoff = options.now - currentDays * day;
   const recentAttempts = new Map<string, { lastClose: number; struggles: number[] }>();
   const families = new Map<string, ReturnType<typeof skillGroup>>();
-  const fcTimes = new Map<string, ScoredAttempt>();
-  const savedTargets = new Map<string, ScoredAttempt>();
-  const wantedKeys = new Set(options.list.pins.map((pin) => pin.key));
-  const requestedIds = new Set(options.list.pins.map((pin) => pin.scoreId));
+  const completed = new Set<string>();
+  const ppHistory = new Map<string, ScoredAttempt[]>();
+  const { pins, pinnedMaps, record } = pinTracker(options, activeLinks);
   const closePlays: ScoredAttempt[] = [];
   const activeCutoff = options.now - recentDays * day;
 
   if (!options.player || options.mode === '') return { bands: [], suggestions: [], pins: [] };
-  for (const score of scores) {
-    if (
-      score.mode !== Number(options.mode) ||
-      !matchesPlayer(score, options.player) ||
-      !score.mapHash
-    )
-      continue;
+  for (const [index, score] of scores.entries()) {
+    if (score.mode !== Number(options.mode) || !matchesPlayer(score, options.player)) continue;
     const date = Date.parse(score.date);
     if (!Number.isFinite(date) || date > options.now) continue;
     const rawMods = String(score.mods) + '|' + (score.modsJson ?? '');
@@ -310,14 +435,16 @@ export function buildRetryReport(scores: readonly Score[], options: RetryOptions
     const map = attemptKey(score, true);
     const completionKey = options.list.anyMods ? map : exact;
     const row = { score, date, exact, map, group: family.key };
-    if (score.fc && date > (fcTimes.get(completionKey)?.date ?? -Infinity))
-      fcTimes.set(completionKey, row);
-    if (wantedKeys.has(exact)) {
-      const previous = savedTargets.get(exact);
-      const requested = requestedIds.has(score.id);
-      if (!previous || requested || (!requestedIds.has(previous.score.id) && date > previous.date))
-        savedTargets.set(exact, row);
-    }
+    record(completionKey, row);
+    if (!score.mapHash) continue;
+    const included = !matches || matches(index);
+    if (options.goal === 'pp') {
+      if (included && Number.isFinite(score.pp)) {
+        const history = ppHistory.get(completionKey);
+        if (history) history.push(row);
+        else ppHistory.set(completionKey, [row]);
+      }
+    } else if (options.goal === 'ss' ? score.ss : score.fc) completed.add(completionKey);
     if (!rated(score)) continue;
     if (!bands.has(family.key))
       bands.set(family.key, { label: family.label, maps: 0, comfortable: null, ceiling: null });
@@ -338,7 +465,8 @@ export function buildRetryReport(scores: readonly Score[], options: RetryOptions
         recentAttempts.set(exact, recent);
       }
     }
-    if (!score.fc && isClose(score) && hasKnownMap(score, options.sample)) closePlays.push(row);
+    if (included && hasKnownMap(score, options.sample) && eligible(score, options.goal))
+      closePlays.push(row);
   }
 
   for (const [group, band] of bands) {
@@ -353,8 +481,20 @@ export function buildRetryReport(scores: readonly Score[], options: RetryOptions
     }
   }
 
-  const pinnedMaps = new Set([...savedTargets.values()].map((row) => row.map));
-  const dismissedMaps = new Set(options.list.dismissed);
+  // Preserve repeat counts, but never recommend a baseline already beaten by
+  // a later play. For simultaneous scores visit the smaller value first.
+  for (const history of ppHistory.values()) {
+    if (history.length < 2) continue;
+    history.sort((a, b) => b.date - a.date || a.score.pp! - b.score.pp!);
+    let best = -Infinity;
+    for (const row of history) {
+      row.improved = best > row.score.pp!;
+      best = Math.max(best, row.score.pp!);
+    }
+  }
+  const dismissedMaps = new Set(
+    options.list.dismissed.map((key) => projectedKey(key, activeLinks)?.map),
+  );
   const attemptsByMap = new Map<string, { rows: ScoredAttempt[]; latest: number }>();
   const manual = options.list.maxStars;
   const manualLimit = manual !== null && Number.isFinite(manual) && manual > 0 ? manual : null;
@@ -366,12 +506,14 @@ export function buildRetryReport(scores: readonly Score[], options: RetryOptions
       struggling.has(row.exact) ||
       pinnedMaps.has(row.map) ||
       dismissedMaps.has(row.map) ||
-      fcTimes.has(options.list.anyMods ? row.map : row.exact)
+      completed.has(options.list.anyMods ? row.map : row.exact)
     )
       continue;
     const band = bands.get(row.group)!;
     const ceiling = Math.min(band.ceiling ?? Infinity, manualLimit ?? Infinity);
-    if (!Number.isFinite(ceiling) || row.score.stars! > ceiling) continue;
+    // A goal can rank sparse histories using observed play quality alone.
+    // Keep the legacy FC report's requirement for a measured or manual limit.
+    if ((!options.goal && !Number.isFinite(ceiling)) || row.score.stars! > ceiling) continue;
     const entry = attemptsByMap.get(row.map);
     if (entry) {
       entry.rows.push(row);
@@ -386,13 +528,14 @@ export function buildRetryReport(scores: readonly Score[], options: RetryOptions
     const attempts = new Map<string, number>();
     for (const row of rows) attempts.set(row.exact, (attempts.get(row.exact) ?? 0) + 1);
     let best: (RetrySuggestion & { rank: number }) | undefined;
-    for (const { score, date, group, exact } of rows) {
+    for (const { score, date, group, exact, improved } of rows) {
+      if (improved) continue;
       const band = bands.get(group)!;
       const ceiling = Math.min(band.ceiling ?? Infinity, manualLimit ?? Infinity);
       const repeat = attempts.get(exact)!;
       const freshness = Math.max(0, 1 - (options.now - date) / (365 * day));
       const gain =
-        score.fcPp !== null && score.pp !== null
+        options.goal !== 'ss' && score.fcPp !== null && score.pp !== null
           ? Math.min(Math.max(score.fcPp - score.pp, 0), 40) / 40
           : 0;
       const fit = Math.max(0, 1 - (ceiling - score.stars!) / 1.5);
@@ -411,7 +554,7 @@ export function buildRetryReport(scores: readonly Score[], options: RetryOptions
           score,
           attempts: repeat,
           lastPlayed: new Date(latest).toISOString(),
-          ceiling,
+          ceiling: Number.isFinite(ceiling) ? ceiling : null,
           manualLimit:
             manualLimit !== null && (band.ceiling === null || manualLimit <= band.ceiling),
           rank,
@@ -424,18 +567,13 @@ export function buildRetryReport(scores: readonly Score[], options: RetryOptions
   return {
     bands: [...bands.values()].sort((a, b) => b.maps - a.maps || a.label.localeCompare(b.label)),
     suggestions: available
-      .sort((a, b) => b.rank - a.rank || b.lastPlayed.localeCompare(a.lastPlayed))
-      .slice(0, maxSuggestions)
+      .sort(
+        (a, b) =>
+          b.rank - a.rank ||
+          b.lastPlayed.localeCompare(a.lastPlayed) ||
+          a.score.id.localeCompare(b.score.id),
+      )
       .map(({ rank: _, ...suggestion }) => suggestion),
-    pins: options.list.pins.map((pin) => {
-      const target = savedTargets.get(pin.key);
-      const completionKey = options.list.anyMods ? target?.map : pin.key;
-      const fc = completionKey ? fcTimes.get(completionKey) : undefined;
-      return {
-        key: pin.key,
-        target: target?.score,
-        fc: fc && fc.date > Date.parse(pin.date) ? fc.score : undefined,
-      };
-    }),
+    pins,
   };
 }

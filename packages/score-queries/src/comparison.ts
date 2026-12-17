@@ -95,10 +95,10 @@ export function groupComparison(scores: Score[], left: string, right: string, mo
   return [...groups.values()];
 }
 
-export function pageComparison(
-  rows: CompareRow[],
-  options: { search: string; includeUnmatched: boolean; page: number; size: number },
-): ComparePage {
+type ComparisonFilter = { search: string; includeUnmatched: boolean };
+type ComparisonPage = { page: number; size: number };
+
+export function prepareComparison(rows: CompareRow[], options: ComparisonFilter) {
   const terms = options.search.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const matches = (score?: Score): boolean => {
     if (!score) return false;
@@ -125,15 +125,23 @@ export function pageComparison(
       (a.a || a.b)!.title.localeCompare((b.a || b.b)!.title) ||
       a.key.localeCompare(b.key),
   );
-  const page = Math.max(0, Math.min(options.page, Math.ceil(included.length / options.size) - 1));
+  return { rows: included, total: included.length, shared, onlyA, onlyB };
+}
+
+export function sliceComparison(
+  result: ReturnType<typeof prepareComparison>,
+  options: ComparisonPage,
+): ComparePage {
+  const page = Math.max(0, Math.min(options.page, Math.ceil(result.total / options.size) - 1));
   return {
-    rows: included.slice(page * options.size, (page + 1) * options.size),
-    total: included.length,
+    ...result,
     page,
-    shared,
-    onlyA,
-    onlyB,
+    rows: result.rows.slice(page * options.size, (page + 1) * options.size),
   };
+}
+
+export function pageComparison(rows: CompareRow[], options: ComparisonFilter & ComparisonPage) {
+  return sliceComparison(prepareComparison(rows, options), options);
 }
 
 export const comparisonModes = ['osu!standard', 'osu!taiko', 'osu!catch', 'osu!mania'];

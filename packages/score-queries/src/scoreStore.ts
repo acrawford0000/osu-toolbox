@@ -6,11 +6,14 @@ import {
   attemptHistory,
   comparisonReferences,
   groupComparison,
-  pageComparison,
+  type pageComparison,
+  prepareComparison,
+  sliceComparison,
 } from './comparison.ts';
 import { demoScores } from './demo.ts';
 import { csv } from './exploration.ts';
 import {
+  clampPage,
   modNames,
   playerChoices,
   playerKey,
@@ -29,6 +32,8 @@ import {
   reassignRetryPins,
   type RetryLists,
   type RetryOptions,
+  type RetryPage,
+  type RetryReport,
 } from './retry.ts';
 
 export type LibraryInfo = Omit<Library, 'scores'>;
@@ -71,14 +76,20 @@ export class ScoreStore {
   private positions = new Map<string, number>();
   private rated = 0;
   private importedPlayers?: PlayerChoice[];
-  private nameLinks: NameLink[] = [];
+  private nameLinks: ReturnType<typeof groupPlayers>['nameLinks'] = [];
   private collection?: CollectionIndex;
   private view?: { key: string; result: ReturnType<typeof prepareQuery> };
-  private comparison?: { key: string; rows: ReturnType<typeof groupComparison> };
+  private comparison?: {
+    key: string;
+    rows: ReturnType<typeof groupComparison>;
+    filtered?: { key: string; result: ReturnType<typeof prepareComparison> };
+  };
+  private retryView?: { key: string; report: RetryReport };
 
   private invalidate() {
     this.view = undefined;
     this.comparison = undefined;
+    this.retryView = undefined;
   }
 
   private replace(scores: Score[], accounts?: PlayerAccount[], links?: NameLink[]) {
@@ -326,15 +337,46 @@ export class ScoreStore {
         rows: groupComparison(scores, query.left, query.right, query.mode),
       };
     }
-    return pageComparison(this.comparison.rows, query);
+    // Only retain the current filter's ordered references. Page changes
+    // should neither sort the collection again nor clone the score records.
+    const filter = JSON.stringify([query.search, query.includeUnmatched]);
+    if (this.comparison.filtered?.key !== filter) {
+      this.comparison.filtered = {
+        key: filter,
+        result: prepareComparison(this.comparison.rows, query),
+      };
+    }
+    return sliceComparison(this.comparison.filtered.result, query);
   }
 
   clearComparison() {
     this.comparison = undefined;
   }
 
-  retry(options: RetryOptions) {
-    return buildRetryReport(this.scores, options);
+  retry({
+    page = 0,
+    size = 20,
+    ...options
+  }: RetryOptions & { page?: number; size?: number }): RetryPage {
+    const key = JSON.stringify(options);
+    if (this.retryView?.key !== key) {
+      const activeLinks = this.nameLinks.filter(
+        (link) => !link.problem && link.to === options.player,
+      );
+      this.retryView = {
+        key,
+        report: buildRetryReport(this.scores, options, this.collection, activeLinks),
+      };
+    }
+    const { suggestions, ...report } = this.retryView.report;
+    const total = suggestions.length;
+    page = clampPage(page, total, size);
+    return {
+      ...report,
+      total,
+      page,
+      suggestions: suggestions.slice(page * size, (page + 1) * size),
+    };
   }
 
   export(filters: Filters, drill: Drill | null, romanized: boolean) {

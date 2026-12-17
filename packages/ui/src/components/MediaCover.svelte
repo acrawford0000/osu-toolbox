@@ -18,7 +18,7 @@
     rating?: string;
     tag?: string;
     actions?: Snippet;
-    size?: 'thumb' | 'card' | 'hero' | 'compact' | 'banner' | 'preview';
+    size?: 'thumb' | 'tile' | 'card' | 'hero' | 'compact' | 'banner' | 'preview';
   } = $props();
   let failed = $state('');
 </script>
@@ -28,6 +28,7 @@
     'relative isolate flex min-w-0 overflow-hidden bg-sidebar text-media-ink text-left',
     size === 'thumb' ? 'w-16 h-11 shrink-0 rounded-md' : 'flex-col',
     size !== 'thumb' && size !== 'preview' && 'justify-end',
+    size === 'tile' && 'size-full rounded-lg',
     size === 'hero' && 'h-[164px]',
     size === 'banner' && 'min-h-32 rounded-xl p-5 sm:p-6',
     size === 'preview' && 'min-h-32 justify-center px-5 py-4',
@@ -83,7 +84,7 @@
       </span>
       <span class="flex flex-wrap gap-2 text-foreground">{@render actions?.()}</span>
     </span>
-  {:else if size !== 'thumb'}
+  {:else if size !== 'thumb' && size !== 'tile'}
     <span
       class="absolute inset-0 -z-10 bg-linear-to-t from-media-shade/95 via-media-shade/65 via-35% to-transparent"
     ></span>

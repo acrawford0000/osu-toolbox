@@ -58,6 +58,11 @@
       filters: view?.filters,
       playerB: view?.playerB,
       offset: view?.page,
+      goal: view?.retryGoal,
+      unmatched: view?.unmatched,
+      compareList: view?.compareList,
+      retrySize: view?.retrySize,
+      compareSize: view?.compareSize,
       selected: view?.selectedId,
       details: view?.details,
       rank: view?.detailRank,
@@ -76,11 +81,25 @@
       if (
         view.section !== screen.section ||
         view.filters !== screen.filters ||
-        view.page !== screen.offset
+        view.page !== screen.offset ||
+        view.playerB !== screen.playerB ||
+        (screen.section === 'compare' && view.unmatched !== screen.unmatched) ||
+        (screen.section === 'retry' && view.retryGoal !== screen.goal)
       ) {
         view.section = screen.section;
         view.restorePlayers(screen.filters, screen.playerB ?? '');
-        void view.refresh(screen.offset, screen.selected);
+        let offset = screen.offset ?? 0;
+        if (screen.section === 'compare') {
+          view.unmatched = screen.unmatched ?? false;
+          view.compareList = screen.compareList ?? false;
+          offset = Math.floor(
+            (offset * (screen.compareSize ?? view.compareSize)) / view.compareSize,
+          );
+        } else if (screen.section === 'retry') {
+          view.retryGoal = screen.goal ?? 'pp';
+          offset = Math.floor((offset * (screen.retrySize ?? view.retrySize)) / view.retrySize);
+        }
+        void view.refresh(offset, screen.selected);
       }
     },
   });

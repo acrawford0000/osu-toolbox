@@ -122,6 +122,11 @@ export class LibrarySession {
         next.size = old.size;
         next.table = old.table;
         next.section = old.section;
+        next.compareSize = old.compareSize;
+        next.retrySize = old.retrySize;
+        next.compareList = old.compareList;
+        next.retryGoal = old.retryGoal;
+        next.unmatched = old.unmatched;
         next.restorePlayers(old.filters, old.playerB);
       }
       await next.refresh(preserve ? old?.page : 0, preserve ? old?.selectedId : '');

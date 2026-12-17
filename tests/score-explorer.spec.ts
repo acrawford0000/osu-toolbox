@@ -132,7 +132,10 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await button(page, 'Pin for retry').click();
       await page.keyboard.press('Escape');
       await page.getByRole('button', { name: /Retry list/ }).click();
-      await expect(page.getByText('Afterglow · Beyond')).toBeVisible();
+      await expect(page.getByRole('button', { name: /^Pin .* · / }).first()).toBeVisible();
+      const pinned = page.getByRole('region', { name: 'Pinned plays' });
+      await expect(pinned.getByText('Afterglow')).toBeVisible();
+      await expect(pinned.getByText('Beyond · Kinu')).toBeVisible();
       await button(page, 'Open play').click();
       await expect(dialog).toContainText('Afterglow');
       await page.keyboard.press('Escape');
@@ -141,6 +144,8 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await expect(page.getByRole('table', { name: 'Monthly progress' })).toContainText('2026-10');
       await button(page, 'Compare players').click();
       await button(page, 'Include unmatched').click();
+      await expect(button(page, 'Cards')).toHaveAttribute('aria-pressed', 'true');
+      await button(page, 'List').click();
       await expect(page.getByRole('table', { name: 'Player comparisons' })).toContainText(
         'Afterglow',
       );
@@ -559,10 +564,10 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await expect(collection).toHaveValue('');
       await expect(mode).toBeDisabled();
       await collection.selectOption('sample-night');
-      await expect(dialog).toContainText('1 matching play');
+      await expect(dialog).toContainText('2 matching plays');
       await button(page, 'Done').click();
-      await expect(cards).toHaveCount(1);
-      await expect(cards.first()).toContainText('Scarlet Vow');
+      await expect(cards).toHaveCount(2);
+      await expect(cards).toContainText(['Scarlet Vow', 'Scarlet Vow']);
     },
   );
 }

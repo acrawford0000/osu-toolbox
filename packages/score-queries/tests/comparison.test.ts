@@ -10,6 +10,7 @@ import {
   pageComparison,
 } from '../src/comparison.ts';
 import type { Score } from '../src/model.ts';
+import { ScoreStore } from '../src/scoreStore.ts';
 
 const base: Score = {
   ...demoScores()[1]!,
@@ -125,6 +126,33 @@ describe('shared map comparison', () => {
     const all = pageComparison(pairs, { search: '', includeUnmatched: true, size: 2, page: 20 });
     assert.partialDeepStrictEqual(all, { total: 4, page: 1 });
     assert.equal(all.rows.length, 2);
+  });
+
+  it('keeps ordering across pages and refreshes counts when filters or scores change', () => {
+    const store = new ScoreStore();
+    const first = row('first', { title: 'Slow', pp: 110 });
+    const other = { player: 'Rival', playerId: 84 };
+    const second = row('second', { title: 'Fast', mapHash: 'b'.repeat(32), pp: 210 });
+    store.closed([first, { ...first, ...other, id: 'match' }, second]);
+    const request = {
+      left: 'id:42',
+      right: 'id:84',
+      mode: '0',
+      search: '',
+      includeUnmatched: true,
+      size: 1,
+      page: 0,
+    };
+    assert.equal(store.compare(request).rows[0]?.a?.id, 'second');
+    assert.equal(store.compare({ ...request, page: 1 }).rows[0]?.a?.id, 'first');
+    assert.equal(store.compare({ ...request, size: 2 }).rows.length, 2);
+    assert.equal(store.compare({ ...request, search: 'slow' }).onlyA, 0);
+    assert.equal(store.compare({ ...request, includeUnmatched: false }).total, 1);
+    store.closed([second, { ...second, ...other, id: 'replacement' }]);
+    assert.equal(
+      store.compare({ ...request, includeUnmatched: false }).rows[0]?.b?.id,
+      'replacement',
+    );
   });
 
   it('searches both players’ metadata and falls back to accuracy for uncomputed scores', () => {

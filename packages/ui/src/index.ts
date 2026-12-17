@@ -38,3 +38,7 @@ export { default as Modal } from './components/Modal.svelte';
 export { default as AudioPlayer } from './components/AudioPlayer.svelte';
 export { playback } from './components/playback.svelte';
 export type { MusicLibrary, CollectionInfo, Song, SongQuery, SongPage } from './music';
+export { default as ComparisonPanel } from './components/ComparisonPanel.svelte';
+export { default as ComparisonRow } from './components/ComparisonRow.svelte';
+export { default as SplitCollection } from './components/SplitCollection.svelte';
+export { default as MediaRow } from './components/MediaRow.svelte';

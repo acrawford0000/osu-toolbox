@@ -109,6 +109,29 @@ export function preview() {
       stars: +(5.88 - i * 0.032).toFixed(2),
     };
   });
+  // Let the sample exercise paired paging, both winners and neutral results.
+  // Keep the same revision, mode and settings as the corresponding Nori score.
+  const opponents = [...hits.slice(1), ...history.slice(0, 24)].map((s, i): Score => {
+    const points = [317.6, 285.7, 298.5, 280.9, 310.2, 272.8, 266.6];
+    const pp = points[i] ?? (i === 8 ? null : Number((s.pp! + ((i % 5) - 2) * 4.2).toFixed(1)));
+    const ahead = pp !== null && pp > s.pp!;
+    const misses = ahead ? i % 2 : 2;
+    const total = s.n300 + s.n100 + s.n50 + s.misses;
+    const n100 = Math.max(1, s.n100 + (ahead ? -3 : 4));
+    return {
+      ...s,
+      id: 'rin-' + s.id,
+      player: 'Rin',
+      date: new Date(Date.parse(s.date) - 3_600_000).toISOString(),
+      n100,
+      n300: total - n100 - s.n50 - misses,
+      misses,
+      accuracy: 100 * (1 - (misses + (2 * n100) / 3 + (5 * s.n50) / 6) / total),
+      combo: ahead ? Math.min(s.maxCombo!, s.combo + 78) : s.combo - 34,
+      pp,
+      fcPp: pp === null ? null : s.fcPp,
+    };
+  });
   return [
     ...hits,
     ...history,
@@ -122,6 +145,7 @@ export function preview() {
       pp: 281.5,
     },
     { ...previous, id: 'other-player', player: 'Rin', pp: 290.3 },
+    ...opponents,
     ...more,
   ];
 }

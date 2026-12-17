@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { Worker } from 'node:worker_threads';
-import { defaultFilters, type ScoreReply, type ScoreRequest } from '../src/index.ts';
+import {
+  defaultFilters,
+  emptyRetryList,
+  type ScoreReply,
+  type ScoreRequest,
+} from '../src/index.ts';
 import { demoScores } from '../src/demo.ts';
 
 test(
@@ -52,6 +57,30 @@ test(
     assert.ok('error' in unknown);
     const lookup = await send({ id: 5, method: 'lookup', args: [['demo-0']] });
     assert.deepEqual(lookup, { id: 5, value: [rows[0]] });
+
+    const retry = await send({
+      id: 9,
+      method: 'retry',
+      args: [
+        {
+          player: 'name:sample player',
+          mode: '0',
+          sample: true,
+          goal: 'pp',
+          list: emptyRetryList,
+          now: Date.UTC(2026, 11, 14),
+          size: 2,
+          page: 1,
+        },
+      ],
+    });
+    assert.partialDeepStrictEqual(retry, {
+      value: {
+        page: 1,
+        total: 8,
+        suggestions: [{ score: { id: 'demo-85' } }, { score: { id: 'demo-92' } }],
+      },
+    });
 
     const collection = { id: 'a', revision: 'r1', label: 'Practice', exclude: false };
     const mapHash = '00000000000000000000000000000001';

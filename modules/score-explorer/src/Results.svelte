@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import {
     Button,
-    Field,
+    Modal,
     HistoryChart,
     LabelValue,
     Icon,
@@ -15,13 +15,27 @@
     StateView,
     Table,
   } from '@osu-toolbox/ui';
-  import { scoreMods, type Score } from '@osu-toolbox/score-queries';
+  import { type Score } from '@osu-toolbox/score-queries';
   import type { LibrarySession } from './library.svelte';
-  import type { Workspace } from './workspace.svelte';
+  import { resultSizes, type Workspace } from './workspace.svelte';
   import { pp, acc, modes } from './play';
   import Actions from './Actions.svelte';
   import Filters from './Filters.svelte';
   import Plays from './Plays.svelte';
+  import Attempt from './Attempt.svelte';
+  import Retry from './Retry.svelte';
+  import Compare from './Compare.svelte';
+  let modal = $state<Modal>();
+  const sizes = resultSizes.map((size) => ({ value: String(size), label: size + ' per page' }));
+  async function step(delta: number) {
+    await view.step(delta);
+    await tick();
+    modal?.resetScroll(document.activeElement === document.body);
+  }
+  function showAttempt(score: Score) {
+    view.showDetails(score);
+    modal?.resetScroll(true);
+  }
   let {
     view,
     session,
@@ -71,9 +85,6 @@
       .slice(offset * 18, offset * 18 + 18),
   );
   let visiblePeriods = $derived(new Set(visiblePoints.map((p) => p.period)));
-  let rows = $derived(view.comparison);
-  let left = $derived(choices.find((p) => p.value === view.filters.player)?.label ?? 'Player A');
-  let right = $derived(choices.find((p) => p.value === view.playerB)?.label ?? 'Player B');
   function shortcut(e: KeyboardEvent) {
     if (
       e.defaultPrevented ||
@@ -90,10 +101,6 @@
       search.focus();
     }
   }
-  function switchPlayer(value: string) {
-    if (view.playerB === value) view.playerB = view.filters.player;
-    view.patch({ player: value });
-  }
 </script>
 
 <svelte:window onkeydown={shortcut} />
@@ -102,9 +109,52 @@
     {#if view.section === 'scores'}
       <Actions {session} {view} />
     {:else}
-      <Button variant="outline" onclick={() => view.sectionTo('scores')}>
-        <Icon name="ArrowLeft" />Back to scores
-      </Button>
+      <Layout kind="row">
+        {#if view.section === 'retry'}
+          <Select
+            compact
+            label="Player"
+            icon="UserRound"
+            options={choices}
+            bind:value={() => view.filters.player, (player) => view.patch({ player })}
+          />
+          <Select
+            compact
+            label="Mode"
+            options={modes.slice(1)}
+            bind:value={() => view.filters.mode, (mode) => view.patch({ mode })}
+          />
+        {/if}
+        <Button variant="outline" onclick={() => view.sectionTo('scores')}>
+          <Icon name="ArrowLeft" />Back to scores
+        </Button>
+        {#if view.section === 'compare'}
+          <Select
+            compact
+            label="Results per page"
+            options={sizes}
+            bind:value={() => String(view.compareSize), (v) => view.changeResultSize(Number(v))}
+          />
+          <Layout kind="group">
+            <Button
+              size="sm"
+              variant={view.compareList ? 'ghost' : 'secondary'}
+              aria-pressed={!view.compareList}
+              onclick={() => view.changeComparison(false)}
+            >
+              <Icon name="LayoutGrid" size={14} />Cards
+            </Button>
+            <Button
+              size="sm"
+              variant={view.compareList ? 'secondary' : 'ghost'}
+              aria-pressed={view.compareList}
+              onclick={() => view.changeComparison(true)}
+            >
+              <Icon name="Table2" size={14} />List
+            </Button>
+          </Layout>
+        {/if}
+      </Layout>
     {/if}
   {/snippet}
 </PageHeader>
@@ -123,7 +173,7 @@
 {#if view.notice}<Note live>{view.notice}</Note>{/if}
 {#if view.section === 'scores'}
   <Filters {view} bind:search bind:this={filters} />
-{:else if view.filters.collection && view.section !== 'retry'}
+{:else if view.filters.collection}
   <Layout kind="row">
     <Button
       variant="secondary"
@@ -150,126 +200,11 @@
     {/snippet}
   </StateView>
 {:else if view.section === 'scores'}
-  <Plays {view} {play} reset={() => filters?.reset()} />
+  <Plays {view} reset={() => filters?.reset()} />
 {:else if view.section === 'retry'}
-  <Note>
-    Pin plays from their details to revisit them here. Mark them complete when you’re done.
-  </Note>
-  {#if !view.pins.length}
-    <StateView title="No pinned plays yet" description="Select a play and choose Pin for retry." />
-  {:else}
-    <Panel title="Pinned plays">
-      {#each view.pins as { scope, pin } (scope + pin.key)}
-        <Layout kind="between">
-          <Layout kind="tight">
-            <strong>{pin.title} · {pin.difficulty}</strong><Note>
-              {pin.date.slice(0, 10)} · {pin.done ? 'Completed' : 'To retry'}
-            </Note>
-          </Layout>
-          <Layout kind="row">
-            <Button variant="outline" onclick={() => view.find(pin.scoreId)}>Open play</Button>
-            <Button variant="secondary" onclick={() => view.updateList(scope, pin.key, true)}>
-              {pin.done ? 'Undo' : 'Mark complete'}
-            </Button>
-            <Button
-              variant="ghost"
-              aria-label={'Unpin ' + pin.title}
-              onclick={() => view.updateList(scope, pin.key)}
-            >
-              <Icon name="Trash2" />
-            </Button>
-          </Layout>
-        </Layout>
-      {/each}
-    </Panel>
-  {/if}
+  <Retry {view} {sizes} />
 {:else if view.section === 'compare'}
-  {#if choices.length < 2}<StateView
-      title="Two players needed"
-      description="Import scores from another player to compare their best plays."
-    />
-  {:else}
-    <Layout kind="grid">
-      <Select
-        label="First player"
-        options={choices}
-        bind:value={() => view.filters.player, switchPlayer}
-      />
-      <Select
-        label="Second player"
-        options={choices.filter((p) => p.value !== view.filters.player)}
-        bind:value={
-          () => view.playerB,
-          (v) => {
-            view.playerB = v;
-            void view.refresh();
-          }
-        }
-      />
-      <Select
-        label="Mode"
-        options={modes}
-        bind:value={() => view.filters.mode, (mode) => view.patch({ mode })}
-      />
-      <Field
-        label="Search comparisons"
-        type="search"
-        bind:ref={search}
-        bind:value={() => view.filters.search, (search) => view.patch({ search }, true)}
-      />
-    </Layout>
-    <Layout kind="between">
-      <Note>
-        Best PP on the same map revision, ruleset and settings. {rows?.shared ?? 0} shared · {rows?.onlyA ??
-          0} only for {left} · {rows?.onlyB ?? 0} only for {right}.
-      </Note>
-      <Button
-        variant="outline"
-        aria-pressed={view.unmatched}
-        onclick={() => {
-          view.unmatched = !view.unmatched;
-          void view.refresh();
-        }}
-      >
-        {view.unmatched ? 'Show shared only' : 'Include unmatched'}
-      </Button>
-    </Layout>
-    {#if rows?.total}
-      <Table.Root aria-label="Player comparisons">
-        <Table.Header>
-          <Table.Row>
-            {#each ['Beatmap', 'Mods', left + ' PP', right + ' PP', left + ' accuracy', right + ' accuracy'] as field, i (i)}<Table.Head
-                scope="col"
-              >
-                {field}
-              </Table.Head>{/each}
-          </Table.Row>
-        </Table.Header>
-        <Table.Body>
-          {#each rows.rows as r (r.key)}
-            {@const s = r.a ?? r.b}
-            {#if s}
-              <Table.Row>
-                <Table.Cell wrap>
-                  <strong>{s.title}</strong> · {s.difficulty}
-                </Table.Cell><Table.Cell>{scoreMods(s)}</Table.Cell>
-                <Table.Cell numeric>{pp(r.a?.pp ?? null)}</Table.Cell><Table.Cell numeric>
-                  {pp(r.b?.pp ?? null)}
-                </Table.Cell>
-                <Table.Cell numeric>{acc(r.a?.accuracy ?? null)}</Table.Cell><Table.Cell numeric>
-                  {acc(r.b?.accuracy ?? null)}
-                </Table.Cell>
-              </Table.Row>
-            {/if}
-          {/each}
-        </Table.Body>
-      </Table.Root>
-      <Pager page={rows.page} size={10} total={rows.total} change={(p) => view.refresh(p)} />
-    {:else if !view.loading}<StateView
-        title="No comparisons"
-        description="Try including unmatched scores or choosing another player."
-      />{/if}
-  {/if}
+  <Compare {view} bind:search />
 {:else}
   <Layout kind="grid">
     <Select
@@ -407,3 +342,62 @@
       description="Try a different mode or clear your search filters."
     />{/if}
 {/if}
+
+<Modal
+  title="Play details"
+  description={view.details
+    ? view.details.title + ' · ' + view.details.difficulty
+    : 'Selected play'}
+  bind:this={modal}
+  bind:open={
+    () => !!view.details,
+    (open) => {
+      if (!open) view.showDetails();
+    }
+  }
+  returnFocus={() => view.detailTrigger()}
+>
+  {#snippet actions()}
+    {#if view.detailRank >= 0}
+      <Layout kind="line">
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Previous play"
+          disabled={view.detailRank === 0}
+          onclick={() => step(-1)}
+        >
+          <Icon name="ChevronLeft" />
+        </Button>
+        <LabelValue size="tiny" tone="muted">
+          {view.detailRank + 1} / {view.result?.total}
+        </LabelValue>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Next play"
+          disabled={view.detailRank + 1 >= (view.result?.total ?? 0)}
+          onclick={() => step(1)}
+        >
+          <Icon name="ChevronRight" />
+        </Button>
+      </Layout>
+    {:else if view.section === 'scores' && view.selected}
+      <Button
+        size="sm"
+        variant="ghost"
+        onclick={() => {
+          if (view.selected) view.inspect(view.selected);
+          modal?.resetScroll(true);
+        }}
+      >
+        <Icon name="ArrowLeft" />Back to result
+      </Button>
+    {/if}
+  {/snippet}
+  {#if view.details}
+    {#key view.details.id}
+      <Attempt s={view.details} {view} {play} {showAttempt} />
+    {/key}
+  {/if}
+</Modal>

@@ -58,7 +58,7 @@
     ['PP if FC', 'fcPp', 1, ''],
   ] as const;
   const headingId = $props.id();
-  let onPage = $derived(view.result?.ids.includes(s.id));
+  let onPage = $derived(view.section === 'scores' && view.result?.ids.includes(s.id));
   let extraArtwork = $state<string>();
   let extraReplay = $state<{ available: string[]; warning: boolean }>();
   let available = $derived((onPage ? view.local : extraReplay?.available)?.includes(s.id) ?? false);
@@ -84,7 +84,7 @@
           if (active) extraReplay = { available: [], warning: true };
         },
       );
-      if (s.hasArtwork) {
+      if (s.hasArtwork && !view.artwork[s.id]) {
         void desktop
           .artwork(s.id)
           .then((bytes) => {

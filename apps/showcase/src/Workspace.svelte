@@ -1,6 +1,10 @@
 <script lang="ts">
   import {
     Collection,
+    ComparisonPanel,
+    ComparisonRow,
+    SplitCollection,
+    MediaRow,
     MediaCard,
     MediaCover,
     Pager,
@@ -17,6 +21,7 @@
   let selected = $state(1);
   let limit = $state<number | null>(null);
   let detail = $state(true);
+  let saved = $state(false);
 </script>
 
 {#snippet inspector()}
@@ -106,4 +111,64 @@
         }}
       />{/snippet}
   </Collection>
+</Panel>
+
+<Panel title="Paired results">
+  <ComparisonPanel label="Two plays">
+    <ComparisonRow
+      heading="Afterglow"
+      byline="Kinu · Beyond"
+      left={{
+        name: 'Nori',
+        label: 'Player 1',
+        lead: '+18.1 pp',
+        metrics: [
+          { label: 'PP', value: '308.4' },
+          { label: 'Accuracy', value: '98.61%' },
+        ],
+      }}
+      right={{
+        name: 'Rin',
+        label: 'Player 2',
+        metrics: [
+          { label: 'PP', value: '290.3' },
+          { label: 'Accuracy', value: '97.90%' },
+        ],
+      }}
+    />
+  </ComparisonPanel>
+</Panel>
+
+<Panel title="Suggested and saved">
+  <SplitCollection label="Suggestions" sideLabel="Saved items" compact>
+    {#snippet heading()}<strong>Suggestions</strong>{/snippet}
+    <MediaRow heading="Sea of Glass" byline="Mori & Lua · Tidal Shift" tag="DT">
+      {#snippet actions()}<Button
+          size="sm"
+          variant="secondary"
+          disabled={saved}
+          onclick={() => {
+            saved = true;
+          }}
+        >
+          {saved ? 'Saved' : 'Save'}
+        </Button>{/snippet}
+    </MediaRow>
+    {#snippet sideHeading()}<strong>Saved items</strong>{/snippet}
+    {#snippet side()}
+      {#if saved}
+        <MediaRow heading="Sea of Glass" byline="Tidal Shift">
+          {#snippet actions()}<Button
+              size="sm"
+              variant="outline"
+              onclick={() => {
+                saved = false;
+              }}
+            >
+              Remove
+            </Button>{/snippet}
+        </MediaRow>
+      {:else}<Note>Save a suggestion to keep it here.</Note>{/if}
+    {/snippet}
+  </SplitCollection>
 </Panel>

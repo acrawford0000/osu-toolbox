@@ -4,6 +4,9 @@ import {
   findRetryPin,
   playerKey,
   readRetryLists,
+  retryScope,
+  type RetryGoal,
+  type RetryPage,
   writeRetryLists,
   pinRetry,
   emptyRetryList,
@@ -29,6 +32,11 @@ export type Section = 'scores' | 'progress' | 'compare' | 'retry';
 
 // Keep each visible page within the desktop replay lookup limit (100 scores).
 export const pageSizes = [12, 24, 36, 48, 72, 96];
+export const resultSizes = [10, 20, 30, 40, 50];
+function resultSize(key: string) {
+  const value = Number(storage.get(key));
+  return resultSizes.includes(value) ? value : 20;
+}
 function pageSize() {
   const saved = Number(storage.get('size'));
   return pageSizes.includes(saved) ? saved : 36;
@@ -81,6 +89,29 @@ export class Workspace {
   playerB = $state('');
   comparison = $state.raw<ComparePage>();
   unmatched = $state(false);
+  compareSize = $state(resultSize('compareSize'));
+  compareList = $state(storage.get('compareLayout') === 'list');
+  retrySize = $state(resultSize('retrySize'));
+  retryGoal = $state<RetryGoal>('pp');
+  retry = $state.raw<RetryPage>();
+  private readonly retryDate: number;
+  private comparisonKey = '';
+  private retryKey = '';
+  private opener?: HTMLElement;
+  // A linked account's pins retain their original scope and notes. The worker
+  // resolves these against the same combined player used for ranking.
+  retryScopes = $derived.by(() => {
+    const { player, mode } = this.filters;
+    const aliases = this.summary.nameLinks
+      .filter((l) => !l.problem && l.to === player)
+      .map((l) => l.from);
+    return [player, ...aliases].map((key) => retryScope(key, mode, this.sample));
+  });
+  activePins = $derived(
+    this.retryScopes.flatMap((scope) =>
+      (this.lists[scope]?.pins ?? []).map((pin) => ({ scope, pin })),
+    ),
+  );
   metric = $state<Metric>('pp');
   bucket = $state<Query['bucket']>('month');
   unique = $state(false);
@@ -115,12 +146,18 @@ export class Workspace {
     this.client = client;
     this.collections = new ScoreCollections(client, kind === 'sample');
     this.kind = kind;
+    // The fictional library has a fixed last session. Keep its recency model
+    // stable even when previewing it years later.
+    this.retryDate = kind === 'sample' ? Date.UTC(2026, 9, 19) : Date.now();
     this.summary = $state.raw(summary);
     this.calculator = calculator;
     this.desktop = kind === 'managed' ? desktop : undefined;
     if (kind === 'sample')
       this.filters = { ...defaultFilters, player: 'name:nori', preset: 'oneMiss' };
-    this.playerB = summary.players.find((p) => p.value !== this.filters.player)?.value ?? '';
+    this.playerB =
+      kind === 'sample'
+        ? 'name:rin'
+        : (summary.players.find((p) => p.value !== this.filters.player)?.value ?? '');
   }
   dispose() {
     this.disposed = true;
@@ -133,46 +170,56 @@ export class Workspace {
     this.client.close();
     this.releaseImages();
   }
-  private releaseImages() {
-    for (const url of Object.values(this.artwork))
-      if (url.startsWith('blob:')) URL.revokeObjectURL(url);
-    this.artwork = {};
+  private releaseImages(visible: readonly Score[] = []) {
+    const keep = new Set(visible.map((s) => s.id));
+    const retained: Record<string, string> = {};
+    for (const [id, url] of Object.entries(this.artwork)) {
+      if (keep.has(id)) retained[id] = url;
+      else if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+    }
+    this.artwork = retained;
   }
-  private async media(rows: Score[]) {
+  private async media(rows: Score[], covers = rows) {
     const job = ++this.mediaId;
     this.local = [];
-    this.remote = undefined;
+    if (!this.details) this.remote = undefined;
     this.replayWarning = false;
     this.checking = false;
-    this.releaseImages();
+    // A pin moves the existing cover between columns. Keep its object URL
+    // and the rest of this page's covers instead of decoding them all again.
+    this.releaseImages(this.details ? [...covers, this.details] : covers);
     if (this.kind === 'sample') {
       this.artwork = Object.fromEntries(
-        rows.map((s) => [s.id, illustration(s)]).filter((pair) => pair[1]),
+        covers.map((s) => [s.id, illustration(s)]).filter((pair) => pair[1]),
       );
     }
     const desktop = this.desktop;
     if (!desktop || !rows.length) return;
-    const ids = rows.map((s) => s.id);
-    this.checking = true;
+    const ids = [...new Set(rows.map((s) => s.id))].slice(0, 100);
     void desktop.prioritize(ids).catch(() => {
       /* Prioritization is optional during a scan. */
     });
-    void desktop
-      .replays(ids)
-      .then((result) => {
-        if (job === this.mediaId) {
-          this.local = result.available;
-          this.replayWarning = result.warning;
-        }
-      })
-      .catch(() => {
-        if (job === this.mediaId) this.replayWarning = true;
-      })
-      .finally(() => {
-        if (job === this.mediaId) this.checking = false;
-      });
+    // Replay indicators only appear in Explore. Other sections check the
+    // single requested play when opening its detail dialog.
+    if (this.section === 'scores') {
+      this.checking = true;
+      void desktop
+        .replays(ids)
+        .then((result) => {
+          if (job === this.mediaId) {
+            this.local = result.available;
+            this.replayWarning = result.warning;
+          }
+        })
+        .catch(() => {
+          if (job === this.mediaId) this.replayWarning = true;
+        })
+        .finally(() => {
+          if (job === this.mediaId) this.checking = false;
+        });
+    }
     // At most two artwork reads in flight. Only this page owns object URLs.
-    const pending = rows.filter((s) => s.hasArtwork);
+    const pending = covers.slice(0, 100).filter((s) => s.hasArtwork && !this.artwork[s.id]);
     const read = async () => {
       while (job === this.mediaId && pending.length) {
         const s = pending.shift()!;
@@ -226,7 +273,16 @@ export class Workspace {
     this.selectedId = score.id;
     this.showDetails(score, this.page * this.size + (this.result?.ids.indexOf(score.id) ?? 0));
   }
+  detailTrigger() {
+    if (this.section === 'scores') return document.getElementById('play-' + this.selectedId);
+    return this.opener?.isConnected ? this.opener : document.getElementById('main');
+  }
   showDetails(score?: Score, rank = -1) {
+    if (score && !this.details) {
+      this.opener =
+        document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+      this.anyMods = false;
+    }
     this.navigationId++;
     this.details = score;
     this.detailRank = rank;
@@ -273,7 +329,6 @@ export class Workspace {
     this.error = '';
     this.collectionError = '';
     try {
-      if (this.section === 'retry') return;
       const collection = this.filters.collection;
       if (collection) {
         try {
@@ -288,8 +343,46 @@ export class Workspace {
         }
         if (job !== this.queryId) return;
       }
+      if (this.section === 'retry') {
+        const { player, mode } = this.filters;
+        const key = JSON.stringify([player, mode, collection, this.retryGoal]);
+        if (key !== this.retryKey) this.retry = undefined;
+        this.retryKey = key;
+        const pins = this.activePins.map(({ pin }) => pin);
+        const list = this.lists[this.retryScopes[0]!] ?? emptyRetryList;
+        const result = await this.client.request('retry', {
+          player,
+          mode,
+          sample: this.sample,
+          now: this.retryDate,
+          goal: this.retryGoal,
+          page,
+          size: this.retrySize,
+          collection,
+          list: { ...list, pins },
+        });
+        if (job !== this.queryId) return;
+        this.retry = result;
+        this.page = result.page;
+        void this.media(
+          [
+            ...result.suggestions.map((row) => row.score),
+            ...result.pins.flatMap((row) => (row.target ? [row.target] : [])),
+          ].slice(0, 100),
+        );
+        return;
+      }
       if (this.section === 'compare') {
-        this.comparison = undefined;
+        const key = JSON.stringify([
+          this.filters.player,
+          this.playerB,
+          this.filters.mode,
+          collection,
+          this.filters.search,
+          this.unmatched,
+        ]);
+        if (this.comparisonKey !== key) this.comparison = undefined;
+        this.comparisonKey = key;
         const result = await this.client.request('compare', {
           collection,
           left: this.filters.player,
@@ -298,9 +391,16 @@ export class Workspace {
           search: this.filters.search,
           includeUnmatched: this.unmatched,
           page,
-          size: 10,
+          size: this.compareSize,
         });
-        if (job === this.queryId) this.comparison = result;
+        if (job !== this.queryId) return;
+        this.comparison = result;
+        this.page = result.page;
+        void this.media(
+          result.rows.flatMap((row) => [row.a, row.b].filter((s): s is Score => !!s)),
+          // Both plays use the same revision. Each pair displays one cover.
+          result.rows.flatMap(({ a, b }) => (a?.hasArtwork ? a : (b ?? a ?? []))),
+        );
         return;
       }
       const result = await this.query(page, this.size);
@@ -320,6 +420,7 @@ export class Workspace {
     }
   }
   private clearResults() {
+    this.retry = undefined;
     this.comparison = undefined;
     this.result = undefined;
     void this.media([]);
@@ -331,8 +432,7 @@ export class Workspace {
   restorePlayers(filters: Filters, second: string) {
     const players = this.summary.players;
     let player = this.resolvePlayer(filters.player);
-    if (!player && (this.section === 'compare' || this.section === 'progress'))
-      player = players[0]?.value ?? '';
+    if (!player && this.section !== 'scores') player = players[0]?.value ?? '';
     this.filters = { ...filters, player };
     const other = this.resolvePlayer(second);
     this.playerB =
@@ -385,11 +485,33 @@ export class Workspace {
     storage.set('size', String(size));
     void this.refresh(Math.floor(rank / size));
   }
+  changeResultSize(size: number) {
+    const key = this.section === 'retry' ? 'retrySize' : 'compareSize';
+    if (!resultSizes.includes(size) || this[key] === size) return;
+    const anchor = this.page * this[key];
+    this[key] = size;
+    storage.set(key, String(size));
+    void this.refresh(Math.floor(anchor / size));
+  }
+  changeComparison(list: boolean) {
+    this.compareList = list;
+    storage.set('compareLayout', list ? 'list' : 'cards');
+  }
+  changeGoal(goal: RetryGoal) {
+    if (this.retryGoal === goal) return;
+    this.retryGoal = goal;
+    void this.refresh();
+  }
   sectionTo(section: Section) {
     this.section = section;
     this.notice = '';
-    if (section === 'compare' || section === 'progress') {
-      const player = this.filters.player || this.summary.players[0]?.value || '';
+    this.page = 0;
+    if (section !== 'scores') {
+      const player =
+        this.filters.player ||
+        (section === 'retry' && this.selected ? playerKey(this.selected) : '') ||
+        this.summary.players[0]?.value ||
+        '';
       this.filters = {
         ...this.filters,
         player,
@@ -399,28 +521,6 @@ export class Workspace {
         this.playerB = this.summary.players.find((p) => p.value !== player)?.value ?? '';
     }
     void this.refresh();
-  }
-  async find(id: string) {
-    try {
-      const [s] = await this.client.request('lookup', [id]);
-      if (!s) {
-        this.error = 'This play is not in the open library.';
-        return;
-      }
-      this.section = 'scores';
-      this.filters = {
-        ...defaultFilters,
-        player: playerKey(s),
-        mode: String(s.mode),
-        search: s.mapHash || s.title,
-      };
-      const rank = await this.client.request('rank', this.filters, id);
-      if (this.disposed) return;
-      await this.refresh(Math.floor(Math.max(rank, 0) / this.size), id);
-      if (!this.disposed && this.selected?.id === id) this.inspect(this.selected);
-    } catch {
-      this.error = 'Could not open that play.';
-    }
   }
   save(name: string) {
     this.saved = [
@@ -446,21 +546,30 @@ export class Workspace {
       : list.pins.filter((p) => p.key !== key);
     this.setLists({ ...this.lists, [scope]: { ...list, pins } });
   }
+  pinSuggestion(score: Score) {
+    if (this.pinned(score)) return;
+    return this.setLists(pinRetry(this.lists, score, this.sample, this.retryGoal));
+  }
   togglePin(s: Score) {
     const pin = findRetryPin(this.lists, s, this.sample, this.summary.nameLinks);
     if (pin) this.updateList(pin.scope, pin.key);
-    else this.setLists(pinRetry(this.lists, s, this.sample));
+    else
+      this.setLists(
+        pinRetry(this.lists, s, this.sample, this.section === 'retry' ? this.retryGoal : undefined),
+      );
   }
   private setLists(next: RetryLists) {
     this.lists = next;
+    const refresh = this.section === 'retry' ? this.refresh(this.page) : undefined;
     try {
-      if (writeRetryLists(next, localStorage)) return;
+      if (writeRetryLists(next, localStorage)) return refresh;
     } catch {
       /* Restricted storage. */
     }
     const warning = 'The retry list will only last until this window closes.';
     if (this.details) this.detailError = warning;
     else this.error = warning;
+    return refresh;
   }
   async replay(id: string, online = false, check = false) {
     if (this.busy || !this.desktop) return;
