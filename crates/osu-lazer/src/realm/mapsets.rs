@@ -26,6 +26,33 @@ pub struct Mapset {
     pub title: String,
 }
 
+/// Saved metadata for one search result. No file blobs are read.
+pub struct MapsetPreview {
+    /// Identity and display label.
+    pub set: Mapset,
+    /// Saved song title for a report-style heading.
+    pub title: String,
+    /// Saved artist, independent of punctuation in the title.
+    pub artist: String,
+    /// Username of the linked author of the representative difficulty.
+    pub mapper: String,
+    /// SHA-256 of the background in this set's own file list, if unambiguous.
+    pub background: Option<String>,
+}
+
+struct Listing {
+    set: Mapset,
+    key: u64,
+    metadata: Option<u64>,
+}
+
+struct DisplayMetadata {
+    title: String,
+    artist: String,
+    author: Option<u64>,
+    background: String,
+}
+
 /// One entry of Files. Never treat the logical name as a path to open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedFile {
@@ -79,7 +106,7 @@ impl<F: FnMut() -> bool> Tables<F> {
         })
     }
 
-    fn list(mut self) -> Result<Vec<Mapset>, Error> {
+    fn list(&mut self) -> Result<Vec<Listing>, Error> {
         let metadata = self
             .catalog
             .linked(&mut self.reader, &self.maps, "Metadata", false)?;
@@ -121,8 +148,9 @@ impl<F: FnMut() -> bool> Tables<F> {
             let meta = p.link("Metadata")?;
             for i in 0..p.leaf.len() {
                 if let Some(set) = sets.link(i)? {
-                    let name = names.linked(meta.link(i)?)?.filter(|s| !s.is_empty());
-                    by_set.entry(set).or_insert(name);
+                    let link = meta.link(i)?;
+                    let name = names.linked(link)?.filter(|s| !s.is_empty());
+                    by_set.entry(set).or_insert((link, name));
                 }
             }
             Ok(())
@@ -136,7 +164,7 @@ impl<F: FnMut() -> bool> Tables<F> {
                 if deleted.flag(i)? {
                     continue;
                 }
-                let Some(title) = by_set.get(&key) else {
+                let Some(&(metadata, title)) = by_set.get(&key) else {
                     continue;
                 };
                 let id = uuid(&ids.data, i)?;
@@ -145,14 +173,125 @@ impl<F: FnMut() -> bool> Tables<F> {
                 }
                 let title = title.map_or("Untitled mapset", String::as_str);
                 remaining = remaining.checked_sub(title.len()).ok_or(Error::Limit)?;
-                rows.push(Mapset {
-                    id,
-                    title: title.to_owned(),
+                rows.push(Listing {
+                    key,
+                    metadata,
+                    set: Mapset {
+                        id,
+                        title: title.to_owned(),
+                    },
                 });
             }
             Ok(())
         })?;
         Ok(rows)
+    }
+
+    // Join the requested page in this snapshot. Copying the Realm or scanning
+    // the Files tables per visible card would make browsing prohibitively slow.
+    fn previews(&mut self, rows: &[Listing], result: &mut [MapsetPreview]) -> Result<(), Error> {
+        let metadata = self
+            .catalog
+            .linked(&mut self.reader, &self.maps, "Metadata", false)?;
+        let users = self
+            .catalog
+            .linked(&mut self.reader, &metadata, "Author", false)?;
+        let wanted: HashSet<_> = rows.iter().filter_map(|row| row.metadata).collect();
+        let mut details = HashMap::new();
+        let mut authors = HashMap::new();
+        metadata.scan(&mut self.reader, MAX_MAPS, |p| {
+            if !p.leaf.keys.iter().any(|key| wanted.contains(key)) {
+                return Ok(());
+            }
+            let author = p.link("Author")?;
+            let background = p.text("BackgroundFile")?;
+            let titles = p.text("Title")?;
+            let artists = p.text("Artist")?;
+            for (i, &key) in p.leaf.keys.iter().enumerate() {
+                if wanted.contains(&key) {
+                    let user = author.link(i)?;
+                    if let Some(user) = user {
+                        authors.insert(user, String::new());
+                    }
+                    let name = background
+                        .optional(i)?
+                        .filter(|s| s.len() <= 4096)
+                        .unwrap_or_default();
+                    details.insert(
+                        key,
+                        DisplayMetadata {
+                            title: titles.optional(i)?.unwrap_or_default().trim().to_owned(),
+                            artist: artists.optional(i)?.unwrap_or_default().trim().to_owned(),
+                            author: user,
+                            background: name.replace('\\', "/").to_lowercase(),
+                        },
+                    );
+                }
+            }
+            Ok(())
+        })?;
+        users.scan(&mut self.reader, 2_000_000, |p| {
+            if !p.leaf.keys.iter().any(|key| authors.contains_key(key)) {
+                return Ok(());
+            }
+            let names = p.text("Username")?;
+            for (i, key) in p.leaf.keys.iter().enumerate() {
+                if let Some(author) = authors.get_mut(key) {
+                    let name = names.optional(i)?.unwrap_or_default();
+                    if name.len() <= 4096 {
+                        *author = name.trim().to_owned();
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        let mut backgrounds = HashMap::new();
+        for (i, row) in rows.iter().enumerate() {
+            if let Some(meta) = row.metadata.and_then(|key| details.get(&key)) {
+                result[i].title.clone_from(&meta.title);
+                result[i].artist.clone_from(&meta.artist);
+                if let Some(username) = meta.author.and_then(|key| authors.get(&key)) {
+                    result[i].mapper.clone_from(username);
+                }
+                if !meta.background.is_empty() {
+                    backgrounds.insert(row.key, (i, &meta.background));
+                }
+            }
+        }
+        if backgrounds.is_empty() {
+            return Ok(());
+        }
+        let mut keys = Vec::new();
+        let mut ranges = Vec::new();
+        self.sets.scan(&mut self.reader, MAX_MAPS, |p| {
+            if !p.leaf.keys.iter().any(|key| backgrounds.contains_key(key)) {
+                return Ok(());
+            }
+            let lists = p.lists("Files")?;
+            for i in 0..p.leaf.len() {
+                if let Some(&(index, name)) = backgrounds.get(&p.leaf.keys[i]) {
+                    let usages = p.file_keys(&lists, i)?;
+                    if usages.len() <= 16_384 && keys.len() + usages.len() <= 65_536 {
+                        let start = keys.len();
+                        keys.extend(usages);
+                        ranges.push((index, name, start..keys.len()));
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        let files = self.files(&keys)?;
+        for (index, name, range) in ranges {
+            let mut matches = files[range]
+                .iter()
+                .filter(|f| f.name.replace('\\', "/").to_lowercase() == *name);
+            if let Some(file) = matches.next()
+                && matches.next().is_none()
+            {
+                result[index].background.clone_from(&file.hash);
+            }
+        }
+        Ok(())
     }
 
     fn selected(mut self, id: &str) -> Result<Option<Manifest>, Error> {
@@ -294,7 +433,62 @@ impl<F: FnMut() -> bool> Tables<F> {
 ///     assert_eq!(mapsets(std::path::Path::new("unused"), || true), Err(Error::Cancelled));
 pub fn mapsets(root: &Path, cancelled: impl FnMut() -> bool) -> Result<Vec<Mapset>, Error> {
     reader::snapshot(root, cancelled, |scratch, cancel| {
-        Tables::open(reader::file(scratch)?, cancel)?.list()
+        let rows = Tables::open(reader::file(scratch)?, cancel)?.list()?;
+        Ok(rows.into_iter().map(|row| row.set).collect())
+    })
+}
+
+/// Search one snapshot and resolve optional artwork and mapper links for up to 100 matches.
+///
+/// # Errors
+/// Returns the same errors as [mapsets], or [Error::Limit] for invalid page sizes
+/// or searches over 512 bytes. Missing optional preview data leaves the set selectable.
+pub fn mapset_page(
+    root: &Path,
+    query: &str,
+    offset: usize,
+    limit: usize,
+    cancelled: impl FnMut() -> bool,
+) -> Result<(Vec<MapsetPreview>, usize), Error> {
+    if query.len() > 512 || !(1..=100).contains(&limit) {
+        return Err(Error::Limit);
+    }
+    let query = query.trim().to_lowercase();
+    reader::snapshot(root, cancelled, |scratch, cancel| {
+        let mut rows = Tables::open(reader::file(scratch)?, &mut *cancel)?.list()?;
+        if !query.is_empty() {
+            rows.retain(|row| row.set.title.to_lowercase().contains(&query));
+        }
+        let total = rows.len();
+        rows.sort_unstable_by(|a, b| {
+            a.set
+                .title
+                .cmp(&b.set.title)
+                .then_with(|| a.set.id.cmp(&b.set.id))
+        });
+        let rows: Vec<_> = rows.into_iter().skip(offset).take(limit).collect();
+        let mut result: Vec<_> = rows
+            .iter()
+            .map(|row| MapsetPreview {
+                set: row.set.clone(),
+                title: String::new(),
+                artist: String::new(),
+                mapper: String::new(),
+                background: None,
+            })
+            .collect();
+        if !rows.is_empty() {
+            // A reader rejects revisiting nodes as possible cycles. Read the
+            // selected columns with a fresh cursor on the same private copy.
+            let mut tables = Tables::open(reader::file(scratch)?, cancel)?;
+            match tables.previews(&rows, &mut result) {
+                // A missing optional table or damaged media link does not
+                // invalidate the already checked list of saved mapsets.
+                Ok(()) | Err(Error::Schema | Error::Invalid | Error::Limit) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok((result, total))
     })
 }
 

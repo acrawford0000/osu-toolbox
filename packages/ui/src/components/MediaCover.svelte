@@ -18,7 +18,7 @@
     rating?: string;
     tag?: string;
     actions?: Snippet;
-    size?: 'thumb' | 'card' | 'hero' | 'compact' | 'banner';
+    size?: 'thumb' | 'card' | 'hero' | 'compact' | 'banner' | 'preview';
   } = $props();
   let failed = $state('');
 </script>
@@ -26,9 +26,11 @@
 <span
   class={[
     'relative isolate flex min-w-0 overflow-hidden bg-sidebar text-media-ink text-left',
-    size === 'thumb' ? 'w-16 h-11 shrink-0 rounded-md' : 'flex-col justify-end',
+    size === 'thumb' ? 'w-16 h-11 shrink-0 rounded-md' : 'flex-col',
+    size !== 'thumb' && size !== 'preview' && 'justify-end',
     size === 'hero' && 'h-[164px]',
     size === 'banner' && 'min-h-32 rounded-xl p-5 sm:p-6',
+    size === 'preview' && 'min-h-32 justify-center px-5 py-4',
     size === 'card' && 'h-[clamp(148px,18.5vh,222px)]',
     size === 'compact' && 'h-[clamp(130px,14.6vh,188px)]',
   ]}
@@ -37,6 +39,7 @@
     <img
       alt=""
       {src}
+      decoding={size === 'preview' ? 'async' : undefined}
       onerror={() => {
         failed = src ?? '';
       }}
@@ -49,7 +52,26 @@
       <Icon name="Music" size={size === 'thumb' ? 18 : 32} />
     </span>
   {/if}
-  {#if size === 'banner'}
+  {#if size === 'preview'}
+    <span
+      class="absolute inset-0 -z-10 bg-linear-to-r from-media-shade/95 via-media-shade/75 via-70% to-media-shade/25"
+    ></span>
+    <span class="flex items-center justify-between gap-4">
+      <span class="min-w-0 max-w-[85%] grid gap-1 drop-shadow-md">
+        {#if detail}<span class="truncate text-xs font-semibold">{detail}</span>{/if}
+        <strong
+          class="text-xl leading-tight tracking-tight wrap-anywhere line-clamp-2"
+          title={heading}
+        >
+          {heading}
+        </strong>
+        <span class="text-sm font-medium wrap-anywhere">{byline}</span>
+      </span>
+      <span class="grid size-8 shrink-0 place-items-center rounded-full bg-media-shade/70">
+        <Icon name="ChevronRight" size={18} />
+      </span>
+    </span>
+  {:else if size === 'banner'}
     <span
       class="absolute inset-0 -z-10 bg-linear-to-r from-media-shade/95 via-media-shade/25 to-media-shade/20"
     ></span>

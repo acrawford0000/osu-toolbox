@@ -9,6 +9,7 @@
     footer,
     id,
     compact = false,
+    disabled = false,
   }: {
     label: string;
     selected?: boolean;
@@ -17,6 +18,7 @@
     footer?: Snippet;
     id?: string;
     compact?: boolean;
+    disabled?: boolean;
   } = $props();
 </script>
 
@@ -30,6 +32,7 @@
     {@render children()}
     <Button
       {id}
+      {disabled}
       variant="ghost"
       aria-label={label}
       aria-pressed={selected}

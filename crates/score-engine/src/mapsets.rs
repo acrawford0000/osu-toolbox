@@ -23,6 +23,7 @@ const MAX_FILES: usize = 8192;
 const MAX_DEPTH: usize = 12;
 const MAX_MAP: usize = 8 << 20;
 const MAX_MEDIA: usize = 16 << 20;
+const MAX_COVER: usize = 3 << 20;
 
 /// Path-free errors suitable for the host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -77,10 +78,115 @@ pub struct Summary {
 /// Bounded results from a single installation.
 #[derive(Clone, Debug, Serialize)]
 pub struct Page {
-    /// Search results sorted by label and local ID.
+    /// Search results sorted by label and local identity.
     pub items: Vec<Summary>,
     /// Number of matches before pagination.
     pub total: usize,
+    /// Card metadata keyed by the opaque ID, independent of selection identity.
+    pub previews: HashMap<String, Preview>,
+    #[serde(skip)]
+    grant: GameSource,
+}
+
+/// Optional display data from a saved difficulty on this page.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    /// Saved song title, independent of the folder label.
+    pub title: String,
+    /// Artist credited in this saved difficulty.
+    pub artist: String,
+    /// Saved Creator or Realm author. Empty when the attribution is unknown.
+    pub mapper: String,
+    /// An image is referenced. The file may still be missing or unsupported.
+    pub has_artwork: bool,
+    #[serde(skip)]
+    background: Option<Background>,
+}
+
+#[derive(Clone, Debug)]
+enum Background {
+    Stable { directory: PathBuf, name: PathBuf },
+    Lazer(String),
+}
+
+impl Page {
+    /// Read one referenced background from this search after rechecking the grant.
+    /// Missing, oversized, changed and unsafe files yield no image.
+    ///
+    /// # Errors
+    /// Returns [Error::Installation] for a changed or expired grant, and
+    /// [Error::Missing] for a selection outside this page.
+    pub fn artwork(
+        &self,
+        profile: &Profile,
+        installation: &str,
+        id: &str,
+    ) -> Result<Option<Vec<u8>>, Error> {
+        let preview = self.previews.get(id).ok_or(Error::Missing)?;
+        if self.grant.id() != installation || source(profile, installation)? != self.grant {
+            return Err(Error::Installation);
+        }
+        let bytes = match &preview.background {
+            Some(Background::Stable { directory, name }) => {
+                if directory.parent() != Some(songs(&self.grant)?.as_path())
+                    || key(installation, directory) != id
+                {
+                    return Err(Error::Missing);
+                }
+                confined_read(directory, name, MAX_COVER)
+            }
+            Some(Background::Lazer(hash)) => {
+                let root = Path::new(&self.grant.root);
+                osu_lazer::store_file(root, hash)
+                    .and_then(|path| confined_read(root, &path, MAX_COVER))
+                    .filter(|data| {
+                        hash.eq_ignore_ascii_case(&format!("{:x}", Sha256::digest(data)))
+                    })
+            }
+            None => None,
+        };
+        if source(profile, installation)? != self.grant {
+            return Err(Error::Installation);
+        }
+        Ok(bytes)
+    }
+}
+
+fn confined_read(root: &Path, file: &Path, limit: usize) -> Option<Vec<u8>> {
+    if !osu_media::pinned_directory(root) {
+        return None;
+    }
+    let path = osu_media::safe_file(root, file)?;
+    let bytes = osu_media::read_file(&path, limit).ok()?;
+    (osu_media::pinned_directory(root) && osu_media::safe_file(root, file)? == path)
+        .then_some(bytes)
+}
+
+fn stable_preview(directory: &Path, map: &Path, remaining: &mut usize) -> Option<Preview> {
+    let data = confined_read(directory, map, (*remaining).min(MAX_MAP))?;
+    *remaining -= data.len();
+    let metadata = osu_media::parse(&data).ok()?;
+    Some(Preview {
+        title: title(
+            metadata
+                .title_romanized
+                .as_deref()
+                .unwrap_or(&metadata.title),
+        ),
+        artist: title(
+            metadata
+                .artist_romanized
+                .as_deref()
+                .unwrap_or(&metadata.artist),
+        ),
+        mapper: title(&metadata.mapper),
+        has_artwork: metadata.background.is_some(),
+        background: metadata.background.map(|name| Background::Stable {
+            directory: directory.to_owned(),
+            name,
+        }),
+    })
 }
 
 /// A logical file from the selected set. Never open a path supplied by a map.
@@ -199,21 +305,29 @@ pub fn search(
         return Err(Error::Limit);
     }
     let grant = source(profile, installation)?;
-    let query = query.trim().to_lowercase();
-    let mut matches = Vec::new();
-    let mut budget = 64_usize << 20;
-    let mut push = |label: &str, id: String| -> Result<(), Error> {
-        let label = title(label);
-        budget = budget
-            .checked_sub(label.len() + id.len() + 64)
-            .ok_or(Error::Limit)?;
-        matches.push((label, id));
-        Ok(())
+    let mut items = Vec::with_capacity(limit);
+    let mut previews = HashMap::new();
+    let mut push = |title, id: String, preview: Option<Preview>| {
+        if let Some(preview) = preview {
+            previews.insert(id.clone(), preview);
+        }
+        items.push(Summary {
+            title,
+            id,
+            client: grant.kind.clone(),
+            installation: installation.to_owned(),
+        });
     };
+    let total;
     if grant.kind == "stable" {
+        let query = query.trim().to_lowercase();
+        let mut matches = Vec::new();
+        let mut budget = 64_usize << 20;
         let mut entries = 0;
         stable_folders(&grant, &mut cancelled, |path, label, cancel| {
-            if !label.to_lowercase().contains(&query) || !osu_media::pinned_directory(&path) {
+            if (!query.is_empty() && !label.to_lowercase().contains(&query))
+                || !osu_media::pinned_directory(&path)
+            {
                 return Ok(false);
             }
             let Ok(contents) = fs::read_dir(&path) else {
@@ -232,38 +346,60 @@ pub fn search(
                         .is_some_and(|e| e.eq_ignore_ascii_case("osu"))
                     && file.file_type().is_ok_and(|t| t.is_file())
                 {
-                    push(label, key(installation, &path))?;
+                    let label = title(label);
+                    let map = file.path();
+                    budget = budget
+                        .checked_sub(label.len() + map.as_os_str().len() + 64)
+                        .ok_or(Error::Limit)?;
+                    matches.push((label, map));
                     break;
                 }
             }
             Ok(false)
         })?;
-    } else {
-        for row in osu_lazer::mapsets(Path::new(&grant.root), &mut cancelled)? {
+        total = matches.len();
+        matches.sort_unstable();
+        // Never parse a whole Songs directory for card metadata. Inspect one
+        // difficulty per returned set and defer all image reads to the viewport.
+        let mut remaining = 32 << 20;
+        for (label, map) in matches.into_iter().skip(offset).take(limit) {
             checkpoint(&mut cancelled)?;
-            if row.title.to_lowercase().contains(&query) {
-                push(&row.title, format!("{installation}.{}", row.id))?;
-            }
+            let directory = map.parent().ok_or(Error::Missing)?;
+            push(
+                label,
+                key(installation, directory),
+                stable_preview(directory, &map, &mut remaining),
+            );
+        }
+    } else {
+        let (rows, count) =
+            osu_lazer::mapset_page(Path::new(&grant.root), query, offset, limit, &mut cancelled)?;
+        total = count;
+        for row in rows {
+            let preview = Preview {
+                title: title(&row.title),
+                artist: title(&row.artist),
+                mapper: title(&row.mapper),
+                has_artwork: row.background.is_some(),
+                background: row.background.map(Background::Lazer),
+            };
+            push(
+                title(&row.set.title),
+                format!("{installation}.{}", row.set.id),
+                Some(preview),
+            );
         }
     }
-    let total = matches.len();
-    matches.sort_unstable();
     checkpoint(&mut cancelled)?;
     if source(profile, installation)? != grant {
         return Err(Error::Installation);
     }
-    let items = matches
-        .into_iter()
-        .skip(offset)
-        .take(limit)
-        .map(|(title, id)| Summary {
-            title,
-            id,
-            client: grant.kind.clone(),
-            installation: installation.to_owned(),
-        })
-        .collect();
-    Ok(Page { items, total })
+    Ok(Page {
+        items,
+        total,
+        previews,
+        grant,
+    })
 }
 
 /// Resolve an opaque ID against a fresh view of the same installation.

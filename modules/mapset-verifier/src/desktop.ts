@@ -46,13 +46,25 @@ export type Request =
   | { kind: 'folder' }
   | { kind: 'recheck'; run: number }
   | { kind: 'set'; installation: string; id: string };
-export type Page = { total: number; items: Selection[] };
+export type Preview = { title: string; artist: string; mapper: string; hasArtwork: boolean };
+export type Page = {
+  total: number;
+  items: Selection[];
+  previews: Record<string, Preview>;
+};
 export type Verifier = {
   sources: () => Promise<
-    { id: string; kind: 'stable' | 'lazer'; path: string; available: boolean }[]
+    {
+      id: string;
+      kind: 'stable' | 'lazer';
+      path: string;
+      songsPath?: string | null;
+      available: boolean;
+    }[]
   >;
-  add: (kind: 'stable' | 'lazer', customSongs: boolean) => Promise<unknown>;
+  add: (kind: 'stable' | 'lazer', customSongs: boolean) => Promise<boolean>;
   search: (installation: string, query: string, offset: number) => Promise<Page>;
+  artwork: (installation: string, id: string) => Promise<ArrayBuffer>;
   check: (request: Request, overrides: Record<string, number>) => Promise<Result | null>;
   cancel: () => Promise<void>;
   jump: (run: number, issue: number) => Promise<void>;

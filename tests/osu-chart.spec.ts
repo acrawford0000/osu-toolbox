@@ -7,7 +7,10 @@ async function enter(page: Page, host: keyof typeof hosts) {
   await page.setViewportSize({ width: 1560, height: 970 });
   await page.goto(hosts[host]);
   if (host === 'toolbox') await page.getByRole('link', { name: 'Open osu! Chart' }).click();
-  await expect(page.getByRole('heading', { name: 'Compare players' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Players', exact: true })).toBeVisible();
+  const tabs = page.getByRole('navigation', { name: 'Sections' }).getByRole('button');
+  await expect(tabs).toHaveText(['Players 0', 'Chart']);
+  await expect(tabs.first()).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('link', { name: 'Back to Toolbox' })).toHaveCount(
     host === 'chart' ? 0 : 1,
   );
@@ -71,6 +74,7 @@ for (const host of ['toolbox', 'chart'] as const) {
     host + ' · full chart, nearest saved values, zoom, hidden lines and navigation',
     async ({ page }) => {
       await enter(page, host);
+      await button(page, 'View chart').click();
       await button(page, 'Try sample').click();
       const chart = page.getByRole('slider', { name: 'SS ranks history' });
       const plot = page.getByTestId('history-plot');
@@ -137,7 +141,6 @@ for (const host of ['toolbox', 'chart'] as const) {
   test(host + ' · adding a player updates only after an explicit opt-in', async ({ page }) => {
     await mock(page);
     await enter(page, host);
-    await button(page, 'Manage players').click();
     const update = page.getByRole('checkbox', { name: 'Update osu!track when adding a player' });
     const field = page.getByRole('textbox', { name: 'Username' });
     await expect(update).not.toBeChecked();

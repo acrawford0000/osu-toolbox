@@ -5384,7 +5384,7 @@ dependencies = [
  "md5",
  "regex",
  "rosu-map",
- "rosu-pp",
+ "rosu-pp-gemini",
  "serde",
  "serde_json",
  "symphonia",

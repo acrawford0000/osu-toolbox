@@ -68,12 +68,17 @@ pub(crate) fn run(maps: &[Map], _files: &[Asset], out: &mut Output, cancelled: &
                 .filter(|&v| v > 0);
             let mut masks = edge_sounds.unwrap_or_default().split('|');
             let mut sets = edge_sets.split('|');
-            let duration = (obj.end - obj.time) / f64::from(spans.max(1));
+            let duration = obj.span;
             for edge in 0..=spans {
                 let time = if edge == 0 {
                     obj.time
                 } else if edge == spans {
+                    // Hitsound tails use the playback endpoint, whereas snap
+                    // checks above the sample layer need the exact curve edge.
                     obj.end
+                        + map
+                            .red_at(obj.end)
+                            .map_or(0., |line| crate::timing::practical_unsnap(line, obj.end))
                 } else {
                     (obj.time + f64::from(edge) * duration).trunc()
                 };
@@ -449,7 +454,7 @@ fn consistency(tracks: &[Track<'_>], out: &mut Output, cancelled: &dyn Fn() -> b
             } else {
                 Level::Minor
             };
-            let sounds = [(2, "whistle"), (4, "finish"), (8, "clap")]
+            let sounds = [(2, "Whistle"), (4, "Finish"), (8, "Clap")]
                 .into_iter()
                 .filter_map(|(bit, name)| (mask & bit != 0).then_some(name))
                 .collect::<Vec<_>>()
@@ -459,7 +464,7 @@ fn consistency(tracks: &[Track<'_>], out: &mut Output, cancelled: &dyn Fn() -> b
                 Some(track.map.index),
                 level,
                 Some(event.time),
-                format!("Missing additions ({sounds}) used in {}.", names.join(", ")),
+                format!("Missing ({sounds}), which exists in {}.", names.join(", ")),
             );
         }
     }
@@ -584,7 +589,7 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].map, Some(0));
         assert_eq!(out[0].level, Level::Minor);
-        assert!(out[0].message.contains("whistle, clap"));
+        assert!(out[0].message.contains("Whistle, Clap"));
         assert_eq!(findings(&maps[..2], CONSISTENCY)[0].level, Level::Warning);
     }
 

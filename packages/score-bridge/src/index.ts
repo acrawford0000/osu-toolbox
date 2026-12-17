@@ -61,6 +61,7 @@ export const verifier: Verifier | undefined = library
         invoke('score_add_source', { kind, customSongs, preserveExisting: !customSongs }),
       search: (installation, query, offset) =>
         invoke('verifier_search', { installation, query, offset }),
+      artwork: (installation, id) => bytes('verifier_artwork', { installation, id }),
       check: (request, overrides) => invoke('verifier_run', { request, overrides }),
       cancel: () => invoke('verifier_cancel'),
       jump: (run, issue) => invoke('verifier_jump', { run, issue }),

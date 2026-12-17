@@ -4,6 +4,7 @@ use super::{
     mark,
 };
 use rosu_map::section::general::GameMode;
+use std::cmp::Ordering;
 
 const COMBO: &str = "CheckMaxCombo";
 const SPINNER: &str = "CheckHasSpinner";
@@ -42,6 +43,7 @@ enum Movement {
 
 struct Step {
     movement: Movement,
+    direction: Ordering,
     margin: f64,
     gap: f64,
 }
@@ -237,7 +239,7 @@ fn movement(fruits: &[Fruit], cs: f64) -> Vec<Step> {
     let catch = 106.75 * (1. - 0.14 * (cs - 5.)).abs() * 0.4;
     let half = catch / 0.8;
     let mut margin = half;
-    let mut last_direction = std::cmp::Ordering::Equal;
+    let mut last_direction = Ordering::Equal;
     let mut range = None;
     fruits
         .windows(2)
@@ -247,9 +249,10 @@ fn movement(fruits: &[Fruit], cs: f64) -> Vec<Step> {
             if a.kind == Kind::Spinner || b.kind == Kind::Spinner {
                 margin = half;
                 range = None;
-                last_direction = std::cmp::Ordering::Equal;
+                last_direction = Ordering::Equal;
                 return Step {
                     movement: Movement::Walk,
+                    direction: Ordering::Equal,
                     margin: f64::INFINITY,
                     gap,
                 };
@@ -285,6 +288,7 @@ fn movement(fruits: &[Fruit], cs: f64) -> Vec<Step> {
             range = Some(if next.0 > next.1 { (b.x, b.x) } else { next });
             Step {
                 movement,
+                direction,
                 margin: available,
                 gap,
             }
@@ -368,10 +372,15 @@ fn inspect_moves(m: &Map, fruits: &[Fruit], steps: &[Step], out: &mut Output) {
             && higher(s.gap, 3)
             && let Some(next) = steps.get(i + 1)
             && next.movement == Movement::Walk
+            // A banana shower has no travel direction, regardless of its X coordinate.
+            && next.direction != Ordering::Equal
+            && next.direction != s.direction
         {
-            let dx = fruits[i + 1].x - current.x;
-            let reverse = fruits[i + 2].x - fruits[i + 1].x;
-            if reverse * dx < 0. && reverse.abs().trunc() > (next.gap.trunc() / 5.).floor() {
+            let distance = (fruits[i + 2].x as f32 - fruits[i + 1].x as f32)
+                .abs()
+                .trunc();
+            let allowance = (10. * (next.gap.trunc() / 50.)).floor();
+            if f64::from(distance) > allowance {
                 out.issue(PLATTER,id,Level::Warning,time,"This fast hyperdash immediately reverses direction. Check the recovery distance.");
             }
         }

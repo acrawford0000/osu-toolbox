@@ -9,7 +9,7 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "adapter"
-capabilities = { lazer-scores = "osu_lazer::scores", lazer-media = "osu_lazer::media", lazer-store = "osu_lazer::store_file", lazer-collections = "osu_lazer::collections", lazer-media-collections = "osu_lazer::media_and_collections", lazer-mapsets = "osu_lazer::mapsets", lazer-manifest = "osu_lazer::manifest" }
+capabilities = { lazer-scores = "osu_lazer::scores", lazer-media = "osu_lazer::media", lazer-store = "osu_lazer::store_file", lazer-collections = "osu_lazer::collections", lazer-media-collections = "osu_lazer::media_and_collections", lazer-mapsets = "osu_lazer::mapsets", lazer-mapset-page = "osu_lazer::mapset_page", lazer-manifest = "osu_lazer::manifest" }
 keywords = ["lazer-db", "realm", "client.realm", "snapshot", "scores", "replays", "audio", "artwork", "collection", "beatmap", "md5", "mapset", "manifest", "sha256"]
 
 [dependencies]

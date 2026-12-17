@@ -9,6 +9,7 @@ fn main() -> tauri::Result<()> {
         .manage(chart_bridge::Session::default())
         .invoke_handler(api_bridge::with_connection![
             score_bridge::managed::verifier::verifier_search,
+            score_bridge::managed::verifier::verifier_artwork,
             score_bridge::managed::verifier::verifier_run,
             score_bridge::managed::verifier::verifier_cancel,
             score_bridge::managed::verifier::verifier_jump,

@@ -19,6 +19,7 @@ export { default as Brand } from './components/Brand.svelte';
 export { default as ToolCard } from './components/ToolCard.svelte';
 export { default as RangeField } from './components/RangeField.svelte';
 export { mountApp } from './mount';
+export { screenHistory } from './screen-history.svelte';
 export { default as Collection } from './components/Collection.svelte';
 export { default as LabelValue } from './components/LabelValue.svelte';
 export { default as MediaCard } from './components/MediaCard.svelte';

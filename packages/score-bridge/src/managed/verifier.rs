@@ -1,13 +1,13 @@
 //! Local mapset access. Only native picker selections and shared installation
 //! grants can supply paths. Editor URLs are reconstructed from the last report.
-use super::{Managed, PICKER_BUSY, STORAGE, folder};
+use super::{Managed, PICKER_BUSY, STORAGE, folder, media_library};
 use score_engine::mapsets;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     path::PathBuf,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -20,6 +20,11 @@ pub struct Session {
     gate: Mutex<()>,
     cancelled: AtomicBool,
     current: Mutex<Option<Saved>>,
+    // Back/Forward can revisit a native folder selection. Keep only opaque
+    // grants and revalidate the path on every read, never cache entire reports.
+    folders: Mutex<VecDeque<(String, PathBuf)>>,
+    page: Mutex<Option<Arc<mapsets::Page>>>,
+    artwork: Mutex<()>,
 }
 struct Saved {
     manual: Option<PathBuf>,
@@ -83,14 +88,50 @@ pub async fn verifier_search(
     installation: String,
     query: String,
     offset: usize,
-) -> Reply<mapsets::Page> {
+) -> Reply<tauri::ipc::Response> {
     work(window, move |session, managed, window| {
         let home = window.path().app_local_data_dir().map_err(|_| STORAGE)?;
         let profile = managed.open_media(&home)?;
-        mapsets::search(&profile, &installation, &query, offset, 40, || {
+        let page = mapsets::search(&profile, &installation, &query, offset, 40, || {
             session.cancelled.load(Ordering::Acquire)
         })
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        let json =
+            serde_json::to_string(&page).map_err(|_| "Could not encode the search results.")?;
+        if session.cancelled.load(Ordering::Acquire) {
+            return Err(CANCELLED.into());
+        }
+        *session.page.lock().map_err(|_| STALE)? = Some(Arc::new(page));
+        Ok(tauri::ipc::Response::new(json))
+    })
+    .await
+}
+
+/// Serve one local image from the current results without blocking a new search or check.
+///
+/// # Errors
+/// Rejects stale or ungranted selections and concurrent artwork reads.
+#[tauri::command]
+pub async fn verifier_artwork(
+    window: Window,
+    installation: String,
+    id: String,
+) -> super::Reply<tauri::ipc::Response> {
+    media_library(window, move |profile, _, window| {
+        let session = window.state::<Session>();
+        let _guard = session.artwork.try_lock().map_err(|_| BUSY)?;
+        let page = session
+            .page
+            .lock()
+            .map_err(|_| STALE)?
+            .clone()
+            .ok_or(STALE)?;
+        let bytes = page
+            .artwork(profile, &installation, &id)
+            .map_err(|_| STALE)?
+            .filter(|data| image_type(data).is_some())
+            .unwrap_or_default();
+        Ok(tauri::ipc::Response::new(bytes))
     })
     .await
 }
@@ -118,6 +159,14 @@ fn artwork(files: &[Asset]) -> Option<String> {
         .find(|f| f.name.eq_ignore_ascii_case(name))?
         .bytes
         .as_deref()?;
+    let mime = image_type(data)?;
+    Some(format!(
+        "data:image/{mime};base64,{}",
+        STANDARD.encode(data)
+    ))
+}
+
+fn image_type(data: &[u8]) -> Option<&'static str> {
     if data.len() > 3 * 1024 * 1024 {
         return None;
     }
@@ -132,10 +181,7 @@ fn artwork(files: &[Asset]) -> Option<String> {
     if size.width.saturating_mul(size.height) > 16_000_000 {
         return None;
     }
-    Some(format!(
-        "data:image/{mime};base64,{}",
-        STANDARD.encode(data)
-    ))
+    Some(mime)
 }
 /// Read, verify and commit a new saved selection only after a complete worker response.
 ///
@@ -171,6 +217,11 @@ pub async fn verifier_run(
                     ),
                     None,
                 )
+            }
+            Request::Set { installation, id } if installation == "folder" => {
+                let folders = state.folders.lock().map_err(|_| STALE)?;
+                let (_, path) = folders.iter().find(|(key, _)| key == &id).ok_or(STALE)?;
+                (Some(path.clone()), None)
             }
             Request::Set { installation, id } => (None, Some((installation, id))),
             Request::Recheck { run } => {
@@ -223,6 +274,12 @@ pub async fn verifier_run(
         }
         if stop() {
             return Err(CANCELLED.into());
+        }
+        if let Some(folder) = &manual {
+            let mut folders = state.folders.lock().map_err(|_| STALE)?;
+            folders.retain(|(id, _)| id != &set.summary.id);
+            folders.push_front((set.summary.id.clone(), folder.clone()));
+            folders.truncate(32);
         }
         *slot = Some(Saved {
             selection: set.summary,

@@ -11,6 +11,7 @@
     PageHeader,
     RailGroup,
     RailItem,
+    screenHistory,
     StateView,
     ToolCard,
     LabelValue,
@@ -37,6 +38,52 @@
     () => visible,
   );
   let view = $derived(session.current);
+  // Choosing a Discover item changes tabs. Editing the same preset in Filters
+  // just updates the current search, without adding steps to Back.
+  let scoresTab = $state(0);
+  const restoreScreen = screenHistory({
+    active: () => visible,
+    read: () => ({
+      page: session.settings
+        ? 'settings'
+        : view?.details
+          ? 'details'
+          : view && view.section !== 'scores'
+            ? view.section
+            : 'scores-' + scoresTab,
+      overlay: !!view?.details && !session.settings,
+      scoresTab,
+      library: session.libraryId,
+      section: view?.section,
+      filters: view?.filters,
+      playerB: view?.playerB,
+      offset: view?.page,
+      selected: view?.selectedId,
+      details: view?.details,
+      rank: view?.detailRank,
+    }),
+    replace: (from, to) => from.library !== to.library && from.page !== 'settings',
+    restore: (screen) => {
+      if (screen.page === 'settings') {
+        if (!session.settings) void session.showSettings();
+        return;
+      }
+      session.settings = false;
+      if (!view || screen.library !== session.libraryId || !screen.section || !screen.filters)
+        return;
+      scoresTab = screen.scoresTab;
+      if (view.details !== screen.details) view.showDetails(screen.details, screen.rank);
+      if (
+        view.section !== screen.section ||
+        view.filters !== screen.filters ||
+        view.page !== screen.offset
+      ) {
+        view.section = screen.section;
+        view.restorePlayers(screen.filters, screen.playerB ?? '');
+        void view.refresh(screen.offset, screen.selected);
+      }
+    },
+  });
   let started = false;
   async function play(s: Score) {
     const current = view;
@@ -75,12 +122,16 @@
       void session.focus();
       return;
     }
-    if (preset !== undefined)
+    if (preset !== undefined) {
+      if (view.section === 'scores' && preset !== view.filters.preset) scoresTab++;
       view.filters = { ...view.filters, preset, maxMisses: null, maxNon300: null };
+    }
     view.sectionTo(to);
     void session.focus();
   }
 </script>
+
+<svelte:window onpopstate={restoreScreen} />
 
 {#snippet rail()}
   <RailGroup label="Library">

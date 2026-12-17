@@ -8,6 +8,8 @@ rust-version = "1.100.1"
 publish = false
 
 [workspace.dependencies]
+# Keep verifier stars and Score Explorer's lazer calculator on the same revision.
+lazer-pp = { package = "rosu-pp-gemini", git = "https://github.com/Raregendary/rosu-pp-gemini", rev = "ba1741510d798c35f86b8aec6e026d5cb5399571" }
 api-bridge = { path = "packages/api-bridge" }
 chart-bridge = { path = "packages/chart-bridge" }
 tauri = { version = "2", default-features = false, features = ["wry", "common-controls-v6", "x11", "dbus"] }

@@ -9,7 +9,7 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "adapter"
-capabilities = { mapset-search = "score_engine::mapsets::search", mapset-load = "score_engine::mapsets::load", mapset-folder = "score_engine::mapsets::folder", shared-installations = "score_engine::Profile::open_shared", detect-installations = "score_engine::discover", song-search = "score_engine::Profile::songs", map-audio = "score_engine::Profile::song_bytes", collection-refresh = "score_engine::Profile::refresh_collections", collection-index = "score_engine::Profile::collections", collection-members = "score_engine::Profile::collection_members", music-refresh = "score_engine::Profile::refresh_music", score-worker = "score_engine::Profile::worker_snapshot", track-bytes = "score_engine::Profile::track_bytes", score-library = "score_engine::Profile", score-scan = "score_engine::Profile::scan", performance = "score_engine::Profile::calculate", map-recovery = "score_engine::Profile::recover", local-replays = "score_engine::Profile::local_replays", replay-export = "score_engine::Service::Export", audio-track = "score_engine::Service::Track", artwork = "score_engine::Profile::artwork", account-links = "score_engine::Service::Accounts" }
+capabilities = { mapset-search = "score_engine::mapsets::search", mapset-artwork = "score_engine::mapsets::Page::artwork", mapset-load = "score_engine::mapsets::load", mapset-folder = "score_engine::mapsets::folder", shared-installations = "score_engine::Profile::open_shared", detect-installations = "score_engine::discover", song-search = "score_engine::Profile::songs", map-audio = "score_engine::Profile::song_bytes", collection-refresh = "score_engine::Profile::refresh_collections", collection-index = "score_engine::Profile::collections", collection-members = "score_engine::Profile::collection_members", music-refresh = "score_engine::Profile::refresh_music", score-worker = "score_engine::Profile::worker_snapshot", track-bytes = "score_engine::Profile::track_bytes", score-library = "score_engine::Profile", score-scan = "score_engine::Profile::scan", performance = "score_engine::Profile::calculate", map-recovery = "score_engine::Profile::recover", local-replays = "score_engine::Profile::local_replays", replay-export = "score_engine::Service::Export", audio-track = "score_engine::Service::Track", artwork = "score_engine::Profile::artwork", account-links = "score_engine::Service::Accounts" }
 keywords = ["mapset", "manifest", "beatmap", "stable", "lazer", "scores.db", "client.realm", "sources", "installations", "folders", "discovery", "storage.ini", "scan", "profiles", "playlists", "collections", "song search", "shuffle", "music queue", "osu!.db", "sqlite", "calculators", "pp", "replays", "audio", "artwork", "downloads", "recovery"]
 
 [dependencies]
@@ -30,7 +30,7 @@ md5 = "0.8"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 rosu-pp = "=4.0.1"
-lazer-pp = { package = "rosu-pp-gemini", git = "https://github.com/Raregendary/rosu-pp-gemini", rev = "ba1741510d798c35f86b8aec6e026d5cb5399571" }
+lazer-pp.workspace = true
 osu-downloader = { git = "https://github.com/DesireThings/osu-shelf-legacy", rev = "17ee63688d6b29bc8dede70be92aac44534fdc18", default-features = false, features = ["test-helpers"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "macros", "sync"] }
 futures-util = "0.3"

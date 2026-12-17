@@ -34,7 +34,10 @@
     return Object.hasOwn(titles, location.hash) ? (location.hash as Route) : '#tools';
   }
 
-  let hash = $state(currentRoute());
+  // The initial launcher and its Tools rail link must be the same history step.
+  const initial = currentRoute();
+  if (initial !== location.hash) history.replaceState(null, '', initial);
+  let hash = $state(initial);
   // Restore each program and the launcher after its content has mounted.
   history.scrollRestoration = 'manual';
   const positions: Partial<Record<Route, number>> = {};

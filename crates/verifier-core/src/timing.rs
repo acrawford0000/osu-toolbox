@@ -7,13 +7,25 @@ use crate::{
 
 const CONFLICT: &str = "CheckConcurrentLines";
 pub(crate) fn snap_error(line: &Point, t: f64) -> f64 {
+    practical_unsnap(line, t).abs()
+}
+pub(crate) fn practical_unsnap(line: &Point, t: f64) -> f64 {
+    let position = (t - line.time) / line.beat;
+    let beat = f64::from(position.floor() as f32);
+    let fraction = (position - beat) * line.beat / line.beat;
     [16., 12., 9., 7., 5.]
         .into_iter()
         .map(|d| {
-            let tick = ((t - line.time) * d / line.beat).round_ties_even();
-            (t - (line.time + tick * line.beat / d).trunc()).abs()
+            let tick = beat * d + (fraction * d).round_ties_even();
+            t - (line.time + tick * line.beat / d).trunc()
         })
-        .fold(f64::INFINITY, f64::min)
+        .fold(f64::INFINITY, |best, delta| {
+            if delta.abs() < best.abs() {
+                delta
+            } else {
+                best
+            }
+        })
 }
 fn settings_differ(a: &Point, b: &Point) -> bool {
     a.volume != b.volume
@@ -380,12 +392,7 @@ fn objects(m: &Map, out: &mut Output) {
                     break;
                 }
                 budget -= 1;
-                edge(
-                    m,
-                    o,
-                    o.time + (o.end - o.time) * f64::from(n) / f64::from(o.repeats),
-                    out,
-                )
+                edge(m, o, o.time + o.span * f64::from(n), out)
             }
         }
         if o.end > o.time {

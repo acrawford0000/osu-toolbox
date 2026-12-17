@@ -2,6 +2,7 @@
   import { SvelteMap } from 'svelte/reactivity';
   import {
     Button,
+    Checkbox,
     Icon,
     Badge,
     Select,
@@ -19,6 +20,7 @@
     rules,
     rule,
     levels,
+    levelLabel,
     applies,
     cellKey,
     label,
@@ -35,6 +37,9 @@
     inspect,
     override,
     jump,
+    showMinor,
+    minorCount,
+    onMinor,
     busy,
   }: {
     result: Result;
@@ -42,6 +47,9 @@
     inspect: (id: string) => void;
     override: (file: string, tier: number) => void;
     jump: (i: number) => void;
+    showMinor: boolean;
+    minorCount: number;
+    onMinor: (show: boolean) => void;
     busy: boolean;
   } = $props();
   type Row = Issue & { id: number };
@@ -256,7 +264,7 @@
               : 'info'}
         >
           {count}
-          {level.toLowerCase()}{count > 1 ? 's' : ''}
+          {levelLabel(level).toLowerCase()}{count > 1 && level !== 'Minor' ? 's' : ''}
         </Badge>{/if}
     {/each}
   </Layout>
@@ -269,7 +277,7 @@
         ? 'warning'
         : 'info'}
   >
-    {i.level}
+    {levelLabel(i.level)}
   </Badge>
 {/snippet}
 {#snippet steps()}
@@ -313,6 +321,16 @@
       {/each}
     </Layout>
     <Layout kind="row">
+      <Checkbox
+        label={'Show negligible (' + minorCount + ')'}
+        bind:checked={
+          () => showMinor,
+          (checked) => {
+            requestedPage = 0;
+            onMinor(checked);
+          }
+        }
+      />
       <Field
         label="Filter findings"
         compact
@@ -331,7 +349,9 @@
         compact
         options={[
           { label: 'All levels', value: '' },
-          ...levels.map((x) => ({ value: x, label: x })),
+          ...levels
+            .filter((x) => showMinor || x !== 'Minor')
+            .map((x) => ({ value: x, label: levelLabel(x) })),
         ]}
         bind:value={
           () => focus.level,
@@ -368,7 +388,9 @@
           {#if findings.length}<Badge
               variant={findings.some((x) => x.level === 'Problem' || x.level === 'Error')
                 ? 'destructive'
-                : 'warning'}
+                : findings.some((x) => x.level === 'Warning')
+                  ? 'warning'
+                  : 'info'}
             >
               {findings.length}
             </Badge>{/if}
@@ -544,7 +566,7 @@
             <Layout kind={items.some((x) => x.id === selected?.id) ? 'selected' : 'item'}>
               <Layout kind="between">
                 <Button
-                  variant="ghost"
+                  variant="inline"
                   size="auto"
                   aria-expanded={!closed.includes(id)}
                   onclick={() =>
@@ -720,7 +742,7 @@
                       (top
                         ? items.length +
                           (items.length === 1 ? ' finding · ' : ' findings · ') +
-                          top.level +
+                          levelLabel(top.level) +
                           (status ? ' · partial' : '')
                         : (status ?? '0 findings'))}
                     onclick={() => scrollToCell(check.id, col, items)}
@@ -735,7 +757,8 @@
                         {items.length}
                         {items.some((i) => i.level !== top.level)
                           ? 'findings'
-                          : top.level + (items.length > 1 ? 's' : '')}
+                          : levelLabel(top.level) +
+                            (items.length > 1 && top.level !== 'Minor' ? 's' : '')}
                       </Badge>{/if}
                     {#if status === 'Hidden by filters'}Hidden{:else if status}<Icon
                         name="CircleDashed"

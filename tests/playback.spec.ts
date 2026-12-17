@@ -39,7 +39,7 @@ for (const host of ['toolbox', 'score-explorer']) {
         await expect(button(page, 'Pause audio')).toBeVisible();
         await expect(handle).toBeVisible();
         await page.getByRole('link', { name: 'Open osu! Chart' }).click();
-        await expect(page.getByRole('heading', { name: 'Compare players' })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Players', exact: true })).toBeVisible();
         await expect.poll(async () => Number(await position.inputValue())).toBeGreaterThan(current);
         await expect(volume).toHaveValue('0.49');
       }

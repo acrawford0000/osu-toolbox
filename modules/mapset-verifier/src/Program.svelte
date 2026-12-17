@@ -4,6 +4,7 @@
     AppShell,
     Badge,
     Button,
+    Checkbox,
     Field,
     Icon,
     Layout,
@@ -13,15 +14,24 @@
     Panel,
     RailGroup,
     RailItem,
+    screenHistory,
     StateView,
     Table,
   } from '@osu-toolbox/ui';
-  import type { Request, Result, Verifier } from './desktop';
+  import type { Request, Result, Selection, Verifier } from './desktop';
   import type { ReviewState } from './report';
   import { choose, comparable, delta, describe, key, label, mode, rules, tiers } from './report';
   import { sample } from './example';
   import Picker from './Picker.svelte';
+  import { createPickerState } from './picker-state.svelte';
   import Review from './Review.svelte';
+  import {
+    loadVisibility,
+    minorCounts,
+    saveVisibility,
+    visibleResult,
+    type Visibility,
+  } from './visibility';
 
   let {
     visible = true,
@@ -29,8 +39,26 @@
     verifier,
   }: { visible?: boolean; backToToolbox?: string; verifier?: Verifier } = $props();
   type Page = 'open' | 'report' | 'overview' | 'checks' | 'snapshots' | 'settings';
+  type Destination = {
+    selection: Selection;
+    example: boolean;
+    choices: Record<string, number>;
+    review: ReviewState;
+  };
+  let pending = $state.raw<Destination | null>(null);
+  let navigation = 0;
+  const picker = createPickerState();
   let page = $state<Page>('open');
-  let result = $state.raw<Result | null>(null);
+  let saved = $state.raw<Result | null>(null);
+  let visibility = $state.raw(loadVisibility());
+  let result = $derived(saved && visibleResult(saved, visibility));
+  let minorChecks = $derived(minorCounts(saved));
+  let minorCount = $derived(
+    [...minorChecks].reduce(
+      (total, [id, count]) => (visibility.hidden.includes(id) ? total : total + count),
+      0,
+    ),
+  );
   let history = $state.raw<Result[]>([]);
   let pinned = $state.raw<Result | null>(null);
   let compare = $state.raw<Result | null>(null);
@@ -41,6 +69,7 @@
     find = $state(''),
     resourceFilter = $state('');
   let onlySkipped = $state(false);
+  let onlyMinor = $state(false);
   let focus = $state<ReviewState>({
     view: 'Findings',
     id: -1,
@@ -54,18 +83,64 @@
   let current = $derived(r?.maps[focus.scope]);
   let skipped = $derived(r?.states.filter(([, , reason]) => !!reason) ?? []);
   let previous = $derived(compare ?? history[0]);
-  let changes = $derived(result && previous ? delta(previous, result) : null);
+  let changes = $derived(
+    result && previous ? delta(visibleResult(previous, visibility), result) : null,
+  );
   let checks = $derived(
     rules.filter(
       (c) =>
         (!onlySkipped || skipped.some(([id]) => id === c.id)) &&
+        (!onlyMinor || c.canBeNegligible || minorChecks.has(c.id)) &&
         [c.id, c.category, label(c.id), ...c.criteria]
           .join(' ')
           .toLowerCase()
           .includes(find.toLowerCase()),
     ),
   );
+  const restoreScreen = screenHistory({
+    active: () => visible,
+    // Keep only selection IDs, search metadata and controls in history.
+    // A different set must be read again so its editor links use a live run.
+    read: () => ({
+      page: page === 'report' ? focus.view : page,
+      search: picker.snapshot(),
+      destination:
+        pending ??
+        (saved && {
+          selection: saved.selection,
+          example: !saved.run,
+          choices: overrides,
+          review: { ...focus },
+        }),
+    }),
+    restore: ({ page: next, search, destination }) => {
+      navigation++;
+      notice = '';
+      error = '';
+      picker.restore(search);
+      if (next === 'Findings' || next === 'Timeline' || next === 'Matrix') {
+        focus.view = next;
+        page = 'report';
+      } else page = next;
+      pending = null;
+      if (
+        next !== 'open' &&
+        destination &&
+        (destination.selection.id !== saved?.selection.id ||
+          destination.selection.installation !== saved.selection.installation)
+      ) {
+        pending = destination;
+        saved = null;
+        history = [];
+        compare = pinned = null;
+        reopen();
+      }
+    },
+    focus: () => (page === 'open' ? document.getElementById('set-' + picker.selected) : null),
+  });
   async function visit(p: Page) {
+    navigation++;
+    pending = null;
     page = p;
     notice = '';
     await tick();
@@ -74,8 +149,9 @@
       window.scrollTo(0, 0);
     }
   }
-  function inspect(id = '') {
+  function inspect(id = '', negligible = false) {
     find = id;
+    onlyMinor = negligible;
     onlySkipped = false;
     void visit('checks');
   }
@@ -87,7 +163,29 @@
       notice = String(e);
     }
   }
-  function commit(next: Result, choices: Record<string, number>) {
+  function changeVisibility(next: Visibility) {
+    const selected = r?.issues[focus.id];
+    visibility = next;
+    if (!saveVisibility(next))
+      notice = 'This preference is available for the current session only.';
+    if (!r) return;
+    if (!next.showMinor && focus.level === 'Minor') focus.level = '';
+    let id = selected ? r.issues.indexOf(selected) : -1;
+    if (id < 0) id = r.issues.findIndex((i) => (i.map ?? -1) === focus.scope);
+    focus.id = id;
+    focus.check = r.issues[id]?.check ?? '';
+    focus.untimed = r.issues[id]?.time === null;
+  }
+  function showMinor(show: boolean) {
+    changeVisibility({ ...visibility, showMinor: show });
+  }
+  function includeMinor(id: string, include: boolean) {
+    const hidden = visibility.hidden.filter((x) => x !== id);
+    if (!include) hidden.push(id);
+    changeVisibility({ ...visibility, hidden });
+  }
+  function commit(incoming: Result, choices: Record<string, number>, goToReport = true) {
+    const next = visibleResult(incoming, visibility);
     const prior = result;
     const same = prior && comparable(prior, next);
     const old = prior?.report.issues[focus.id];
@@ -106,30 +204,67 @@
       search: same ? focus.search : '',
       untimed: item?.time === null,
     };
-    history = same && next.run ? [{ ...prior, artwork: null }, ...history].slice(0, 5) : [];
+    history =
+      same && next.run && saved ? [{ ...saved, artwork: null }, ...history].slice(0, 5) : [];
     if (!same) pinned = null;
     compare = null;
-    result = next;
+    saved = incoming;
     overrides = choices;
     error = '';
-    void visit('report');
+    if (goToReport) void visit('report');
+  }
+  function reopen() {
+    if (!pending || busy) return;
+    const {
+      selection: { installation, id },
+      choices,
+      example,
+    } = pending;
+    if (example) {
+      commit(sample(), choices, false);
+      focus = { ...pending.review };
+      pending = null;
+    } else {
+      void check({ kind: 'set', installation, id }, choices, pending);
+    }
   }
   function example() {
     commit(sample(), {});
   }
-  async function check(request: Request, choices: Record<string, number> = {}) {
+  async function check(
+    request: Request,
+    choices: Record<string, number> = {},
+    returning?: Destination,
+  ) {
     if (!verifier || busy) return;
+    const start = navigation;
     busy = true;
     error = '';
     notice = '';
     try {
       const next = await verifier.check(request, choices);
-      if (next) commit(next, choices);
-      else notice = 'Folder selection cancelled.';
+      if (pending && pending !== returning) return;
+      if (next) {
+        const view = focus.view;
+        commit(next, choices, !returning && start === navigation);
+        if (returning && pending === returning) {
+          const prior = returning.review;
+          const issue = r?.issues[prior.id];
+          if (issue?.check === prior.check && (issue.map ?? -1) === prior.scope)
+            focus = { ...prior };
+          else focus.view = prior.view;
+          if (!visibility.showMinor && focus.level === 'Minor') focus.level = '';
+        } else if (start !== navigation) focus.view = view;
+      } else notice = 'Folder selection cancelled.';
     } catch (e) {
-      error = String(e);
+      if (start === navigation) {
+        error = String(e);
+        if (returning) page = 'open';
+      }
     } finally {
       busy = false;
+      if (pending === returning) pending = null;
+      if (pending) reopen();
     }
   }
   function recheck(choices = overrides) {
@@ -148,9 +283,12 @@
     recheck(next);
   }
   async function jump(issue: number) {
-    if (!result?.run || !verifier || busy) return;
+    const target = r?.issues[issue];
+    if (!saved?.run || !target || !verifier || busy) return;
+    const index = saved.report.issues.indexOf(target);
+    if (index < 0) return;
     try {
-      await verifier.jump(result.run, issue);
+      await verifier.jump(saved.run, index);
       notice =
         'Sent the time to the system osu! handler. If the editor didn’t move, copy the time.';
     } catch (e) {
@@ -187,7 +325,7 @@
   }
 </script>
 
-<svelte:window onkeydown={keyboard} />
+<svelte:window onkeydown={keyboard} onpopstate={restoreScreen} />
 {#snippet rail()}
   <RailGroup label="Mapset">
     <RailItem
@@ -252,12 +390,30 @@
       >
         {#snippet actions()}{#if result}{@render back()}{/if}{/snippet}
       </PageHeader>
-      <Picker {verifier} {busy} open={check} demo={example} />
+      <Picker state={picker} {verifier} {busy} open={check} demo={example} />
     {:else if page === 'settings'}
       <PageHeader title="Verifier settings">
         {#snippet actions()}{@render back()}{/snippet}
       </PageHeader>
-      <Picker settings {verifier} {busy} open={check} demo={example} />
+      <Picker settings state={picker} {verifier} {busy} open={check} demo={example} />
+      <Panel icon="Layers" title="Findings">
+        <Checkbox
+          label="Show negligible issues"
+          description="Include small discrepancies in findings, timelines, the matrix and comparisons. All checks still run."
+          bind:checked={() => visibility.showMinor, showMinor}
+        />
+        <Layout kind="row">
+          <Button variant="outline" onclick={() => inspect('', true)}>
+            Choose negligible checks
+          </Button>
+          {#if visibility.hidden.length}
+            <Button variant="ghost" onclick={() => changeVisibility({ ...visibility, hidden: [] })}>
+              Restore {visibility.hidden.length} excluded
+            </Button>
+          {/if}
+        </Layout>
+        <Note>Star ratings use lazer calculations for both stable and lazer mapsets.</Note>
+      </Panel>
       <Panel icon="ExternalLink" title="Editor links">
         <Note>
           Open the matching difficulty in osu! first. Timestamps use the system osu! handler. Ctrl
@@ -285,6 +441,7 @@
             onclick={() => {
               find = '';
               onlySkipped = false;
+              onlyMinor = false;
             }}
           >
             Show all
@@ -299,12 +456,24 @@
               Skipped or partial ({skipped.length})
             </Button>
           </Layout>{/if}
+        {#if onlyMinor}<Note>
+            Choose which negligible issues to include when “Show negligible issues” is on. Higher
+            severities always stay available.
+          </Note>{/if}
         {#each checks as c (c.id)}
           <Layout kind="item">
             <Layout kind="between">
               <strong>{label(c.id)}</strong><Badge>{c.category} · {c.scope}</Badge>
             </Layout>
             <Note>{c.id} · {c.modes}</Note>
+            {#if c.canBeNegligible || minorChecks.has(c.id)}
+              <Checkbox
+                label={'Include negligible issues for ' + label(c.id)}
+                bind:checked={
+                  () => !visibility.hidden.includes(c.id), (checked) => includeMinor(c.id, checked)
+                }
+              />
+            {/if}
             {#each skipped.filter(([id]) => id === c.id) as [, col, reason] (col)}
               <Note>{r?.maps[col ?? -1]?.name ?? 'General'} · {reason}</Note>
             {/each}
@@ -373,7 +542,17 @@
             </Button>
           </Layout>
         {/if}
-        <Review {result} {busy} bind:focus {inspect} {override} {jump} />
+        <Review
+          {result}
+          {busy}
+          bind:focus
+          {inspect}
+          {override}
+          {jump}
+          {minorCount}
+          showMinor={visibility.showMinor}
+          onMinor={showMinor}
+        />
         <Layout kind="review">
           <Button size="sm" variant="ghost" onclick={() => visit('snapshots')}>
             <Icon name="History" />{changes
@@ -454,7 +633,7 @@
         </PageHeader>
         <Layout kind="review">
           <Note>Last five checks for this mapset plus one pinned result.</Note>
-          <Button variant="outline" onclick={() => (pinned = result)}>
+          <Button variant="outline" onclick={() => (pinned = saved)}>
             <Icon name="Pin" />Pin current check
           </Button>
           {#if pinned}<Button
@@ -468,11 +647,11 @@
             </Button>{/if}
         </Layout>
         <Layout kind="row">
-          {#each history as saved (saved.run)}<Button
-              variant={previous === saved ? 'secondary' : 'outline'}
-              onclick={() => (compare = saved)}
+          {#each history as snapshot (snapshot.run)}<Button
+              variant={previous === snapshot ? 'secondary' : 'outline'}
+              onclick={() => (compare = snapshot)}
             >
-              Check {saved.run || 'example'}
+              Check {snapshot.run || 'example'}
             </Button>{/each}
           {#if pinned && pinned.run !== result.run}<Button
               variant="outline"

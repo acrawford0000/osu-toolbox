@@ -1,74 +1,96 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Button, Icon, Field, Layout, Note, Panel, Select, StateView } from '@osu-toolbox/ui';
-  import type { Page, Verifier, Request } from './desktop';
+  import {
+    Button,
+    Icon,
+    Field,
+    Layout,
+    MediaCard,
+    MediaCover,
+    Note,
+    Panel,
+    Select,
+    StateView,
+  } from '@osu-toolbox/ui';
+  import type { Verifier, Request, Selection, Preview } from './desktop';
+  import type { createPickerState } from './picker-state.svelte';
   let {
+    state: picker,
     verifier,
     open,
     demo,
     busy,
     settings = false,
   }: {
+    state: ReturnType<typeof createPickerState>;
     verifier?: Verifier;
     open: (r: Request) => void;
     demo: () => void;
     busy: boolean;
     settings?: boolean;
   } = $props();
-  let sources = $state.raw<Awaited<ReturnType<Verifier['sources']>>>([]);
-  let install = $state(''),
-    query = $state(''),
-    offset = $state(0),
-    waiting = $state(''),
-    error = $state('');
-  let page = $state.raw<Page | null>(null);
+  let { sources, install, waiting, error, page, offset } = $derived(picker);
   let options = $derived(
     sources.map((s, i) => ({
       value: s.id,
       label: i + 1 + ' · osu!' + s.kind + ' · ' + s.path + (s.available ? '' : ' · unavailable'),
     })),
   );
-  let searchTerm = $state('');
   let blocked = $derived(busy || !!waiting);
-  async function browse(start = 0) {
+  async function browse(start?: number) {
     if (!verifier || blocked || !install) return;
-    const request = install;
-    const term = start === 0 ? query : searchTerm;
-    waiting = 'Reading saved mapsets…';
-    error = '';
-    try {
-      const result = await verifier.search(request, term, start);
-      page = result;
-      offset = start;
-      searchTerm = term;
-    } catch (e) {
-      error = String(e);
-      page = null;
-    } finally {
-      waiting = '';
-    }
+    await picker.search(verifier, start);
   }
   async function folders(kind?: 'lazer' | 'stable', customSongs = false) {
     if (!verifier || blocked) return;
-    error = '';
-    waiting = kind ? 'Choosing a folder…' : 'Reading your shared folders…';
+    picker.error = '';
+    picker.waiting = kind ? 'Choosing a folder…' : 'Reading your shared folders…';
     try {
-      if (kind) await verifier.add(kind, customSongs);
-      sources = await verifier.sources();
-      install =
-        sources.find((s) => s.kind === kind && s.available)?.id ??
-        sources.find((s) => s.available)?.id ??
-        sources[0]?.id ??
-        '';
-      page = null;
+      if (kind && !(await verifier.add(kind, customSongs))) return;
+      const updated = await verifier.sources();
+      const added = updated.find(
+        (s) =>
+          s.available &&
+          s.kind === kind &&
+          !sources.some((old) => old.id === s.id && old.songsPath === s.songsPath),
+      );
+      const prior = sources.find((s) => s.id === install);
+      const current = updated.find((s) => s.id === install);
+      picker.choose(
+        added?.id ??
+          (current?.available ? current.id : undefined) ??
+          updated.find((s) => s.available)?.id ??
+          updated[0]?.id ??
+          '',
+        prior?.songsPath !== current?.songsPath || !current?.available,
+      );
+      picker.sources = updated;
+      picker.loaded = true;
     } catch (e) {
-      error = String(e);
+      picker.error = String(e);
     } finally {
-      waiting = '';
+      picker.waiting = '';
     }
   }
+  function select(entry: Selection) {
+    if (blocked) return;
+    picker.selected = entry.id;
+    open({ kind: 'set', installation: entry.installation, id: entry.id });
+  }
+  function cardDetail(entry: Selection, preview?: Preview) {
+    const client = 'osu!' + entry.client;
+    if (entry.client !== 'stable' || !preview?.title) return client;
+    // Keep a stable folder's distinguishing number or custom name visible.
+    const song = [preview.artist, preview.title].filter(Boolean).join(' - ');
+    const folder = entry.title.endsWith(song)
+      ? entry.title.slice(0, -song.length).trim()
+      : entry.title;
+    return folder ? client + ' · ' + folder : client;
+  }
+
   onMount(() => {
-    void folders();
+    if (!picker.loaded || settings) void folders();
+    else if (picker.needsRefresh) void browse(picker.offset);
   });
 </script>
 
@@ -79,7 +101,12 @@
       No score import is needed.
     </Note>
     {#if sources.length}
-      <Select label="Game installation" {options} bind:value={install} disabled={blocked} />
+      <Select
+        label="Game installation"
+        {options}
+        bind:value={() => install, (id) => picker.choose(id)}
+        disabled={blocked}
+      />
       {#if !settings}
         <form
           onsubmit={(e) => {
@@ -92,12 +119,12 @@
               label="Search saved mapsets"
               placeholder="Artist, title or folder"
               type="search"
-              bind:value={query}
+              bind:value={picker.query}
               disabled={blocked}
             />
             <Button type="submit" disabled={blocked || !install}>
               <Icon name="Search" />
-              {query ? 'Search' : 'Browse sets'}
+              {picker.query ? 'Search' : 'Browse sets'}
             </Button>
           </Layout>
         </form>
@@ -142,12 +169,17 @@
         title="Couldn’t access the mapsets"
         description={error}
       />{/if}
-    {#if page && !waiting && !settings && (!page.items.length || page.items[0]?.installation === install)}
+    {#if page && !waiting && !settings}
       <Layout kind="between">
         <Note live>
-          {page.total
+          {page.items.length
             ? offset + 1 + '–' + (offset + page.items.length) + ' of ' + page.total
-            : 'No saved sets matched this search.'}
+            : page.total
+              ? 'This page is empty. Return to the previous page or search again.'
+              : 'No saved sets matched this search.'}
+          {#if picker.query !== picker.searchTerm}
+            · {picker.searchTerm ? 'Results for “' + picker.searchTerm + '”' : 'All saved sets'}
+          {/if}
         </Note>
         <Layout kind="row">
           <Button
@@ -166,15 +198,32 @@
           </Button>
         </Layout>
       </Layout>
-      <Layout kind="tight">
+      <Layout kind="grid">
         {#each page.items as entry (entry.id)}
-          <Button
-            variant="row"
-            disabled={blocked}
-            onclick={() => open({ kind: 'set', installation: entry.installation, id: entry.id })}
-          >
-            <Icon name="Disc3" />{entry.title}<Icon name="ChevronRight" />
-          </Button>
+          {@const preview = page.previews?.[entry.id]}
+          {@const mapper = preview?.mapper ? 'Mapped by ' + preview.mapper : 'Unknown mapper'}
+          {@const byline = preview?.artist ? preview.artist + ' · ' + mapper : mapper}
+          {@const label =
+            preview?.title && !entry.title.includes(preview.title)
+              ? entry.title + ' · ' + preview.title + ' · ' + byline
+              : entry.title + ' · ' + mapper}
+          <div title={entry.title} {@attach preview?.hasArtwork && picker.cover(verifier, entry)}>
+            <MediaCard
+              id={'set-' + entry.id}
+              label={'Open ' + label}
+              selected={picker.selected === entry.id}
+              disabled={blocked}
+              onclick={() => select(entry)}
+            >
+              <MediaCover
+                size="preview"
+                src={picker.images[entry.id]}
+                heading={preview?.title || entry.title}
+                detail={cardDetail(entry, preview)}
+                {byline}
+              />
+            </MediaCard>
+          </div>
         {/each}
       </Layout>
     {/if}

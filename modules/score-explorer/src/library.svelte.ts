@@ -22,6 +22,7 @@ import { Workspace, type Kind } from './workspace.svelte';
 export class LibrarySession {
   readonly desktop?: Desktop;
   current = $state.raw<Workspace>();
+  libraryId = 0;
   settings = $state(false);
   sources = $state.raw<Source[]>([]);
   detected = $state.raw<DetectedSource[]>();
@@ -137,9 +138,10 @@ export class LibrarySession {
           ? { top: window.scrollY, focusId: document.activeElement?.id }
           : undefined;
       this.deferredRefresh = false;
+      if (!preserve || old?.kind !== kind) this.libraryId++;
       this.current = next;
       old?.dispose();
-      this.settings = false;
+      if (!background) this.settings = false;
       storage.set('managed', kind === 'managed' ? 'yes' : 'no');
       this.epoch++;
       if (kind === 'managed') void this.poll();
@@ -160,6 +162,7 @@ export class LibrarySession {
     this.epoch++;
     clearTimeout(this.timer);
     this.current?.dispose();
+    this.libraryId++;
     this.current = undefined;
     this.deferredRefresh = false;
     this.error = '';
@@ -328,10 +331,8 @@ export class LibrarySession {
         if (view.details) this.deferredRefresh = true;
         else if (!calc.running && !this.busy) {
           // Reload once on completion. This also picks up patches consumed while switching libraries.
-          const wasSettings = this.settings;
           this.deferredRefresh = false;
           await this.run('Updating calculations', () => this.replace('managed', true, true));
-          if (wasSettings) this.settings = true;
         } else if (calc.updates.length) {
           const result = await view.client.request('patch', [], calc.updates, view.calculator);
           if (result.changed && this.current === view) {

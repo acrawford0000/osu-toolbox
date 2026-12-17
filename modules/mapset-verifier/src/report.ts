@@ -12,11 +12,15 @@ import type { Difficulty, Issue, Result, Report } from './desktop';
 export const modes = ['osu!standard', 'osu!taiko', 'osu!catch', 'osu!mania'];
 export const tiers = ['Unclassified', 'Easy', 'Normal', 'Hard', 'Insane', 'Expert', 'Ultra'];
 export const levels = ['Error', 'Problem', 'Warning', 'Minor', 'Info'];
+export function levelLabel(level: string) {
+  return level === 'Minor' ? 'Negligible' : level;
+}
 export function mode(m: Difficulty) {
   return modes[m.mode] + (m.mode === 3 ? ' ' + m.cs + 'K' : '');
 }
 export const targets: Record<string, string> = {
   CheckConcurrentLines: 'Concurrent timing points',
+  CheckHitSoundConsistency: 'Inconsistent hit sounds between difficulties',
   CheckKiaiUnsnap: 'Kiai timing',
   CheckBeforeLine: 'Slider timing',
   CheckBitrate: 'Audio bitrate',
@@ -40,6 +44,7 @@ export const rules = catalog.map((row) => ({
   scope: row[2]!,
   modes: row[3]!,
   criteria: row[4]!.split('|').filter(Boolean),
+  canBeNegligible: row[5] === 'Minor',
 }));
 export type Rule = (typeof rules)[number];
 const byId = new Map(rules.map((rule) => [rule.id, rule]));
@@ -70,7 +75,7 @@ export function describe(report: Report, i: Issue) {
   return [
     report.maps[i.map ?? -1]?.name ?? 'General',
     i.time === null ? '' : stamp(i.time),
-    i.level,
+    levelLabel(i.level),
     label(i.check),
     i.message,
   ]

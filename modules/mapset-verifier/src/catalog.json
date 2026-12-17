@@ -27,7 +27,8 @@
     "Audio",
     "General",
     "General",
-    "general/audio/clear-impact-whose-peak-delayed"
+    "general/audio/clear-impact-whose-peak-delayed",
+    "Minor"
   ],
   [
     "CheckHitSoundFormat",
@@ -41,7 +42,8 @@
     "Audio",
     "General",
     "General",
-    "general/audio/audio-file-hitsound-files-beatmap"
+    "general/audio/audio-file-hitsound-files-beatmap",
+    "Minor"
   ],
   [
     "CheckHitSoundLength",
@@ -104,7 +106,7 @@
   ["CheckUnusedFiles", "Files", "General", "General", "general/not-unused-files-0-byte"],
   ["CheckUpdateValidity", "Files", "General", "General", ""],
   ["CheckZeroBytes", "Files", "General", "General", "general/not-unused-files-0-byte"],
-  ["CheckHitSoundConsistency", "Hit Sounds", "Across set", "Standard,Catch", ""],
+  ["CheckHitSoundConsistency", "Hit Sounds", "Across set", "Standard,Catch", "", "Minor"],
   [
     "CheckHitSounds",
     "Hit Sounds",
@@ -117,7 +119,8 @@
     "Hit Sounds",
     "Difficulty",
     "All",
-    "general/audio/hitsounds-audible|osu/actively-clicked-parts-objects-least|osu/spinner-ends-slider-ends-slider"
+    "general/audio/hitsounds-audible|osu/actively-clicked-parts-objects-least|osu/spinner-ends-slider-ends-slider",
+    "Minor"
   ],
   [
     "CheckSilentHitSounds",
@@ -131,7 +134,8 @@
     "Metadata",
     "General",
     "General",
-    "general/beatmap-content-cleared-regarding-content"
+    "general/beatmap-content-cleared-regarding-content",
+    "Minor"
   ],
   [
     "CheckGenreLanguage",
@@ -246,7 +250,8 @@
     "Settings",
     "Across set",
     "All",
-    "general/enable-countdown-setting-consistent-between|general/letterbox-during-breaks-setting-consistent|general/storyboarding/widescreen-support-setting-consistent-between|metadata/difficulties-beatmap-set-identical-title"
+    "general/enable-countdown-setting-consistent-between|general/letterbox-during-breaks-setting-consistent|general/storyboarding/widescreen-support-setting-consistent-between|metadata/difficulties-beatmap-set-identical-title",
+    "Minor"
   ],
   [
     "CheckLuminosity",
@@ -270,7 +275,8 @@
     "Timing",
     "Difficulty",
     "All",
-    "general/timing/no-two-uninherited-two-inherited"
+    "general/timing/no-two-uninherited-two-inherited",
+    "Minor"
   ],
   [
     "CheckFirstLine",
@@ -284,10 +290,11 @@
     "Timing",
     "Across set",
     "All",
-    "general/timing/uninherited-timing-points-same-difficulty"
+    "general/timing/uninherited-timing-points-same-difficulty",
+    "Minor"
   ],
   ["CheckInvalidVolume", "Timing", "Difficulty", "All", "general/audio/hitsounds-audible"],
-  ["CheckKiaiUnsnap", "Timing", "Difficulty", "All", "general/kiai-start-sound-music"],
+  ["CheckKiaiUnsnap", "Timing", "Difficulty", "All", "general/kiai-start-sound-music", "Minor"],
   [
     "CheckPreview",
     "Timing",
@@ -302,20 +309,29 @@
     "All",
     "general/timing/object-wrongly-snapped-due-passing"
   ],
-  ["CheckUnsnaps", "Timing", "Difficulty", "All", "general/timing/hit-objects-snapped-within-less"],
+  [
+    "CheckUnsnaps",
+    "Timing",
+    "Difficulty",
+    "All",
+    "general/timing/hit-objects-snapped-within-less",
+    "Minor"
+  ],
   [
     "CheckUnusedLines",
     "Timing",
     "Difficulty",
     "All",
-    "general/timing/uninherited-timing-points-only-used"
+    "general/timing/uninherited-timing-points-only-used",
+    "Minor"
   ],
   [
     "CheckWrongSnapping",
     "Timing",
     "Across set",
     "All",
-    "catch/fruits-represent-sound-existing-music|mania/note-correlate-sound-present-music|osu/circles-slider-heads-snapped-distinct|taiko/note-clearly-assignable-musical-layer"
+    "catch/fruits-represent-sound-existing-music|mania/note-correlate-sound-present-music|osu/circles-slider-heads-snapped-distinct|taiko/note-clearly-assignable-musical-layer",
+    "Minor"
   ],
   [
     "CheckConsecutiveHyperdash",
@@ -329,7 +345,8 @@
     "Compose",
     "Difficulty",
     "Catch",
-    "catch/overdose/edge-dashes-not-used-after|catch/platter/edge-dashes-not-used|catch/rain/edge-dashes-not-used-conjunction|catch/salad/edge-dashes-not-used"
+    "catch/overdose/edge-dashes-not-used-after|catch/platter/edge-dashes-not-used|catch/rain/edge-dashes-not-used-conjunction|catch/salad/edge-dashes-not-used",
+    "Minor"
   ],
   [
     "CheckHasHyperdash",
@@ -338,7 +355,7 @@
     "Catch",
     "catch/cup/dashes-hyperdashes-kind-disallowed|catch/platter/hyperdashes-used-individual-drops-slider|catch/salad/hyperdashes-kind-disallowed"
   ],
-  ["CheckHasSpinner", "Compose", "Difficulty", "Catch", ""],
+  ["CheckHasSpinner", "Compose", "Difficulty", "Catch", "", "Minor"],
   [
     "CheckHyperdashSnap",
     "Compose",
@@ -351,7 +368,8 @@
     "Compose",
     "Difficulty",
     "Catch",
-    "catch/combos-not-reach-unreasonable-lengths|catch/cup/combos-not-exceed-8-fruits|catch/platter/combos-not-exceed-12-fruits|catch/salad/combos-not-exceed-10-fruits"
+    "catch/combos-not-reach-unreasonable-lengths|catch/cup/combos-not-exceed-8-fruits|catch/platter/combos-not-exceed-12-fruits|catch/salad/combos-not-exceed-10-fruits",
+    "Minor"
   ],
   [
     "CheckPlatterHigherSnappedHyperdash",
@@ -386,7 +404,8 @@
     "Settings",
     "Difficulty",
     "Catch",
-    "catch/cup/approach-rate-overall-difficulty-6|catch/cup/circle-size-2-5-lower|catch/cup/hp-drain-rate-between-2|catch/overdose/approach-rate-overall-difficulty-9|catch/overdose/circle-size-4-higher|catch/overdose/hp-drain-rate-5-higher|catch/platter/approach-rate-overall-difficulty-8|catch/platter/circle-size-3-5-lower|catch/platter/hp-drain-rate-between-4|catch/rain/approach-rate-overall-difficulty-9|catch/rain/circle-size-4-lower|catch/rain/hp-drain-rate-between-5|catch/salad/approach-rate-overall-difficulty-7|catch/salad/circle-size-3-lower|catch/salad/hp-drain-rate-between-3"
+    "catch/cup/approach-rate-overall-difficulty-6|catch/cup/circle-size-2-5-lower|catch/cup/hp-drain-rate-between-2|catch/overdose/approach-rate-overall-difficulty-9|catch/overdose/circle-size-4-higher|catch/overdose/hp-drain-rate-5-higher|catch/platter/approach-rate-overall-difficulty-8|catch/platter/circle-size-3-5-lower|catch/platter/hp-drain-rate-between-4|catch/rain/approach-rate-overall-difficulty-9|catch/rain/circle-size-4-lower|catch/rain/hp-drain-rate-between-5|catch/salad/approach-rate-overall-difficulty-7|catch/salad/circle-size-3-lower|catch/salad/hp-drain-rate-between-3",
+    "Minor"
   ],
   [
     "CheckSkinningCatch",
@@ -411,7 +430,7 @@
     "Mania",
     "general/audio/beatmaps-hitsounded|mania/not-use-keysounds-without-hitnormal"
   ],
-  ["CheckManiaHitSoundConsistency", "Hit Sounds", "Across set", "Mania", ""],
+  ["CheckManiaHitSoundConsistency", "Hit Sounds", "Across set", "Mania", "", "Minor"],
   [
     "CheckMissingHitSoundFiles",
     "Hit Sounds",
@@ -424,7 +443,8 @@
     "Settings",
     "Difficulty",
     "Mania",
-    "mania/easy/hp-od-values-not-higher|mania/hard/hp-od-values-not-higher|mania/normal/hp-od-values-not-higher"
+    "mania/easy/hp-od-values-not-higher|mania/hard/hp-od-values-not-higher|mania/normal/hp-od-values-not-higher",
+    "Minor"
   ],
   [
     "CheckSkinningMania",
@@ -459,7 +479,8 @@
     "Compose",
     "Difficulty",
     "Standard",
-    "osu/easy/time-distance-equality-used|osu/hard/avoid-visually-similar-spacing-different|osu/normal/time-distance-equality-used"
+    "osu/easy/time-distance-equality-used|osu/hard/avoid-visually-similar-spacing-different|osu/normal/time-distance-equality-used",
+    "Minor"
   ],
   [
     "CheckAmbiguity",
@@ -496,14 +517,16 @@
     "Compose",
     "Difficulty",
     "Standard",
-    "osu/easy/avoid-slider-only-sections|osu/normal/avoid-slider-only-sections"
+    "osu/easy/avoid-slider-only-sections|osu/normal/avoid-slider-only-sections",
+    "Minor"
   ],
   [
     "CheckDiffSettingsStandard",
     "Settings",
     "Difficulty",
     "Standard",
-    "osu/easy/approach-rate-5-less|osu/easy/circle-size-4-lower|osu/easy/overall-difficulty-hp-drain-rate|osu/expert/approach-rate-overall-difficulty-8|osu/expert/circle-size-7-lower|osu/expert/hp-drain-rate-5-higher|osu/hard/approach-rate-between-6-8|osu/hard/circle-size-6-lower|osu/hard/hp-drain-rate-between-4|osu/hard/overall-difficulty-between-5-7|osu/insane/approach-rate-between-7-9|osu/insane/circle-size-7-lower|osu/insane/hp-drain-rate-between-5|osu/insane/overall-difficulty-between-7-9|osu/normal/approach-rate-between-4-6|osu/normal/circle-size-5-lower|osu/normal/overall-difficulty-hp-drain-rate"
+    "osu/easy/approach-rate-5-less|osu/easy/circle-size-4-lower|osu/easy/overall-difficulty-hp-drain-rate|osu/expert/approach-rate-overall-difficulty-8|osu/expert/circle-size-7-lower|osu/expert/hp-drain-rate-5-higher|osu/hard/approach-rate-between-6-8|osu/hard/circle-size-6-lower|osu/hard/hp-drain-rate-between-4|osu/hard/overall-difficulty-between-5-7|osu/insane/approach-rate-between-7-9|osu/insane/circle-size-7-lower|osu/insane/hp-drain-rate-between-5|osu/insane/overall-difficulty-between-7-9|osu/normal/approach-rate-between-4-6|osu/normal/circle-size-5-lower|osu/normal/overall-difficulty-hp-drain-rate",
+    "Minor"
   ],
   [
     "CheckSkinningStandard",
@@ -519,7 +542,7 @@
     "Standard",
     "osu/normal/objects-making-up-actively-clicked"
   ],
-  ["CheckHardRockPerfectStacks", "Spread", "Difficulty", "Standard", ""],
+  ["CheckHardRockPerfectStacks", "Spread", "Difficulty", "Standard", "", "Minor"],
   [
     "CheckMultipleReverses",
     "Spread",
@@ -555,27 +578,37 @@
     "Standard",
     "osu/easy/objects-1-beat-apart-less|osu/hard/objects-1-2-beat-apart|osu/insane/objects-1-4-beat-apart|osu/normal/objects-1-beat-apart-less"
   ],
-  ["CheckKiaiConsistency", "Compose", "Across set", "Taiko", "taiko/kiai-time-only-used-chorus"],
+  [
+    "CheckKiaiConsistency",
+    "Compose",
+    "Across set",
+    "Taiko",
+    "taiko/kiai-time-only-used-chorus",
+    "Minor"
+  ],
   [
     "CheckLastNoteHidingBarline",
     "Compose",
     "Difficulty",
     "Taiko",
-    "general/timing/hit-objects-snapped-within-less"
+    "general/timing/hit-objects-snapped-within-less",
+    "Minor"
   ],
   [
     "CheckPatternLength",
     "Compose",
     "Across set",
     "Taiko",
-    "taiko/futsuu/1-2-patterns-not-longer|taiko/futsuu/1-2-patterns-not-longer-2|taiko/futsuu/1-3-patterns-not-longer|taiko/kantan/1-1-patterns-not-longer|taiko/muzukashii/1-4-patterns-not-longer|taiko/muzukashii/1-6-patterns-not-longer|taiko/oni/1-4-patterns-not-longer|taiko/oni/1-8-patterns-not-longer"
+    "taiko/futsuu/1-2-patterns-not-longer|taiko/futsuu/1-2-patterns-not-longer-2|taiko/futsuu/1-3-patterns-not-longer|taiko/kantan/1-1-patterns-not-longer|taiko/muzukashii/1-4-patterns-not-longer|taiko/muzukashii/1-6-patterns-not-longer|taiko/oni/1-4-patterns-not-longer|taiko/oni/1-8-patterns-not-longer",
+    "Minor"
   ],
   [
     "CheckRestMoments",
     "Compose",
     "Difficulty",
     "Taiko",
-    "taiko/difficulty-specific/difficulty-follow-respective-rest-moment"
+    "taiko/difficulty-specific/difficulty-follow-respective-rest-moment",
+    "Minor"
   ],
   [
     "CheckSmallestSnap",
@@ -589,7 +622,8 @@
     "Compose",
     "Difficulty",
     "Taiko",
-    "taiko/avoid-visually-obstructing-notes-playfield|taiko/futsuu/least-1-2-distance-between|taiko/inner-oni/least-1-4-distance-between|taiko/kantan/least-1-2-distance-between|taiko/muzukashii/least-1-2-distance-between|taiko/oni/least-1-4-distance-between"
+    "taiko/avoid-visually-obstructing-notes-playfield|taiko/futsuu/least-1-2-distance-between|taiko/inner-oni/least-1-4-distance-between|taiko/kantan/least-1-2-distance-between|taiko/muzukashii/least-1-2-distance-between|taiko/oni/least-1-4-distance-between",
+    "Minor"
   ],
   [
     "CheckUnrankableFinishers",
@@ -611,7 +645,8 @@
     "Settings",
     "Difficulty",
     "Taiko",
-    "taiko/futsuu/hp-drain-rate-7-more|taiko/futsuu/overall-difficulty-4-less|taiko/inner-oni/hp-drain-rate-5-more|taiko/inner-oni/overall-difficulty-6-more|taiko/kantan/hp-drain-rate-8-more|taiko/kantan/overall-difficulty-3-less|taiko/muzukashii/hp-drain-rate-6-more|taiko/muzukashii/overall-difficulty-5-less|taiko/oni/hp-drain-rate-5-more|taiko/oni/overall-difficulty-5-more"
+    "taiko/futsuu/hp-drain-rate-7-more|taiko/futsuu/overall-difficulty-4-less|taiko/inner-oni/hp-drain-rate-5-more|taiko/inner-oni/overall-difficulty-6-more|taiko/kantan/hp-drain-rate-8-more|taiko/kantan/overall-difficulty-3-less|taiko/muzukashii/hp-drain-rate-6-more|taiko/muzukashii/overall-difficulty-5-less|taiko/oni/hp-drain-rate-5-more|taiko/oni/overall-difficulty-5-more",
+    "Minor"
   ],
   [
     "CheckSkinningTaiko",
@@ -629,7 +664,7 @@
     "Taiko",
     "general/timing/uninherited-timing-points-same-difficulty"
   ],
-  ["CheckKiaiFlash", "Timing", "Difficulty", "Taiko", "taiko/kiai-time-only-used-chorus"],
+  ["CheckKiaiFlash", "Timing", "Difficulty", "Taiko", "taiko/kiai-time-only-used-chorus", "Minor"],
   [
     "CheckLowDiffScrollSpeed",
     "Timing",

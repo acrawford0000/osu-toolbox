@@ -10,6 +10,7 @@
     PageHeader,
     RailGroup,
     RailItem,
+    screenHistory,
     StateView,
     Select,
     LabelValue,
@@ -26,21 +27,35 @@
   const session = new Session(untrack(() => chart));
   let definition = $derived(session.definition);
   let username = $state<HTMLInputElement | null>(null);
+  let settingsFrom = $state<Exclude<Page, 'settings'>>('players');
   $effect(() => {
     if (visible) untrack(() => session.start());
   });
   onDestroy(() => session.dispose());
-  async function visit(page: Page) {
+  function show(page: Page) {
     if (session.tab === 'settings') void session.status();
     session.tab = page;
     session.error = '';
+  }
+  function playerField() {
+    return session.tab === 'players' && username && !username.disabled ? username : null;
+  }
+  const restoreScreen = screenHistory({
+    active: () => visible,
+    read: () => ({ page: session.tab, settingsFrom }),
+    restore: (screen) => {
+      settingsFrom = screen.settingsFrom;
+      show(screen.page);
+    },
+    focus: playerField,
+  });
+  async function visit(page: Page) {
+    if (page === 'settings' && session.tab !== 'settings') settingsFrom = session.tab;
+    show(page);
     await tick();
     if (!visible) return;
     window.scrollTo(0, 0);
-    const target =
-      page === 'players' && username && !username.disabled
-        ? username
-        : document.getElementById('main');
+    const target = playerField() ?? document.getElementById('main');
     target?.focus({ preventScroll: true });
   }
   let summary = $derived(
@@ -56,15 +71,13 @@
 </script>
 
 <svelte:window
+  onpopstate={restoreScreen}
   onfocus={() => {
     if (visible) void session.status();
   }}
 />
 {#snippet rail()}
   <RailGroup label="Workspace">
-    <RailItem icon="ChartLine" current={session.tab === 'chart'} onclick={() => visit('chart')}>
-      Chart
-    </RailItem>
     <RailItem
       icon="Users"
       current={session.tab === 'players'}
@@ -72,6 +85,9 @@
       onclick={() => visit('players')}
     >
       Players
+    </RailItem>
+    <RailItem icon="ChartLine" current={session.tab === 'chart'} onclick={() => visit('chart')}>
+      Chart
     </RailItem>
   </RailGroup>
 {/snippet}
@@ -105,8 +121,8 @@
         title="Settings"
         description="Manage the shared osu! connection for every Toolbox app."
       >
-        {#snippet actions()}<Button variant="outline" onclick={() => visit('chart')}>
-            <Icon name="ArrowLeft" />Back to chart
+        {#snippet actions()}<Button variant="outline" onclick={() => visit(settingsFrom)}>
+            <Icon name="ArrowLeft" />Back to {settingsFrom}
           </Button>{/snippet}
       </PageHeader>
       <ApiSettings />

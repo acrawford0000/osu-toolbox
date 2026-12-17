@@ -18,10 +18,13 @@ pub(crate) struct Point {
 }
 impl Point {
     pub(crate) fn sv(&self) -> f64 {
+        self.velocity().clamp(0.1, 10.)
+    }
+    fn velocity(&self) -> f64 {
         if self.red || self.beat >= 0. {
             1.
         } else {
-            (-100. / self.beat).clamp(0.1, 10.)
+            -100. / self.beat
         }
     }
 }
@@ -37,6 +40,7 @@ pub(crate) struct Object {
     pub line: usize,
     pub number: usize,
     pub repeats: u32,
+    pub span: f64,
     pub length: f64,
     pub anchors: Vec<(f64, f64)>,
 }
@@ -80,6 +84,20 @@ impl Map {
     pub fn sv_at(&self, t: f64) -> f64 {
         let i = self.timing.partition_point(|p| p.time <= t);
         i.checked_sub(1).map_or(1., |i| self.timing[i].sv())
+    }
+    fn slider_span(&self, o: &Object) -> f64 {
+        // The decoder reads length and multiplier as floats, then computes speed
+        // in double precision. Reassociating the terms can move a truncated edge by 1 ms.
+        let i = self.timing.partition_point(|p| p.time.floor() <= o.time);
+        let sv = self.timing.get(i.saturating_sub(1)).map_or(1., |p| {
+            if matches!(self.mode, 0 | 2) {
+                p.sv()
+            } else {
+                p.velocity()
+            }
+        });
+        let speed = 100. * sv * f64::from(self.slider_multiplier as f32) / self.beat_at(o.time);
+        f64::from(o.length as f32) / speed
     }
 }
 fn number(raw: &str) -> Option<f64> {
@@ -306,9 +324,10 @@ pub(crate) fn parse(index: usize, file: &str, text: &str) -> Map {
     for i in 0..m.objects.len() {
         let o = &m.objects[i];
         if o.kind & 2 != 0 {
-            let duration = o.length * f64::from(o.repeats) * m.beat_at(o.time)
-                / (100. * m.slider_multiplier * m.sv_at(o.time));
+            let span = m.slider_span(o);
+            let duration = span * f64::from(o.repeats);
             if duration.is_finite() && (0.0..=86_400_000.).contains(&duration) {
+                m.objects[i].span = span;
                 m.objects[i].end += duration
             } else {
                 m.incomplete = true

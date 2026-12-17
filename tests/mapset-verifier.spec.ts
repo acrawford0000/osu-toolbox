@@ -125,7 +125,7 @@ test('saved sets, severity totals, hidden results, safe editor jumps and incompl
     calls.push({ command, args });
     if (command === 'score_sources')
       return [{ kind: 'lazer', id: 'grant', path: 'Test lazer', available: true }];
-    if (command === 'verifier_search') return { items: [selection], total: 1 };
+    if (command === 'verifier_search') return { items: [selection], total: 1, previews: {} };
     if (command === 'verifier_run') {
       run++;
       if (run === 2) {
@@ -148,8 +148,12 @@ test('saved sets, severity totals, hidden results, safe editor jumps and incompl
   await expect(page.getByLabel('Game installation')).toContainText('Test lazer');
   await page.getByRole('searchbox', { name: 'Search saved mapsets' }).fill('spread');
   await button(page, 'Search').click();
-  await button(page, selection.title).click();
+  await page.getByRole('button', { name: 'Open ' + selection.title }).click();
+  const negligible = page.getByRole('checkbox', { name: 'Show negligible (2)' });
+  await expect(negligible).not.toBeChecked();
   await button(page, 'Jump in editor').click();
+  await negligible.click();
+  await expect(negligible).toBeChecked();
   expect(calls.find((c) => c.command === 'verifier_search')?.args).toEqual({
     installation: 'grant',
     query: 'spread',

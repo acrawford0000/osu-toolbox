@@ -21,7 +21,7 @@ function message(e: unknown) {
 
 export class Session {
   readonly desktop?: Desktop;
-  tab = $state<Page>('chart');
+  tab = $state<Page>('players');
   players = $state.raw<Player[]>([]);
   metric = $state<Metric>('count_rank_ss');
   defaultMode = $state('0');

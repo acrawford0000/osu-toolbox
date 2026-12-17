@@ -79,12 +79,12 @@ pub(crate) fn rating(m: &Map, files: &[Asset]) -> Option<Rating> {
         return None;
     }
     let data = files.iter().find(|a| a.name == m.file)?.bytes.as_deref()?;
-    let map = rosu_pp::Beatmap::from_bytes(data).ok()?;
+    let map = lazer_pp::Beatmap::from_bytes(data).ok()?;
     if map.hit_objects.len() != m.objects.len() || map.mode as u8 != m.mode {
         return None;
     }
     // checked_calculate runs Beatmap::check_suspicion before strain work.
-    let attrs = rosu_pp::Difficulty::new().checked_calculate(&map).ok()?;
+    let attrs = lazer_pp::Difficulty::new().checked_calculate(&map).ok()?;
     let stars = attrs.stars();
     stars.is_finite().then_some(Rating {
         stars,
@@ -225,7 +225,11 @@ fn edges(m: &Map, budget: usize) -> Option<Vec<Edge>> {
         if list.len() + n as usize + 1 > budget.min(MAX_EVENTS) {
             return None;
         }
-        let span = (o.end - o.time) / f64::from(n.max(1));
+        let span = if o.kind & 2 != 0 {
+            o.span
+        } else {
+            o.end - o.time
+        };
         for i in 0..=n {
             let time = o.time + span * f64::from(i);
             let red = m.red_at(time)?;
