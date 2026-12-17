@@ -173,9 +173,14 @@ pub(super) fn rebuild(
 
 impl Profile {
     pub(super) fn music_reader(&self) -> Result<Connection, Error> {
+        Self::reader_at(self.database())
+    }
+    pub(super) fn reader_at(path: &Path) -> Result<Connection, Error> {
         let db = Connection::open_with_flags(
-            self.database(),
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )
         .map_err(sql)?;
         db.busy_timeout(std::time::Duration::from_secs(2))
@@ -190,7 +195,11 @@ impl Profile {
     /// # Errors
     /// Rejects a competing write, storage or scan failure.
     pub fn refresh_music(&self) -> Result<MusicReport, Error> {
-        self.edit_media(|| self.index_music())
+        self.edit_media(|| {
+            let _publisher = self.catalog_writer()?;
+            self.seed_catalog()?;
+            self.index_music()
+        })
     }
 
     fn index_music(&self) -> Result<MusicReport, Error> {
@@ -199,17 +208,23 @@ impl Profile {
         let ctl = scan::Controller::default();
         let session = scan::Session::new(&ctl)?;
         let mut warnings = 0;
+        let mut refresh = crate::catalog::Refresh::default();
         for source in sources.iter().filter(|s| s.kind == "stable") {
             if !source.available()
                 || collections::stable(&db, Path::new(&source.root), &ctl).is_err()
             {
+                refresh.keep_collections.push(source.id());
                 warnings += 1;
             }
         }
-        if replays::refresh_lazer_with_control(self.database(), &ctl).is_err() {
+        if replays::refresh_lazer_with_control(self.database(), &ctl, &mut refresh).is_err() {
             warnings += 1;
         }
-        warnings += maps::index_files(&mut db, None, false, &session)?.len();
+        let map_warnings = maps::index_files(&mut db, None, false, &session)?.len();
+        // Invalid individual files are skipped by the map index. A failed
+        // source refresh, however, must never retire a complete shared index.
+        self.publish_catalog(false, &refresh)?;
+        warnings += map_warnings;
         Ok(MusicReport { warnings })
     }
 
@@ -226,11 +241,10 @@ impl Profile {
             return Err("Invalid song page".to_string().into());
         }
         self.check_folders()?;
-        let mut db = self.music_reader()?;
-        let tx = db.transaction().map_err(sql)?;
+        let filtered = !q.collection.is_empty();
+        let tx = self.read_published(!filtered)?;
         let mut args = Vec::<rusqlite::types::Value>::new();
         let mut from = " FROM music_songs s ".to_string();
-        let filtered = !q.collection.is_empty();
         let mut revision = sources::value(&tx, "music_revision").unwrap_or_default();
         if filtered {
             let membership: String = tx

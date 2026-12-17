@@ -162,9 +162,29 @@ pub fn timestamp(ms: f64) -> Option<String> {
 /// exceeded, or the caller cancelled. Partial reads remain visible in the report.
 pub fn verify(
     files: &[Asset],
+    warnings: Vec<String>,
+    overrides: &BTreeMap<String, u8>,
+    cancelled: impl Fn() -> bool,
+) -> Result<Report, &'static str> {
+    verify_with_ratings(files, warnings, overrides, cancelled, |_, _, calculate| {
+        calculate()
+    })
+}
+
+/// Run all diagnostics with optional reuse of a map's no-mod lazer difficulty.
+///
+/// After validating and decoding each map, the resolver receives its exact bytes,
+/// native mode and a function to calculate (stars, maximum combo) on a miss.
+/// Callers must scope reuse to those inputs and the pinned calculator revision.
+///
+/// # Errors
+/// Returns the same diagnostics as [`verify`] for unreadable, oversized or cancelled sets.
+pub fn verify_with_ratings(
+    files: &[Asset],
     mut warnings: Vec<String>,
     overrides: &BTreeMap<String, u8>,
     cancelled: impl Fn() -> bool,
+    mut resolve: impl FnMut(&[u8], u8, &dyn Fn() -> (f64, u32)) -> (f64, u32),
 ) -> Result<Report, &'static str> {
     if files.len() > 8192 {
         return Err("Too many files in the selected mapset.");
@@ -221,7 +241,7 @@ pub fn verify(
             }
         }
         let mut m = parse(0, &a.name, text);
-        let rating = modes::rating(&m, files);
+        let rating = modes::rating(&m, data, &mut resolve);
         m.tier = tiers::classify(&m, rating.map(|r| r.stars));
         prepared.push((m, data, rating));
     }

@@ -94,19 +94,20 @@ fn collect(
     root: &Path,
     files: &mut HashMap<PathBuf, Candidate>,
     visited: &mut usize,
-    warnings: &mut Vec<String>,
     session: &Session<'_>,
 ) -> Result<(), String> {
     let shared: Arc<Path> = Arc::from(root);
     let mut dirs = vec![root.to_owned()];
-    let mut unreadable = false;
+    let incomplete = "Could not finish reading a Songs directory. The previous index was kept.";
     while let Some(dir) = dirs.pop() {
         let Some(dir) = osu_media::directory(&dir).filter(|p| p.starts_with(root)) else {
+            // Deliberately skip linked subfolders. A vanished or unreadable
+            // directory is an incomplete traversal, never proof of deletion.
+            dir.symlink_metadata().map_err(|_| incomplete)?;
             continue;
         };
         let Ok(entries) = fs::read_dir(&dir) else {
-            unreadable = true;
-            continue;
+            return Err(incomplete.into());
         };
         for entry in entries {
             if (*visited).is_multiple_of(512) {
@@ -119,12 +120,10 @@ fn collect(
                 return Err("selected folders exceed the directory scan limit".into());
             }
             let Ok(entry) = entry else {
-                unreadable = true;
-                continue;
+                return Err(incomplete.into());
             };
             let Ok(kind) = entry.file_type() else {
-                unreadable = true;
-                continue;
+                return Err(incomplete.into());
             };
             if kind.is_dir() {
                 dirs.push(entry.path());
@@ -147,9 +146,6 @@ fn collect(
                 }
             }
         }
-    }
-    if unreadable {
-        warnings.push("Some beatmap entries could not be read.".into());
     }
     Ok(())
 }
@@ -254,10 +250,17 @@ pub(crate) fn index_files(
     }
     let mut files = HashMap::new();
     let mut warnings = Vec::new();
-    let mut roots: Vec<_> = roots
-        .into_iter()
-        .filter_map(|p| osu_media::directory(&p))
-        .collect();
+    let mut trusted = Vec::new();
+    for path in roots {
+        if let Some(dir) = osu_media::directory(&path) {
+            trusted.push(dir);
+        } else if let Err(e) = path.symlink_metadata()
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err("Could not check a Songs directory. The previous index was kept.".into());
+        }
+    }
+    let mut roots = trusted;
     roots.sort_by(|a, b| {
         a.components()
             .count()
@@ -267,7 +270,7 @@ pub(crate) fn index_files(
     roots.dedup();
     let mut visited = 0;
     for root in roots {
-        collect(&root, &mut files, &mut visited, &mut warnings, session)?;
+        collect(&root, &mut files, &mut visited, session)?;
     }
     // Fresh and pre-media profiles may not have this projection yet. Every
     // other read error must abort before we mark any previous maps missing.

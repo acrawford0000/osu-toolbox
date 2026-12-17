@@ -78,12 +78,17 @@ fn table(c: &Connection) -> Result<(), String> {
 }
 // Index references from an immutable snapshot, without revisiting PP calculations.
 pub fn refresh_lazer(path: &Path) -> Result<(), String> {
-    refresh_lazer_with_control(path, &crate::scan::Controller::default())
+    refresh_lazer_with_control(
+        path,
+        &crate::scan::Controller::default(),
+        &mut crate::catalog::Refresh::default(),
+    )
 }
 
 pub(crate) fn refresh_lazer_with_control(
     path: &Path,
     control: &crate::scan::Controller,
+    refresh: &mut crate::catalog::Refresh,
 ) -> Result<(), String> {
     let c = library::db(path)?;
     let mut errors = Vec::new();
@@ -93,12 +98,19 @@ pub(crate) fn refresh_lazer_with_control(
     {
         control.checkpoint("Indexing lazer media", 0, 0)?;
         if !source.available() {
+            refresh.keep_collections.push(source.id());
             errors.push("Installation moved or unavailable".into());
             continue;
         }
-        if let Err(e) = refresh_one(path, Path::new(&source.root), control) {
-            errors.push(e);
+        match refresh_one(path, Path::new(&source.root), control) {
+            Ok(None) => continue,
+            Ok(Some(warning)) => errors.push(warning),
+            Err(e) => {
+                refresh.incomplete = true;
+                errors.push(e);
+            }
         }
+        refresh.keep_collections.push(source.id());
     }
     if errors.is_empty() {
         Ok(())
@@ -112,14 +124,18 @@ fn media_stamp(root: &Path) -> Result<String, String> {
     Ok(format!("media-6:{stamp}"))
 }
 
-fn refresh_one(path: &Path, root: &Path, control: &crate::scan::Controller) -> Result<(), String> {
+fn refresh_one(
+    path: &Path,
+    root: &Path,
+    control: &crate::scan::Controller,
+) -> Result<Option<String>, String> {
     let mut c = library::db(path)?;
     table(&c)?;
     let install = crate::sources::key("lazer", root);
     let stamp_key = format!("replay_stamp:{install}");
     let fingerprint = media_stamp(root)?;
     if metadata(&c, &stamp_key).as_deref() == Some(&fingerprint) {
-        return Ok(());
+        return Ok(None);
     }
     let (export, collections) = osu_lazer::media_and_collections(root, || {
         control.checkpoint("Indexing lazer media", 0, 0).is_err()
@@ -218,10 +234,7 @@ fn refresh_one(path: &Path, root: &Path, control: &crate::scan::Controller) -> R
         );
     }
     tx.commit().map_err(|e| e.to_string())?;
-    if let Some(err) = collection_error {
-        return Err(err.to_string());
-    }
-    Ok(())
+    Ok(collection_error.map(|e| e.to_string()))
 }
 
 fn within(base: &Path, candidate: &Path) -> Option<PathBuf> {

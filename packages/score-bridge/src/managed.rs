@@ -720,6 +720,23 @@ pub async fn music_songs(
     .await
 }
 
+/// Search the shared beatmap catalog without opening score history.
+///
+/// # Errors
+/// Requires an up-to-date folder grant and a valid, bounded page.
+#[tauri::command]
+pub async fn beatmap_search(
+    window: Window,
+    query: score_engine::catalog::Query,
+) -> Reply<score_engine::catalog::Page> {
+    media_library(window, move |profile, _, _| {
+        profile.beatmaps(&query).map_err(safe_error(
+            "Could not find these beatmaps. Check your folders and refresh the library.",
+        ))
+    })
+    .await
+}
+
 /// Resolve an authorized local revision independent of scores.
 ///
 /// # Errors

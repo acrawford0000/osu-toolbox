@@ -232,6 +232,7 @@ struct Progress {
 
 #[derive(Default)]
 pub struct Controller {
+    catalog_home: Option<PathBuf>,
     // Used only to stop admitting work. Status and handoff are under the mutex.
     interrupted: AtomicBool,
     state: Mutex<Progress>,
@@ -244,6 +245,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Controller {
+    pub(crate) fn with_catalog(home: PathBuf) -> Self {
+        Self {
+            catalog_home: Some(home),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn wait(&self) -> Result<(), String> {
         let state = self
             .idle
@@ -471,12 +479,14 @@ pub struct ResultData {
 pub struct Map {
     map: lazer_pp::Beatmap,
     diffs: HashMap<String, lazer_pp::any::DifficultyAttributes>,
+    native_rating: Option<(f64, u32)>,
 }
 impl Map {
     pub fn new(bytes: &[u8]) -> Result<Self, String> {
         Ok(Self {
             map: lazer_pp::Beatmap::from_bytes(bytes).map_err(|e| e.to_string())?,
             diffs: HashMap::new(),
+            native_rating: None,
         })
     }
     pub fn calculate(
@@ -538,6 +548,16 @@ impl Map {
                         .map(A::Mania),
                 }
                 .map_err(|e| e.to_string())?;
+                // This is the only score configuration equivalent to the
+                // verifier's default difficulty. No score inputs enter the row.
+                if s.gameplay_lazer
+                    && s.mode == self.map.mode as u8
+                    && !self.map.is_convert
+                    && s.mods == 0
+                    && mods.is_empty()
+                {
+                    self.native_rating = Some((attrs.stars(), attrs.max_combo()));
+                }
                 entry.insert(attrs).clone()
             }
         };

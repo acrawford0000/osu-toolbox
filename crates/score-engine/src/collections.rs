@@ -194,7 +194,7 @@ impl Profile {
     /// Rejects a damaged or oversized picker projection.
     pub fn collections(&self) -> Result<Vec<CollectionInfo>, Error> {
         self.check_folders()?;
-        let db = self.music_reader()?;
+        let db = self.read_published(false)?;
         let mut out = Vec::new();
         let mut stmt = db
             .prepare(
@@ -245,8 +245,7 @@ impl Profile {
             return Err("Invalid collection".to_string().into());
         }
         self.check_folders()?;
-        let mut db = self.music_reader()?;
-        let tx = db.transaction().map_err(sql)?;
+        let tx = self.read_published(false)?;
         let n: u32 = tx
             .query_row(
                 "SELECT member_count FROM game_collections WHERE id=?1 AND revision=?2",
@@ -289,15 +288,25 @@ impl Profile {
     /// Rejects competing jobs or an unreadable local index. Source-specific errors
     /// preserve that source’s last complete list and increment the warning count.
     pub fn refresh_collections(&self) -> Result<crate::MusicReport, Error> {
-        self.edit_media(|| self.index_collections())
+        self.edit_media(|| {
+            let _publisher = self.catalog_writer()?;
+            let mut changes = crate::catalog::Refresh::default();
+            let report = self.index_collections(&mut changes)?;
+            self.publish_catalog(true, &changes)?;
+            Ok(report)
+        })
     }
 
-    fn index_collections(&self) -> Result<crate::MusicReport, Error> {
+    fn index_collections(
+        &self,
+        changes: &mut crate::catalog::Refresh,
+    ) -> Result<crate::MusicReport, Error> {
         let mut db = library::db(self.database())?;
         let control = Controller::default();
         let mut warnings = 0;
         for source in sources::list(&db)? {
             if !source.available() {
+                changes.keep_collections.push(source.id());
                 warnings += 1;
                 continue;
             }
@@ -313,6 +322,7 @@ impl Profile {
                 tx.commit().map_err(|e| e.to_string())
             };
             if refresh().is_err() {
+                changes.keep_collections.push(source.id());
                 warnings += 1;
             }
         }

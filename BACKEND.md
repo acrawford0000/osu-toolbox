@@ -19,6 +19,10 @@ cargo tree --locked --workspace -d
 3. Test the smallest non-writing example against known-good, empty, malformed, truncated and oversized synthetic inputs. Measure release-mode time and peak memory on identical inputs. Record the API, version or revision, evidence, alternatives and gap in the issue or PR. Prefer a maintained dependency with a thin typed adapter. Write a new parser only after documenting why available options fail.
 4. Apply the local Rust skill to every imported or adapted file. Report findings by rule ID. Review the minimum code and its tests, preserve notices and pin Git revisions. Do not paste a desktop application into a shared crate.
 
+## Shared local beatmaps
+
+Run `pnpm capability beatmap-catalog` before planning a new app that needs installed maps. Reuse [the shared catalog](docs/beatmap-catalog.md) for metadata, exact revisions, collection filters, songs and difficulty. Keep player history and per-app jobs private. Add a missing lookup to this boundary when needed. Do not create an app-specific map index or rescan on open.
+
 ## Shipped examples
 
 - Search `pnpm capability score` or `pnpm capability accuracy`. [osu-scores](crates/osu-scores) owns numeric rulesets, hit counts and stable accuracy. A missing lazer accuracy stays unavailable.

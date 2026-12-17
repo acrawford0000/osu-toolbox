@@ -12,7 +12,7 @@ use std::{
 };
 
 pub(super) struct SharedFolders {
-    home: std::path::PathBuf,
+    pub(super) home: std::path::PathBuf,
     // Last registry bytes applied to this profile. Compare before using cached
     // file grants so other hosts can revoke access without restarting the player.
     applied: Mutex<Vec<u8>>,
@@ -278,10 +278,14 @@ enum Edit<'a> {
 }
 
 fn lock_directory(root: &Path) -> Result<File, Error> {
+    named_lock(root, "game-folders.lock")
+}
+
+pub(super) fn named_lock(root: &Path, name: &str) -> Result<File, Error> {
     if !root.is_absolute() || osu_media::directory(root).is_none() {
         return Err(Error::Unmanaged);
     }
-    let path = root.join("game-folders.lock");
+    let path = root.join(name);
     match File::create_new(&path) {
         Ok(_) => (),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
@@ -344,8 +348,11 @@ impl Profile {
         }
         let mut profile = Self::open(home)?;
         fs::create_dir_all(shared)?;
+        let home = osu_media::directory(shared).ok_or(Error::Unmanaged)?;
+        profile.calculations =
+            std::sync::Arc::new(crate::calculators::Controller::with_catalog(home.clone()));
         profile.shared_folders = Some(SharedFolders {
-            home: osu_media::directory(shared).ok_or(Error::Unmanaged)?,
+            home,
             applied: Mutex::default(),
         });
         profile.sync_folders_locked()?;
@@ -460,6 +467,11 @@ impl Profile {
         };
         if migrating || old != next {
             self.with_calculator_stopped(|| reconcile(&mut db, &old, &next, migrating))?;
+            for removed in old.iter().filter(|s| !next.contains(s)) {
+                if let Ok(db) = self.catalog_connection() {
+                    let _ = crate::mapsets::forget(&db, &removed.id());
+                }
+            }
         }
         if let Some(shared) = &self.shared_folders {
             *shared.applied.lock().map_err(|_| Error::Busy)? = bytes;

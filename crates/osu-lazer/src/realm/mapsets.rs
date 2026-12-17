@@ -27,6 +27,7 @@ pub struct Mapset {
 }
 
 /// Saved metadata for one search result. No file blobs are read.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MapsetPreview {
     /// Identity and display label.
     pub set: Mapset,
@@ -42,6 +43,10 @@ pub struct MapsetPreview {
 
 struct Listing {
     set: Mapset,
+    links: Links,
+}
+
+struct Links {
     key: u64,
     metadata: Option<u64>,
 }
@@ -174,8 +179,7 @@ impl<F: FnMut() -> bool> Tables<F> {
                 let title = title.map_or("Untitled mapset", String::as_str);
                 remaining = remaining.checked_sub(title.len()).ok_or(Error::Limit)?;
                 rows.push(Listing {
-                    key,
-                    metadata,
+                    links: Links { key, metadata },
                     set: Mapset {
                         id,
                         title: title.to_owned(),
@@ -189,7 +193,12 @@ impl<F: FnMut() -> bool> Tables<F> {
 
     // Join the requested page in this snapshot. Copying the Realm or scanning
     // the Files tables per visible card would make browsing prohibitively slow.
-    fn previews(&mut self, rows: &[Listing], result: &mut [MapsetPreview]) -> Result<(), Error> {
+    fn previews(
+        &mut self,
+        rows: &[Links],
+        result: &mut [MapsetPreview],
+        max_keys: usize,
+    ) -> Result<(), Error> {
         let metadata = self
             .catalog
             .linked(&mut self.reader, &self.maps, "Metadata", false)?;
@@ -199,6 +208,7 @@ impl<F: FnMut() -> bool> Tables<F> {
         let wanted: HashSet<_> = rows.iter().filter_map(|row| row.metadata).collect();
         let mut details = HashMap::new();
         let mut authors = HashMap::new();
+        let mut remaining = 96_usize << 20;
         metadata.scan(&mut self.reader, MAX_MAPS, |p| {
             if !p.leaf.keys.iter().any(|key| wanted.contains(key)) {
                 return Ok(());
@@ -217,13 +227,19 @@ impl<F: FnMut() -> bool> Tables<F> {
                         .optional(i)?
                         .filter(|s| s.len() <= 4096)
                         .unwrap_or_default();
+                    let title = titles.optional(i)?.unwrap_or_default().trim();
+                    let artist = artists.optional(i)?.unwrap_or_default().trim();
+                    let background = name.replace('\\', "/").to_lowercase();
+                    remaining = remaining
+                        .checked_sub(title.len() + artist.len() + background.len())
+                        .ok_or(Error::Limit)?;
                     details.insert(
                         key,
                         DisplayMetadata {
-                            title: titles.optional(i)?.unwrap_or_default().trim().to_owned(),
-                            artist: artists.optional(i)?.unwrap_or_default().trim().to_owned(),
+                            title: title.to_owned(),
+                            artist: artist.to_owned(),
                             author: user,
-                            background: name.replace('\\', "/").to_lowercase(),
+                            background,
                         },
                     );
                 }
@@ -239,6 +255,7 @@ impl<F: FnMut() -> bool> Tables<F> {
                 if let Some(author) = authors.get_mut(key) {
                     let name = names.optional(i)?.unwrap_or_default();
                     if name.len() <= 4096 {
+                        remaining = remaining.checked_sub(name.len()).ok_or(Error::Limit)?;
                         *author = name.trim().to_owned();
                     }
                 }
@@ -248,50 +265,103 @@ impl<F: FnMut() -> bool> Tables<F> {
         let mut backgrounds = HashMap::new();
         for (i, row) in rows.iter().enumerate() {
             if let Some(meta) = row.metadata.and_then(|key| details.get(&key)) {
+                let username = meta.author.and_then(|key| authors.get(&key));
+                remaining = remaining
+                    .checked_sub(
+                        meta.title.len() + meta.artist.len() + username.map_or(0, String::len),
+                    )
+                    .ok_or(Error::Limit)?;
                 result[i].title.clone_from(&meta.title);
                 result[i].artist.clone_from(&meta.artist);
-                if let Some(username) = meta.author.and_then(|key| authors.get(&key)) {
+                if let Some(username) = username {
                     result[i].mapper.clone_from(username);
                 }
                 if !meta.background.is_empty() {
-                    backgrounds.insert(row.key, (i, &meta.background));
+                    backgrounds.insert(row.key, (i, meta.background.as_str()));
                 }
             }
         }
         if backgrounds.is_empty() {
             return Ok(());
         }
-        let mut keys = Vec::new();
-        let mut ranges = Vec::new();
+        // Resolve only unambiguous covers. Keeping every file name and hash in
+        // memory would turn a catalog refresh into a full manifest import.
+        let mut owners = HashMap::new();
         self.sets.scan(&mut self.reader, MAX_MAPS, |p| {
             if !p.leaf.keys.iter().any(|key| backgrounds.contains_key(key)) {
                 return Ok(());
             }
             let lists = p.lists("Files")?;
             for i in 0..p.leaf.len() {
-                if let Some(&(index, name)) = backgrounds.get(&p.leaf.keys[i]) {
+                if let Some(&owner) = backgrounds.get(&p.leaf.keys[i]) {
                     let usages = p.file_keys(&lists, i)?;
-                    if usages.len() <= 16_384 && keys.len() + usages.len() <= 65_536 {
-                        let start = keys.len();
-                        keys.extend(usages);
-                        ranges.push((index, name, start..keys.len()));
+                    if usages.len() <= 16_384 && owners.len() + usages.len() <= max_keys {
+                        for key in usages {
+                            if owners.insert(key, owner).is_some() {
+                                return Err(Error::Invalid);
+                            }
+                        }
                     }
                 }
             }
             Ok(())
         })?;
-        let files = self.files(&keys)?;
-        for (index, name, range) in ranges {
-            let mut matches = files[range]
-                .iter()
-                .filter(|f| f.name.replace('\\', "/").to_lowercase() == *name);
-            if let Some(file) = matches.next()
-                && matches.next().is_none()
-            {
-                result[index].background.clone_from(&file.hash);
+        let usages = self
+            .catalog
+            .linked(&mut self.reader, &self.sets, "Files", true)?;
+        let files = self
+            .catalog
+            .linked(&mut self.reader, &usages, "File", false)?;
+        let mut covers = HashMap::new();
+        usages.scan(&mut self.reader, MAX_FILES, |p| {
+            if !p.leaf.keys.iter().any(|key| owners.contains_key(key)) {
+                return Ok(());
+            }
+            let names = p.text("Filename")?;
+            let links = p.link("File")?;
+            for (i, key) in p.leaf.keys.iter().enumerate() {
+                let Some((index, name)) = owners.remove(key) else {
+                    continue;
+                };
+                let candidate = names.optional(i)?.unwrap_or_default();
+                if candidate.len() > 4096 {
+                    return Err(Error::Limit);
+                }
+                if candidate.replace('\\', "/").to_lowercase() == name {
+                    covers
+                        .entry(index)
+                        .and_modify(|file| *file = None)
+                        .or_insert(links.link(i)?);
+                }
+            }
+            Ok(())
+        })?;
+        if !owners.is_empty() {
+            return Err(Error::Invalid);
+        }
+        drop(owners);
+        let mut by_file = HashMap::<_, Vec<_>>::new();
+        for (index, file) in covers {
+            if let Some(file) = file {
+                by_file.entry(file).or_default().push(index);
             }
         }
-        Ok(())
+        files.scan(&mut self.reader, MAX_FILES, |p| {
+            if !p.leaf.keys.iter().any(|key| by_file.contains_key(key)) {
+                return Ok(());
+            }
+            let hashes = p.text("Hash")?;
+            for (i, key) in p.leaf.keys.iter().enumerate() {
+                if let Some(indices) = by_file.get(key)
+                    && let Some(hash) = hashes.optional(i)?.filter(|v| hash(v, 64))
+                {
+                    for &index in indices {
+                        result[index].background = Some(hash.to_owned());
+                    }
+                }
+            }
+            Ok(())
+        })
     }
 
     fn selected(mut self, id: &str) -> Result<Option<Manifest>, Error> {
@@ -438,6 +508,63 @@ pub fn mapsets(root: &Path, cancelled: impl FnMut() -> bool) -> Result<Vec<Mapse
     })
 }
 
+fn preview_rows(
+    scratch: &Path,
+    rows: Vec<Listing>,
+    max_keys: usize,
+    cancel: &mut impl FnMut() -> bool,
+) -> Result<Vec<MapsetPreview>, Error> {
+    let (links, mut result): (Vec<_>, Vec<_>) = rows
+        .into_iter()
+        .map(|row| {
+            (
+                row.links,
+                MapsetPreview {
+                    set: row.set,
+                    title: String::new(),
+                    artist: String::new(),
+                    mapper: String::new(),
+                    background: None,
+                },
+            )
+        })
+        .unzip();
+    if !links.is_empty() {
+        // A reader rejects revisiting nodes as possible cycles. Read the
+        // selected columns with a fresh cursor on the same private copy.
+        let mut tables = Tables::open(reader::file(scratch)?, cancel)?;
+        match tables.previews(&links, &mut result, max_keys) {
+            // A missing optional table or damaged media link does not
+            // invalidate the already checked list of saved mapsets.
+            Ok(()) | Err(Error::Schema | Error::Invalid | Error::Limit) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(result)
+}
+
+/// Collect the current saved sets and optional preview metadata from one snapshot.
+///
+/// Use this to populate a local index. [mapset_page] limits one-off requests.
+/// Neither operation reads media blobs, builds a score index or requires an online ID.
+///
+/// # Errors
+/// Returns the same errors as [mapsets].
+///
+/// # Examples
+///
+///     use osu_lazer::{Error, mapset_catalog};
+///     assert_eq!(mapset_catalog(std::path::Path::new("unused"), || true), Err(Error::Cancelled));
+pub fn mapset_catalog(
+    root: &Path,
+    cancelled: impl FnMut() -> bool,
+) -> Result<Vec<MapsetPreview>, Error> {
+    reader::snapshot(root, cancelled, |scratch, cancel| {
+        let rows = Tables::open(reader::file(scratch)?, &mut *cancel)?.list()?;
+        preview_rows(scratch, rows, MAX_FILES, cancel)
+    })
+}
+
 /// Search one snapshot and resolve optional artwork and mapper links for up to 100 matches.
 ///
 /// # Errors
@@ -467,28 +594,7 @@ pub fn mapset_page(
                 .then_with(|| a.set.id.cmp(&b.set.id))
         });
         let rows: Vec<_> = rows.into_iter().skip(offset).take(limit).collect();
-        let mut result: Vec<_> = rows
-            .iter()
-            .map(|row| MapsetPreview {
-                set: row.set.clone(),
-                title: String::new(),
-                artist: String::new(),
-                mapper: String::new(),
-                background: None,
-            })
-            .collect();
-        if !rows.is_empty() {
-            // A reader rejects revisiting nodes as possible cycles. Read the
-            // selected columns with a fresh cursor on the same private copy.
-            let mut tables = Tables::open(reader::file(scratch)?, cancel)?;
-            match tables.previews(&rows, &mut result) {
-                // A missing optional table or damaged media link does not
-                // invalidate the already checked list of saved mapsets.
-                Ok(()) | Err(Error::Schema | Error::Invalid | Error::Limit) => {}
-                Err(error) => return Err(error),
-            }
-        }
-        Ok((result, total))
+        Ok((preview_rows(scratch, rows, 65_536, cancel)?, total))
     })
 }
 

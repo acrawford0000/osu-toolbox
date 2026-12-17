@@ -1,7 +1,7 @@
 //! Local mapset access. Only native picker selections and shared installation
 //! grants can supply paths. Editor URLs are reconstructed from the last report.
 use super::{Managed, PICKER_BUSY, STORAGE, folder, media_library};
-use score_engine::mapsets;
+use score_engine::{mapsets, ratings};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -236,15 +236,20 @@ pub async fn verifier_run(
                 )
             }
         };
-        let set = if let Some(p) = &manual {
-            mapsets::folder(p, stop)
+        let open_profile = || {
+            let home = window.path().app_local_data_dir().map_err(|_| STORAGE)?;
+            managed.open_media(&home)
+        };
+        let (set, profile) = if let Some(p) = &manual {
+            let set = mapsets::folder(p, stop).map_err(|e| e.to_string())?;
+            // A manually selected folder remains usable without profile storage.
+            (set, open_profile().ok())
         } else {
             let (installation, id) = grant.as_ref().ok_or(STALE)?;
-            let home = window.path().app_local_data_dir().map_err(|_| STORAGE)?;
-            let profile = managed.open_media(&home)?;
-            mapsets::load(&profile, installation, id, stop)
-        }
-        .map_err(|e| e.to_string())?;
+            let profile = open_profile()?;
+            let set = mapsets::load(&profile, installation, id, stop).map_err(|e| e.to_string())?;
+            (set, Some(profile))
+        };
         if stop() {
             return Err(CANCELLED.into());
         }
@@ -258,7 +263,17 @@ pub async fn verifier_run(
                 hash: a.hash,
             })
             .collect();
-        let report = verifier_core::verify(&files, set.warnings, &overrides, stop)?;
+        let mut cache = profile
+            .as_deref()
+            .map(ratings::Cache::open)
+            .unwrap_or_default();
+        let report = verifier_core::verify_with_ratings(
+            &files,
+            set.warnings,
+            &overrides,
+            stop,
+            |bytes, mode, calculate| cache.resolve(bytes, mode, calculate),
+        )?;
         let mut slot = state.current.lock().map_err(|_| STALE)?;
         let run = slot.as_ref().map_or(1, |r| r.run.saturating_add(1));
         let payload = Payload {

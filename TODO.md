@@ -4,6 +4,9 @@ Checked items have working code or a recorded review. Update this list when a ca
 
 ## Foundation and consistency
 
+- [x] Publish a [universal beatmap catalog](docs/beatmap-catalog.md) from score and music scans. Share indexed revisions, collection memberships, song lookups, verifier discovery and compatible difficulty calculations across Toolbox hosts.
+- [ ] Reduce the disk cost of private scan staging while preserving interrupted imports, score history, private recovery destinations and compatibility with saved libraries.
+- [ ] **Global Japanese romanization.** Generate real Japanese readings and romaji for titles, including kanji and kana, when the supplied Latin metadata is missing, unchanged or incorrect. Research an offline tokenizer and dictionary, licensing, names and ambiguous readings. Add a reversible Toolbox-wide setting that updates every app immediately without a rescan, keeps the original metadata intact and lets users search both forms. Verify with real titles where the old switch had no effect.
 - [x] Separate desktop hosts, Svelte features, shared UI, Rust libraries and platform adapters in one repository.
 - [x] Use Tauri 2 with Svelte 5 and Vite, pnpm and Cargo workspaces, pinned tools and lockfiles.
 - [x] Ship a program generator, shadcn-svelte controls, an internal showcase, nine named themes and System, keyboard and visual checks.

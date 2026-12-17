@@ -101,6 +101,8 @@ pub struct Outcome {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
+    #[serde(skip)]
+    pub(crate) catalog: crate::catalog::Refresh,
     pub(crate) stats: Stats,
     pub elapsed_ms: u128,
     pub completed: usize,
@@ -115,6 +117,7 @@ pub(crate) struct Session<'a> {
     inventory: Option<(i64, Vec<String>)>,
     changes_since: Option<i64>,
     pub(crate) media_warning: Option<String>,
+    catalog: crate::catalog::Refresh,
 }
 impl<'a> Session<'a> {
     pub(crate) fn new(control: &'a Controller) -> Result<Self, String> {
@@ -134,6 +137,7 @@ impl<'a> Session<'a> {
             inventory: None,
             changes_since: None,
             media_warning: None,
+            catalog: crate::catalog::Refresh::default(),
         })
     }
 }
@@ -152,7 +156,8 @@ impl Session<'_> {
             return Ok(*generation);
         }
         self.control.checkpoint("Checking media libraries", 0, 0)?;
-        self.media_warning = crate::replays::refresh_lazer_with_control(path, self.control).err();
+        self.media_warning =
+            crate::replays::refresh_lazer_with_control(path, self.control, &mut self.catalog).err();
         let warnings = crate::maps::index_files(c, Some((root, songs)), force, self)?;
         let generation = crate::maps::generation(c);
         self.inventory = Some((generation, warnings));
@@ -352,6 +357,7 @@ impl Controller {
                     break;
                 }
                 if !source.available() {
+                    session.catalog.keep_collections.push(source.id());
                     errors.push(format!(
                         "{} folder {folder} — Installation moved or unavailable",
                         source.kind
@@ -365,6 +371,7 @@ impl Controller {
                         cancelled = true;
                         break;
                     }
+                    session.catalog.keep_collections.push(source.id());
                     errors.push(format!(
                         "stable folder {folder} — Could not refresh collections"
                     ));
@@ -393,11 +400,16 @@ impl Controller {
                         cancelled = true;
                         break;
                     }
-                    Err(error) => errors.push(format!("{} folder {folder} — {error}", source.kind)),
+                    Err(error) => {
+                        session.catalog.incomplete = true;
+                        errors.push(format!("{} folder {folder} — {error}", source.kind));
+                    }
                 }
                 pending.sources.remove(0);
             }
             let media_warning = session.media_warning.take();
+            let mut catalog = std::mem::take(&mut session.catalog);
+            catalog.incomplete |= session.inventory.is_none();
             drop(session);
             if self.checkpoint("Loading scores", 0, 0).is_err() {
                 cancelled = true;
@@ -408,6 +420,7 @@ impl Controller {
             Ok((
                 data,
                 Summary {
+                    catalog,
                     stats,
                     elapsed_ms: started.elapsed().as_millis(),
                     completed,

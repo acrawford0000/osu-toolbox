@@ -199,6 +199,11 @@ impl Profile {
         let (path, lock) = acquire(home)?;
         let db = library::db(&path)?;
         db.execute(
+            "INSERT OR IGNORE INTO metadata VALUES('catalog_epoch',lower(hex(randomblob(16))))",
+            [],
+        )
+        .map_err(crate::collections::sql)?;
+        db.execute(
             "INSERT OR IGNORE INTO metadata VALUES('calculator','lazer')",
             [],
         )
@@ -270,19 +275,30 @@ impl Profile {
     /// # Errors
     /// Returns job-level failures. Check the report for cancellation and per-folder errors.
     pub fn scan(&self, mode: Scan) -> Result<Report, Error> {
+        let started = std::time::Instant::now();
         let _job = self.writer()?;
         self.sync_folders_locked()?;
+        let _publisher = self.catalog_writer()?;
+        if matches!(mode, Scan::Incremental) {
+            self.seed_catalog()?;
+        }
         let requested = if matches!(mode, Scan::Resume) {
             None
         } else {
             Some(sources::list(&library::db(&self.path)?)?)
         };
         self.calculations.stop_and_wait();
-        let outcome = self
-            .scans
-            .run_summary(&self.path, requested, matches!(mode, Scan::Force));
-        if outcome.is_ok() {
+        let mut outcome =
+            self.scans
+                .run_summary(&self.path, requested, matches!(mode, Scan::Force));
+        if let Ok(s) = &mut outcome {
             self.calculations.discard_published_updates();
+            if !s.cancelled
+                && s.completed > 0
+                && let Err(e) = self.publish_catalog(false, &s.catalog)
+            {
+                s.errors.push(format!("Shared beatmap catalog: {e}"));
+            }
         }
         self.restart_calculator()?;
         let s = outcome?;
@@ -290,7 +306,7 @@ impl Profile {
             completed: s.completed,
             errors: s.errors,
             cancelled: s.cancelled,
-            elapsed_ms: s.elapsed_ms,
+            elapsed_ms: started.elapsed().as_millis(),
             skipped: s.completed > 0 && s.stats.skipped,
             new_scores: s.stats.new_scores,
             calculated: s.stats.calculated,

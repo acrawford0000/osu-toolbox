@@ -1,0 +1,51 @@
+# Shared local beatmaps
+
+Use this database for installed difficulties in every desktop app. One local SQLite file, `beatmaps-v1.sqlite`, lives beside the shared game-folder registry. One row represents an exact .osu MD5. Copies in stable and lazer retain their separate installation IDs. Two edits with the same online ID can have different MD5s and stay distinct. A standalone app can browse maps without importing any scores.
+
+## Using it from another app
+
+1. Run `pnpm capability beatmap` and use [the native profile](../crates/score-engine/src/catalog/query.rs) or [the shared desktop bridge](../packages/score-bridge/src/index.ts). Inject a narrow interface into a program. Keep the IPC adapter out of portable modules.
+2. Existing installations populate the shared index on their next **Scan scores** or music **Refresh**. A new user can register folders and refresh just once, without playing a map. Reads and host startup never trigger a scan. After editing the folder list, refresh to publish the new selection.
+3. Pass an installation ID from the existing folder picker, a collection ID from `Profile::collections`, an exact revision or space-separated search terms. Omit filters for all revisions. Search includes artist, title, mapper, difficulty and supplied Latin metadata. Ask for 1–100 rows, default 40. Pages use title then MD5 order. A missing first scan is distinct from zero matches.
+4. Pass `revision` to the shared music player, or call `Profile::beatmap_bytes` in a native worker when a parser needs the file. The latter checks live roots and MD5 and tries alternate copies. Treat indexed media flags as hints. Never take a path from a webview.
+5. For a new standalone host, register its release identifier in `shared_home`, keep preview identifiers isolated, and register the needed commands with the same managed profile as Toolbox. The standalone chart app currently has no local-map feature. Its online charts need no folder permission or scanner.
+
+```rust
+use score_engine::{Profile, catalog::Query};
+
+fn page(profile: &Profile, mapper: &str) -> Result<score_engine::catalog::Page, score_engine::Error> {
+    profile.beatmaps(&Query {
+        search: mapper.to_owned(),
+        limit: 20,
+        ..Query::default()
+    })
+}
+```
+
+```ts
+import { beatmaps } from '@osu-toolbox/score-bridge';
+
+const matches = await beatmaps?.search({ search: 'Sotarks', limit: 20 });
+```
+
+## Ownership and freshness
+
+| Consumer               | Shared work                                                                                                                              | Work kept separate                                                                                      |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Score Explorer         | Reads verified revision hints for a fresh incremental scan and publishes maps, song references and collection membership.                | Plays, duplicate links, aliases, private recoveries, calculator jobs, settings and resume checkpoints.  |
+| Music and future tools | Bounded queries against a committed snapshot. An explicit refresh can populate the database without a score import.                      | Private recovered tracks stay in their owner's music view. File resolution still checks current access. |
+| Mapset Verifier        | Directory inventories for stable, revision-keyed Realm previews for lazer, cached stable metadata and exact native no-mod lazer ratings. | Opening a set reads the selected saved files. Recheck runs current rules and safety checks each time.   |
+
+Stable folder names and lazer set identities are separate from difficulty MD5s. Two folders with the same map can legitimately be different sets. Discovery is lazy, including when no score scan has run. Score-only folders need no Songs directory. The difficulty cache keys full map SHA-256, native mode, calculator revision and policy. Bump the policy or pinned revision with any change to calculation inputs. Modded, converted and score-specific performance stays separate.
+
+## Consistency and recovery
+
+- `Profile::open_shared` uses one shared folder registry and private score histories. `Profile::open` stays isolated. The database contains internal native paths and is local user data. Never commit it or include it in logs.
+- A publisher holds a cross-process writer lock. Readers use one WAL snapshot with matching grants. An explicit refresh may fail busy if another app is publishing. Retry once the other job finishes.
+- Private SQLite staging preserves resumable scans and saved-library compatibility. A fresh host that only browses does not copy the index. Explicitly importing or refreshing in a second host can still create a private staging copy. Matching inventory stamps avoid reparsing, and identical projections avoid a full shared rewrite.
+- Cancellation, an incomplete directory traversal or a failed active media index must not replace a committed map snapshot. A malformed individual map can be skipped. A failed optional collection keeps the last committed membership for that installation. A mixed online/offline refresh indexes available roots and retains configured folders. Reconnect and refresh to restore offline locations. Removing or changing a grant makes the old shared selection ineligible immediately.
+- The Rust review covered bounded inputs and path-free responses (`api-parse-dont-validate`), interrupted jobs and recoverable cache failures (`err-result-over-panic`), and measurements with real installations (`perf-profile-first`). The implementation extends existing SQLite, stable and Realm adapters without another parser or service.
+
+A failed score import can delay publication. Music **Refresh** can index readable map folders independently of scores. See the [four-folder measurements](beatmap-benchmark.md) for costs and record comparisons.
+
+Run `cargo test --locked -p score-engine --test beatmap_catalog --test music --test installations --test profile`. Verifier comparisons require authorized real installations. Use scratch profiles, keep game files read-only, and compare committed identities as well as totals.

@@ -27,6 +27,15 @@ use std::fs::File;
 const MAX_DEPTH: usize = 8;
 const MAX_FANOUT: usize = 1024;
 
+pub(crate) fn revision(file: File) -> Result<Vec<u8>, Error> {
+    // Include the group itself in case a subsequent commit reuses a top ref.
+    let (_, group, header) = Reader::open_with_header(file, || false)?;
+    let mut bytes = Vec::with_capacity(header.len() + group.data.len() + 24);
+    bytes.extend(header);
+    bytes.extend(group.data);
+    Ok(bytes)
+}
+
 pub(crate) fn read(
     file: File,
     cancel: &mut impl FnMut() -> bool,

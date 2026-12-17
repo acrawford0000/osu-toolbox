@@ -23,6 +23,46 @@ fn open(path: &Path) -> std::io::Result<Handle> {
     Handle::from_file(osu_media::open_file(path)?)
 }
 
+/// Read a small, opaque change marker for a granted client.realm.
+///
+/// Includes file length, modification time, both header slots, the active
+/// selector and the current group node. Scope the marker to one installation.
+/// Use a verified snapshot for data and recheck the marker before publishing.
+///
+/// # Errors
+/// Returns [Error] for inaccessible, linked, changed, oversized, malformed
+/// or unsupported Realm sources.
+///
+/// # Examples
+///
+/// ```no_run
+/// # fn example(granted_root: &std::path::Path) -> Result<(), osu_lazer::Error> {
+/// let before = osu_lazer::revision(granted_root)?;
+/// let sets = osu_lazer::mapset_catalog(granted_root, || false)?;
+/// if osu_lazer::revision(granted_root)? != before {
+///     return Err(osu_lazer::Error::Changed);
+/// }
+/// # Ok(())
+/// # }
+/// ```
+pub fn revision(root: &Path) -> Result<Vec<u8>, Error> {
+    let source = Source::open(root)?;
+    let file = source
+        .handle
+        .as_file()
+        .try_clone()
+        .map_err(|_| Error::Source)?;
+    let mut marker = crate::realm::revision(file)?;
+    let modified = source
+        .modified
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_err(|_| Error::Source)?;
+    marker.extend(source.length.to_le_bytes());
+    marker.extend(modified.as_nanos().to_le_bytes());
+    source.verify()?;
+    Ok(marker)
+}
+
 pub(crate) struct Source {
     path: PathBuf,
     handle: Handle,

@@ -9,7 +9,7 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "portable"
-capabilities = { mapset-verification = "verifier_core::verify", editor-time = "verifier_core::timestamp" }
+capabilities = { mapset-verification-cached = "verifier_core::verify_with_ratings", mapset-verification = "verifier_core::verify", editor-time = "verifier_core::timestamp" }
 keywords = ["mapper", "timing", "verification", "beatmap", "diagnostics", "mapset", "osu"]
 
 [dependencies]

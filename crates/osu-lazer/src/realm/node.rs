@@ -26,6 +26,11 @@ pub(super) struct Reader<F> {
 
 impl<F: FnMut() -> bool> Reader<F> {
     pub(super) fn open(file: File, cancel: F) -> Result<(Self, Node), Error> {
+        let (reader, group, _) = Self::open_with_header(file, cancel)?;
+        Ok((reader, group))
+    }
+
+    pub(super) fn open_with_header(file: File, cancel: F) -> Result<(Self, Node, [u8; 24]), Error> {
         let length = file.metadata().map_err(|_| Error::Workspace)?.len();
         let mut input = BufReader::new(file);
         let mut header = [0; 24];
@@ -62,7 +67,7 @@ impl<F: FnMut() -> bool> Reader<F> {
             return Err(Error::Invalid);
         }
         reader.length = logical;
-        Ok((reader, group))
+        Ok((reader, group, header))
     }
 
     // Game tables include a separate blob node for almost every SHA-256,

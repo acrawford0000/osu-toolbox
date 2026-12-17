@@ -1,6 +1,6 @@
 //! Cross-mode checks which need difficulty attributes. The timing comparison
 //! only pairs maps from the same mode and never infers star order from names.
-use super::{Asset, Level, Map, Object, Output, Point, point_at};
+use super::{Level, Map, Object, Output, Point, point_at};
 use std::collections::BTreeMap;
 
 mod legacy;
@@ -74,21 +74,27 @@ fn preflight(m: &Map) -> bool {
     true
 }
 
-pub(crate) fn rating(m: &Map, files: &[Asset]) -> Option<Rating> {
+pub(crate) fn rating(
+    m: &Map,
+    data: &[u8],
+    resolve: &mut impl FnMut(&[u8], u8, &dyn Fn() -> (f64, u32)) -> (f64, u32),
+) -> Option<Rating> {
     if m.objects.is_empty() || !preflight(m) {
         return None;
     }
-    let data = files.iter().find(|a| a.name == m.file)?.bytes.as_deref()?;
     let map = lazer_pp::Beatmap::from_bytes(data).ok()?;
     if map.hit_objects.len() != m.objects.len() || map.mode as u8 != m.mode {
         return None;
     }
-    // checked_calculate runs Beatmap::check_suspicion before strain work.
-    let attrs = lazer_pp::Difficulty::new().checked_calculate(&map).ok()?;
-    let stars = attrs.stars();
+    // Run the same guard as checked_calculate, including on a cache hit.
+    map.check_suspicion().ok()?;
+    let (stars, combo) = resolve(data, m.mode, &|| {
+        let attrs = lazer_pp::Difficulty::new().calculate(&map);
+        (attrs.stars(), attrs.max_combo())
+    });
     stars.is_finite().then_some(Rating {
         stars,
-        combo: attrs.max_combo(),
+        combo,
         version: map.version,
     })
 }
@@ -96,7 +102,7 @@ pub(crate) fn rating(m: &Map, files: &[Asset]) -> Option<Rating> {
 #[cfg(test)]
 pub(super) fn ratings(
     maps: &[Map],
-    files: &[Asset],
+    files: &[super::Asset],
     out: &mut Output,
     cancelled: &dyn Fn() -> bool,
 ) -> BTreeMap<usize, Rating> {
@@ -105,7 +111,10 @@ pub(super) fn ratings(
         if cancelled() || out.truncated {
             break;
         }
-        if let Some(result) = rating(m, files) {
+        if let Some(file) = files.iter().find(|a| a.name == m.file)
+            && let Some(data) = file.bytes.as_deref()
+            && let Some(result) = rating(m, data, &mut |_, _, calculate| calculate())
+        {
             out.stars.insert(m.index, result.stars);
             results.insert(m.index, result);
         }

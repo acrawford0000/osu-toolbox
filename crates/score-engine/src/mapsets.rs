@@ -7,7 +7,11 @@
 //!     assert!(matches!(mapsets::folder(std::path::Path::new("unused"), || true),
 //!         Err(Error::Cancelled)));
 
+mod catalog;
+mod stable;
+
 use crate::{GameSource, Profile};
+pub(crate) use catalog::forget;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -163,30 +167,56 @@ fn confined_read(root: &Path, file: &Path, limit: usize) -> Option<Vec<u8>> {
         .then_some(bytes)
 }
 
-fn stable_preview(directory: &Path, map: &Path, remaining: &mut usize) -> Option<Preview> {
-    let data = confined_read(directory, map, (*remaining).min(MAX_MAP))?;
-    *remaining -= data.len();
-    let metadata = osu_media::parse(&data).ok()?;
-    Some(Preview {
-        title: title(
-            metadata
-                .title_romanized
-                .as_deref()
-                .unwrap_or(&metadata.title),
-        ),
-        artist: title(
-            metadata
-                .artist_romanized
-                .as_deref()
-                .unwrap_or(&metadata.artist),
-        ),
-        mapper: title(&metadata.mapper),
-        has_artwork: metadata.background.is_some(),
-        background: metadata.background.map(|name| Background::Stable {
+fn stable_preview(
+    db: Option<&rusqlite::Connection>,
+    directory: &Path,
+    map: &Path,
+    remaining: &mut usize,
+) -> Option<Preview> {
+    let preview = |song: &str, artist: &str, mapper: &str, background: Option<PathBuf>| Preview {
+        title: title(song),
+        artist: title(artist),
+        mapper: title(mapper),
+        has_artwork: background.is_some(),
+        background: background.map(|name| Background::Stable {
             directory: directory.to_owned(),
             name,
         }),
-    })
+    };
+    // A stable score or music scan may have parsed this exact revision.
+    // Keep the same containment checks as a live read on a cache hit.
+    if let Some(db) = db
+        && osu_media::pinned_directory(directory)
+        && let Some(file) = osu_media::safe_file(directory, map)
+        && let Some(meta) = crate::catalog::preview(db, &file)
+    {
+        return Some(preview(
+            meta.title_romanized.as_deref().unwrap_or(&meta.title),
+            meta.artist_romanized.as_deref().unwrap_or(&meta.artist),
+            &meta.mapper,
+            meta.background.and_then(|name| {
+                Path::new(&name)
+                    .strip_prefix(directory)
+                    .ok()
+                    .map(Path::to_owned)
+            }),
+        ));
+    }
+    let data = confined_read(directory, map, (*remaining).min(MAX_MAP))?;
+    *remaining -= data.len();
+    let metadata = osu_media::parse(&data).ok()?;
+    Some(preview(
+        metadata
+            .title_romanized
+            .as_deref()
+            .unwrap_or(&metadata.title),
+        metadata
+            .artist_romanized
+            .as_deref()
+            .unwrap_or(&metadata.artist),
+        &metadata.mapper,
+        metadata.background,
+    ))
 }
 
 /// A logical file from the selected set. Never open a path supplied by a map.
@@ -259,12 +289,11 @@ fn title(input: &str) -> String {
 }
 
 fn stable_folders<F: FnMut() -> bool>(
-    source: &GameSource,
+    root: &Path,
     cancel: &mut F,
-    mut visit: impl FnMut(PathBuf, &str, &mut F) -> Result<bool, Error>,
+    mut visit: impl FnMut(&fs::DirEntry, &str, &mut F) -> Result<bool, Error>,
 ) -> Result<(), Error> {
-    let root = songs(source)?;
-    for (i, entry) in fs::read_dir(&root)
+    for (i, entry) in fs::read_dir(root)
         .map_err(|_| Error::Installation)?
         .enumerate()
     {
@@ -278,7 +307,7 @@ fn stable_folders<F: FnMut() -> bool>(
         }
         let name = entry.file_name();
         if let Some(label) = name.to_str()
-            && visit(entry.path(), label, cancel)?
+            && visit(&entry, label, cancel)?
         {
             break;
         }
@@ -288,6 +317,8 @@ fn stable_folders<F: FnMut() -> bool>(
 
 /// Search a single current grant by case-insensitive stable folder name or
 /// lazer artist and title. No score import, online ID or network is needed.
+/// Shared profiles reuse a local index while the source revision matches.
+/// Use [load] with the returned ID for a fresh view of the selected files.
 ///
 /// # Errors
 /// Returns [Error] for revoked grants, overlong searches, unsupported databases,
@@ -305,8 +336,15 @@ pub fn search(
         return Err(Error::Limit);
     }
     let grant = source(profile, installation)?;
+    let lookup = catalog::Lookup {
+        installation,
+        query: query.trim().to_lowercase(),
+        offset: offset.min(MAX_ENTRIES),
+        limit,
+    };
+    let mut db = catalog::open(profile);
     let mut items = Vec::with_capacity(limit);
-    let mut previews = HashMap::new();
+    let mut previews = HashMap::with_capacity(limit);
     let mut push = |title, id: String, preview: Option<Preview>| {
         if let Some(preview) = preview {
             previews.insert(id.clone(), preview);
@@ -320,60 +358,22 @@ pub fn search(
     };
     let total;
     if grant.kind == "stable" {
-        let query = query.trim().to_lowercase();
-        let mut matches = Vec::new();
-        let mut budget = 64_usize << 20;
-        let mut entries = 0;
-        stable_folders(&grant, &mut cancelled, |path, label, cancel| {
-            if (!query.is_empty() && !label.to_lowercase().contains(&query))
-                || !osu_media::pinned_directory(&path)
-            {
-                return Ok(false);
-            }
-            let Ok(contents) = fs::read_dir(&path) else {
-                return Ok(false);
-            };
-            for item in contents {
-                checkpoint(cancel)?;
-                entries += 1;
-                if entries > 2_000_000 {
-                    return Err(Error::Limit);
-                }
-                if let Ok(file) = item
-                    && file
-                        .path()
-                        .extension()
-                        .is_some_and(|e| e.eq_ignore_ascii_case("osu"))
-                    && file.file_type().is_ok_and(|t| t.is_file())
-                {
-                    let label = title(label);
-                    let map = file.path();
-                    budget = budget
-                        .checked_sub(label.len() + map.as_os_str().len() + 64)
-                        .ok_or(Error::Limit)?;
-                    matches.push((label, map));
-                    break;
-                }
-            }
-            Ok(false)
-        })?;
-        total = matches.len();
-        matches.sort_unstable();
-        // Never parse a whole Songs directory for card metadata. Inspect one
-        // difficulty per returned set and defer all image reads to the viewport.
+        let (matches, count) = lookup.stable(&grant, db.as_mut(), &mut cancelled)?;
+        total = count;
+        // Inspect at most one difficulty per returned set and defer all image
+        // reads to the viewport.
         let mut remaining = 32 << 20;
-        for (label, map) in matches.into_iter().skip(offset).take(limit) {
+        for (label, map) in matches {
             checkpoint(&mut cancelled)?;
             let directory = map.parent().ok_or(Error::Missing)?;
             push(
                 label,
                 key(installation, directory),
-                stable_preview(directory, &map, &mut remaining),
+                stable_preview(db.as_ref(), directory, &map, &mut remaining),
             );
         }
     } else {
-        let (rows, count) =
-            osu_lazer::mapset_page(Path::new(&grant.root), query, offset, limit, &mut cancelled)?;
+        let (rows, count) = lookup.lazer(&grant, db.as_mut(), &mut cancelled)?;
         total = count;
         for row in rows {
             let preview = Preview {
@@ -390,10 +390,19 @@ pub fn search(
             );
         }
     }
-    checkpoint(&mut cancelled)?;
-    if source(profile, installation)? != grant {
+    let granted = profile.sources().map_err(|_| Error::Installation)?;
+    if !granted.contains(&grant) {
+        // A revoke or Songs edit may have raced this refresh and its cleanup
+        // in another host. Never return those rows, even if cleanup is busy.
+        if let Some(db) = db.as_ref() {
+            let _ = forget(db, installation);
+        }
         return Err(Error::Installation);
     }
+    if !grant.available() {
+        return Err(Error::Installation);
+    }
+    checkpoint(&mut cancelled)?;
     Ok(Page {
         items,
         total,
@@ -417,7 +426,8 @@ pub fn load(
     let grant = source(profile, installation)?;
     let mut result = if grant.kind == "stable" {
         let mut selected = None;
-        stable_folders(&grant, &mut cancelled, |path, _, _| {
+        stable_folders(&songs(&grant)?, &mut cancelled, |entry, _, _| {
+            let path = entry.path();
             if key(installation, &path) == id {
                 selected = Some(path);
                 return Ok(true);

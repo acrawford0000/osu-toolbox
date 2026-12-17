@@ -54,6 +54,35 @@ export const music: MusicLibrary = library
     }
   : sampleMusic;
 
+export interface BeatmapQuery {
+  search?: string;
+  revision?: string;
+  installation?: string;
+  collection?: string;
+  offset?: number;
+  limit?: number;
+}
+
+export interface Beatmap {
+  revision: string;
+  title: string;
+  artist: string;
+  difficulty: string;
+  mapper: string;
+  installations: string[];
+  hasAudio: boolean;
+  hasBackground: boolean;
+}
+
+/** Bounded, path-free access for any desktop program. Reads never trigger a scan. */
+export const beatmaps = library
+  ? {
+      search: (query: BeatmapQuery = {}) =>
+        invoke<{ total: number; items: Beatmap[] }>('beatmap_search', { query }),
+      refresh: () => music.refresh(),
+    }
+  : undefined;
+
 export const verifier: Verifier | undefined = library
   ? {
       sources: () => library.sources(),

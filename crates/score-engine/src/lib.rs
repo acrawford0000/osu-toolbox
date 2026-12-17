@@ -3,6 +3,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
 mod audio;
+pub mod catalog;
 mod collections;
 mod music;
 pub use collections::CollectionInfo;
@@ -28,6 +29,7 @@ pub use discovery::discover;
 mod installations;
 pub use installations::FolderError;
 mod profile;
+pub mod ratings;
 pub use profile::{Control, Error, Installation, Profile, Report, Scan};
 pub use sources::GameSource;
 

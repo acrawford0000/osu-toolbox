@@ -1,6 +1,6 @@
 //! Schedule distinct beatmap revisions and commit bounded batches on one writer.
 use super::{Cached, Controller, ENGINE, Map, Phase, calculate_cached, input, lock};
-use crate::{lazer, library, maps, sources};
+use crate::{lazer, library, maps, ratings, sources};
 use rusqlite::{Connection, OpenFlags, params};
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
@@ -85,6 +85,7 @@ struct Batch {
     finished: Vec<(Job, Cached)>,
     missing: usize,
     difficulty_calculations: usize,
+    rating: Option<ratings::Entry>,
 }
 
 impl Batch {
@@ -126,17 +127,23 @@ impl Controller {
             return Ok(());
         }
         let pending = Mutex::new(Work::new(groups));
+        let mut cache = ratings::Cache::from_connection(
+            self.catalog_home
+                .as_deref()
+                .and_then(|home| crate::catalog::connect(home).ok()),
+        );
+        let share = cache.is_enabled();
         std::thread::scope(|scope| {
             let (sender, receiver) = sync_channel(workers);
             let handles: Vec<_> = (0..workers)
                 .map(|_| {
                     let sender = sender.clone();
                     let pending = &pending;
-                    scope.spawn(move || self.calculate_groups(path, pending, sender))
+                    scope.spawn(move || self.calculate_groups(path, pending, sender, share))
                 })
                 .collect();
             drop(sender);
-            let result = self.commit_batches(writer, &receiver);
+            let result = self.commit_batches(writer, &receiver, &mut cache);
             // Unblock senders if a database write failed.
             drop(receiver);
             for handle in handles {
@@ -199,6 +206,7 @@ impl Controller {
         path: &Path,
         pending: &Mutex<Work>,
         sender: SyncSender<Batch>,
+        share: bool,
     ) -> Result<(), String> {
         let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| format!("Could not open a calculation reader: {e}"))?;
@@ -240,6 +248,23 @@ impl Controller {
             let mut identical = HashMap::new();
             let mut batch = Batch::default();
             let mut prior_difficulty_count = 0;
+            let mut send_chunk = |batch: &mut Batch, map: &mut Map| {
+                batch.difficulty_calculations = map.diffs.len() - prior_difficulty_count;
+                prior_difficulty_count = map.diffs.len();
+                // One digest at most for this map, regardless of play count.
+                if share
+                    && let Some((stars, combo)) = map.native_rating.take()
+                    && let Some(data) = bytes.as_deref()
+                {
+                    batch.rating = Some(ratings::Entry::from_bytes(
+                        data,
+                        map.map.mode as u8,
+                        stars,
+                        combo,
+                    ));
+                }
+                sender.send(std::mem::take(batch)).is_ok()
+            };
             for job in jobs {
                 if self.interrupted.load(Ordering::Relaxed) {
                     break;
@@ -249,26 +274,26 @@ impl Controller {
                     .or_insert_with(|| calculate_cached(&job.score, &mut map, job.extra.as_deref()))
                     .clone();
                 batch.finished.push((job, cached));
-                if batch.finished.len() == SCORES_PER_CHUNK {
-                    let count = map.diffs.len();
-                    batch.difficulty_calculations = count - prior_difficulty_count;
-                    prior_difficulty_count = count;
-                    if sender.send(std::mem::take(&mut batch)).is_err() {
-                        return Ok(());
-                    }
-                }
-            }
-            if !batch.finished.is_empty() {
-                batch.difficulty_calculations = map.diffs.len() - prior_difficulty_count;
-                if sender.send(batch).is_err() {
+                if batch.finished.len() == SCORES_PER_CHUNK && !send_chunk(&mut batch, &mut map) {
                     return Ok(());
                 }
+            }
+            if !batch.finished.is_empty() && !send_chunk(&mut batch, &mut map) {
+                return Ok(());
             }
         }
     }
 
-    fn commit_batches(&self, c: &mut Connection, receiver: &Receiver<Batch>) -> Result<(), String> {
+    fn commit_batches(
+        &self,
+        c: &mut Connection,
+        receiver: &Receiver<Batch>,
+        cache: &mut ratings::Cache,
+    ) -> Result<(), String> {
+        let mut ratings = Vec::new();
         while let Ok(mut batch) = receiver.recv() {
+            ratings.clear();
+            ratings.extend(batch.rating.take());
             let deadline = Instant::now() + COMMIT_LATENCY;
             while batch.finished.len() < SCORES_PER_CHUNK * 2 {
                 let remaining = deadline.saturating_duration_since(Instant::now());
@@ -279,11 +304,13 @@ impl Controller {
                     break;
                 };
                 batch.finished.extend(extra.finished);
+                ratings.extend(extra.rating);
                 batch.missing += extra.missing;
                 batch.difficulty_calculations += extra.difficulty_calculations;
             }
             let processed = batch.len();
             let (updates, unavailable) = commit(c, batch.finished)?;
+            cache.store(&ratings);
             let mut state = lock(&self.state);
             state.status.processed += processed;
             state.status.calculated += updates.len() - unavailable;

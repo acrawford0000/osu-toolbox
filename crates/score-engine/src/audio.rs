@@ -31,11 +31,18 @@ impl crate::Profile {
             return Err("Invalid song reference".to_string().into());
         }
         self.check_folders()?;
-        let db = self.music_reader()?;
-        let Some(path) = indexed_path(&db, id)? else {
-            return Ok(None);
-        };
-        Self::read_audio(&path)
+        let db = self.read_published(false)?;
+        if let Some(path) = indexed_path(&db, id)? {
+            return Self::read_audio(&path);
+        }
+        // A recovered track may only exist in this host's private index.
+        let local = self.music_reader()?;
+        if crate::catalog::has_private_roots(&local)?
+            && let Some(path) = indexed_path(&local, id)?
+        {
+            return Self::read_audio(&path);
+        }
+        Ok(None)
     }
 
     fn read_audio(path: &Path) -> Result<Option<Vec<u8>>, crate::Error> {
