@@ -87,7 +87,7 @@ function create(slug) {
     [`${feature}/src/Program.svelte`]: `<script lang="ts">
   import { tick } from 'svelte';
   import { AppShell, PageHeader, RailGroup, RailItem, Welcome } from '@osu-toolbox/ui';
-  import ApiSettings from '@osu-toolbox/api-bridge/settings';
+  import GlobalSettings from '@osu-toolbox/api-bridge/global';
 
   let {
     visible = true,
@@ -124,7 +124,7 @@ function create(slug) {
   >
     {#if settings}
       <PageHeader title="Settings" />
-      <ApiSettings />
+      <GlobalSettings />
     {:else}
       <PageHeader title="${name}" />
       <Welcome title="Getting started" description="This program has no tools yet." />
@@ -143,14 +143,16 @@ function create(slug) {
       dependencies: {
         ...dependencies,
         [moduleName]: 'workspace:*',
+        '@osu-toolbox/api-bridge': 'workspace:*',
       },
       devDependencies: { vite: 'catalog:', '@tauri-apps/cli': cli },
     }),
     [`${app}/src/App.svelte`]: `<script lang="ts">
+  import UpdateHost from '@osu-toolbox/api-bridge/update-host';
   import Program from '${moduleName}';
 </script>
 
-<Program />
+<UpdateHost><Program /></UpdateHost>
 `,
     [`${app}/vite.config.ts`]: "export { default } from '../../../tooling/vite.ts';\n",
     [`${app}/src/main.ts`]: `import { mountApp } from '@osu-toolbox/ui';
@@ -183,8 +185,19 @@ mountApp(App);
       },
       app: {
         windows: [{ title: productName, width, height, minWidth, minHeight }],
-        security: { capabilities: [], csp: base.app.security.csp },
+        security: {
+          capabilities: [
+            {
+              identifier: 'update-notifications',
+              windows: ['main'],
+              permissions: ['core:event:allow-listen', 'core:event:allow-unlisten'],
+            },
+          ],
+          csp: base.app.security.csp,
+        },
       },
+      // Leave automatic installation disabled until this product is registered and signed.
+      plugins: { updater: { pubkey: '', endpoints: [], requireSignedVersion: true } },
       bundle: { active: true, icon: icons.map((file) => `icons/${file}`) },
     }),
     [`${app}/src-tauri/Cargo.toml`]: `[package]
@@ -203,6 +216,9 @@ tauri-build.workspace = true
 [dependencies]
 tauri.workspace = true
 api-bridge.workspace = true
+serde_json = "1"
+score-bridge.workspace = true
+tauri-plugin-dialog.workspace = true
 
 [lints]
 workspace = true
@@ -216,8 +232,16 @@ fn main() {
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() -> tauri::Result<()> {
-    tauri::Builder::default()
-        .invoke_handler(api_bridge::with_connection![])
+    api_bridge::updates::configure(tauri::Builder::default())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(score_bridge::managed::Managed::default())
+        .invoke_handler(api_bridge::with_connection![
+            score_bridge::managed::score_sources,
+            score_bridge::managed::score_add_source,
+            score_bridge::managed::score_detect_sources,
+            score_bridge::managed::score_add_detected,
+            score_bridge::managed::score_remove_source,
+        ])
         .run(tauri::generate_context!())
 }
 `,
@@ -244,7 +268,7 @@ When Toolbox integration is approved, add ${moduleName} as a workspace:* depende
 of @osu-toolbox/toolbox. Add #${slug} to the launcher titles and link a ToolCard to it.
 Keep the program mounted alongside the launcher and pass
 visible={hash === '#${slug}'} backToToolbox="#tools". Its AppShell provides the sidebar
-and Back to Toolbox. Reuse the shared osu-api service. See docs/new-program.md.`);
+and Back to Toolbox. Register the release ID and updater feed before shipping. See docs/new-program.md.`);
 }
 
 try {

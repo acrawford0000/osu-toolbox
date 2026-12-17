@@ -10,6 +10,7 @@ publish.workspace = true
 layer = "ipc"
 
 [dependencies]
+toolbox-storage = { path = "../../crates/toolbox-storage" }
 opener = "0.9"
 base64 = "0.22"
 imagesize = { version = "0.15", default-features = false, features = ["jpeg", "png"] }

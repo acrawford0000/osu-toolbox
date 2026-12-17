@@ -232,6 +232,8 @@ struct Progress {
 
 #[derive(Default)]
 pub struct Controller {
+    // Retain the owning job's OS lock in the worker, including coalesced restarts.
+    pub(super) lease: Mutex<std::sync::Weak<std::fs::File>>,
     catalog_home: Option<PathBuf>,
     // Used only to stop admitting work. Status and handoff are under the mutex.
     interrupted: AtomicBool,
@@ -373,6 +375,7 @@ impl Controller {
             Self::prepare(&mut state, &self.interrupted);
         }
         let ctl = Arc::clone(self);
+        let lease = lock(&self.lease).upgrade();
         let result = std::thread::Builder::new()
             .name("score-calculations".into())
             .spawn(move || {
@@ -385,6 +388,7 @@ impl Controller {
                     let mut state = lock(&ctl.state);
                     Self::finish(&mut state, result);
                     if !std::mem::take(&mut state.restart) {
+                        drop(lease);
                         ctl.idle.notify_all();
                         break;
                     }

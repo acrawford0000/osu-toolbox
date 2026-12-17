@@ -1,8 +1,8 @@
 # One osu! connection across Toolbox apps
 
-In Toolbox, open **API settings**. In Score Explorer, open **Library & settings**. Enter an osu! OAuth client ID and client secret once and choose **Connect**. This is a client-credentials connection for the [public osu! API](https://osu.ppy.sh/docs/#authentication). It does not sign into a player's account. The original apps' credentials stay where they are.
+In Toolbox, open **Global Settings**. In Score Explorer, open **Library & settings**. Enter an osu! OAuth client ID and client secret once and choose **Connect**. This is a client-credentials connection for the [public osu! API](https://osu.ppy.sh/docs/#authentication). It does not sign into a player's account. The original apps' credentials stay where they are.
 
-The native hosts use one OS credential store entry for the current OS user. The desktop apps also share approved game folders. Imported score histories, theme preferences and other selected files remain local to each host. A locked store or a failed connection leaves offline workflows available. **Disconnect** keeps the saved details disabled. **Forget** removes them for all apps. A failed replacement leaves the existing connection intact. A fresh process can have an enabled saved connection before obtaining its first token.
+The native hosts use one OS credential store entry for the current OS user. The desktop apps also share approved game folders. Toolbox and Score Explorer use [one shared history](shared-score-storage.md). Theme preferences and other selected files remain local to each host. A locked store or a failed connection leaves offline workflows available. **Disconnect** keeps the saved details disabled. **Forget** removes them for all apps. A failed replacement leaves the existing connection intact. A fresh process can have an enabled saved connection before obtaining its first token.
 
 ## Adding a consumer
 

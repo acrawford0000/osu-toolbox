@@ -81,6 +81,9 @@ importers:
 
   apps/desktop/score-explorer:
     dependencies:
+      '@osu-toolbox/api-bridge':
+        specifier: workspace:*
+        version: link:../../../packages/api-bridge
       '@osu-toolbox/module-score-explorer':
         specifier: workspace:*
         version: link:../../../modules/score-explorer

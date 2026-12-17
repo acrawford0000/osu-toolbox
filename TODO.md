@@ -5,6 +5,8 @@ Checked items have working code or a recorded review. Update this list when a ca
 ## Foundation and consistency
 
 - [x] Publish a [universal beatmap catalog](docs/beatmap-catalog.md) from score and music scans. Share indexed revisions, collection memberships, song lookups, verifier discovery and compatible difficulty calculations across Toolbox hosts.
+- [x] Share Global Settings across Toolbox, standalone Score Explorer and Chart, including game installations and [update preferences](docs/updates.md).
+- [ ] Before publishing, provision each product's signing key and feed, then verify installed upgrades on Windows, both restart choices, a metered connection and preservation of shared data on uninstall.
 - [ ] Reduce the disk cost of private scan staging while preserving interrupted imports, score history, private recovery destinations and compatibility with saved libraries.
 - [ ] **Global Japanese romanization.** Generate real Japanese readings and romaji for titles, including kanji and kana, when the supplied Latin metadata is missing, unchanged or incorrect. Research an offline tokenizer and dictionary, licensing, names and ambiguous readings. Add a reversible Toolbox-wide setting that updates every app immediately without a rescan, keeps the original metadata intact and lets users search both forms. Verify with real titles where the old switch had no effect.
 - [x] Separate desktop hosts, Svelte features, shared UI, Rust libraries and platform adapters in one repository.
@@ -34,10 +36,11 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Return to the launcher from the combined app without losing the session. Keep the standalone program independent. Exercise both Windows hosts with synthetic imports.
 - [x] Replace inline inspection with a shared scrollable popup, retain grid position and persist the page size with a 36-play default.
 - [x] Add a progression plot alongside the accessible table using the shared chart view.
+- [ ] Add a node graph showing which beatmap types players have scores on, such as jump, stream and alt. Evaluate lazer’s beatmap tags and the option to generate our own labels.
 - [x] Restore ranked PP and SS retries beside pinned plays. Add paired comparison cards and a compact list with the winner’s PP lead. Keep [page sizes and goal rules](docs/score-explorer-retry-comparison.md) separate from Explore.
 - [ ] Complete remaining account linking, missing-map recovery and direct score and replay actions. Keep the local workflow available offline.
 - [x] Reopen imported scores without a file picker. Retire the pre-Toolbox library picker and keep Close library in settings.
-- [ ] Implement [shared score history](docs/shared-score-storage.md) for standalone-first and Toolbox-first installs. Support simultaneous readers, one import owner, compatible upgrades and verified adoption of existing profiles. Preserve original data and keep credentials in secure storage.
+- [x] Implement [shared score history](docs/shared-score-storage.md) for standalone-first and Toolbox-first installs. Support simultaneous readers, one import owner, compatible upgrades and verified adoption of existing profiles. Preserve original data and keep credentials in secure storage.
 - [ ] Validate pause, cancellation, resume, partial failures, offline operation, downloads, credentials, privacy and transfer of existing settings before retiring any old path.
 - [ ] Compare native cold startup, idle RAM, scan throughput, time to first results, large-library scrolling, memory and binary size. Use the same fixtures and hardware. Record unsupported behavior and regression thresholds.
 

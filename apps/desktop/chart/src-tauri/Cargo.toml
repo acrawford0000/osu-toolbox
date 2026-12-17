@@ -12,6 +12,9 @@ layer = "desktop"
 tauri-build.workspace = true
 
 [dependencies]
+serde_json = "1"
+score-bridge.workspace = true
+tauri-plugin-dialog.workspace = true
 tauri.workspace = true
 api-bridge.workspace = true
 chart-bridge.workspace = true

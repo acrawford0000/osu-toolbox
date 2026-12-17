@@ -92,14 +92,27 @@ test('builds separate shells with one reusable module each and the shared UI boo
     assert.match(program, /{#snippet rail\(\)}/);
     assert.match(program, /<RailItem /);
     assert.match(program, /settings={{ current: settings,/);
-    assert.match(program, /<ApiSettings \/>/);
+    assert.match(program, /<GlobalSettings \/>/);
+    assert.match(standalone, /<UpdateHost>/);
+    assert.match(read(`${app}/src-tauri/src/main.rs`), /score_bridge::managed::score_sources/);
     assert.match(program, /<PageHeader /);
     assert.ok(result.stdout.includes(`Add #${slug} to the launcher titles`));
     assert.ok(result.stdout.includes(`visible={hash === '#${slug}'} backToToolbox="#tools"`));
     assert.match(shell.scripts.dev, new RegExp(`--port ${port} --strictPort`));
     assert.equal(config.build.devUrl, `http://127.0.0.1:${port}`);
     assert.equal(config.identifier, `dev.acrawford.osu-toolbox.${slug}`);
-    assert.deepEqual(config.app.security.capabilities, []);
+    assert.deepEqual(config.plugins.updater, {
+      pubkey: '',
+      endpoints: [],
+      requireSignedVersion: true,
+    });
+    assert.deepEqual(config.app.security.capabilities, [
+      {
+        identifier: 'update-notifications',
+        windows: ['main'],
+        permissions: ['core:event:allow-listen', 'core:event:allow-unlisten'],
+      },
+    ]);
     assert.match(read(`${app}/src-tauri/Cargo.toml`), /layer = "desktop"/);
     assert.match(read(`${app}/src-tauri/Cargo.toml`), new RegExp(`name = "osu-toolbox-${slug}"`));
   }

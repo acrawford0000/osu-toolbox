@@ -27,10 +27,12 @@ mod sources;
 mod discovery;
 pub use discovery::discover;
 mod installations;
-pub use installations::FolderError;
+pub use installations::{FolderError, FolderRegistry};
 mod profile;
 pub mod ratings;
-pub use profile::{Control, Error, Installation, Profile, Report, Scan};
+pub use profile::{
+    Control, Error, HistoryChoice, HistoryStatus, Installation, Profile, Report, Scan,
+};
 pub use sources::GameSource;
 
 mod services;

@@ -6,15 +6,7 @@ import {
   type LibrarySummary,
   type NameLink,
 } from '@osu-toolbox/score-queries';
-import type {
-  Desktop,
-  Source,
-  SourceChoice,
-  DetectedSource,
-  Progress,
-  ScanMode,
-  Control,
-} from './desktop';
+import type { Desktop, HistoryChoice, Progress, ScanMode, Control } from './desktop';
 import { storage, reason } from './play';
 import { preview } from './preview';
 import { Workspace, type Kind } from './workspace.svelte';
@@ -24,11 +16,7 @@ export class LibrarySession {
   current = $state.raw<Workspace>();
   libraryId = 0;
   settings = $state(false);
-  sources = $state.raw<Source[]>([]);
-  detected = $state.raw<DetectedSource[]>();
-  sourceError = $state(false);
-  sourceRevision = -1;
-  private sourceRequest = 0;
+  choices = $state.raw<HistoryChoice[]>([]);
   progress = $state.raw<Progress>();
   busy = $state('');
   message = $state('');
@@ -39,6 +27,7 @@ export class LibrarySession {
   private request = 0;
   private deferredRefresh = false;
   private disposed = false;
+  private checking = false;
   private retry?: () => Promise<void>;
   private nameLinks = storage.list<NameLink>('nameLinks', validNameLink);
   constructor(
@@ -48,7 +37,52 @@ export class LibrarySession {
     this.desktop = desktop;
   }
   async start() {
-    if (this.desktop && storage.get('managed') === 'yes') await this.open('managed');
+    if (!this.desktop || this.disposed || this.busy || this.current || this.checking) return;
+    this.checking = true;
+    clearTimeout(this.timer);
+    try {
+      const status = await this.desktop.storage();
+      if (this.disposed || this.current || this.busy || !status) return;
+      if (this.retry && this.error) {
+        this.retry = undefined;
+        this.error = '';
+      }
+      this.choices = status.choices;
+      const previous = storage.get('managed');
+      if (
+        !this.choices.length &&
+        (previous === 'yes' || (status.ready && previous !== 'no')) &&
+        !this.settings
+      ) {
+        await this.open('managed');
+      } else if (!status.ready && !status.choices.length && previous !== 'no' && !this.settings) {
+        // An app already open on the empty welcome page can pick up a sibling's first import.
+        this.timer = setTimeout(() => void this.onFocus(), 5000);
+      }
+    } catch (e) {
+      if (!this.disposed && !this.current) {
+        this.error = reason(e);
+        this.retry = () => this.start();
+      }
+    } finally {
+      this.checking = false;
+    }
+  }
+  async adopt(token: string) {
+    await this.run(
+      'Copying and verifying scores',
+      async () => {
+        await this.desktop?.adopt(token);
+        this.choices = [];
+        await this.replace('managed');
+      },
+      () => this.start(),
+    );
+  }
+  async onFocus() {
+    if (this.busy || this.disposed || !this.isVisible() || this.error) return;
+    if (this.current?.kind === 'managed') await this.poll();
+    else if (!this.current) await this.start();
   }
   async focus() {
     await tick();
@@ -178,10 +212,8 @@ export class LibrarySession {
     this.error = '';
     this.message = '';
     this.retry = undefined;
-    this.detected = undefined;
-    void this.refreshSources();
     await this.focus();
-    await this.poll();
+    if (this.current?.kind === 'managed') await this.poll();
   }
   async setNameLinks(links: NameLink[]) {
     const view = this.current;
@@ -193,72 +225,18 @@ export class LibrarySession {
         this.error = 'Player name changes will only last until this window closes.';
     });
   }
-  async refreshSources() {
-    if (!this.desktop) return;
-    const request = ++this.sourceRequest;
-    this.sourceRevision = playback.revision;
-    try {
-      const sources = await this.desktop.sources();
-      if (request !== this.sourceRequest || this.disposed) return;
-      this.sourceError = false;
-      this.sources = sources;
-      this.detected = this.detected?.map((item) => ({
-        ...item,
-        added: sources.some(({ id }) => id === item.id),
-      }));
-    } catch {
-      if (request === this.sourceRequest) this.sourceError = true;
-    }
-  }
-  detect() {
-    return this.run('Looking for installations', async () => {
-      if (!this.desktop) return;
-      this.detected = undefined;
-      try {
-        this.detected = await this.desktop.detect();
-      } catch {
-        this.error =
-          'Could not detect installations. Try again or use Add installation to choose a folder.';
-      }
-    });
-  }
-  add(choice: SourceChoice | { id: string }) {
-    const detected = 'id' in choice;
-    return this.run(detected ? 'Adding installation' : 'Choosing installation', async () => {
-      if (!this.desktop) return;
-      const added = detected
-        ? await this.desktop.addDetected(choice.id)
-        : await this.desktop.add(choice);
-      if (!added && !detected) return;
-      if (added) playback.invalidate();
-      await this.refreshSources();
-      this.message = added
-        ? 'Installation saved. Select Scan scores to import plays.'
-        : 'This folder was not added. Detect installations again or choose the folder manually.';
-    });
-  }
-  remove(id: string) {
-    return this.run('Removing installation', async () => {
-      if (!this.desktop) return;
-      await this.desktop.remove(id);
-      playback.invalidate();
-      await this.refreshSources();
-      this.message = 'Installation removed. Imported scores were kept.';
-    });
-  }
   async scan(mode: ScanMode = 'incremental') {
     if (!this.desktop || this.busy) return;
-    if (!this.sources.length || this.sourceRevision !== playback.revision || this.sourceError) {
-      await this.refreshSources();
-      if (this.sourceError) {
-        this.error = 'Could not read your installations. Try again in Library & settings.';
-        return;
-      }
-      if (!this.sources.length) {
+    if (this.choices.length) return;
+    try {
+      if (!(await this.desktop.sources()).length) {
         await this.showSettings();
         this.message = 'Add an installation to start your first scan.';
         return;
       }
+    } catch {
+      this.error = 'Could not read your installations. Try again in Library & settings.';
+      return;
     }
     await this.run(
       'Scanning scores',
@@ -283,7 +261,7 @@ export class LibrarySession {
               ' folders scanned';
         this.error = result.errors.join(' ');
       },
-      () => this.scan(),
+      () => this.scan(mode),
     );
     await this.poll();
   }
@@ -318,13 +296,14 @@ export class LibrarySession {
       if (
         view?.kind === 'managed' &&
         this.busy !== 'Scanning scores' &&
-        (this.deferredRefresh ||
+        (progress.changed ||
+          this.deferredRefresh ||
           calc.updates.length ||
           (previous?.calculation.running && !calc.running))
       ) {
         // Progress drains calculation updates. Keep the visible page stable during
         // inspection, then pick up any deferred updates from the finished snapshot.
-        if (view.details) this.deferredRefresh = true;
+        if (view.details || (progress.changed && this.busy)) this.deferredRefresh = true;
         else if (!calc.running && !this.busy) {
           // Reload once on completion. This also picks up patches consumed while switching libraries.
           this.deferredRefresh = false;
@@ -351,6 +330,13 @@ export class LibrarySession {
         ['running', 'cancelling', 'paused'].includes(this.progress?.scan.phase ?? ''))
     ) {
       this.timer = setTimeout(() => void this.poll(), 600);
+    } else if (
+      this.epoch === epoch &&
+      id === this.request &&
+      !this.disposed &&
+      this.current?.kind === 'managed'
+    ) {
+      this.timer = setTimeout(() => void this.poll(), 3000);
     }
   }
 }

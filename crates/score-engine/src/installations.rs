@@ -15,7 +15,7 @@ pub(super) struct SharedFolders {
     pub(super) home: std::path::PathBuf,
     // Last registry bytes applied to this profile. Compare before using cached
     // file grants so other hosts can revoke access without restarting the player.
-    applied: Mutex<Vec<u8>>,
+    pub(super) applied: Mutex<Vec<u8>>,
 }
 
 const MAX_SETTINGS: usize = 2 << 20;
@@ -336,6 +336,52 @@ fn registry(
     Ok((settings.folders, out))
 }
 
+/// Read and edit the installation registry without initializing a score history.
+pub struct FolderRegistry(std::path::PathBuf);
+
+impl FolderRegistry {
+    /// Resolve a host-selected local settings directory.
+    /// # Errors
+    /// Rejects unavailable or linked directories.
+    pub fn open(shared: &Path) -> Result<Self, Error> {
+        fs::create_dir_all(shared)?;
+        Ok(Self(osu_media::directory(shared).ok_or(Error::Unmanaged)?))
+    }
+    /// Read the shared list, including unavailable folders.
+    /// # Errors
+    /// Rejects malformed or inaccessible configuration.
+    pub fn sources(&self) -> Result<Vec<GameSource>, Error> {
+        registry(&self.0, Some(&[]), Edit::Sync).map(|(folders, _)| folders)
+    }
+    /// Apply an explicit native selection or a rechecked detection.
+    /// # Errors
+    /// Rejects invalid game data or conflicting edits.
+    pub fn add(&self, installation: Installation<'_>, replace: bool) -> Result<(), Error> {
+        self.edit(Edit::Add(installation.resolve()?, replace))
+    }
+    /// Recheck a native detection without overwriting existing Songs paths.
+    /// # Errors
+    /// Rejects stale candidates or conflicting edits.
+    pub fn add_detected(&self, source: GameSource) -> Result<(), Error> {
+        if selected(Path::new(&source.root))? != source.root || source.songs.is_some() {
+            return Err(FolderError::Stale.into());
+        }
+        source.check()?;
+        self.edit(Edit::Add(source, false))
+    }
+    /// Stop using this installation in every app, preserving previous plays.
+    /// # Errors
+    /// Rejects stale IDs or conflicting edits.
+    pub fn remove_source(&self, id: &str) -> Result<(), Error> {
+        self.edit(Edit::Remove(id))
+    }
+    fn edit(&self, edit: Edit<'_>) -> Result<(), Error> {
+        let _publisher = named_lock(&self.0, "beatmaps-v1.lock")?;
+        registry(&self.0, Some(&[]), edit)?;
+        Ok(())
+    }
+}
+
 impl Profile {
     /// Open a private history using an installation list shared with other Toolbox apps.
     /// Both directories must be supplied by the native host, never by the webview.
@@ -439,8 +485,17 @@ impl Profile {
             let current =
                 osu_media::read_file(&shared.home.join("game-folders-v1.json"), MAX_SETTINGS)?;
             if *shared.applied.lock().map_err(|_| Error::Busy)? != current {
-                let _job = self.writer()?;
-                self.sync_folders_locked()?;
+                // A peer can already have applied these grants. A new reader
+                // must not need the writer lease just to listen during a scan.
+                let settings: Settings =
+                    serde_json::from_slice(&current).map_err(|_| Error::Unmanaged)?;
+                settings.validate()?;
+                if sources::list(&self.music_reader()?)? == settings.folders {
+                    *shared.applied.lock().map_err(|_| Error::Busy)? = current;
+                } else {
+                    let _job = self.writer()?;
+                    self.sync_folders_locked()?;
+                }
             }
         }
         Ok(())

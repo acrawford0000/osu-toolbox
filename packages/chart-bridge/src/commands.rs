@@ -9,6 +9,7 @@ use tauri::State;
 /// Reports an unavailable session.
 #[tauri::command]
 pub async fn chart_players(state: State<'_, Session>) -> Reply<Vec<Player>> {
+    let _activity = toolbox_storage::work()?;
     state
         .chart()
         .await?
@@ -27,6 +28,7 @@ pub async fn chart_add(
     mode: Ruleset,
     update: Option<bool>,
 ) -> Reply<()> {
+    let _activity = toolbox_storage::work()?;
     if name.len() > 64 {
         return Err(Error::InvalidName.to_string());
     }
@@ -47,6 +49,7 @@ pub async fn chart_add(
 /// Reports missing or busy players and load failures.
 #[tauri::command]
 pub async fn chart_mode(state: State<'_, Session>, key: PlayerKey, mode: Ruleset) -> Reply<()> {
+    let _activity = toolbox_storage::work()?;
     state.load(|chart| chart.select_mode(key, mode)).await
 }
 
@@ -56,6 +59,7 @@ pub async fn chart_mode(state: State<'_, Session>, key: PlayerKey, mode: Ruleset
 /// Reports missing or busy players and load failures.
 #[tauri::command]
 pub async fn chart_retry(state: State<'_, Session>, key: PlayerKey) -> Reply<()> {
+    let _activity = toolbox_storage::work()?;
     state.load(|chart| chart.retry(key)).await
 }
 
@@ -66,6 +70,7 @@ pub async fn chart_retry(state: State<'_, Session>, key: PlayerKey) -> Reply<()>
 /// accompany saved data in the roster if the read succeeds.
 #[tauri::command]
 pub async fn chart_update(state: State<'_, Session>, key: PlayerKey) -> Reply<()> {
+    let _activity = toolbox_storage::work()?;
     state.load(|chart| chart.update(key)).await
 }
 
@@ -75,6 +80,7 @@ pub async fn chart_update(state: State<'_, Session>, key: PlayerKey) -> Reply<()
 /// Reports a missing player or unavailable session.
 #[tauri::command]
 pub async fn chart_remove(state: State<'_, Session>, key: PlayerKey) -> Reply<()> {
+    let _activity = toolbox_storage::work()?;
     state.edit(|chart| chart.remove(key)).await
 }
 
@@ -84,6 +90,7 @@ pub async fn chart_remove(state: State<'_, Session>, key: PlayerKey) -> Reply<()
 /// Reports a missing player or unavailable session.
 #[tauri::command]
 pub async fn chart_visible(state: State<'_, Session>, key: PlayerKey, visible: bool) -> Reply<()> {
+    let _activity = toolbox_storage::work()?;
     state.edit(|chart| chart.set_visible(key, visible)).await
 }
 
@@ -93,6 +100,7 @@ pub async fn chart_visible(state: State<'_, Session>, key: PlayerKey, visible: b
 /// Reports an unavailable session.
 #[tauri::command]
 pub async fn chart_clear(state: State<'_, Session>) -> Reply<()> {
+    let _activity = toolbox_storage::work()?;
     state.edit(Chart::clear).await
 }
 
@@ -102,5 +110,6 @@ pub async fn chart_clear(state: State<'_, Session>) -> Reply<()> {
 /// Reports an unavailable, busy, changing or oversized comparison.
 #[tauri::command]
 pub async fn chart_comparison(state: State<'_, Session>, metric: Metric) -> Reply<Response> {
+    let _activity = toolbox_storage::work()?;
     state.comparison(metric).await
 }

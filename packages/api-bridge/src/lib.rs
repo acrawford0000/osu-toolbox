@@ -1,9 +1,11 @@
-//! Explicit desktop commands for the Toolbox-wide osu! API connection.
+//! Explicit desktop commands for the Toolbox-wide osu! API connection and updates.
 //! These commands accept no paths, endpoints, storage identifiers or general requests.
 use osu_api::{Error, OsuApi, State};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Register the shared connection once alongside a host's own typed commands.
+pub mod updates;
+
+/// Register the shared connection and updates alongside a host's own typed commands.
 /// The invoking desktop target depends on both `tauri` and `api-bridge`.
 #[macro_export]
 macro_rules! with_connection {
@@ -15,6 +17,16 @@ macro_rules! with_connection {
             api_bridge::osu_api_disconnect,
             api_bridge::osu_api_forget,
             api_bridge::osu_api_register,
+            api_bridge::updates::update_startup,
+            api_bridge::updates::update_preferences,
+            api_bridge::updates::save_update_preferences,
+            api_bridge::updates::check_update,
+            api_bridge::updates::download_update,
+            api_bridge::updates::cancel_update_download,
+            api_bridge::updates::discard_update,
+            api_bridge::updates::schedule_update,
+            api_bridge::updates::restart_and_update,
+            api_bridge::updates::open_releases,
             $($command),*
         ]
     };
@@ -39,6 +51,7 @@ async fn run<T: Send + 'static>(
     let operation = Operation;
     tauri::async_runtime::spawn_blocking(move || {
         let _operation = operation;
+        let _work = toolbox_storage::work()?;
         action(OsuApi::default()).map_err(|e| e.to_string())
     })
     .await

@@ -192,7 +192,7 @@ pub fn load_browser_read_only(path: &Path) -> Result<Library, String> {
     project_library::<true>(&snapshot)
 }
 
-fn project_library<const BROWSER: bool>(c: &Connection) -> Result<Library, String> {
+pub(super) fn project_library<const BROWSER: bool>(c: &Connection) -> Result<Library, String> {
     check_size(c)?;
     let artwork_ids: HashSet<String> = if BROWSER {
         HashSet::new()

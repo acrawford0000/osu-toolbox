@@ -1,4 +1,5 @@
 <script lang="ts">
+  import UpdateHost from '@osu-toolbox/api-bridge/update-host';
   import { tick } from 'svelte';
   import {
     AppShell,
@@ -18,13 +19,13 @@
   import MapsetVerifier from '@osu-toolbox/module-mapset-verifier';
   import Chart from '@osu-toolbox/module-chart';
   import ScoreExplorer from '@osu-toolbox/module-score-explorer';
-  import ApiSettings from '@osu-toolbox/api-bridge/settings';
+  import GlobalSettings from '@osu-toolbox/api-bridge/global';
   import { version } from '../package.json';
 
   playback.configure(music);
   const titles = {
     '#tools': 'osu! Toolbox',
-    '#api': 'API settings · osu! Toolbox',
+    '#api': 'Global Settings · osu! Toolbox',
     '#score-explorer': 'Score Explorer · osu! Toolbox',
     '#chart': 'osu! Chart · osu! Toolbox',
     '#mapset-verifier': 'Mapset Verifier · osu! Toolbox',
@@ -60,66 +61,70 @@
   </RailGroup>
 {/snippet}
 
-{#if hash === '#tools' || hash === '#api'}
-  <AppShell
-    {rail}
-    backToToolbox={hash === '#api' ? '#tools' : undefined}
-    settings={{ current: hash === '#api', label: 'API settings', href: '#api' }}
-  >
-    {#if hash === '#api'}
-      <PageHeader
-        title="API settings"
-        description="Manage one osu! connection for all your Toolbox programs."
-      />
-      <ApiSettings />
-    {:else}
-      <PageHeader title="Tools">
-        {#snippet actions()}
-          <Dialog
-            trigger="About"
-            icon="Info"
-            title="osu! Toolbox"
-            description={'Version ' + version}
+<UpdateHost>
+  {#if hash === '#tools' || hash === '#api'}
+    <AppShell
+      {rail}
+      backToToolbox={hash === '#api' ? '#tools' : undefined}
+      settings={{ current: hash === '#api', label: 'Global Settings', href: '#api' }}
+    >
+      {#if hash === '#api'}
+        <PageHeader
+          title="Global Settings"
+          description="Manage game folders, updates and your osu! connection across all Toolbox apps."
+        />
+        <GlobalSettings />
+      {:else}
+        <PageHeader title="Tools">
+          {#snippet actions()}
+            <Dialog
+              trigger="About"
+              icon="Info"
+              title="osu! Toolbox"
+              description={'Version ' + version}
+            >
+              <p>A desktop home for tools that work with osu!stable and osu!lazer.</p>
+              <Note>Local libraries stay on this device. Online features are optional.</Note>
+            </Dialog>
+          {/snippet}
+        </PageHeader>
+        <Layout kind="grid">
+          <ToolCard
+            title="Score Explorer"
+            icon="ChartNoAxesCombined"
+            description="Find near misses, compare personal bests and follow your progress across osu!stable and osu!lazer."
           >
-            <p>A desktop home for tools that work with osu!stable and osu!lazer.</p>
-            <Note>Local libraries stay on this device. Online features are optional.</Note>
-          </Dialog>
-        {/snippet}
-      </PageHeader>
-      <Layout kind="grid">
-        <ToolCard
-          title="Score Explorer"
-          icon="ChartNoAxesCombined"
-          description="Find near misses, compare personal bests and follow your progress across osu!stable and osu!lazer."
-        >
-          {#snippet actions()}
-            <Button href="#score-explorer">Open Score Explorer<Icon name="ArrowRight" /></Button>
-          {/snippet}
-        </ToolCard>
-        <ToolCard
-          title="osu! Chart"
-          icon="ChartLine"
-          illustration="chart"
-          description="Compare players over time using saved stats from osu!track across all four game modes."
-        >
-          {#snippet actions()}
-            <Button href="#chart">Open osu! Chart<Icon name="ArrowRight" /></Button>
-          {/snippet}
-        </ToolCard>
-        <ToolCard
-          title="Mapset Verifier"
-          icon="Layers"
-          illustration="timing"
-          description="Check saved beatmaps, inspect timing conflicts and compare difficulties across an entire mapset."
-        >
-          {#snippet actions()}
-            <Button href="#mapset-verifier">Open Mapset Verifier<Icon name="ArrowRight" /></Button>
-          {/snippet}
-        </ToolCard>
-      </Layout>
-    {/if}
-  </AppShell>
-{/if}
-<ScoreExplorer {library} visible={hash === '#score-explorer'} backToToolbox="#tools" />
-<Chart {chart} visible={hash === '#chart'} backToToolbox="#tools" />
-<MapsetVerifier {verifier} visible={hash === '#mapset-verifier'} backToToolbox="#tools" />
+            {#snippet actions()}
+              <Button href="#score-explorer">Open Score Explorer<Icon name="ArrowRight" /></Button>
+            {/snippet}
+          </ToolCard>
+          <ToolCard
+            title="osu! Chart"
+            icon="ChartLine"
+            illustration="chart"
+            description="Compare players over time using saved stats from osu!track across all four game modes."
+          >
+            {#snippet actions()}
+              <Button href="#chart">Open osu! Chart<Icon name="ArrowRight" /></Button>
+            {/snippet}
+          </ToolCard>
+          <ToolCard
+            title="Mapset Verifier"
+            icon="Layers"
+            illustration="timing"
+            description="Check saved beatmaps, inspect timing conflicts and compare difficulties across an entire mapset."
+          >
+            {#snippet actions()}
+              <Button href="#mapset-verifier">
+                Open Mapset Verifier<Icon name="ArrowRight" />
+              </Button>
+            {/snippet}
+          </ToolCard>
+        </Layout>
+      {/if}
+    </AppShell>
+  {/if}
+  <ScoreExplorer {library} visible={hash === '#score-explorer'} backToToolbox="#tools" />
+  <Chart {chart} visible={hash === '#chart'} backToToolbox="#tools" />
+  <MapsetVerifier {verifier} visible={hash === '#mapset-verifier'} backToToolbox="#tools" />
+</UpdateHost>

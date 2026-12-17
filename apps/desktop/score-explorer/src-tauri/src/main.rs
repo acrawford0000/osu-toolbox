@@ -2,10 +2,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() -> tauri::Result<()> {
-    tauri::Builder::default()
+    api_bridge::updates::configure(tauri::Builder::default())
         .plugin(tauri_plugin_dialog::init())
         .manage(score_bridge::managed::Managed::default())
         .invoke_handler(api_bridge::with_connection![
+            score_bridge::managed::score_storage,
+            score_bridge::managed::score_adopt,
             score_bridge::managed::score_save_csv,
             score_bridge::managed::score_sources,
             score_bridge::managed::score_add_source,

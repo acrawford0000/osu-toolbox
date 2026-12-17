@@ -27,6 +27,11 @@
       </Layout>{/snippet}
   </StateView>
 {/if}
+{#if session.current?.kind === 'managed' && session.progress?.peerBusy}
+  <Note live>
+    Another Toolbox app is updating your scores. You can keep browsing while it finishes.
+  </Note>
+{/if}
 {#if session.message}<Note live>{session.message}</Note>{/if}
 {#if session.busy === 'Scanning scores'}
   <Panel title="Scanning scores" icon="RefreshCw">

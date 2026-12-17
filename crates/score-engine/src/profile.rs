@@ -1,4 +1,5 @@
-//! Single-writer, host-owned Score Explorer storage and job coordination.
+//! Single-writer, shared Score Explorer storage and job coordination.
+mod suite;
 use crate::{calculators, downloads, library, online_replays, replay_actions, scan, sources};
 use serde::Serialize;
 use std::{
@@ -7,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
 };
+pub use suite::{HistoryChoice, HistoryStatus};
 
 /// A failure before a job starts, or a failure affecting the entire profile.
 /// Folder-specific failures are returned in the scan report instead.
@@ -26,6 +28,12 @@ pub enum Error {
     /// Another host holds the profile lock.
     #[error("Close the other Score Explorer host before opening this profile.")]
     Locked,
+    /// A previous installation has history to copy before the first shared scan.
+    #[error("Choose your saved history to continue.")]
+    Choice,
+    /// Opening this store would risk writing an unknown format.
+    #[error("Update this app before opening this library.")]
+    Version,
     /// A conflicting job is still active.
     #[error("Wait for the active import, download or settings change to finish.")]
     Busy,
@@ -186,7 +194,13 @@ pub struct Profile {
     // read-only projections finish. The last SQLite close must be able to
     // checkpoint WAL and remove its own sidecars before releasing our lock.
     anchor: Mutex<rusqlite::Connection>,
-    _lock: File,
+    private_lock: Option<File>,
+    observed: std::sync::atomic::AtomicI64,
+}
+
+pub(super) struct Job<'a> {
+    _local: MutexGuard<'a, ()>,
+    _lease: Option<Arc<File>>,
 }
 
 impl Profile {
@@ -208,10 +222,18 @@ impl Profile {
             [],
         )
         .map_err(|e| Error::Operation(e.to_string()))?;
+        Self::session(path, db, Some(lock))
+    }
+
+    fn session(path: PathBuf, db: rusqlite::Connection, lock: Option<File>) -> Result<Self, Error> {
         let scans = scan::Controller::default();
-        scans.restore(&db)?;
+
         let downloads = Arc::new(downloads::Controller::default());
-        downloads.restore(&path);
+        if lock.is_some() {
+            scans.restore(&db)?;
+            downloads.restore(&path);
+        }
+        let revision = suite::version(&db)?;
         Ok(Self {
             path,
             scans,
@@ -222,12 +244,18 @@ impl Profile {
             exports: Default::default(),
             writer: Mutex::new(()),
             anchor: Mutex::new(db),
-            _lock: lock,
+            private_lock: lock,
+            observed: revision.into(),
         })
     }
 
-    pub(super) fn writer(&self) -> Result<MutexGuard<'_, ()>, Error> {
-        self.writer.try_lock().map_err(|_| Error::Busy)
+    pub(super) fn writer(&self) -> Result<Job<'_>, Error> {
+        let local = self.writer.try_lock().map_err(|_| Error::Busy)?;
+        let lease = self.acquire_job()?;
+        Ok(Job {
+            _local: local,
+            _lease: lease,
+        })
     }
 
     // Long index replacements need exclusive access to SQLite's writer. Resume only
@@ -372,14 +400,21 @@ impl Profile {
     /// Return the worker history without local directories or native diagnostics.
     ///
     /// # Errors
-    /// Rejects concurrent writes, unreadable profiles and responses above 64 MiB.
+    /// Rejects unreadable profiles and responses above 64 MiB.
     pub fn worker_snapshot(&self) -> Result<Vec<u8>, Error> {
-        let _job = self.writer()?;
-        // No calculation can start while holding the writer. An active run
-        // can still publish new results after the read transaction begins.
-        let idle = !self.calculating();
-        let mut history = library::load(&self.path)?;
-        self.resolve_revisions(&mut history.scores)?;
+        // Sample the persistent observer before pinning the WAL snapshot. A racing
+        // commit can cause one extra refresh, never a missed one.
+        let revision = self.revision()?;
+        let mut reader = self.music_reader()?;
+        let mut history = {
+            let tx = reader.transaction().map_err(crate::collections::sql)?;
+            if self.private_lock.is_none() {
+                suite::validate(&tx, suite::SCHEMA)?;
+            }
+            let mut history = library::project_library::<false>(&tx)?;
+            Self::project_revisions(&tx, &mut history.scores)?;
+            history
+        };
         history.game_sources.clear();
         history.lazer_root = None;
         if !history.warnings.is_empty() {
@@ -388,9 +423,8 @@ impl Profile {
             ];
         }
         let bytes = worker_json(&history, MAX_WORKER_BYTES)?;
-        if idle {
-            self.calculations.discard_published_updates();
-        }
+        self.observed
+            .store(revision, std::sync::atomic::Ordering::Release);
         Ok(bytes)
     }
 
@@ -400,16 +434,28 @@ impl Profile {
     /// Rejects inaccessible progress or an oversized response.
     pub fn worker_progress(&self) -> Result<Vec<u8>, Error> {
         #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
         struct Progress {
+            changed: bool,
+            peer_busy: bool,
             scan: scan::Progress,
             calculation: calculators::Status,
         }
+        let (changed, peer_busy) = self.observe_changes()?;
         let scan = self.scans.status()?;
         let mut calculation = self.calculations.status();
         // A failed background task can include private database diagnostics.
         calculation.message.clear();
         self.resolve_revisions(&mut calculation.updates)?;
-        worker_json(&Progress { scan, calculation }, MAX_WORKER_BYTES)
+        worker_json(
+            &Progress {
+                changed,
+                peer_busy,
+                scan,
+                calculation,
+            },
+            MAX_WORKER_BYTES,
+        )
     }
 }
 impl Drop for Profile {

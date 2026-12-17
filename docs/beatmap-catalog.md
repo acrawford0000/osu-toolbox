@@ -40,9 +40,9 @@ Stable folder names and lazer set identities are separate from difficulty MD5s. 
 
 ## Consistency and recovery
 
-- `Profile::open_shared` uses one shared folder registry and private score histories. `Profile::open` stays isolated. The database contains internal native paths and is local user data. Never commit it or include it in logs.
+- `Profile::open_suite` shares approved game folders and [one score history](shared-score-storage.md) across the desktop hosts. `Profile::open` stays isolated. The database contains internal native paths and is local user data. Never commit it or include it in logs.
 - A publisher holds a cross-process writer lock. Readers use one WAL snapshot with matching grants. An explicit refresh may fail busy if another app is publishing. Retry once the other job finishes.
-- Private SQLite staging preserves resumable scans and saved-library compatibility. A fresh host that only browses does not copy the index. Explicitly importing or refreshing in a second host can still create a private staging copy. Matching inventory stamps avoid reparsing, and identical projections avoid a full shared rewrite.
+- The score store preserves resumable scans. A media-only host can use disposable staging with the same folder registry and published catalog. Matching inventory stamps avoid reparsing, and identical projections avoid a full shared rewrite.
 - Cancellation, an incomplete directory traversal or a failed active media index must not replace a committed map snapshot. A malformed individual map can be skipped. A failed optional collection keeps the last committed membership for that installation. A mixed online/offline refresh indexes available roots and retains configured folders. Reconnect and refresh to restore offline locations. Removing or changing a grant makes the old shared selection ineligible immediately.
 - The Rust review covered bounded inputs and path-free responses (`api-parse-dont-validate`), interrupted jobs and recoverable cache failures (`err-result-over-panic`), and measurements with real installations (`perf-profile-first`). The implementation extends existing SQLite, stable and Realm adapters without another parser or service.
 

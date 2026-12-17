@@ -4,7 +4,7 @@ export * as Table from './components/ui/table';
 export { default as Dialog } from './components/Dialog.svelte';
 export { default as Field } from './components/Field.svelte';
 export { default as Icon, type IconName } from './components/Icon.svelte';
-export { default as AppShell } from './components/AppShell.svelte';
+export { default as AppShell, setShellNotice } from './components/AppShell.svelte';
 export { default as NavItem } from './components/NavItem.svelte';
 export { default as PageHeader } from './components/PageHeader.svelte';
 export { default as Layout } from './components/Layout.svelte';

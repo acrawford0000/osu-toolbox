@@ -12,10 +12,8 @@ async function bytes(command: string, args?: Record<string, unknown>) {
 export const library: Desktop | undefined = isTauri()
   ? {
       sources: () => invoke('score_sources'),
-      detect: () => invoke('score_detect_sources'),
-      addDetected: (id) => invoke('score_add_detected', { id }),
-      add: ({ kind, customSongs }) => invoke('score_add_source', { kind, customSongs }),
-      remove: (id) => invoke('score_remove_source', { id }),
+      storage: () => invoke('score_storage'),
+      adopt: (token) => invoke('score_adopt', { token }),
       snapshot: () => bytes('score_snapshot'),
       scan: (mode) => invoke('score_scan', { mode }),
       control: (action) => invoke('score_scan_control', { action }),

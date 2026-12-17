@@ -1,0 +1,18 @@
+[package]
+name = "toolbox-storage"
+version = "0.1.0"
+description = "Desktop app identity, shared per-user data home and update coordination"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.toolbox]
+layer = "adapter"
+capabilities = { shared-storage = "toolbox_storage::shared_home", update-activity = "toolbox_storage::work" }
+keywords = ["standalone", "profile", "global settings", "installation", "updater"]
+
+[dependencies]
+tokio = { version = "1", features = ["sync"] }
+
+[lints]
+workspace = true

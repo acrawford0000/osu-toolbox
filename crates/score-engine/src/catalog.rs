@@ -21,11 +21,15 @@ pub(crate) struct Refresh {
 }
 
 fn checked_path(home: &Path) -> Result<PathBuf, Error> {
+    database_path(home, FILE)
+}
+
+pub(super) fn database_path(home: &Path, file: &str) -> Result<PathBuf, Error> {
     if !osu_media::pinned_directory(home) {
         return Err(Error::Unmanaged);
     }
     for suffix in ["", "-wal", "-shm", "-journal"] {
-        let name = format!("{FILE}{suffix}");
+        let name = format!("{file}{suffix}");
         match home.join(&name).symlink_metadata() {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
             Err(e) => return Err(e.into()),
@@ -42,7 +46,7 @@ fn checked_path(home: &Path) -> Result<PathBuf, Error> {
             _ => (),
         }
     }
-    Ok(home.join(FILE))
+    Ok(home.join(file))
 }
 
 pub(crate) fn connect(home: &Path) -> Result<Connection, Error> {

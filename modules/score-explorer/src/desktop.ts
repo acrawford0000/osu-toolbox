@@ -1,13 +1,8 @@
 import type { Score as Play } from '@osu-toolbox/score-queries';
 
-export type SourceChoice = { kind: 'stable' | 'lazer'; customSongs: boolean };
-export type Source = SourceChoice & {
-  id: string;
-  path: string;
-  songsPath: string | null;
-  available: boolean;
-};
-export type DetectedSource = Pick<Source, 'id' | 'kind' | 'path'> & { added: boolean };
+import type { Source } from '@osu-toolbox/api-bridge/folders';
+export type HistoryChoice = { source: number; plays: number; token: string };
+export type HistoryStatus = { ready: boolean; choices: HistoryChoice[] };
 export type ScanMode = 'incremental' | 'force' | 'resume';
 export type Control = 'pause' | 'resume' | 'cancel';
 export type ScanReport = {
@@ -22,6 +17,8 @@ export type ScanReport = {
   elapsedMs: number;
 };
 export type Progress = {
+  changed?: boolean;
+  peerBusy?: boolean;
   scan: {
     phase: 'idle' | 'running' | 'paused' | 'cancelling' | 'interrupted';
     folder: number;
@@ -49,10 +46,8 @@ export type RemoteReplay = {
 
 export interface Desktop {
   sources(): Promise<Source[]>;
-  detect(): Promise<DetectedSource[]>;
-  addDetected(id: string): Promise<boolean>;
-  add(source: SourceChoice): Promise<boolean>;
-  remove(id: string): Promise<void>;
+  storage(): Promise<HistoryStatus>;
+  adopt(token: string): Promise<void>;
   snapshot(): Promise<ArrayBuffer>;
   scan(mode: ScanMode): Promise<ScanReport>;
   control(action: Control | 'discard'): Promise<void>;

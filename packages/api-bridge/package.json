@@ -4,7 +4,12 @@
   "type": "module",
   "exports": {
     ".": "./src/api.ts",
-    "./settings": "./src/ApiSettings.svelte"
+    "./settings": "./src/ApiSettings.svelte",
+    "./installations": "./src/Installations.svelte",
+    "./folders": "./src/folders.svelte.ts",
+    "./global": "./src/GlobalSettings.svelte",
+    "./updates": "./src/AppUpdates.svelte",
+    "./update-host": "./src/UpdateHost.svelte"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",

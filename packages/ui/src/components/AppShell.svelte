@@ -1,3 +1,9 @@
+<script lang="ts" module>
+  import { createContext, type Snippet as ShellSnippet } from 'svelte';
+  const [getNotice, setNotice, hasNotice] = createContext<ShellSnippet>();
+  export { setNotice as setShellNotice };
+</script>
+
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
@@ -32,6 +38,7 @@
     showPlayer?: boolean;
   } = $props();
 
+  const notice = hasNotice() ? getNotice() : undefined;
   const desktopWidth = 1200;
   const desktop = new MediaQuery(`min-width: ${desktopWidth}px`);
   const shortWindow = new MediaQuery('max-height: 915px');
@@ -218,5 +225,6 @@
     ? ['grid min-w-0 grid-cols-1 gap-4 p-3 focus:outline-none sm:p-6', desktop.current && 'ml-58']
     : 'mx-auto grid grid-cols-1 max-w-6xl gap-6 px-5 py-8 sm:px-8 sm:py-10 focus:outline-none'}
 >
+  {@render notice?.()}
   {@render children()}
 </main>

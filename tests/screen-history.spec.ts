@@ -93,7 +93,7 @@ for (const embedded of [true, false]) {
   });
 }
 
-test('Toolbox · explicit home, API settings and app sessions share browser history', async ({
+test('Toolbox · explicit home, Global Settings and app sessions share browser history', async ({
   page,
 }) => {
   await page.goto(toolbox);
@@ -103,14 +103,14 @@ test('Toolbox · explicit home, API settings and app sessions share browser hist
   await link(page, 'Open osu! Chart').click();
   await button(page, 'View chart').click();
   await link(page, 'Back to Toolbox').click();
-  await link(page, 'API settings').click();
+  await link(page, 'Global Settings').click();
   await link(page, 'Back to Toolbox').click();
   await link(page, 'Open Score Explorer').click();
   await button(page, 'Library & settings').click();
   for (const expected of [
     'Explore scores',
     'Tools',
-    'API settings',
+    'Global Settings',
     'Tools',
     'Compare players',
     'Players',
@@ -124,7 +124,7 @@ test('Toolbox · explicit home, API settings and app sessions share browser hist
     'Players',
     'Compare players',
     'Tools',
-    'API settings',
+    'Global Settings',
     'Tools',
     'Explore scores',
     'Library & settings',

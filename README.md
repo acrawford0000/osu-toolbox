@@ -21,7 +21,7 @@ Select **Open Score Explorer → Try sample** for fictional scores. For local da
 
 Select **Open osu! Chart → Try sample** to compare three fictional histories. For real players choose **Manage players**. You can optionally request a public osu!track update when adding a player. The default reads existing history.
 
-**Back to Toolbox** returns to the app list. Reopening either app in the same window keeps your place. Local browsing works offline. Set up the optional connection in **API settings** or **Library & settings** once per operating system user.
+**Back to Toolbox** returns to the app list. Reopening either app in the same window keeps your place. Local browsing works offline. Open **Global Settings** to manage game folders, [app updates](docs/updates.md) and the optional osu! connection. Standalone Score Explorer and Toolbox use [one shared history](docs/shared-score-storage.md) in either installation order. On upgrade, choose which existing history to copy. Your originals stay in place.
 
 Run `pnpm score-explorer` or `pnpm chart` for an independent window. Run `pnpm showcase` for [the component showcase](http://127.0.0.1:1421). Use `pnpm dev` to preview that same shell in a browser at [port 1420](http://127.0.0.1:1420) while the desktop dev server is stopped.
 

@@ -4,7 +4,8 @@ mod discovery;
 /// Score-independent verification of a selected stable or lazer mapset.
 pub mod verifier;
 use score_engine::{
-    Calculator, Client, Control, Error, Installation, LocalReplays, Profile, Report, Scan, Service,
+    Calculator, Client, Control, Error, FolderRegistry, Installation, LocalReplays, Profile,
+    Report, Scan, Service,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -25,45 +26,63 @@ const LOCAL_ONLY: &str = "Choose a local file or folder.";
 pub struct Managed {
     profile: Mutex<Option<Arc<Profile>>>,
     calculator_started: Mutex<bool>,
+    media_session: Mutex<Option<(Arc<Profile>, tempfile::TempDir)>>,
     picker: Mutex<()>,
     media: Mutex<()>,
     replay_reader: Mutex<()>,
 }
 
-// All shipping app identifiers use the same prefix. Keep development / review
-// identifiers outside the release store even if they share a data directory.
-fn shared_home(home: &Path) -> PathBuf {
-    const TOOLBOX: &str = "dev.acrawford.osu-toolbox";
-    match home.file_name().and_then(|value| value.to_str()) {
-        Some(
-            TOOLBOX
-            | "dev.acrawford.osu-toolbox.score-explorer"
-            | "dev.acrawford.osu-toolbox.chart",
-        ) => home.with_file_name("dev.acrawford.osu-toolbox.folders"),
-        _ => home.join("folders"),
-    }
-}
+use toolbox_storage::{prior_homes, shared_home};
 
 impl Managed {
     fn open(&self, home: &Path) -> Reply<Arc<Profile>> {
-        let profile = self.open_media(home)?;
-        let mut started = self.calculator_started.lock().map_err(|_| STORAGE)?;
-        if !*started {
-            profile.calculate().map_err(safe_error(STORAGE))?;
-            *started = true;
-        }
+        let profile = {
+            let mut slot = self.profile.lock().map_err(|_| STORAGE)?;
+            if let Some(profile) = slot.as_ref() {
+                Arc::clone(profile)
+            } else {
+                let shared = shared_home(home);
+                let profile = Arc::new(
+                    Profile::open_suite(&shared, &prior_homes(&shared))
+                        .map_err(safe_error(STORAGE))?,
+                );
+                *slot = Some(profile.clone());
+                profile
+            }
+        };
         Ok(profile)
     }
 
-    // Opening the player alone never starts a score calculation backlog.
-    fn open_media(&self, home: &Path) -> Reply<Arc<Profile>> {
-        let mut slot = self.profile.lock().map_err(|_| STORAGE)?;
-        if let Some(profile) = slot.as_ref() {
-            return Ok(Arc::clone(profile));
+    // Retry a deferred start only on snapshot/progress, never for each thumbnail
+    // or replay in a page. The other owner may have exited before finishing PP.
+    fn ensure_calculator(&self, profile: &Profile) -> Reply<()> {
+        let mut started = self.calculator_started.lock().map_err(|_| STORAGE)?;
+        if !*started {
+            match profile.calculate() {
+                Ok(()) => *started = true,
+                Err(Error::Busy) => return Ok(()),
+                Err(e) => return Err(safe_error(STORAGE)(e)),
+            }
         }
-        let profile =
-            Arc::new(Profile::open_shared(home, &shared_home(home)).map_err(safe_error(STORAGE))?);
-        *slot = Some(Arc::clone(&profile));
+        Ok(())
+    }
+
+    // Map-only tools read the published catalog. Keep any indexing scratch space
+    // disposable so they can never claim an empty history before adoption.
+    fn open_media(&self, home: &Path) -> Reply<Arc<Profile>> {
+        if let Some(profile) = self.profile.lock().map_err(|_| STORAGE)?.as_ref() {
+            return Ok(profile.clone());
+        }
+        let mut slot = self.media_session.lock().map_err(|_| STORAGE)?;
+        if let Some((profile, _)) = slot.as_ref() {
+            return Ok(profile.clone());
+        }
+        let scratch = tempfile::tempdir().map_err(|_| STORAGE)?;
+        let profile = Arc::new(
+            Profile::open_shared(scratch.path(), &shared_home(home))
+                .map_err(safe_error(STORAGE))?,
+        );
+        *slot = Some((profile.clone(), scratch));
         Ok(profile)
     }
 }
@@ -73,7 +92,13 @@ impl Managed {
 fn safe_error(fallback: &'static str) -> impl FnOnce(Error) -> &'static str {
     move |error| match error {
         Error::Folder(error) => error.message(),
-        Error::Busy => "Wait for the active library operation to finish and try again.",
+        Error::Busy => {
+            "A Toolbox app is updating the library. You can keep browsing and try again shortly."
+        }
+        Error::Choice => "Select a saved score history before importing.",
+        Error::Version => {
+            "This library needs a different version. Update this app before opening it."
+        }
         Error::Locked => "Close the other window using this profile and try again.",
         Error::Unmanaged => "This local profile is unrecognized or contains linked files.",
         Error::Storage(_) | Error::Operation(_) => fallback,
@@ -85,6 +110,7 @@ async fn blocking<T: Send + 'static>(
     task: impl FnOnce(&Managed, &Window) -> Reply<T> + Send + 'static,
 ) -> Reply<T> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _work = toolbox_storage::work()?;
         let state = window.try_state::<Managed>().ok_or(STORAGE)?;
         task(&state, &window)
     })
@@ -139,11 +165,46 @@ pub struct Source {
     available: bool,
 }
 
-fn sources(profile: &Profile) -> Reply<Vec<Source>> {
-    profile
-        .sources()
-        .map_err(safe_error(STORAGE))?
-        .into_iter()
+/// Return only native host labels, counts and choice tokens, never data paths.
+/// # Errors
+/// Rejects incompatible or unsafe storage.
+#[tauri::command]
+pub async fn score_storage(window: Window) -> Reply<score_engine::HistoryStatus> {
+    blocking(window, |_, window| {
+        let shared = shared_home(&window.path().app_local_data_dir().map_err(|_| STORAGE)?);
+        Profile::history_status(&shared, &prior_homes(&shared)).map_err(safe_error(STORAGE))
+    })
+    .await
+}
+
+/// Confirm a single existing history after preview.
+/// # Errors
+/// Rejects stale choices, verification errors or an already initialized store.
+#[tauri::command]
+pub async fn score_adopt(window: Window, token: String) -> Reply<()> {
+    blocking(window, move |_, window| {
+        let shared = shared_home(&window.path().app_local_data_dir().map_err(|_| STORAGE)?);
+        Profile::adopt(&shared, &prior_homes(&shared), &token).map_err(safe_error(
+            "Could not copy and verify your library. Your originals are unchanged.",
+        ))
+    })
+    .await
+}
+
+async fn folders<T: Send + 'static>(
+    window: Window,
+    task: impl FnOnce(&FolderRegistry, &Managed, &Window) -> Reply<T> + Send + 'static,
+) -> Reply<T> {
+    blocking(window, move |state, window| {
+        let home = window.path().app_local_data_dir().map_err(|_| STORAGE)?;
+        let registry = FolderRegistry::open(&shared_home(&home)).map_err(safe_error(STORAGE))?;
+        task(&registry, state, window)
+    })
+    .await
+}
+
+fn sources(list: Vec<score_engine::GameSource>) -> Reply<Vec<Source>> {
+    list.into_iter()
         .map(|source| {
             let kind = match source.kind.as_str() {
                 "stable" => Client::Stable,
@@ -168,7 +229,10 @@ fn sources(profile: &Profile) -> Reply<Vec<Source>> {
 /// Returns a path-free message if the profile cannot be read.
 #[tauri::command]
 pub async fn score_sources(window: Window) -> Reply<Vec<Source>> {
-    media_library(window, |profile, _, _| sources(profile)).await
+    folders(window, |profile, _, _| {
+        sources(profile.sources().map_err(safe_error(STORAGE))?)
+    })
+    .await
 }
 
 /// One preview for the native settings panel. Only the ID can be submitted.
@@ -186,7 +250,7 @@ pub struct Candidate {
 /// Rejects inaccessible settings.
 #[tauri::command]
 pub async fn score_detect_sources(window: Window) -> Reply<Vec<Candidate>> {
-    media_library(window, |profile, _, window| {
+    folders(window, |profile, _, window| {
         let saved = profile.sources().map_err(safe_error(STORAGE))?;
         let ids: std::collections::HashSet<_> =
             saved.iter().map(score_engine::GameSource::id).collect();
@@ -213,7 +277,7 @@ pub async fn score_detect_sources(window: Window) -> Reply<Vec<Candidate>> {
 /// Rejects stale IDs, inaccessible storage and conflicting edits.
 #[tauri::command]
 pub async fn score_add_detected(window: Window, id: String) -> Reply<bool> {
-    media_library(window, move |profile, state, window| {
+    folders(window, move |profile, state, window| {
         let _edit = state.picker.try_lock().map_err(|_| PICKER_BUSY)?;
         let source = discovery::candidates(window)
             .into_iter()
@@ -236,7 +300,7 @@ pub async fn score_add_source(
     custom_songs: bool,
     preserve_existing: Option<bool>,
 ) -> Reply<bool> {
-    media_library(window, move |profile, state, window| {
+    folders(window, move |profile, state, window| {
         let _dialog = state.picker.try_lock().map_err(|_| PICKER_BUSY)?;
         let title = match kind {
             Client::Stable => "Choose the osu!stable installation containing Songs or scores.db",
@@ -260,12 +324,9 @@ pub async fn score_add_source(
             Client::Stable => Installation::Stable(&root, songs.as_deref()),
             Client::Lazer => Installation::Lazer(&root),
         };
-        if preserve_existing == Some(true) {
-            profile.link_if_absent(source)
-        } else {
-            profile.add(source)
-        }
-        .map_err(safe_error(STORAGE))?;
+        profile
+            .add(source, preserve_existing != Some(true))
+            .map_err(safe_error(STORAGE))?;
         Ok(true)
     })
     .await
@@ -277,7 +338,7 @@ pub async fn score_add_source(
 /// Rejects stale IDs, active edits and storage failures.
 #[tauri::command]
 pub async fn score_remove_source(window: Window, id: String) -> Reply<()> {
-    library(window, move |profile, state, _| {
+    folders(window, move |profile, state, _| {
         let _edit = state.picker.try_lock().map_err(|_| PICKER_BUSY)?;
         profile.remove_source(&id).map_err(safe_error(
             "Could not remove that folder. Refresh the source list.",
@@ -292,7 +353,8 @@ pub async fn score_remove_source(window: Window, id: String) -> Reply<()> {
 /// Rejects active writes, unreadable profiles and snapshots above 64 MiB.
 #[tauri::command]
 pub async fn score_snapshot(window: Window) -> Reply<Response> {
-    library(window, |profile, _, _| {
+    library(window, |profile, state, _| {
+        state.ensure_calculator(profile)?;
         profile
             .worker_snapshot()
             .map(Response::new)
@@ -394,7 +456,8 @@ pub async fn score_scan_control(window: Window, action: ScanAction) -> Reply<()>
 /// Returns a path-free message when progress cannot be read or encoded.
 #[tauri::command]
 pub async fn score_progress(window: Window) -> Reply<Response> {
-    library(window, |profile, _, _| {
+    library(window, |profile, state, _| {
+        state.ensure_calculator(profile)?;
         const FAILED: &str = "Could not read progress. Refresh the score history.";
         let bytes = profile.worker_progress().map_err(safe_error(FAILED))?;
         String::from_utf8(bytes)
@@ -789,7 +852,7 @@ mod tests {
     type Test = Result<(), Box<dyn std::error::Error>>;
 
     #[test]
-    fn hosts_share_game_folders_but_keep_independent_profiles() -> Test {
+    fn hosts_share_game_folders_and_score_history() -> Test {
         let sandbox = tempfile::tempdir()?;
         let game = sandbox.path().join("private-stable");
         let songs = sandbox.path().join("custom-songs");
@@ -808,12 +871,16 @@ mod tests {
                 .path()
                 .join("dev.acrawford.osu-toolbox.score-explorer"),
         )?;
+        profile.wait_for_calculator()?;
+        standalone.wait_for_calculator()?;
         profile.add(Installation::Stable(&game, Some(&songs)))?;
-        assert_ne!(profile.database(), standalone.database());
+        assert_eq!(profile.database(), standalone.database());
+        profile.wait_for_calculator()?;
+        standalone.wait_for_calculator()?;
         assert_eq!(profile.sources()?, standalone.sources()?);
         let saved = &standalone.sources()?[0];
         assert_eq!(
-            serde_json::to_value(sources(&profile)?)?,
+            serde_json::to_value(sources(profile.sources()?)?)?,
             json!([{"id": saved.id(),"kind":"stable","path":saved.root,"customSongs":true,"songsPath":saved.songs,"available":true}])
         );
         let report = profile.scan(Scan::Incremental)?;
@@ -841,11 +908,29 @@ mod tests {
         let offline = game.join("offline.db");
         fs::rename(&scores, &offline)?;
         // A custom Songs folder remains usable for listening without any scores.
-        assert!(sources(&profile)?[0].available);
+        assert!(sources(profile.sources()?)?[0].available);
         fs::remove_dir(&songs)?;
-        assert!(!sources(&profile)?[0].available);
+        assert!(!sources(profile.sources()?)?[0].available);
         profile.remove(0)?;
         assert_eq!(fs::read(offline)?, empty);
+        Ok(())
+    }
+
+    #[test]
+    fn initial_calculation_is_deferred_until_peer_releases_the_job() -> Test {
+        let sandbox = tempfile::tempdir()?;
+        let home = sandbox.path().join("dev.acrawford.osu-toolbox");
+        let state = Managed::default();
+        let profile = state.open(&home)?;
+        let lock = fs::File::open(profile.database().with_file_name("jobs.lock"))?;
+        lock.try_lock()?;
+        state.ensure_calculator(&profile)?;
+        assert!(!*state.calculator_started.lock().map_err(|_| "poisoned")?);
+        profile.worker_snapshot()?;
+        drop(lock);
+        state.ensure_calculator(&profile)?;
+        profile.wait_for_calculator()?;
+        assert!(*state.calculator_started.lock().map_err(|_| "poisoned")?);
         Ok(())
     }
 

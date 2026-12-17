@@ -6,9 +6,8 @@ Open **Score Explorer** in Toolbox or start the independent executable. Both ren
 
 - **Try sample** uses fictional scores. Browser previews use this path.
 - Choose **Import scores → Detect installations** or open **Library & settings**. Review the resolved paths and click **Add** for each installation you want. Use **Add installation** to choose another stable or lazer folder or a separate stable Songs directory. Multiple stable folders and lazer work together. Close osu! before **Scan scores**. Neither client needs a separate runtime or [API credentials](shared-api.md).
-- A **library** is the app's own searchable index of imported plays. Original game files stay in place. Linked copies of the same stable and lazer play appear once. Removing a folder stops future reads and keeps the imported scores. Use **Open imported scores** to return to saved plays directly. **Close library** lives in **Library & settings** and leaves scores and configured folders intact.
-- Desktop Toolbox and standalone Score Explorer share approved folders. Each has its own history, so run **Scan scores** in each app that should have an index. The music player can refresh from these folders before you import any scores.
-- [Shared score history](shared-score-storage.md) across Toolbox and standalone installs is planned.
+- A **library** is the shared searchable index of imported plays. Original game files stay in place. Linked copies of the same stable and lazer play appear once. Removing a folder stops future reads and keeps the imported scores. Use **Open imported scores** to return to saved plays directly. **Close library** lives in **Library & settings** and leaves scores and configured folders intact.
+- [Shared score history](shared-score-storage.md) works in either installation order. On upgrade, choose the existing history to copy. Both apps can stay open during a scan. The music player can refresh from approved folders before any score import.
 
 ## Combine previous usernames
 

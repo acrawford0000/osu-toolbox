@@ -12,6 +12,7 @@ layer = "desktop"
 tauri-build.workspace = true
 
 [dependencies]
+serde_json = "1"
 api-bridge.workspace = true
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true

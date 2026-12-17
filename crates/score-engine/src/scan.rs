@@ -190,6 +190,12 @@ impl Controller {
             .map_err(|e| e.to_string())
     }
     pub fn restore(&self, c: &rusqlite::Connection) -> Result<(), String> {
+        {
+            let mut state = self.status.lock().map_err(|e| e.to_string())?;
+            if state.phase == Phase::Interrupted {
+                *state = Progress::default();
+            }
+        }
         if let Some(raw) = sources::value(c, PENDING) {
             // A damaged checkpoint must never prevent access to the library.
             let Ok(saved) = serde_json::from_str::<Pending>(&raw) else {

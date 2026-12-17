@@ -13,7 +13,7 @@
     "test:engine": "node --test tooling/score-engine.test.mjs tooling/chart-engine.test.mjs",
     "test:queries": "pnpm --filter @osu-toolbox/score-queries check && pnpm --filter @osu-toolbox/score-queries test",
     "capability": "node tooling/backend.mjs find",
-    "check:backend": "node --test tooling/backend.test.mjs && node tooling/backend.mjs check",
+    "check:backend": "node --test tooling/backend.test.mjs tooling/updates.test.mjs && node tooling/backend.mjs check",
     "new-program": "node tooling/new-program.mjs",
     "dev": "pnpm --filter @osu-toolbox/toolbox dev",
     "score-explorer": "pnpm --filter @osu-toolbox/score-explorer tauri dev",

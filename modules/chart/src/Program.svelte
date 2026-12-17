@@ -15,7 +15,7 @@
     Select,
     LabelValue,
   } from '@osu-toolbox/ui';
-  import ApiSettings from '@osu-toolbox/api-bridge/settings';
+  import GlobalSettings from '@osu-toolbox/api-bridge/global';
   import { Session, modes, groups, type Page } from './session.svelte';
   import type { Desktop } from './desktop';
   import Players from './Players.svelte';
@@ -119,13 +119,13 @@
     {#if session.tab === 'settings'}
       <PageHeader
         title="Settings"
-        description="Manage the shared osu! connection for every Toolbox app."
+        description="Game folders, app updates and the osu! connection are shared across Toolbox apps."
       >
         {#snippet actions()}<Button variant="outline" onclick={() => visit(settingsFrom)}>
             <Icon name="ArrowLeft" />Back to {settingsFrom}
           </Button>{/snippet}
       </PageHeader>
-      <ApiSettings />
+      <GlobalSettings />
     {:else if session.tab === 'players'}
       <Players {session} {visit} bind:username />
     {:else}

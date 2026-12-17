@@ -1,6 +1,6 @@
 # Architecture
 
-A program has a reusable feature and a thin host. The same feature can appear inside Toolbox or a standalone window. Give each host a distinct identifier, capabilities, version, data directory and release process. Shared UI changes ship when a host is rebuilt.
+A program has a reusable feature and a thin host. The same feature can appear inside Toolbox or a standalone window. Give each host a distinct identifier, capabilities, version, data directory and release process. Shared UI changes ship when a host is rebuilt. Resolve the [shared storage root](shared-score-storage.md) independently of the bundle directory for game folders, scores, map data and [update preferences](updates.md).
 
 Use [screenHistory](../packages/ui/src/screen-history.svelte.ts) for program navigation. Record each meaningful page, tab or detail once. Keep query edits and scroll position on that entry. The launcher owns hash changes, and **Back to Toolbox** is an explicit link. Side buttons should step through the actual pages visited in either direction. Store only opaque IDs in browser history. Keep search and selection metadata in the window, release it when the entry expires and revalidate native grants before revisiting an older selection.
 

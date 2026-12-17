@@ -1,22 +1,32 @@
 # Shared score history across desktop apps
 
-**Planned.** Someone who imports in standalone Score Explorer should be able to install Toolbox later, open Score Explorer and see the same plays immediately. The reverse should work too. No Toolbox installation, account, duplicate import or background service should be required to create the first library.
+Install Toolbox or standalone Score Explorer first. Import once from **Library & settings**. A second app opens the same saved plays without a new scan. Both can stay open. **Close library** affects only the current window's choice to reopen. Choose **Open imported scores** to return.
 
-## What works today
+**Global Settings** in Toolbox, **Library & settings** in Explorer and **Settings** in Chart use the [same installation panel](../packages/api-bridge/src/Installations.svelte). Adding or removing a folder affects future scans in every app. Removing a folder keeps saved plays. Scanning scores is an Explorer action. [App updates](updates.md) share one policy. Each app verifies its own package.
 
-The [native bridge](../packages/score-bridge/src/managed.rs) resolves a per-user folder registry and [beatmap catalog](beatmap-catalog.md) for release apps. Standalone Score Explorer and Toolbox use the same engine and score schema, but each still owns a private score database and lock. The app opens its saved plays directly. The file picker for the original, pre-Toolbox Score Explorer is retired.
+## First launch after an upgrade
 
-## Implementation order
+Close previous versions of both apps before transferring a history. The new version checks only managed profiles from the Toolbox generation. If it finds saved scores, it shows the originating app and linked play count. Pick the history to **copy**. When both are populated, compare the counts before choosing. The app preserves both originals and uses the selected copy going forward. Older binaries still write their own private stores. Changes made with an older binary after the copy are separate.
 
-1. Give release apps a shared data directory independent of installation order. Resolve it in Rust from the platform’s local application data directory. [Tauri’s default app path](https://v2.tauri.app/reference/javascript/api/namespacepath/#applocaldatadir) includes the bundle ID. Preserve each host’s identifier, window settings and caches. Keep development and test profiles isolated.
-2. Keep stores separate by purpose under the same root. Retain the existing registry and beatmap catalog, and give apps that use scores a versioned score store. An app that only needs maps should never create a score history or launch calculations. Check schema compatibility before writing. An older app must leave newer data intact.
-3. Separate read access from job ownership. The [current profile](../crates/score-engine/src/profile.rs) holds its lock for its lifetime. Sharing that path as-is would block a second app. Allow simultaneous readers of committed snapshots. Use one cross-process owner for scans, migrations, calculations and interrupted job recovery. Keep write transactions short. [SQLite WAL](https://www.sqlite.org/wal.html) supports concurrent local readers and one writer, but the apps still need to coordinate jobs. Publish a revision after commit so open views can refresh.
-4. Offer a verified transition from **current Toolbox-generation profiles only**. If two populated profiles exist, show their counts and ask which to use. Copy a selected source into an empty store with the [SQLite backup API](https://www.sqlite.org/backup.html). Verify play counts, links and calculation state before switching. Preserve originals for recovery. Never silently merge, overwrite, or remove another app’s data on uninstall. Keep credentials in secure storage.
-5. Decide separately which user-created items should follow the library. Retry pins, notes, saved searches and username links currently use host-local web storage. Copying the database alone cannot transfer them. Keep per-view preferences such as page sizes independent.
+The transfer preserves plays, game-provided aliases, stable/lazer links, cached calculations and pending work. Retry pins, notes, saved searches, manually grouped player names, themes and view preferences remain in each app's WebView. Credentials stay in OS secure storage.
 
-## Release checks
+## Storage contract
 
-- Install either host first, import once, install the other and open the same history without scanning. Verify identical play IDs and counts.
-- Open both hosts while a scan runs. Verify one writer, useful reads in both, and refreshed results after commit.
-- Exercise interrupted imports, rollback, a newer schema, existing populated profiles, uninstall and reinstall, and an offline game drive.
-- Verify map-only consumers never load scores and release apps cannot see test data.
+[The shared path resolver](../crates/toolbox-storage/src/lib.rs) maps the three known bundle IDs to a sibling of [Tauri’s app-specific data directory](https://v2.tauri.app/reference/javascript/api/namespacepath/#applocaldatadir). The existing directory name avoids moving the folder registry or catalog. On Windows the release root is `%LOCALAPPDATA%\dev.acrawford.osu-toolbox.folders`. Development builds use `dev.acrawford.osu-toolbox.development`. Unregistered identifiers stay isolated.
+
+| Data                                                  | Owner                                                        |
+| ----------------------------------------------------- | ------------------------------------------------------------ |
+| Approved installations                                | `game-folders-v1.json` via `score_engine::FolderRegistry`    |
+| [Beatmaps, songs and collections](beatmap-catalog.md) | `beatmaps-v1.sqlite`                                         |
+| Shared history                                        | `score-explorer-v1/library.sqlite` via `Profile::open_suite` |
+| Update settings and product-specific staging          | `updates-v1` via `api_bridge::updates`                       |
+
+Use a native allowlist of bundle IDs and send only counts and opaque selection tokens for migration. Never accept database paths from a WebView. The [engine](../crates/score-engine/src/profile/suite.rs) serializes initialization and adoption. It rechecks the selected history while holding the private profile lock, copies a consistent [SQLite backup](https://www.sqlite.org/backup.html) to a staging directory on the same volume, and verifies database integrity, record counts, links, calculator settings and the bounded desktop projection before publishing the directory. A stale choice or invalid copy cannot overwrite the target. Shared ownership markers and schema version checks prevent private openers and incompatible writers. The shared root survives removal of individual app directories. Never delete it from a host uninstaller.
+
+[SQLite WAL](https://www.sqlite.org/wal.html) readers can browse committed results during an import. The job lock follows the owning worker, including calculator restarts. Only the owner can control its active scan. Each observer uses the same long-lived SQLite connection for `PRAGMA data_version`. The UI refreshes on focus and polls open histories, deferring full reloads until the writer is idle and score details are closed. After process termination the survivor checks the persisted checkpoint even when the last commit preceded its initial snapshot.
+
+Settings only require the registry. The music player and verifier can browse the published map catalog using disposable indexing space before a history is chosen. They never adopt a score profile or start PP calculations. The CLI retains its own exclusive profile.
+
+## Verification
+
+Run `cargo test --locked -p score-engine --test suite` and `cargo test --locked -p score-bridge --lib -- --skip verifier`. After `pnpm build`, run `pnpm exec playwright test tests/global-settings.spec.ts`. These checks use disposable profiles and mocked desktop interactions. Release checks still include OS-specific backup recovery, disconnected drives, independent app upgrades and uninstall/reinstall with real installers.

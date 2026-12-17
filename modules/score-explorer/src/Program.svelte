@@ -11,6 +11,8 @@
     RailItem,
     screenHistory,
     ToolCard,
+    Panel,
+    Note,
     LabelValue,
   } from '@osu-toolbox/ui';
   import { LibrarySession } from './library.svelte';
@@ -147,7 +149,7 @@
   }
 </script>
 
-<svelte:window onpopstate={restoreScreen} />
+<svelte:window onpopstate={restoreScreen} onfocus={() => void session.onFocus()} />
 
 {#snippet rail()}
   <RailGroup label="Library">
@@ -210,10 +212,35 @@
     </Layout>
   {/if}
 {/snippet}
+
 {#snippet body()}
   <ScanStatus {session} />
+  {#if session.choices.length}
+    <Panel title="Use your saved scores across apps" icon="Disc3">
+      <Note>
+        Choose a history to copy into your shared library. The original stays on this device. Scores
+        and calculations carry over without a rescan. Pins, notes, saved searches and player name
+        links stay in each app.
+      </Note>
+      {#each session.choices as choice (choice.token)}
+        <Layout kind="between">
+          <strong>
+            {choice.source === 0 ? 'osu! Toolbox' : 'Standalone Score Explorer'} · {choice.plays.toLocaleString()}
+            plays
+          </strong>
+          <Button disabled={!!session.busy} onclick={() => session.adopt(choice.token)}>
+            Copy {choice.source === 0 ? 'Toolbox' : 'Score Explorer'} history
+          </Button>
+        </Layout>
+      {/each}
+    </Panel>
+  {/if}
   {#if session.settings}
     <LibrarySettings {session} />
+  {:else if session.choices.length}
+    <Button variant="outline" disabled={!!session.busy} onclick={() => session.start()}>
+      Refresh histories
+    </Button>
   {:else if view && view.summary.count}
     {#key view}<Results {view} {session} {play} />{/key}
   {:else}

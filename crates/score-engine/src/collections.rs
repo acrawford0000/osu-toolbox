@@ -337,10 +337,13 @@ impl Profile {
         if !scores.iter().any(|s| s.map_hash.len() == 64) {
             return Ok(());
         }
-        // Only immutable content hashes are read here. Reapplying folder
-        // permissions would try to acquire worker_snapshot's writer twice
-        // if another host changed its folders just before this projection.
-        let db = self.music_reader()?;
+        Self::project_revisions(&self.music_reader()?, scores)
+    }
+
+    pub(super) fn project_revisions(
+        db: &rusqlite::Connection,
+        scores: &mut [library::Score],
+    ) -> Result<(), Error> {
         let mut lookup = db
             .prepare("SELECT md5 FROM verified_revisions WHERE sha=?1")
             .map_err(sql)?;

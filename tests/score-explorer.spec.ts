@@ -26,6 +26,17 @@ test('compact launcher keeps focus during a background library load', async ({ p
       isTauri: true,
       __TAURI_INTERNALS__: {
         invoke(command: string) {
+          if (command === 'update_startup')
+            return Promise.resolve({
+              enabled: true,
+              installed: false,
+              version: '0.1.0',
+              mode: 'manual',
+              configured: true,
+            });
+          if (command === 'update_preferences')
+            return Promise.resolve({ mode: 'manual', always: false, configured: true });
+          if (command === 'score_storage') return Promise.resolve({ ready: false, choices: [] });
           if (command === 'score_progress')
             return Promise.resolve({
               scan: { phase: 'idle' },
@@ -233,6 +244,18 @@ for (const host of ['toolbox', 'standalone'] as const) {
           scoreCommands: commands,
           __TAURI_INTERNALS__: {
             invoke: async (command: string) => {
+              if (command === 'update_startup')
+                return Promise.resolve({
+                  enabled: true,
+                  installed: false,
+                  version: '0.1.0',
+                  mode: 'manual',
+                  configured: true,
+                });
+              if (command === 'update_preferences')
+                return Promise.resolve({ mode: 'manual', always: false, configured: true });
+              if (command === 'score_storage')
+                return Promise.resolve({ ready: false, choices: [] });
               commands.push(command);
               switch (command) {
                 case 'score_progress':
@@ -384,6 +407,17 @@ async function importedNames(page: Page, empty = false) {
         isTauri: true,
         __TAURI_INTERNALS__: {
           async invoke(command: string) {
+            if (command === 'update_startup')
+              return Promise.resolve({
+                enabled: true,
+                installed: false,
+                version: '0.1.0',
+                mode: 'manual',
+                configured: true,
+              });
+            if (command === 'update_preferences')
+              return Promise.resolve({ mode: 'manual', always: false, configured: true });
+            if (command === 'score_storage') return Promise.resolve({ ready: false, choices: [] });
             switch (command) {
               case 'osu_api_status':
                 return {
@@ -653,6 +687,17 @@ test('score collections use packed revisions once, reject stale saved filters an
       isTauri: true,
       __TAURI_INTERNALS__: {
         async invoke(command: string, args?: { id: string; revision: string }) {
+          if (command === 'update_startup')
+            return Promise.resolve({
+              enabled: true,
+              installed: false,
+              version: '0.1.0',
+              mode: 'manual',
+              configured: true,
+            });
+          if (command === 'update_preferences')
+            return Promise.resolve({ mode: 'manual', always: false, configured: true });
+          if (command === 'score_storage') return Promise.resolve({ ready: false, choices: [] });
           switch (command) {
             case 'score_sources':
               return [
@@ -871,6 +916,18 @@ for (const host of ['toolbox', 'standalone'] as const) {
           isTauri: true,
           __TAURI_INTERNALS__: {
             invoke(command: string, args: unknown) {
+              if (command === 'update_startup')
+                return Promise.resolve({
+                  enabled: true,
+                  installed: false,
+                  version: '0.1.0',
+                  mode: 'manual',
+                  configured: true,
+                });
+              if (command === 'update_preferences')
+                return Promise.resolve({ mode: 'manual', always: false, configured: true });
+              if (command === 'score_storage')
+                return Promise.resolve({ ready: false, choices: [] });
               return (
                 window as unknown as {
                   folderFixture(command: string, args: unknown): Promise<unknown>;

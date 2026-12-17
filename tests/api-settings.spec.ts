@@ -61,6 +61,17 @@ async function installBridge(context: BrowserContext) {
       isTauri: true,
       __TAURI_INTERNALS__: {
         async invoke(command: string, args: unknown) {
+          if (command === 'update_startup')
+            return {
+              enabled: true,
+              installed: false,
+              version: '0.1.0',
+              mode: 'manual',
+              configured: true,
+            };
+          if (command === 'update_preferences')
+            return { mode: 'manual', always: false, configured: true };
+          if (command === 'score_storage') return { ready: false, choices: [] };
           if (command === 'score_sources') return [];
           if (command === 'score_progress') {
             return { scan: { phase: 'idle' }, calculation: { running: false, updates: [] } };
@@ -77,7 +88,7 @@ async function installBridge(context: BrowserContext) {
 
 async function settings(page: Page) {
   await page.goto(toolbox);
-  await page.getByRole('link', { name: 'API settings' }).click();
+  await page.getByRole('link', { name: 'Global Settings' }).click();
   await expect(page.getByRole('heading', { name: 'osu! API connection' })).toBeVisible();
 }
 
@@ -161,7 +172,7 @@ test('compact Toolbox keeps theme and settings accessible across resize', async 
   expect(bridge.calls.every((call) => call === 'osu_api_status')).toBe(true);
   await page.getByRole('link', { name: 'Back to Toolbox' }).click();
   await menu.click();
-  await expect(page.getByRole('link', { name: 'API settings' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Global Settings' })).toBeVisible();
 });
 
 test('Toolbox and standalone share one connection, disconnect and forget', async ({

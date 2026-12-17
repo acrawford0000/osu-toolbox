@@ -2,12 +2,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() -> tauri::Result<()> {
-    tauri::Builder::default()
+    api_bridge::updates::configure(tauri::Builder::default())
         .plugin(tauri_plugin_dialog::init())
         .manage(score_bridge::managed::Managed::default())
         .manage(score_bridge::managed::verifier::Session::default())
         .manage(chart_bridge::Session::default())
         .invoke_handler(api_bridge::with_connection![
+            score_bridge::managed::score_storage,
+            score_bridge::managed::score_adopt,
             score_bridge::managed::verifier::verifier_search,
             score_bridge::managed::verifier::verifier_artwork,
             score_bridge::managed::verifier::verifier_run,

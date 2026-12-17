@@ -51,6 +51,17 @@ async function openScores(page: Page, host: keyof typeof hosts) {
       isTauri: true,
       __TAURI_INTERNALS__: {
         async invoke(command: string, args?: { ids?: string[] }) {
+          if (command === 'update_startup')
+            return Promise.resolve({
+              enabled: true,
+              installed: false,
+              version: '0.1.0',
+              mode: 'manual',
+              configured: true,
+            });
+          if (command === 'update_preferences')
+            return Promise.resolve({ mode: 'manual', always: false, configured: true });
+          if (command === 'score_storage') return Promise.resolve({ ready: false, choices: [] });
           switch (command) {
             case 'osu_api_status':
               return { saved: false, clientId: '', enabled: false, connected: false, message: '' };

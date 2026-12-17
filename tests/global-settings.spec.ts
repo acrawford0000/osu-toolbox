@@ -1,0 +1,273 @@
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { sample } from '../modules/score-explorer/src/sample';
+const toolbox = 'http://127.0.0.1:4420/';
+const explorer = 'http://127.0.0.1:4422/';
+const chart = 'http://127.0.0.1:4423/';
+const button = (p: Page, name: string) => p.getByRole('button', { name, exact: true });
+
+async function desktop(context: BrowserContext, installed = false) {
+  const model = {
+    peerBusy: false,
+    interrupted: false,
+    failScan: false,
+    saved: false,
+    ready: false,
+    choices: false,
+    changed: false,
+    version: 1,
+    installed,
+    prefs: { mode: installed ? 'automatic' : 'manual', always: false, configured: false },
+    calls: [] as { name: string; args: Record<string, unknown> }[],
+  };
+  await context.exposeFunction(
+    'desktopTest',
+    async (name: string, args: Record<string, unknown>) => {
+      model.calls.push({ name, args });
+      const stable = {
+        id: 'stable1',
+        kind: 'stable',
+        path: 'T:/Games/osu!',
+        available: true,
+        customSongs: false,
+        songsPath: null,
+      };
+      switch (name) {
+        case 'plugin:event|listen':
+          return 11;
+        case 'plugin:event|unlisten':
+          return;
+        case 'osu_api_status':
+          return { connected: false, enabled: false, saved: false, clientId: '', message: '' };
+        case 'score_storage':
+          return {
+            ready: model.ready,
+            choices: model.choices
+              ? [
+                  { source: 0, token: 'first', plays: 23 },
+                  { source: 1, token: 'second', plays: 41 },
+                ]
+              : [],
+          };
+        case 'score_adopt':
+          model.ready = true;
+          model.choices = false;
+          return;
+        case 'score_scan':
+          if (model.failScan) {
+            model.failScan = false;
+            throw Error('Writer busy');
+          }
+          model.interrupted = false;
+          model.version++;
+          return { cancelled: false, completed: 1, newScores: 1, errors: [] };
+        case 'score_progress':
+          return {
+            peerBusy: model.peerBusy,
+            scan: { phase: model.interrupted ? 'interrupted' : 'idle' },
+            calculation: { running: false, updates: [] },
+            changed: model.changed,
+          };
+        case 'score_snapshot':
+          model.changed = false;
+          return [
+            {
+              ...sample()[4]!,
+              title: 'Imported play ' + model.version,
+              mapHash: 'a'.repeat(32),
+              hasArtwork: false,
+            },
+          ];
+        case 'score_prioritize':
+          return;
+        case 'score_replays':
+          return { available: [], warning: false };
+        case 'score_sources':
+          return model.saved ? [stable] : [];
+        case 'score_detect_sources':
+          return [{ ...stable, added: model.saved }];
+        case 'score_add_detected':
+          model.saved = true;
+          return true;
+        case 'score_remove_source':
+          model.saved = false;
+          return;
+        case 'update_startup':
+          return {
+            ...model.prefs,
+            installed: model.installed,
+            enabled: true,
+            version: '0.1.0',
+            release: null,
+            warning: null,
+          };
+        case 'update_preferences':
+          return model.prefs;
+        case 'save_update_preferences':
+          model.prefs = { mode: String(args.mode), always: !!args.always, configured: true };
+          return;
+        case 'check_update':
+          return { version: '0.2.0', ready: false, notes: 'A verified release.' };
+        case 'download_update':
+          return args.automatic
+            ? null
+            : { version: '0.2.0', ready: true, notes: 'A verified release.' };
+        case 'schedule_update':
+        case 'discard_update':
+        case 'restart_and_update':
+          return;
+        case 'chart_players':
+          return [];
+        default:
+          throw Error('Unexpected desktop command ' + name);
+      }
+    },
+  );
+  await context.addInitScript(() => {
+    const api = window as unknown as {
+      desktopTest: (cmd: string, args: unknown) => Promise<unknown>;
+      notify: (e: unknown) => void;
+    };
+    Object.assign(window, {
+      isTauri: true,
+      __TAURI_INTERNALS__: {
+        transformCallback: (callback: (e: unknown) => void) => {
+          api.notify = callback;
+          return 4;
+        },
+        async invoke(cmd: string, args: unknown) {
+          const result = await api.desktopTest(cmd, args ?? {});
+          return cmd === 'score_snapshot'
+            ? new TextEncoder().encode(JSON.stringify({ scores: result })).buffer
+            : result;
+        },
+      },
+    });
+  });
+  return model;
+}
+
+test('one installation editor works from Global Settings, Chart and Explorer without loading scores', async ({
+  context,
+  page,
+}) => {
+  const model = await desktop(context);
+  await page.goto(toolbox + '#api');
+  await expect(page.getByRole('heading', { name: 'Global Settings' })).toBeVisible();
+  await button(page, 'Detect installations').click();
+  await button(page, 'Add osu!stable installation 1').click();
+  await expect(button(page, 'Remove installation 1')).toBeVisible();
+  const solo = await context.newPage();
+  await solo.goto(explorer);
+  await button(solo, 'Library & settings').click();
+  await expect(solo.getByText('T:/Games/osu!')).toBeVisible();
+  await expect(button(solo, 'Scan scores')).toBeVisible();
+  const other = await context.newPage();
+  await other.goto(chart);
+  await button(other, 'Settings').click();
+  await expect(other.getByText('T:/Games/osu!')).toBeVisible();
+  await expect(button(other, 'Scan scores')).toHaveCount(0);
+  await button(solo, 'Remove installation 1').click();
+  await solo.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(solo.getByText('No installations selected.')).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(button(page, 'Remove installation 1')).toHaveCount(0);
+  expect(
+    model.calls.filter((c) => ['score_snapshot', 'score_scan', 'score_progress'].includes(c.name)),
+  ).toEqual([]);
+});
+
+for (const first of [toolbox + '#score-explorer', explorer]) {
+  test(
+    'copy by choice, second host auto-opens and follows a same-count change from ' + first,
+    async ({ context, page }) => {
+      const model = await desktop(context);
+      model.choices = true;
+      await page.goto(first);
+      await expect(page.getByText(/Standalone Score Explorer · 41\s+plays/)).toBeVisible();
+      expect(model.calls.some((c) => c.name === 'score_snapshot')).toBe(false);
+      await button(page, 'Copy Score Explorer history').click();
+      await expect(page.getByText('Imported play 1').first()).toBeVisible();
+      const second = await context.newPage();
+      await second.goto(first === explorer ? toolbox + '#score-explorer' : explorer);
+      await expect(second.getByText('Imported play 1').first()).toBeVisible();
+      await page.close();
+      model.version = 2;
+      model.changed = true;
+      await second.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect(second.getByText('Imported play 2').first()).toBeVisible();
+      expect(model.calls.filter((c) => c.name === 'score_adopt').map((c) => c.args)).toEqual([
+        { token: 'second' },
+      ]);
+      expect(model.calls.some((c) => c.name === 'score_scan')).toBe(false);
+    },
+  );
+}
+
+test('portable defaults to manual and shares Notify with a newly opened second app', async ({
+  context,
+  page,
+}) => {
+  const model = await desktop(context);
+  await page.goto(toolbox + '#api');
+  await expect(page.getByLabel('Update mode')).toHaveValue('manual');
+  expect(model.calls.some((c) => c.name === 'check_update')).toBe(false);
+  await page.getByLabel('Update mode').selectOption('notify');
+  await expect(button(page, 'Get portable archive')).toBeVisible();
+  const other = await context.newPage();
+  await other.goto(explorer);
+  await expect(button(other, 'Get portable archive')).toBeVisible();
+  await button(other, 'Later').click();
+  await button(other, 'Library & settings').click();
+  await expect(other.getByLabel('Update mode')).toHaveValue('notify');
+  await other.getByLabel('Update mode').selectOption('manual');
+  await expect.poll(() => model.prefs.mode).toBe('manual');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByLabel('Update mode')).toHaveValue('manual');
+  expect(model.calls.some((c) => c.name === 'download_update')).toBe(false);
+});
+
+test('installed first-run, metered download, explicit close choice, blocked restart and dismissal', async ({
+  context,
+  page,
+}) => {
+  const model = await desktop(context, true);
+  await page.goto(toolbox);
+  await expect(button(page, 'Got it')).toBeVisible();
+  expect(model.calls.some((c) => c.name === 'check_update')).toBe(false);
+  await button(page, 'Got it').click();
+  await expect(page.getByText(/connection is metered/)).toBeVisible();
+  await button(page, 'Download update').click();
+  await page.getByText('Remember my choice').click();
+  await button(page, 'Update when I close').click();
+  await expect(button(page, 'Skip this close')).toBeVisible();
+  expect(model.prefs.always).toBe(true);
+  await button(page, 'Restart and update').click();
+  await page.evaluate(() => Reflect.get(window, 'notify')({ payload: 'Finish the scan.' }));
+  await expect(page.getByRole('alert')).toContainText('close now without updating');
+  await button(page, 'Later').click();
+  await expect(button(page, 'Restart and update')).toHaveCount(0);
+  expect(
+    model.calls.filter((c) => c.name === 'download_update').map((c) => c.args.automatic),
+  ).toEqual([true, false]);
+});
+
+test('a busy peer leaves results readable and retry keeps the interrupted scan mode', async ({
+  context,
+  page,
+}) => {
+  const model = await desktop(context);
+  model.saved = model.ready = model.peerBusy = true;
+  await page.goto(explorer);
+  await expect(page.getByText(/Another Toolbox app is updating/)).toBeVisible();
+  await expect(page.getByText('Imported play 1').first()).toBeVisible();
+  model.peerBusy = false;
+  model.interrupted = model.failScan = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await button(page, 'Resume scan').click();
+  await button(page, 'Try again').click();
+  await expect(page.getByText('Imported play 2').first()).toBeVisible();
+  expect(model.calls.filter((c) => c.name === 'score_scan').map((c) => c.args.mode)).toEqual([
+    'resume',
+    'resume',
+  ]);
+});

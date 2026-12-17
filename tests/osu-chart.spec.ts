@@ -24,6 +24,17 @@ async function mock(page: Page) {
       isTauri: true,
       __TAURI_INTERNALS__: {
         invoke: async (cmd: string, args: any) => {
+          if (cmd === 'update_startup')
+            return Promise.resolve({
+              enabled: true,
+              installed: false,
+              version: '0.1.0',
+              mode: 'manual',
+              configured: true,
+            });
+          if (cmd === 'update_preferences')
+            return Promise.resolve({ mode: 'manual', always: false, configured: true });
+          if (cmd === 'score_storage') return Promise.resolve({ ready: false, choices: [] });
           calls.push(cmd + (cmd === 'chart_add' ? ':' + args.update : ''));
           if (cmd === 'osu_api_status')
             return { connected: false, enabled: true, saved: true, message: '', clientId: '1' };
