@@ -27,7 +27,7 @@ import { illustration } from './preview';
 import { ScoreCollections } from './collections.svelte';
 
 type Attempts = ReturnType<ScoreStore['attempts']>;
-export type Kind = 'managed' | 'sample' | 'closed';
+export type Kind = 'managed' | 'sample';
 export type Section = 'scores' | 'progress' | 'compare' | 'retry';
 
 // Keep each visible page within the desktop replay lookup limit (100 scores).

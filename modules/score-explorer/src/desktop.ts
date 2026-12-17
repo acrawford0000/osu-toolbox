@@ -1,4 +1,3 @@
-import type { Score } from './model';
 import type { Score as Play } from '@osu-toolbox/score-queries';
 
 export type SourceChoice = { kind: 'stable' | 'lazer'; customSongs: boolean };
@@ -49,8 +48,6 @@ export type RemoteReplay = {
 };
 
 export interface Desktop {
-  open(): Promise<Score[] | null>;
-  cancel(): Promise<void>;
   sources(): Promise<Source[]>;
   detect(): Promise<DetectedSource[]>;
   addDetected(id: string): Promise<boolean>;

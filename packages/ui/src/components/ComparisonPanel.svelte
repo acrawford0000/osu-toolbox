@@ -31,7 +31,7 @@
 >
   {#if controls}
     <div
-      class="grid shrink-0 grid-cols-1 items-end gap-3.5 @[19rem]/panel:grid-cols-2 @[48rem]/panel:grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.65fr)]"
+      class="grid shrink-0 grid-cols-1 items-end gap-2.5 @[19rem]/panel:grid-cols-2 @[48rem]/panel:grid-cols-[minmax(0,1.8fr)_repeat(2,minmax(0,1fr))_10rem] @max-[48rem]/panel:[&>:first-child]:col-span-full @max-[48rem]/panel:[&>:last-child]:col-span-full"
     >
       {@render controls()}
     </div>

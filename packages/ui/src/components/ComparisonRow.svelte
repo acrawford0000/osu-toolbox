@@ -8,7 +8,7 @@
 
   type Side = {
     name: string;
-    label: string;
+    label?: string;
     lead?: string;
     metrics?: ReadonlyArray<{ label: string; value: string; detail?: string }>;
     empty?: string;
@@ -80,17 +80,23 @@
 {/snippet}
 
 {#snippet values(side: Side, first: boolean)}
-  <span class={list ? 'sr-only' : 'flex min-w-0 items-center gap-1.5 text-sm leading-5'}>
+  <span
+    class={list
+      ? 'sr-only'
+      : 'flex min-w-0 items-center gap-x-1.5 text-sm leading-5 @max-[15rem]/side:flex-wrap'}
+  >
     <span class={first ? 'text-primary' : 'text-muted-foreground'}>
       <Icon name="UserRound" size={14} />
     </span>
     <strong class="min-w-0 truncate font-semibold" title={side.name}>{side.name}</strong>
     {#if !list && side.lead}{@render badge(side.lead)}{/if}
-    <span
-      class="ml-auto shrink-0 text-[11px] font-normal text-muted-foreground @max-[15rem]/side:sr-only"
-    >
-      {side.label}
-    </span>
+    {#if side.label}
+      <span
+        class="ml-auto shrink-0 text-[11px] font-normal text-muted-foreground tabular-nums @max-[15rem]/side:basis-full @max-[15rem]/side:text-right"
+      >
+        {side.label}
+      </span>
+    {/if}
   </span>
   {#if side.metrics?.length}
     <span

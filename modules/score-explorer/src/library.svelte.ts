@@ -84,36 +84,27 @@ export class LibrarySession {
   again() {
     return this.retry?.();
   }
-  async stopOpening() {
+  stopOpening() {
+    // The shared profile stays available to the other apps. Ignore only
+    // this window's pending snapshot and leave the current view intact.
     this.cancelled = true;
-    try {
-      await this.desktop?.cancel();
-    } catch {
-      this.error = 'Cancelled. Any late result will be ignored.';
-    }
   }
   private async replace(kind: Kind, preserve = false, background = false) {
     const desktop = this.desktop;
-    if (kind !== 'sample' && !desktop) return;
-    const rows = kind === 'closed' ? await desktop!.open() : undefined;
-    if (rows === null || this.cancelled || this.disposed) return;
+    if ((kind === 'managed' && !desktop) || this.cancelled || this.disposed) return;
     const client = new ScoreClient();
     let next: Workspace | undefined;
     try {
       let summary: LibrarySummary;
       let calculator = 'lazer';
       if (kind === 'managed') {
-        const result = await client.request(
-          'load',
-          await desktop!.snapshot(),
-          undefined,
-          this.nameLinks,
-        );
+        const snapshot = await desktop!.snapshot();
+        if (this.cancelled || this.disposed) return;
+        const result = await client.request('load', snapshot, undefined, this.nameLinks);
         summary = result.summary;
         calculator = result.library.calculator ?? 'lazer';
       } else {
-        if (kind === 'closed') calculator = rows?.[0]?.calculator ?? 'rosu';
-        summary = await client.request('closed', rows ?? preview());
+        summary = await client.request('closed', preview());
       }
       if (this.cancelled || this.disposed) return;
       next = new Workspace(client, kind, summary, calculator, desktop);

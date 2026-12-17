@@ -8,15 +8,15 @@
     LabelValue as Text,
     MediaRow,
     Pager,
-    Select,
     SplitCollection,
     StateView,
   } from '@osu-toolbox/ui';
   import { gainLabel, non300, scoreMods, type Score } from '@osu-toolbox/score-queries';
-  import type { Workspace } from './workspace.svelte';
+  import { resultSizes, type Workspace } from './workspace.svelte';
   import { acc, combo, day, pp } from './play';
+  import RetryHelp from './RetryHelp.svelte';
 
-  let { view, sizes }: { view: Workspace; sizes: { value: string; label: string }[] } = $props();
+  let { view }: { view: Workspace } = $props();
   let report = $derived(view.retry);
   let targets = $derived(
     view.activePins
@@ -63,6 +63,7 @@
       <Text tone="accent"><Icon name="ListRestart" size={18} /></Text>
       <Text size="large">Recommendations</Text>
       <Badge variant="secondary">{report?.total ?? '…'}</Badge>
+      <RetryHelp />
     </Layout>
     <Layout kind="row">
       <Text size="tiny" tone="muted">Goal</Text>
@@ -79,12 +80,6 @@
           </Button>
         {/each}
       </Layout>
-      <Select
-        compact
-        label="Results per page"
-        options={sizes}
-        bind:value={() => String(view.retrySize), (v) => view.changeResultSize(Number(v))}
-      />
     </Layout>
   {/snippet}
   {#each report?.suggestions ?? [] as { score: s }, i (s.id)}
@@ -152,6 +147,7 @@
     <Pager
       page={report?.page ?? 0}
       size={view.retrySize}
+      pageSize={{ choices: resultSizes, change: (size) => view.changeResultSize(size) }}
       total={report?.total ?? 0}
       change={(p) => view.refresh(p)}
       noun="recommendations"

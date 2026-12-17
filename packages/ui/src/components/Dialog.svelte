@@ -6,6 +6,7 @@
   let {
     trigger,
     triggerLabel,
+    iconOnly = false,
     title,
     description,
     icon,
@@ -20,6 +21,7 @@
   }: {
     trigger: string;
     triggerLabel?: string;
+    iconOnly?: boolean;
     title: string;
     description: string;
     icon?: IconName;
@@ -37,8 +39,14 @@
 <Modal.Root bind:open>
   <Modal.Trigger {disabled}>
     {#snippet child({ props })}
-      <Button {variant} {...props} aria-label={triggerLabel}>
-        {#if icon}<Icon name={icon} />{/if}{trigger}
+      <Button
+        {variant}
+        {...props}
+        size={iconOnly && icon ? 'icon-sm' : 'default'}
+        aria-label={triggerLabel ?? (iconOnly ? trigger : undefined)}
+        title={iconOnly ? trigger : undefined}
+      >
+        {#if icon}<Icon name={icon} />{/if}{#if !iconOnly || !icon}{trigger}{/if}
       </Button>
     {/snippet}
   </Modal.Trigger>

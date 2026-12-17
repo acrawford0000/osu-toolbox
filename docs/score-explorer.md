@@ -6,9 +6,9 @@ Open **Score Explorer** in Toolbox or start the independent executable. Both ren
 
 - **Try sample** uses fictional scores. Browser previews use this path.
 - Choose **Import scores → Detect installations** or open **Library & settings**. Review the resolved paths and click **Add** for each installation you want. Use **Add installation** to choose another stable or lazer folder or a separate stable Songs directory. Multiple stable folders and lazer work together. Close osu! before **Scan scores**. Neither client needs a separate runtime or [API credentials](shared-api.md).
-- A **library** is the app's own searchable index of imported plays. Original game files stay in place. Linked copies of the same stable and lazer play appear once. Removing a folder stops future reads and keeps the imported scores. Use **Open imported scores** to return from a read-only external library.
+- A **library** is the app's own searchable index of imported plays. Original game files stay in place. Linked copies of the same stable and lazer play appear once. Removing a folder stops future reads and keeps the imported scores. Use **Open imported scores** to return to saved plays directly. **Close library** lives in **Library & settings** and leaves scores and configured folders intact.
 - Desktop Toolbox and standalone Score Explorer share approved folders. Each has its own history, so run **Scan scores** in each app that should have an index. The music player can refresh from these folders before you import any scores.
-- **Open library** reads a closed `library.sqlite` without adopting it as a managed profile. On Windows, start in `%LOCALAPPDATA%\dev.score-explorer.desktop`. Close the original app normally and leave journal, WAL and SHM files intact. A file copied without its [write-ahead log](https://sqlite.org/wal.html) may look valid and omit plays. Use a complete backup or the closed original.
+- [Shared score history](shared-score-storage.md) across Toolbox and standalone installs is planned.
 
 ## Combine previous usernames
 
@@ -20,9 +20,13 @@ Capitalization variants and names already associated with the same account are g
 
 Choose Cards or Table and open a play. The popup contains the cover, difficulty, judgments, PP, FC estimate, retry and available replay actions, and the attempt comparison. Go to another play using the controls at the top or select an earlier attempt in the history. The comparison can include a play outside the current filters. Escape or Close returns focus to the opener without rearranging the page.
 
-The page size starts at **36**. Choose 12, 24, 36, 48, 72 or 96. The choice persists locally across Cards and Table. The offline sample has 73 matching one-miss plays so you can test a partial last page.
+Use the selector beside the page numbers to adjust the page size. Explore starts at **36**. Choose 12, 24, 36, 48, 72 or 96. The choice persists locally across Cards and Table. The offline sample has 73 matching one-miss plays so you can test a partial last page.
 
-**Progression** plots filtered monthly or yearly averages and retains the period table. **Retry list** collects pins. Save searches, copy a page or export filtered results as CSV. Missing media leaves the play available.
+**Progression** plots filtered monthly or yearly averages and retains the period table. Save searches, copy a page or export filtered results as CSV. Missing media leaves the play available.
+
+**Retry list** ranks PP or SS opportunities. Select the question mark beside Recommendations for the eligibility rules and the factors that affect rank. Pin a play to track it on the right.
+
+**Compare players** puts search first, then the two players and the mode. Cards show the date of each play in UTC and the PP lead on the higher-scoring side. Switch to List for more rows. Retry and Compare each start at 20 results, with choices from 10 to 50 in steps of 10 beside the page numbers.
 
 ## Filter by collection
 
@@ -32,7 +36,7 @@ Open **Filters → Collection**. Choose the list and include or exclude its exac
 
 **Browse music** is also available in the Toolbox launcher. [Start from an unplayed song or a collection](music.md), then open a score to change the track. Use **Previous song** to return to the interrupted queue.
 
-Open a play and choose **Play song**. A successful load closes the popup. Managed imports use the local game files. The fictional sample includes a short original keyboard tune. A closed database alone has no authorized game folder for playback.
+Open a play and choose **Play song**. A successful load closes the popup. Managed imports use the local game files. The fictional sample includes a short original keyboard tune.
 
 The player is always in Score Explorer's sidebar. Expand it for seeking and volume, or use **Float music player** to move it within the window by dragging the handle or using the arrow keys. Dock it to restore the sidebar controls. Narrow windows put the sidebar in the navigation drawer. The playing or paused track follows you back to Toolbox and into any other app in that window. Stop releases it. A new selection or Stop supersedes any pending track change. Standalone processes have separate players.
 
@@ -40,7 +44,7 @@ The original app remains the fallback for preferences, old saved work and unsupp
 
 ## First closed-library milestone
 
-The original read-only viewer informed the new design. Its review and closed-file benchmark follow. Native import and calculation have separate [limits and tests](score-explorer-backend.md).
+This section records historical work. The read-only viewer and its picker have been retired from both apps. Its review and closed-file benchmark follow. Native import and calculation have separate [limits and tests](score-explorer-backend.md).
 
 ## How this design was chosen
 
@@ -58,7 +62,7 @@ The table fits more comparable information in one view and works without local a
 
 - [osu-scores](../crates/osu-scores) supplies a portable score model and stable accuracy with widened integer arithmetic. [score-cache](../crates/score-cache) validates a snapshot and projects saved plays. Lazer accuracy stays unknown when absent. Saved calculator overlays must match their engine and inputs. The closed-file reader does no fresh PP calculation. The player filter uses saved display names. Account profiles and aliases still need migration.
 - [rusqlite 0.44](https://github.com/rusqlite/rusqlite) exposes [SQLite byte-image reads](https://sqlite.org/c3ref/deserialize.html) and query limits. SQLite only sees a private in-memory image. Changes to WAL header bytes apply to that image alone. A read-only connection to the original path can still involve sidecars. The adapter refuses non-regular files, symbolic links, multiple hard links, active sidecars, conflicting identities, malformed rows and ambiguous aliases.
-- [score-bridge](../packages/score-bridge) owns the [Tauri 2 dialog](https://v2.tauri.app/plugin/dialog/). Rust opens the selected file on a worker. Only one read runs per app process. Cancellation is checked during copy, queries, projection and encoding. Closing the picker leaves the active library intact. Paths, replay bytes and credentials stay out of the response.
+- The retired desktop reader used a native dialog with one cancellable read at a time. Current desktop commands open the managed profile directly.
 - Bounds are 512 MiB for a closed file, 100,000 raw rows and 100,000 links, 128 MiB of selected inputs, 64 KiB per SQLite record, 1,024 bytes per display string and 64 MiB for the complete JSON response. Unusually complex inputs can also hit the SQL work budget. Rejection leaves the previous results in place. The frontend currently holds the whole projected library in memory and renders one page of results at a time.
 
 ## Reproduce without real scores

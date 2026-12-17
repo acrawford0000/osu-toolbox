@@ -196,11 +196,7 @@
       </Button>
     </Layout>
     {#if !view.desktop}
-      <Text size="tiny" tone="muted">
-        {view.sample
-          ? 'Sample audio · no replay'
-          : 'Read-only · Import scores for audio and replay access.'}
-      </Text>
+      <Text size="tiny" tone="muted">Sample audio · no replay</Text>
     {:else if !available && !checking && !remote}
       <Text size="tiny" tone="muted">{warning ? 'Local status unknown' : 'No local replay'}</Text>
     {/if}

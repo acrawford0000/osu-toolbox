@@ -3913,7 +3913,6 @@ dependencies = [
  "imagesize",
  "opener",
  "osu-media",
- "score-cache",
  "score-engine",
  "serde",
  "serde_json",

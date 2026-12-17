@@ -36,7 +36,8 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Add a progression plot alongside the accessible table using the shared chart view.
 - [x] Restore ranked PP and SS retries beside pinned plays. Add paired comparison cards and a compact list with the winner’s PP lead. Keep [page sizes and goal rules](docs/score-explorer-retry-comparison.md) separate from Explore.
 - [ ] Complete remaining account linking, missing-map recovery and direct score and replay actions. Keep the local workflow available offline.
-- [ ] Transfer existing history and saved work only through an explicit preview and verified recovery path. Never migrate credentials automatically. Keep the legacy reader.
+- [x] Reopen imported scores without a file picker. Retire the pre-Toolbox library picker and keep Close library in settings.
+- [ ] Implement [shared score history](docs/shared-score-storage.md) for standalone-first and Toolbox-first installs. Support simultaneous readers, one import owner, compatible upgrades and verified adoption of existing profiles. Preserve original data and keep credentials in secure storage.
 - [ ] Validate pause, cancellation, resume, partial failures, offline operation, downloads, credentials, privacy and transfer of existing settings before retiring any old path.
 - [ ] Compare native cold startup, idle RAM, scan throughput, time to first results, large-library scrolling, memory and binary size. Use the same fixtures and hardware. Record unsupported behavior and regression thresholds.
 

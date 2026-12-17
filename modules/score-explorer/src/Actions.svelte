@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { Button, Dialog, Field, Icon, Layout, Note, Select } from '@osu-toolbox/ui';
+  import { Button, Dialog, Field, Icon, Layout, Note } from '@osu-toolbox/ui';
   import { defaultFilters, formatTable, scoreMods } from '@osu-toolbox/score-queries';
   import type { LibrarySession } from './library.svelte';
-  import { pageSizes, type Workspace } from './workspace.svelte';
+  import type { Workspace } from './workspace.svelte';
   import { pp, acc, reason } from './play';
   let { session, view }: { session: LibrarySession; view: Workspace } = $props();
   let name = $state('');
@@ -76,8 +76,8 @@
         <Button variant="outline" onclick={() => session.showSettings()}>Import scores</Button>
       </Dialog>
     {:else}
-      <Button variant="ghost" disabled={!!session.busy} onclick={() => session.open('closed')}>
-        <Icon name="FolderOpen" />Change library
+      <Button variant="ghost" disabled={!!session.busy} onclick={() => session.open('managed')}>
+        <Icon name="Disc3" />Open imported scores
       </Button>
     {/if}
   {/if}
@@ -151,12 +151,6 @@
     </Button>
     <Note live>{pending ? 'Preparing export…' : status}</Note>
   </Dialog>
-  <Select
-    compact
-    label="Scores per page"
-    options={pageSizes.map((size) => ({ value: String(size), label: size + ' per page' }))}
-    bind:value={() => String(view.size), (value) => view.changeSize(Number(value))}
-  />
   <Layout kind="group">
     <Button
       size="sm"

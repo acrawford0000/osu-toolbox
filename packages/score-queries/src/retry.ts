@@ -13,10 +13,21 @@ import type { NameLink } from './playerGroups.ts';
 
 const storageKey = 'sx-retry-lists-v1';
 const day = 86_400_000;
-const recentDays = 120;
-const currentDays = 30;
-const minDistinctMaps = 6;
-const defaultMargin = 0.15;
+// The Retry help dialog uses these same thresholds.
+export const retryRules = {
+  recentDays: 120,
+  currentDays: 30,
+  minDistinctMaps: 6,
+  defaultMargin: 0.15,
+  ppAccuracy: 90,
+  maxMisses: 3,
+  comboPercent: 85,
+  ssAccuracy: 99,
+  strongAccuracy: 94,
+  repeatCap: 4,
+  gainCap: 40,
+} as const;
+const { recentDays, currentDays, minDistinctMaps, defaultMargin } = retryRules;
 
 export type RetryGoal = 'pp' | 'ss';
 export type RetryPin = {
@@ -251,17 +262,23 @@ function rated(score: Score): score is Score & { stars: number } {
 
 function isClose(score: Score): boolean {
   const longCombo =
-    score.maxCombo !== null && score.maxCombo > 0 && score.combo >= 0.85 * score.maxCombo;
+    score.maxCombo !== null &&
+    score.maxCombo > 0 &&
+    score.combo >= (retryRules.comboPercent / 100) * score.maxCombo;
   return (
     score.accuracy !== null &&
-    score.accuracy >= 90 &&
-    score.misses <= 3 &&
+    score.accuracy >= retryRules.ppAccuracy &&
+    score.misses <= retryRules.maxMisses &&
     (score.misses > 0 || longCombo)
   );
 }
 
 function strongPlay(score: Score): boolean {
-  return score.accuracy !== null && score.accuracy >= 94 && (score.fc || isClose(score));
+  return (
+    score.accuracy !== null &&
+    score.accuracy >= retryRules.strongAccuracy &&
+    (score.fc || isClose(score))
+  );
 }
 
 function eligible(score: Score, goal?: RetryGoal): boolean {
@@ -270,7 +287,7 @@ function eligible(score: Score, goal?: RetryGoal): boolean {
     return (
       !score.ss &&
       score.accuracy !== null &&
-      score.accuracy >= 99 &&
+      score.accuracy >= retryRules.ssAccuracy &&
       score.accuracy < 100 &&
       Number.isSafeInteger(errors) &&
       errors > 0
@@ -536,13 +553,13 @@ export function buildRetryReport(
       const freshness = Math.max(0, 1 - (options.now - date) / (365 * day));
       const gain =
         options.goal !== 'ss' && score.fcPp !== null && score.pp !== null
-          ? Math.min(Math.max(score.fcPp - score.pp, 0), 40) / 40
+          ? Math.min(Math.max(score.fcPp - score.pp, 0), retryRules.gainCap) / retryRules.gainCap
           : 0;
       const fit = Math.max(0, 1 - (ceiling - score.stars!) / 1.5);
       const precision = Math.max(0, ((score.accuracy ?? 90) - 90) / 10);
       const combo = score.maxCombo ? Math.min(1, score.combo / score.maxCombo) : 0;
       const rank =
-        Math.min(repeat, 4) +
+        Math.min(repeat, retryRules.repeatCap) +
         (3 - score.misses) * 0.75 +
         freshness +
         gain * 0.4 +

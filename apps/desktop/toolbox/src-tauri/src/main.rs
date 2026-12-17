@@ -47,9 +47,7 @@ fn main() -> tauri::Result<()> {
             score_bridge::managed::score_track,
             score_bridge::managed::score_replays,
             score_bridge::managed::score_online_replay,
-            score_bridge::managed::score_export_replay,
-            score_bridge::commands::choose_scores,
-            score_bridge::commands::cancel_scores
+            score_bridge::managed::score_export_replay
         ])
         .run(tauri::generate_context!())
 }

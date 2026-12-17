@@ -19,10 +19,12 @@ Use the [Patterns preview](apps/showcase/src/Workspace.svelte) for interactive e
 
 - `AppShell` accepts a rail and footer. Put `RailItem` actions in labeled `RailGroup` sections. Use the shell actions for **Back to Toolbox** in embedded workspaces. The compact header exposes the same actions and a navigation drawer.
 - `Collection` arranges cards with optional detail, pagination or a selection bar. `MediaCard` takes an accessible selection label, children and independent footer actions. `MediaCover` accepts a trusted image URL or falls back to a themed graphic. Its media foreground and shade stay readable across palettes.
-- `LabelValue` provides tabular type, emphasis and tone. `Pager` owns keyboard navigation and boundary focus. `RangeField` accepts bounded numeric values. Compact Field and Select keep accessible labels. Use password mode for secrets.
+- `LabelValue` provides tabular type, emphasis and tone. `Pager` owns keyboard navigation, boundary focus and the optional page-size selector. Keep the selector in the results footer beside the page buttons, including on single-page results. Keep view switches immediately before the rightmost Back action in a page header. `RangeField` accepts bounded numeric values. Compact Field and Select keep accessible labels. Use password mode for secrets.
 - Use `Layout` for toolbars, grouped controls, comparison rows and insets. Table density can be normal, compact or dense. Keep the same data, focus target and selection when changing presentations.
 
 ### Comparing two results
+
+Keep search and filter toolbars consistent across apps. Start with the widest field for search, follow with player selectors in display order, then mode and any additional filters. Use compact controls with accessible names. Keep the same DOM and keyboard order when they wrap.
 
 Use `ComparisonPanel` when a paged set of pairs needs filters, counts and a pager that stay visible while the results scroll. Give the results a descriptive `label`. Supply the `controls`, `summary` and `pagination` snippets as needed. A change to `pageKey` scrolls the results back to the start. Set `busy` while refreshing.
 

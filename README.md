@@ -17,7 +17,7 @@ pnpm install --frozen-lockfile
 pnpm desktop
 ```
 
-Select **Open Score Explorer → Try sample** for fictional scores. For local data, choose **Import scores → Detect installations**, add the stable and lazer folders you want, then choose **Scan scores**. Use **Add installation** for custom folders. Released apps read both clients locally in Rust. To read an existing library without importing, close the original Score Explorer and select its `library.sqlite` with **Open library**. See [the guide and limits](docs/score-explorer.md).
+Select **Open Score Explorer → Try sample** for fictional scores. For local data, choose **Import scores → Detect installations**, add the stable and lazer folders you want, then choose **Scan scores**. Use **Add installation** for custom folders. Released apps read both clients locally in Rust. To return to saved plays, choose **Open imported scores**. No scan or file selection is needed. See [the guide and limits](docs/score-explorer.md).
 
 Select **Open osu! Chart → Try sample** to compare three fictional histories. For real players choose **Manage players**. You can optionally request a public osu!track update when adding a player. The default reads existing history.
 
@@ -39,7 +39,7 @@ Read [AGENTS.md](AGENTS.md), [the design system](DESIGN_SYSTEM.md) and [the prog
 | [apps/desktop/score-explorer](apps/desktop/score-explorer)                                                                                 | Independent Score Explorer host                                                  |
 | [modules/score-explorer](modules/score-explorer)                                                                                           | Both windows render this feature                                                 |
 | [crates/osu-api](crates/osu-api) and [api-bridge](packages/api-bridge)                                                                     | Shared osu! client, OS credential storage and connection settings                |
-| [packages/score-bridge](packages/score-bridge)                                                                                             | Native file picker, IPC and cancellation                                         |
+| [packages/score-bridge](packages/score-bridge)                                                                                             | Managed scores, native folder selection and IPC                                  |
 | [crates/osu-scores](crates/osu-scores)                                                                                                     | Portable rulesets, typed plays and hit accuracy                                  |
 | [crates/score-cache](crates/score-cache)                                                                                                   | Safe snapshot adapter for a closed Score Explorer SQLite library                 |
 | [crates/score-engine](crates/score-engine)                                                                                                 | Managed library, coordinated imports and score services                          |

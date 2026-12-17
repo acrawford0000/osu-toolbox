@@ -41,7 +41,11 @@ async function openScores(page: Page, host: keyof typeof hosts) {
       };
       if (fc) return [play];
       const other = n === 2 ? pp : n === 3 ? null : pp - 10.5;
-      return [play, { ...play, id: 'noa-' + n, player: 'Noa', pp: other }];
+      // Use an offset that crosses midnight, distinct from the left play.
+      return [
+        play,
+        { ...play, id: 'noa-' + n, player: 'Noa', pp: other, date: '2025-02-09T22:10:00-06:00' },
+      ];
     }).flat();
     Object.assign(window, {
       isTauri: true,
@@ -76,9 +80,48 @@ async function openScores(page: Page, host: keyof typeof hosts) {
   await page.getByLabel('Mode', { exact: true }).selectOption('0');
 }
 
+async function checkFooter(page: Page, first: Locator, picker = size(page)) {
+  await expect(picker).toBeVisible();
+  const nav = page.getByRole('navigation', { name: 'Pagination' });
+  await expect(nav).toBeVisible();
+  const field = (await picker.boundingBox())!;
+  const buttons = (await nav.boundingBox())!;
+  expect(field.y).toBeGreaterThan((await first.boundingBox())!.y);
+  expect(field.x + field.width).toBeLessThanOrEqual(buttons.x);
+  expect(Math.abs(field.y + field.height / 2 - buttons.y - buttons.height / 2)).toBeLessThan(2);
+}
+
+async function checkCompareToolbar(page: Page) {
+  const header = [button(page, 'Cards'), button(page, 'List'), button(page, 'Back to scores')];
+  const filters = [
+    page.getByRole('searchbox', { name: 'Search comparisons' }),
+    page.getByLabel('First player'),
+    page.getByLabel('Second player'),
+    page.getByLabel('Mode', { exact: true }),
+  ];
+  for (const group of [header, filters]) {
+    await group[0]!.focus();
+    let prior = (await group[0]!.boundingBox())!;
+    for (const next of group.slice(1)) {
+      await page.keyboard.press('Tab');
+      await expect(next).toBeFocused();
+      const box = (await next.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(prior.x + prior.width);
+      expect(Math.abs(box.y - prior.y)).toBeLessThan(6);
+      prior = box;
+    }
+  }
+  const search = (await filters[0]!.boundingBox())!;
+  expect(search.width).toBeGreaterThan((await filters[1]!.boundingBox())!.width);
+  const back = (await header[2]!.boundingBox())!;
+  const mode = (await filters[3]!.boundingBox())!;
+  expect(Math.abs(back.x + back.width - mode.x - mode.width)).toBeLessThan(2);
+}
+
 async function checkPageSizes(page: Page, results: Locator) {
   await expect(size(page)).toHaveValue('20');
   await expect(results).toHaveCount(20);
+  await checkFooter(page, results.first());
   await expect(page.getByText(/1–20 of 55\b/)).toBeVisible();
   await expect(size(page).getByRole('option')).toHaveText(
     [10, 20, 30, 40, 50].map((count) => count + ' per page'),
@@ -98,7 +141,8 @@ async function checkNarrow(page: Page) {
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBeLessThanOrEqual(375);
-  await expect(size(page)).toBeVisible();
+  await size(page).scrollIntoViewIfNeeded();
+  await expect(size(page)).toBeInViewport({ ratio: 1 });
 }
 
 for (const host of ['toolbox', 'standalone'] as const) {
@@ -106,7 +150,20 @@ for (const host of ['toolbox', 'standalone'] as const) {
     host + ' · Retry pages suggestions, separates SS from PP and keeps pins in place',
     async ({ page }) => {
       await openScores(page, host);
+      await checkFooter(
+        page,
+        page.getByRole('article').first(),
+        page.getByLabel('Scores per page'),
+      );
       await button(page, 'Retry list').click();
+      const help = button(page, 'How retry recommendations work');
+      await help.press('Enter');
+      const guide = page.getByRole('dialog', { name: 'How retry recommendations work' });
+      await expect(guide).toContainText('estimated PP gain');
+      await expect(guide).toContainText('99% accuracy');
+      await expect(guide).toContainText('70th percentile');
+      await page.keyboard.press('Escape');
+      await expect(help).toBeFocused();
       const suggestions = page.getByRole('button', { name: /^Pin .* · Expert$/ });
       await checkPageSizes(page, suggestions);
       const inspect = button(page, 'Inspect Orbit 55 · Expert');
@@ -120,6 +177,7 @@ for (const host of ['toolbox', 'standalone'] as const) {
 
       await button(page, 'SS').click();
       await expect(suggestions).toHaveCount(1);
+      await expect(size(page)).toHaveValue('50');
       await expect(button(page, 'Pin Almost perfect · Expert')).toBeVisible();
       await button(page, 'PP').click();
       await expect(suggestions).toHaveCount(50);
@@ -163,6 +221,17 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await expect(button(page, 'Cards')).toHaveAttribute('aria-pressed', 'true');
       await expect(aki).toContainText(lead);
       await expect(noa).not.toContainText(anyLead);
+      await checkCompareToolbar(page);
+      await expect(noa.getByText('10 Feb 2025')).toBeVisible();
+      await expect(aki).not.toContainText('10 Feb 2025');
+      await expect(aki).toContainText(/\d\d [A-Za-z]+ \d{4}/);
+      await expect(cards.first()).not.toContainText(/Player [12]/);
+      const search = page.getByRole('searchbox', { name: 'Search comparisons' });
+      await search.fill('no matches here');
+      await expect(page.getByText('No comparisons', { exact: true })).toBeVisible();
+      await expect(size(page)).toHaveValue('20');
+      await search.fill('');
+      await expect(cards).toHaveCount(20);
       for (const title of ['Orbit 02', 'Orbit 03']) {
         const neutral = page.getByRole('article', { name: title + ' · Expert' });
         await expect(neutral.getByRole('button')).toHaveCount(2);
@@ -170,13 +239,16 @@ for (const host of ['toolbox', 'standalone'] as const) {
       }
       await page.getByLabel('First player').selectOption('name:noa');
       await expect(page.getByLabel('Second player')).toHaveValue('name:aki');
-      await expect(aki).toContainText('Player 2');
+      await expect(noa.getByText('10 Feb 2025')).toBeVisible();
+      await expect(aki).not.toContainText('10 Feb 2025');
+      expect((await noa.boundingBox())!.x).toBeLessThan((await aki.boundingBox())!.x);
       await expect(aki).toContainText(lead);
       await expect(noa).not.toContainText(anyLead);
       await button(page, 'Include unmatched').click();
       const solo = page.getByRole('article', { name: 'Almost perfect · Expert' });
       await expect(solo.getByRole('button')).toHaveCount(1);
       await expect(solo).not.toContainText(anyLead);
+      await expect(solo.getByText(/^\d\d [A-Za-z]+ \d{4}$/)).toHaveCount(1);
       await button(page, 'Show shared only').click();
       await checkPageSizes(page, cards);
 
@@ -192,6 +264,7 @@ for (const host of ['toolbox', 'standalone'] as const) {
       const table = page.getByRole('table', { name: 'Player comparisons' });
       await expect(table.getByRole('row')).toHaveCount(6);
       await expect(table).toContainText('Orbit 55');
+      await checkFooter(page, table);
       await expect(page.getByText(/51–55 of 55\b/)).toBeVisible();
       await button(page, 'Previous page').click();
       await expect(table.getByRole('row')).toHaveCount(51);

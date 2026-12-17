@@ -4,15 +4,12 @@
     AppShell,
     playback,
     Button,
-    Dialog,
     Icon,
     Layout,
-    Note,
     PageHeader,
     RailGroup,
     RailItem,
     screenHistory,
-    StateView,
     ToolCard,
     LabelValue,
   } from '@osu-toolbox/ui';
@@ -208,24 +205,8 @@
   {#if view}
     <Layout kind="center">
       <LabelValue size="tiny" tone="muted">
-        {view.sample
-          ? 'Fictional sample'
-          : view.kind === 'closed'
-            ? 'Read-only library'
-            : 'Local library ready'}
+        {view.sample ? 'Fictional sample' : 'Local library ready'}
       </LabelValue>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Close library"
-        title="Close library"
-        disabled={!!session.busy}
-        onclick={() => {
-          session.close();
-        }}
-      >
-        <Icon name="X" size={14} />
-      </Button>
     </Layout>
   {/if}
 {/snippet}
@@ -240,28 +221,28 @@
       title="Explore scores"
       description="Browse your local plays from osu!stable and osu!lazer."
     />
-    {#if view}<StateView
-        title="No saved scores"
-        description="Import an installation or choose another library."
-      />{/if}
     <ToolCard
-      title={library ? 'Open your scores' : 'Explore a sample library'}
+      title={view ? 'No saved scores' : library ? 'Open your scores' : 'Explore a sample library'}
       icon="ChartNoAxesCombined"
-      description={library
-        ? 'Import from your game folders, or open a closed Score Explorer library read-only.'
-        : 'Try fictional scores. Local imports are available in the desktop app.'}
+      description={view
+        ? 'Add a game folder and scan it to see your plays here.'
+        : library
+          ? 'Reopen your saved scores without scanning again. If this is your first visit, import scores from your game folders.'
+          : 'Try fictional scores. Local imports are available in the desktop app.'}
     >
       {#snippet actions()}
         {#if library}
-          <Button onclick={() => session.showSettings()} disabled={!!session.busy}>
-            <Icon name="ListPlus" />Import scores
-          </Button>
+          {#if !view}
+            <Button disabled={!!session.busy} onclick={() => session.open('managed')}>
+              <Icon name="Disc3" />Open imported scores
+            </Button>
+          {/if}
           <Button
-            variant="outline"
+            variant={view ? 'default' : 'outline'}
+            onclick={() => session.showSettings()}
             disabled={!!session.busy}
-            onclick={() => session.open('closed')}
           >
-            <Icon name="FolderOpen" />Open library
+            <Icon name="ListPlus" />Import scores
           </Button>
         {/if}
         <Button
@@ -273,28 +254,6 @@
         </Button>
       {/snippet}
     </ToolCard>
-    {#if library}
-      <Layout kind="row">
-        <Button variant="outline" disabled={!!session.busy} onclick={() => session.open('managed')}>
-          Open imported scores
-        </Button>
-        <Dialog
-          trigger="Find my library"
-          title="Where to look"
-          icon="Info"
-          description="First close the original Score Explorer so it can finish saving."
-        >
-          <p>
-            On Windows, paste %LOCALAPPDATA%&#92;dev.score-explorer.desktop into the file picker and
-            choose library.sqlite.
-          </p>
-          <Note>
-            Open the original file in place. This reader supports up to 100,000 records in a closed
-            database of up to 512 MiB.
-          </Note>
-        </Dialog>
-      </Layout>
-    {/if}
   {/if}
 {/snippet}
 {#if visible}

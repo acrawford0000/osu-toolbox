@@ -177,17 +177,13 @@
     </Panel>
     <Panel title="Score library" icon="Disc3">
       <Note>
-        Your library is this app’s local index of scores from every folder you scan. Each play
-        appears once. To view an older Score Explorer database in read-only mode, close the original
-        app and use
-        <strong>Open library</strong> to choose library.sqlite.
+        Your library is a local index of scores from all scanned folders. Linked stable and lazer
+        copies of the same play appear once. Closing the library keeps your scores and folders.
+        Choose <strong>Open imported scores</strong> to return without scanning again.
       </Note>
-      <Layout kind="row">
+      {#if session.current?.kind !== 'managed'}
         <Button {disabled} onclick={() => session.open('managed')}>Open imported scores</Button>
-        <Button {disabled} variant="outline" onclick={() => session.open('closed')}>
-          Open library
-        </Button>
-      </Layout>
+      {/if}
       {#if session.current?.kind === 'managed'}
         <strong>Performance calculator</strong>
         <Layout kind="row">
@@ -202,16 +198,18 @@
             </Button>
           {/each}
         </Layout>
-      {:else}
-        <Note>Open imported scores to group previous usernames under one display name.</Note>
       {/if}
       {#if session.current}<Button {disabled} variant="outline" onclick={() => session.close()}>
-          Close library
+          {session.current.sample ? 'Close sample' : 'Close library'}
         </Button>{/if}
     </Panel>
   </Layout>
   {#if session.current?.kind === 'managed'}
     <PlayerNames {session} summary={session.current.summary} />
   {/if}
+{:else if session.current?.sample}
+  <Panel title="Sample scores" icon="Disc3">
+    <Button {disabled} variant="outline" onclick={() => session.close()}>Close sample</Button>
+  </Panel>
 {/if}
 <ApiSettings />

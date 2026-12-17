@@ -26,16 +26,31 @@ test('compact launcher keeps focus during a background library load', async ({ p
       isTauri: true,
       __TAURI_INTERNALS__: {
         invoke(command: string) {
-          if (command !== 'choose_scores') throw Error('Unexpected command');
+          if (command === 'score_progress')
+            return Promise.resolve({
+              scan: { phase: 'idle' },
+              calculation: { running: false, updates: [] },
+            });
+          if (command === 'score_prioritize') return Promise.resolve();
+          if (command === 'score_replays')
+            return Promise.resolve({ available: [], warning: false });
+          if (command !== 'score_snapshot') throw Error('Unexpected command');
           return new Promise((resolve) => {
-            window.addEventListener('finish-read', () => resolve([play]), { once: true });
+            const scores = [
+              { ...play, mapHash: 'a'.repeat(32), status: 'Ready', hasArtwork: false },
+            ];
+            window.addEventListener(
+              'finish-read',
+              () => resolve(new TextEncoder().encode(JSON.stringify({ scores })).buffer),
+              { once: true },
+            );
           });
         },
       },
     });
   }, sample()[4]!);
   await start(page, 'toolbox');
-  await button(page, 'Open library').click();
+  await button(page, 'Open imported scores').click();
   await expect(button(page, 'Cancel')).toBeVisible();
   await page.getByRole('link', { name: 'Back to Toolbox' }).click();
   const open = page.getByRole('link', { name: 'Open Score Explorer' });
@@ -149,7 +164,8 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await expect(page.getByRole('table', { name: 'Player comparisons' })).toContainText(
         'Afterglow',
       );
-      await button(page, 'Close library').click();
+      await button(page, 'Library & settings').click();
+      await button(page, 'Close sample').click();
       await expect(button(page, 'Try sample')).toBeVisible();
     },
   );
@@ -193,7 +209,8 @@ for (const host of ['toolbox', 'standalone'] as const) {
     ).toHaveAttribute('aria-sort', 'ascending');
   });
   test(
-    host + ' · picker cancellation, replacement error, retry and an empty library',
+    host +
+      ' · managed scores reopen without picking files, support retry and ignore cancelled reads',
     async ({ page }) => {
       const score = {
         ...sample()[4]!,
@@ -202,32 +219,56 @@ for (const host of ['toolbox', 'standalone'] as const) {
         modsDisplay: 'M'.repeat(64),
         accuracy: null,
         pp: null,
+        mapHash: 'b'.repeat(32),
+        status: 'Ready',
+        hasArtwork: false,
       };
       await page.addInitScript((play) => {
         let n = 0;
-        let complete: (value: unknown) => void;
+        const snapshot = (scores: unknown[]) =>
+          new TextEncoder().encode(JSON.stringify({ scores })).buffer;
+        const commands: string[] = [];
         Object.assign(window, {
           isTauri: true,
+          scoreCommands: commands,
           __TAURI_INTERNALS__: {
             invoke: async (command: string) => {
-              if (command === 'cancel_scores') {
-                complete([play]);
-                return;
-              }
-              if (command !== 'choose_scores') throw Error('Unexpected command');
-              switch (n++) {
-                case 0:
-                  return [play];
-                case 1:
-                  return null;
-                case 2:
-                  throw 'The library may be in use.';
-                case 3:
-                  return new Promise((resolve) => {
-                    complete = resolve;
-                  });
-                default:
+              commands.push(command);
+              switch (command) {
+                case 'score_progress':
+                  return { scan: { phase: 'idle' }, calculation: { running: false, updates: [] } };
+                case 'score_prioritize':
+                  return;
+                case 'score_replays':
+                  return { available: [], warning: false };
+                case 'score_sources':
                   return [];
+                case 'osu_api_status':
+                  return {
+                    saved: false,
+                    clientId: '',
+                    enabled: false,
+                    connected: false,
+                    message: '',
+                  };
+                case 'score_snapshot':
+                  switch (n++) {
+                    case 0:
+                      throw 'The library may be in use.';
+                    case 1:
+                      return new Promise((resolve) =>
+                        window.addEventListener('finish-read', () => resolve(snapshot([play])), {
+                          once: true,
+                        }),
+                      );
+                    case 2:
+                    case 3:
+                      return snapshot([play]);
+                    default:
+                      return snapshot([]);
+                  }
+                default:
+                  throw Error('Unexpected command ' + command);
               }
             },
           },
@@ -235,29 +276,46 @@ for (const host of ['toolbox', 'standalone'] as const) {
       }, score);
       await page.setViewportSize({ width: 480, height: 720 });
       await start(page, host);
-      await page.getByRole('button', { name: 'Open library' }).click();
-      await page.getByRole('button', { name: 'Table', exact: true }).click();
+      await expect(button(page, 'Open library')).toHaveCount(0);
+      await button(page, 'Try sample').click();
+      await page.getByRole('searchbox').fill('glow');
+      const open = button(page, 'Open imported scores');
+      await open.click();
+      await expect(page.getByRole('alert')).toContainText('may be in use');
+      await expect(page.getByRole('searchbox')).toHaveValue('glow');
+      await button(page, 'Try again').click();
+      await button(page, 'Cancel').click();
+      await page.evaluate(() => window.dispatchEvent(new Event('finish-read')));
+      await expect(open).toBeEnabled();
+      await expect(page.getByRole('searchbox')).toHaveValue('glow');
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      await open.click();
+      await button(page, 'Table').click();
       const table = page.getByRole('table', { name: 'Matching scores' });
       await expect(table).toContainText('osu!mania');
       await expect(table).toContainText('—');
       await page.getByRole('searchbox').fill('TTT');
-      const change = page.getByRole('button', { name: 'Change library' });
-      await change.click();
-      await expect(table).toBeVisible();
-      await change.click();
-      await expect(page.getByRole('alert')).toContainText('may be in use');
-      await expect(page.getByRole('searchbox')).toHaveValue('TTT');
-      await page.getByRole('button', { name: 'Try again' }).click();
-      await page.getByRole('button', { name: 'Cancel' }).click();
-      await expect(page.getByRole('searchbox')).toHaveValue('TTT');
-      await expect(page.getByRole('alert')).toHaveCount(0);
       await page.getByRole('button', { name: /^Inspect / }).click();
       const dialog = page.getByRole('dialog');
       await expect(dialog).toContainText('MAX');
       expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       await page.keyboard.press('Escape');
-      await change.click();
+      await expect(button(page, 'Close library')).toHaveCount(0);
+      const settings = button(page, 'Library & settings');
+      await button(page, 'Open navigation').click();
+      await settings.click();
+      await button(page, 'Close library').click();
+      await open.click();
+      await expect(table).toContainText('osu!mania');
+      await button(page, 'Open navigation').click();
+      await settings.click();
+      await button(page, 'Close library').click();
+      await open.click();
       await expect(page.getByText('No saved scores')).toBeVisible();
+      const commands = await page.evaluate(() => Reflect.get(window, 'scoreCommands') as string[]);
+      expect(commands.filter((c) => c === 'score_snapshot')).toHaveLength(5);
+      expect(commands).not.toContain('choose_scores');
+      expect(commands).not.toContain('score_scan');
     },
   );
 }
@@ -339,8 +397,6 @@ async function importedNames(page: Page, empty = false) {
                 return [{ id: 'fixture', kind: 'stable', path: 'D:/fixture', available: true }];
               case 'score_progress':
                 return { scan: { phase: 'idle' }, calculation: { running: false, updates: [] } };
-              case 'choose_scores':
-                return scores;
               case 'score_snapshot':
                 return new TextEncoder().encode(JSON.stringify({ scores })).buffer;
               case 'score_prioritize':
@@ -430,14 +486,17 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await button(page, 'Rescan').click();
       await button(page, 'Rescan now').click();
       await expect(cards).toHaveCount(4);
+      await expect(button(page, 'Close library')).toHaveCount(0);
+      await settings.click();
       await button(page, 'Close library').click();
-      await button(page, 'Open library').click();
-      await player.selectOption('name:noa');
-      await expect(cards).toHaveCount(3);
+      await expect(button(page, 'Open library')).toHaveCount(0);
+      await button(page, 'Open imported scores').click();
+      await expect(cards).toHaveCount(6);
+      await expect(player.getByRole('option', { name: 'Noa' })).toHaveCount(0);
+      await settings.click();
       await button(page, 'Close library').click();
       await button(page, 'Try sample').click();
       await expect(player.getByRole('option', { name: 'Noa' })).toHaveCount(1);
-      await button(page, 'Close library').click();
       await button(page, 'Open imported scores').click();
       await expect(cards).toHaveCount(6);
       await settings.click();

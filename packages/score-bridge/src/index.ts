@@ -11,8 +11,6 @@ async function bytes(command: string, args?: Record<string, unknown>) {
 
 export const library: Desktop | undefined = isTauri()
   ? {
-      open: () => invoke('choose_scores'),
-      cancel: () => invoke('cancel_scores'),
       sources: () => invoke('score_sources'),
       detect: () => invoke('score_detect_sources'),
       addDetected: (id) => invoke('score_add_detected', { id }),

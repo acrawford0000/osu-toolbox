@@ -13,8 +13,8 @@
     Table,
   } from '@osu-toolbox/ui';
   import { formatMetric, modDescription, scoreMods, type Score } from '@osu-toolbox/score-queries';
-  import type { Workspace } from './workspace.svelte';
-  import { acc, modes, pp } from './play';
+  import { resultSizes, type Workspace } from './workspace.svelte';
+  import { acc, day, modes, pp } from './play';
 
   let { view, search = $bindable(null) }: { view: Workspace; search?: HTMLInputElement | null } =
     $props();
@@ -42,13 +42,13 @@
     return value != null && Number.isFinite(value) ? Number(oneDecimal.format(value)) : null;
   }
 
-  function side(name: string, label: string, score?: Score, opponent?: Score) {
-    if (!score) return { name, label, empty: 'No matching play' };
+  function side(name: string, score?: Score, opponent?: Score) {
+    if (!score) return { name, empty: 'No matching play' };
     const own = displayed(score.pp);
     const other = displayed(opponent?.pp);
     return {
       name,
-      label,
+      label: day(score),
       lead:
         own !== null && other !== null && own > other ? '+' + pp(own - other) + ' pp' : undefined,
       metrics: [
@@ -79,8 +79,8 @@
         src={view.artwork[score.id] ?? (row.b && view.artwork[row.b.id])}
         tag={scoreMods(score)}
         tagTitle={modDescription(score)}
-        left={side(left, 'Player 1', row.a, row.b)}
-        right={side(right, 'Player 2', row.b, row.a)}
+        left={side(left, row.a, row.b)}
+        right={side(right, row.b, row.a)}
       >
         {#snippet meta()}
           <LabelValue tone="muted"><Icon name="Star" size={14} /></LabelValue>
@@ -91,25 +91,49 @@
   {/each}
 {/snippet}
 
+{#snippet pagination()}
+  <Pager
+    page={result?.page ?? 0}
+    size={view.compareSize}
+    pageSize={{ choices: resultSizes, change: (size) => view.changeResultSize(size) }}
+    total={result?.total ?? 0}
+    noun="comparisons"
+    change={(page) => view.refresh(page)}
+  />
+{/snippet}
+
 {#if choices.length < 2}
   <StateView
     title="Two players needed"
     description="Import scores from another player to compare their best plays."
   />
+  {@render pagination()}
 {:else}
   <ComparisonPanel
+    {pagination}
     label={view.compareList ? 'Comparison results' : 'Player comparisons'}
     busy={view.loading}
     pageKey={result?.rows[0]?.key}
   >
     {#snippet controls()}
+      <Field
+        compact
+        label="Search comparisons"
+        type="search"
+        placeholder="Search songs, artists, difficulties, mappers…"
+        shortcut="/"
+        bind:ref={search}
+        bind:value={() => view.filters.search, (search) => view.patch({ search }, true)}
+      />
       <Select
+        compact
         label="First player"
         icon="UserRound"
         options={choices}
         bind:value={() => view.filters.player, switchPlayer}
       />
       <Select
+        compact
         label="Second player"
         icon="UserRound"
         options={choices.filter((p) => p.value !== view.filters.player)}
@@ -122,17 +146,10 @@
         }
       />
       <Select
+        compact
         label="Mode"
         options={modes}
         bind:value={() => view.filters.mode, (mode) => view.patch({ mode })}
-      />
-      <Field
-        label="Search comparisons"
-        type="search"
-        placeholder="Search songs, artists, difficulties…"
-        shortcut="/"
-        bind:ref={search}
-        bind:value={() => view.filters.search, (search) => view.patch({ search }, true)}
       />
     {/snippet}
     {#snippet summary()}
@@ -210,16 +227,5 @@
         {/snippet}
       </StateView>
     {/if}
-    {#snippet pagination()}
-      {#if result?.total}
-        <Pager
-          page={result.page}
-          size={view.compareSize}
-          total={result.total}
-          noun="comparisons"
-          change={(page) => view.refresh(page)}
-        />
-      {/if}
-    {/snippet}
   </ComparisonPanel>
 {/if}

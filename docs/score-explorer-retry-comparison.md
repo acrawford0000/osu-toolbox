@@ -2,6 +2,8 @@
 
 **Approved December 17, 2026.** Use [A for Retry](score-explorer-design/retry-A.png) and [C for Compare](score-explorer-design/compare-C.png). The user asked for the [winning card treatment from B](score-explorer-design/compare-B.png) and left the choice of compact layout to us. Keep C’s single cover and short side-by-side cards. Replace its separate difference column with a positive PP lead on the winning player’s card only. Keep ties, missing PP and unmatched plays neutral.
 
+**Control placement update.** The user moved page size to the bottom beside pagination. Use the shared pager across Score Explorer and keep the separate sizing preferences. In the Compare header, keep Cards and List together immediately to the left of Back to scores. Keep Back to scores last in visual and keyboard order on every subpage. Each Compare card shows the score’s UTC date in the small label at top right. Leave that space empty for unmatched plays. Match Explore’s compact toolbar in both visual and keyboard order. Put Search first, both players next and Mode last. The question mark beside Recommendations opens a guide to PP and SS eligibility, ranking and the difficulty limit.
+
 ## What to preserve
 
 The [original retry algorithm](https://github.com/acrawford0000/osu-score-explorer/blob/d4c00c27cd1f25ef6381ce60372a4c1c0f4d4a8c/src/lib/retry.ts) already has a [local query implementation](../packages/score-queries/src/retry.ts). It ranks near misses by the player's recent performance, mod family, repeat attempts, difficulty, misses, precision, combo and potential gain. The [workspace](../modules/score-explorer/src/workspace.svelte.ts) now requests a page of ranked suggestions alongside the saved targets. Both Compare presentations use the same paired query.

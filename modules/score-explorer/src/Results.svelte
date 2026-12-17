@@ -17,7 +17,7 @@
   } from '@osu-toolbox/ui';
   import { type Score } from '@osu-toolbox/score-queries';
   import type { LibrarySession } from './library.svelte';
-  import { resultSizes, type Workspace } from './workspace.svelte';
+  import type { Workspace } from './workspace.svelte';
   import { pp, acc, modes } from './play';
   import Actions from './Actions.svelte';
   import Filters from './Filters.svelte';
@@ -26,7 +26,6 @@
   import Retry from './Retry.svelte';
   import Compare from './Compare.svelte';
   let modal = $state<Modal>();
-  const sizes = resultSizes.map((size) => ({ value: String(size), label: size + ' per page' }));
   async function step(delta: number) {
     await view.step(delta);
     await tick();
@@ -109,7 +108,7 @@
     {#if view.section === 'scores'}
       <Actions {session} {view} />
     {:else}
-      <Layout kind="row">
+      <Layout kind="actions">
         {#if view.section === 'retry'}
           <Select
             compact
@@ -124,17 +123,7 @@
             options={modes.slice(1)}
             bind:value={() => view.filters.mode, (mode) => view.patch({ mode })}
           />
-        {/if}
-        <Button variant="outline" onclick={() => view.sectionTo('scores')}>
-          <Icon name="ArrowLeft" />Back to scores
-        </Button>
-        {#if view.section === 'compare'}
-          <Select
-            compact
-            label="Results per page"
-            options={sizes}
-            bind:value={() => String(view.compareSize), (v) => view.changeResultSize(Number(v))}
-          />
+        {:else if view.section === 'compare'}
           <Layout kind="group">
             <Button
               size="sm"
@@ -154,6 +143,9 @@
             </Button>
           </Layout>
         {/if}
+        <Button variant="outline" onclick={() => view.sectionTo('scores')}>
+          <Icon name="ArrowLeft" />Back to scores
+        </Button>
       </Layout>
     {/if}
   {/snippet}
@@ -202,7 +194,7 @@
 {:else if view.section === 'scores'}
   <Plays {view} reset={() => filters?.reset()} />
 {:else if view.section === 'retry'}
-  <Retry {view} {sizes} />
+  <Retry {view} />
 {:else if view.section === 'compare'}
   <Compare {view} bind:search />
 {:else}

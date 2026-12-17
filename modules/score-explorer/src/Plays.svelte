@@ -20,7 +20,7 @@
     type Score,
   } from '@osu-toolbox/score-queries';
   import { acc, pp, sources, day, combo } from './play';
-  import type { Workspace } from './workspace.svelte';
+  import { pageSizes, type Workspace } from './workspace.svelte';
   let { view, reset }: { view: Workspace; reset: () => void } = $props();
 
   let result = $derived(view.result);
@@ -70,13 +70,7 @@
     </Button>
   {:else}
     <Text size="tiny" tone="muted">
-      {view.checking
-        ? 'Checking…'
-        : view.replayWarning
-          ? 'Unverified'
-          : view.kind === 'closed'
-            ? 'Read-only'
-            : 'No replay'}
+      {view.checking ? 'Checking…' : view.replayWarning ? 'Unverified' : 'No replay'}
     </Text>
   {/if}
 {/snippet}
@@ -84,6 +78,11 @@
   {#if result}<Pager
       page={view.page}
       size={view.size}
+      pageSize={{
+        choices: pageSizes,
+        label: 'Scores per page',
+        change: (size) => view.changeSize(size),
+      }}
       total={result.total}
       change={(n) => view.refresh(n)}
       noun="plays"
@@ -121,6 +120,7 @@
   >
     {#snippet action()}<Button onclick={reset}>Reset filters</Button>{/snippet}
   </StateView>
+  {@render page()}
 {:else if view.table}
   <Layout kind="frame">
     <Table.Root density="compact" aria-label="Matching scores">

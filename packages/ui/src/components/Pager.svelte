@@ -2,19 +2,25 @@
   import { tick } from 'svelte';
   import { Button } from './ui/button';
   import Icon from './Icon.svelte';
+  import Select from './Select.svelte';
   let {
     page,
     size,
     total,
     change,
     noun = 'items',
+    pageSize,
   }: {
     page: number;
     size: number;
     total: number;
     change: (index: number) => Promise<void>;
     noun?: string;
+    pageSize?: { choices: readonly number[]; change: (size: number) => void; label?: string };
   } = $props();
+  let sizes = $derived(
+    pageSize?.choices.map((count) => ({ value: String(count), label: count + ' per page' })),
+  );
   let pages = $derived(Math.ceil(total / size));
   let numbers = $derived(
     Array.from(
@@ -33,11 +39,24 @@
   }
 </script>
 
-<div class="flex flex-wrap items-center justify-between gap-1 text-muted-foreground text-[13px]">
-  <span aria-live="polite">
+<div
+  class={[
+    'flex flex-wrap items-center text-muted-foreground text-[13px]',
+    pageSize ? 'justify-end gap-x-3 gap-y-2' : 'justify-between gap-1',
+  ]}
+>
+  <span aria-live="polite" class={{ 'mr-auto': !!pageSize }}>
     {total ? page * size + 1 : 0}–{Math.min((page + 1) * size, total)} of {total.toLocaleString()}
     {noun}
   </span>
+  {#if pageSize}
+    <Select
+      compact
+      label={pageSize.label ?? 'Results per page'}
+      options={sizes}
+      bind:value={() => String(size), (value) => pageSize?.change(Number(value))}
+    />
+  {/if}
   {#if pages > 1}
     <nav aria-label="Pagination" class="flex items-center flex-wrap gap-0.5">
       <Button
