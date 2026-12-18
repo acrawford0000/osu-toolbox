@@ -69,6 +69,37 @@ fn preview_and_adopt_preserve_both_originals_and_live_wal() -> Test {
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn shared_sqlite_opens_through_system_temp_but_refuses_custom_links() -> Test {
+    // /tmp is an OS alias on macOS. SQLite's NOFOLLOW needs /private/tmp.
+    let tmp = tempfile::tempdir_in("/tmp")?;
+    let shared = tmp.path().join("suite");
+    let first = Profile::open_suite(&shared, &[])?;
+    assert_eq!(first.database(), first.database().canonicalize()?);
+    let game = tmp.path().join("stable");
+    common::fixture(&game, 1)?;
+    first.add(Installation::Stable(&game, None))?;
+    first.scan(Scan::Incremental)?;
+    first.wait_for_calculator()?;
+    drop(first);
+    assert!(Profile::history_status(&shared, &[])?.ready);
+    let second = Profile::open_suite(&shared, &[])?;
+    assert_eq!(
+        history(&second)?["scores"].as_array().map(Vec::len),
+        Some(1)
+    );
+    second.cached_pattern_tags()?;
+
+    let alias = tmp.path().join("user-link");
+    std::os::unix::fs::symlink(&shared, &alias)?;
+    assert!(matches!(
+        Profile::open_suite(&alias, &[]),
+        Err(Error::Unmanaged)
+    ));
+    Ok(())
+}
+
 #[test]
 fn settings_first_and_newer_schema_are_safe() -> Test {
     let tmp = tempdir()?;

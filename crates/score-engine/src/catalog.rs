@@ -28,9 +28,15 @@ fn checked_path(home: &Path) -> Result<PathBuf, Error> {
 }
 
 pub(super) fn database_path(home: &Path, file: &str) -> Result<PathBuf, Error> {
-    if !osu_media::pinned_directory(home) {
+    // SQLite NOFOLLOW rejects symlinks in parent components too. Resolve
+    // trusted OS aliases (e.g. macOS /var -> /private/var) on the directory
+    // only, then check the database and sidecars under that same root.
+    if !home.is_absolute() {
         return Err(Error::Unmanaged);
     }
+    let home = osu_media::directory(home)
+        .filter(|resolved| osu_media::matches_directory(resolved, home))
+        .ok_or(Error::Unmanaged)?;
     for suffix in ["", "-wal", "-shm", "-journal"] {
         let name = format!("{file}{suffix}");
         match home.join(&name).symlink_metadata() {

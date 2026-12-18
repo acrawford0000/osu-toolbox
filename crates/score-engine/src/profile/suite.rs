@@ -43,6 +43,9 @@ fn bootstrap(shared: &Path) -> Result<File, Error> {
         return Err(Error::Unmanaged);
     }
     fs::create_dir_all(shared)?;
+    if !osu_media::pinned_directory(shared) {
+        return Err(Error::Unmanaged);
+    }
     let until = Instant::now() + Duration::from_secs(4);
     loop {
         match named_lock(shared, "bootstrap.lock") {
@@ -239,7 +242,7 @@ fn publish(shared: &Path, source: Option<&Connection>) -> Result<PathBuf, Error>
         return Err(Error::Busy);
     }
     fs::rename(staging.path().join(DIRECTORY), &target)?;
-    Ok(target.join("library.sqlite"))
+    catalog::database_path(&target, "library.sqlite")
 }
 
 pub(super) fn version(db: &Connection) -> Result<i64, Error> {

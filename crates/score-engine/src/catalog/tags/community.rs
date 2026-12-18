@@ -116,10 +116,10 @@ fn snapshot(
     deadline: Instant,
     cancel: &mut impl FnMut() -> bool,
 ) -> Option<Snapshot> {
-    if !osu_media::pinned_directory(root) || !isolated(root) {
+    let path = crate::catalog::database_path(root, "online.db").ok()?;
+    if !isolated(root) {
         return None;
     }
-    let path = root.join("online.db");
     let handle = osu_media::open_file(&path).ok()?;
     let len = handle.metadata().ok()?.len();
     if !(512..=2 << 30).contains(&len) {
