@@ -5,6 +5,7 @@ import { Worker } from 'node:worker_threads';
 import {
   defaultFilters,
   emptyRetryList,
+  type ScoreMapData,
   type ScoreReply,
   type ScoreRequest,
 } from '../src/index.ts';
@@ -57,6 +58,27 @@ test(
     assert.ok('error' in unknown);
     const lookup = await send({ id: 5, method: 'lookup', args: [['demo-0']] });
     assert.deepEqual(lookup, { id: 5, value: [rows[0]] });
+
+    const atlas = await send({ id: 10, method: 'scoreMap', args: [true] });
+    assert.ok('value' in atlas);
+    const data = atlas.value as ScoreMapData;
+    assert.deepEqual(
+      data.ids,
+      rows.map((row) => row.id),
+    );
+    assert.ok(data.x instanceof Float32Array);
+    assert.equal('scores' in data, false);
+    const matching = await send({
+      id: 11,
+      method: 'mapMatches',
+      args: [{ search: 'Blue Zenith', mode: '', player: '', estimated: false }],
+    });
+    const attempts = await send({ id: 12, method: 'mapAttempts', args: ['demo-0'] });
+    const expected = Uint32Array.from(rows.keys())
+      .filter((i) => rows[i]!.mapHash === rows[0]!.mapHash)
+      .sort((a, b) => Date.parse(rows[b]!.date) - Date.parse(rows[a]!.date));
+    assert.deepEqual(matching, { id: 11, value: expected });
+    assert.deepEqual(attempts, { id: 12, value: expected });
 
     const retry = await send({
       id: 9,

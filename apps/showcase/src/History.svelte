@@ -7,6 +7,9 @@
     AudioPlayer,
     Checkbox,
     ConnectionGraph,
+    AtlasWorkspace,
+    PointAtlas,
+    type AtlasData,
     HistoryChart,
     Identity,
     Layout,
@@ -21,6 +24,25 @@
     { id: 'west', label: 'West', value: 9, detail: 'West observations' },
   ];
   let center = $state.raw(groups[0]!);
+  const points: AtlasData = {
+    width: 420,
+    height: 260,
+    x: Float32Array.of(114, 250, 310, 187),
+    y: Float32Array.of(100, 146, 106, 174),
+    group: Uint16Array.of(0, 1, 1, 0),
+    tone: Uint8Array.of(1, 4, 4, 1),
+    regions: [
+      { mode: 'Sample', label: 'West', count: 2, x: 140, y: 120, width: 140, height: 138 },
+      { mode: 'Sample', label: 'East', count: 2, x: 280, y: 120, width: 150, height: 135 },
+    ],
+    districts: [
+      { path: 'M55 110L164 57L210 120L211 200L120 214Z', tone: 1, region: 0 },
+      { path: 'M210 120L164 57L280 36L360 128L271 199L211 200Z', tone: 4, region: 1 },
+    ],
+    landmarks: groups.map((g, index) => ({ index, label: g.label })),
+  };
+  const matches = Uint32Array.of(0, 1, 2, 3);
+  let observation = $state(0);
   const dates = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((day) => Date.UTC(2026, 0, day + 1));
   let selected = $state('count');
   let lines = $state.raw(
@@ -91,7 +113,7 @@
   title="Recorded values"
   description="A detail view can open without changing the results layout."
 >
-  <Identity name="North" description="Example observation" />
+  <Identity name={groups[observation]!.label} description="Example observation" />
 </Modal>
 {@render events()}
 <ConnectionGraph
@@ -100,3 +122,15 @@
   neighbors={groups.filter((g) => g !== center)}
   select={(id) => (center = groups.find((g) => g.id === id)!)}
 />
+<AtlasWorkspace>
+  <PointAtlas
+    label="Observations"
+    data={points}
+    {matches}
+    selected={observation}
+    caption={groups[observation]!.label}
+    onselect={(index) => (observation = index)}
+    onopen={() => (open = true)}
+  />
+  <Button variant="outline" onclick={() => (open = true)}>Open {groups[observation]!.label}</Button>
+</AtlasWorkspace>

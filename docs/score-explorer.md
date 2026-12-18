@@ -27,6 +27,14 @@ Use the selector beside the page numbers to adjust the page size. Explore starts
 
 **Compare players** puts search first, then the two players and the mode. Cards show the date of each play in UTC and the PP lead on the higher-scoring side. Switch to List for more rows. Retry and Compare each start at 20 results, with choices from 10 to 50 in steps of 10 beside the page numbers.
 
+## Score map
+
+In the sidebar below **Retry list**, open **Score map**. Each circle represents one play. Linked stable and lazer copies count once. Retries have their own circles. The map starts with all players and modes, independently of the filters in Explore.
+
+Drag to pan and scroll to zoom. Select a circle to see that play below the map. Zoom buttons move in toward the selected play. Use the region picker to jump between neighborhoods. Use the arrow keys to move between plays, Enter to inspect a score and Home to fit the map. For a crowded area, search or use **List**, select a play and return to **Map**. The attempts button shows the same player's attempts on that revision and mode across mods.
+
+The map groups by mode and the first available gameplay tag. Secondary tags remain searchable. A play without a matching tag appears under **Untagged**. Run **Analyze local maps** to fill in available tags. Turning off **Include estimates** regroups estimated plays under Untagged. Ordinary searches keep positions fixed. Colors distinguish neighboring districts and carry no performance rating.
+
 ## Explore gameplay tags
 
 Open **Gameplay tags** above the imported score results. Select a player and mode. **Analyze local maps** checks all four modes and saves results for every player. Turn off **Include estimates** to see only community labels. Select a circle to explore related tags, then **Filter scores** to browse the plays with the center tag. [How counts, sources and estimates work](gameplay-tags.md).

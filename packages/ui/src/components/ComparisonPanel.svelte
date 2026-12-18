@@ -9,6 +9,7 @@
     children,
     pageKey,
     busy = false,
+    stickyPager = true,
   }: {
     label: string;
     controls?: Snippet;
@@ -17,6 +18,7 @@
     children: Snippet;
     pageKey?: string | number;
     busy?: boolean;
+    stickyPager?: boolean;
   } = $props();
 
   // Move just the results on a new page. Keep the filter and pager controls mounted.
@@ -52,7 +54,10 @@
     </section>
     {#if pagination}
       <div
-        class="bottom-0 z-10 shrink-0 bg-background max-md:py-2 md:[@media(min-height:28rem)]:sticky"
+        class={[
+          'bottom-0 z-10 shrink-0 bg-background max-md:py-2',
+          stickyPager && 'md:[@media(min-height:28rem)]:sticky',
+        ]}
       >
         {@render pagination()}
       </div>

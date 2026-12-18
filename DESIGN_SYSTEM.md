@@ -32,7 +32,7 @@ Use `ComparisonRow` for a single subject with two independently inspectable side
 
 ### Related collections
 
-Use `SplitCollection` for related lists with their own headings and scroll areas, such as recommendations and pins. Pass `resetKey` to reset only the main list on a filter or page change. In a panel with its own height, use `compact`. Use `MediaRow` for horizontal artwork with a title, byline, optional metrics and separate actions. The optional `open` control covers only the media area. Keep secondary buttons outside it. `MediaCover` size `tile` fills an existing frame with artwork or its fallback.
+Use `SplitCollection` for related lists with their own headings and scroll areas, such as recommendations and pins. Pass `resetKey` to reset only the main list on a filter or page change. In a panel with its own height, use `compact`. Use `MediaRow` for horizontal artwork with a title, byline, optional metrics and separate actions. For a tall results footer that combines a pager and a selection, set `stickyPager` to false on `ComparisonPanel` so it cannot cover table rows. The optional `open` control covers only the media area. Keep secondary buttons outside it. `MediaCover` size `tile` fills an existing frame with artwork or its fallback.
 
 ## Public inventory
 
@@ -110,5 +110,7 @@ Use `Layout kind="field-action"` for a labeled field with a bottom-aligned actio
 Use `Modal` when many existing triggers share one controlled, scrollable detail view. Keep the original results mounted, return focus to the opener and support Escape. Use `Dialog` for a confirmation or a single dedicated trigger. See the History showcase.
 
 Use `EventTimeline` for elapsed milliseconds in an ordered recording. Supply sorted events, selection and a keyboard-accessible list alongside it. Dense locations form buttons that cycle through nearby events. Use `MediaCover` with size `banner` for selected media and actions. The responsive `Layout` variants `inspector`, `details`, `review`, `item`, `selected` and `search` place evidence beside a list, group review actions and stack content in compact windows.
+
+Use `AtlasWorkspace` to keep a filter bar, a full-height `PointAtlas` and one compact `MediaRow` together. Supply stable point coordinates and region paths via `AtlasData`. Filter by passing matching indices without repositioning the points. Bind the camera for return navigation, center it on explicit jumps and provide a synchronized keyboard-accessible list for dense datasets. Atlas land and dot tokens keep a dark, labeled map in every palette. Actions and selection use the current theme. See History in the showcase.
 
 Use `ConnectionGraph` for a selected item and its strongest relationships. Give the group a `label`, pass a `center` with a short label, count in `value` and descriptive `detail`, and give each neighbor a unique `id` for `select`. The shared time charts have a chronological axis, while this graph uses line width and button diameter to show relative counts. Up to eight buttons surround the center, or four in narrow spaces. Supply a separate selector for the full list. The History showcase demonstrates keyboard selection.

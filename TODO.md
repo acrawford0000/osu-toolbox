@@ -36,6 +36,7 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Return to the launcher from the combined app without losing the session. Keep the standalone program independent. Exercise both Windows hosts with synthetic imports.
 - [x] Replace inline inspection with a shared scrollable popup, retain grid position and persist the page size with a 36-play default.
 - [x] Add a progression plot alongside the accessible table using the shared chart view.
+- [x] Add the [full Score map](docs/score-map-design/README.md) below Retry list, with a circle for every play, synchronized list and on-demand attempts.
 - [x] Add the [gameplay tag graph](docs/gameplay-tags.md) for all four native modes. Prefer community tags, estimate missing labels locally and open matching scores from the graph.
 - [ ] Expand [gameplay validation](docs/gameplay-benchmark.md) with independent, tagged catch and taiko sets and a fresh mania holdout. Evaluate mode conversions separately before labeling them.
 - [x] Restore ranked PP and SS retries beside pinned plays. Add paired comparison cards and a compact list with the winner’s PP lead. Keep [page sizes and goal rules](docs/score-explorer-retry-comparison.md) separate from Explore.

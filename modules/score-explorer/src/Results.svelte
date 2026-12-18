@@ -25,6 +25,7 @@
   import Attempt from './Attempt.svelte';
   import Retry from './Retry.svelte';
   import Compare from './Compare.svelte';
+  import ScoreMap from './ScoreMap.svelte';
   let modal = $state<Modal>();
   async function step(delta: number) {
     await view.step(delta);
@@ -58,6 +59,7 @@
     scores: 'Explore scores',
     progress: 'Progression',
     retry: 'Retry list',
+    map: 'Score map',
     compare: 'Compare players',
   };
   let points = $derived(view.result?.points ?? []);
@@ -123,6 +125,25 @@
             options={modes.slice(1)}
             bind:value={() => view.filters.mode, (mode) => view.patch({ mode })}
           />
+        {:else if view.section === 'map'}
+          <Layout kind="group">
+            <Button
+              size="sm"
+              variant={view.map.list ? 'ghost' : 'secondary'}
+              aria-pressed={!view.map.list}
+              onclick={() => view.map.changeList(false)}
+            >
+              <Icon name="Map" size={14} />Map
+            </Button>
+            <Button
+              size="sm"
+              variant={view.map.list ? 'secondary' : 'ghost'}
+              aria-pressed={view.map.list}
+              onclick={() => view.map.changeList(true)}
+            >
+              <Icon name="List" size={14} />List
+            </Button>
+          </Layout>
         {:else if view.section === 'compare'}
           <Layout kind="group">
             <Button
@@ -143,7 +164,7 @@
             </Button>
           </Layout>
         {/if}
-        <Button variant="outline" onclick={() => view.sectionTo('scores')}>
+        <Button variant="outline" onclick={() => view.sectionTo('scores', view.section === 'map')}>
           <Icon name="ArrowLeft" />Back to scores
         </Button>
       </Layout>
@@ -165,7 +186,7 @@
 {#if view.notice}<Note live>{view.notice}</Note>{/if}
 {#if view.section === 'scores'}
   <Filters {view} bind:search bind:this={filters} />
-{:else if view.filters.collection || (view.section === 'progress' && view.filters.pattern)}
+{:else if view.section !== 'map' && (view.filters.collection || (view.section === 'progress' && view.filters.pattern))}
   <Layout kind="row">
     {#if view.section === 'progress' && view.filters.pattern}
       <Button
@@ -195,7 +216,9 @@
     {/if}
   </Layout>
 {/if}
-{#if view.collectionError}
+{#if view.section === 'map'}
+  <ScoreMap {view} {play} bind:search />
+{:else if view.collectionError}
   <StateView kind="error" title="Collection unavailable" description={view.collectionError}>
     {#snippet action()}
       <Layout kind="row">

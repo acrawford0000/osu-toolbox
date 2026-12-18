@@ -3,6 +3,7 @@
   import { Button } from './ui/button';
   import MediaCover from './MediaCover.svelte';
   let {
+    compact = false,
     src,
     heading,
     byline,
@@ -13,6 +14,7 @@
     footer,
     children,
   }: {
+    compact?: boolean;
     src?: string;
     heading: string;
     byline?: string;
@@ -30,20 +32,28 @@
 >
   <div
     class={[
-      'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2.5 p-2.5',
-      metrics && '@min-[40rem]:grid-cols-[minmax(0,1fr)_auto_auto] @min-[44rem]:gap-x-5',
+      'grid min-w-0 items-center gap-x-3 gap-y-2.5',
+      compact
+        ? 'grid-cols-1 px-3.5 py-3.5 @min-[34rem]:grid-cols-[minmax(0,1fr)_auto] @min-[60rem]:grid-cols-[minmax(0,1fr)_auto_auto]'
+        : 'grid-cols-[minmax(0,1fr)_auto] p-2.5',
+      !compact &&
+        metrics &&
+        '@min-[40rem]:grid-cols-[minmax(0,1fr)_auto_auto] @min-[44rem]:gap-x-5',
     ]}
   >
     <div
       class={[
         'relative flex min-w-0 items-center gap-3',
-        metrics && 'col-span-full @min-[40rem]:col-span-1',
+        compact && 'col-span-full @min-[60rem]:col-span-1',
+        !compact && metrics && 'col-span-full @min-[40rem]:col-span-1',
       ]}
     >
       <div
         class={[
-          'h-14 w-[4.5rem] shrink-0 @min-[24rem]:h-[4.25rem] @min-[24rem]:w-[6.875rem]',
-          metrics && '@min-[40rem]:h-20 @min-[40rem]:w-[7.75rem]',
+          compact
+            ? 'h-[3.25rem] w-[4.5rem]'
+            : 'h-14 w-[4.5rem] shrink-0 @min-[24rem]:h-[4.25rem] @min-[24rem]:w-[6.875rem]',
+          !compact && metrics && '@min-[40rem]:h-20 @min-[40rem]:w-[7.75rem]',
         ]}
       >
         <MediaCover size="tile" {src} {heading} byline={byline ?? ''} />
@@ -53,7 +63,7 @@
           <strong
             class={[
               'min-w-0 truncate font-semibold tracking-tight',
-              metrics ? 'text-base @min-[40rem]:text-[17px]' : 'text-sm',
+              compact ? 'text-base' : metrics ? 'text-base @min-[40rem]:text-[17px]' : 'text-sm',
             ]}
             title={heading}
           >
@@ -83,12 +93,19 @@
     </div>
     {#if metrics}
       <div
-        class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 tabular-nums @min-[44rem]:gap-x-4"
+        class={[
+          'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 tabular-nums @min-[44rem]:gap-x-4',
+          compact && '@min-[70rem]:divide-x @min-[70rem]:[&>div]:min-w-[5.25rem]',
+        ]}
       >
         {@render metrics()}
       </div>
     {/if}
-    {#if actions}<div class="flex items-center justify-end gap-1">{@render actions()}</div>{/if}
+    {#if actions}<div
+        class={['flex items-center justify-end', compact ? 'flex-wrap gap-2' : 'gap-1']}
+      >
+        {@render actions()}
+      </div>{/if}
   </div>
   {#if footer}
     <div

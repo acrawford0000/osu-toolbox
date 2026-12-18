@@ -1,6 +1,7 @@
 // Adapted from osu! Score Explorer d4c00c2 (GPL-3.0-only). See THIRD_PARTY_NOTICES.md.
 import { collectionMatch, type CollectionFilter, type CollectionIndex } from './collection.ts';
 import type { PatternFilter, PatternIndex } from './patterns.ts';
+import { searchableScore, searchTerms } from './searchText.ts';
 
 export type Score = {
   playerId?: number | null;
@@ -58,20 +59,7 @@ export function displaySongName(
 }
 
 export function scoreSearchText(score: Score): string {
-  return [
-    score.artist,
-    score.title,
-    score.artistRomanized,
-    score.titleRomanized,
-    score.difficulty,
-    score.mapper,
-    score.mapHash,
-    ...(score.playerGroup?.names ?? [score.player]),
-    scoreMods(score),
-  ]
-    .join(' ')
-    .normalize('NFKC')
-    .toLocaleLowerCase();
+  return searchableScore(score, score.playerGroup?.names ?? [score.player], scoreMods(score));
 }
 
 export type Library = {
@@ -374,7 +362,7 @@ export function filterScores(
 ): Score[] {
   const matches = collectionMatch(f.collection, collection);
   if (f.pattern && !patterns) throw new Error('Gameplay tags are unavailable.');
-  const terms = f.search.normalize('NFKC').toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
+  const terms = searchTerms(f.search);
   const want = f.mod.match(/.{1,2}/g)?.map(canonicalName) ?? [];
   const cleared = new Map<string, number>();
   if (f.hideCleared)

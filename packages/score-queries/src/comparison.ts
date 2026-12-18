@@ -19,7 +19,7 @@ export type ComparePage = {
   onlyB: number;
 };
 
-function dateValue(score: Score): number {
+export function dateValue(score: Score): number {
   const parsed = Date.parse(score.date);
   return Number.isFinite(parsed) ? parsed : -Infinity;
 }

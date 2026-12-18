@@ -11,6 +11,7 @@
       | 'grid'
       | 'filters'
       | 'between'
+      | 'atlas-controls'
       | 'toolbar'
       | 'inset'
       | 'summary'
@@ -55,6 +56,8 @@
     kind === 'options' &&
       'grid grid-cols-1 min-[22rem]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] items-center gap-2',
     kind === 'heading' && 'grid gap-2.5 px-4 py-2',
+    kind === 'atlas-controls' &&
+      'grid grid-cols-1 gap-3 min-[28rem]:grid-cols-2 md:grid-cols-[minmax(12rem,1fr)_minmax(9rem,12.5rem)_minmax(9rem,12.5rem)_auto] max-md:[&>:first-child]:col-span-full max-md:[&>:last-child]:col-span-full',
     kind === 'toolbar' &&
       'grid grid-cols-1 gap-2.5 min-[23rem]:grid-cols-2 lg:grid-cols-[minmax(10rem,1fr)_minmax(8rem,0.36fr)_10rem_11rem_auto_12.5rem] max-lg:[&>:first-child]:col-span-full max-lg:[&>:last-child]:col-span-full',
     kind === 'inset' && 'grid gap-3.5 p-4 grid-cols-1',

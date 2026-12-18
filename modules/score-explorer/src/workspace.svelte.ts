@@ -26,10 +26,11 @@ import { storage, reason, type SavedSearch } from './play';
 import { illustration } from './preview';
 import { ScoreCollections } from './collections.svelte';
 import { GameplayTags } from './patterns.svelte';
+import { ScoreMapState } from './atlasState.svelte';
 
 type Attempts = ReturnType<ScoreStore['attempts']>;
 export type Kind = 'managed' | 'sample';
-export type Section = 'scores' | 'progress' | 'compare' | 'retry';
+export type Section = 'scores' | 'progress' | 'compare' | 'retry' | 'map';
 
 // Keep each visible page within the desktop replay lookup limit (100 scores).
 export const pageSizes = [12, 24, 36, 48, 72, 96];
@@ -55,6 +56,7 @@ export class Workspace {
   readonly client: ScoreClient;
   readonly collections: ScoreCollections;
   readonly patterns: GameplayTags;
+  readonly map: ScoreMapState;
   collectionError = $state('');
   readonly kind: Kind;
   readonly desktop?: Desktop;
@@ -99,6 +101,13 @@ export class Workspace {
   private readonly retryDate: number;
   private comparisonKey = '';
   private retryKey = '';
+  private mapRetry?: {
+    original: Filters;
+    scoped: Filters;
+    playerB: string;
+    page: number;
+    anchor: string;
+  };
   private opener?: HTMLElement;
   // A linked account's pins retain their original scope and notes. The worker
   // resolves these against the same combined player used for ranking.
@@ -158,6 +167,9 @@ export class Workspace {
     this.calculator = calculator;
     this.desktop = kind === 'managed' ? desktop : undefined;
     this.patterns = new GameplayTags(client, this.desktop);
+    this.map = new ScoreMapState(client, this.patterns, !!this.desktop?.patterns, (score) => {
+      if (!this.disposed && this.section === 'map') void this.media(score ? [score] : []);
+    });
     if (kind === 'sample')
       this.filters = { ...defaultFilters, player: 'name:nori', preset: 'oneMiss' };
     this.playerB =
@@ -173,6 +185,7 @@ export class Workspace {
     this.mediaId++;
     clearTimeout(this.timer);
     this.collections.dispose();
+    this.map.leave();
     this.patterns.dispose();
     this.client.close();
     this.releaseImages();
@@ -329,13 +342,21 @@ export class Workspace {
       progression: this.section === 'progress',
     });
   }
-  async refresh(page = 0, anchor = this.selectedId): Promise<void> {
+  async refresh(page = 0, anchor = this.selectedId, reloadTags = false): Promise<void> {
     clearTimeout(this.timer);
     const job = ++this.queryId;
     this.loading = true;
     this.error = '';
     this.collectionError = '';
     try {
+      if (this.section === 'map') {
+        // Explore retains its own page and anchor. A missing collection or an
+        // active Explore preset must never hide plays on the map.
+        this.page = page;
+        this.selectedId = anchor;
+        await this.map.refresh(reloadTags);
+        return;
+      }
       const collection = this.filters.collection;
       if (collection) {
         try {
@@ -448,22 +469,27 @@ export class Workspace {
   restorePlayers(filters: Filters, second: string) {
     const players = this.summary.players;
     let player = this.resolvePlayer(filters.player);
-    if (!player && this.section !== 'scores') player = players[0]?.value ?? '';
+    if (!player && this.section !== 'scores' && this.section !== 'map')
+      player = players[0]?.value ?? '';
     this.filters = { ...filters, player };
     const other = this.resolvePlayer(second);
     this.playerB =
       other && other !== player ? other : (players.find((p) => p.value !== player)?.value ?? '');
   }
+  restoreMap(screen: ScoreMapState['screen']) {
+    this.map.restore(screen, this.resolvePlayer(screen.filters.player));
+  }
   async setNameLinks(links: NameLink[]) {
     const groups = await this.client.request('setNameLinks', links);
     this.summary = { ...this.summary, ...groups };
     this.restorePlayers(this.filters, this.playerB);
+    this.restoreMap(this.map.screen);
     this.clearResults();
     await this.refresh(this.page);
   }
   reloadCollections() {
     void this.collections.list(true);
-    if (this.filters.collection) {
+    if (this.filters.collection && this.section !== 'map') {
       this.clearResults();
       void this.refresh(this.page);
     }
@@ -520,25 +546,81 @@ export class Workspace {
     this.retryGoal = goal;
     void this.refresh();
   }
-  sectionTo(section: Section) {
+  get retryReturn() {
+    return this.section === 'retry' && this.mapRetry?.scoped === this.filters
+      ? this.mapRetry
+      : undefined;
+  }
+  restoreRetryReturn(saved: Workspace['retryReturn']) {
+    // Restoring linked players creates a fresh filter object. Associate the
+    // original Explore state only with this specific Retry history entry.
+    this.mapRetry =
+      saved && this.section === 'retry' ? { ...saved, scoped: this.filters } : undefined;
+  }
+  sectionTo(section: Section, preservePage = false) {
+    const returning = this.retryReturn;
+    this.mapRetry = undefined;
+    if (returning) {
+      this.filters = returning.original;
+      this.playerB = returning.playerB;
+      this.page = returning.page;
+      this.selectedId = returning.anchor;
+      if (section === 'scores') preservePage = true;
+    }
+    // A freshly pinned play can belong to another player or mode. Show its
+    // retry list directly without replacing the search behind Back to scores.
+    if (
+      this.section === 'map' &&
+      section === 'retry' &&
+      this.map.score?.id === this.map.lastPinnedId
+    ) {
+      const original = this.filters;
+      this.filters = {
+        ...original,
+        player: playerKey(this.map.score),
+        mode: String(this.map.score.mode),
+      };
+      this.mapRetry = {
+        original,
+        scoped: this.filters,
+        playerB: this.playerB,
+        page: this.page,
+        anchor: this.selectedId,
+      };
+    }
+    if (this.section === 'map' && section !== 'map') this.map.leave();
     this.section = section;
     this.notice = '';
-    this.page = 0;
+    if (section === 'map') {
+      void this.refresh(this.page, this.selectedId, true);
+      return;
+    }
+    if (!preservePage) this.page = 0;
     if (section !== 'scores') {
       const player =
         this.filters.player ||
         (section === 'retry' && this.selected ? playerKey(this.selected) : '') ||
         this.summary.players[0]?.value ||
         '';
-      this.filters = {
-        ...this.filters,
-        player,
-        mode: this.filters.mode || String(this.selected?.mode ?? 0),
-      };
+      if (!this.mapRetry)
+        this.filters = {
+          ...this.filters,
+          player,
+          mode: this.filters.mode || String(this.selected?.mode ?? 0),
+        };
       if (this.playerB === player)
         this.playerB = this.summary.players.find((p) => p.value !== player)?.value ?? '';
     }
-    void this.refresh();
+    void this.refresh(this.page);
+  }
+  async analyzePatterns() {
+    if (!(await this.patterns.prepare('analyze')) || this.disposed) return;
+    if (this.patterns.open) void this.patterns.refresh();
+    if (
+      this.section === 'map' ||
+      (this.filters.pattern && (this.section === 'scores' || this.section === 'progress'))
+    )
+      await this.refresh(this.page);
   }
   save(name: string) {
     this.saved = [
@@ -555,7 +637,7 @@ export class Workspace {
     return this.kind === 'sample';
   }
   get inspecting() {
-    return !!this.details || this.patterns.open || this.patterns.analyzing;
+    return !!this.details || this.patterns.open || this.patterns.analyzing || this.map.inspecting;
   }
   pinned(s: Score) {
     return !!findRetryPin(this.lists, s, this.sample, this.summary.nameLinks);
@@ -573,6 +655,7 @@ export class Workspace {
   }
   togglePin(s: Score) {
     const pin = findRetryPin(this.lists, s, this.sample, this.summary.nameLinks);
+    if (this.section === 'map') this.map.lastPinnedId = pin ? '' : s.id;
     if (pin) this.updateList(pin.scope, pin.key);
     else
       this.setLists(

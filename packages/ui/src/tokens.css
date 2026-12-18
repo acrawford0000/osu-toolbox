@@ -1,6 +1,25 @@
 /* Source palettes are credited in THIRD_PARTY_NOTICES.md.
    Brand is the source accent. Primary and text roles are contrast adjusted. */
 :root {
+  /* The map uses a constant dark basemap in every palette. Controls,
+     selection and details follow the active theme. */
+  --atlas-water: #0b0d14;
+  --atlas-land-0: #133070;
+  --atlas-land-1: #074880;
+  --atlas-land-2: #07556b;
+  --atlas-land-3: #344692;
+  --atlas-land-4: #39277d;
+  --atlas-land-5: #23377e;
+  --atlas-land-6: #103f79;
+  --atlas-land-7: #2d2478;
+  --atlas-dot-0: #7aafff;
+  --atlas-dot-1: #58bcf7;
+  --atlas-dot-2: #5bd1e4;
+  --atlas-dot-3: #97a9fc;
+  --atlas-dot-4: #a28eff;
+  --atlas-dot-5: #8097fe;
+  --atlas-dot-6: #40acfb;
+  --atlas-dot-7: #858aff;
   --media-ink: #ffffff;
   --media-shade: #080e1b;
   --radius: 0.625rem;

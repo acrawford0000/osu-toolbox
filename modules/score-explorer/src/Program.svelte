@@ -47,13 +47,16 @@
         ? 'settings'
         : view?.details
           ? 'details'
-          : view && view.section !== 'scores'
-            ? view.section
-            : 'scores-' + scoresTab,
-      overlay: !!view?.details && !session.settings,
+          : view?.section === 'map' && view.map.overlay
+            ? view.map.overlay
+            : view && view.section !== 'scores'
+              ? view.section
+              : 'scores-' + scoresTab,
+      overlay: (!!view?.details || !!view?.map.overlay) && !session.settings,
       scoresTab,
       library: session.libraryId,
       section: view?.section,
+      map: view?.section === 'map' ? view.map.screen : undefined,
       filters: view?.filters,
       playerB: view?.playerB,
       offset: view?.page,
@@ -61,6 +64,7 @@
       unmatched: view?.unmatched,
       compareList: view?.compareList,
       retrySize: view?.retrySize,
+      retryReturn: view?.retryReturn,
       compareSize: view?.compareSize,
       selected: view?.selectedId,
       details: view?.details,
@@ -76,6 +80,12 @@
       if (!view || screen.library !== session.libraryId || !screen.section || !screen.filters)
         return;
       scoresTab = screen.scoresTab;
+      if (view.section === 'map' && screen.section !== 'map') view.map.leave();
+      if (screen.map && view.section !== 'map') view.restoreMap(screen.map);
+      view.map.filtersOpen = screen.page === 'map-filters';
+      view.map.helpOpen = screen.page === 'map-help';
+      if (view.map.attemptsOpen !== (screen.page === 'map-attempts'))
+        view.map.showAttempts(screen.page === 'map-attempts');
       if (view.details !== screen.details) view.showDetails(screen.details, screen.rank);
       if (
         view.section !== screen.section ||
@@ -87,6 +97,7 @@
       ) {
         view.section = screen.section;
         view.restorePlayers(screen.filters, screen.playerB ?? '');
+        view.restoreRetryReturn(screen.retryReturn);
         let offset = screen.offset ?? 0;
         if (screen.section === 'compare') {
           view.unmatched = screen.unmatched ?? false;
@@ -177,6 +188,13 @@
         onclick={() => navigate('retry')}
       >
         Retry list
+      </RailItem>
+      <RailItem
+        icon="Map"
+        current={!session.settings && view.section === 'map'}
+        onclick={() => navigate('map')}
+      >
+        Score map
       </RailItem>
       <RailItem
         icon="Users"

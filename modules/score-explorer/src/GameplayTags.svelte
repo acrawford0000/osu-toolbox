@@ -75,16 +75,6 @@
   onMount(() => {
     if (tags.open) show();
   });
-  async function analyze() {
-    const workspace = view;
-    if (!(await workspace.patterns.prepare('analyze'))) return;
-    if (workspace.patterns.open) void workspace.patterns.refresh();
-    if (
-      workspace.filters.pattern &&
-      (workspace.section === 'scores' || workspace.section === 'progress')
-    )
-      void workspace.refresh(workspace.page);
-  }
   function apply() {
     if (!current) return;
     view.patch({ player: tags.player, mode: tags.mode, pattern: { tag: current.id, estimated } });
@@ -241,7 +231,7 @@
           <LabelValue size="small" tone="muted">
             Community · {report.communityVersion} · Model · {report.version}
           </LabelValue>
-          <Button variant="outline" size="sm" onclick={analyze}>
+          <Button variant="outline" size="sm" onclick={() => view.analyzePatterns()}>
             <Icon name="ChartNoAxesCombined" />Analyze local maps
           </Button>
         {/if}

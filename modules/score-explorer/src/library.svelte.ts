@@ -153,6 +153,7 @@ export class LibrarySession {
         next.retryGoal = old.retryGoal;
         next.unmatched = old.unmatched;
         next.restorePlayers(old.filters, old.playerB);
+        next.restoreMap(old.map.screen);
       }
       await next.refresh(preserve ? old?.page : 0, preserve ? old?.selectedId : '');
       if (next.error) throw next.error;

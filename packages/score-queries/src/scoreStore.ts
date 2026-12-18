@@ -1,6 +1,9 @@
 // Adapted from osu! Score Explorer d4c00c2 (GPL-3.0-only). See THIRD_PARTY_NOTICES.md.
 import { CollectionIndex, collectionMatch } from './collection.ts';
 import { PatternIndex, type PatternEntry } from './patterns.ts';
+import { buildAtlas } from './atlas.ts';
+import { ScoreMapIndex, type ScoreMapFilters } from './mapQueries.ts';
+import { modConfiguration } from './searchText.ts';
 import { indexImportedNames, updateLinkedSearches } from './accountLinks.ts';
 import { groupPlayers, projectPlayers, type NameLink } from './playerGroups.ts';
 import {
@@ -80,6 +83,7 @@ export class ScoreStore {
   private nameLinks: ReturnType<typeof groupPlayers>['nameLinks'] = [];
   private collection?: CollectionIndex;
   private patterns?: PatternIndex;
+  private mapIndex?: ScoreMapIndex;
   private view?: { key: string; result: ReturnType<typeof prepareQuery> };
   private comparison?: {
     key: string;
@@ -89,6 +93,7 @@ export class ScoreStore {
   private retryView?: { key: string; report: RetryReport };
 
   private invalidate() {
+    this.mapIndex = undefined;
     this.view = undefined;
     this.comparison = undefined;
     this.retryView = undefined;
@@ -117,7 +122,7 @@ export class ScoreStore {
       }
       positions.set(score.id, index);
       if (score.stars !== null) rated++;
-      const key = JSON.stringify([score.mods, score.modsDisplay, score.modsJson]);
+      const key = modConfiguration(score);
       if (seen.has(key)) continue;
       seen.add(key);
       for (const mod of modNames(score)) mods.add(mod);
@@ -302,6 +307,24 @@ export class ScoreStore {
   patternFor(id: string) {
     const [score] = this.lookup([id]);
     if (score) return this.patterns?.get(score);
+  }
+
+  scoreMap(estimated: boolean) {
+    return buildAtlas(this.scores, this.patterns, estimated);
+  }
+
+  private mapQueries() {
+    return (this.mapIndex ??= new ScoreMapIndex(this.scores, this.importedPlayers));
+  }
+
+  mapMatches(filters: ScoreMapFilters) {
+    return this.mapQueries().matches(filters, this.patterns);
+  }
+
+  mapAttempts(id: string) {
+    const index = this.positions.get(id);
+    if (index === undefined) throw Error('This score is no longer in the library.');
+    return this.mapQueries().attempts(index);
   }
 
   query(query: Query) {
