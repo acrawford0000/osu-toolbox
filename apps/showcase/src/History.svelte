@@ -6,6 +6,7 @@
     Modal,
     AudioPlayer,
     Checkbox,
+    ConnectionGraph,
     HistoryChart,
     Identity,
     Layout,
@@ -13,6 +14,13 @@
     Select,
   } from '@osu-toolbox/ui';
   let open = $state(false);
+  const groups = [
+    { id: 'north', label: 'North', value: 25, detail: 'North observations' },
+    { id: 'south', label: 'South', value: 17, detail: 'South observations' },
+    { id: 'east', label: 'East', value: 12, detail: 'East observations' },
+    { id: 'west', label: 'West', value: 9, detail: 'West observations' },
+  ];
+  let center = $state.raw(groups[0]!);
   const dates = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((day) => Date.UTC(2026, 0, day + 1));
   let selected = $state('count');
   let lines = $state.raw(
@@ -86,3 +94,9 @@
   <Identity name="North" description="Example observation" />
 </Modal>
 {@render events()}
+<ConnectionGraph
+  label="Related observations"
+  {center}
+  neighbors={groups.filter((g) => g !== center)}
+  select={(id) => (center = groups.find((g) => g.id === id)!)}
+/>

@@ -1,0 +1,26 @@
+[package]
+name = "osu-patterns"
+description = "Extract four-mode rhythm and aim features and estimate gameplay tags offline"
+version = "0.1.0"
+license = "GPL-3.0-only"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.toolbox]
+layer = "portable"
+capabilities = { gameplay-classifier = "osu_patterns::predict", pattern-features = "osu_patterns::features" }
+keywords = ["beatmap", "gameplay", "skillset", "classifier", "patterns", "jumps", "streams", "alt", "tags"]
+
+[dependencies]
+rosu-map = "=0.2.1"
+rosu-pp = "=4.0.1"
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+md5 = "0.8"
+rayon = "1.11"
+
+[lints]
+workspace = true

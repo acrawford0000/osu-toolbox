@@ -11,7 +11,11 @@ use serde::{Deserialize, Serialize};
 use std::{
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
 };
 use tauri::{Manager, Window, ipc::Response};
 use tauri_plugin_dialog::DialogExt;
@@ -25,6 +29,7 @@ const LOCAL_ONLY: &str = "Choose a local file or folder.";
 #[derive(Default)]
 pub struct Managed {
     profile: Mutex<Option<Arc<Profile>>>,
+    pattern_cancel: AtomicUsize,
     calculator_started: Mutex<bool>,
     media_session: Mutex<Option<(Arc<Profile>, tempfile::TempDir)>>,
     picker: Mutex<()>,
@@ -402,6 +407,51 @@ fn public_report(mut report: Report) -> Report {
         *error = format!("{client} folder {index} — {hint}");
     }
     report
+}
+
+/// Fetch cached tags, or explicitly analyze missing played revisions. The UI
+/// cannot supply paths, hashes, model parameters or a community source.
+///
+/// # Errors
+/// Reports a busy writer or a path-free history or tag storage error.
+#[tauri::command]
+pub async fn score_patterns(
+    window: Window,
+    analyze: bool,
+    events: tauri::ipc::Channel<(usize, usize)>,
+) -> Reply<score_engine::catalog::PatternTags> {
+    let generation = window
+        .state::<Managed>()
+        .pattern_cancel
+        .load(Ordering::Relaxed);
+    library(window, move |profile, state, _| {
+        let outcome = if analyze {
+            let mut last = None::<Instant>;
+            profile.pattern_tags(|done, total| {
+                if state.pattern_cancel.load(Ordering::Relaxed) != generation {
+                    return true;
+                }
+                if done == total || last.is_none_or(|t| t.elapsed() >= Duration::from_millis(125)) {
+                    last = Some(Instant::now());
+                    return events.send((done, total)).is_err();
+                }
+                false
+            })
+        } else {
+            profile.cached_pattern_tags()
+        };
+        outcome.map_err(safe_error(
+            "Could not read gameplay tags. Check the imported library and retry.",
+        ))
+    })
+    .await
+}
+
+/// Stop this host's analysis at the next bounded batch. Other apps have
+/// distinct cancellation generations and cached results remain available.
+#[tauri::command]
+pub fn score_cancel_patterns(state: tauri::State<'_, Managed>) {
+    state.pattern_cancel.fetch_add(1, Ordering::Relaxed);
 }
 
 /// Run a scan through completion on a blocking worker.

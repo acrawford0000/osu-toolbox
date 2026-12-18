@@ -1,4 +1,4 @@
-import type { Score as Play } from '@osu-toolbox/score-queries';
+import type { Score as Play, PatternEntry as PatternTag } from '@osu-toolbox/score-queries';
 
 import type { Source } from '@osu-toolbox/api-bridge/folders';
 export type HistoryChoice = { source: number; plays: number; token: string };
@@ -44,7 +44,25 @@ export type RemoteReplay = {
   retryAfter: number | null;
 };
 
+export type { PatternTag };
+export interface PatternTags {
+  version: string;
+  communityVersion: string;
+  items: PatternTag[];
+  total: number;
+  missing: number;
+  abstained: number;
+  converted?: number;
+  reused: number;
+  cancelled: boolean;
+}
+
 export interface Desktop {
+  patterns?(
+    analyze: boolean,
+    progress: (processed: number, total: number) => void,
+  ): Promise<PatternTags>;
+  cancelPatterns?(): Promise<void>;
   sources(): Promise<Source[]>;
   storage(): Promise<HistoryStatus>;
   adopt(token: string): Promise<void>;

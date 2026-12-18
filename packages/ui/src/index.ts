@@ -30,6 +30,7 @@ export { default as RailGroup } from './components/RailGroup.svelte';
 
 export { default as Identity } from './components/Identity.svelte';
 export { default as HistoryChart } from './components/HistoryChart.svelte';
+export { default as ConnectionGraph } from './components/ConnectionGraph.svelte';
 export { default as EventTimeline } from './components/EventTimeline.svelte';
 
 export { default as Checkbox } from './components/Checkbox.svelte';

@@ -4,6 +4,7 @@
   import type { LibrarySession } from './library.svelte';
   import type { Workspace } from './workspace.svelte';
   import { pp, acc, reason } from './play';
+  import GameplayTags from './GameplayTags.svelte';
   let { session, view }: { session: LibrarySession; view: Workspace } = $props();
   let name = $state('');
   let searches = $state(false);
@@ -81,6 +82,7 @@
       </Button>
     {/if}
   {/if}
+  {#if view.desktop?.patterns}<GameplayTags {view} />{/if}
   <Dialog
     variant="ghost"
     icon="Bookmark"

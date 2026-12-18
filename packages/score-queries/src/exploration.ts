@@ -1,4 +1,5 @@
 // Adapted from osu! Score Explorer d4c00c2 (GPL-3.0-only). See THIRD_PARTY_NOTICES.md.
+import { patternLabel } from './patterns.ts';
 import {
   defaultFilters,
   displaySongName,
@@ -68,6 +69,7 @@ export function criteria(f: Filters, preset: string) {
     items.push({ label, patch: Object.fromEntries(keys.map((k) => [k, defaultFilters[k]])) });
   }
   if (f.search) add(`“${f.search}”`, 'search');
+  if (f.pattern) add(patternLabel(f.pattern), 'pattern');
   if (f.preset !== 'all') add(preset, 'preset');
   if (f.collection)
     add((f.collection.exclude ? 'Outside ' : 'In ') + f.collection.label, 'collection');

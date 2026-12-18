@@ -1,5 +1,6 @@
 // Adapted from osu! Score Explorer d4c00c2 (GPL-3.0-only). See THIRD_PARTY_NOTICES.md.
 import { CollectionIndex, collectionMatch } from './collection.ts';
+import { PatternIndex, type PatternEntry } from './patterns.ts';
 import { indexImportedNames, updateLinkedSearches } from './accountLinks.ts';
 import { groupPlayers, projectPlayers, type NameLink } from './playerGroups.ts';
 import {
@@ -78,6 +79,7 @@ export class ScoreStore {
   private importedPlayers?: PlayerChoice[];
   private nameLinks: ReturnType<typeof groupPlayers>['nameLinks'] = [];
   private collection?: CollectionIndex;
+  private patterns?: PatternIndex;
   private view?: { key: string; result: ReturnType<typeof prepareQuery> };
   private comparison?: {
     key: string;
@@ -129,6 +131,7 @@ export class ScoreStore {
         : scores;
     this.invalidate();
     this.collection = undefined;
+    this.patterns = undefined;
     this.scores = projected;
     this.importedPlayers = links ? players.importedPlayers : undefined;
     this.nameLinks = players.nameLinks;
@@ -286,6 +289,21 @@ export class ScoreStore {
     this.invalidate();
   }
 
+  setPatterns(items: PatternEntry[]) {
+    this.patterns = new PatternIndex(items);
+    this.view = undefined;
+  }
+
+  patternSummary(player: string, mode?: number) {
+    if (!this.patterns) throw new Error('Gameplay tags are unavailable.');
+    return this.patterns.summary(this.scores, player, mode);
+  }
+
+  patternFor(id: string) {
+    const [score] = this.lookup([id]);
+    if (score) return this.patterns?.get(score);
+  }
+
   query(query: Query) {
     const key = JSON.stringify([
       query.filters,
@@ -296,12 +314,12 @@ export class ScoreStore {
       query.unique,
     ]);
     if (this.view?.key !== key)
-      this.view = { key, result: prepareQuery(this.scores, query, this.collection) };
+      this.view = { key, result: prepareQuery(this.scores, query, this.collection, this.patterns) };
     return queryPage(this.view.result, query);
   }
 
   rank(filters: Filters, id: string) {
-    return resultsFor(this.scores, filters, null, this.collection).findIndex(
+    return resultsFor(this.scores, filters, null, this.collection, this.patterns).findIndex(
       (row) => row.id === id,
     );
   }
@@ -380,7 +398,7 @@ export class ScoreStore {
   }
 
   export(filters: Filters, drill: Drill | null, romanized: boolean) {
-    const rows = resultsFor(this.scores, filters, drill, this.collection);
+    const rows = resultsFor(this.scores, filters, drill, this.collection, this.patterns);
     return { csv: csv(rows, romanized), count: rows.length };
   }
 }

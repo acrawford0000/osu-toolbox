@@ -27,6 +27,10 @@ Use the selector beside the page numbers to adjust the page size. Explore starts
 
 **Compare players** puts search first, then the two players and the mode. Cards show the date of each play in UTC and the PP lead on the higher-scoring side. Switch to List for more rows. Retry and Compare each start at 20 results, with choices from 10 to 50 in steps of 10 beside the page numbers.
 
+## Explore gameplay tags
+
+Open **Gameplay tags** above the imported score results. Select a player and mode. **Analyze local maps** checks all four modes and saves results for every player. Turn off **Include estimates** to see only community labels. Select a circle to explore related tags, then **Filter scores** to browse the plays with the center tag. [How counts, sources and estimates work](gameplay-tags.md).
+
 ## Filter by collection
 
 Open **Filters → Collection**. Choose the list and include or exclude its exact difficulty revisions. The client and folder number distinguish duplicate names. The same selection applies to counts, searches, pages, summaries and export. Use **Refresh collections** to pick up edits without rescanning songs or scores. A saved selection whose contents changed must be reselected or cleared before export. Filtering leaves the music queue alone.

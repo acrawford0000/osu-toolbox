@@ -3,7 +3,10 @@ use super::decode;
 use crate::{Error, Profile, collections::sql, maps, sources};
 use rusqlite::{Connection, params_from_iter};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 /// Empty fields mean all songs, installations and collections. Each row is an
 /// exact difficulty revision, even when several installations contain a copy.
@@ -205,10 +208,66 @@ impl Profile {
         self.check_folders()?;
         let db = self.read_published(false)?;
         let roots = maps::media_roots(&db)?;
-        Ok(maps::find_cached(&db, &hash, |map| {
-            let path = maps::resolve_cached(&roots, Some(&map.root), Path::new(&map.path))?;
-            let bytes = osu_media::read_map(&path).ok()?;
-            (format!("{:x}", md5::compute(&bytes)) == hash).then_some(bytes)
-        })?)
+        Ok(read_md5(&db, &roots, &hash, None)?)
     }
+}
+
+// Use the same authorized lookup for individual files and long-running jobs.
+// A rejected copy also counts against a batch's aggregate read budget.
+pub(crate) fn read_md5(
+    db: &Connection,
+    roots: &HashSet<PathBuf>,
+    hash: &str,
+    mut remaining: Option<&mut u64>,
+) -> Result<Option<Vec<u8>>, String> {
+    // A malformed or stale inventory can contain a great many copies of a
+    // single revision. Keep cancellable batch jobs moving past bad copies.
+    let attempts = if remaining.is_some() { 64 } else { -1 };
+    let mut paths = db
+        .prepare_cached(
+            "SELECT root,path FROM beatmap_files WHERE hash=?1 AND present=1 ORDER BY path LIMIT ?2",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut rows = paths
+        .query(rusqlite::params![hash, attempts])
+        .map_err(|e| e.to_string())?;
+    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        let root: String = row.get(0).map_err(|e| e.to_string())?;
+        let path: String = row.get(1).map_err(|e| e.to_string())?;
+        let Some(bytes) = indexed_bytes(roots, Path::new(&root), Path::new(&path)) else {
+            continue;
+        };
+        if let Some(left) = remaining.as_deref_mut() {
+            *left = left
+                .checked_sub(bytes.len() as u64)
+                .ok_or("Beatmap read limit reached. Resume to analyze the remaining maps.")?;
+        }
+        if crate::lazer::matches_map(&bytes, "", hash) {
+            return Ok(Some(bytes));
+        }
+    }
+    Ok(None)
+}
+
+// Keep the matched grant for the whole read. Current indexes have canonical
+// paths. Older entries may need the platform adapter to normalize an alias.
+fn indexed_bytes(roots: &HashSet<PathBuf>, recorded: &Path, path: &Path) -> Option<Vec<u8>> {
+    let root = roots.get(recorded).or_else(|| {
+        roots
+            .iter()
+            .find(|root| osu_media::matches_directory(root, recorded))
+    })?;
+    if !osu_media::pinned_directory(root) {
+        return None;
+    }
+    if let Ok((bytes, _)) = osu_media::read_indexed_map(root, path) {
+        return Some(bytes);
+    }
+    let canonical = osu_media::safe_file(root, path)?;
+    if canonical == path || !osu_media::pinned_directory(root) {
+        return None;
+    }
+    osu_media::read_indexed_map(root, &canonical)
+        .ok()
+        .map(|(bytes, _)| bytes)
 }

@@ -1,7 +1,9 @@
 import { sampleMusic, type MusicLibrary } from '@osu-toolbox/module-score-explorer/music';
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import type { Verifier } from '@osu-toolbox/module-mapset-verifier/desktop';
 import type { Desktop } from '@osu-toolbox/module-score-explorer/desktop';
+
+export type { PatternTag, PatternTags } from '@osu-toolbox/module-score-explorer/desktop';
 
 // Folder paths are display-only. Use a native picker or an opaque detection ID for additions.
 async function bytes(command: string, args?: Record<string, unknown>) {
@@ -11,6 +13,12 @@ async function bytes(command: string, args?: Record<string, unknown>) {
 
 export const library: Desktop | undefined = isTauri()
   ? {
+      patterns: (analyze, progress) => {
+        const events = new Channel<[number, number]>();
+        events.onmessage = ([processed, total]) => progress(processed, total);
+        return invoke('score_patterns', { analyze, events });
+      },
+      cancelPatterns: () => invoke('score_cancel_patterns'),
       sources: () => invoke('score_sources'),
       storage: () => invoke('score_storage'),
       adopt: (token) => invoke('score_adopt', { token }),

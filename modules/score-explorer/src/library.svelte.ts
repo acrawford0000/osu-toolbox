@@ -157,7 +157,7 @@ export class LibrarySession {
       await next.refresh(preserve ? old?.page : 0, preserve ? old?.selectedId : '');
       if (next.error) throw next.error;
       if (this.cancelled || this.disposed) return;
-      if (background && old?.details) {
+      if (background && old?.inspecting) {
         this.deferredRefresh = true;
         return;
       }
@@ -303,7 +303,7 @@ export class LibrarySession {
       ) {
         // Progress drains calculation updates. Keep the visible page stable during
         // inspection, then pick up any deferred updates from the finished snapshot.
-        if (view.details || (progress.changed && this.busy)) this.deferredRefresh = true;
+        if (view.inspecting || (progress.changed && this.busy)) this.deferredRefresh = true;
         else if (!calc.running && !this.busy) {
           // Reload once on completion. This also picks up patches consumed while switching libraries.
           this.deferredRefresh = false;
@@ -311,7 +311,7 @@ export class LibrarySession {
         } else if (calc.updates.length) {
           const result = await view.client.request('patch', [], calc.updates, view.calculator);
           if (result.changed && this.current === view) {
-            if (view.details) this.deferredRefresh = true;
+            if (view.inspecting) this.deferredRefresh = true;
             else await view.refresh(view.page);
           }
         }

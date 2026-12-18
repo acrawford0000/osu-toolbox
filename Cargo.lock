@@ -3094,6 +3094,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "osu-patterns"
+version = "0.1.0"
+dependencies = [
+ "md5",
+ "rayon",
+ "rosu-map",
+ "rosu-pp",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "osu-scores"
 version = "0.1.0"
 dependencies = [
@@ -4018,6 +4030,7 @@ dependencies = [
  "osu-downloader",
  "osu-lazer",
  "osu-media",
+ "osu-patterns",
  "osu-scores",
  "osu-source",
  "osu-stable",

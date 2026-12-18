@@ -22,6 +22,8 @@
     scoreTime,
     comparisonModes,
     hitBreakdown,
+    tagLabel,
+    type PatternEntry,
     type Score,
   } from '@osu-toolbox/score-queries';
   import type { Workspace } from './workspace.svelte';
@@ -70,11 +72,18 @@
   let pending = $state(false);
   let failure = $state('');
   let active = true;
+  let pattern = $state.raw<PatternEntry>();
+  async function loadTags() {
+    if (!(await view.patterns.prepare()) || !active) return;
+    const item = await view.client.request('patternFor', s.id).catch(() => undefined);
+    if (active) pattern = item;
+  }
 
   // This component is keyed by score. An attempt outside the filters owns
   // just its own media and never replaces the page's replay or artwork data.
   onMount(() => {
     const desktop = view.desktop;
+    if (desktop?.patterns && s.mapHash) void loadTags();
     if (!onPage && desktop) {
       void desktop.replays([s.id]).then(
         (result) => {
@@ -243,6 +252,13 @@
       {/if}
     </Layout>
     <Text size="small"><strong>Hit judgments</strong> · {hitBreakdown(s).label}</Text>
+    {#if pattern}
+      <Text size="small" title={pattern.tags.join(', ')}>
+        <strong>{pattern.source === 'community' ? 'Community tags' : 'Estimated tags'}</strong> · {pattern.tags
+          .map(tagLabel)
+          .join(', ')}
+      </Text>
+    {/if}
   </Layout>
   <hr />
   <Layout kind="between">

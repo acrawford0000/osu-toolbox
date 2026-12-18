@@ -25,6 +25,7 @@ import type { Desktop, RemoteReplay } from './desktop';
 import { storage, reason, type SavedSearch } from './play';
 import { illustration } from './preview';
 import { ScoreCollections } from './collections.svelte';
+import { GameplayTags } from './patterns.svelte';
 
 type Attempts = ReturnType<ScoreStore['attempts']>;
 export type Kind = 'managed' | 'sample';
@@ -53,6 +54,7 @@ function readLists() {
 export class Workspace {
   readonly client: ScoreClient;
   readonly collections: ScoreCollections;
+  readonly patterns: GameplayTags;
   collectionError = $state('');
   readonly kind: Kind;
   readonly desktop?: Desktop;
@@ -122,6 +124,9 @@ export class Workspace {
       (s) =>
         typeof s?.name === 'string' &&
         typeof s.filters?.search === 'string' &&
+        (!s.filters.pattern ||
+          (typeof s.filters.pattern.tag === 'string' &&
+            typeof s.filters.pattern.estimated === 'boolean')) &&
         Array.isArray(s.filters.excludedMods),
     ),
   );
@@ -152,6 +157,7 @@ export class Workspace {
     this.summary = $state.raw(summary);
     this.calculator = calculator;
     this.desktop = kind === 'managed' ? desktop : undefined;
+    this.patterns = new GameplayTags(client, this.desktop);
     if (kind === 'sample')
       this.filters = { ...defaultFilters, player: 'name:nori', preset: 'oneMiss' };
     this.playerB =
@@ -167,6 +173,7 @@ export class Workspace {
     this.mediaId++;
     clearTimeout(this.timer);
     this.collections.dispose();
+    this.patterns.dispose();
     this.client.close();
     this.releaseImages();
   }
@@ -403,6 +410,15 @@ export class Workspace {
         );
         return;
       }
+      if (this.filters.pattern && !this.patterns.report) {
+        const ready = await this.patterns.prepare();
+        if (job !== this.queryId) return;
+        if (!ready) {
+          this.clearResults();
+          this.error = this.patterns.error || 'Open imported scores to filter by gameplay tag.';
+          return;
+        }
+      }
       const result = await this.query(page, this.size);
       if (job !== this.queryId) return;
       if (!result.rows.length && page > 0 && result.total) {
@@ -464,6 +480,8 @@ export class Workspace {
       patch = { ...patch, player };
     }
     if (patch.collection && patch.collection !== this.filters.collection) this.clearResults();
+    if (patch.mode !== undefined && patch.mode !== this.filters.mode && !('pattern' in patch))
+      patch = { ...patch, pattern: null };
     this.filters = { ...this.filters, ...patch };
     this.notice = '';
     if (delay) {
@@ -535,6 +553,9 @@ export class Workspace {
   }
   get sample() {
     return this.kind === 'sample';
+  }
+  get inspecting() {
+    return !!this.details || this.patterns.open || this.patterns.analyzing;
   }
   pinned(s: Score) {
     return !!findRetryPin(this.lists, s, this.sample, this.summary.nameLinks);

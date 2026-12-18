@@ -3,12 +3,15 @@
 //! snapshots here and use the private profile for recovery and score history.
 use crate::{Error, Profile, collections, maps, music, sources};
 mod query;
+mod tags;
+pub(crate) use query::read_md5;
 pub use query::{Beatmap, Page, Query};
 use rusqlite::{Connection, OpenFlags, params};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+pub use tags::{PatternSource, PatternTag, PatternTags};
 
 const FILE: &str = "beatmaps-v1.sqlite";
 

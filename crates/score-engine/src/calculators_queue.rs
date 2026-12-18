@@ -365,23 +365,7 @@ fn map_bytes(
             lazer::matches_map(&bytes, hash, "").then_some(bytes)
         }));
     }
-    let mut paths = c
-        .prepare_cached(
-            "SELECT root,path FROM beatmap_files WHERE hash=?1 AND present=1 ORDER BY path",
-        )
-        .map_err(|e| e.to_string())?;
-    let mut rows = paths.query([hash]).map_err(|e| e.to_string())?;
-    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-        let root: String = row.get(0).map_err(|e| e.to_string())?;
-        let path: String = row.get(1).map_err(|e| e.to_string())?;
-        if let Some(bytes) = maps::resolve_cached(roots, Some(&root), Path::new(&path))
-            .and_then(|p| osu_media::read_map(&p).ok())
-            .filter(|b| lazer::matches_map(b, "", hash))
-        {
-            return Ok(Some(bytes));
-        }
-    }
-    Ok(None)
+    crate::catalog::read_md5(c, roots, hash, None)
 }
 
 fn commit(

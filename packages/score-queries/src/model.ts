@@ -1,5 +1,6 @@
 // Adapted from osu! Score Explorer d4c00c2 (GPL-3.0-only). See THIRD_PARTY_NOTICES.md.
 import { collectionMatch, type CollectionFilter, type CollectionIndex } from './collection.ts';
+import type { PatternFilter, PatternIndex } from './patterns.ts';
 
 export type Score = {
   playerId?: number | null;
@@ -163,6 +164,7 @@ export function clampPage(page: number, total: number, size: number): number {
   return Math.max(0, Math.min(Math.max(0, Math.ceil(total / size) - 1), Math.trunc(page)));
 }
 export type Filters = {
+  pattern: PatternFilter | null;
   collection: CollectionFilter | null;
   search: string;
   preset: string;
@@ -189,6 +191,7 @@ export type Filters = {
   maxNon300: number | null;
 };
 export const defaultFilters: Filters = {
+  pattern: null,
   collection: null,
   search: '',
   preset: 'all',
@@ -363,8 +366,14 @@ function inRange(value: number | null, min: number | null, max: number | null) {
     (value !== null && (min == null || value >= min) && (max == null || value <= max))
   );
 }
-export function filterScores(scores: Score[], f: Filters, collection?: CollectionIndex): Score[] {
+export function filterScores(
+  scores: Score[],
+  f: Filters,
+  collection?: CollectionIndex,
+  patterns?: PatternIndex,
+): Score[] {
   const matches = collectionMatch(f.collection, collection);
+  if (f.pattern && !patterns) throw new Error('Gameplay tags are unavailable.');
   const terms = f.search.normalize('NFKC').toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
   const want = f.mod.match(/.{1,2}/g)?.map(canonicalName) ?? [];
   const cleared = new Map<string, number>();
@@ -381,6 +390,11 @@ export function filterScores(scores: Score[], f: Filters, collection?: Collectio
       return false;
     if (f.mode !== '' && s.mode !== Number(f.mode)) return false;
     if (f.player && !matchesPlayer(s, f.player)) return false;
+    if (f.pattern) {
+      const entry = patterns?.get(s);
+      if (!entry || (entry.source === 'estimated' && !f.pattern.estimated)) return false;
+      if (!entry.tags.includes(f.pattern.tag)) return false;
+    }
     if (terms.length) {
       const haystack = scoreSearchText(s);
       if (!terms.every((term) => haystack.includes(term))) return false;
@@ -467,8 +481,9 @@ export function resultsFor(
   filters: Filters,
   drill?: Drill | null,
   collection?: CollectionIndex,
+  patterns?: PatternIndex,
 ) {
-  const rows = filterScores(scores, filters, collection);
+  const rows = filterScores(scores, filters, collection, patterns);
   if (!drill) return rows;
   const { period, metric, unique } = drill;
   return periodRows(

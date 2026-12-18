@@ -15,7 +15,7 @@
     StateView,
     Table,
   } from '@osu-toolbox/ui';
-  import { type Score } from '@osu-toolbox/score-queries';
+  import { patternLabel, type Score } from '@osu-toolbox/score-queries';
   import type { LibrarySession } from './library.svelte';
   import type { Workspace } from './workspace.svelte';
   import { pp, acc, modes } from './play';
@@ -165,19 +165,34 @@
 {#if view.notice}<Note live>{view.notice}</Note>{/if}
 {#if view.section === 'scores'}
   <Filters {view} bind:search bind:this={filters} />
-{:else if view.filters.collection}
+{:else if view.filters.collection || (view.section === 'progress' && view.filters.pattern)}
   <Layout kind="row">
-    <Button
-      variant="secondary"
-      size="sm"
-      aria-label="Remove collection filter"
-      onclick={() => view.patch({ collection: null })}
-    >
-      <LabelValue truncate size="tiny" tone="accent">
-        {view.filters.collection.exclude ? 'Outside ' : 'In '}{view.filters.collection.label}
-      </LabelValue>
-      <Icon name="X" size={14} />
-    </Button>
+    {#if view.section === 'progress' && view.filters.pattern}
+      <Button
+        variant="secondary"
+        size="sm"
+        aria-label="Remove gameplay tag filter"
+        onclick={() => view.patch({ pattern: null })}
+      >
+        <LabelValue truncate size="tiny" tone="accent">
+          {patternLabel(view.filters.pattern)}
+        </LabelValue>
+        <Icon name="X" size={14} />
+      </Button>
+    {/if}
+    {#if view.filters.collection}
+      <Button
+        variant="secondary"
+        size="sm"
+        aria-label="Remove collection filter"
+        onclick={() => view.patch({ collection: null })}
+      >
+        <LabelValue truncate size="tiny" tone="accent">
+          {view.filters.collection.exclude ? 'Outside ' : 'In '}{view.filters.collection.label}
+        </LabelValue>
+        <Icon name="X" size={14} />
+      </Button>
+    {/if}
   </Layout>
 {/if}
 {#if view.collectionError}

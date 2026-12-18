@@ -1,5 +1,6 @@
 // Adapted from osu! Score Explorer d4c00c2 (GPL-3.0-only). See THIRD_PARTY_NOTICES.md.
 import type { CollectionIndex } from './collection.ts';
+import type { PatternIndex } from './patterns.ts';
 import {
   resultsFor,
   type Drill,
@@ -70,12 +71,17 @@ export function periodCoverage(scores: Score[], bucket: Query['bucket']) {
 }
 // Keep just the latest filtered order. The array points into worker-owned
 // scores, so changing pages doesn't filter, sort or recalculate totals.
-export function prepareQuery(scores: Score[], query: Query, collection?: CollectionIndex) {
-  const filtered = resultsFor(scores, query.filters, query.drill, collection);
+export function prepareQuery(
+  scores: Score[],
+  query: Query,
+  collection?: CollectionIndex,
+  patterns?: PatternIndex,
+) {
+  const filtered = resultsFor(scores, query.filters, query.drill, collection, patterns);
   return {
     filtered,
     total: filtered.length,
-    maps: new Set(filtered.map((s) => s.mapHash)).size,
+    maps: new Set(filtered.map((s) => s.mapHash.toLowerCase())).size,
     fcs: filtered.reduce((n, s) => n + Number(s.fc), 0),
     years: [...new Set(filtered.map((s) => s.date.slice(0, 4)))].sort(),
     coverage: query.progression ? periodCoverage(filtered, query.bucket) : [],
@@ -96,6 +102,7 @@ export function queryLibrary(
   scores: Score[],
   query: Query,
   collection?: CollectionIndex,
+  patterns?: PatternIndex,
 ): QueryResult {
-  return queryPage(prepareQuery(scores, query, collection), query);
+  return queryPage(prepareQuery(scores, query, collection, patterns), query);
 }

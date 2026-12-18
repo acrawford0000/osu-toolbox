@@ -15,6 +15,8 @@ fn main() -> tauri::Result<()> {
             score_bridge::managed::score_add_detected,
             score_bridge::managed::score_remove_source,
             score_bridge::managed::score_snapshot,
+            score_bridge::managed::score_patterns,
+            score_bridge::managed::score_cancel_patterns,
             score_bridge::managed::score_scan,
             score_bridge::managed::score_scan_control,
             score_bridge::managed::score_progress,

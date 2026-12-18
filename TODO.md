@@ -36,7 +36,8 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Return to the launcher from the combined app without losing the session. Keep the standalone program independent. Exercise both Windows hosts with synthetic imports.
 - [x] Replace inline inspection with a shared scrollable popup, retain grid position and persist the page size with a 36-play default.
 - [x] Add a progression plot alongside the accessible table using the shared chart view.
-- [ ] Add a node graph showing which beatmap types players have scores on, such as jump, stream and alt. Evaluate lazer’s beatmap tags and the option to generate our own labels.
+- [x] Add the [gameplay tag graph](docs/gameplay-tags.md) for all four native modes. Prefer community tags, estimate missing labels locally and open matching scores from the graph.
+- [ ] Expand [gameplay validation](docs/gameplay-benchmark.md) with independent, tagged catch and taiko sets and a fresh mania holdout. Evaluate mode conversions separately before labeling them.
 - [x] Restore ranked PP and SS retries beside pinned plays. Add paired comparison cards and a compact list with the winner’s PP lead. Keep [page sizes and goal rules](docs/score-explorer-retry-comparison.md) separate from Explore.
 - [ ] Complete remaining account linking, missing-map recovery and direct score and replay actions. Keep the local workflow available offline.
 - [x] Reopen imported scores without a file picker. Retire the pre-Toolbox library picker and keep Close library in settings.
