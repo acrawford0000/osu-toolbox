@@ -74,13 +74,42 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     }
 }
 
-/// Wrap a desktop host's command handler so detached previews cannot invoke
-/// the application's native commands. Existing host labels are unaffected.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum FullscreenAction {
+    Read,
+    Toggle,
+    Exit,
+}
+
+// Tauri supplies the invoking window. The general window plugin accepts a
+// target label, which would let a preview control its parent or siblings.
+#[tauri::command]
+async fn window_fullscreen<R: Runtime>(
+    window: Window<R>,
+    action: FullscreenAction,
+) -> tauri::Result<bool> {
+    let active = window.is_fullscreen()?;
+    let next = match action {
+        FullscreenAction::Read => return Ok(active),
+        FullscreenAction::Toggle => !active,
+        FullscreenAction::Exit => false,
+    };
+    if next != active {
+        window.set_fullscreen(next)?;
+    }
+    Ok(next)
+}
+
+/// Limit detached previews to controlling their own fullscreen state.
 pub fn restrict_preview_commands<R: Runtime>(
     handler: impl Fn(Invoke<R>) -> bool + Send + Sync + 'static,
 ) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
+    let fullscreen: fn(Invoke<R>) -> bool = tauri::generate_handler![window_fullscreen];
     move |invoke| {
-        if invoke.message.webview().label().starts_with("preview-") {
+        if invoke.message.command() == "window_fullscreen" {
+            fullscreen(invoke)
+        } else if invoke.message.webview_ref().label().starts_with("preview-") {
             invoke.resolver.reject(READ_ONLY);
             true
         } else {

@@ -1,0 +1,144 @@
+import { expect, test, type Page } from '@playwright/test';
+import { recording } from './replay-recording';
+
+const fullscreen = (page: Page) => page.locator('html[data-window-fullscreen]');
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+
+for (const [host, port] of [
+  ['Toolbox', 4420],
+  ['Replay Viewer', 4425],
+  ['Skin Studio', 4426],
+] as const) {
+  test(host + ' browser fullscreen follows the document and restores on exit', async ({ page }) => {
+    await page.goto('http://127.0.0.1:' + port + '/');
+    await expect(page.getByRole('main')).toBeVisible();
+    await page.keyboard.press('Alt+Enter');
+    await expect(fullscreen(page)).toHaveCount(1);
+    expect(await page.evaluate(() => document.fullscreenElement === document.documentElement)).toBe(
+      true,
+    );
+    await page.keyboard.press('F11');
+    await expect(fullscreen(page)).toHaveCount(0);
+    await page.keyboard.press('F11');
+    await expect(fullscreen(page)).toHaveCount(1);
+    // Browser UI and OS shortcuts can leave fullscreen without a page keydown.
+    await page.evaluate(() => document.exitFullscreen());
+    await expect(fullscreen(page)).toHaveCount(0);
+    await page.keyboard.press('Alt+Enter');
+    await expect(fullscreen(page)).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(fullscreen(page)).toHaveCount(0);
+    await expect(page.getByRole('main')).toBeVisible();
+  });
+}
+
+async function openReplay(page: Page) {
+  await page.context().addInitScript((play) => {
+    let active = false;
+    const actions: unknown[] = [];
+    Object.assign(window, {
+      isTauri: true,
+      fullscreenActions: actions,
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
+      __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
+        unregisterCallback() {},
+        async invoke(
+          command: string,
+          args: { action?: string; id?: string; session?: string } = {},
+        ) {
+          switch (command) {
+            case 'window_fullscreen':
+              if (args.action !== 'read') actions.push(args);
+              if (args.action === 'toggle') active = !active;
+              if (args.action === 'exit') active = false;
+              return active;
+            case 'open_preview_window':
+              window.open('#preview-' + args.id + '-' + args.session, '_blank');
+              return;
+            case 'viewer_open':
+              return play;
+            case 'viewer_search':
+              return { rows: [], next: null, unavailable: false };
+            case 'viewer_media':
+              return new ArrayBuffer(0);
+            case 'viewer_installed_skins':
+              return { skins: [], unavailable: 0 };
+            case 'music_collections':
+              return [];
+            default:
+              return null;
+          }
+        },
+      },
+    });
+  }, recording());
+  await page.goto('http://127.0.0.1:4425/');
+  await button(page, 'Open replay').click();
+}
+
+test('native shortcuts stay with the focused replay or popout and preserve playback', async ({
+  page,
+}) => {
+  await openReplay(page);
+  const position = page.getByRole('slider', { name: 'Replay position' });
+  await position.fill('25000');
+  await page.keyboard.press('Alt+Enter');
+  await expect(fullscreen(page)).toHaveCount(1);
+  await button(page, 'Full screen').click();
+  await expect(button(page, 'Exit full screen')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(button(page, 'Full screen')).toBeVisible();
+  await expect(fullscreen(page)).toHaveCount(1);
+  await page.keyboard.press('F11');
+  await expect(fullscreen(page)).toHaveCount(0);
+  await expect(position).toHaveValue('25000');
+
+  await button(page, 'Linked windows (0)').click();
+  const popup = page.waitForEvent('popup');
+  await button(page, 'Pop out replay').click();
+  const child = await popup;
+  await expect(button(child, 'Window skin')).toBeVisible();
+  await child.keyboard.press('Shift+F11');
+  await child.keyboard.press('Control+Alt+Enter');
+  await child.keyboard.down('F11');
+  await child.keyboard.down('F11');
+  await child.keyboard.up('F11');
+  await expect(fullscreen(child)).toHaveCount(1);
+  await expect(fullscreen(page)).toHaveCount(0);
+  expect(await child.evaluate(() => document.fullscreenElement)).toBeNull();
+  await child.keyboard.press('Escape');
+  await expect(fullscreen(child)).toHaveCount(0);
+  expect(await child.evaluate(() => Reflect.get(window, 'fullscreenActions'))).toEqual([
+    { action: 'toggle' },
+    { action: 'exit' },
+  ]);
+  await expect(button(child, 'Window skin')).toBeVisible();
+});
+
+test('fullscreen grid keeps game views and inputs while hiding the toolbar and transport', async ({
+  page,
+}) => {
+  await openReplay(page);
+  await button(page, 'Linked windows').click();
+  const popup = page.waitForEvent('popup');
+  await button(page, 'Open replay grid').click();
+  const grid = await popup;
+  const options = button(grid, 'Grid options');
+  const transport = button(grid, 'Play');
+  const inputs = grid.getByRole('complementary', { name: 'Grid inputs' });
+  await expect(options).toBeVisible();
+  await expect(transport).toBeVisible();
+  await expect(inputs).toContainText('Nori');
+  await options.press('Alt+Enter');
+  await expect(fullscreen(grid)).toHaveCount(1);
+  await expect(fullscreen(page)).toHaveCount(0);
+  await expect(options).toBeHidden();
+  await expect(transport).toBeHidden();
+  await expect(grid.getByRole('group', { name: 'Game views' })).toBeVisible();
+  await expect(inputs).toBeVisible();
+  await grid.keyboard.press('F11');
+  await expect(options).toBeVisible();
+  await expect(transport).toBeVisible();
+  await expect(inputs).toContainText('Nori');
+});

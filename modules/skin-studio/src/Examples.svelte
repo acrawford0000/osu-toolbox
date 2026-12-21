@@ -2,7 +2,7 @@
   import { Layout, Panel, Button, Note, PreviewFrame } from '@osu-toolbox/ui';
   import { observeSurface } from '@osu-toolbox/module-replay-viewer/studio';
   import { drawExample, exampleStepAt } from './example-preview';
-  import { defaultMark } from './preview';
+
   import type { Studio } from './studio.svelte';
   import { hudCatalog } from './catalog';
   import { addLayer, changeLayer, layers } from './layout';
@@ -91,7 +91,7 @@
     const scene = taiko ? 'hud' : 'song-select';
     const scope = taiko ? 'taiko' : 'global';
     if (taiko && s.mode !== 1) {
-      await s.preview(s.bookmarks[1] ?? { ...defaultMark(1), ratio: s.ratio });
+      await s.switchMode(1);
       if (s.p.problem || s.mode !== 1)
         throw Error('Choose a taiko preview before adding this element.');
     }

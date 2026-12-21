@@ -11,6 +11,7 @@ import {
   assetName,
   cssColor,
   finite,
+  progressSize,
   skinFont,
   string,
   type Drawable,
@@ -197,6 +198,28 @@ function digits(
   });
 }
 
+// Reuse the replay's density bins. Only the played fraction changes per frame.
+const graphs = new WeakMap<number[], Map<number, Path2D>>();
+function densityGraph(bins: number[], columns: number) {
+  let variants = graphs.get(bins);
+  if (!variants) graphs.set(bins, (variants = new Map()));
+  const cached = variants.get(columns);
+  if (cached) return cached;
+  const counts = new Uint32Array(columns);
+  bins.forEach((n, i) => {
+    const x = Math.floor((i * columns) / bins.length);
+    counts[x] = counts[x]! + n;
+  });
+  const max = Math.max(1, ...counts);
+  const path = new Path2D();
+  counts.forEach((n, x) => {
+    for (let y = 0; y < Math.ceil((6 * n) / max); y++) path.rect(x * 5, -5 * (y + 1), 4, 4);
+  });
+  if (variants.size >= 4) variants.clear();
+  variants.set(columns, path);
+  return path;
+}
+
 function progress(s: Scene, d: Drawable, end: number, regionWidth: number) {
   const { ctx } = s;
   const first = s.map.objects[0]?.time ?? 0;
@@ -220,12 +243,11 @@ function progress(s: Scene, d: Drawable, end: number, regionWidth: number) {
     return;
   }
   if (d.name === 'ArgonSongProgress') {
-    const relative = d.settings.use_relative_size !== false;
-    const width = relative ? clamp(d.width ?? 1, 0, 2) * regionWidth : (d.width ?? 450);
+    const { width, height } = progressSize(d.name, d.width, d.settings, regionWidth)!;
     const label = d.settings.show_time !== false;
     const h = 10;
     const x = -width * d.origin[0];
-    const top = -(h + (label ? 22 : 0)) * d.origin[1];
+    const top = -height * d.origin[1];
     const y = top + (label ? 22 : 0);
     const colour = cssColor(d.settings.accent_colour) ?? light;
     rect(ctx, x, y, width, h, h / 2, '#223344a0');
@@ -238,6 +260,43 @@ function progress(s: Scene, d: Drawable, end: number, regionWidth: number) {
       paintText(s, { ...d, origin: [0.5, 0] }, clock(s.time) + ' / ' + clock(end), 18);
       ctx.restore();
     }
+    return;
+  }
+  if (d.name === 'DefaultSongProgress') {
+    const { width, height } = progressSize(d.name, d.width, d.settings, regionWidth)!;
+    if (width <= 0) return;
+    const graph = d.settings.show_graph !== false;
+    const showTime = d.settings.show_time !== false;
+    const left = -width * d.origin[0];
+    const y = height * (1 - d.origin[1]) - 5;
+    const accent = cssColor(d.settings.accent_colour) ?? '#95dcff';
+    ctx.save();
+    ctx.translate(left, y);
+    if (graph) {
+      const columns = Math.max(1, Math.min(160, Math.floor(width / 5)));
+      const path = densityGraph(analysisFor(s.map, s.replay).density, columns);
+      ctx.save();
+      ctx.scale(width / (5 * columns), 1);
+      ctx.fillStyle = '#ffffff55';
+      ctx.fill(path);
+      ctx.beginPath();
+      ctx.rect(0, -30, t * columns * 5, 30);
+      ctx.clip();
+      ctx.fillStyle = accent;
+      ctx.fill(path);
+      ctx.restore();
+    }
+    ctx.fillStyle = '#ffffff55';
+    ctx.fillRect(0, 0, width, 5);
+    ctx.fillStyle = accent;
+    ctx.fillRect(0, 0, width * t, 5);
+    if (showTime) {
+      ctx.translate(0, graph ? -41 : -11);
+      paintText(s, { ...d, origin: [0, 0.5] }, clock(s.time), 15, width / 2);
+      ctx.translate(width, 0);
+      paintText(s, { ...d, origin: [1, 0.5] }, clock(end), 15, width / 2);
+    }
+    ctx.restore();
     return;
   }
   const width = d.settings.use_relative_size ? (d.width ?? 1) * regionWidth : (d.width ?? 210);
@@ -420,7 +479,7 @@ export function recordedHealth(replay: Replay, time: number) {
 function replayHealth(s: Scene) {
   return (
     recordedHealth(s.replay, s.time) ??
-    (s.previewHud ? 0.72 + 0.22 * Math.sin(s.time / 2000) : undefined) ??
+    (s.previewHud && s.replay.auto ? 0.72 + 0.22 * Math.sin(s.time / 2000) : undefined) ??
     (s.time < (s.map.objects[0]?.time ?? 0) ? 1 : undefined)
   );
 }

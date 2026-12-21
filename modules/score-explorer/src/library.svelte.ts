@@ -2,7 +2,8 @@ import { tick } from 'svelte';
 import { playback } from '@osu-toolbox/ui';
 import {
   ScoreClient,
-  validNameLink,
+  readNameLinks,
+  writeNameLinks,
   type LibrarySummary,
   type NameLink,
 } from '@osu-toolbox/score-queries';
@@ -29,7 +30,7 @@ export class LibrarySession {
   private disposed = false;
   private checking = false;
   private retry?: () => Promise<void>;
-  private nameLinks = storage.list<NameLink>('nameLinks', validNameLink);
+  private nameLinks = readNameLinks();
   constructor(
     desktop?: Desktop,
     private readonly isVisible: () => boolean = () => true,
@@ -222,7 +223,7 @@ export class LibrarySession {
     await this.run('Updating player names', async () => {
       await view.setNameLinks(links);
       this.nameLinks = view.summary.nameLinks.map(({ from, to }) => ({ from, to }));
-      if (!storage.set('nameLinks', JSON.stringify(this.nameLinks)))
+      if (!writeNameLinks(this.nameLinks))
         this.error = 'Player name changes will only last until this window closes.';
     });
   }

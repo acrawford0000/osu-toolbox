@@ -2,6 +2,84 @@ import { expect, test, type Page } from '@playwright/test';
 import { recording } from './replay-recording';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+async function installReplays(page: Page) {
+  await page.addInitScript(({ beatmap, replay }) => {
+    const rows = [1, 2, 3, 1].map((mode, i) => ({
+      ...replay,
+      id: String(i + 1),
+      hash: String(i + 1).repeat(32),
+      mode,
+      player: ['Ren', 'Em', 'Ivy', 'Sora'][i],
+      source: 'stable',
+      filename: null,
+      title: beatmap.title,
+      artist: beatmap.artist,
+      difficulty: ['Oni', 'Salad', '4K', 'Inner Oni'][i],
+      modsDisplay: 'HD',
+      rawScore: 12345,
+      n300: 300,
+      n100: 12,
+      n50: 2,
+      nGeki: 0,
+      nKatu: 0,
+      pp: 255,
+      stars: 5.6,
+    }));
+    Object.assign(window, {
+      isTauri: true,
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
+      __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
+        unregisterCallback() {},
+        async invoke(
+          command: string,
+          args: {
+            scoreId?: string;
+            filters?: { mode?: number };
+            id?: string;
+            session?: string;
+          } = {},
+        ) {
+          switch (command) {
+            case 'viewer_open': {
+              const row = rows.find((x) => x.id === args.scoreId);
+              return row
+                ? {
+                    replay: row,
+                    beatmap: { ...beatmap, mode: row.mode, version: row.difficulty, cs: 4 },
+                  }
+                : { replay, beatmap };
+            }
+            case 'viewer_search':
+              return {
+                rows: rows.filter(
+                  (row) => args.filters?.mode == null || args.filters.mode === row.mode,
+                ),
+                next: null,
+                unavailable: false,
+                players: [],
+              };
+            case 'viewer_installed_skins':
+              return { skins: [], unavailable: 0 };
+            case 'viewer_same_audio':
+              return true;
+            case 'viewer_media':
+              return new ArrayBuffer(0);
+            case 'beatmap_search':
+              return { items: [], total: 0 };
+            case 'open_preview_window':
+              window.open('#preview-' + args.id + '-' + args.session, '_blank');
+              return;
+            case 'music_collections':
+              return [];
+            default:
+              return null;
+          }
+        },
+      },
+    });
+  }, recording());
+}
 for (const [host, url] of [
   ['toolbox', 'http://127.0.0.1:4420/#replay-viewer'],
   ['standalone', 'http://127.0.0.1:4425/'],
@@ -13,82 +91,7 @@ for (const [host, url] of [
       const errors: string[] = [];
       context.on('weberror', (e) => errors.push(e.error().message));
       await page.setViewportSize({ width: 1600, height: 960 });
-      await page.addInitScript(({ beatmap, replay }) => {
-        const rows = [1, 2, 3, 1].map((mode, i) => ({
-          ...replay,
-          id: String(i + 1),
-          hash: String(i + 1).repeat(32),
-          mode,
-          player: ['Ren', 'Em', 'Ivy', 'Sora'][i],
-          source: 'stable',
-          filename: null,
-          title: beatmap.title,
-          artist: beatmap.artist,
-          difficulty: ['Oni', 'Salad', '4K', 'Inner Oni'][i],
-          modsDisplay: 'HD',
-          rawScore: 12345,
-          n300: 300,
-          n100: 12,
-          n50: 2,
-          nGeki: 0,
-          nKatu: 0,
-          pp: 255,
-          stars: 5.6,
-        }));
-        Object.assign(window, {
-          isTauri: true,
-          __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
-          __TAURI_INTERNALS__: {
-            transformCallback: () => 1,
-            unregisterCallback() {},
-            async invoke(
-              command: string,
-              args: {
-                scoreId?: string;
-                filters?: { mode?: number };
-                id?: string;
-                session?: string;
-              } = {},
-            ) {
-              switch (command) {
-                case 'viewer_open': {
-                  const row = rows.find((x) => x.id === args.scoreId);
-                  return row
-                    ? {
-                        replay: row,
-                        beatmap: { ...beatmap, mode: row.mode, version: row.difficulty, cs: 4 },
-                      }
-                    : { replay, beatmap };
-                }
-                case 'viewer_search':
-                  return {
-                    rows: rows.filter(
-                      (row) => args.filters?.mode == null || args.filters.mode === row.mode,
-                    ),
-                    next: null,
-                    unavailable: false,
-                    players: [],
-                  };
-                case 'viewer_installed_skins':
-                  return { skins: [], unavailable: 0 };
-                case 'viewer_same_audio':
-                  return true;
-                case 'viewer_media':
-                  return new ArrayBuffer(0);
-                case 'beatmap_search':
-                  return { items: [], total: 0 };
-                case 'open_preview_window':
-                  window.open('#preview-' + args.id + '-' + args.session, '_blank');
-                  return;
-                case 'music_collections':
-                  return [];
-                default:
-                  return null;
-              }
-            },
-          },
-        });
-      }, recording());
+      await installReplays(page);
       await page.goto(url);
       await button(page, 'Open replay').click();
       await button(page, 'Compare').click();
@@ -149,6 +152,86 @@ for (const [host, url] of [
       await expect(page.getByRole('heading', { name: 'Linked windows' })).toBeVisible();
       await button(page, 'All inputs').first().click();
       await expect(page.getByText('E · Sora', { exact: true })).toBeVisible();
+      expect(errors).toEqual([]);
+    },
+  );
+
+  test(
+    host +
+      ' loads four modes in one grid with independent skins, timed inputs and shared transport',
+    async ({ page, context }) => {
+      test.setTimeout(60000);
+      const errors: string[] = [];
+      context.on('weberror', (e) => errors.push(e.error().message));
+      await installReplays(page);
+      await page.goto(url);
+      await button(page, 'Open replay').click();
+      await button(page, 'Linked windows').click();
+      await page.getByLabel('New grid layout', { exact: true }).selectOption('2');
+      const opened = context.waitForEvent('page');
+      await button(page, 'Open replay grid').click();
+      const grid = await opened;
+      await grid.setViewportSize({ width: 1536, height: 930 });
+      const canvases = grid.getByRole('group', { name: 'Game views' }).locator('canvas');
+      const geometry = async (count: number) => {
+        await expect(canvases).toHaveCount(count);
+        await expect
+          .poll(() =>
+            canvases.evaluateAll((nodes) => {
+              const boxes = nodes.map((n) => n.getBoundingClientRect());
+              const first = boxes[0]!;
+              return (
+                first.height > 50 &&
+                boxes.every(
+                  (r, i) =>
+                    Math.abs(r.width / r.height - 16 / 9) < 0.025 &&
+                    Math.abs(first.width - r.width) < 1 &&
+                    Math.abs(first.height - r.height) < 1 &&
+                    Math.abs(first.x + (i % 2) * first.width - r.x) < 1 &&
+                    Math.abs(first.y + Math.floor(i / 2) * first.height - r.y) < 1,
+                )
+              );
+            }),
+          )
+          .toBe(true);
+      };
+      async function add(i: number, id: string, mode: string, diff: string) {
+        await button(page, 'Search for grid 1 tile ' + i).click();
+        await page.getByLabel('Mode', { exact: true }).selectOption(mode);
+        await page
+          .getByRole('button', { name: new RegExp('^Add ' + id + ' to grid .*' + diff) })
+          .first()
+          .click();
+        await expect(page.getByLabel('Grid 1 tile ' + i, { exact: true })).toHaveValue(id);
+      }
+      await add(2, 'B', '1', 'Oni');
+      await geometry(2);
+      await grid.getByLabel('Grid layout', { exact: true }).selectOption('4');
+      await add(3, 'C', '2', 'Salad');
+      await add(4, 'D', '3', '4K');
+      await geometry(4);
+      expect(context.pages()).toHaveLength(2);
+      await button(grid, 'Grid options').click();
+      await button(grid, 'Skin for B').click();
+      await button(grid, 'Mint').click();
+      await expect(button(grid, 'Skin for B')).toHaveText('Mint');
+      await expect(button(grid, 'Skin for C')).not.toHaveText('Mint');
+      await grid.getByLabel('Input colors', { exact: true }).selectOption('mode');
+      await grid.getByLabel('Input timeline', { exact: true }).click();
+      const lanes = grid.getByRole('group', { name: 'Inputs · 4 seconds', exact: true });
+      await expect(lanes).toHaveCount(4);
+      await grid.getByLabel('D inputs', { exact: true }).click();
+      await expect(lanes).toHaveCount(3);
+      for (const dock of ['left', 'right', 'bottom']) {
+        await grid.getByLabel('Input position', { exact: true }).selectOption(dock);
+        await geometry(4);
+      }
+      const seek = grid.getByLabel('Replay position time');
+      await seek.fill('00:26.543');
+      await seek.press('Enter');
+      await expect(page.getByRole('slider', { name: 'Replay position' })).toHaveValue('26543');
+      await button(page, 'Close grid 1').click();
+      await expect(button(page, 'Close grid 1')).toHaveCount(0);
       expect(errors).toEqual([]);
     },
   );

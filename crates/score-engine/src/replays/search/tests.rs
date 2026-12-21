@@ -607,6 +607,383 @@ fn player_filter_combines_exports_and_history_before_ranking_and_respects_client
 }
 
 #[test]
+fn picker_groups_case_and_linked_names_across_sources_before_ranking_and_reloads_links() {
+    let fixture = Fixture::new();
+    let history = fixture.install("stable").join("Data/r");
+    let exports = fixture.install("lazer").join("exports");
+    fs::create_dir_all(&history).unwrap();
+    fs::create_dir(&exports).unwrap();
+    for i in 0..=26 {
+        let mut play = score("stable");
+        play.id = format!("stable:{i}");
+        play.map_hash = format!("{i:032x}");
+        play.combo = i + 100;
+        play.player = match i {
+            26 => "SnowDrop2",
+            0..=3 => "Old Name",
+            _ if i % 2 == 0 => "SnowDrop",
+            _ => "snowdrop",
+        }
+        .into();
+        let bytes = replay_bytes(&play, 20_170_101);
+        if i % 2 == 0 {
+            fixture.add(&play);
+            fs::write(history.join(stable_filename(&play).unwrap()), bytes).unwrap();
+        } else {
+            fs::write(exports.join(format!("{i}.osr")), bytes).unwrap();
+        }
+    }
+    let find = |player, origin, offset| {
+        let started = std::time::Instant::now();
+        loop {
+            let scope = ReplayScope {
+                player: Some(player),
+                order: ReplayOrder {
+                    by: ReplaySort::Combo,
+                    ascending: false,
+                },
+                ..ReplayScope::default()
+            };
+            let page = fixture
+                .profile
+                .search_scoped_replays("", None, None, scope, origin, offset)
+                .unwrap();
+            if !page.indexing {
+                return page;
+            }
+            assert!(started.elapsed().as_secs() < 5);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    let before = find(" SNOWDROP ", None, 0);
+    assert_eq!(before.players, ["Old Name", "SnowDrop", "SnowDrop2"]);
+    assert_eq!(before.selected_player.as_deref(), Some("SnowDrop"));
+    assert_eq!(before.rows.len(), 22);
+    crate::players::save(
+        &fixture.db,
+        crate::players::Account {
+            id: 42,
+            name: "SnowDrop".into(),
+            aliases: vec!["Old Name".into()],
+        },
+    )
+    .unwrap();
+    let mut linked = find("snowdrop", None, 0);
+    assert_ne!(before.revision, linked.revision);
+    assert_eq!(linked.players, ["SnowDrop", "SnowDrop2"]);
+    assert_eq!(linked.rows.len(), PAGE);
+    let end = find("OLD NAME", None, linked.next.unwrap());
+    assert_eq!(end.selected_player.as_deref(), Some("SnowDrop"));
+    assert_eq!(end.next, None);
+    linked.rows.extend(end.rows);
+    assert_eq!(
+        linked.rows.iter().map(|r| r.combo).collect::<Vec<_>>(),
+        (100..126).rev().collect::<Vec<_>>()
+    );
+    assert_eq!(linked.rows[0].player, "snowdrop");
+    assert_eq!(linked.rows.last().unwrap().player, "Old Name");
+    assert_eq!(find("SnowDrop", Some("exports"), 0).rows.len(), 13);
+    assert_eq!(find("SnowDrop", Some("history"), 0).rows.len(), 13);
+    crate::players::remove(&fixture.db, 42).unwrap();
+    assert_eq!(find("snowdrop", None, 0).rows.len(), 22);
+}
+
+#[test]
+fn local_name_links_project_only_existing_imported_keys_and_invalidate_sorted_pages() {
+    let fixture = Fixture::new();
+    let data = fixture.install("stable").join("Data/r");
+    let exports = fixture.install("lazer").join("exports");
+    fs::create_dir_all(&data).unwrap();
+    fs::create_dir(&exports).unwrap();
+    for (i, name) in [
+        "Keeper",
+        "Former",
+        "Other",
+        "former",
+        "Historical",
+        "Only export",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut play = score("stable");
+        play.id = format!("stable:{i}");
+        play.map_hash = format!("{i:032x}");
+        play.combo = 100 + i as u32;
+        play.player = name.into();
+        if i == 0 {
+            play.player_id = Some(42);
+            play.player_aliases = vec!["Historical".into()];
+        }
+        let bytes = replay_bytes(&play, 20_170_101);
+        if i < 3 {
+            fixture.add(&play);
+            fs::write(data.join(stable_filename(&play).unwrap()), bytes).unwrap();
+        } else {
+            fs::write(exports.join(format!("{i}.osr")), bytes).unwrap();
+        }
+    }
+    let find = |player, links: &[ReplayNameLink], origin| {
+        let start = std::time::Instant::now();
+        loop {
+            let scope = ReplayScope {
+                player: Some(player),
+                name_links: links,
+                order: ReplayOrder {
+                    by: ReplaySort::Combo,
+                    ascending: false,
+                },
+                ..ReplayScope::default()
+            };
+            let page = fixture
+                .profile
+                .search_scoped_replays("", None, None, scope, origin, 0)
+                .unwrap();
+            if !page.indexing {
+                return page;
+            }
+            assert!(start.elapsed().as_secs() < 5);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    let link = |from: &str, to: &str| ReplayNameLink {
+        from: from.into(),
+        to: to.into(),
+    };
+    let links = [
+        link("name:former", "id:42"),
+        link("name:former", "name:other"),
+        link("id:42", "name:other"),
+        link("name:other", "name:former"),
+        link("name:only export", "id:42"),
+    ];
+    let before = find("Keeper", &[], None);
+    assert_eq!(before.rows.len(), 2);
+    let merged = find("Keeper", &links, None);
+    assert_ne!(merged.revision, before.revision);
+    assert_eq!(merged.players, ["Keeper", "Only export", "Other"]);
+    assert_eq!(
+        merged
+            .rows
+            .iter()
+            .map(|r| r.player.as_str())
+            .collect::<Vec<_>>(),
+        ["Historical", "former", "Former", "Keeper"]
+    );
+    let alias = find("Former", &links, Some("exports"));
+    assert_eq!(alias.rows.len(), 2);
+    assert_eq!(alias.players, ["Keeper", "Only export"]);
+    assert_eq!(
+        serde_json::to_value(&alias).unwrap()["selectedPlayer"],
+        "Keeper"
+    );
+    assert_eq!(find("Keeper", &[], None).rows.len(), 2);
+    // A newly discovered account using the historical name cannot inherit
+    // a link that was created for the old unlinked name key.
+    fixture
+        .db
+        .execute(
+            "UPDATE scores SET data=json_set(data,'$.playerId',73) WHERE id='stable:1'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(find("Keeper", &links[..1], None).rows.len(), 2);
+}
+
+#[test]
+fn guest_ids_allow_linked_copies_and_known_names_to_resolve_without_claiming_other_guests() {
+    let fixture = Fixture::new();
+    let data = fixture.install("stable").join("Data/r");
+    fs::create_dir_all(&data).unwrap();
+    for (i, (name, id)) in [("Former", 1), ("Former", 0), ("Current", 1), ("Guest", 1)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut play = score("stable");
+        play.id = format!("stable:{i}");
+        play.map_hash = format!("{i:032x}");
+        play.player = name.into();
+        play.player_id = Some(id);
+        fixture.add(&play);
+        fs::write(
+            data.join(stable_filename(&play).unwrap()),
+            replay_bytes(&play, 20_170_101),
+        )
+        .unwrap();
+    }
+    let mut copy = score("lazer");
+    copy.player_id = Some(42);
+    copy.player = "Current".into();
+    fixture.add(&copy);
+    fixture
+        .db
+        .execute("INSERT INTO score_links VALUES(?1,'stable:0')", [copy.id])
+        .unwrap();
+    let links = [ReplayNameLink {
+        from: "name:guest".into(),
+        to: "id:42".into(),
+    }];
+    let find = |name_links: &[ReplayNameLink]| {
+        fixture
+            .profile
+            .search_scoped_replays(
+                "",
+                None,
+                None,
+                ReplayScope {
+                    player: Some("Current"),
+                    name_links,
+                    ..ReplayScope::default()
+                },
+                Some("history"),
+                0,
+            )
+            .unwrap()
+    };
+    let grouped = find(&[]);
+    assert_eq!(grouped.players, ["Former", "Guest"]);
+    assert_eq!(grouped.rows.len(), 3);
+    assert!(grouped.rows.iter().all(|play| play.player != "Guest"));
+    assert_eq!(find(&links).rows.len(), 4);
+}
+
+#[test]
+fn same_name_account_filters_keep_wide_ids_across_clients_and_after_a_rescan() {
+    let fixture = Fixture::new();
+    let data = fixture.install("stable").join("Data/r");
+    let lazer = fixture.install("lazer");
+    fs::create_dir_all(&data).unwrap();
+    fs::create_dir_all(lazer.join("files")).unwrap();
+    super::super::table(&fixture.db).unwrap();
+    let mut first = score("stable");
+    first.player_id = Some(4_294_967_296);
+    fixture.add(&first);
+    fs::write(
+        data.join(stable_filename(&first).unwrap()),
+        replay_bytes(&first, 20_170_101),
+    )
+    .unwrap();
+    let mut second = score("lazer");
+    second.player_id = Some(99);
+    fixture.add(&second);
+    let file = lazer.join("files/copied");
+    fs::write(&file, replay_bytes(&second, 20_170_101)).unwrap();
+    fixture
+        .db
+        .execute(
+            "INSERT INTO replay_locations VALUES(?1,?2,?3)",
+            params![
+                second.id,
+                sources::key("lazer", &lazer),
+                file.to_string_lossy()
+            ],
+        )
+        .unwrap();
+    let find = |kind, player| {
+        fixture
+            .profile
+            .search_scoped_replays(
+                "",
+                Some(kind),
+                None,
+                ReplayScope {
+                    player: Some(player),
+                    ..ReplayScope::default()
+                },
+                Some("history"),
+                0,
+            )
+            .unwrap()
+    };
+    let wide = "Fixture (ID 4294967296)";
+    let stable = find("stable", wide);
+    assert_eq!(stable.players, [wide]);
+    assert_eq!(stable.rows[0].id, first.id);
+    let switched = find("lazer", wide);
+    assert_eq!(switched.players, ["Fixture (ID 99)"]);
+    assert_eq!(switched.selected_player.as_deref(), Some(wide));
+    assert!(switched.rows.is_empty());
+    assert_eq!(find("lazer", "Fixture (ID 99)").rows[0].id, second.id);
+    fixture
+        .db
+        .execute("DELETE FROM scores WHERE id=?1", [first.id])
+        .unwrap();
+    let removed = find("lazer", wide);
+    assert_eq!(removed.players, ["Fixture"]);
+    assert_eq!(removed.selected_player.as_deref(), Some(wide));
+    assert!(removed.rows.is_empty());
+}
+
+#[test]
+fn picker_keeps_reused_and_ambiguous_names_separate_from_recorded_ids() {
+    let fixture = Fixture::new();
+    let history = fixture.install("stable").join("Data/r");
+    fs::create_dir_all(&history).unwrap();
+    for (id, name, joined) in [(42, "Current", "2015"), (99, "Shared", "2019")] {
+        crate::player_profiles::store(
+            &fixture.db,
+            &crate::player_profiles::Profile {
+                id,
+                name: name.into(),
+                aliases: vec!["Shared".into()],
+                joined: format!("{joined}-01-01T00:00:00Z"),
+                fetched: 0,
+            },
+        )
+        .unwrap();
+    }
+    for (n, (id, year)) in [
+        (None, 2017),
+        (Some(42), 2021),
+        (Some(99), 2021),
+        (None, 2022),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut play = score("stable");
+        play.id = format!("stable:{n}");
+        play.map_hash = format!("{n:032x}");
+        play.player = "Shared".into();
+        play.player_id = id;
+        play.date = format!("{year}-01-01T00:00:00Z");
+        fixture.add(&play);
+        fs::write(
+            history.join(stable_filename(&play).unwrap()),
+            replay_bytes(&play, 20_170_101),
+        )
+        .unwrap();
+    }
+    let find = |player| {
+        fixture
+            .profile
+            .search_scoped_replays(
+                "",
+                None,
+                None,
+                ReplayScope {
+                    player: Some(player),
+                    ..ReplayScope::default()
+                },
+                Some("history"),
+                0,
+            )
+            .unwrap()
+    };
+    let first = find("Current");
+    assert_eq!(
+        first.players,
+        ["Current", "Shared (ID 99)", "Shared (unlinked)"]
+    );
+    assert_eq!(
+        first.rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        ["stable:1", "stable:0"]
+    );
+    assert_eq!(find("Shared (ID 99)").rows[0].id, "stable:2");
+    assert_eq!(find("Shared (unlinked)").rows[0].id, "stable:3");
+}
+
+#[test]
 fn text_filter_finds_older_recordings_and_excludes_incorrect_headers() {
     let fixture = Fixture::new();
     let stable = fixture.install("stable");

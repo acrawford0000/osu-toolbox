@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import Icon from './Icon.svelte';
   let {
     label,
@@ -15,6 +16,7 @@
     compact = false,
     info,
     oninspect,
+    preview,
   }: {
     label: string;
     detail?: string;
@@ -30,6 +32,7 @@
     compact?: boolean;
     info?: string;
     oninspect?: () => void;
+    preview?: Snippet;
   } = $props();
   let visible = $state(false);
   let size = $state('');
@@ -78,16 +81,21 @@
     compact && 'grid-cols-[4rem_minmax(0,1fr)] items-center',
   ]}
   aria-pressed={active}
+  aria-label={preview && large ? [label, detail].filter(Boolean).join(' · ') : undefined}
   {onclick}
 >
   <span
     class={[
       'grid place-items-center overflow-hidden text-muted-foreground',
       large ? 'h-52' : compact ? 'h-14' : 'h-20',
-      alternate ? 'bg-foreground' : 'bg-muted/40',
+      preview
+        ? ['asset-preview', alternate ? 'asset-preview-light' : 'asset-preview-dark']
+        : alternate
+          ? 'bg-foreground'
+          : 'bg-muted/40',
     ]}
   >
-    {#if src}<img
+    {#if preview}{@render preview()}{:else if src}<img
         loading="lazy"
         alt=""
         class={[
@@ -112,3 +120,24 @@
       </span>{/if}
   </span>
 </button>
+
+<style>
+  .asset-preview-light {
+    color: var(--replay-stage);
+    background: var(--replay-text);
+  }
+  .asset-preview-dark {
+    color: var(--replay-text);
+    background: var(--replay-stage);
+  }
+  .asset-preview :global(canvas) {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    object-fit: contain;
+  }
+  .asset-preview {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  }
+</style>

@@ -551,6 +551,16 @@ for (const host of ['toolbox', 'standalone'] as const) {
   test(
     host + ' · filter by player before paging and keep the selected mode and sort',
     async ({ page }) => {
+      await page.addInitScript(() =>
+        localStorage.setItem(
+          'osu-toolbox.explorer.v1.nameLinks',
+          JSON.stringify([
+            { from: 'name:former', to: 'id:50' },
+            { from: null, to: 'id:32' },
+            { from: 'name:' + '歌'.repeat(100), to: 'id:32' },
+          ]),
+        ),
+      );
       await open(page, host);
       await button(page, 'Search replays').click();
       const results = page.getByRole('region', { name: 'Search results' });
@@ -571,6 +581,7 @@ for (const host of ['toolbox', 'standalone'] as const) {
       const requests = (await recordedCalls(page)).filter((c) => c.startsWith('recordings:'));
       expect(JSON.parse(requests.at(-1)!.slice('recordings:'.length))).toMatchObject({
         player: 'Sora',
+        nameLinks: [{ from: 'name:former', to: 'id:50' }],
         mode: 1,
         order: { by: 'stars', ascending: false },
         offset: 295,
@@ -1178,6 +1189,8 @@ test('recorded visibility mods, numeric dim and the effects preview use live vie
   await number.blur();
   await expect(number).toHaveValue('0');
   await dim.fill('0.42');
+  await modal.getByRole('checkbox', { name: 'Cursor trails' }).uncheck();
+  await modal.getByRole('slider', { name: 'Cursor size' }).fill('1.25');
   await modal.getByRole('slider', { name: 'Hitsounds' }).fill('0');
   await expect(button(page, 'Test hit')).toBeDisabled();
   await modal.getByRole('slider', { name: 'Hitsounds' }).fill('0.25');
@@ -1194,6 +1207,8 @@ test('recorded visibility mods, numeric dim and the effects preview use live vie
   await expect(hd).toHaveAttribute('aria-pressed', 'true');
   await button(page, 'Viewer options').click();
   await expect(number).toHaveValue('42');
+  await expect(modal.getByRole('checkbox', { name: 'Cursor trails' })).not.toBeChecked();
+  await expect(modal.getByRole('slider', { name: 'Cursor size' })).toHaveValue('1.25');
   await expect(quality).toHaveValue('0.5');
   await page.setViewportSize({ width: 420, height: 710 });
   expect(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
@@ -1577,6 +1592,35 @@ test('linked skins search names, authors and clients without committing until se
   await search.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(target).toContainText('Cloud · osu!stable');
+});
+
+test('a popout recovers a lost opening message without repeatedly loading the map', async ({
+  page,
+}) => {
+  await open(page, 'toolbox');
+  await page.context().addInitScript(() => {
+    if (!location.hash.startsWith('#preview-')) return;
+    let greetings = 0;
+    const send = BroadcastChannel.prototype.postMessage;
+    BroadcastChannel.prototype.postMessage = function (data) {
+      if (data?.type === 'hello') {
+        document.documentElement.dataset.greetings = String(++greetings);
+        if (greetings === 1) return;
+      }
+      if (data?.type === 'alive') document.documentElement.dataset.linked = 'yes';
+      send.call(this, data);
+    };
+  });
+  await button(page, 'Linked windows (0)').click();
+  const popup = page.waitForEvent('popup');
+  await button(page, 'Pop out replay').click();
+  const child = await popup;
+  await expect(child.getByRole('slider', { name: 'Window hitsounds' })).toBeVisible({
+    timeout: 9000,
+  });
+  await expect(child.locator('html')).toHaveAttribute('data-linked', 'yes');
+  await expect(child.locator('html')).toHaveAttribute('data-greetings', '2');
+  await child.close();
 });
 
 test('three linked windows collapse without squashing the playfield or resetting their mix', async ({

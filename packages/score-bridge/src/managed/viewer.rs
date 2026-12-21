@@ -699,6 +699,8 @@ fn search_profile(state: &Managed, home: &Path) -> Reply<std::sync::Arc<Profile>
 pub struct ReplaySearch {
     #[serde(default)]
     order: score_engine::ReplayOrder,
+    #[serde(default, rename = "nameLinks")]
+    name_links: Vec<score_engine::ReplayNameLink>,
     query: String,
     player: Option<String>,
     kind: Option<String>,
@@ -723,6 +725,7 @@ pub async fn viewer_search(
 ) -> Reply<score_engine::ReplaySearchPage> {
     let ReplaySearch {
         order,
+        name_links,
         query,
         player,
         kind,
@@ -778,6 +781,7 @@ pub async fn viewer_search(
                 mode,
                 score_engine::ReplayScope {
                     order,
+                    name_links: &name_links,
                     player: player.as_deref(),
                     hash: hash.as_ref().map(|s| s.0.as_str()),
                     mapset: mapset.as_ref().map(|s| s.0.as_str()),

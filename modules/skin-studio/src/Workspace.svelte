@@ -1,7 +1,10 @@
 <script lang="ts">
   import {
     observeSurface,
-    RenderQuality,
+    DisplayOptions,
+    PlaybackLevels,
+    setReplayAcceleration,
+    ManiaSpeed,
     PlayerFlag,
   } from '@osu-toolbox/module-replay-viewer/studio';
   import { untrack } from 'svelte';
@@ -30,7 +33,7 @@
   import { readText, setText, patchIni, layerKey, matches } from './draft';
 
   import type { Studio } from './studio.svelte';
-  import { defaultMark } from './preview';
+
   import { SongScene } from './song';
   import { grades, drawResults, type Grade } from './results';
   import {
@@ -71,6 +74,7 @@
   let comparison = $derived(s.view === 'compare' || s.view === 'wipe');
   let stable = $derived(s.draft!.client === 'stable');
   let flagOpen = $state(false);
+  let options = $state(false);
   let properties = $state(true);
   let snap = $state<Snap>('off');
   let grade = $derived(s.grade);
@@ -193,6 +197,7 @@
       }
       paint(ctx, {
         previewHud: true,
+        maniaSpeed: p.maniaSpeed,
         map: p.map,
         replay: p.replay,
         time: p.time,
@@ -212,6 +217,7 @@
   const rightVisible = $derived(s.view !== 'wipe' || s.split < 1);
   $effect(() => {
     if (!canvas || !size) return;
+    setReplayAcceleration(p.acceleration);
     if (songSelect) {
       let request = 0;
       function sync() {
@@ -293,10 +299,7 @@
   <Select
     compact
     label="Preview mode"
-    bind:value={
-      () => String(s.mode),
-      (v) => s.run(() => s.preview(s.bookmarks[+v] ?? { ...defaultMark(+v), ratio: s.ratio }))
-    }
+    bind:value={() => String(s.mode), (v) => s.run(() => s.switchMode(+v))}
     options={modes.map((label, i) => ({ label, value: String(i) }))}
   />
   <Select
@@ -305,7 +308,28 @@
     options={opts(['16:9', '16:10', '4:3', '21:9', '32:9', '5:4', '3:2', '1:1', '9:16'])}
     bind:value={s.ratio}
   />
-  <RenderQuality {p} compact />
+  <Button size="sm" variant="outline" onclick={() => (options = true)}>
+    <Icon name="SlidersHorizontal" />Viewer options
+  </Button>
+  <Modal
+    bind:open={options}
+    title="Viewer options"
+    description="Skin Studio remembers these settings separately from Replay Viewer."
+  >
+    <Layout kind="inset">
+      <Layout kind="duo">
+        <Layout kind="compact">
+          <Layout kind="line"><Icon name="Headphones" /><strong>Audio</strong></Layout>
+          <MediaControl label="Master volume" bind:value={p.volume} />
+          <PlaybackLevels {p} />
+        </Layout>
+        <DisplayOptions {p} />
+      </Layout>
+      {#if p.replay?.mode === 3 && p.map}
+        <ManiaSpeed replay={p.replay} map={p.map} time={p.time} bind:value={p.maniaSpeed} />
+      {/if}
+    </Layout>
+  </Modal>
   <Checkbox label="Grid" bind:checked={s.grid} />
   {#if editor && !stable}
     <Select
@@ -371,7 +395,7 @@
         s.page = 'library';
       }}
     >
-      Choose comparison skin
+      Choose Skin 2
     </Button>
   </Layout>
 {:else}
@@ -443,12 +467,12 @@
       {#if comparison}
         <Layout kind="between">
           <Note>Left · Current skin · {s.draft!.name} · osu!{s.draft!.client}</Note><Note>
-            Right · Comparison skin · {s.donor!.name} · osu!{s.donor!.client}
+            Right · Skin 2 · {s.donor!.name} · osu!{s.donor!.client}
           </Note>
         </Layout>
         <Layout kind="row">
           <strong>Hitsounds from</strong>
-          {#each [['current', 'Current skin'], ['comparison', 'Comparison skin'], ['both', 'Both skins'], ['mute', 'Mute both']] as [source, label] (source)}
+          {#each [['current', 'Current skin'], ['comparison', 'Skin 2'], ['both', 'Both skins'], ['mute', 'Mute both']] as [source, label] (source)}
             <Button
               size="sm"
               variant={s.links.source === source ? 'default' : 'outline'}
@@ -474,6 +498,7 @@
             bind:split={s.split}
             grid={s.grid}
             background={art}
+            dim={songSelect || results ? undefined : p.dim}
           />
         {:else}
           <PreviewFrame
@@ -490,6 +515,7 @@
             hit={songSelect ? hit : undefined}
             grid={s.grid}
             background={art}
+            dim={songSelect || results ? undefined : p.dim}
           />
           {#if s.view === 'compare'}<PreviewFrame
               label="Comparison preview"
@@ -498,6 +524,7 @@
               hit={songSelect ? hit : undefined}
               grid={s.grid}
               background={art}
+              dim={songSelect || results ? undefined : p.dim}
             />{/if}
         {/if}
       </Layout>
@@ -548,7 +575,7 @@
             options={grades}
             bind:value={() => grade, (value) => (s.grade = value as Grade)}
           />
-          <Button size="sm" variant="outline" onclick={() => (p.page = 'recent')}>
+          <Button size="sm" variant="outline" onclick={() => s.changeReplay()}>
             Change map or replay
           </Button>
         </Layout>
@@ -595,14 +622,7 @@
               bind:value={p.rate}
             />
           </Layout>
-          <Button
-            size="sm"
-            variant="outline"
-            onclick={() => {
-              p.pause();
-              p.page = 'recent';
-            }}
-          >
+          <Button size="sm" variant="outline" onclick={() => s.changeReplay()}>
             Change map or replay
           </Button>
         </Layout>
@@ -669,7 +689,7 @@
                   s.page = 'library';
                 }}
               >
-                Change comparison skin
+                Change Skin 2
               </Button>
             {/if}
           </Layout>
@@ -881,7 +901,16 @@
     >
       Set as default map
     </Button>
-    {#if s.home}<Note>Default · {s.home.title}</Note>{/if}
+    {#if s.home}<Note>{modes[s.mode]} default · {s.home.title}</Note>
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={s.busy}
+        onclick={() => s.run(() => s.switchMode(s.mode))}
+      >
+        Load default
+      </Button>
+    {/if}
     {#if s.bridge}<Button variant="ghost" size="sm" onclick={() => p.load(() => s.viewer.open())}>
         Open .osr
       </Button>{/if}

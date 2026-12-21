@@ -1,3 +1,4 @@
+import { Grids } from './grid.svelte';
 import { untrack } from 'svelte';
 import { alignment, type Alignment } from './alignment';
 import type { Linked, Slot } from './linked.svelte';
@@ -47,16 +48,23 @@ const palette = ['#ffd368', '#63e8fc', '#c8a6ff', '#88e1aa', '#ffa891'];
 // Track identity is independent of the native window number. Split/rejoin moves
 // references without copying a replay or decoding its audio again.
 export class Session {
+  readonly grids: Grids;
   constructor(
     readonly links: Linked,
     readonly enabled: boolean,
   ) {
+    this.grids = new Grids(links);
     if (!enabled) return;
+    $effect(() => {
+      void this.tracks;
+      void this.grids.windows;
+      untrack(() => this.grids.prune());
+    });
     const p = links.p;
     p.onCompare = (track) => this.accept(track);
     p.onReset = () => this.reset();
     p.onSwap = (shift) => {
-      for (const room of this.rooms) for (const t of pairTracks(room.pair)) t.shift -= shift;
+      for (const t of this.remote) t.shift -= shift;
       this.changed();
     };
     $effect(() => {
@@ -92,7 +100,10 @@ export class Session {
   rooms = $derived.by(() =>
     this.links.slots.filter((s): s is Slot & { pair: Pair } => !!s.pair && !s.starting),
   );
-  remote = $derived(this.rooms.flatMap((s) => pairTracks(s.pair)));
+  remote = $derived.by(() => [
+    ...this.rooms.flatMap((s) => pairTracks(s.pair)),
+    ...this.grids.owned,
+  ]);
   primary = $derived.by<Track | undefined>(() => {
     const p = this.p;
     if (p.map && p.replay)
@@ -149,8 +160,12 @@ export class Session {
     return this.rooms.find((r) => r.pair.first.id === id || r.pair.second?.id === id);
   }
   slotsFor(id: string) {
+    const extra = this.grids.owned.find((t) => t.id === id);
+    if (extra) return [extra];
     const room = this.room(id);
-    return room ? pairTracks(room.pair) : this.tracks.filter((t) => !this.room(t.id));
+    return room
+      ? pairTracks(room.pair)
+      : this.tracks.filter((t) => !this.room(t.id) && !this.grids.isExtra(t));
   }
   changed() {
     this.links.slots = [...this.links.slots];
@@ -159,6 +174,7 @@ export class Session {
   }
   reset() {
     this.epoch++;
+    this.grids.reset();
     this.adjusting = undefined;
     this.work.clear();
     this.busy = false;
@@ -188,7 +204,7 @@ export class Session {
     for (const r of this.rooms)
       if (!r.pair.second)
         options.push({ value: r.pair.first.id, label: 'Split with ' + caption(r.pair.first) });
-    return options;
+    return [...options, ...this.grids.placements];
   }
   openSearch(replace = '', placement = 'auto') {
     const p = this.p;
@@ -222,6 +238,7 @@ export class Session {
   }
   action(mode: number | null) {
     const target = this.route(mode);
+    if (target.startsWith('grid/')) return 'Add ' + this.target + ' to grid';
     return target === 'replace'
       ? 'Use as ' + this.target
       : target === 'window'
@@ -258,6 +275,17 @@ export class Session {
     };
     if (target === 'replace' && !old)
       return fail('That replay was closed. Choose another destination.');
+    if (target.startsWith('grid/') || (old && this.grids.isExtra(old))) {
+      const entry = new WindowTrack(t);
+      if (target.startsWith('grid/')) {
+        if (!this.grids.add(entry, target)) return fail('This grid tile is no longer available.');
+      } else this.grids.owned = this.grids.owned.map((x) => (x === old ? entry : x));
+      void this.background(entry, old);
+      this.done(id);
+      this.focus = 'A';
+      p.page = 'windows';
+      return true;
+    }
     if (target === 'window') {
       if (!this.links.viewer.popout || this.links.full)
         return fail('Close a linked window or select a split first.');
@@ -393,7 +421,7 @@ export class Session {
     }
     this.focus = 'A';
   }
-  async choose(t: Track, source: string) {
+  async choose(t: Track, source: string, fromGrid = false) {
     if (!this.links.choices.some((c) => c.value === source)) return;
     const req = ++this.serial;
     this.work.set(t.id, req);
@@ -409,25 +437,25 @@ export class Session {
       const skin = await this.links.resolveSkin(source);
       if (this.work.get(t.id) !== req || this.find(t.id)?.replay !== t.replay) return;
       const room = this.room(t.id);
-      if (room) {
+      if (room || this.grids.isExtra(t)) {
         t.source = source;
         t.skin = skin;
-        if (room.pair.first === t) {
+        if (room?.pair.first === t) {
           room.source = source;
           room.skin = skin;
         }
       } else {
         this.p.secondSkin = skin;
         this.p.secondSource = source;
-        this.p.comparisonView = 'split';
+        if (!fromGrid) this.p.comparisonView = 'split';
       }
-      this.changed();
+      this.grids.changed();
     } catch (e) {
       this.p.problem = message(e);
     }
   }
   setColor(t: Track, color: string) {
-    if (this.room(t.id)) {
+    if (this.room(t.id) || this.grids.isExtra(t)) {
       t.color = color;
       this.changed();
     } else this.p.colors[t.id === 'A' ? 0 : 1] = color;
@@ -458,7 +486,7 @@ export class Session {
     this.adjusting = undefined;
     if (!t || this.find(t.id)?.replay !== t.replay || !Number.isFinite(value)) return;
     const shift = Math.max(-3600000, Math.min(3600000, Math.round(value)));
-    if (this.room(t.id)) t.shift = shift;
+    if (this.room(t.id) || this.grids.isExtra(t)) t.shift = shift;
     else {
       const old = this.p.end;
       this.p.secondOffset = shift;

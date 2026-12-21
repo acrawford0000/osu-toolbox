@@ -27,6 +27,8 @@ type Anchor = keyof typeof anchorFlags;
 export const anchors: Anchor[] = Object.keys(anchorFlags) as Anchor[];
 
 export type Layer = {
+  /** Raw visual settings for isolated rendering. Never write through to the source. */
+  readonly settings?: Readonly<Json>;
   id: string;
   parentId?: string;
   name: string;
@@ -241,6 +243,7 @@ export function layers(files: SkinAssets, mode: number, scene: LayoutScene = 'hu
       result.push({
         id,
         name,
+        settings,
         x,
         y,
         scale: scaleX,
@@ -304,6 +307,13 @@ const opacitySettings = new Set(['BoxElement', 'SkinnableSprite']);
 const fontAdjustable = new Set(['TextElement', 'BeatmapAttributeText', 'ScoreAttributeText']);
 
 function canResizeWidth(name: string, value: Json): boolean {
+  // Relative progress widths are fractions of a parent. Resize by scale
+  // rather than writing a pixel count over the source fraction.
+  if (
+    name.endsWith('SongProgress') &&
+    (!object(value.Settings) || value.Settings.use_relative_size !== false)
+  )
+    return false;
   if (name === 'SkinnableSprite' || name.endsWith('Text') || name === 'TextElement') return false;
   return (
     ['BoxElement', 'ArgonWedgePiece', 'ArgonHealthDisplay'].includes(name) ||

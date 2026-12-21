@@ -5,6 +5,9 @@
     ReplayWorkspace,
     InputLights,
     WaveformAlign,
+    PreviewGrid,
+    SkinRow,
+    InputTimeline,
     PreviewWindow,
     ReplayTransport,
     Brand,
@@ -156,6 +159,38 @@
         apply={(v) => (demoTime = Math.max(0, 4 + v / 1000))}
         cancel={() => (demoTime = 4)}
       />
+      <SkinRow name="Midnight" detail="Mika · osu!lazer" select={() => {}} secondary={() => {}} />
+      <PreviewGrid
+        embedded
+        tiles={[{ label: 'View A' }, { label: 'View B' }]}
+        surface={(index, canvas) => {
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return;
+          const colors = getComputedStyle(canvas);
+          ctx.fillStyle = colors.getPropertyValue(index ? '--secondary' : '--accent');
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.fillStyle = colors.getPropertyValue('--foreground');
+          ctx.font = 'bold 20px sans-serif';
+          ctx.fillText(index ? 'B' : 'A', 24, 36);
+        }}
+      >
+        {#snippet readout()}
+          <InputTimeline
+            dense
+            lanes={[
+              {
+                channel: 1,
+                label: 'K1',
+                slot: 'A',
+                color: 'var(--primary)',
+                segments: [{ start: 40, end: 60 }],
+              },
+            ]}
+            position={2000}
+            format={String}
+          />
+        {/snippet}
+      </PreviewGrid>
       <PreviewWindow title="Linked preview" embedded>
         {#snippet pickers()}<span>Current skin</span>{/snippet}
         <p>Playback area</p>

@@ -1,3 +1,4 @@
+import type { NameLink } from '@osu-toolbox/score-queries';
 export type Frame = [time: number, x: number, y: number, keys: number];
 export type Replay = {
   auto?: boolean;
@@ -163,6 +164,7 @@ export type DropOffer =
 export type ReplaySort = 'date' | 'pp' | 'misses' | 'accuracy' | 'combo' | 'score' | 'stars';
 export type ReplayOrder = { by: ReplaySort; ascending: boolean };
 export type Search = {
+  nameLinks?: NameLink[];
   order?: ReplayOrder;
   player?: string | null;
   mapset?: string;
@@ -179,6 +181,7 @@ export type SearchPage = {
   maps?: MapChoice[];
   mapNext?: number | null;
   players?: string[];
+  selectedPlayer?: string;
   total?: number;
   rows: Attempt[];
   next: number | null;

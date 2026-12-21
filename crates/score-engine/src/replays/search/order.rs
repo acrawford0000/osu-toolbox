@@ -191,7 +191,7 @@ impl RankKey {
             revision: revision.to_owned(),
             order,
             terms: filter.query.clone(),
-            player: filter.player.map(str::to_owned),
+            player: filter.player.as_ref().map(|player| player.label.clone()),
             mode: filter.mode,
             kind: filter.kind.map(str::to_owned),
             hash: filter.hash.map(str::to_owned),

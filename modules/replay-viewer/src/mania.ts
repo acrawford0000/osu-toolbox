@@ -1,4 +1,4 @@
-import { ink, light, rect, sprite, stroke, text, type Scene } from './brush.ts';
+import { ink, light, rect, skinTexture, sprite, stroke, text, type Scene } from './brush.ts';
 import { before } from './drum.ts';
 import { maniaArt, maniaLaneColor, maniaLayout, maniaMotion, variant } from './mania-layout.ts';
 import { clamp } from './playfield.ts';
@@ -9,33 +9,6 @@ import { cssColor } from './skin-layout.ts';
 type Stage = ReturnType<typeof maniaLayout>;
 type Art = NonNullable<ReturnType<typeof maniaArt>>;
 const textureScale = 480 / 768;
-
-// The viewer composites its transparent playfield over a separate background.
-// Remove black from additive lighting without changing the premultiplied RGB.
-// Otherwise a wide sprite leaves an opaque rectangle outside the stage.
-const lights = new WeakMap<HTMLImageElement, HTMLCanvasElement>();
-function lightTexture(image: HTMLImageElement) {
-  const cached = lights.get(image);
-  if (cached) return cached;
-  const canvas = document.createElement('canvas');
-  const scale = Math.min(1, 384 / Math.max(image.naturalWidth, image.naturalHeight));
-  const w = (canvas.width = Math.max(1, Math.round(image.naturalWidth * scale)));
-  const h = (canvas.height = Math.max(1, Math.round(image.naturalHeight * scale)));
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return image;
-  ctx.drawImage(image, 0, 0, w, h);
-  const pixels = ctx.getImageData(0, 0, w, h);
-  const data = pixels.data;
-  for (let i = 0; i < data.length; i += 4) {
-    const peak = Math.max(data[i]!, data[i + 1]!, data[i + 2]!);
-    data[i + 3] = (data[i + 3]! * peak) / 255;
-    if (!peak) continue;
-    for (let c = i; c < i + 3; c++) data[c] = (data[c]! * 255) / peak;
-  }
-  ctx.putImageData(pixels, 0, 0);
-  lights.set(image, canvas);
-  return canvas;
-}
 
 function drawArt(s: Scene, art: Art, x: number, y: number, w: number, h: number, flip = false) {
   if (!flip) {
@@ -355,7 +328,13 @@ export function mania(s: Scene) {
     ctx.globalAlpha = held ? 1 : clamp(1 - age / 160);
     const w = flash.width * scale,
       h = flash.height * scale;
-    ctx.drawImage(lightTexture(flash.image), lane.x + (lane.width - w) / 2, line - h / 2, w, h);
+    ctx.drawImage(
+      skinTexture(flash.image, null),
+      lane.x + (lane.width - w) / 2,
+      line - h / 2,
+      w,
+      h,
+    );
   }
   ctx.restore();
   comparison(s, lanes);

@@ -5,6 +5,7 @@ import type { Verifier } from '@osu-toolbox/module-mapset-verifier/desktop';
 import type { Desktop } from '@osu-toolbox/module-score-explorer/desktop';
 
 export type { PatternTag, PatternTags } from '@osu-toolbox/module-score-explorer/desktop';
+export { installWindowFullscreen } from './fullscreen';
 
 // Folder paths are display-only. Use a native picker or an opaque detection ID for additions.
 async function bytes(command: string, args?: Record<string, unknown>) {

@@ -1,4 +1,9 @@
 <script lang="ts">
+  import GridPreview from './GridPreview.svelte';
+  import { GridReceiver } from './grid-receiver.svelte';
+  import { decodeVisual, type Batch } from './preview-skin';
+  import { setReplayAcceleration } from './gpu';
+  const grid = new GridReceiver();
   import Detached from './Detached.svelte';
   import type { PanelMessage } from './panels.svelte';
   let panel = $state.raw<PanelMessage>();
@@ -67,6 +72,9 @@
   function send(type: string, text = '') {
     channel.postMessage({ session, type, text });
   }
+  function gridAction(type: string, value?: number, text?: string) {
+    channel.postMessage({ session, type, value, text });
+  }
   function setInputs(ids: string[]) {
     if (!tracks) return;
     tracks = {
@@ -117,49 +125,14 @@
   );
   // Each lane receives deltas relative to its own last skin. Reuse in-flight
   // image decodes and discard superseded batches when a lane changes or closes.
-  type Batch = Map<string, Promise<HTMLImageElement | undefined>>;
   const decoded: [Batch?, Batch?] = [];
   async function loadSkin(data: Extract<Payload, { type: 'skin' }>) {
     const lane = data.second ? 1 : 0;
     const prior = decoded[lane];
     const batch: Batch = new Map();
     decoded[lane] = batch;
-    const { images: src, animations, ...rest } = data.skin;
-    for (const [name, url] of Object.entries(src)) {
-      if (!url) {
-        const cached = prior?.get(name);
-        if (cached) batch.set(name, cached);
-      } else if (url.startsWith('data:image/')) {
-        const img = new Image();
-        img.src = url;
-        batch.set(
-          name,
-          img.decode().then(
-            () => img,
-            () => undefined,
-          ),
-        );
-      }
-    }
-    const images: Skin['images'] = {};
-    await Promise.all(
-      Array.from(batch, async ([name, work]) => {
-        const image = await work;
-        if (image) images[name] = image;
-      }),
-    );
+    const next = await decodeVisual(data.skin, batch, prior);
     if (decoded[lane] !== batch) return;
-    const next: Skin = {
-      ...rest,
-      images,
-      sounds: {},
-      animations: Object.fromEntries(
-        Object.entries(animations).map(([k, frames]) => [
-          k,
-          frames.flatMap((f) => (images[f] ? [images[f]!] : [])),
-        ]),
-      ),
-    };
     if (lane) secondSkin = next;
     else skin = next;
   }
@@ -208,12 +181,18 @@
         window.close();
         return;
       }
+      if (data.type === 'grid') {
+        setReplayAcceleration(data.clock.acceleration);
+        grid.receive(data);
+        return;
+      }
       if (data.type === 'choices') choices = data.choices;
       if (data.type === 'tracks') tracks = data;
       if (data.type === 'inputs') inputs = data.rows;
       if (data.type === 'selection') selection = data;
       if (data.type === 'roster') roster = data;
       if (data.type === 'tick') {
+        setReplayAcceleration(data.acceleration);
         if (map) {
           applyReplicaFlag(map.replay, data.flag);
           applyReplicaFlag(map.second, data.secondFlag);
@@ -229,10 +208,18 @@
       }
       if (data.type === 'skin') void loadSkin(data);
     };
+    // BroadcastChannel has no retained messages. If a new window missed the
+    // first exchange, request a full snapshot again on its existing heartbeat.
+    const linked = () => !!(grid.clock || panel || (map && tick));
     channel.postMessage({ session, type: 'hello' });
-    const alive = setInterval(() => channel.postMessage({ session, type: 'alive' }), 2000);
+    const alive = setInterval(() => {
+      if (!problem) channel.postMessage({ session, type: linked() ? 'alive' : 'hello' });
+    }, 2000);
     const visibility = () => {
-      channel.postMessage({ session, type: document.hidden ? 'hidden' : 'resume' });
+      channel.postMessage({
+        session,
+        type: document.hidden ? 'hidden' : linked() ? 'resume' : 'hello',
+      });
     };
     document.addEventListener('visibilitychange', visibility);
     const bye = () => channel.postMessage({ session, type: 'bye' });
@@ -432,6 +419,8 @@
     {panel}
     send={(command) => channel.postMessage({ session, type: 'control', command })}
   />
+{:else if grid.clock && !problem}
+  <GridPreview {grid} {choices} send={gridAction} />
 {:else if map && tick}
   <PreviewWindow
     title={tracks?.own

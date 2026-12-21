@@ -1,6 +1,7 @@
 import type { Frame, PaintView, HitObject } from './model.ts';
 import type { Playfield, chart } from './playfield.ts';
 import { clamp } from './playfield.ts';
+import { gpuSprite, LayerCache, spriteLimit, type PreparedLayer } from './gpu.ts';
 
 export type Context = CanvasRenderingContext2D;
 export type Scene = PaintView & {
@@ -66,36 +67,51 @@ export function text(
   ctx.fillText(label, x, y);
 }
 
-// Stable skin base sprites are multiplied by a combo/drum color before their
-// uncolored overlays. Keep small prepared copies only while the image is in use.
-const variants = new WeakMap<HTMLImageElement, Map<string, HTMLCanvasElement>>();
-function tinted(img: HTMLImageElement, color: string) {
-  let palette = variants.get(img);
-  if (!palette) {
-    palette = new Map();
-    variants.set(img, palette);
-  }
-  const ready = palette.get(color);
-  if (ready) return ready;
+// Legacy base sprites are multiplied by a combo/drum colour before their
+// uncoloured overlays. Mania lights instead remove black for additive blending.
+const variants = new LayerCache<{ layer: PreparedLayer }>(256, 4_000_000);
+export function skinTexture(img: HTMLImageElement, color: string | null) {
+  const key = variants.key(img, color ?? 'light');
+  const ready = variants.get(key);
+  if (ready) return ready.layer;
+  if (color !== null && !/^#[\da-f]{6}$/i.test(color)) return img;
+  const value = color === null ? null : Number.parseInt(color.slice(1), 16);
+  const scale = Math.min(1, spriteLimit / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.max(1, Math.round(img.naturalWidth * scale));
+  const h = Math.max(1, Math.round(img.naturalHeight * scale));
+  const layer = gpuSprite(img, w, h, value) ?? canvasSprite(img, w, h, value);
+  if (!layer) return img;
+  variants.set(key, { layer });
+  return layer;
+}
+
+function canvasSprite(img: HTMLImageElement, w: number, h: number, value: number | null) {
   const canvas = document.createElement('canvas');
-  const scale = Math.min(1, 384 / Math.max(img.naturalWidth, img.naturalHeight));
-  const w = (canvas.width = Math.max(1, Math.round(img.naturalWidth * scale)));
-  const h = (canvas.height = Math.max(1, Math.round(img.naturalHeight * scale)));
+  canvas.width = w;
+  canvas.height = h;
   const ctx = canvas.getContext('2d');
-  const value = /^#[\da-f]{6}$/i.test(color) ? Number.parseInt(color.slice(1), 16) : NaN;
-  if (!ctx || !Number.isFinite(value)) return img;
-  const red = (value >>> 16) / 255;
-  const green = ((value >>> 8) & 255) / 255;
-  const blue = (value & 255) / 255;
+  if (!ctx) return;
   ctx.drawImage(img, 0, 0, w, h);
   const pixels = ctx.getImageData(0, 0, w, h);
-  for (let i = 0; i < pixels.data.length; i += 4) {
-    pixels.data[i] = pixels.data[i]! * red;
-    pixels.data[i + 1] = pixels.data[i + 1]! * green;
-    pixels.data[i + 2] = pixels.data[i + 2]! * blue;
+  const data = pixels.data;
+  if (value === null) {
+    for (let i = 0; i < data.length; i += 4) {
+      const peak = Math.max(data[i]!, data[i + 1]!, data[i + 2]!);
+      data[i + 3] = (data[i + 3]! * peak) / 255;
+      if (!peak) continue;
+      for (let c = i; c < i + 3; c++) data[c] = (data[c]! * 255) / peak;
+    }
+  } else {
+    const red = (value >>> 16) / 255;
+    const green = ((value >>> 8) & 255) / 255;
+    const blue = (value & 255) / 255;
+    for (let i = 0; i < data.length; i += 4) {
+      data[i] = data[i]! * red;
+      data[i + 1] = data[i + 1]! * green;
+      data[i + 2] = data[i + 2]! * blue;
+    }
   }
   ctx.putImageData(pixels, 0, 0);
-  if (palette.size < 8) palette.set(color, canvas);
   return canvas;
 }
 
@@ -109,7 +125,7 @@ export function sprite(
   tint?: string,
 ) {
   if (!img || !img.naturalWidth) return false;
-  ctx.drawImage(tint ? tinted(img, tint) : img, x - w / 2, y - h / 2, w, h);
+  ctx.drawImage(tint ? skinTexture(img, tint) : img, x - w / 2, y - h / 2, w, h);
   return true;
 }
 
@@ -128,7 +144,7 @@ export function legacySprite(
   centred = true,
 ) {
   if (!image?.naturalWidth || !image.naturalHeight) return false;
-  const art = tint ? tinted(image, tint) : image;
+  const art = tint ? skinTexture(image, tint) : image;
   const logicalW = image.naturalWidth / density;
   const logicalH = image.naturalHeight / density;
   const width = Math.min(logicalW, maxWidth);

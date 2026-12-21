@@ -1,6 +1,7 @@
 import { arc, fill, legacySprite, stroke, type Context, type Scene } from './brush.ts';
 import type { HitObject, Skin } from './model.ts';
 import { animated } from './skin.ts';
+import { gpuTrack, LayerCache, type PreparedLayer } from './gpu.ts';
 
 export function isArgon(skin: Skin) {
   return skin.lazer?.base === 'argon' || skin.lazer?.base === 'argon-pro';
@@ -138,14 +139,13 @@ export function argonBall(
 }
 
 type Track = {
-  key: string;
   x: number;
   y: number;
   width: number;
   height: number;
-  layer: HTMLCanvasElement;
+  layer: PreparedLayer;
 };
-const tracks = new Map<HitObject, Track>();
+const tracks = new LayerCache<Track>(64, 8_000_000);
 
 // Precompose the shadow, border and translucent track. Compositing each band
 // over the live playfield would leak opaque border colour through the fill.
@@ -157,9 +157,13 @@ export function importedTrack(s: Scene, o: HitObject, i: number, accent: string)
   const argon = isArgon(s.skin);
   const x = s.field.x(o.x, i);
   const y = s.field.y(o.y, i);
-  const key = [r, x, y, +s.field.flipX, +s.field.flipY, accent, edge, body, base].join('/');
-  let cached = tracks.get(o);
-  if (cached?.key !== key) {
+  const border = argon ? accent : edge;
+  const key = tracks.key(
+    o,
+    [r, x, y, +s.field.flipX, +s.field.flipY, border, body, base].join('/'),
+  );
+  let cached = tracks.get(key);
+  if (!cached) {
     const points = o.path.map(([a, b]) => [s.field.x(a, i), s.field.y(b, i)] as const);
     let left = x,
       right = x,
@@ -172,7 +176,6 @@ export function importedTrack(s: Scene, o: HitObject, i: number, accent: string)
       bottom = Math.max(bottom, b);
     }
     const pad = Math.ceil(r) + 2;
-    const canvas = document.createElement('canvas');
     const width = Math.ceil(right - left) + 2 * pad;
     const height = Math.ceil(bottom - top) + 2 * pad;
     const resolution = Math.min(
@@ -181,52 +184,71 @@ export function importedTrack(s: Scene, o: HitObject, i: number, accent: string)
       Math.sqrt(768_000 / (width * height)),
     );
     if (resolution < 0.25) return false;
-    canvas.width = Math.ceil(width * resolution);
-    canvas.height = Math.ceil(height * resolution);
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return false;
+    const pixelWidth = Math.ceil(width * resolution);
+    const pixelHeight = Math.ceil(height * resolution);
     const startX = left - pad,
       startY = top - pad;
-    ctx.scale(canvas.width / width, canvas.height / height);
-    ctx.translate(-startX, -startY);
-    ctx.lineJoin = ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    if (!points.length) ctx.lineTo(x + 0.01, y);
-    for (const [a, b] of points) ctx.lineTo(a, b);
-    if (argon) {
-      stroke(ctx, accent, 2 * r * outerSize);
-      ctx.globalCompositeOperation = 'destination-out';
-      stroke(ctx, '#ffffff', 2 * r * innerSize);
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = base === 'argon-pro' ? 0.92 : 0.98;
-      stroke(ctx, darken(body, 4), 2 * r * innerSize);
-    } else {
-      for (let level = 0; level < 5; level++)
-        stroke(ctx, '#00000010', 2 * r * (1 - level * (5 / 64 / 5)));
-      stroke(ctx, edge, 2 * r * (59 / 64));
-      ctx.globalCompositeOperation = 'destination-out';
-      stroke(ctx, '#ffffff', 2 * r * (1 - 0.1875));
-      ctx.globalCompositeOperation = 'source-over';
-      // Draw opaque overlapping colour bands, then apply one .7 opacity
-      // mask across the interior so the underlying beatmap remains visible.
-      for (let level = 0; level <= 12; level++) {
-        const t = (level / 12) ** 1.5;
-        stroke(
-          ctx,
-          channel(body, (v) => (v / 1.1) * (1 - t) + (v * 1.125 + 63.75) * t),
-          2 * r * (1 - 0.1875) * (1 - level / 13),
-        );
+    const opacity = argon ? (base === 'argon-pro' ? 0.92 : 0.98) : 0;
+    const bands = argon
+      ? [darken(body, 4)]
+      : Array.from({ length: 13 }, (_, level) => {
+          const t = (level / 12) ** 1.5;
+          return channel(body, (v) => (v / 1.1) * (1 - t) + (v * 1.125 + 63.75) * t);
+        });
+    let layer: PreparedLayer | undefined = gpuTrack({
+      points,
+      x,
+      y,
+      left: startX,
+      top: startY,
+      width,
+      height,
+      pixelWidth,
+      pixelHeight,
+      radius: r,
+      border,
+      bands,
+      argonOpacity: opacity,
+    });
+    if (!layer) {
+      const canvas = document.createElement('canvas');
+      canvas.width = pixelWidth;
+      canvas.height = pixelHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return false;
+      ctx.scale(canvas.width / width, canvas.height / height);
+      ctx.translate(-startX, -startY);
+      ctx.lineJoin = ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      if (!points.length) ctx.lineTo(x + 0.01, y);
+      for (const [a, b] of points) ctx.lineTo(a, b);
+      if (argon) {
+        stroke(ctx, accent, 2 * r * outerSize);
+        ctx.globalCompositeOperation = 'destination-out';
+        stroke(ctx, '#ffffff', 2 * r * innerSize);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = opacity;
+        stroke(ctx, bands[0]!, 2 * r * innerSize);
+      } else {
+        for (let level = 0; level < 5; level++)
+          stroke(ctx, '#00000010', 2 * r * (1 - level * (5 / 64 / 5)));
+        stroke(ctx, edge, 2 * r * (59 / 64));
+        ctx.globalCompositeOperation = 'destination-out';
+        stroke(ctx, '#ffffff', 2 * r * (1 - 0.1875));
+        ctx.globalCompositeOperation = 'source-over';
+        // Draw opaque overlapping colour bands, then apply one .7 opacity
+        // mask across the interior so the underlying beatmap remains visible.
+        for (const [level, color] of bands.entries())
+          stroke(ctx, color, 2 * r * (1 - 0.1875) * (1 - level / 13));
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.globalAlpha = 0.3;
+        stroke(ctx, '#ffffff', 2 * r * (1 - 0.1875));
       }
-      ctx.globalCompositeOperation = 'destination-out';
-      ctx.globalAlpha = 0.3;
-      stroke(ctx, '#ffffff', 2 * r * (1 - 0.1875));
+      layer = canvas;
     }
-    cached = { key, x: startX, y: startY, width, height, layer: canvas };
-    // Cache a short run of geometry across animation frames and seeks.
-    tracks.delete(o);
-    if (tracks.size >= 12) tracks.delete(tracks.keys().next().value!);
-    tracks.set(o, cached);
+    cached = { x: startX, y: startY, width, height, layer };
+    tracks.set(key, cached);
   }
   s.ctx.drawImage(cached.layer, cached.x, cached.y, cached.width, cached.height);
   return true;

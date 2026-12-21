@@ -1,0 +1,303 @@
+import { spriteFragment, spriteVertex, trackFragment, trackVertex } from './gpu-shaders.ts';
+
+export type ReplayAcceleration = 'auto' | 'canvas';
+type Status = 'idle' | 'webgl2' | 'unavailable' | 'software' | 'lost';
+let preference: ReplayAcceleration = 'auto';
+let status: Status = 'idle';
+const counts = { tints: 0, lights: 0, tracks: 0, fallbacks: 0 };
+let generation = 0;
+
+/** Counts newly prepared layers across all panels in this WebView. A cache
+ * hit needs only drawImage and does not submit another shader pass. */
+export function replayAcceleration() {
+  return { preference, status: preference === 'canvas' ? ('canvas' as const) : status, ...counts };
+}
+
+export function setReplayAcceleration(value: ReplayAcceleration) {
+  if (preference === value) return;
+  preference = value;
+  generation++;
+}
+
+// Keep independent variants when two panels draw the same object or image.
+// The LRU owns only derived layers, never a decoded map or skin. Bound both
+// the pixel count (large tracks) and the number of canvases (tiny sprites).
+export type PreparedLayer = HTMLCanvasElement | ImageBitmap;
+export class LayerCache<T extends { layer: PreparedLayer }> {
+  private revision = generation;
+  private ids = new WeakMap<object, number>();
+  private nextId = 0;
+  private entries = new Map<string, T>();
+  private pixels = 0;
+  private readonly maxEntries: number;
+  private readonly maxPixels: number;
+
+  constructor(maxEntries: number, maxPixels: number) {
+    this.maxEntries = maxEntries;
+    this.maxPixels = maxPixels;
+  }
+
+  key(source: object, variant: string) {
+    if (this.revision !== generation) {
+      for (const { layer } of this.entries.values()) if ('close' in layer) layer.close();
+      this.entries.clear();
+      this.pixels = 0;
+      this.revision = generation;
+    }
+    let id = this.ids.get(source);
+    if (id === undefined) this.ids.set(source, (id = ++this.nextId));
+    return id + '/' + variant;
+  }
+
+  get(key: string) {
+    const cached = this.entries.get(key);
+    if (cached) {
+      this.entries.delete(key);
+      this.entries.set(key, cached);
+    }
+    return cached;
+  }
+
+  set(key: string, value: T) {
+    this.pixels += value.layer.width * value.layer.height;
+    this.entries.set(key, value);
+    while (this.entries.size > this.maxEntries || this.pixels > this.maxPixels) {
+      const [first, { layer }] = this.entries.entries().next().value!;
+      this.pixels -= layer.width * layer.height;
+      this.entries.delete(first);
+      if ('close' in layer) layer.close();
+    }
+  }
+}
+
+type GL = WebGL2RenderingContext;
+type Device = ReturnType<typeof initialise>;
+let device: Device | undefined;
+let scratch: OffscreenCanvas | undefined;
+export const spriteLimit = 384;
+
+function program(gl: GL, vertex: string, fragment: string) {
+  const handle = gl.createProgram()!;
+  function attach(type: number, source: string) {
+    const shader = gl.createShader(type)!;
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    gl.attachShader(handle, shader);
+    gl.deleteShader(shader);
+  }
+  attach(gl.VERTEX_SHADER, vertex);
+  attach(gl.FRAGMENT_SHADER, fragment);
+  gl.linkProgram(handle);
+  if (!gl.getProgramParameter(handle, gl.LINK_STATUS)) throw Error('Cannot link replay shader');
+  return { handle, uniform: (name: string) => gl.getUniformLocation(handle, name) };
+}
+
+function initialise(gl: GL, canvas: OffscreenCanvas) {
+  const sprite = program(gl, spriteVertex, spriteFragment);
+  const track = program(gl, trackVertex, trackFragment);
+  gl.disable(gl.DITHER);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, spriteLimit, spriteLimit);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+  gl.vertexAttribDivisor(0, 1);
+  if (gl.getError() !== gl.NO_ERROR) throw Error('Cannot allocate replay effects');
+  return {
+    gl,
+    canvas,
+    sprite: sprite.handle,
+    tint: sprite.uniform('tint'),
+    track: track.handle,
+    extent: track.uniform('extent'),
+    radius: track.uniform('radius'),
+    pixel: track.uniform('pixel'),
+    border: track.uniform('border'),
+    bands: track.uniform('bands[0]'),
+    argonOpacity: track.uniform('argonOpacity'),
+  };
+}
+
+function lost() {
+  device = undefined;
+  status = 'lost';
+  generation++;
+}
+
+function acquire() {
+  if (status !== 'idle') return device;
+  if (!scratch) {
+    if (
+      typeof OffscreenCanvas === 'undefined' ||
+      !OffscreenCanvas.prototype.transferToImageBitmap
+    ) {
+      status = 'unavailable';
+      return;
+    }
+    scratch = new OffscreenCanvas(1, 1);
+    scratch.addEventListener('webglcontextlost', (event) => {
+      event.preventDefault();
+      lost();
+    });
+    scratch.addEventListener('webglcontextrestored', () => {
+      status = 'idle';
+      generation++;
+    });
+  }
+  const gl = scratch.getContext('webgl2', {
+    alpha: true,
+    premultipliedAlpha: true,
+    antialias: false,
+    depth: true,
+    failIfMajorPerformanceCaveat: true,
+  });
+  if (!gl) {
+    status = 'unavailable';
+    return;
+  }
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  const renderer: string = gl.getParameter(info?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
+  if (/swiftshader|llvmpipe|softpipe|software|basic render driver|\bwarp\b/i.test(renderer)) {
+    status = 'software';
+    return;
+  }
+  device = initialise(gl, scratch);
+  status = 'webgl2';
+  return device;
+}
+
+// Transfer each newly prepared layer directly to a reusable bitmap. Copying
+// small WebGL layers into intermediate 2D canvases can force a GPU readback.
+// The live (possibly recording) canvas stays in the normal 2D renderer.
+function prepare(
+  width: number,
+  height: number,
+  effect: 'tints' | 'lights' | 'tracks',
+  draw: (device: Device) => void,
+) {
+  if (preference === 'canvas') return;
+  counts.fallbacks++;
+  try {
+    const active = acquire();
+    if (!active) return;
+    const { gl, canvas } = active;
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    gl.viewport(0, 0, width, height);
+    draw(active);
+    if (gl.isContextLost()) {
+      lost();
+      return;
+    }
+    const bitmap = canvas.transferToImageBitmap();
+    counts[effect]++;
+    counts.fallbacks--;
+    return bitmap;
+  } catch {
+    // A failing driver or blocked context must not interrupt the clock.
+    if (!device) status = 'unavailable';
+  }
+}
+
+function rgb(value: number) {
+  return [(value >>> 16) / 255, ((value >>> 8) & 255) / 255, (value & 255) / 255];
+}
+
+export function gpuSprite(
+  image: HTMLImageElement,
+  width: number,
+  height: number,
+  tint: number | null,
+) {
+  return prepare(
+    width,
+    height,
+    tint === null ? 'lights' : 'tints',
+    ({ gl, sprite, tint: location }) => {
+      gl.disable(gl.DEPTH_TEST);
+      gl.useProgram(sprite);
+      gl.uniform3fv(location, tint === null ? [-1, 0, 0] : rgb(tint));
+      // Downsample oversized art once, using the same filter as the Canvas path.
+      let source: TexImageSource = image;
+      if (image.naturalWidth !== width || image.naturalHeight !== height) {
+        source = new OffscreenCanvas(width, height);
+        source.getContext('2d')!.drawImage(image, 0, 0, width, height);
+      }
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    },
+  );
+}
+
+const hex = /^#[\da-f]{6}$/i;
+export function gpuTrack(track: {
+  points: readonly (readonly [number, number])[];
+  x: number;
+  y: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  pixelWidth: number;
+  pixelHeight: number;
+  radius: number;
+  border: string;
+  bands: string[];
+  argonOpacity: number;
+}) {
+  const {
+    points,
+    left,
+    top,
+    width,
+    height,
+    pixelWidth,
+    pixelHeight,
+    radius,
+    border,
+    bands,
+    argonOpacity,
+  } = track;
+  // Avoid excessive overdraw on pathological paths. The Canvas path also
+  // handles translucent custom borders and degenerate tracks.
+  if (
+    !points.length ||
+    points.length > 512 ||
+    !hex.test(border) ||
+    !bands.every((c) => hex.test(c))
+  ) {
+    if (preference === 'auto') counts.fallbacks++;
+    return;
+  }
+  return prepare(pixelWidth, pixelHeight, 'tracks', (active) => {
+    const { gl } = active;
+    let { x, y } = track;
+    const segments = new Float32Array(4 * points.length);
+    for (let i = 0; i < points.length; i++) {
+      const [a, b] = points[i]!;
+      segments[4 * i] = x - left;
+      segments[4 * i + 1] = y - top;
+      segments[4 * i + 2] = a - left;
+      segments[4 * i + 3] = b - top;
+      x = a;
+      y = b;
+    }
+    gl.bufferData(gl.ARRAY_BUFFER, segments, gl.STREAM_DRAW);
+    gl.enable(gl.DEPTH_TEST);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(active.track);
+    gl.uniform2f(active.extent, width, height);
+    gl.uniform1f(active.radius, radius);
+    gl.uniform1f(active.pixel, Math.max(width / pixelWidth, height / pixelHeight));
+    gl.uniform1f(active.argonOpacity, argonOpacity);
+    gl.uniform3fv(active.border, rgb(Number.parseInt(border.slice(1), 16)));
+    gl.uniform3fv(
+      active.bands,
+      bands.flatMap((c) => rgb(Number.parseInt(c.slice(1), 16))),
+    );
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, points.length);
+  });
+}

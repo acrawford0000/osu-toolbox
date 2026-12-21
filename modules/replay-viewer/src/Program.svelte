@@ -13,7 +13,6 @@
     StateView,
     RailGroup,
     RailItem,
-    Field,
     Modal,
     playback,
     Select,
@@ -27,6 +26,8 @@
   import type { InstalledSkin, Viewer } from './model';
   import DropPrompt from './DropPrompt.svelte';
   import InstalledSkins from './InstalledSkins.svelte';
+  import ReplayBrowser from './ReplayBrowser.svelte';
+  import ScoreLink from './ScoreLink.svelte';
   import ReplaySearch from './ReplaySearch.svelte';
   import { ReplayFilters, SkinFilters } from './library.svelte';
   import { Linked } from './linked.svelte';
@@ -78,7 +79,6 @@
   let consumed: typeof watch;
   let options = $state(false);
   let linkOpen = $state(false);
-  let link = $state('');
   let compareOnline = $state(false);
   const filters = new ReplayFilters();
   const skinSearch = new SkinFilters();
@@ -143,7 +143,7 @@
     void p.load(() => viewer.open());
   }
   function go(page: Page) {
-    if (page === 'recent') filters.anchor = undefined;
+    if (page === 'recent') filters.focusSearch();
     if (p.searchB) session.cancelSearch();
     p.page = page;
     p.notice = '';
@@ -155,13 +155,8 @@
     p.layout = p.layout === 'compare' ? 'study' : 'compare';
   }
   function online(second = false) {
-    link = '';
     compareOnline = second;
     linkOpen = true;
-  }
-  function submit() {
-    linkOpen = false;
-    void p.load(() => viewer.online(link.trim()), compareOnline);
   }
 </script>
 
@@ -348,25 +343,12 @@
     {:else if p.page === 'settings'}
       <PageHeader title="Global Settings" actions={back} /><GlobalSettings />
     {:else if p.page === 'recent'}
-      <PageHeader
-        title="Search replays"
-        description="Watch your recordings or preview any installed beatmap with Auto."
-      >
-        {#snippet actions()}
-          <Layout kind="row">
-            {@render openFile(true)}
-            <Button variant="outline" onclick={() => online()}>
-              <Icon name="ExternalLink" />Open score link
-            </Button>
-            {@render back()}
-          </Layout>
-        {/snippet}
-      </PageHeader>
-      <ReplaySearch
-        {viewer}
+      <ReplayBrowser
         {p}
+        {viewer}
         {filters}
-        allowCompare
+        {back}
+        online={() => online()}
         targetLabel={session.secondary?.id ?? session.next}
         aside={p.replay && p.map ? roster : undefined}
       />
@@ -628,18 +610,9 @@
         linkOpen = false;
       }}
     />
-    <Modal
-      bind:open={linkOpen}
-      title="Open score link"
-      description="Use your shared osu! connection to request a replay. Availability depends on the score."
-    >
-      <Layout kind="inset">
-        <Field label="osu! score URL" placeholder="https://osu.ppy.sh/scores/…" bind:value={link} />
-        <Layout kind="actions">
-          <Button variant="outline" onclick={() => (linkOpen = false)}>Cancel</Button>
-          <Button disabled={!link.trim()} onclick={submit}>Load replay</Button>
-        </Layout>
-      </Layout>
-    </Modal>
+    {#if linkOpen}<ScoreLink
+        bind:open={linkOpen}
+        load={(url) => void p.load(() => viewer.online(url), compareOnline)}
+      />{/if}
   </AppShell>
 {/if}

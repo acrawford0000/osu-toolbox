@@ -9,6 +9,28 @@ export function validNameLink(link: NameLink): boolean {
   return valid(link?.from) && valid(link.to) && link.from !== link.to;
 }
 
+// Preserve the existing key so links created before shared replay search are
+// immediately available to every picker in the same Toolbox profile.
+const nameLinksKey = 'osu-toolbox.explorer.v1.nameLinks';
+export function readNameLinks(storage?: Pick<Storage, 'getItem'>): NameLink[] {
+  try {
+    const raw: unknown = JSON.parse((storage ?? localStorage).getItem(nameLinksKey) ?? '[]');
+    return Array.isArray(raw)
+      ? raw.filter(validNameLink).map(({ from, to }) => ({ from, to }))
+      : [];
+  } catch {
+    return [];
+  }
+}
+export function writeNameLinks(links: NameLink[], storage?: Pick<Storage, 'setItem'>) {
+  try {
+    (storage ?? localStorage).setItem(nameLinksKey, JSON.stringify(links));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function nameConflict(from: string, to: string, links: NameLink[]) {
   if (from === to) return 'Choose two different players.';
   if (links.some((link) => link.from === from || link.to === from || link.from === to))

@@ -117,7 +117,24 @@ export class Studio {
   unavailable = $state(0);
   favorites = $state.raw<Favorite[]>(read('favorites', []));
   bookmarks = $state.raw<Record<number, Bookmark>>(read('bookmarks', {}));
-  home = $state.raw<Bookmark | undefined>(read('default', undefined));
+  private readonly legacy = read<Bookmark | undefined>('default', undefined);
+  private homes = $state.raw<Record<number, Bookmark>>(
+    read('defaults', this.legacy ? { [this.legacy.mode]: this.legacy } : {}),
+  );
+  get home() {
+    return this.homes[this.mode];
+  }
+  async switchMode(mode: number, startup = false) {
+    if (!Number.isInteger(mode) || mode < 0 || mode > 3) return;
+    const source = this.homes[mode] ?? (!startup ? this.bookmarks[mode] : undefined);
+    const fallback = { ...defaultMark(mode), ratio: this.ratio };
+    await this.preview(source ?? fallback);
+    if (source && (this.p.problem || !this.p.map || this.mode !== mode)) {
+      const error = this.p.problem;
+      await this.preview(fallback);
+      this.notice = 'The saved map is unavailable. Using the built-in preview. ' + error;
+    }
+  }
   get mode() {
     return this.p.replay?.mode ?? 0;
   }
@@ -217,11 +234,13 @@ export class Studio {
   previewCache?: { files: Files; skin: import('@osu-toolbox/module-replay-viewer/studio').Skin };
   // A late picker result must not turn into a transfer after Cancel or Back.
   comparisonRequest = $state<symbol>();
+  choosingParts = $state(false);
   get choosingComparison() {
     return !!this.comparisonRequest;
   }
   set choosingComparison(active: boolean) {
     this.comparisonRequest = active ? Symbol() : undefined;
+    this.choosingParts = false;
   }
   private prior?: { files: Files; index: Files };
   private queue = Promise.resolve();
@@ -242,7 +261,11 @@ export class Studio {
       const grade = grades.find((g) => g.value === value);
       if (grade) this.grade = grade.value;
     };
-    this.filters.auto = 'only';
+  }
+  changeReplay() {
+    this.p.pause();
+    this.filters.focusSearch();
+    this.p.page = 'recent';
   }
   write(key: string, value: unknown) {
     try {
@@ -266,13 +289,13 @@ export class Studio {
   }
   async start() {
     await this.run(async () => {
-      await this.preview(this.home ?? defaultMark(0));
-      if (!this.p.map) await this.preview(defaultMark(0));
+      const startMode = read('startMode', this.legacy?.mode ?? 0);
+      await this.switchMode([0, 1, 2, 3].includes(startMode) ? startMode : 0, true);
       this.summaries = await list();
       const id = read('active', '');
       if (this.summaries.some((s) => s.id === id)) {
         await this.resume(id);
-        this.notice = 'Restored your last working copy.';
+        this.notice ||= 'Restored your last working copy.';
       }
       await this.installations();
     });
@@ -285,9 +308,11 @@ export class Studio {
   bookmark(home = false) {
     const item = mark(this.p, this.ratio);
     if (home) {
-      this.write('default', item);
-      this.home = item;
-      this.notice = 'Default Auto map saved.';
+      const next = { ...this.homes, [item.mode]: item };
+      this.write('defaults', next);
+      this.write('startMode', item.mode);
+      this.homes = next;
+      this.notice = 'Default Auto map saved for this mode.';
     } else {
       const next = { ...this.bookmarks, [item.mode]: item };
       this.write('bookmarks', next);
@@ -495,7 +520,7 @@ export class Studio {
     }
     if (existing) {
       await this.resume(existing.id);
-      this.notice = 'Opened the saved working copy. Select the original as the comparison skin.';
+      this.notice = 'Opened the saved working copy. Select the original as Skin 2.';
       return;
     }
     await this.flush();
@@ -509,17 +534,19 @@ export class Studio {
   }
   setDonor(draft: Draft) {
     this.donor = draft;
-    if (this.draft && this.choosingComparison) {
+    if (this.draft && !this.choosingParts && this.page !== 'favorites') {
+      if (this.view !== 'wipe') this.view = 'compare';
       this.page = 'workspace';
       this.choosingComparison = false;
       return;
     }
+    this.choosingComparison = false;
     this.source = 'donor';
     this.selected = '';
     this.query = '';
     if (this.draft) {
       this.page = 'elements';
-      this.notice = 'Preview the donor files and choose what to copy.';
+      this.notice = 'Preview files from Skin 2 and choose what to copy.';
     } else this.notice = 'Reference loaded. Create or open the destination skin.';
   }
   edit(

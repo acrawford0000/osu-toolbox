@@ -19,6 +19,7 @@
   import { modes, modText, stamp } from './review';
   import { paint } from './paint';
   import { observeSurface } from './render-size';
+  import GridControls from './GridControls.svelte';
   import TrackSkin from './TrackSkin.svelte';
   let { session: s }: { session: Session } = $props();
   const p = $derived(s.p);
@@ -61,9 +62,15 @@
 </script>
 
 {#if p.page === 'inputs'}
-  {#each s.groups as first (first.id)}
+  {#each [...s.groups, ...s.grids.owned] as first (first.id)}
     <Panel
-      title={modes[first.replay.mode] + ' · ' + (s.room(first.id) ? 'Window ' + first.id : 'Main')}
+      title={modes[first.replay.mode] +
+        ' · ' +
+        (s.grids.isExtra(first)
+          ? 'Grid · ' + first.id
+          : s.room(first.id)
+            ? 'Window ' + first.id
+            : 'Main')}
       icon="Monitor"
     >
       {#each s.slotsFor(first.id) as t (t.id)}
@@ -91,6 +98,7 @@
     </Panel>
   {/each}
 {:else if selected && a}
+  <GridControls grids={s.grids} />
   <Layout kind="mixer">
     <Panel title="Windows" icon="Monitor">
       {#each s.groups as first (first.id)}

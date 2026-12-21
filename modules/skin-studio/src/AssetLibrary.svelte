@@ -18,6 +18,8 @@
   import { animationFps } from './animation';
   import Alternatives from './Alternatives.svelte';
   import ArtworkEditor from './ArtworkEditor.svelte';
+  import HudPreview from './HudPreview.svelte';
+  import { canSample, hudSkin, sampler } from './hud-library';
   import { catalog, family, type Entry } from './catalog';
   import { isImage, imageUrl, isSound, media, matches, merge } from './draft';
   import { processAudio } from './audio';
@@ -153,6 +155,43 @@
     ) ?? rows[index * size],
   );
   let file = $derived(row?.file);
+  const visibleRows = $derived(rows.slice(index * size, (index + 1) * size));
+  // A favorite can remain selected after sorting moves it to another page.
+  // Selecting a visible row must not reload all eight thumbnails.
+  const extra = $derived(row && canSample(row) && !visibleRows.includes(row) ? row : undefined);
+  const hudItems = $derived(
+    extra ? [...visibleRows.filter(canSample), extra] : visibleRows.filter(canSample),
+  );
+  const sample = $derived(sampler(s.mode));
+  let samplePosition = $state(0.57);
+  let sampleLight = $state(false);
+  let projection = $state.raw<Awaited<ReturnType<typeof hudSkin>>>();
+  let previewFailed = $state(false);
+  let previous: typeof s.previewCache;
+  $effect(() => {
+    const items = hudItems;
+    const source = current;
+    projection = undefined;
+    previewFailed = false;
+    if (!items.length) {
+      previous = undefined;
+      return;
+    }
+    let cancelled = false;
+    const start = setTimeout(() => {
+      void hudSkin(source.files, items, s.p.audio.audio, previous ?? s.previewCache)
+        .then((value) => {
+          if (!cancelled) projection = previous = value;
+        })
+        .catch(() => {
+          if (!cancelled) previewFailed = true;
+        });
+    }, 45);
+    return () => {
+      cancelled = true;
+      clearTimeout(start);
+    };
+  });
   let alternate = $state(false);
   let slotKey = $derived(
     file
@@ -217,7 +256,15 @@
     >
       Donor · {s.donor.name}
     </Button>{/if}
-  <Button size="sm" variant="outline" onclick={() => (s.page = 'library')}>
+  <Button
+    size="sm"
+    variant="outline"
+    onclick={() => {
+      s.choosingComparison = true;
+      s.choosingParts = true;
+      s.page = 'library';
+    }}
+  >
     Choose donor for bulk copy
   </Button>
   <Layout kind="actions">
@@ -358,16 +405,28 @@
       game’s defaults.
     </Note>
     <Layout kind="tight">
-      {#each rows.slice(index * size, (index + 1) * size) as r (r.id)}
+      {#each visibleRows as r (r.id)}
         {@const art = r.file ? details(r.file) : undefined}
+        {#snippet thumbnail()}
+          <HudPreview
+            compact
+            label={r.label}
+            draw={projection ? (canvas) => sample(canvas, projection!.skin, r, 0.57) : undefined}
+          />
+        {/snippet}
         <AssetTile
           compact
+          preview={canSample(r) ? thumbnail : undefined}
           label={r.label}
           src={art?.src}
           frames={art?.frames}
           fps={art?.fps}
           play={s.motion === 'visible' || (s.motion === 'selected' && row === r)}
-          info={current.name + ' · ' + r.label + ' · ' + (art?.info ?? 'Game default')}
+          info={current.name +
+            ' · ' +
+            r.label +
+            ' · ' +
+            (art?.info ?? (r.layer ? 'Current layer' : 'Game default'))}
           oninspect={r.file && isImage(r.file) && !donor
             ? () => {
                 s.selected = r.id;
@@ -454,6 +513,39 @@
   <Panel compact title={row?.label ?? 'File preview'} icon={sounds ? 'Volume2' : 'Layers'}>
     {#if row}
       {#if row.entry}<Note>{row.entry.description} · {row.entry.id}</Note>{/if}
+      {#if canSample(row)}
+        {@const selected = row}
+        {#if previewFailed}
+          <Note>Couldn’t load this skin’s HUD artwork.</Note>
+        {:else}
+          <AssetTile
+            large
+            kind="hud"
+            label={'Sample playback · ' + modes[s.mode]}
+            alternate={sampleLight}
+            detail="Click to switch backdrop"
+            onclick={() => (sampleLight = !sampleLight)}
+          >
+            {#snippet preview()}
+              <HudPreview
+                label={selected.label}
+                draw={projection
+                  ? (canvas) => sample(canvas, projection!.skin, selected, samplePosition)
+                  : undefined}
+              />
+            {/snippet}
+          </AssetTile>
+          {#if /SongProgress|HealthDisplay|Counter|Meter|RankDisplay/.test(selected.layer?.name ?? selected.entry?.id ?? '')}
+            <MediaControl label="Sample position" bind:value={samplePosition} />
+          {/if}
+        {/if}
+      {:else if !file && row.entry?.kind === 'hud'}
+        <Note>
+          {row.entry.id === 'SkinnableSprite'
+            ? 'Select an image file to preview it before adding it to the HUD.'
+            : 'Visual preview unavailable for this native component.'}
+        </Note>
+      {/if}
       {#if slotKey.startsWith('sound:')}
         <Layout kind="row">
           <Button variant="outline" onclick={() => s.run(() => s.referenceSound(slotKey.slice(6)))}>

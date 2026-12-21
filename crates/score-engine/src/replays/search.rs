@@ -28,8 +28,8 @@ const CANDIDATES: usize = 256;
 const SEARCH_PROBE_BYTES: usize = 32 << 20;
 const MOD_LABEL_CACHE: usize = 128;
 
-// Both the picker and the results show the canonical play's recorded name,
-// even if a linked installation is the one holding the recording.
+// Use the canonical play for grouping and results even when a linked
+// installation is the one holding the recording.
 const HISTORY_CLIENT: &str = "
     (?1 IS NULL OR json_extract(s.data,'$.source')=?1 OR EXISTS (
         SELECT 1 FROM score_links a JOIN scores other ON other.id=a.alias_id
@@ -42,9 +42,12 @@ const HISTORY_CLIENT: &str = "
 pub struct ReplaySearchPage {
     /// Exact local score IDs or session-discovered loose export IDs.
     pub rows: Vec<ReplayAttempt>,
-    /// Recorded names for this client and origin, independent of the current page and query.
+    /// Player groups for this client and origin, independent of the current page and query.
     /// Includes indexed scores before file verification, up to 8,192 distinct choices.
     pub players: Vec<String>,
+    /// Current picker label, including after a name change or a new account link.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected_player: Option<String>,
     /// Continue at this position, even after an empty page if candidates failed verification.
     pub next: Option<usize>,
     /// An installation is unavailable, its score index needs refreshing, or an export scan was incomplete.
@@ -55,11 +58,22 @@ pub struct ReplaySearchPage {
     pub revision: String,
 }
 
+/// An explicit Score Explorer display link between two imported player keys.
+#[derive(Clone, Eq, PartialEq, serde::Deserialize, Serialize)]
+pub struct ReplayNameLink {
+    /// Historical key, either `name:<normalized name>` or `id:<number>`.
+    pub from: String,
+    /// Preferred key from the same imported library.
+    pub to: String,
+}
+
 /// Optional revision constraints, intersected before page boundaries.
 #[derive(Default)]
 pub struct ReplayScope<'a> {
-    /// Exact recorded display name, independent of aliases and account links.
+    /// Picker label or exact case-insensitive name belonging to one player group.
     pub player: Option<&'a str>,
+    /// Local display groups applied after resolving imported accounts.
+    pub name_links: &'a [ReplayNameLink],
     /// Exact replay beatmap MD5.
     pub hash: Option<&'a str>,
     /// Installed revision anchoring a mapset search, mutually exclusive with `hash`.
@@ -77,7 +91,7 @@ fn contains(members: &[u8], hash: &str) -> bool {
 
 struct Filter<'a> {
     query: Vec<String>,
-    player: Option<&'a str>,
+    player: Option<players::Selection>,
     kind: Option<&'a str>,
     mode: Option<u8>,
     hash: Option<&'a str>,
@@ -101,7 +115,7 @@ impl<'a> Filter<'a> {
         }
         Ok(Self {
             query: fold(query).split_whitespace().map(str::to_owned).collect(),
-            player,
+            player: None,
             kind,
             mode,
             hash,
@@ -111,7 +125,10 @@ impl<'a> Filter<'a> {
     fn matches(&self, export: &loose::Export) -> bool {
         let row = &export.attempt;
         self.kind.is_none_or(|kind| row.source == kind)
-            && self.player.is_none_or(|name| name == row.player)
+            && self
+                .player
+                .as_ref()
+                .is_none_or(|selection| selection.matches(&row.player, &row.date, None, false))
             && self.mode.is_none_or(|mode| row.mode == mode)
             && self
                 .hash
@@ -215,7 +232,15 @@ impl Profile {
         origin: Option<&str>,
         offset: usize,
     ) -> Result<ReplaySearchPage, Error> {
-        let filter = Filter::new(query, kind, mode, scope.hash, scope.player)?;
+        let mut filter = Filter::new(query, kind, mode, scope.hash, scope.player)?;
+        if scope.name_links.len() > 8192
+            || scope
+                .name_links
+                .iter()
+                .any(|link| link.from.len() > 261 || link.to.len() > 261)
+        {
+            return Err(filter_error());
+        }
         if scope.mapset.is_some_and(|anchor| {
             scope.hash.is_some() || osu_source::revision_md5(anchor).is_none()
         }) {
@@ -259,14 +284,20 @@ impl Profile {
         // pinning the read, this page has a transitional, uncacheable revision.
         let observed = self.revision()?;
         let stable = observed == history_revision;
-        let players = self.player_choices(
+        let roster = self.player_choices(
             &db,
             stable.then_some(history_revision),
             &exports,
-            kind,
-            origin,
+            scope.name_links,
         )?;
+        filter.player = scope.player.map(|name| roster.select(name));
+        let selected_player = filter.player.as_ref().map(|p| p.label.clone());
         let mut revision = format!("{history_revision}:{observed}:{}", exports.revision);
+        if !scope.name_links.is_empty() {
+            use sha2::{Digest, Sha256};
+            let links = serde_json::to_vec(scope.name_links).map_err(|_| filter_error())?;
+            revision.push_str(&format!(":players-{:x}", Sha256::digest(links)));
+        }
         if let Some(membership) = &members {
             use sha2::{Digest, Sha256};
             revision.push_str(&format!(":{:x}", Sha256::digest(membership)));
@@ -330,7 +361,8 @@ impl Profile {
         let (rows, next) = verified_page(&db, &sources, &exports, lazer, kind, offset, &ranked)?;
         Ok(ReplaySearchPage {
             rows,
-            players,
+            players: roster.names(kind, origin),
+            selected_player,
             next,
             unavailable,
             indexing,
@@ -734,11 +766,10 @@ fn rank_history(
     };
 
     let (projection, join) = order.by.projection(lazer);
-    // Keep the equality directly indexable for names with very few plays.
-    let player = if filter.player.is_some() {
-        "json_extract(s.data,'$.player')=?4"
+    let (player, spellings) = if let Some(selection) = filter.player {
+        selection.history(db)?
     } else {
-        "?4 IS NULL"
+        ("?4 IS NULL".to_owned(), None)
     };
     let ordering = match (order.by, order.ascending) {
         (ReplaySort::Date, false) => {
@@ -759,18 +790,13 @@ fn rank_history(
         ))
         .map_err(sql)?;
     let mut ids = if join.is_empty() {
-        statements.query(params![
-            filter.kind,
-            filter.mode,
-            filter.hash,
-            filter.player
-        ])
+        statements.query(params![filter.kind, filter.mode, filter.hash, spellings])
     } else {
         statements.query(params![
             filter.kind,
             filter.mode,
             filter.hash,
-            filter.player,
+            spellings,
             crate::calculators::ENGINE
         ])
     }

@@ -59,6 +59,14 @@ function level(key: string, fallback: number) {
 }
 
 export class Player {
+  private graphics = $state<import('./gpu').ReplayAcceleration>('auto');
+  get acceleration() {
+    return this.graphics;
+  }
+  set acceleration(v: import('./gpu').ReplayAcceleration) {
+    this.graphics = v;
+    save(this.prefix + 'acceleration', v);
+  }
   page = $state<Page>('viewer');
   private view = $state<Layout>('study');
   get layout() {
@@ -76,7 +84,14 @@ export class Player {
   // Null for a shared revision. A distinct B owns its own object stream and layout.
   secondMap = $state.raw<Beatmap | null>(null);
   secondary = $state.raw<Replay | null>(null);
-  maniaSpeed = $state<number>();
+  private scrollSpeed = $state<number>();
+  get maniaSpeed() {
+    return this.scrollSpeed;
+  }
+  set maniaSpeed(n: number | undefined) {
+    this.scrollSpeed = n !== undefined && Number.isFinite(n) && n >= 1 && n <= 40 ? n : undefined;
+    save(this.prefix + 'maniaSpeed', this.scrollSpeed ?? null);
+  }
   inputs = $state({
     order: stored('taikoOrder', 'original'),
     layout: stored('taikoLayout', 'original'),
@@ -278,10 +293,25 @@ export class Player {
   }
   mix = $state.raw<Voice[] | null>(null);
   reference = $state.raw<Skin>();
-  trails = $state(true);
+  private cursorTrails = $state(true);
+  get trails() {
+    return this.cursorTrails;
+  }
+  set trails(v: boolean) {
+    this.cursorTrails = v;
+    save(this.prefix + 'trails', v);
+  }
   showHidden = $state(false);
   showFlashlight = $state(false);
-  cursorSize = $state(1);
+  private cursorScale = $state(1);
+  get cursorSize() {
+    return this.cursorScale;
+  }
+  set cursorSize(v: number) {
+    if (!Number.isFinite(v)) return;
+    this.cursorScale = Math.min(2, Math.max(0.4, v));
+    save(this.prefix + 'cursorSize', this.cursorScale);
+  }
   colors = $state<[string, string]>(stored('colors', defaults).slice() as [string, string]);
   skins = $state.raw<Skin[]>(builtins);
   skinId = $state('0');
@@ -341,11 +371,18 @@ export class Player {
   ) {
     this.viewer = viewer;
     this.prefix = manageSkins ? '' : 'studio.';
+    this.graphics =
+      stored<string>(this.prefix + 'acceleration', 'auto') === 'canvas' ? 'canvas' : 'auto';
+    this.cursorTrails = stored<boolean>(this.prefix + 'trails', true) !== false;
+    const cursor = stored(this.prefix + 'cursorSize', 1);
+    if (Number.isFinite(cursor) && cursor >= 0.4 && cursor <= 2) this.cursorScale = cursor;
+    const speed = stored(this.prefix + 'maniaSpeed', 0);
+    if (Number.isFinite(speed) && speed >= 1 && speed <= 40) this.scrollSpeed = speed;
     const scale = level(this.prefix + 'quality', 1);
     this.renderScale = scale === 0.5 || scale === 0.75 ? scale : 1;
     this.backgroundDim = level(this.prefix + 'dim', 0.55);
     for (const name of ['master', 'music', 'hits'] as const) {
-      this.levels[name] = level(this.prefix + name, level(name, this.levels[name]));
+      this.levels[name] = level(this.prefix + name, this.levels[name]);
     }
   }
   private skinGeneration = 0;

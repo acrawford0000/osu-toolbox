@@ -15,7 +15,7 @@
     profileTask,
     Select,
   } from '@osu-toolbox/ui';
-  import { formatMetric, hitCounts } from '@osu-toolbox/score-queries';
+  import { distinctNames, formatMetric, hitCounts } from '@osu-toolbox/score-queries';
   import type { Viewer, SearchPage, Attempt, MapChoice } from './model';
   import { message, type Player } from './player.svelte';
   import { modes } from './review';
@@ -52,12 +52,15 @@
   const auto = $derived(
     detail || quick || recordingsOnly ? 'off' : (filters.auto ?? (compare ? 'include' : 'off')),
   );
-  const playerOptions = $derived([
-    { label: 'All players', value: '' },
-    ...Array.from(new Set([filters.player, ...filters.players]))
-      .filter(Boolean)
-      .map((name) => ({ label: name, value: name })),
-  ]);
+  const playerOptions = $derived.by(() => {
+    // Prefer the library's current spelling. Retain a filter temporarily while
+    // the source list is changing, without offering a second casing of it.
+    const names = distinctNames([...filters.players, filters.player]);
+    return [
+      { label: 'All players', value: '' },
+      ...names.map((name) => ({ label: name, value: name })),
+    ];
+  });
   function changeAuto(choice: 'include' | 'only' | 'off') {
     filters.auto = choice;
     filters.first();
@@ -182,6 +185,15 @@
         if (history) {
           current.revision = history.revision;
           current.players = history.players ?? history.rows.map((row) => row.player);
+          if (current.player) {
+            const selected =
+              history.selectedPlayer ??
+              current.players.find((name) => name.toLowerCase() === current.player.toLowerCase());
+            if (selected && selected !== current.player) {
+              current.player = selected;
+              return;
+            }
+          }
         }
         if (library) {
           result.maps = library.items;

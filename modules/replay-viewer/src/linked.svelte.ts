@@ -7,7 +7,9 @@ import { builtins, parseSkin } from './skin';
 import { profileTask } from '@osu-toolbox/ui';
 import { message } from './player.svelte';
 import { untrack } from 'svelte';
-type Visual = Omit<Skin, 'images' | 'sounds' | 'animations'> & {
+import { sendGrid, type GridUpdate, type GridPrevious } from './grid-sync';
+import type { Grid, GridSlot } from './grid.svelte';
+export type Visual = Omit<Skin, 'images' | 'sounds' | 'animations'> & {
   images: Record<string, string>;
   animations: Record<string, string[]>;
 };
@@ -15,6 +17,7 @@ type Attempt = 'follow' | 'a' | 'b';
 type Choice = { label: string; value: string; detail?: string };
 const noChoices: Choice[] = [];
 export type Payload =
+  | GridUpdate
   | {
       type: 'tracks';
       first: string;
@@ -40,6 +43,7 @@ export type Payload =
     }
   | {
       type: 'tick';
+      acceleration: import('./gpu').ReplayAcceleration;
       chartOffset: number;
       secondOffset: number;
       flag: string;
@@ -68,6 +72,10 @@ type Action = {
   session: string;
   text?: string;
   type:
+    | 'gridSkin'
+    | 'gridSize'
+    | 'gridTile'
+    | 'gridSearch'
     | 'inputs'
     | 'chooseSecond'
     | 'split'
@@ -96,7 +104,7 @@ type Action = {
   sample?: string;
   value?: number;
 };
-function visual(skin: Skin, prior?: Skin): Visual {
+export function visual(skin: Skin, prior?: Skin): Visual {
   const { images, animations, sounds: _, ...rest } = skin;
   const keys = new Map(Object.entries(images).map(([name, img]) => [img, name]));
   return {
@@ -115,6 +123,10 @@ function visual(skin: Skin, prior?: Skin): Visual {
 export const channelName = (id: string) => 'osu-toolbox.preview.' + id;
 
 export type Slot = {
+  grid?: Grid;
+  gridCache?: GridPrevious[];
+  sentGrid?: Grid;
+  sentSettings?: string;
   starting?: boolean;
   pair?: Pair;
   inputs?: string[];
@@ -154,6 +166,19 @@ export type Slot = {
 export const capacity = $state({ used: 0 });
 const maximumPreviews = 10;
 export class Linked {
+  gridSettings = $derived.by(() =>
+    JSON.stringify([
+      this.p.inputs,
+      this.p.dim,
+      this.p.quality,
+      this.p.acceleration,
+      this.p.cursorSize,
+      this.p.trails,
+      this.p.showHidden,
+      this.p.showFlashlight,
+      this.p.end,
+    ]),
+  );
   full = $derived(capacity.used >= maximumPreviews);
   slots = $state.raw<Slot[]>([]);
   destination = $state('main');
@@ -186,7 +211,7 @@ export class Linked {
   installed = $state.raw<InstalledSkin[]>([]);
   choices = $derived.by(() => [
     { label: 'Follow current skin', value: 'main' },
-    ...(this.p.reference ? [{ label: 'Comparison skin', value: 'reference' }] : []),
+    ...(this.p.reference ? [{ label: 'Skin 2', value: 'reference' }] : []),
     ...builtins.map((s, i) => ({ label: s.name, value: 'builtin:' + i })),
     ...this.installed.map((s) => ({
       label: s.name + ' · osu!' + s.source,
@@ -252,7 +277,19 @@ export class Linked {
           skin: reference,
           gain: this.source === 'comparison' || this.source === 'both' ? this.other : 0,
         });
+      const grids = this.session.grids;
+      if (grids.windows.length)
+        for (const t of this.session.tracks) {
+          if (grids.independent(t))
+            mix.push({
+              bus: 'grid-' + t.id,
+              track: t,
+              skin: t.skin ?? base,
+              gain: grids.gains[t.id] ?? 0,
+            });
+        }
       for (const slot of this.slots) {
+        if (slot.grid) continue;
         if (slot.pair) {
           const t = slot.pair.first;
           mix.push({ bus: slot.id, track: t, skin: t.skin ?? base, gain: slot.gain });
@@ -296,6 +333,8 @@ export class Linked {
         p.background,
         p.dim,
         p.quality,
+        p.acceleration,
+        this.gridSettings,
         p.trails,
         p.showHidden,
         p.showFlashlight,
@@ -323,6 +362,10 @@ export class Linked {
     if (!p.map || !p.replay) return;
     for (const slot of this.slots) {
       if (slot.starting || !slot.ready || slot.hidden) continue;
+      if (slot.grid) {
+        sendGrid(this, slot as GridSlot, now, force);
+        continue;
+      }
       const send = (data: Payload) => slot.channel.postMessage(data);
       const pair = slot.pair;
       if (!p.secondary) slot.attempt = 'follow';
@@ -444,6 +487,7 @@ export class Linked {
       slot.rate = rate;
       send({
         type: 'tick',
+        acceleration: p.acceleration,
         chartOffset,
         secondOffset,
         flag: flagCode(replay),
@@ -515,7 +559,7 @@ export class Linked {
       this.timer = undefined;
     }
   }
-  async open(source: string, pair?: Pair) {
+  async open(source: string, pair?: Pair, grid?: Grid) {
     if (this.full) throw Error('Close a preview first. Toolbox supports up to ten popouts.');
     if (!this.viewer.popout) throw Error('This host cannot open preview windows.');
     // Numbers are for display only. The channel and native label include a
@@ -528,6 +572,7 @@ export class Linked {
     const slot: Slot = {
       id,
       token,
+      grid,
       starting: !!pair,
       pair,
       skin: pair?.first.skin,
@@ -554,6 +599,7 @@ export class Linked {
           slot.ready = true;
           slot.channel.postMessage({ type: 'choices', choices: this.choices });
           this.selection(slot);
+          slot.gridCache = undefined;
           slot.sentRoster = undefined;
           slot.sentMap = undefined;
           slot.sentSkin = undefined;
@@ -581,6 +627,27 @@ export class Linked {
                 ? (this.p.reference ?? slot.skin ?? this.p.skin)
                 : (slot.skin ?? this.p.skin);
             this.p.audio.menu(slot.id, skin.sounds[data.sample]);
+          }
+          break;
+        }
+        case 'gridSize':
+        case 'gridTile':
+        case 'gridSkin':
+        case 'gridSearch': {
+          if (!slot.grid || !this.session.enabled) break;
+          const win = slot as GridSlot;
+          const grids = this.session.grids;
+          if (data.type === 'gridSize') {
+            grids.resize(win, data.text ?? '');
+            break;
+          }
+          const i = data.value ?? -1;
+          if (!Number.isInteger(i) || i < 0 || i >= slot.grid.count) break;
+          if (data.type === 'gridTile') grids.assign(win, i, data.text ?? '');
+          if (data.type === 'gridSearch') grids.search(win, i);
+          if (data.type === 'gridSkin') {
+            const track = this.session.find(slot.grid.ids[i]!);
+            if (track && data.text) void this.session.choose(track, data.text, true);
           }
           break;
         }
@@ -692,7 +759,7 @@ export class Linked {
               this.close(x.id);
             }
         }, 3000);
-      if (!pair) await this.change(id, source);
+      if (!pair && !grid) await this.change(id, source);
       return slot;
     } catch (error) {
       if (this.slots.includes(slot)) this.close(id);

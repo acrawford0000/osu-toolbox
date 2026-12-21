@@ -3,7 +3,7 @@ mod search;
 
 pub(crate) use loose::ReplayFolders;
 pub(crate) use search::{PlayerCache, RankCache};
-pub use search::{ReplayOrder, ReplayScope, ReplaySearchPage, ReplaySort};
+pub use search::{ReplayNameLink, ReplayOrder, ReplayScope, ReplaySearchPage, ReplaySort};
 
 use crate::library::{self, Score};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};

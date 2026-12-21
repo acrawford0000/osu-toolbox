@@ -1,0 +1,431 @@
+import { expect, test } from '@playwright/test';
+import { build } from 'vite';
+import type { PaintView } from '../modules/replay-viewer/src/model.ts';
+
+// Exercise the production shaders on CI without allowing software adapters
+// in the viewer. The only mocked WebGL capability is adapter selection.
+test.use({ launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } });
+
+type Renderer = typeof import('../modules/replay-viewer/src/paint.ts') &
+  typeof import('../modules/replay-viewer/src/gpu.ts') &
+  typeof import('../modules/replay-viewer/src/brush.ts') &
+  typeof import('../modules/replay-viewer/src/skin-layout.ts');
+declare const ReplayGPU: Renderer;
+declare const probe: {
+  adapter: 'enabled' | 'software' | 'disabled';
+  gl?: WebGL2RenderingContext;
+  contexts: number;
+  draws: number;
+  reads: number;
+  image: HTMLImageElement;
+  large: HTMLImageElement;
+};
+
+let bundle: string;
+test.beforeAll(async () => {
+  const built = await build({
+    configFile: false,
+    logLevel: 'error',
+    plugins: [
+      {
+        name: 'replay-gpu-test',
+        transform(code, id) {
+          if (id.endsWith('/paint.ts'))
+            return (
+              code +
+              '\nexport * from "./gpu.ts"; export * from "./brush.ts"; export * from "./skin-layout.ts";'
+            );
+        },
+      },
+    ],
+    build: {
+      write: false,
+      lib: { entry: 'modules/replay-viewer/src/paint.ts', name: 'ReplayGPU', formats: ['iife'] },
+    },
+  });
+  const output = Array.isArray(built) ? built[0] : built;
+  if (!output || !('output' in output)) throw Error('Expected a browser bundle');
+  bundle = output.output[0].code;
+});
+
+test.beforeEach(async ({ page }) => {
+  await page.addScriptTag({ content: bundle });
+  await page.evaluate(async () => {
+    async function texture(width: number) {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = width / 2;
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = 'black';
+      ctx.fillRect(0, 0, width / 2, width / 4);
+      ctx.fillStyle = '#f2945377';
+      ctx.fillRect(width / 2, 0, width / 2, width / 4);
+      ctx.fillStyle = '#71dcfa';
+      ctx.fillRect(0, width / 4, width / 2, width / 4);
+      const image = new Image();
+      image.src = canvas.toDataURL();
+      await image.decode();
+      return image;
+    }
+    Object.assign(window, {
+      probe: {
+        adapter: 'enabled',
+        contexts: 0,
+        draws: 0,
+        reads: 0,
+        image: await texture(128),
+        large: await texture(768),
+      },
+    });
+    const create = OffscreenCanvas.prototype.getContext;
+    Reflect.set(
+      OffscreenCanvas.prototype,
+      'getContext',
+      function (this: OffscreenCanvas, kind: string, options: WebGLContextAttributes) {
+        if (kind !== 'webgl2') return Reflect.apply(create, this, [kind, options]);
+        probe.contexts++;
+        if (probe.adapter === 'disabled') return null;
+        const gl = Reflect.apply(create, this, [
+          kind,
+          { ...options, failIfMajorPerformanceCaveat: false },
+        ]) as WebGL2RenderingContext;
+        const info = gl.getExtension('WEBGL_debug_renderer_info');
+        const get = gl.getParameter.bind(gl);
+        gl.getParameter = (p) =>
+          p === (info?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)
+            ? probe.adapter === 'software'
+              ? 'ANGLE SwiftShader'
+              : 'Test adapter'
+            : get(p);
+        probe.gl = gl;
+        return gl;
+      },
+    );
+    function count(target: object, method: string, counter: 'reads' | 'draws') {
+      const original = Reflect.get(target, method);
+      Reflect.set(target, method, function (this: object, ...args: unknown[]) {
+        probe[counter]++;
+        return Reflect.apply(original, this, args);
+      });
+    }
+    count(CanvasRenderingContext2D.prototype, 'getImageData', 'reads');
+    count(OffscreenCanvasRenderingContext2D.prototype, 'getImageData', 'reads');
+    count(WebGL2RenderingContext.prototype, 'readPixels', 'reads');
+    count(WebGL2RenderingContext.prototype, 'drawArrays', 'draws');
+    count(WebGL2RenderingContext.prototype, 'drawArraysInstanced', 'draws');
+  });
+});
+
+test('one context prepares all four modes and reuses independent slider layers across panels', async ({
+  page,
+}) => {
+  const result = await page.evaluate(() => {
+    const { paint, replayAcceleration, setReplayAcceleration, readLegacy } = ReplayGPU;
+    function view(mode: number, colour: string): PaintView {
+      const skin = {
+        name: 'Test',
+        sounds: {},
+        colors: [colour],
+        flat: false,
+        legacy: readLegacy(''),
+        images: {
+          hitcircle: probe.image,
+          taikohitcircle: probe.image,
+          'fruit-pear': probe.image,
+          'mania-stage-light': probe.image,
+          lightingn: probe.large,
+        },
+      };
+      return {
+        replay: {
+          hash: '',
+          mode,
+          mods: 0,
+          rate: 1,
+          version: 0,
+          player: 'A',
+          date: '',
+          score: 0,
+          accuracy: null,
+          combo: 0,
+          misses: 0,
+          frames: [
+            [0, 0, 0, 0],
+            [690, 1, 0, 0],
+            [1500, 0, 0, 0],
+          ],
+        },
+        map: {
+          mode,
+          title: '',
+          creator: '',
+          version: '',
+          artist: '',
+          offset: 0,
+          stackLeniency: 0.7,
+          cs: 4,
+          ar: 6,
+          od: 5,
+          objects: [
+            {
+              x: 100,
+              y: 100,
+              time: 690,
+              end: mode === 0 ? 1500 : 690,
+              kind: mode === 0 ? 'slider' : 'circle',
+              path:
+                mode === 0
+                  ? [
+                      [100, 100],
+                      [200, 100],
+                      [320, 140],
+                      [240, 230],
+                      [200, 85],
+                    ]
+                  : [],
+              sound: 0,
+              combo: false,
+              spans: 1,
+              ticks: [],
+            },
+          ],
+        },
+        skin,
+        second: null,
+        time: mode === 3 ? 710 : 320,
+        colors: ['#fabfed', '#faf8fe'],
+        showFlashlight: false,
+        showHidden: false,
+        cursorSize: 1,
+        trails: false,
+      };
+    }
+    const a = view(0, '#aa4590');
+    const b: PaintView = {
+      ...a,
+      skin: {
+        ...a.skin,
+        colors: ['#648aef'],
+        lazer: { base: 'argon-pro', hud: [], overlays: [], hudVisible: [] },
+      },
+    };
+    const panels = [a, b, view(1, '#ffffff'), view(2, '#7777ff'), view(3, '#aaaa77')].map(
+      (scene) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 640;
+        canvas.height = 480;
+        const ctx = canvas.getContext('2d')!;
+        const draw = () => paint(ctx, scene);
+        const pixels = () => ctx.getImageData(0, 0, 640, 480).data;
+        return { draw, pixels };
+      },
+    );
+    const progress = panels.map((p) => {
+      p.draw();
+      return replayAcceleration();
+    });
+    for (const p of panels) p.draw();
+    const active = replayAcceleration();
+    const { draws, contexts, reads } = probe;
+    const data = panels.map((p) => p.pixels());
+    setReplayAcceleration('canvas');
+    const differences = panels.map(({ draw, pixels }, index) => {
+      draw();
+      const gpu = data[index]!,
+        cpu = pixels();
+      let count = 0,
+        sum = 0,
+        changed = 0,
+        worst = 0;
+      // Compare visible colour, including sprites partially transparent at their edges.
+      for (let i = 0; i < cpu.length; i += 4) {
+        const a = gpu[i + 3]!,
+          b = cpu[i + 3]!;
+        if (!a && !b) continue;
+        let delta = Math.abs(a - b);
+        for (let c = i; c < i + 3; c++)
+          delta = Math.max(delta, Math.abs(gpu[c]! * a - cpu[c]! * b) / 255);
+        count++;
+        sum += delta;
+        if (delta > 3) changed++;
+        worst = Math.max(worst, delta);
+      }
+      return { count, mean: sum / count, worst, changed: changed / count };
+    });
+    return {
+      progress,
+      active,
+      draws,
+      contexts,
+      reads,
+      differences,
+      error: probe.gl?.getError(),
+      manual: replayAcceleration(),
+      totalDraws: probe.draws,
+    };
+  });
+  expect(result.progress.map((p) => p.tints)).toEqual([1, 2, 3, 4, 5]);
+  expect(result.active).toEqual(result.progress.at(-1));
+  expect(result.active).toMatchObject({ status: 'webgl2', tracks: 2, lights: 1, fallbacks: 0 });
+  expect(result).toMatchObject({ draws: 8, totalDraws: 8, contexts: 1, reads: 0, error: 0 });
+  expect(result.manual.status).toBe('canvas');
+  for (const [index, diff] of result.differences.entries()) {
+    expect(diff.count).toBeGreaterThan(1000);
+    // Distance-based antialiasing differs slightly from Skia's subpixel
+    // coverage at the boundaries of the precomposed slider strokes.
+    expect(diff.mean).toBeLessThan(index < 2 ? 2 : 0.2);
+    // Scaled bitmap and canvas edges can round to different subpixels.
+    // Check their area as well as the maximum change at an isolated edge.
+    if (index >= 2) expect(diff.changed).toBeLessThan(0.002);
+    expect(diff.worst).toBeLessThan(index < 2 ? 85 : 48);
+  }
+});
+
+test('unscaled tints and lights preserve partial alpha and bound oversized texture uploads', async ({
+  page,
+}) => {
+  const result = await page.evaluate(() => {
+    const { skinTexture, setReplayAcceleration } = ReplayGPU;
+    const render = () =>
+      [probe.image, probe.large].flatMap((image) =>
+        ['#7183b5', null].map((color) => {
+          const layer = skinTexture(image, color);
+          const canvas = document.createElement('canvas');
+          canvas.width = layer.width;
+          canvas.height = layer.height;
+          const ctx = canvas.getContext('2d')!;
+          ctx.drawImage(layer, 0, 0);
+          return {
+            layer,
+            width: canvas.width,
+            pixels: ctx.getImageData(0, 0, canvas.width, canvas.height).data,
+          };
+        }),
+      );
+    const gpu = render();
+    setReplayAcceleration('canvas');
+    return render().map(({ pixels }, i) => {
+      const { width, layer, pixels: actual } = gpu[i]!;
+      let worst = 0;
+      for (let c = 0; c < pixels.length; c++)
+        worst = Math.max(worst, Math.abs(pixels[c]! - actual[c]!));
+      return { width, worst, released: layer instanceof ImageBitmap && !layer.width };
+    });
+  });
+  expect(result.map((r) => r.width)).toEqual([128, 128, 384, 384]);
+  for (const layer of result) {
+    expect(layer.released).toBe(true);
+    expect(layer.worst).toBeLessThanOrEqual(3);
+  }
+});
+
+for (const adapter of ['disabled', 'software'] as const) {
+  test('uses Canvas when WebGL is ' + adapter, async ({ page }) => {
+    const result = await page.evaluate((adapter) => {
+      const { skinTexture, replayAcceleration, setReplayAcceleration } = ReplayGPU;
+      probe.adapter = adapter;
+      setReplayAcceleration('canvas');
+      const render = () => (skinTexture(probe.image, '#904aee') as HTMLCanvasElement).toDataURL();
+      const expected = render(),
+        initial = probe.contexts;
+      setReplayAcceleration('auto');
+      const actual = render();
+      skinTexture(probe.image, null);
+      return {
+        initial,
+        contexts: probe.contexts,
+        same: expected === actual,
+        ...replayAcceleration(),
+      };
+    }, adapter);
+    expect(result).toMatchObject({
+      initial: 0,
+      contexts: 1,
+      same: true,
+      status: adapter === 'disabled' ? 'unavailable' : 'software',
+      fallbacks: 2,
+      tints: 0,
+      lights: 0,
+    });
+  });
+}
+
+test('context loss invalidates prepared art and restoration reuses the same canvas', async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { skinTexture, replayAcceleration } = ReplayGPU;
+    const render = () => skinTexture(probe.image, null);
+    const first = render();
+    const gl = probe.gl!;
+    const ext = gl.getExtension('WEBGL_lose_context')!;
+    const event = (name: string) =>
+      new Promise<void>((resolve) =>
+        gl.canvas.addEventListener(name, () => resolve(), { once: true }),
+      );
+    const lost = event('webglcontextlost');
+    ext.loseContext();
+    await lost;
+    const fallback = render(),
+      during = replayAcceleration();
+    const restored = event('webglcontextrestored');
+    // The browser must finish dispatching the loss event before restoration.
+    setTimeout(() => ext.restoreContext(), 0);
+    await restored;
+    const after = render();
+    const pixels = (layer: CanvasImageSource) => {
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(layer, 0, 0);
+      return [
+        [0, 0],
+        [0, 48],
+        [96, 48],
+      ].map(([x, y]) => Array.from(ctx.getImageData(x!, y!, 1, 1).data));
+    };
+    return {
+      during,
+      after: replayAcceleration(),
+      same: gl === probe.gl,
+      fresh: first !== fallback && fallback !== after,
+      fallback: pixels(fallback),
+      output: pixels(after),
+    };
+  });
+  expect(result.during).toMatchObject({ status: 'lost', lights: 1, fallbacks: 1 });
+  expect(result.after).toMatchObject({ status: 'webgl2', lights: 2, fallbacks: 1 });
+  expect(result.same && result.fresh).toBe(true);
+  expect(result.output).toEqual(result.fallback);
+  expect(result.output).toEqual([
+    [0, 0, 0, 0],
+    [115, 224, 255, 250],
+    [0, 0, 0, 0],
+  ]);
+});
+
+test('the layer cache closes cold variants at both bounds without evicting a shared active skin', async ({
+  page,
+}) => {
+  const result = await page.evaluate(() => {
+    const { LayerCache } = ReplayGPU;
+    const source = {};
+    const cache = new LayerCache<{ layer: ImageBitmap }>(3, 16);
+    function add(key: string, width: number) {
+      const canvas = new OffscreenCanvas(width, 1);
+      canvas.getContext('2d')!.fillRect(0, 0, width, 1);
+      const bitmap = canvas.transferToImageBitmap();
+      cache.set(cache.key(source, key), { layer: bitmap });
+      return bitmap;
+    }
+    const red = add('red', 4),
+      blue = add('blue', 4),
+      green = add('green', 4);
+    cache.get(cache.key(source, 'red'));
+    const yellow = add('yellow', 4);
+    const count = [red.width, blue.width, green.width, yellow.width];
+    cache.get(cache.key(source, 'red'));
+    const large = add('large', 12);
+    return { count, pixels: [red.width, green.width, yellow.width, large.width] };
+  });
+  expect(result).toEqual({ count: [4, 0, 4, 4], pixels: [4, 0, 0, 12] });
+});

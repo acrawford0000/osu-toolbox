@@ -74,6 +74,28 @@ export type Drawable = {
   children: Drawable[];
 };
 
+/** Keep the editor's drag bounds and playback drawing in the same coordinate system. */
+export function progressSize(
+  name: string,
+  width: number | undefined,
+  settings: Settings,
+  regionWidth: number,
+) {
+  if (name === 'LegacySongProgress') return { width: 31, height: 31 };
+  if (name !== 'DefaultSongProgress' && name !== 'ArgonSongProgress') return;
+  const time = settings.show_time !== false;
+  return {
+    width:
+      settings.use_relative_size === false
+        ? (width ?? 450)
+        : Math.max(0, Math.min(width ?? 1, 2)) * regionWidth,
+    height:
+      name === 'ArgonSongProgress'
+        ? 10 + (time ? 22 : 0)
+        : 5 + (settings.show_graph !== false ? 30 : 0) + (time ? 20 : 0),
+  };
+}
+
 export type LazerSkin = {
   hud: Drawable[][];
   hudVisible: boolean[];

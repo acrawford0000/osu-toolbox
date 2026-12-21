@@ -320,7 +320,7 @@ export const hudCatalog: Entry[] = [
   layout(
     'ArgonSongProgress',
     'Argon Song Progress',
-    'Circular elapsed-play indicator styled for Argon.',
+    'A horizontal progress bar with a round marker and optional time display.',
     'osu.Game.Screens.Play.HUD',
     'osu.Game/Screens/Play/HUD/ArgonSongProgress.cs',
     'HUD health, progress and inputs',
@@ -330,7 +330,7 @@ export const hudCatalog: Entry[] = [
   layout(
     'DefaultSongProgress',
     'Default Song Progress',
-    'Elapsed-play indicator styled by the active base skin.',
+    'A progress strip with an optional map density graph and time labels.',
     'osu.Game.Screens.Play.HUD',
     'osu.Game/Screens/Play/HUD/DefaultSongProgress.cs',
     'HUD health, progress and inputs',
@@ -340,7 +340,7 @@ export const hudCatalog: Entry[] = [
   layout(
     'LegacySongProgress',
     'Legacy Song Progress',
-    'Classic song progress indicator.',
+    'A circular indicator that fills as the song plays.',
     'osu.Game.Skinning',
     'osu.Game/Skinning/LegacySongProgress.cs',
     'HUD health, progress and inputs',

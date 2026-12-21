@@ -1,7 +1,7 @@
 import type { Skin, Replay } from '@osu-toolbox/module-replay-viewer/desktop';
 import { drawFlag } from '@osu-toolbox/module-replay-viewer/flags';
 import { maps, examples } from './song-data';
-import { beatmapText, skinFont } from '@osu-toolbox/module-replay-viewer/skin-layout';
+import { beatmapText, progressSize, skinFont } from '@osu-toolbox/module-replay-viewer/skin-layout';
 import { anchorPoint, type Layer, type LayoutScene } from './layout';
 
 type Point = [number, number];
@@ -164,12 +164,20 @@ export function scenePlacements(
       measured = Math.max(24, ctx.measureText(text).width);
       ctx.restore();
     }
+    const progress = progressSize(
+      layer.name,
+      layer.width,
+      layer.settings ?? {},
+      frame.width / frame.unit,
+    );
     const innerWidth =
+      progress?.width ??
       layer.width ??
       (layer.name === 'PlayerFlag' ? 40 : undefined) ??
       texture?.width ??
       (containers.has(layer.id) ? frame.width / frame.unit : measured);
     const innerHeight =
+      progress?.height ??
       layer.height ??
       (layer.name === 'PlayerFlag' ? innerWidth / 1.4 : undefined) ??
       (texture

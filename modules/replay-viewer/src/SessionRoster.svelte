@@ -8,7 +8,7 @@
 <Layout kind="tight">
   <Layout kind="between">
     {#if title}<strong>Session</strong>{:else}<Note>
-        {s.tracks.length} plays · {s.groups.length} windows
+        {s.tracks.length} plays · {s.groups.length + s.grids.windows.length} windows
       </Note>{/if}
     <Button
       size="sm"
@@ -19,6 +19,14 @@
       <Icon name="Plus" />Add replay
     </Button>
   </Layout>
+  {#each s.grids.windows as win (win.id)}
+    {#if !s.p.searchB}<Button size="sm" variant="outline" onclick={() => (s.p.page = 'windows')}>
+        <Icon name="Monitor" />Grid {win.id} · {win.grid.ids
+          .slice(0, win.grid.count)
+          .map((id) => id || '–')
+          .join(' + ')}
+      </Button>{/if}
+  {/each}
   {#each s.groups as first (first.id)}
     {@const group = s.slotsFor(first.id)}
     {@const target = s.p.searchB ? s.replacing || s.placement : s.selected?.id}

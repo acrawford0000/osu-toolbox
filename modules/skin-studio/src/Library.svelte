@@ -5,13 +5,14 @@
     Icon,
     Panel,
     Select,
-    SearchField,
+    SkinRow,
     Layout,
     Note,
     Pager,
   } from '@osu-toolbox/ui';
+  import { SkinSearch } from '@osu-toolbox/module-replay-viewer/studio';
   import type { Studio } from './studio.svelte';
-  import { defaultMark } from './preview';
+
   import { indexFiles, fingerprint } from './storage';
   import { matches, unwrap, layerTitle, type Reference, type Favorite, type Client } from './draft';
   let {
@@ -47,7 +48,13 @@
     else if (draft) await s.resume(draft.id, donor);
     else if (s.donor?.id === f.id) {
       if (!donor) await s.adoptDonor();
+      else s.setDonor(s.donor);
     } else throw Error('Refresh installations or reopen the original skin.');
+    if (donor && !f.asset && s.donor && s.draft) {
+      s.view = s.view === 'wipe' ? 'wipe' : 'compare';
+      s.page = 'workspace';
+      s.notice = '';
+    }
     if (f.asset && s.draft) {
       s.source = donor ? 'donor' : 'draft';
       s.selected = f.asset;
@@ -55,7 +62,7 @@
       s.showAllModes = true;
       if (f.asset.startsWith('hud:')) {
         const mode = Number(f.asset.split(':')[1]);
-        if (mode !== s.mode) await s.preview(s.bookmarks[mode] ?? defaultMark(mode));
+        if (mode !== s.mode) await s.switchMode(mode);
         s.page = 'elements';
         return;
       }
@@ -96,60 +103,31 @@
 {/snippet}
 {#if s.choosingComparison}
   <Layout kind="between">
-    <strong>Choose a skin to compare with {s.draft?.name}</strong>
+    <strong>
+      {s.choosingParts ? 'Choose a source for bulk copy' : 'Choose Skin 2'} · {s.draft?.name}
+    </strong>
     <Button
       variant="outline"
       onclick={() => {
+        s.page = s.choosingParts ? 'elements' : 'workspace';
         s.choosingComparison = false;
-        s.page = 'workspace';
       }}
     >
-      Cancel comparison selection
+      {s.choosingParts ? 'Cancel selection' : 'Cancel comparison selection'}
     </Button>
   </Layout>
 {/if}
-<Layout kind="search">
-  <SearchField
-    label="Search skins"
-    placeholder="Skin, author or favorite file…"
-    bind:value={
-      () => filters.query,
-      (v) => {
-        filters.query = v;
-        filters.page = 0;
-      }
-    }
-  />
-  <Layout kind="field-action">
-    <Select
-      label="Game client"
-      options={[
-        { value: '', label: 'Both clients' },
-        { value: 'stable', label: 'osu!stable' },
-        { value: 'lazer', label: 'osu!lazer' },
-      ]}
-      bind:value={
-        () => filters.source,
-        (v) => {
-          filters.source = v;
-          filters.page = 0;
-        }
-      }
-    />
-    <Button
-      variant="outline"
-      disabled={s.busy}
-      onclick={() =>
-        s.run(async () => {
-          await s.refresh();
-          filters.page = filters.index(rows.length);
-          await s.findMoved();
-        })}
-    >
-      <Icon name="RefreshCw" />Refresh
-    </Button>
-  </Layout>
-</Layout>
+<SkinSearch
+  {filters}
+  disabled={s.busy}
+  placeholder="Skin, author or favorite file…"
+  refresh={() =>
+    s.run(async () => {
+      await s.refresh();
+      filters.page = filters.index(rows.length);
+      await s.findMoved();
+    })}
+/>
 {#if s.page === 'favorites'}
   <Panel title="Saved skins & elements" icon="Star">
     {#snippet action()}<Button
@@ -166,38 +144,50 @@
     </Note>
     {#each favorites as item (item.id + '|' + item.asset)}
       {@const available = s.linked(item)}
-      <Layout kind="between">
-        <Layout kind="tight">
-          <strong>{layerTitle(item.asset) || item.name}</strong><Note>
-            {item.asset ? item.name + ' · ' : ''}osu!{item.client} · {available
-              ? item.installed
-                ? 'Installed'
-                : 'Working copy'
-              : 'Source unavailable'}
-          </Note>
-        </Layout>
-        <Layout kind="row">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={s.busy || (!available && !s.summaries.some((d) => d.id === item.id))}
-            onclick={() => s.run(() => pick(item, false))}
-          >
-            {available ? 'Open' : 'Open saved copy'}
-          </Button>
-          {#if s.draft}<Button
+      {#if !item.asset && available}
+        <SkinRow
+          name={item.name}
+          detail={'osu!' + item.client + ' · ' + (item.installed ? 'Installed' : 'Working copy')}
+          disabled={s.busy}
+          select={() => s.run(() => pick(item, false))}
+          secondary={s.draft ? () => s.run(() => pick(item, true)) : undefined}
+        >
+          {#snippet leading()}{@render favorite(item)}{/snippet}
+        </SkinRow>
+      {:else}
+        <Layout kind="list-row">
+          <Layout kind="tight">
+            <strong>{layerTitle(item.asset) || item.name}</strong><Note>
+              {item.asset ? item.name + ' · ' : ''}osu!{item.client} · {available
+                ? item.installed
+                  ? 'Installed'
+                  : 'Working copy'
+                : 'Source unavailable'}
+            </Note>
+          </Layout>
+          <Layout kind="row">
+            <Button
+              variant="outline"
               size="sm"
-              variant="secondary"
-              disabled={s.busy || !available}
-              onclick={() => s.run(() => pick(item, true))}
+              disabled={s.busy || (!available && !s.summaries.some((d) => d.id === item.id))}
+              onclick={() => s.run(() => pick(item, false))}
             >
-              {s.choosingComparison ? 'Compare' : 'Use as donor'}
-            </Button>{/if}
-          <Button size="sm" variant="ghost" onclick={() => s.star(item, item.asset)}>
-            Unfavorite
-          </Button>
+              {available ? 'Open' : 'Open saved copy'}
+            </Button>
+            {#if s.draft}<Button
+                size="sm"
+                variant="secondary"
+                disabled={s.busy || !available}
+                onclick={() => s.run(() => pick(item, true))}
+              >
+                {s.choosingComparison ? 'Compare' : 'Use as Skin 2'}
+              </Button>{/if}
+            <Button size="sm" variant="ghost" onclick={() => s.star(item, item.asset)}>
+              Unfavorite
+            </Button>
+          </Layout>
         </Layout>
-      </Layout>
+      {/if}
     {:else}<Note>
         Use the star beside a skin or a file in the element library to save it here.
       </Note>{/each}
@@ -234,21 +224,31 @@
         disabled={!s.bridge || s.busy}
         onclick={() => s.run(() => s.open(undefined, true, false, s.importTarget))}
       >
-        Import donor .osk
+        Import Skin 2 .osk
       </Button>{/if}
   </Layout>
   <Panel title="Working copies" icon="History" compact>
     {#each drafts as d (d.id)}
-      <Layout kind="between">
-        <Layout kind="row">
-          {@render favorite(d)}<strong>{d.name}</strong><Note>
-            osu!{d.client} · {new Date(d.modified).toLocaleString()}
-          </Note>
-          {#if d.saved}
-            <Note>Saved “{d.saved.name}” · {new Date(d.saved.modified).toLocaleString()}</Note>
-          {/if}
-        </Layout>
-        <Layout kind="row">
+      <SkinRow
+        name={d.name}
+        detail={'Working copy · osu!' +
+          d.client +
+          ' · ' +
+          new Date(d.modified).toLocaleString() +
+          (d.saved
+            ? ' · Saved “' + d.saved.name + '” · ' + new Date(d.saved.modified).toLocaleString()
+            : '')}
+        action={s.choosingComparison ? 'Select' : 'Resume'}
+        active={s.draft?.id === d.id}
+        disabled={s.busy}
+        select={() => s.run(() => s.resume(d.id, s.choosingComparison))}
+        secondary={s.draft && !s.choosingComparison
+          ? () => s.run(() => s.resume(d.id, true))
+          : undefined}
+        selectedSecond={s.donor?.id === d.id}
+      >
+        {#snippet leading()}{@render favorite(d)}{/snippet}
+        {#snippet tools()}
           {#if d.saved && !s.choosingComparison}
             <Dialog
               trigger="Restore saved edits"
@@ -274,24 +274,8 @@
             >
               Restore previous revision
             </Button>{/if}
-          {#if s.draft}<Button
-              size="sm"
-              variant="secondary"
-              disabled={s.busy}
-              onclick={() => s.run(() => s.resume(d.id, true))}
-            >
-              {s.choosingComparison ? 'Compare' : 'Use as donor'}
-            </Button>{/if}
-          {#if !s.choosingComparison}<Button
-              size="sm"
-              variant="outline"
-              disabled={s.busy}
-              onclick={() => s.run(() => s.resume(d.id))}
-            >
-              Resume
-            </Button>{/if}
-        </Layout>
-      </Layout>
+        {/snippet}
+      </SkinRow>
     {:else}
       <Note>
         Start a new skin or open a copy. Studio keeps a working copy for recovery. Use Save edits to
@@ -303,8 +287,19 @@
     {#if s.unavailable}<Note>Some installations are unavailable. Check Global Settings.</Note>{/if}
     {#each rows.slice(page * size, (page + 1) * size) as skin (skin.id)}
       {@const active = s.favorites.some((f) => !f.asset && f.installed?.id === skin.id)}
-      <Layout kind="between">
-        <Layout kind="row">
+      <SkinRow
+        name={skin.name}
+        detail={(skin.author ? skin.author + ' · ' : '') + 'osu!' + skin.source}
+        active={s.draft?.installed?.id === skin.id}
+        disabled={s.busy}
+        action={s.choosingComparison ? 'Select' : 'Edit'}
+        select={() => s.run(() => s.open(skin, s.choosingComparison))}
+        secondary={s.draft && !s.choosingComparison
+          ? () => s.run(() => s.open(skin, true))
+          : undefined}
+        selectedSecond={s.donor?.installed?.id === skin.id}
+      >
+        {#snippet leading()}
           <Button
             variant={active ? 'secondary' : 'ghost'}
             size="icon-sm"
@@ -315,29 +310,8 @@
           >
             <Icon name="Star" />
           </Button>
-          <strong>{skin.name}</strong><Note>
-            osu!{skin.source}{skin.author ? ' · ' + skin.author : ''}
-          </Note>
-        </Layout>
-        <Layout kind="row">
-          {#if s.draft}<Button
-              size="sm"
-              variant="secondary"
-              disabled={s.busy}
-              onclick={() => s.run(() => s.open(skin, true))}
-            >
-              {s.choosingComparison ? 'Compare' : 'Use as donor'}
-            </Button>{/if}
-          {#if !s.choosingComparison}<Button
-              variant="outline"
-              size="sm"
-              disabled={s.busy}
-              onclick={() => s.run(() => s.open(skin))}
-            >
-              Edit
-            </Button>{/if}
-        </Layout>
-      </Layout>
+        {/snippet}
+      </SkinRow>
     {:else}<Note>
         {s.installed.length
           ? 'No skins match your search.'

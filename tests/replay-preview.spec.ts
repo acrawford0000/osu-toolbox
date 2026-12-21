@@ -54,6 +54,7 @@ function preview(): Payload[] {
     },
     {
       type: 'tick',
+      acceleration: 'auto',
       chartOffset: 120,
       secondOffset: -80,
       flag: '',

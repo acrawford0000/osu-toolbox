@@ -2,7 +2,8 @@
 
 ## GPU work in order
 
-- [ ] **Replay Viewer first.** Verify real cross-mode playback, sync and split skins. Profile one, four and ten visible windows with different difficulties and skin sizes. Measure actual GPU engine usage, p95 frame time, missed frames, memory, seek latency and drift. Compare the current accelerated Canvas 2D path with batching sprites in a GPU renderer, bounded texture caches and offscreen work. Keep a fallback, suspend hidden rendering and check visual parity before adopting it.
+- [x] **Replay grid and GPU layers.** Give each mode a separate canvas, share a clock and use one WebGL 2 context per window for supported effects. Keep a Canvas fallback.
+- [ ] **Replay Viewer measurements.** Profile one, four and ten visible windows with different difficulties and skin sizes. Measure actual GPU engine usage, p95 frame time, missed frames, memory, seek latency and drift. Compare Canvas only with Automatic under the same workload before moving more drawing to the GPU. Keep a fallback, suspend hidden rendering and check visual parity before adopting it.
 - [ ] **Interest-point maps next.** Evaluate GPU instancing and culling for Score Map and Beatmap Explorer with the same library, pan and zoom route. Keep text, picking and node placement stable. Compare frame times, upload cost, memory and power on integrated and discrete GPUs.
 
 ## Replay Viewer follow-up

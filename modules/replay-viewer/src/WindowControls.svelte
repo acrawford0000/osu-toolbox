@@ -89,6 +89,17 @@
         <Button
           size="sm"
           variant="outline"
+          onclick={() => {
+            links.p.page = 'windows';
+            void links.session.grids.open();
+          }}
+          disabled={links.full || links.session.grids.busy}
+        >
+          Open replay grid
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
           disabled={links.full || links.session.busy}
           onclick={() => links.session.openSearch('', 'window')}
         >

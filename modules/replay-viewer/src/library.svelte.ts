@@ -1,3 +1,4 @@
+import { readNameLinks } from '@osu-toolbox/score-queries';
 import { matchWords, profileTask, type BeatmapDetails, type CollectionInfo } from '@osu-toolbox/ui';
 import type { MapChoice, ReplayOrder, ReplaySort, Search, SearchPage, Viewer } from './model';
 
@@ -116,6 +117,14 @@ export const replaySortLabels: Record<ReplaySort, [string, string]> = {
 type Cursor = { recordings: number | null; maps: number | null };
 const start: Cursor = { recordings: 0, maps: 0 };
 
+function replayLinks() {
+  const links = readNameLinks();
+  if (!links.length) return undefined;
+  // Mirror native request bounds. A corrupt preference must not block playback.
+  const encoder = new TextEncoder();
+  const fits = (key: string) => key.length <= 261 && encoder.encode(key).length <= 261;
+  return links.filter(({ from, to }) => fits(from) && fits(to)).slice(0, 8192);
+}
 export class ReplayFilters {
   order = $state.raw<ReplayOrder>(newest);
   revision: string | number | undefined;
@@ -141,6 +150,9 @@ export class ReplayFilters {
   private listing = 0;
   private seeded = false;
 
+  focusSearch() {
+    (this.detail?.list ?? this).anchor = undefined;
+  }
   suggestSong(title?: string) {
     if (!this.seeded && !this.query && this.scope === 'song') this.query = title ?? '';
     this.seeded = true;
@@ -236,6 +248,7 @@ export class ReplayFilters {
       origin: this.origin || null,
       order: this.order,
       player: this.player || null,
+      nameLinks: replayLinks(),
       collection: selected ? [selected.id, selected.revision] : undefined,
       mode: mode ?? (this.mode ? Number(this.mode) : null),
       offset: this.cursor.recordings ?? 0,

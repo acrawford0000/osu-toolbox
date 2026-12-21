@@ -15,6 +15,7 @@
     step,
     move,
     volume,
+    seekBar = false,
     previous = true,
     next = true,
   }: {
@@ -28,16 +29,17 @@
     toggle: () => void;
     step: (dir: -1 | 1) => void;
     move: (dir: -1 | 1) => void;
+    seekBar?: boolean;
     volume?: { value: number; set: (n: number) => void };
     previous?: boolean;
     next?: boolean;
   } = $props();
   let width = $state(0);
-  const groups = $derived(volume ? groupMarkers(markers, duration, width) : []);
+  const groups = $derived(volume || seekBar ? groupMarkers(markers, duration, width) : []);
   let last = $state.raw<{ markers: ReplayMarker[]; index: number }>();
 </script>
 
-<div class="transport" class:windowed={!!volume}>
+<div class="transport" class:windowed={!!volume || seekBar} class:seekbar={seekBar && !volume}>
   <div class="buttons">
     <Button
       size="sm"
@@ -94,7 +96,7 @@
     />
     <span>/ {format(duration, false)}</span>
   </div>
-  {#if volume}
+  {#if volume || seekBar}
     <div class="rail" class:marked={markers.length > 0} bind:clientWidth={width}>
       <input
         type="range"
@@ -144,6 +146,7 @@
         </section>
       {/if}
     </div>
+  {/if}{#if volume}
     <div class="gain" title="Window hitsounds">
       <Icon name="Volume2" />
       <input
@@ -187,6 +190,17 @@
     display: grid;
     grid-template-columns: auto auto minmax(0, 1fr) minmax(8rem, 22%);
     gap: 0.625rem;
+  }
+  .windowed.seekbar {
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+  @container (width < 39rem) {
+    .windowed.seekbar {
+      grid-template-columns: minmax(0, 1fr) 8rem;
+    }
+    .seekbar .rail {
+      grid-column: 1/-1;
+    }
   }
   .gain :global(svg) {
     flex: none;

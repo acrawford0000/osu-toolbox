@@ -1,6 +1,7 @@
 import type { Skin, SkinFiles, InstalledSkin } from './model.ts';
 import { assetName, isSkinSidecar, object, readLazer, readLegacy, string } from './skin-layout.ts';
 import { base64Bytes, decodeSkinSound, isPreviewSample } from './skin-sounds.ts';
+import { orderSkinFiles, pixelBudget, type SkinScene } from './skin-priority.ts';
 
 export const builtins: Skin[] = [
   {
@@ -48,6 +49,7 @@ export async function parseSkin(
   files: SkinFiles,
   audio: AudioContext,
   previous?: { files: SkinFiles; skin: Skin },
+  scene: SkinScene = 'hud',
 ): Promise<Skin> {
   const entries = Object.entries(files).map(
     ([file, contents]) => [assetName(file), contents] as const,
@@ -121,18 +123,27 @@ export async function parseSkin(
   // suffix). The preview's logical key alone can't distinguish variants or
   // a lower-density fallback selected after a broken image.
   const media: DecodedMedia = { images: new Map(), sounds: new Map() };
-  // Prefer @2x; skip the standard copy after a successful decode.
-  entries.sort(([a], [b]) => Number(b.includes('@2x.')) - Number(a.includes('@2x.')));
+  const menu =
+    scene === 'song-select'
+      ? json('songselect.json')
+      : scene === 'results'
+        ? json('results.json')
+        : undefined;
+  const ordered = orderSkinFiles(entries, legacy, hud, overlays, scene, menu);
   let pixels = 0;
   let audioValues = 0;
   const loadedAudio = new Set<AudioBuffer>();
-  for (const [file, content] of entries) {
+  for (const { file, data: content, pixels: estimated } of ordered) {
     if (isSkinSidecar(file, content)) continue;
     const key = baseKey(file);
     const ext = file.split('.').at(-1)!;
     const type = Object.hasOwn(imageTypes, ext) ? imageTypes[ext] : undefined;
     if (type) {
       if (images[key]) continue;
+      if (estimated > pixelBudget - pixels) {
+        warnings.add('Some images exceeded the decoded pixel budget.');
+        continue;
+      }
       try {
         const cached = prior?.images.get(file);
         let image = cached?.contents === content ? cached.media : undefined;
@@ -141,7 +152,7 @@ export async function parseSkin(
           image.src = 'data:' + type + ';base64,' + content;
           await image.decode();
         }
-        if (pixels + image.naturalWidth * image.naturalHeight > 32_000_000) {
+        if (pixels + image.naturalWidth * image.naturalHeight > pixelBudget) {
           warnings.add('Some images exceeded the decoded pixel budget.');
           continue;
         }

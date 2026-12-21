@@ -1,17 +1,8 @@
 <script lang="ts">
   import type { SkinFilters } from './library.svelte';
+  import SkinSearch from './SkinSearch.svelte';
   import { onMount } from 'svelte';
-  import {
-    ContextAction,
-    Button,
-    Icon,
-    Layout,
-    Note,
-    Pager,
-    Panel,
-    SearchField,
-    Select,
-  } from '@osu-toolbox/ui';
+  import { ContextAction, SkinRow, Layout, Note, Pager, Panel } from '@osu-toolbox/ui';
   import type { InstalledSkin, Viewer } from './model';
   import { message, type Player } from './player.svelte';
   let {
@@ -29,7 +20,7 @@
   let unavailable = $state(0);
   let pending = $state(true);
   let error = $state('');
-  let input = $state<HTMLInputElement | null>(null);
+
   let size = $derived(filters.size);
   let matches = $derived(
     list.filter((s) => filters.matches([s.name, s.author].join(' '), s.source)),
@@ -49,47 +40,12 @@
     }
   }
   onMount(() => {
-    input?.focus();
     void load();
   });
 </script>
 
 <Panel title="Installed skins" icon="Palette">
-  <Layout kind="search">
-    <SearchField
-      label="Search skins"
-      bind:ref={input}
-      placeholder="Skin name or author…"
-      quick
-      bind:value={
-        () => filters.query,
-        (v) => {
-          filters.query = v;
-          filters.page = 0;
-        }
-      }
-    />
-    <Layout kind="field-action">
-      <Select
-        label="Game client"
-        options={[
-          { label: 'Both clients', value: '' },
-          { label: 'osu!stable', value: 'stable' },
-          { label: 'osu!lazer', value: 'lazer' },
-        ]}
-        bind:value={
-          () => filters.source,
-          (v) => {
-            filters.source = v;
-            filters.page = 0;
-          }
-        }
-      />
-      <Button variant="outline" disabled={pending || p.skinBusy} onclick={load}>
-        <Icon name="RefreshCw" />Refresh
-      </Button>
-    </Layout>
-  </Layout>
+  <SkinSearch {filters} disabled={pending || p.skinBusy} refresh={load} />
   {#if pending}
     <Note live>Finding installed skins…</Note>
   {:else if error}
@@ -105,17 +61,13 @@
           scope={skin.name + ' · osu!' + skin.source}
           action={editSkin ? () => editSkin?.(skin) : undefined}
         >
-          <Button
-            variant="row"
-            size="auto"
-            aria-pressed={p.skin.installed?.id === skin.id}
+          <SkinRow
+            name={skin.name}
+            detail={(skin.author ? skin.author + ' · ' : '') + 'osu!' + skin.source}
+            active={p.skin.installed?.id === skin.id}
             disabled={p.skinBusy}
-            onclick={() => p.importSkin(() => viewer.installedSkin(skin.id), skin)}
-          >
-            <Icon
-              name={p.skin.installed?.id === skin.id ? 'Check' : 'Palette'}
-            />{skin.name}{skin.author ? ' · ' + skin.author : ''} · osu!{skin.source}
-          </Button>
+            select={() => p.importSkin(() => viewer.installedSkin(skin.id), skin)}
+          />
         </ContextAction>
       {:else}
         <Note live>

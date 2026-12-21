@@ -18,13 +18,15 @@ export function mixer(l: Linked, busy = false) {
     comparing: l.comparing,
     target: l.target,
     destination: l.destination,
-    slots: l.slots.map(({ id, gain, attempt, source, pair }) => ({
-      id,
-      gain,
-      attempt,
-      source,
-      track: pair?.first.id,
-    })),
+    slots: l.slots
+      .filter((x) => !x.grid)
+      .map(({ id, gain, attempt, source, pair }) => ({
+        id,
+        gain,
+        attempt,
+        source,
+        track: pair?.first.id,
+      })),
   };
 }
 export type MixerState = ReturnType<typeof mixer>;
@@ -58,12 +60,14 @@ export async function mix(l: Linked, a: MixerAction) {
       l.close(a.id);
       break;
     case 'solo':
+      l.session.grids.setAll(0);
       l.windowsOnly = true;
       for (const s of l.slots) l.volume(s.id, s.id === a.id ? 1 : 0);
       break;
     case 'all':
     case 'main':
       l.windowsOnly = false;
+      l.session.grids.setAll(a.type === 'all' ? 1 : 0);
       l.main = 1;
       if (a.type === 'all') l.other = 1;
       l.listenTo = a.type === 'all' && l.comparing ? 'both' : 'current';

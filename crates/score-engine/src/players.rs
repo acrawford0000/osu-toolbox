@@ -12,7 +12,7 @@ pub struct Account {
     pub name: String,
     pub aliases: Vec<String>,
 }
-fn norm(name: &str) -> String {
+pub(crate) fn norm(name: &str) -> String {
     name.trim().to_lowercase()
 }
 pub fn saved(c: &Connection) -> Vec<Account> {
@@ -72,94 +72,141 @@ pub(crate) fn resolve_accounts(
     scores: &mut [Score],
     include_score_aliases: bool,
 ) -> Result<Vec<Account>, String> {
-    let profiles = crate::player_profiles::cached(c);
-    // Legacy lazer imports may have looked up a reused username and assigned
-    // its current holder. A score cannot belong to an account created later.
-    for score in scores.iter_mut() {
-        if !score.gameplay_lazer
-            && score.solo_online_id.is_none()
-            && score
-                .player_id
-                .and_then(|id| profiles.get(&id))
-                .is_some_and(|p| score.date < p.joined)
-        {
-            score.player_id = None;
-        }
-    }
-    let mut accounts: BTreeMap<u64, Account> = BTreeMap::new();
-    let mut dates: HashMap<u64, String> = HashMap::new();
-    // The same set of aliases can appear on every play in a library. Keep the
-    // first spelling in encounter order without cloning it thousands of times.
-    let mut seen = HashSet::new();
-    for score in scores.iter() {
-        if let Some(id) = score.player_id.filter(|id| *id > 1) {
-            let a = accounts.entry(id).or_insert_with(|| Account {
-                id,
-                name: score.player.clone(),
-                aliases: vec![],
-            });
-            for name in score.player_aliases.iter().chain([&score.player]) {
-                if seen.insert((id, name.as_str())) {
-                    a.aliases.push(name.clone());
-                }
-            }
-            if dates.get(&id).is_none_or(|date| *date < score.date) {
-                a.name = score.player.clone();
-                dates.insert(id, score.date.clone());
-            }
-        }
-    }
-    drop(seen);
-    for profile in profiles.values() {
-        let a = accounts.entry(profile.id).or_insert_with(|| Account {
-            id: profile.id,
-            name: profile.name.clone(),
-            aliases: vec![],
-        });
-        a.aliases.extend(profile.aliases.iter().cloned());
-        a.aliases.push(profile.name.clone());
-        a.name = profile.name.clone();
-    }
-    for manual in saved(c) {
-        let a = accounts.entry(manual.id).or_insert_with(|| manual.clone());
-        a.aliases.extend(manual.aliases);
-        a.aliases.push(manual.name.clone());
-        a.name = manual.name;
-    }
-    let mut owners: HashMap<String, HashSet<u64>> = HashMap::new();
-    for a in accounts.values_mut() {
-        a.aliases.push(a.name.clone());
-        a.aliases.sort_by_key(|s| norm(s));
-        a.aliases.dedup_by(|a, b| norm(a) == norm(b));
-        a.aliases.retain(|s| !s.trim().is_empty());
-        for name in &a.aliases {
-            owners.entry(norm(name)).or_default().insert(a.id);
-        }
-    }
+    let index = AccountIndex::new(c, scores.iter().map(PlayerRecord::from));
     let mut budget = AliasBudget::default();
     for score in scores {
-        if score.player_id.is_none()
-            && let Some(owners) = owners.get(&norm(&score.player))
-        {
-            let ids: Vec<_> = owners
-                .iter()
-                .filter(|id| profiles.get(id).is_none_or(|p| score.date >= p.joined))
-                .copied()
-                .collect();
-            if ids.len() == 1 {
-                score.player_id = ids.first().copied();
-            }
-        }
+        score.player_id = index.resolve(PlayerRecord::from(&*score));
         if !include_score_aliases {
             score.player_aliases = Vec::new();
             continue;
         }
-        score.player_aliases = match score.player_id.and_then(|id| accounts.get(&id)) {
+        score.player_aliases = match score.player_id.and_then(|id| index.accounts.get(&id)) {
             Some(account) => budget.copy(account.aliases.iter())?,
             None => budget.copy(std::iter::once(&score.player))?,
         };
     }
-    Ok(accounts.into_values().collect())
+    Ok(index.accounts.into_values().collect())
+}
+
+// A compact projection keeps replay search independent of artwork, calculator
+// results and the cost of loading a full Score for every play.
+#[derive(Clone, Copy)]
+pub(crate) struct PlayerRecord<'a> {
+    pub name: &'a str,
+    pub date: &'a str,
+    pub id: Option<u64>,
+    pub confirmed: bool,
+    pub aliases: &'a [String],
+}
+
+impl<'a> From<&'a Score> for PlayerRecord<'a> {
+    fn from(score: &'a Score) -> Self {
+        Self {
+            name: &score.player,
+            date: &score.date,
+            id: score.player_id,
+            confirmed: score.gameplay_lazer || score.solo_online_id.is_some(),
+            aliases: &score.player_aliases,
+        }
+    }
+}
+
+impl PlayerRecord<'_> {
+    // Legacy lazer imports could assign a reused name to its current holder.
+    fn valid_id(&self, profiles: &HashMap<u64, crate::player_profiles::Profile>) -> Option<u64> {
+        self.id.filter(|id| *id > 1).filter(|id| {
+            self.confirmed
+                || profiles
+                    .get(id)
+                    .is_none_or(|p| self.date >= p.joined.as_str())
+        })
+    }
+}
+
+pub(crate) struct AccountIndex {
+    pub accounts: BTreeMap<u64, Account>,
+    profiles: HashMap<u64, crate::player_profiles::Profile>,
+    owners: HashMap<String, HashSet<u64>>,
+}
+
+impl AccountIndex {
+    pub fn new<'a>(c: &Connection, scores: impl Iterator<Item = PlayerRecord<'a>>) -> Self {
+        let profiles = crate::player_profiles::cached(c);
+        let mut accounts: BTreeMap<u64, Account> = BTreeMap::new();
+        let mut dates: HashMap<u64, String> = HashMap::new();
+        // The same set of aliases can appear on every play in a library. Keep the
+        // first spelling in encounter order without cloning it thousands of times.
+        let mut seen = HashSet::new();
+        for score in scores {
+            if let Some(id) = score.valid_id(&profiles) {
+                let a = accounts.entry(id).or_insert_with(|| Account {
+                    id,
+                    name: score.name.to_owned(),
+                    aliases: vec![],
+                });
+                for name in score.aliases.iter().map(String::as_str).chain([score.name]) {
+                    if seen.insert((id, name)) {
+                        a.aliases.push(name.to_owned());
+                    }
+                }
+                if dates.get(&id).is_none_or(|date| date.as_str() < score.date) {
+                    a.name = score.name.to_owned();
+                    dates.insert(id, score.date.to_owned());
+                }
+            }
+        }
+        drop(seen);
+        for profile in profiles.values() {
+            let a = accounts.entry(profile.id).or_insert_with(|| Account {
+                id: profile.id,
+                name: profile.name.clone(),
+                aliases: vec![],
+            });
+            a.aliases.extend(profile.aliases.iter().cloned());
+            a.aliases.push(profile.name.clone());
+            a.name = profile.name.clone();
+        }
+        for manual in saved(c) {
+            let a = accounts.entry(manual.id).or_insert_with(|| manual.clone());
+            a.aliases.extend(manual.aliases);
+            a.aliases.push(manual.name.clone());
+            a.name = manual.name;
+        }
+        let mut owners: HashMap<String, HashSet<u64>> = HashMap::new();
+        for a in accounts.values_mut() {
+            a.aliases.push(a.name.clone());
+            a.aliases.sort_by_key(|s| norm(s));
+            a.aliases.dedup_by(|a, b| norm(a) == norm(b));
+            a.aliases.retain(|s| !s.trim().is_empty());
+            for name in &a.aliases {
+                owners.entry(norm(name)).or_default().insert(a.id);
+            }
+        }
+
+        Self {
+            accounts,
+            profiles,
+            owners,
+        }
+    }
+
+    pub fn resolve(&self, score: PlayerRecord<'_>) -> Option<u64> {
+        score
+            .valid_id(&self.profiles)
+            .or_else(|| self.owner(score.name, Some(score.date)))
+    }
+
+    pub fn owner(&self, name: &str, date: Option<&str>) -> Option<u64> {
+        let mut ids = self.owners.get(&norm(name))?.iter().filter(|id| {
+            date.is_none_or(|date| {
+                self.profiles
+                    .get(id)
+                    .is_none_or(|p| date >= p.joined.as_str())
+            })
+        });
+        let first = *ids.next()?;
+        ids.next().is_none().then_some(first)
+    }
 }
 pub fn save(c: &Connection, mut account: Account) -> Result<(), String> {
     if account.id <= 1 || account.name.trim().is_empty() || account.aliases.len() > 64 {

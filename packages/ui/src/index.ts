@@ -71,9 +71,12 @@ export { default as MediaRow } from './components/MediaRow.svelte';
 export { default as MediaControl } from './components/MediaControl.svelte';
 export { default as ReplayWorkspace } from './components/ReplayWorkspace.svelte';
 export { default as ReplayTransport } from './components/ReplayTransport.svelte';
+export { default as PreviewGrid } from './components/PreviewGrid.svelte';
+export { default as InputTimeline } from './components/InputTimeline.svelte';
 export { default as PreviewWindow } from './components/PreviewWindow.svelte';
 
 export { default as ContextAction } from './components/ContextAction.svelte';
 export { default as PreviewFrame } from './components/PreviewFrame.svelte';
 export { default as TextEditor } from './components/TextEditor.svelte';
 export { default as AssetTile } from './components/AssetTile.svelte';
+export { default as SkinRow } from './components/SkinRow.svelte';

@@ -17,7 +17,7 @@ Open your imported scores and go to **Library & settings → Player names**. Cho
 
 Capitalization variants and names already associated with the same account are grouped automatically. In **Library & settings → Player names**, choose the display name and a previous username, check the combined play count and select **Link names**. This groups all local plays from the selected entries, even when a former username now belongs to a different osu! account. Use **Unlink** to separate them again.
 
-Manual links affect browsing, progression, comparisons and retry lists. They preserve original play records, account IDs, replay ownership and CSV names. Links stay in this app's managed history. Sample data and external read-only libraries stay separate. Links follow the exact selected entries. If a later import replaces a name-only entry with a known ID, the old link becomes inactive. Select the new entry explicitly to group it.
+Manual links affect browsing, progression, comparisons, retry lists and replay searches in Replay Viewer and Skin Studio within the same Toolbox profile. They preserve original play records, account IDs, replay ownership and CSV names. Links stay in this app's managed history. Sample data and external read-only libraries stay separate. Links follow the exact selected entries. If a later import replaces a name-only entry with a known ID, the old link becomes inactive. Select the new entry explicitly to group it.
 
 ## Compare attempts
 

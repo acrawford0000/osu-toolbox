@@ -1,6 +1,7 @@
 <script lang="ts">
   import { observeSurface } from './render-size';
-  import RenderQuality from './RenderQuality.svelte';
+  import DisplayOptions from './DisplayOptions.svelte';
+  import PlaybackLevels from './PlaybackLevels.svelte';
   import ManiaSpeed from './ManiaSpeed.svelte';
   import PlayerFlag from './PlayerFlag.svelte';
   import {
@@ -28,6 +29,7 @@
   import { lights } from './input-display';
   import { save } from './player.svelte';
   import { paint, hasPlaybackHud } from './paint';
+  import { setReplayAcceleration } from './gpu';
   import ReplayMods from './ReplayMods.svelte';
   import { stamp, modText } from './review';
   import Inspector from './Inspector.svelte';
@@ -73,6 +75,7 @@
     }
   }
   let size = $state(0);
+
   $effect(() => {
     const el = canvas;
     if (!el) return;
@@ -80,6 +83,7 @@
   });
   $effect(() => {
     if (!canvas || !size || !replay || !map) return;
+    setReplayAcceleration(p.acceleration);
     draw(canvas, {
       map,
       replay,
@@ -424,8 +428,7 @@
             <Icon name="Volume2" />Test hit
           </Button>
         </Layout>
-        <MediaControl label="Music" bind:value={p.music} />
-        <MediaControl label="Hitsounds" bind:value={p.effects} />
+        <PlaybackLevels {p} />
         <Note live>
           {audioMuted ||
             audioProblem ||
@@ -434,16 +437,7 @@
               : 'Built-in hitsound · no matching skin sample')}
         </Note>
       </Layout>
-      <Layout kind="compact">
-        <Layout kind="line"><Icon name="Eye" /><Text>Display</Text></Layout>
-        <RenderQuality {p} />
-        <MediaControl label="Background dim" editable bind:value={p.dim} />
-        {#if !p.background}<Note>No background image available for this map.</Note>{/if}
-        {#if replay.mode === 0 || replay.mode === 2}
-          <MediaControl label="Cursor size" min={0.4} max={2} bind:value={p.cursorSize} />
-          <Checkbox label="Cursor trails" bind:checked={p.trails} />
-        {/if}
-      </Layout>
+      <DisplayOptions {p} />
     </Layout>
     {#if replay.mode === 1 || p.secondary?.mode === 1}
       <Layout kind="compact">

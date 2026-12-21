@@ -61,6 +61,8 @@ async function installBridge(context: BrowserContext) {
       isTauri: true,
       __TAURI_INTERNALS__: {
         async invoke(command: string, args: unknown) {
+          if (command === 'window_fullscreen' && (args as { action?: string })?.action === 'read')
+            return false;
           if (command === 'update_startup')
             return {
               enabled: true,

@@ -19,7 +19,8 @@
   } from '@osu-toolbox/ui';
   import GlobalSettings from '@osu-toolbox/api-bridge/global';
   import {
-    ReplaySearch,
+    ReplayBrowser,
+    ScoreLink,
     DropPrompt,
     parseSkin,
     message,
@@ -65,6 +66,7 @@
   let target = $state('');
   let link: InstalledSkin | undefined;
   let started = false;
+  let linkOpen = $state(false);
   let showSearch = $derived(p.page === 'recent');
   let choices = $derived(
     s.summaries.filter((d) => d.id !== s.draft?.id && d.client === s.draft?.client),
@@ -97,9 +99,12 @@
       screen: s.page,
       search: showSearch,
       picking: s.choosingComparison,
+      copying: s.choosingParts,
     }),
-    restore: ({ screen, search, picking }) => {
+    restore: ({ screen, search, picking, copying }) => {
       s.choosingComparison = picking;
+      s.choosingParts = copying;
+      linkOpen = false;
       task = undefined;
       reviewed = undefined;
       s.issueList = undefined;
@@ -108,6 +113,7 @@
     },
   });
   function go(page: Page) {
+    linkOpen = false;
     s.choosingComparison = false;
     p.page = 'viewer';
     s.page = page;
@@ -190,7 +196,8 @@
   $effect(() => {
     if (!rendering || !s.draft) return;
     const d = s.draft,
-      mode = s.mode;
+      mode = s.mode,
+      scene = s.scene;
     const candidate =
       s.layoutReview ??
       (linked && visible && (s.page === 'elements' || s.page === 'sounds') && s.proposal?.base === d
@@ -202,7 +209,7 @@
       s.preparing = true;
       try {
         const projected = d.client === 'lazer' ? previewLayout(files, mode) : files;
-        const skin = await parseSkin(projected, p.audio.audio, s.previewCache);
+        const skin = await parseSkin(projected, p.audio.audio, s.previewCache, scene);
         if (cancelled) return;
         skin.client = d.client;
         skin.proposed = candidate?.label;
@@ -234,7 +241,7 @@
     const donor = s.donor;
     let cancelled = false;
     const files = donor.client === 'lazer' ? previewLayout(donor.files, s.mode) : donor.files;
-    void parseSkin(files, p.audio.audio, comparisonCache)
+    void parseSkin(files, p.audio.audio, comparisonCache, s.scene)
       .then((skin) => {
         if (cancelled) return;
         skin.client = donor.client;
@@ -407,9 +414,17 @@
         </Note>{/if}
       {#if s.notice}<Note live>{s.notice}</Note>{/if}
       {#if showSearch}
-        <PageHeader title="Preview map or replay" />
-        <Button variant="outline" onclick={() => (p.page = 'viewer')}>Back to workspace</Button>
-        <ReplaySearch {viewer} {p} filters={s.filters} />
+        <ReplayBrowser {viewer} {p} filters={s.filters} online={() => (linkOpen = true)}>
+          {#snippet back()}
+            <Button variant="outline" onclick={() => (p.page = 'viewer')}>
+              <Icon name="ArrowLeft" />Back to workspace
+            </Button>
+          {/snippet}
+        </ReplayBrowser>
+        {#if linkOpen}<ScoreLink
+            bind:open={linkOpen}
+            load={(url) => void p.load(() => viewer.online(url))}
+          />{/if}
       {:else}
         {@const d = s.draft}
         <PageHeader
@@ -684,7 +699,7 @@
     {p}
     studio={{
       busy: !s.ready || s.busy,
-      dialogOpen: !!task || !!s.issueList || !!reviewed || s.layoutDialogOpen,
+      dialogOpen: linkOpen || !!task || !!s.issueList || !!reviewed || s.layoutDialogOpen,
       draft: s.draft?.name,
       replay: dropReplay,
       skin: dropSkin,
