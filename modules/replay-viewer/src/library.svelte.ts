@@ -1,5 +1,5 @@
-import type { CollectionInfo } from '@osu-toolbox/ui';
-import type { MapChoice, Search, SearchPage, Viewer } from './model';
+import { matchWords, profileTask, type CollectionInfo } from '@osu-toolbox/ui';
+import type { MapChoice, ReplayOrder, ReplaySort, Search, SearchPage, Viewer } from './model';
 
 /** Session preferences live with the app, never the transient list or skin files. */
 export class SkinFilters {
@@ -15,11 +15,10 @@ export class SkinFilters {
       this.size = size;
     },
   };
-  private words = $derived(this.query.trim().toLowerCase().split(/\s+/));
+  private match = $derived(matchWords(this.query));
   matches(name: string, client: string) {
     if (this.source && this.source !== client) return false;
-    const text = name.toLowerCase();
-    return this.words.every((word) => text.includes(word));
+    return this.match(name);
   }
   index(total: number) {
     return Math.min(this.page, Math.max(0, Math.ceil(total / this.size) - 1));
@@ -95,7 +94,19 @@ export class ReplayCovers {
 
 // One bounded page per search context. No recordings, typed names or labels
 // are written to browser storage. Revalidate on every return to the screen.
+const newest: ReplayOrder = { by: 'date', ascending: false };
+export const replaySortLabels: Record<ReplaySort, [string, string]> = {
+  date: ['Newest played', 'Oldest played'],
+  pp: ['Highest PP', 'Lowest PP'],
+  misses: ['Most misses', 'Fewest misses'],
+  accuracy: ['Highest accuracy', 'Lowest accuracy'],
+  combo: ['Highest combo', 'Lowest combo'],
+  score: ['Highest score', 'Lowest score'],
+  stars: ['Most stars', 'Fewest stars'],
+};
+
 export class ReplayFilters {
+  order = $state.raw<ReplayOrder>(newest);
   revision: string | number | undefined;
   query = $state('');
   source = $state('');
@@ -120,11 +131,13 @@ export class ReplayFilters {
   recordings(map: MapChoice) {
     const list = new ReplayFilters();
     list.source = this.source;
+    list.order = this.order;
     this.remember('list-' + map.revision);
     this.detail = { map, list };
   }
   reset() {
     this.issue = '';
+    this.order = newest;
     this.query = this.source = this.origin = this.mode = this.collection = '';
     this.maps = false;
     this.scope = 'exact';
@@ -133,6 +146,11 @@ export class ReplayFilters {
   first() {
     this.anchor = undefined;
     this.pages = [0];
+  }
+  sort(by: string, ascending = by === 'misses') {
+    if (!Object.hasOwn(replaySortLabels, by)) return;
+    this.order = { by: by as ReplaySort, ascending };
+    this.first();
   }
   update(key: 'query' | 'source' | 'mode' | 'origin' | 'collection' | 'scope', value: string) {
     this[key] = value;
@@ -166,7 +184,7 @@ export class ReplayFilters {
     this.scanning = true;
     this.issue = '';
     try {
-      const report = await viewer.refreshMaps();
+      const report = await profileTask('Library refresh', () => viewer.refreshMaps());
       this.first();
       await this.collections(viewer);
       this.refresh++;
@@ -183,6 +201,7 @@ export class ReplayFilters {
       query: this.query.trim(),
       kind: this.source || null,
       origin: this.maps ? null : this.origin || null,
+      order: this.maps ? undefined : this.order,
       collection: selected ? [selected.id, selected.revision] : undefined,
       mode: mode ?? (this.mode ? Number(this.mode) : null),
       offset: this.pages.at(-1) ?? 0,

@@ -9,13 +9,14 @@
     LabelValue as Text,
     Note,
     LibrarySearch,
+    profileTask,
     Select,
   } from '@osu-toolbox/ui';
   import { formatMetric, hitCounts } from '@osu-toolbox/score-queries';
   import type { Viewer, SearchPage, Attempt } from './model';
   import { message, type Player } from './player.svelte';
   import { modes } from './review';
-  import { ReplayCovers, ReplayFilters } from './library.svelte';
+  import { ReplayCovers, ReplayFilters, replaySortLabels } from './library.svelte';
   const covers = new ReplayCovers();
   let {
     viewer,
@@ -95,7 +96,7 @@
       try {
         let result: SearchPage;
         if (maps) {
-          const { total, items } = await viewer.maps(request);
+          const { total, items } = await profileTask('Beatmap search', () => viewer.maps(request));
           if (!active) return;
           if (offset && offset >= total) {
             current.first();
@@ -112,7 +113,9 @@
         } else {
           const manual = forceRefresh && retries === 0;
           forceRefresh = false;
-          result = await viewer.search({ ...request, refresh: manual });
+          result = await profileTask('Replay search', () =>
+            viewer.search({ ...request, refresh: manual }),
+          );
           if (!active) return;
           if (offset && current.revision !== result.revision) {
             current.first();
@@ -276,6 +279,29 @@
           ]}
           bind:value={() => filters.origin, (v) => filters.update('origin', v)}
         />
+        <Layout kind="pair">
+          <Select
+            label="Sort by"
+            compact
+            options={Object.entries(replaySortLabels).map(([value, labels]) => ({
+              value,
+              label:
+                labels[
+                  (value === filters.order.by ? filters.order.ascending : value === 'misses')
+                    ? 1
+                    : 0
+                ],
+            }))}
+            bind:value={() => filters.order.by, (by) => filters.sort(by)}
+          />
+          <Button
+            variant="outline"
+            aria-label={filters.order.ascending ? 'Sort descending' : 'Sort ascending'}
+            onclick={() => filters.sort(filters.order.by, !filters.order.ascending)}
+          >
+            <Icon name={filters.order.ascending ? 'ArrowUp' : 'ArrowDown'} />
+          </Button>
+        </Layout>
       {:else}
         <Note>
           Browse all installed difficulties. Auto generates a preview without saving a score.

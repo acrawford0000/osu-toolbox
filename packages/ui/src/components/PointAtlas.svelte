@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { startDraw, finishDraw } from '../meters';
   import { Button } from './ui/button';
   import Icon from './Icon.svelte';
   import Select from './Select.svelte';
@@ -129,7 +130,8 @@
       point = marker,
       highlighted = related,
       placement = { above, group };
-    const handle = requestAnimationFrame(() =>
+    const handle = requestAnimationFrame(() => {
+      const start = startDraw(canvas);
       draw(
         canvas,
         viewport,
@@ -137,8 +139,9 @@
         highlighted,
         getComputedStyle(canvas).getPropertyValue('--primary'),
         placement,
-      ),
-    );
+      );
+      finishDraw(start);
+    });
     return () => cancelAnimationFrame(handle);
   }
 

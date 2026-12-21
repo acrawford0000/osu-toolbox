@@ -41,6 +41,23 @@ fn single_play_projection_uses_original_store_hash_and_rejects_stale_inputs() {
         ],
     )
     .unwrap();
+    let ranked = |mut original: Score| {
+        db.query_row(
+            "SELECT r.input_key,r.data AS result_data,m.data AS native_input
+             FROM calculator_results r LEFT JOIN metadata m ON m.key='lazer-input:' || r.score_id
+             WHERE r.score_id=?1 AND r.engine=?2",
+            params![original.id.clone(), ENGINE],
+            |row| {
+                project_joined_play(&mut original, row, true);
+                Ok((original.pp, original.stars))
+            },
+        )
+        .unwrap()
+    };
+    assert_eq!(ranked(play.clone()), (Some(300.25), Some(6.92)));
+    let mut changed = play.clone();
+    changed.combo -= 1;
+    assert_eq!(ranked(changed), (None, None));
     play.map_hash = md5;
     project_play(&db, &mut play, true).unwrap();
     assert_eq!((play.pp, play.stars), (Some(300.25), Some(6.92)));

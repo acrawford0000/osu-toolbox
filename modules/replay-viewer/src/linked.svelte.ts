@@ -3,6 +3,7 @@ import { flagCode, identity, updateFlag } from './flags';
 import { adjacentIssue } from './review';
 import type { ComparisonView, Skin, Viewer, Beatmap, Replay, InstalledSkin } from './model';
 import { builtins, parseSkin } from './skin';
+import { profileTask } from '@osu-toolbox/ui';
 import { message } from './player.svelte';
 import { untrack } from 'svelte';
 type Visual = Omit<Skin, 'images' | 'sounds' | 'animations'> & {
@@ -10,7 +11,7 @@ type Visual = Omit<Skin, 'images' | 'sounds' | 'animations'> & {
   animations: Record<string, string[]>;
 };
 type Attempt = 'follow' | 'a' | 'b';
-type Choice = { label: string; value: string };
+type Choice = { label: string; value: string; detail?: string };
 export type Payload =
   | { type: 'roster'; attempt: Attempt; attempts: Choice[] }
   | { type: 'choices'; choices: Choice[] }
@@ -153,7 +154,11 @@ export class Linked {
     { label: 'Follow current skin', value: 'main' },
     ...(this.p.reference ? [{ label: 'Comparison skin', value: 'reference' }] : []),
     ...builtins.map((s, i) => ({ label: s.name, value: 'builtin:' + i })),
-    ...this.installed.map((s) => ({ label: s.name + ' · osu!' + s.source, value: s.id })),
+    ...this.installed.map((s) => ({
+      label: s.name + ' · osu!' + s.source,
+      value: s.id,
+      detail: s.author || undefined,
+    })),
   ]);
   private loading = new Map<string, Promise<Skin>>();
   private timer?: number;
@@ -505,7 +510,7 @@ export class Linked {
     if (!task) {
       task = this.viewer
         .installedSkin(installed.id)
-        .then((files) => parseSkin(files, this.p.audio.audio))
+        .then((files) => profileTask('Skin decode', () => parseSkin(files, this.p.audio.audio)))
         .then((skin) => {
           skin.client = installed.source;
           return skin;

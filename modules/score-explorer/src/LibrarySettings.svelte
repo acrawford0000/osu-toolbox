@@ -3,6 +3,7 @@
   import ApiSettings from '@osu-toolbox/api-bridge/settings';
   import Installations from '@osu-toolbox/api-bridge/installations';
   import AppUpdates from '@osu-toolbox/api-bridge/updates';
+  import PerformanceSettings from '@osu-toolbox/api-bridge/performance';
   import PlayerNames from './PlayerNames.svelte';
   import type { LibrarySession } from './library.svelte';
   let { session }: { session: LibrarySession } = $props();
@@ -65,3 +66,4 @@
 {/if}
 <AppUpdates settings />
 <ApiSettings />
+<PerformanceSettings />

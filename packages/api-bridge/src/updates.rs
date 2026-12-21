@@ -1,7 +1,7 @@
 //! Shared desktop updater adapted from Score Explorer's desktop updater (GPL-3.0-only).
 //! Only the native host selects the app, feed, public key, package and install options.
 mod release;
-mod storage;
+pub(crate) mod storage;
 #[cfg(test)]
 mod tests;
 

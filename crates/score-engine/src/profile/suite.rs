@@ -352,7 +352,7 @@ impl Profile {
         Ok(Some(file))
     }
 
-    pub(super) fn revision(&self) -> Result<i64, Error> {
+    pub(crate) fn revision(&self) -> Result<i64, Error> {
         let db = self.anchor.lock().map_err(|_| Error::Busy)?;
         version(&db)
     }

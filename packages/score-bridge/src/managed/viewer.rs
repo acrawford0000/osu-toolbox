@@ -691,6 +691,8 @@ fn search_profile(state: &Managed, home: &Path) -> Reply<std::sync::Arc<Profile>
 /// Search criteria for one page in the shared replay index.
 #[derive(Deserialize)]
 pub struct ReplaySearch {
+    #[serde(default)]
+    order: score_engine::ReplayOrder,
     query: String,
     kind: Option<String>,
     mode: Option<u8>,
@@ -713,6 +715,7 @@ pub async fn viewer_search(
     studio: Option<bool>,
 ) -> Reply<score_engine::ReplaySearchPage> {
     let ReplaySearch {
+        order,
         query,
         kind,
         mode,
@@ -765,6 +768,7 @@ pub async fn viewer_search(
                 kind.as_deref(),
                 mode,
                 score_engine::ReplayScope {
+                    order,
                     hash: hash.as_ref().map(|s| s.0.as_str()),
                     mapset: mapset.as_ref().map(|s| s.0.as_str()),
                     collection: collection

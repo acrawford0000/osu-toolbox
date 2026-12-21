@@ -6,6 +6,7 @@
     Field,
     LibrarySearch,
     SearchField,
+    SearchPicker,
     Icon,
     Layout,
     Note,
@@ -31,6 +32,7 @@
   ] as const;
   let feedback = $state('Select a button to try it.');
   let query = $state('');
+  let choice = $state('Button');
   let search: HTMLInputElement | null = $state(null);
   let name = $state('');
   let filtered = $derived(
@@ -146,6 +148,13 @@
 </Panel>
 
 <Panel title="Library search" icon="Search">
+  <SearchPicker
+    label="Component"
+    searchLabel="Search components"
+    placeholder="Component or role…"
+    options={rows.map(([label, detail]) => ({ label, value: label, detail }))}
+    bind:value={choice}
+  />
   <LibrarySearch
     label="Search beatmaps"
     placeholder="Title, artist or difficulty"

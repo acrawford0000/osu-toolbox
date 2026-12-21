@@ -8,6 +8,7 @@
     "./installations": "./src/Installations.svelte",
     "./folders": "./src/folders.svelte.ts",
     "./global": "./src/GlobalSettings.svelte",
+    "./performance": "./src/PerformanceSettings.svelte",
     "./updates": "./src/AppUpdates.svelte",
     "./update-host": "./src/UpdateHost.svelte"
   },

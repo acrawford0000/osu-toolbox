@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Layout, Button, MediaControl, Select, Note, Icon } from '@osu-toolbox/ui';
+  import { Layout, Button, MediaControl, Select, SearchPicker, Note, Icon } from '@osu-toolbox/ui';
   import type { Linked } from './linked.svelte';
   import type { InstalledSkin } from './model';
   import { message } from './player.svelte';
@@ -76,7 +76,13 @@
         <Select label="New window replay" options={links.attempts} bind:value={links.target} />
       {/if}
       <Layout kind="pair">
-        <Select label="New window skin" options={choices} bind:value={links.destination} />
+        <SearchPicker
+          label="New window skin"
+          searchLabel="Search skins"
+          placeholder="Skin name, author or client…"
+          options={choices}
+          bind:value={links.destination}
+        />
         <Layout kind="row">
           <Button
             disabled={busy || links.full || !links.p.map}
@@ -144,8 +150,10 @@
               }
             />
           {/if}
-          <Select
+          <SearchPicker
             label={'Window ' + win.id + ' skin'}
+            searchLabel="Search skins"
+            placeholder="Skin name, author or client…"
             options={choices}
             disabled={busy}
             bind:value={

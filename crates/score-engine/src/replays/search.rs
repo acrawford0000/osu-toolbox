@@ -13,6 +13,11 @@ use std::{
     path::Path,
 };
 
+mod order;
+pub(crate) use order::RankCache;
+use order::{Candidate, Item};
+pub use order::{ReplayOrder, ReplaySort};
+
 #[cfg(test)]
 mod tests;
 
@@ -34,8 +39,8 @@ pub struct ReplaySearchPage {
     pub unavailable: bool,
     /// Loose exports are still being inspected. Repeat the current query from the first page.
     pub indexing: bool,
-    /// Export inventory generation used for this page. Zero if no inventory was published.
-    pub revision: u32,
+    /// Database and export inventory versions that determine page boundaries.
+    pub revision: String,
 }
 
 /// Optional revision constraints, intersected before page boundaries.
@@ -47,6 +52,8 @@ pub struct ReplayScope<'a> {
     pub mapset: Option<&'a str>,
     /// Shared collection ID and its expected revision.
     pub collection: Option<(&'a str, &'a str)>,
+    /// Rank all matching recordings before probing the current page.
+    pub order: ReplayOrder,
 }
 
 fn contains(members: &[u8], hash: &str) -> bool {
@@ -255,6 +262,9 @@ impl Profile {
             }
             members = Some(set.into_flattened());
         }
+        // Capture the observer version before pinning the read transaction.
+        // A concurrent commit can invalidate this page, never re-label it as newer.
+        let history_revision = self.revision()?;
         let mut reader = self.music_reader()?;
         let db = reader.transaction().map_err(sql)?;
         let sources = sources::list(&db)?;
@@ -263,64 +273,72 @@ impl Profile {
         } else {
             self.replay_exports(&sources)?
         };
-        let (revision, indexing) = (exports.revision, exports.indexing);
+        // Only stable snapshots can share rowids. If the commit happened while
+        // pinning the read, this page has a transitional, uncacheable revision.
+        let observed = self.revision()?;
+        let stable = observed == history_revision;
+        let mut revision = format!("{history_revision}:{observed}:{}", exports.revision);
+        if let Some(membership) = &members {
+            use sha2::{Digest, Sha256};
+            revision.push_str(&format!(":{:x}", Sha256::digest(membership)));
+        }
+        let indexing = exports.indexing;
         let unavailable = exports.unavailable
             || origin != Some("exports")
                 && sources
                     .iter()
                     .filter(|s| kind.is_none_or(|k| s.kind == k))
                     .any(|s| stale_source(&db, s));
-        let mut rows = Vec::with_capacity(PAGE);
         let lazer = crate::calculators::selected(&db) == "lazer";
-        let mut export_count = 0;
-        let mut seen = HashSet::new();
-        for export in exports.rows.iter().filter(|e| {
-            filter.matches(e)
-                && members
-                    .as_ref()
-                    .is_none_or(|m| contains(m, &e.attempt.hash))
-                && seen.insert((&e.attempt.source, e.identity))
-        }) {
-            if export_count >= offset {
-                if rows.len() == PAGE {
-                    return Ok(ReplaySearchPage {
-                        rows,
-                        next: Some(offset + PAGE),
-                        unavailable,
-                        indexing,
-                        revision,
-                    });
+        let order = scope.order;
+        let key = order::RankKey::new(&revision, order, &filter, origin);
+        let cached = self
+            .replay_rank
+            .lock()
+            .map_err(|_| Error::Busy)?
+            .as_ref()
+            .filter(|entry| stable && entry.key == key)
+            .map(|entry| entry.items.clone());
+        let ranked = if let Some(items) = cached {
+            items
+        } else {
+            let mut candidates = Vec::new();
+            let mut seen = HashSet::new();
+            for (index, export) in exports.rows.iter().enumerate() {
+                if !filter.matches(export)
+                    || members
+                        .as_ref()
+                        .is_some_and(|m| !contains(m, &export.attempt.hash))
+                    || !seen.insert((&export.attempt.source, export.identity))
+                {
+                    continue;
                 }
-                let mut row = export.attempt.clone();
-                if let Some(mut play) = exported_play(&db, &row)? {
-                    crate::calculators::project_play(&db, &mut play, lazer)?;
-                    row.pp = play.pp;
-                    row.stars = play.stars;
-                    row.accuracy = play.accuracy.or(row.accuracy);
-                }
-                rows.push(row);
+                let projected;
+                let row = if matches!(
+                    order.by,
+                    ReplaySort::Pp | ReplaySort::Stars | ReplaySort::Accuracy
+                ) {
+                    projected = project_export(&db, &export.attempt, lazer)?;
+                    &projected
+                } else {
+                    &export.attempt
+                };
+                candidates.push(Candidate::export(index, row, order.by));
             }
-            export_count += 1;
-        }
-        if origin == Some("exports") {
-            return Ok(ReplaySearchPage {
-                rows,
-                next: None,
-                unavailable,
-                indexing,
-                revision,
-            });
-        }
-        let next = search_history(
-            &db,
-            &sources,
-            lazer,
-            filter,
-            members,
-            offset.saturating_sub(export_count),
-            &mut rows,
-        )?
-        .map(|cursor| cursor + export_count);
+            if origin != Some("exports") {
+                rank_history(&db, lazer, filter, members, order, offset, &mut candidates)?;
+            }
+            let items = order.rank(candidates);
+            // Date uses the existing index and reads only the needed prefix.
+            if stable && order.by != ReplaySort::Date && items.len() <= 250_000 {
+                *self.replay_rank.lock().map_err(|_| Error::Busy)? = Some(RankCache {
+                    key,
+                    items: items.clone(),
+                });
+            }
+            items
+        };
+        let (rows, next) = verified_page(&db, &sources, &exports, lazer, kind, offset, &ranked)?;
         Ok(ReplaySearchPage {
             rows,
             next,
@@ -403,6 +421,21 @@ fn stale_source(db: &Connection, source: &sources::GameSource) -> bool {
 
 /// Export IDs identify files. Attribute stats only to a single matching play,
 /// keeping its recording ID, client and file availability independent.
+fn project_export(
+    db: &Connection,
+    attempt: &ReplayAttempt,
+    lazer: bool,
+) -> Result<ReplayAttempt, Error> {
+    let mut row = attempt.clone();
+    if let Some(mut play) = exported_play(db, attempt)? {
+        crate::calculators::project_play(db, &mut play, lazer)?;
+        row.pp = play.pp;
+        row.stars = play.stars;
+        row.accuracy = play.accuracy.or(row.accuracy);
+    }
+    Ok(row)
+}
+
 fn exported_play(
     db: &Connection,
     replay: &ReplayAttempt,
@@ -640,15 +673,15 @@ impl Profile {
     }
 }
 
-fn search_history(
+fn rank_history(
     db: &Connection,
-    sources: &[sources::GameSource],
     lazer: bool,
     filter: Filter<'_>,
     members: Option<Vec<u8>>,
+    order: ReplayOrder,
     offset: usize,
-    output: &mut Vec<ReplayAttempt>,
-) -> Result<Option<usize>, Error> {
+    candidates: &mut Vec<Candidate>,
+) -> Result<(), Error> {
     let scope = if filter.hash.is_some() {
         "lower(json_extract(s.data,'$.mapHash')) IN (
             SELECT lower(?1) UNION ALL SELECT sha FROM verified_revisions WHERE md5=lower(?1))"
@@ -704,38 +737,90 @@ fn search_history(
             json_extract(s.data,'$.playerAliases'))"
     };
 
+    let (projection, join) = order.by.projection(lazer);
+    let ordering = match (order.by, order.ascending) {
+        (ReplaySort::Date, false) => {
+            "ORDER BY json_extract(s.data,'$.date') COLLATE BINARY DESC,s.id"
+        }
+        (ReplaySort::Date, true) => {
+            "ORDER BY json_extract(s.data,'$.date') COLLATE BINARY ASC,s.id DESC"
+        }
+        _ => "",
+    };
     let mut statements = db
         .prepare(&format!(
-            "SELECT s.id FROM scores s WHERE {scope} AND {membership}
+            "SELECT s.rowid,json_extract(s.data,'$.date'),{projection} FROM scores s {join} WHERE {scope} AND {membership}
          AND (?2 IS NULL OR json_extract(s.data,'$.mode')=?2)
          AND (?3 IS NULL OR json_extract(s.data,'$.source')=?3 OR EXISTS (
              SELECT 1 FROM score_links a JOIN scores other ON other.id=a.alias_id
              WHERE a.canonical_id=s.id AND json_extract(other.data,'$.source')=?3))
          AND NOT EXISTS (SELECT 1 FROM score_links WHERE alias_id=s.id)
-         AND {matches}
-         ORDER BY json_extract(s.data,'$.date') COLLATE BINARY DESC,s.id
-         LIMIT ?4 OFFSET ?5"
+         AND {matches} {ordering}"
         ))
         .map_err(sql)?;
-    let mut ids = statements
-        .query(params![
+    let mut ids = if join.is_empty() {
+        statements.query(params![filter.hash, filter.mode, filter.kind])
+    } else {
+        statements.query(params![
             filter.hash,
             filter.mode,
             filter.kind,
-            i64::try_from(CANDIDATES + 1).map_err(|_| offset_error())?,
-            i64::try_from(offset).map_err(|_| offset_error())?
+            crate::calculators::ENGINE
         ])
+    }
+    .map_err(sql)?;
+    // Imported timestamps are UTC. Read through the last full second because
+    // fractional timestamps, Z and +00:00 may sort differently as text.
+    let mut remaining = offset + CANDIDATES + 1;
+    let mut last_second = None;
+    while let Some(row) = ids.next().map_err(sql)? {
+        let candidate = Candidate::history(row, order.by, lazer)?;
+        if order.by == ReplaySort::Date
+            && let Some(date) = candidate.date
+        {
+            if last_second.is_some_and(|end| end != date.timestamp()) {
+                break;
+            }
+            remaining = remaining.saturating_sub(1);
+            if remaining == 0 {
+                last_second = Some(date.timestamp());
+            }
+        }
+        candidates.push(candidate);
+    }
+    Ok(())
+}
+
+fn verified_page(
+    db: &Connection,
+    sources: &[sources::GameSource],
+    exports: &loose::ExportSnapshot,
+    lazer: bool,
+    kind: Option<&str>,
+    offset: usize,
+    ranked: &[Item],
+) -> Result<(Vec<ReplayAttempt>, Option<usize>), Error> {
+    let mut output = Vec::with_capacity(PAGE);
+    let mut lookup = db
+        .prepare_cached("SELECT id FROM scores WHERE rowid=?1")
         .map_err(sql)?;
     let available: Vec<&sources::GameSource> = sources.iter().filter(|s| s.available()).collect();
     let mut cursor = offset;
     let mut budget = ReadBudget::default();
     let mut probe_bytes = SEARCH_PROBE_BYTES;
-    while let Some(row) = ids.next().map_err(sql)? {
+    for item in ranked.iter().skip(offset) {
         if cursor - offset == CANDIDATES || output.len() == PAGE {
-            return Ok(Some(cursor));
+            return Ok((output, Some(cursor)));
         }
         cursor += 1;
-        let id: String = row.get(0).map_err(sql)?;
+        let id: String = match item {
+            Item::Export(index) => {
+                let export = exports.rows.get(*index).ok_or(Error::Unmanaged)?;
+                output.push(project_export(db, &export.attempt, lazer)?);
+                continue;
+            }
+            Item::History(rowid) => lookup.query_row([rowid], |row| row.get(0)).map_err(sql)?,
+        };
         let mut records = playback_records(db, &id)?;
         if records.is_empty() {
             continue;
@@ -744,7 +829,7 @@ fn search_history(
             db,
             &records,
             &available,
-            filter.kind,
+            kind,
             &mut budget,
             &mut probe_bytes,
         )? {
@@ -754,14 +839,17 @@ fn search_history(
         } else if budget.exhausted() || probe_bytes == 0 {
             // Retry the candidate with a fresh budget on the next page, except
             // when one pathological score exhausted the page all by itself.
-            return Ok(Some(if cursor - offset == 1 {
-                cursor
-            } else {
-                cursor - 1
-            }));
+            return Ok((
+                output,
+                Some(if cursor - offset == 1 {
+                    cursor
+                } else {
+                    cursor - 1
+                }),
+            ));
         }
     }
-    Ok(None)
+    Ok((output, None))
 }
 
 fn matched_source(

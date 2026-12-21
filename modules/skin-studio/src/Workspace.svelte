@@ -7,6 +7,8 @@
   import { untrack } from 'svelte';
   import {
     PreviewFrame,
+    startDraw,
+    finishDraw,
     Modal,
     Layout,
     Button,
@@ -166,40 +168,45 @@
   function draw(el: HTMLCanvasElement, skin: Skin) {
     const ctx = el.getContext('2d');
     if (!ctx) return;
-    const isStable = el === canvas ? stable : s.donor?.client === 'stable';
-    const overlay = el === canvas ? placements : otherPlacements;
-    if (songSelect) {
-      song.draw(ctx, skin, s.mode, performance.now(), !isStable);
-      if (!isStable && song.phase(performance.now(), true) !== 'loading')
-        drawSceneLayers(ctx, overlay, p.replay);
-      return;
-    }
-    if (!p.map || !p.replay) return;
-    if (results) {
-      drawResults(
-        ctx,
+    const started = startDraw(el, skin);
+    try {
+      const isStable = el === canvas ? stable : s.donor?.client === 'stable';
+      const overlay = el === canvas ? placements : otherPlacements;
+      if (songSelect) {
+        song.draw(ctx, skin, s.mode, performance.now(), !isStable);
+        if (!isStable && song.phase(performance.now(), true) !== 'loading')
+          drawSceneLayers(ctx, overlay, p.replay);
+        return;
+      }
+      if (!p.map || !p.replay) return;
+      if (results) {
+        drawResults(
+          ctx,
+          skin,
+          p.map,
+          p.replay,
+          grade,
+          isStable || !!(skin.lazer && ['classic', 'retro'].includes(skin.lazer.base)),
+        );
+        if (!isStable) drawSceneLayers(ctx, overlay, p.replay);
+        return;
+      }
+      paint(ctx, {
+        previewHud: true,
+        map: p.map,
+        replay: p.replay,
+        time: p.time,
         skin,
-        p.map,
-        p.replay,
-        grade,
-        isStable || !!(skin.lazer && ['classic', 'retro'].includes(skin.lazer.base)),
-      );
-      if (!isStable) drawSceneLayers(ctx, overlay, p.replay);
-      return;
+        second: null,
+        colors: [p.colors[0], p.colors[1]],
+        cursorSize: p.cursorSize,
+        trails: p.trails,
+        showFlashlight: p.showFlashlight,
+        showHidden: p.showHidden,
+      });
+    } finally {
+      finishDraw(started);
     }
-    paint(ctx, {
-      previewHud: true,
-      map: p.map,
-      replay: p.replay,
-      time: p.time,
-      skin,
-      second: null,
-      colors: [p.colors[0], p.colors[1]],
-      cursorSize: p.cursorSize,
-      trails: p.trails,
-      showFlashlight: p.showFlashlight,
-      showHidden: p.showHidden,
-    });
   }
   const leftVisible = $derived(s.view !== 'wipe' || s.split > 0);
   const rightVisible = $derived(s.view !== 'wipe' || s.split < 1);

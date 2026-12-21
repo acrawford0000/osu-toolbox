@@ -154,7 +154,10 @@ export type DropOffer =
   | { token: number; kind: 'replay' | 'skin' | 'folder'; name: string }
   | { token: number; kind: 'assets'; names: string[] }
   | { kind: 'unsupported' };
+export type ReplaySort = 'date' | 'pp' | 'misses' | 'accuracy' | 'combo' | 'score' | 'stars';
+export type ReplayOrder = { by: ReplaySort; ascending: boolean };
 export type Search = {
+  order?: ReplayOrder;
   mapset?: string;
   refresh?: boolean;
   collection?: [id: string, revision: string];

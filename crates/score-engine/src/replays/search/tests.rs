@@ -61,6 +61,124 @@ impl Fixture {
 }
 
 #[test]
+fn recording_order_merges_exports_and_history_before_paging_and_revalidates() {
+    let fixture = Fixture::new();
+    let stable = fixture.install("stable");
+    let history = stable.join("Data/r");
+    let exports = stable.join("Replays");
+    fs::create_dir_all(&history).unwrap();
+    fs::create_dir(&exports).unwrap();
+    fixture
+        .db
+        .execute(
+            "INSERT OR REPLACE INTO metadata VALUES('calculator','rosu')",
+            [],
+        )
+        .unwrap();
+    for index in 0..=14_u32 {
+        let mut play = score("stable");
+        play.map_hash = format!("{index:032x}");
+        play.id = format!("stable:{index}");
+        play.date = if index == 0 {
+            "2020-05-01T10:30:00Z".into()
+        } else {
+            format!("2020-05-01T10:30:00.{index:03}+00:00")
+        };
+        play.misses = index;
+        play.accuracy = Some(100.0 - f64::from(index));
+        play.combo = 100 - index;
+        play.raw_score = 1000 + index;
+        play.pp = Some(10.0 * f64::from(index));
+        play.stars = Some(1.0 + f64::from(index));
+        if index != 14 {
+            play.calculation_version = library::ENGINE.into();
+        }
+        fixture.add(&play);
+        let bytes = replay_bytes(&play, 20_170_101);
+        fs::write(history.join(stable_filename(&play).unwrap()), &bytes).unwrap();
+        fs::write(exports.join(format!("{index}.osr")), bytes).unwrap();
+    }
+    let read = |by, ascending, offset| {
+        let started = std::time::Instant::now();
+        loop {
+            let scope = ReplayScope {
+                order: ReplayOrder { by, ascending },
+                ..ReplayScope::default()
+            };
+            let page = fixture
+                .profile
+                .search_scoped_replays("", None, None, scope, None, offset)
+                .unwrap();
+            if !page.indexing {
+                return page;
+            }
+            assert!(started.elapsed().as_secs() < 5);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    for (by, first, last, stale) in [
+        (ReplaySort::Date, 14, 0, false),
+        (ReplaySort::Pp, 13, 0, true),
+        (ReplaySort::Stars, 13, 0, true),
+        (ReplaySort::Accuracy, 0, 14, false),
+        (ReplaySort::Combo, 0, 14, false),
+        (ReplaySort::Score, 14, 0, false),
+        (ReplaySort::Misses, 14, 0, false),
+    ] {
+        for ascending in [false, true] {
+            let mut a = read(by, ascending, 0);
+            assert_eq!(a.rows.len(), PAGE);
+            let b = read(by, ascending, a.next.unwrap());
+            assert_eq!(a.revision, b.revision);
+            assert_eq!(b.next, None);
+            a.rows.extend(b.rows);
+            let ids = a.rows.iter().map(|r| &r.id).collect::<HashSet<_>>();
+            assert_eq!(ids.len(), 30);
+            let mut expected: Vec<_> = (0..=14_u32).collect();
+            if stale {
+                expected.pop();
+            }
+            if (first > last) != ascending {
+                expected.reverse();
+            }
+            if stale {
+                expected.push(14);
+            }
+            for (pair, index) in a.rows.as_chunks::<2>().0.iter().zip(expected) {
+                assert_eq!(
+                    [pair[0].misses, pair[1].misses],
+                    [index, index],
+                    "{by:?} asc={ascending}"
+                );
+                assert!(pair[0].filename.is_none() && pair[1].filename.is_some());
+            }
+        }
+    }
+    let before = read(ReplaySort::Pp, false, 0);
+    fixture
+        .db
+        .execute(
+            "UPDATE scores SET data=json_set(data,'$.pp',500) WHERE id='stable:0'",
+            [],
+        )
+        .unwrap();
+    let after = read(ReplaySort::Pp, false, 0);
+    assert_ne!(before.revision, after.revision);
+    assert_eq!(after.rows[0].pp, Some(500.0));
+    assert_eq!(after.rows[1].pp, Some(500.0));
+    fixture
+        .db
+        .execute(
+            "UPDATE metadata SET data='lazer' WHERE key='calculator'",
+            [],
+        )
+        .unwrap();
+    let pending = read(ReplaySort::Pp, false, 0);
+    assert!(pending.rows.iter().all(|row| row.pp.is_none()));
+    assert_eq!(pending.rows[0].misses, 14);
+}
+
+#[test]
 fn replay_results_report_saved_judgements_and_highest_combo_for_all_rulesets() {
     let fixture = Fixture::new();
     fixture
@@ -346,6 +464,7 @@ fn text_filter_finds_older_recordings_and_excludes_incorrect_headers() {
         newer.id = format!("stable:{i:032x}");
         newer.map_hash = format!("{i:032x}");
         newer.date = "2024-01-01T00:00:00Z".into();
+        newer.combo = 400;
         fixture.add(&newer);
     }
     let mut old = score("stable");
@@ -375,6 +494,7 @@ fn text_filter_finds_older_recordings_and_excludes_incorrect_headers() {
             None,
             None,
             ReplayScope {
+                order: ReplayOrder::default(),
                 hash: None,
                 mapset: None,
                 collection: Some((list, rev)),
@@ -407,6 +527,28 @@ fn text_filter_finds_older_recordings_and_excludes_incorrect_headers() {
         .search_replays("", None, None, None, None, first.next.unwrap())
         .unwrap();
     assert_eq!(last.rows[0].id, old.id);
+    let sorted = |offset| {
+        fixture
+            .profile
+            .search_scoped_replays(
+                "",
+                None,
+                None,
+                ReplayScope {
+                    order: ReplayOrder {
+                        by: ReplaySort::Combo,
+                        ascending: false,
+                    },
+                    ..ReplayScope::default()
+                },
+                Some("history"),
+                offset,
+            )
+            .unwrap()
+    };
+    let missing = sorted(0);
+    assert!(missing.rows.is_empty());
+    assert_eq!(sorted(missing.next.unwrap()).rows[0].id, old.id);
     let mut different_play = old.clone();
     different_play.player = "Someone else".into();
     fs::write(&file, replay_bytes(&different_play, 20_170_101)).unwrap();
@@ -577,6 +719,7 @@ fn collection_resolves_lazer_only_through_a_verified_revision() {
                 Some("lazer"),
                 None,
                 ReplayScope {
+                    order: ReplayOrder::default(),
                     hash: None,
                     mapset: None,
                     collection: Some(scope),
@@ -626,6 +769,7 @@ fn mapset_search_applies_direct_published_membership_to_history_and_exports() {
             None,
             Some(0),
             ReplayScope {
+                order: ReplayOrder::default(),
                 hash,
                 mapset: Some(&anchors),
                 collection,
@@ -786,6 +930,7 @@ fn loose_exports_page_and_revalidate_paths() {
                 Some("lazer"),
                 None,
                 ReplayScope {
+                    order: ReplayOrder::default(),
                     hash: None,
                     mapset: None,
                     collection: Some(scope),

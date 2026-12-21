@@ -182,8 +182,21 @@ async function open(
                 return { state: args.id === score.id ? 'available' : 'no-id', retryAfter: null };
               case 'osu_api_status':
                 return { saved: false, enabled: false, connected: false, message: '' };
+              case 'performance_preferences':
+                return null;
+              case 'save_performance_preferences':
+                return;
+              case 'performance_sample':
+                return {
+                  hostBytes: 128 * 1048576,
+                  hostCpu: 4.2,
+                  groupBytes: 512 * 1048576,
+                  runtimeProcesses: 4,
+                };
               case 'viewer_search': {
                 Object.assign(args, args.filters);
+                if (args.filters?.order)
+                  calls.push('sort:' + JSON.stringify(args.filters.order) + ':' + args.offset);
                 if (args.filters?.collection)
                   calls.push('scope:' + JSON.stringify(args.filters.collection));
                 const row = {
@@ -581,6 +594,7 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await button(page, 'Search replays').click();
       const show = page.getByRole('checkbox', { name: 'Show maps without replays' });
       await show.click();
+      await expect(page.getByLabel('Sort by', { exact: true })).toHaveCount(0);
       const search = page.getByRole('searchbox', { name: 'Search beatmaps' });
       await search.fill('Orbits');
       await page.getByLabel('Game client').selectOption('stable');
@@ -653,11 +667,32 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await expect(page.getByText(/Some recordings may be missing/)).toBeVisible();
       await button(page, 'Next').click();
       await expect(page.getByText('Past B – Kinu', { exact: true })).toBeVisible();
+      const sort = page.getByLabel('Sort by', { exact: true });
+      await expect(sort).toHaveValue('date');
+      await sort.selectOption('pp');
+      await expect
+        .poll(() => recordedCalls(page))
+        .toContain('sort:{"by":"pp","ascending":false}:0');
+      await expect(page.getByText('Past A – Kinu', { exact: true })).toBeVisible();
+      await sort.selectOption('misses');
+      await expect
+        .poll(() => recordedCalls(page))
+        .toContain('sort:{"by":"misses","ascending":true}:0');
+      await button(page, 'Sort descending').click();
+      await expect
+        .poll(() => recordedCalls(page))
+        .toContain('sort:{"by":"misses","ascending":false}:0');
+      await button(page, 'Next').click();
+      await expect
+        .poll(() => recordedCalls(page))
+        .toContain('sort:{"by":"misses","ascending":false}:287');
       await button(page, 'Previous').click();
       await page.getByRole('button', { name: /Watch Kinu – Past A/ }).click();
       await expect(page.getByText(/Played by Kira/)).toBeVisible();
       await button(page, 'Search replays').click();
       await expect(search).toHaveValue('past');
+      await expect(sort).toHaveValue('misses');
+      await expect(button(page, 'Sort ascending')).toBeVisible();
       await button(page, 'Clear search replays').click();
       await expect(search).toHaveValue('');
       await expect(search).toBeFocused();
@@ -1266,6 +1301,80 @@ for (const [mode, name] of ['standard', 'taiko', 'catch', 'mania'].entries()) {
     },
   );
 }
+test('performance overlay and profiler follow live previews and release them on close', async ({
+  page,
+}) => {
+  await open(page, 'toolbox');
+  const overlay = (win: Page) => win.getByRole('complementary', { name: 'Performance overlay' });
+  const enabled = page.getByRole('checkbox', { name: 'Show performance overlay' });
+  await expect(overlay(page)).toHaveCount(0);
+  expect(await recordedCalls(page)).not.toContain('performance_sample');
+  await button(page, 'Linked windows (0)').click();
+  const popup = page.waitForEvent('popup');
+  await button(page, 'Pop out replay').click();
+  const child = await popup;
+  await expect(button(child, 'Window skin')).toBeVisible();
+  await button(page, 'Global Settings').click();
+  await enabled.click();
+  await button(page, 'Customize overlay').click();
+  await button(page, 'Detailed').click();
+  await page.getByLabel('Corner', { exact: true }).selectOption('tl');
+  await page.getByLabel('Text size', { exact: true }).selectOption('16');
+  await expect(overlay(child)).toHaveCSS('font-size', '16px');
+  await expect(overlay(child)).toHaveCSS('pointer-events', 'none');
+  await expect(overlay(page)).toContainText('128.0 MiB');
+  await expect(overlay(page)).toContainText('512.0 MiB');
+  await expect(overlay(child)).not.toContainText('Host RAM');
+  await expect(overlay(page)).toContainText(/Previews\s+1/);
+  await button(page, 'Start recording').click();
+  await button(page, 'Search replays').click();
+  await page.getByRole('searchbox', { name: 'Search replays' }).fill('stats');
+  await expect(
+    page.getByRole('region', { name: 'Search results' }).getByRole('article'),
+  ).toHaveCount(3);
+  await button(page, 'Global Settings').click();
+  await page.getByRole('button', { name: /Stop recording · 2[0-7] s/ }).click();
+  await expect(page.getByText(/Last capture ·/)).toBeVisible();
+  await page.getByLabel('Profile metric', { exact: true }).selectOption('commit');
+  await expect(page.getByText('Selected · 512.0 MiB')).toBeVisible();
+  await expect(page.getByText(/Longest operations · .*Replay search/)).toBeVisible();
+  await page.getByRole('slider', { name: 'Profile sample' }).press('End');
+  await expect(page.getByText(/^Preview 1 · /)).toBeVisible();
+  await child.close();
+  await expect(overlay(page)).toContainText(/Previews\s+0/);
+  await page.reload();
+  await expect(overlay(page)).toHaveCSS('font-size', '16px');
+  await button(page, 'Global Settings').click();
+  await enabled.click();
+  await expect(overlay(page)).toHaveCount(0);
+});
+
+test('linked skins search names, authors and clients without committing until selected', async ({
+  page,
+}) => {
+  await open(page, 'toolbox');
+  await button(page, 'Linked windows (0)').click();
+  const target = button(page, 'New window skin');
+  await target.click();
+  const search = page.getByRole('searchbox', { name: 'Search skins' });
+  await expect(search).toBeFocused();
+  await search.fill('no skin');
+  await expect(page.getByText(/No matches\. Try/)).toBeVisible();
+  await search.press('Escape');
+  await expect(target).toContainText('Follow current skin');
+  await target.click();
+  await search.fill('CLOUD editor lazer');
+  await expect(page.getByRole('button', { name: /Cloud · osu!stable/ })).toHaveCount(0);
+  await search.press('Enter');
+  await expect(target).toContainText('Cloud · osu!lazer');
+  await expect(button(page, 'Linked windows (0)')).toBeVisible();
+  await target.click();
+  await search.fill('artist stable');
+  await search.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(target).toContainText('Cloud · osu!stable');
+});
+
 test('three linked windows collapse without squashing the playfield or resetting their mix', async ({
   page,
 }) => {

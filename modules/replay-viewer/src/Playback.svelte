@@ -14,6 +14,8 @@
     Note,
     ReplayWorkspace,
     ReplayTransport,
+    startDraw,
+    finishDraw,
     LabelValue as Text,
   } from '@osu-toolbox/ui';
   import { onDestroy } from 'svelte';
@@ -59,7 +61,11 @@
   let mask = $derived(keys(frame, replay));
   function draw(el: HTMLCanvasElement, v: PaintView) {
     const ctx = el.getContext('2d');
-    if (ctx) paint(ctx, v);
+    if (ctx) {
+      const start = startDraw(el, v.skin);
+      paint(ctx, v);
+      finishDraw(start);
+    }
   }
   let size = $state(0);
   $effect(() => {

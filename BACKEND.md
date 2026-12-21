@@ -14,6 +14,8 @@ cargo tree --locked --workspace -d
 
 ## Decision rule
 
+Use `ReplayScope.order` to sort filtered recordings across both sources before paging. [Replay search](docs/replay-viewer.md) covers calculator validation and inventory changes. For runtime diagnostics use the [main host sampler](docs/performance.md). Its process counters have a different scope from per-window rendering measurements.
+
 For replay details, reuse `Profile::search_scoped_replays` for the current score projection and `Profile::replay_player` for account evidence. Never infer identity from an alias alone. Use `score_engine::player_flag` with the shared app directory for local flag reads, overrides, links and explicit public refresh. See the [replay guide](docs/replay-viewer.md#player-flags).
 
 1. Reuse an existing API. If it lacks a behavior, extend its owner and test all affected consumers. Keep client-specific differences behind adapters. Search tests and the exact input type even when names differ.

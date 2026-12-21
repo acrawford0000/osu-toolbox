@@ -1,7 +1,15 @@
 <script lang="ts">
   import { observeSurface } from '@osu-toolbox/module-replay-viewer/studio';
   import { untrack } from 'svelte';
-  import { Button, Layout, Note, PreviewFrame, Select } from '@osu-toolbox/ui';
+  import {
+    Button,
+    Layout,
+    Note,
+    PreviewFrame,
+    Select,
+    startDraw,
+    finishDraw,
+  } from '@osu-toolbox/ui';
   import type { Beatmap, Replay, Skin } from '@osu-toolbox/module-replay-viewer/desktop';
   import { SongScene } from './song';
   import { drawResults, grades, type Grade } from './results';
@@ -110,7 +118,9 @@
     const ctx = canvas?.getContext('2d');
     if (!ctx || !size) return;
     if (results) {
+      const start = startDraw(ctx.canvas, skin);
       drawResults(ctx, skin, map, replay, rank, true);
+      finishDraw(start);
       return;
     }
     const look = skin,
@@ -120,9 +130,11 @@
     let raf = 0;
     function draw(now: number) {
       if (!ctx) return;
+      const start = startDraw(ctx.canvas, look);
       song.draw(ctx, look, currentMode, now, isLazer);
       if (isLazer && song.phase(now, true) !== 'loading')
         drawSceneLayers(ctx, editorLayers, replay);
+      finishDraw(start);
       raf = requestAnimationFrame(draw);
     }
     draw(performance.now());

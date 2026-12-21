@@ -17,7 +17,7 @@ const PAYLOAD: &str = "update.exe";
 pub(super) const MANIFEST_LIMIT: usize = 128 * 1024;
 pub(super) const SETUP_LIMIT: usize = 256 * 1024 * 1024;
 
-pub(super) fn directory(path: &Path) -> Reply<PathBuf> {
+pub(crate) fn directory(path: &Path) -> Reply<PathBuf> {
     if !path.is_absolute() {
         return Err(STORAGE);
     }
@@ -70,7 +70,7 @@ pub(super) fn idle_library(shared: &Path) -> Reply<(File, Option<File>)> {
     Ok((bootstrap, jobs))
 }
 
-fn replace(root: &Path, name: &str, data: &[u8]) -> Reply<()> {
+pub(crate) fn replace(root: &Path, name: &str, data: &[u8]) -> Reply<()> {
     let mut file = tempfile::NamedTempFile::new_in(root).map_err(|_| STORAGE)?;
     file.write_all(data).map_err(|_| STORAGE)?;
     file.as_file().sync_all().map_err(|_| STORAGE)?;

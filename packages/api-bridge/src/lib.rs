@@ -3,6 +3,7 @@
 use osu_api::{Error, OsuApi, State};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub mod performance;
 pub mod updates;
 
 /// Register the shared connection and updates alongside a host's own typed commands.
@@ -11,6 +12,9 @@ pub mod updates;
 macro_rules! with_connection {
     ($($command:path),* $(,)?) => {
         tauri::generate_handler![
+            api_bridge::performance::performance_preferences,
+            api_bridge::performance::save_performance_preferences,
+            api_bridge::performance::performance_sample,
             api_bridge::osu_api_status,
             api_bridge::osu_api_restore,
             api_bridge::osu_api_connect,

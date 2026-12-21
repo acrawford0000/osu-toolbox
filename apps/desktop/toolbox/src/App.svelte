@@ -98,7 +98,7 @@
       {#if hash === '#api'}
         <PageHeader
           title="Global Settings"
-          description="Manage game folders, updates and your osu! connection across all Toolbox apps."
+          description="Manage game folders, updates, your osu! connection and performance across Toolbox apps."
         />
         <GlobalSettings />
       {:else}

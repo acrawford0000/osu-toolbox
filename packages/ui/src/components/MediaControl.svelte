@@ -10,6 +10,7 @@
     unit = 'percent',
     editable = true,
     compactColor = false,
+    trend,
   }: {
     label: string;
     value: number | string;
@@ -21,7 +22,13 @@
     unit?: 'percent' | 'time' | 'frame';
     editable?: boolean;
     compactColor?: boolean;
+    trend?: readonly (number | null)[];
   } = $props();
+  const range = $derived.by(() => {
+    if (!trend?.length) return;
+    const numbers = trend.filter((n): n is number => n !== null && Number.isFinite(n));
+    return numbers.length ? { low: Math.min(...numbers), high: Math.max(...numbers) } : undefined;
+  });
   import RangeValue from './RangeValue.svelte';
   import { Button } from './ui/button';
   const id = $props.id();
@@ -70,6 +77,25 @@
           {typeof value === 'string' ? value : Math.round(value * 100) + '%'}
         </span>{/if}
     </span>
+    {#if trend && range && typeof value === 'number'}
+      <div aria-hidden="true" class="flex h-16 items-end gap-px rounded-md bg-field px-1">
+        {#each trend as reading, i (i)}
+          {@const selected = Math.round((value - min) / step) === i}
+          {@const ratio =
+            range.high === range.low
+              ? 0.5
+              : ((reading ?? range.low) - range.low) / (range.high - range.low)}
+          <span class={['flex h-full min-w-0 flex-1 items-end', selected && 'bg-primary/20']}>
+            {#if reading !== null}
+              <span
+                class={['w-full rounded-t-sm', selected ? 'bg-primary' : 'bg-muted-foreground/60']}
+                style:height={5 + ratio * 92 + '%'}
+              ></span>
+            {/if}
+          </span>
+        {/each}
+      </div>
+    {/if}
     {#if typeof value === 'string'}
       <input
         {id}

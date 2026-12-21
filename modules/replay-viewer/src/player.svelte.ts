@@ -1,4 +1,4 @@
-import { playback } from '@osu-toolbox/ui';
+import { playback, profileTask } from '@osu-toolbox/ui';
 import { ReplayFilters } from './library.svelte';
 import { autoReplay } from './auto';
 import { pitchFollowsRate, playbackStart, rateAt } from './clock';
@@ -280,7 +280,9 @@ export class Player {
       const saved =
         (await saveSkin(undefined, mode)) ?? (mode !== undefined ? await saveSkin() : undefined);
       if (saved && this.skinGeneration === generation) {
-        const skin = await parseSkin(saved.files, this.audio.audio);
+        const skin = await profileTask('Skin decode', () =>
+          parseSkin(saved.files, this.audio.audio),
+        );
         skin.installed = saved.installed;
         if (saved.installed) skin.client = saved.installed.source;
         if (this.skinGeneration !== generation) return;
@@ -311,7 +313,7 @@ export class Player {
     try {
       const files = await load();
       if (files) {
-        const skin = await parseSkin(files, this.audio.audio);
+        const skin = await profileTask('Skin decode', () => parseSkin(files, this.audio.audio));
         if (this.skinGeneration !== generation) return;
         skin.installed = installed;
         if (installed) skin.client = installed.source;
@@ -425,7 +427,7 @@ export class Player {
     this.pending = true;
     this.problem = '';
     try {
-      const data = await fetch();
+      const data = await profileTask('Replay load', fetch);
       if (!data || id !== this.generation) return;
       const { beatmap } = data;
       const replay = effectiveReplay(data.replay);

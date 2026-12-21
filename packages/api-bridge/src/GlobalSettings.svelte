@@ -4,6 +4,7 @@
   import Installations from './Installations.svelte';
   import AppUpdates from './AppUpdates.svelte';
   import ApiSettings from './ApiSettings.svelte';
+  import PerformanceSettings from './PerformanceSettings.svelte';
 </script>
 
 {#if isTauri()}
@@ -13,3 +14,4 @@
   </Layout>
 {/if}
 <ApiSettings />
+<PerformanceSettings />

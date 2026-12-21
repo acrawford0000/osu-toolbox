@@ -1,0 +1,114 @@
+// Timing hooks are deliberately independent of Svelte. A frame never subscribes
+// to overlay state, and switching off sampling removes the animation callback.
+export type Operation =
+  'Replay search' | 'Beatmap search' | 'Replay load' | 'Skin decode' | 'Library refresh';
+type Assets = {
+  images: Record<string, HTMLImageElement>;
+  animations?: Record<string, HTMLImageElement[]>;
+  sounds: Record<string, AudioBuffer>;
+};
+const surfaces = new WeakMap<HTMLCanvasElement, WeakRef<Assets>>();
+let measuring = false;
+let recording = false;
+let last = 0;
+let raf = 0;
+let frames = 0;
+let draws = 0;
+const intervals: number[] = [];
+const paints: number[] = [];
+let work: { name: Operation; ms: number }[] = [];
+let generation = 0;
+
+function frame(now: number) {
+  if (last && now > last && intervals.length < 2048) intervals.push(now - last);
+  last = now;
+  frames++;
+  raf = requestAnimationFrame(frame);
+}
+
+export function monitorFrames(active: boolean, capture: boolean, cadence: boolean) {
+  if (raf) cancelAnimationFrame(raf);
+  raf = last = 0;
+  measuring = active;
+  recording = capture;
+  generation++;
+  work = [];
+  frames = draws = intervals.length = paints.length = 0;
+  if (active && cadence) raf = requestAnimationFrame(frame);
+}
+
+export function startDraw(canvas: HTMLCanvasElement, assets?: Assets) {
+  if (assets && surfaces.get(canvas)?.deref() !== assets) surfaces.set(canvas, new WeakRef(assets));
+  return measuring ? performance.now() : undefined;
+}
+
+export function finishDraw(start?: number) {
+  if (start === undefined) return;
+  draws++;
+  if (paints.length < 2048) paints.push(performance.now() - start);
+}
+
+export async function profileTask<T>(name: Operation, run: () => Promise<T>): Promise<T> {
+  if (!recording) return run();
+  const start = performance.now(),
+    job = generation;
+  try {
+    return await run();
+  } finally {
+    if (recording && generation === job && work.length < 64)
+      work.push({ name, ms: rounded(performance.now() - start) });
+  }
+}
+
+function rounded(n: number) {
+  return Math.round(n * 100) / 100;
+}
+
+function distribution(values: number[]) {
+  if (!values.length) return null;
+  values.sort((a, b) => a - b);
+  const at = (fraction: number) => rounded(values[Math.ceil(values.length * fraction) - 1]!);
+  return { p50: at(0.5), p95: at(0.95), max: at(1) };
+}
+
+function footprint() {
+  const images = new Set<HTMLImageElement>();
+  const audio = new Set<AudioBuffer>();
+  let pixels = 0,
+    width = 0,
+    height = 0;
+  for (const canvas of document.querySelectorAll('canvas')) {
+    pixels += canvas.width * canvas.height;
+    if (canvas.width * canvas.height > width * height) {
+      width = canvas.width;
+      height = canvas.height;
+    }
+    const skin = surfaces.get(canvas)?.deref();
+    if (!skin) continue;
+    for (const image of Object.values(skin.images)) if (image) images.add(image);
+    for (const sequence of Object.values(skin.animations ?? {}))
+      for (const image of sequence) if (image) images.add(image);
+    for (const buffer of Object.values(skin.sounds)) if (buffer) audio.add(buffer);
+  }
+  let imageBytes = 0,
+    soundBytes = 0;
+  for (const image of images) imageBytes += image.naturalWidth * image.naturalHeight * 4;
+  for (const buffer of audio) soundBytes += buffer.length * buffer.numberOfChannels * 4;
+  return { width, height, canvasBytes: pixels * 4, imageBytes, soundBytes };
+}
+
+export function sampleView(elapsed: number, includeSizes: boolean) {
+  const sample = {
+    ms: rounded(elapsed),
+    fps: frames ? rounded((1000 * frames) / elapsed) : null,
+    draws: rounded((1000 * draws) / elapsed),
+    frameMs: distribution(intervals),
+    drawMs: distribution(paints),
+    sizes: includeSizes ? footprint() : null,
+    operations: work,
+  };
+  frames = draws = intervals.length = paints.length = 0;
+  work = [];
+  return sample;
+}
+export type ViewSample = ReturnType<typeof sampleView>;

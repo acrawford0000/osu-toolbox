@@ -43,5 +43,8 @@ pub use sources::GameSource;
 mod services;
 pub use osu_scores::{Calculator, Client};
 pub use replay_actions::Destination;
-pub use replays::{LocalReplays, ReplayAttempt, ReplayPlayer, ReplayScope, ReplaySearchPage};
+pub use replays::{
+    LocalReplays, ReplayAttempt, ReplayOrder, ReplayPlayer, ReplayScope, ReplaySearchPage,
+    ReplaySort,
+};
 pub use services::{Recovery, Service};

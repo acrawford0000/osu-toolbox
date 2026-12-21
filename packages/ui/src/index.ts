@@ -6,6 +6,8 @@ export { default as Field } from './components/Field.svelte';
 export { collectionChoices } from './music';
 export { default as LibrarySearch } from './components/LibrarySearch.svelte';
 export { default as SearchField } from './components/SearchField.svelte';
+export { default as SearchPicker } from './components/SearchPicker.svelte';
+export { matchWords } from './search';
 export { default as Icon, type IconName } from './components/Icon.svelte';
 export { default as AppShell, setShellNotice } from './components/AppShell.svelte';
 export { default as NavItem } from './components/NavItem.svelte';
@@ -30,6 +32,16 @@ export { default as Brand } from './components/Brand.svelte';
 export { default as ToolCard } from './components/ToolCard.svelte';
 export { default as RangeField } from './components/RangeField.svelte';
 export { mountApp } from './mount';
+export {
+  diagnostics,
+  compactMetrics,
+  detailedMetrics,
+  metrics,
+  mib,
+  type HostSample,
+  type DisplayPreferences,
+} from './diagnostics.svelte';
+export { startDraw, finishDraw, profileTask } from './meters';
 export { screenHistory } from './screen-history.svelte';
 export { default as Collection } from './components/Collection.svelte';
 export { default as LabelValue } from './components/LabelValue.svelte';

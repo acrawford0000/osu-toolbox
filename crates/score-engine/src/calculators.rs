@@ -104,6 +104,22 @@ fn matching_cache(row: &rusqlite::Row<'_>, current: &str) -> Option<Cached> {
     serde_json::from_str(row.get_ref("result_data").ok()?.as_str().ok()?).ok()
 }
 
+/// Project a raw score joined to its selected engine row during replay ranking.
+/// Its map hash is still the original import hash, before playback resolution.
+pub(crate) fn project_joined_play(score: &mut Score, row: &rusqlite::Row<'_>, lazer: bool) {
+    if !lazer {
+        score.discard_stale_calculation();
+        return;
+    }
+    let cached = row
+        .get_ref("native_input")
+        .ok()
+        .and_then(|v| v.as_str_or_null().ok())
+        .and_then(|extra| input(score, extra).ok())
+        .and_then(|key| matching_cache(row, &key));
+    apply_result::<true>(score, cached.as_ref());
+}
+
 /// Indexed counterpart to the library projection for small pages of visible plays.
 /// Playback resolves a store SHA into an MD5, but the calculation key must retain
 /// the original hash and native mod settings used at import.

@@ -4,6 +4,12 @@ const embedded = 'http://127.0.0.1:4420/';
 const standalone = 'http://127.0.0.1:4426/';
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const picker = (page: Page, name: string) => page.getByRole('combobox', { name, exact: true });
+async function windowSkin(page: Page, name: string) {
+  await button(page, 'Window skin').click();
+  const list = page.getByRole('dialog', { name: 'Window skin' });
+  await list.getByRole('searchbox').fill(name);
+  await list.getByRole('button', { name: name, exact: false }).click();
+}
 async function capture(page: Page, view: string) {
   if (!process.env.STUDIO_CAPTURE) return;
   await page.screenshot({ path: process.env.STUDIO_CAPTURE + '/' + view + '.png' });
@@ -619,7 +625,7 @@ test('ten concurrent previews across Toolbox, mixed clients, and one capacity fr
   const children: Page[] = [];
   for (let i = 0; i < 6; i++) children.push(await detach(page));
   const stable = children[0]!;
-  await picker(stable, 'Window skin').selectOption('other');
+  await windowSkin(stable, 'Sky · osu!stable');
   await expect(stable.getByText(/Working preview · osu!stable/)).toBeVisible();
   await picker(stable, 'Preview stage').selectOption('mods');
   await expect(button(stable, 'Done')).toBeVisible();
@@ -741,7 +747,7 @@ test('detached Studio and Replay Viewer play, seek, mix and close independently 
   await seek(studio).press('Home');
   await expect(seek(studio)).toHaveValue('0');
   await expect(seek(viewer)).toHaveValue('180000');
-  await picker(studio, 'Window skin').selectOption('builtin:2');
+  await windowSkin(studio, 'Sunset');
   await expect(studio.getByText(/Prism · Sunset/)).toBeVisible();
   await expect(viewer.getByText(/Afterglow · Toolbox Default/)).toBeVisible();
   await button(page, 'Close window 1').click();
@@ -768,10 +774,10 @@ test('fifth popout controls its own skin and gain with synchronized stages and p
   for (let n = 0; n < 5; n++) children.push(await detach(page));
   const first = children[0]!,
     fifth = children[4]!;
-  await picker(fifth, 'Window skin').selectOption('other');
+  await windowSkin(fifth, 'Sky · osu!stable');
   await expect(fifth.getByText(/Prism · Sky/)).toBeVisible();
-  await expect(picker(page, 'Window 5 skin')).toHaveValue('other');
-  await expect(picker(first, 'Window skin')).toHaveValue('main');
+  await expect(button(page, 'Window 5 skin')).toContainText('Sky · osu!stable');
+  await expect(button(first, 'Window skin')).toContainText('Follow current skin');
   await fifth.getByRole('slider', { name: /Window hitsounds/ }).press('End');
   await expect(page.getByRole('slider', { name: /Window 5 hitsounds/ })).toHaveValue('1');
   await expect(first.getByRole('slider', { name: /Window hitsounds/ })).toHaveValue('0');
@@ -791,7 +797,7 @@ test('fifth popout controls its own skin and gain with synchronized stages and p
   const duration = await fifth.getByRole('slider', { name: 'Seek' }).getAttribute('max');
   for (const child of children)
     await expect(child.getByRole('slider', { name: 'Seek' })).toHaveValue(duration!);
-  await picker(fifth, 'Window skin').selectOption('original');
+  await windowSkin(fifth, 'Sky · osu!lazer');
   await expect(fifth.getByText(/Working preview · osu!lazer/)).toBeVisible();
   await expect(picker(fifth, 'Preview stage').locator('option[value="mods"]')).toHaveCount(0);
   await expect(picker(fifth, 'Preview stage').locator('option[value="results"]')).toHaveCount(0);

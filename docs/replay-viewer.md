@@ -35,7 +35,12 @@ The viewer and the **Search replays** sidebar entry share the search form. Press
 
 - **Score history** uses the shared import. Scan in Score Explorer after adding folders in Global Settings or when stable `Data/r` or lazer's linked recordings are out of date. Search evaluates the whole history before paging through matching files. Each request can examine 256 candidates and show up to 24 results. Continue past missing recordings with **Next**.
 - **Exported files** checks the configured stable `Replays` and lazer `exports` folders independently, without a score import. The first inventory runs in the background. Refresh after exporting, renaming or replacing files. File counts, header reads and retained metadata are bounded. The viewer reports incomplete inventories.
-- **All recordings** groups exports first and imported scores second. While the first inventory runs, you can already use the score history. When new results change page boundaries, browsing returns to page one. The same play can exist as a separate exported file and a history entry.
+- **All recordings** sorts exported files together with imported scores. While the first inventory runs, you can already use the score history. When the inventory or underlying ranking changes, browsing returns to page one. The same play can exist as a separate exported file and a history entry.
+
+**Sort by** orders the whole filtered search before paging. Newest played uses the UTC time of the play. Choose PP, misses, accuracy, highest combo, raw score or stars and use the arrow to reverse direction. Misses start low and other metrics start high. Missing values always follow verified ones, including zero. Ties use newest play and stable references within the snapshot. A raw score uses the recorded scoring system, so values can differ across clients. PP and stars use the same selected calculator and validated input as the cards. Changing sort resets the page and preserves filters. The selection stays with each search during the session and **Reset filters** restores newest played. Beatmap-only browsing hides the sort until you open recordings.
+
+Use `ReplayScope.order` with `Profile::search_scoped_replays`. Date search uses the indexed UTC prefix through the last complete second. Other orders reuse one profile-local ranking of up to 250,000 identifiers, keyed by the database observer, inventory, membership digest and filter. File checks still apply on every page. Never page by displayed count or sort a returned page in isolation.
+
 - The same [drop prompt](../modules/replay-viewer/src/DropPrompt.svelte) handles Studio and Replay Viewer in the main window. A single dropped recording opens a confirmation naming the file and destination. **Cancel** and Escape revoke the offer. New offers replace older ones. They expire after a minute. Only the native process holds the path.
 
 ## Preview performance and library settings
@@ -150,6 +155,8 @@ Keep the primary and comparison timelines separate. Check that a short recording
 In Toolbox, right-click an installed skin, use its overflow action, or press Shift+F10. **Edit in Skin Studio** passes the exact source and opaque ID to [Skin Studio](skin-studio.md). The active installed skin picker offers the same action. Returning preserves replay position. The editor opens a full working copy through the native import command. The filtered viewer cache cannot serve as an original. The Studio renderer enables illustrative Auto HUD data explicitly, while Replay Viewer continues to rely on recording evidence.
 
 ### Linked windows
+
+Open **New window skin** to search by name, author or client. Type several words in any order. Enter selects the first match and Escape keeps the old choice. **Pop out replay** opens the new preview. Existing window selectors and the picker inside each preview use the same search. Use [Performance](performance.md) to compare window draw rates and inspect a recorded session.
 
 Expand **Linked windows** to choose a new skin or adjust the mix. **Collapse** leaves every preview playing and keeps its settings. In the main workspace the playfield stays at 16:9 when the panel grows. Scroll the page to reach the timeline if the controls need more space.
 

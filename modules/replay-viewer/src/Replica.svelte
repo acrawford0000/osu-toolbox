@@ -4,10 +4,13 @@
   import { onMount, type Snippet } from 'svelte';
   import {
     PreviewWindow,
+    startDraw,
+    finishDraw,
     ReplayTransport,
     PreviewFrame,
     Note,
     Select,
+    SearchPicker,
     Checkbox,
   } from '@osu-toolbox/ui';
   import { paint } from './paint';
@@ -198,7 +201,9 @@
         state.time +
           state.rate * Math.max(0, performance.timeOrigin + performance.now() - state.at),
       );
+      const start = startDraw(ctx.canvas, look);
       paint(ctx, { ...selection, ...state, skin: look, time, previewHud: !!state.scene });
+      finishDraw(start);
       if (state.rate && time < state.end) raf = requestAnimationFrame(render);
     };
     // Clock corrections replace the pending frame rather than painting a second one.
@@ -229,8 +234,10 @@
         />
       {/if}
       {#if selection && choices.length}
-        <Select
+        <SearchPicker
           label="Window skin"
+          searchLabel="Search skins"
+          placeholder="Skin name, author or client…"
           compact
           options={choices}
           disabled={selection.busy}
