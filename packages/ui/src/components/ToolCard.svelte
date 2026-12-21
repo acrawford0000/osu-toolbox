@@ -12,7 +12,7 @@
     title: string;
     description: string;
     icon: IconName;
-    illustration?: 'scores' | 'chart' | 'timing' | 'atlas' | 'replay';
+    illustration?: 'scores' | 'chart' | 'timing' | 'atlas' | 'replay' | 'studio';
     actions: Snippet;
   } = $props();
 </script>
@@ -38,7 +38,35 @@
     fill="none"
     class="hidden w-[36%] max-w-md shrink-0 self-stretch text-primary @min-[26rem]:block"
   >
-    {#if illustration === 'replay'}
+    {#if illustration === 'studio'}
+      <g transform="rotate(-12 220 150)" stroke="currentColor">
+        {#each [0, 1, 2] as i (i)}
+          <rect
+            x={50 + i * 40}
+            y={82 - i * 19}
+            width="206"
+            height="181"
+            rx="22"
+            fill="var(--card)"
+            stroke-width="2"
+            opacity={0.45 + i * 0.27}
+          />
+        {/each}
+        <circle cx="233" cy="135" r="62" stroke-width="3" /><circle
+          cx="233"
+          cy="135"
+          r="45"
+          fill="currentColor"
+          opacity=".4"
+        />
+        <path
+          d="M270 159 288 219 305 196 334 188Z"
+          fill="currentColor"
+          stroke-linejoin="round"
+          stroke-width="6"
+        />
+      </g>
+    {:else if illustration === 'replay'}
       <g stroke="currentColor" stroke-linecap="round">
         <path
           d="M14 202 Q60 80 110 116 T270 94 Q324 23 392 86"

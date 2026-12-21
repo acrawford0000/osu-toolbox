@@ -7,7 +7,10 @@ fn main() -> tauri::Result<()> {
         .manage(score_bridge::managed::Managed::default())
         .manage(score_bridge::managed::verifier::Session::default())
         .manage(chart_bridge::Session::default())
-        .on_window_event(score_bridge::managed::viewer::on_window_event)
+        .on_window_event(|window, event| {
+            score_bridge::managed::viewer::on_window_event(window, event);
+            score_bridge::managed::skins::on_studio_window_event(window, event);
+        })
         .invoke_handler(api_bridge::with_connection![
             score_bridge::managed::viewer::viewer_open,
             score_bridge::managed::viewer::viewer_search,
@@ -24,6 +27,11 @@ fn main() -> tauri::Result<()> {
             score_bridge::managed::viewer::viewer_waveform,
             score_bridge::managed::viewer::viewer_drop,
             score_bridge::managed::skins::viewer_skin,
+            score_bridge::managed::skins::studio_import,
+            score_bridge::managed::skins::studio_assets,
+            score_bridge::managed::skins::studio_export,
+            score_bridge::managed::skins::studio_drop_active,
+            score_bridge::managed::skins::studio_drop,
             score_bridge::managed::score_storage,
             score_bridge::managed::score_adopt,
             score_bridge::managed::verifier::verifier_search,

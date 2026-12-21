@@ -1,11 +1,13 @@
 //! Read only the assets needed by Replay Viewer from selected and installed skins.
 mod assets;
 mod installed;
+mod studio;
 
 use super::{LOCAL_ONLY, PICKER_BUSY, Reply, archive, blocking};
 use assets::{BAD, ENTRIES, Files, LARGE, MAX};
 pub use installed::{InstalledSkin, InstalledSkins};
 use std::{collections::BTreeMap, fs, path::Path};
+pub use studio::*;
 use tauri::Window;
 use tauri_plugin_dialog::DialogExt;
 

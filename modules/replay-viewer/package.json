@@ -5,6 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/Program.svelte",
+    "./skin-layout": "./src/skin-layout.ts",
+    "./studio": "./src/studio.ts",
     "./desktop": "./src/model.ts"
   },
   "dependencies": {

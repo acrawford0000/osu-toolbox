@@ -18,6 +18,7 @@ export default defineConfig({
     'chart',
     'beatmap-explorer',
     'replay-viewer',
+    'skin-studio',
   ].map((app, index) => ({
     command:
       'pnpm --filter @osu-toolbox/' +

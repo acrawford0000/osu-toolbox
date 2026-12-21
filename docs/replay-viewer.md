@@ -66,3 +66,7 @@ Open **Compare** and choose a local file, score link or recorded attempt for B. 
 ## Verification
 
 See the [portable decoder tests and synthetic release measurements](../crates/osu-replay/README.md), [renderer tests](../tests/replay-renderer.spec.ts) and [two-host workflow tests](../tests/replay-viewer.spec.ts). Run `pnpm verify` for the project suite. The Playwright tests use synthetic IPC responses. Native commands and limits have separate Rust tests. Rerun native dialog, audio and replay checks on every target platform before release.
+
+## Skin Studio
+
+In Toolbox, right-click an installed skin, use its overflow action, or press Shift+F10. **Edit in Skin Studio** passes the exact source and opaque ID to [Skin Studio](skin-studio.md). The active installed skin picker offers the same action. Returning preserves replay position. The editor opens a full working copy through the native import command. The filtered viewer cache cannot serve as an original. The Studio renderer enables illustrative Auto HUD data explicitly, while Replay Viewer continues to rely on recording evidence.

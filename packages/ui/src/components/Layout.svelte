@@ -5,6 +5,13 @@
     children,
   }: {
     kind?:
+      | 'editor'
+      | 'strip'
+      | 'tiles'
+      | 'scroll'
+      | 'duo'
+      | 'small-grid'
+      | 'compact'
       | 'stack'
       | 'row'
       | 'actions'
@@ -39,6 +46,15 @@
 <div
   class={[
     'min-w-0',
+    kind === 'editor' &&
+      'grid grid-cols-1 min-[1240px]:grid-cols-[minmax(11rem,0.75fr)_minmax(26rem,3.6fr)_minmax(13rem,1fr)] gap-3 items-start max-[1239px]:[&>:nth-child(2)]:row-start-1',
+    kind === 'strip' && 'flex flex-wrap gap-2 rounded-xl bg-card border items-center px-3 py-2',
+    kind === 'tiles' && 'grid gap-2 grid-cols-[repeat(auto-fill,minmax(min(9rem,100%),1fr))]',
+    kind === 'scroll' &&
+      'grid gap-1 max-h-[55dvh] overflow-y-auto overflow-x-hidden pr-1 content-start',
+    kind === 'duo' && 'grid grid-cols-1 lg:grid-cols-2 gap-3',
+    kind === 'small-grid' && 'grid grid-cols-2 gap-2 items-end',
+    kind === 'compact' && 'grid gap-2 rounded-xl border p-3 bg-card content-start',
     kind === 'inspector' &&
       'grid grid-cols-1 min-[1024px]:grid-cols-[minmax(0,1.45fr)_minmax(21rem,1fr)] items-start gap-4',
     kind === 'details' &&

@@ -2,6 +2,7 @@
   import { onMount, untrack, onDestroy } from 'svelte';
   import {
     AppShell,
+    ContextAction,
     Button,
     Icon,
     Layout,
@@ -20,7 +21,7 @@
   import GlobalSettings from '@osu-toolbox/api-bridge/global';
   import { Player, save, type Page } from './player.svelte';
   import { modes, modText, stamp } from './review';
-  import type { Viewer, DropOffer } from './model';
+  import type { InstalledSkin, Viewer, DropOffer } from './model';
   import InstalledSkins from './InstalledSkins.svelte';
   import ReplaySearch from './ReplaySearch.svelte';
   import { ReplayFilters } from './library.svelte';
@@ -31,10 +32,12 @@
     visible = true,
     backToToolbox,
     watch,
+    editSkin,
   }: {
     viewer: Viewer;
     visible?: boolean;
     backToToolbox?: string;
+    editSkin?: (skin: InstalledSkin) => void;
     watch?: { id: string; online?: boolean };
   } = $props();
   const p = new Player(untrack(() => viewer));
@@ -176,14 +179,24 @@
   </Button>
 {/snippet}
 {#snippet skinPicker()}
-  <Select
-    label="Skin"
-    disabled={p.skinBusy}
-    compact
-    icon="Palette"
-    options={skinChoices}
-    bind:value={() => p.skinId, (v) => p.selectSkin(v)}
-  />
+  <ContextAction
+    label="Edit in Skin Studio"
+    scope={p.skin.installed ? p.skin.name + ' · osu!' + p.skin.installed.source : undefined}
+    action={editSkin && p.skin.installed
+      ? () => {
+          if (p.skin.installed) editSkin?.(p.skin.installed);
+        }
+      : undefined}
+  >
+    <Select
+      label="Skin"
+      disabled={p.skinBusy}
+      compact
+      icon="Palette"
+      options={skinChoices}
+      bind:value={() => p.skinId, (v) => p.selectSkin(v)}
+    />
+  </ContextAction>
 {/snippet}
 {#snippet back()}
   <Button variant="outline" onclick={() => go('viewer')}>
@@ -280,7 +293,7 @@
         </Note>
         {#each p.skin.warnings ?? [] as warning (warning)}<Note>{warning}</Note>{/each}
       </Panel>
-      <InstalledSkins {viewer} {p} filters={skinSearch} />
+      <InstalledSkins {editSkin} {viewer} {p} filters={skinSearch} />
     {:else if p.page === 'bookmarks'}
       <PageHeader
         title="Bookmarks"

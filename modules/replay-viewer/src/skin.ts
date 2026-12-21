@@ -40,7 +40,18 @@ function baseKey(file: string) {
   return file.replace(/(?:@2x)?\.[^.\/]+$/, '');
 }
 
-export async function parseSkin(files: SkinFiles, audio: AudioContext): Promise<Skin> {
+type DecodedSource<T> = { contents: string; media: T };
+type DecodedMedia = {
+  images: Map<string, DecodedSource<HTMLImageElement>>;
+  sounds: Map<string, DecodedSource<AudioBuffer>>;
+};
+const decodedMedia = new WeakMap<Skin, DecodedMedia>();
+
+export async function parseSkin(
+  files: SkinFiles,
+  audio: AudioContext,
+  previous?: { files: SkinFiles; skin: Skin },
+): Promise<Skin> {
   const entries = Object.entries(files).map(
     ([file, contents]) => [assetName(file), contents] as const,
   );
@@ -104,6 +115,11 @@ export async function parseSkin(files: SkinFiles, audio: AudioContext): Promise<
   const density: NonNullable<Skin['density']> = Object.create(null);
   const animations: NonNullable<Skin['animations']> = Object.create(null);
   const animationFrames = new Map<string, Map<number, HTMLImageElement>>();
+  const prior = previous && decodedMedia.get(previous.skin);
+  // Keep the identity of the decoded file (including its extension and @2x
+  // suffix). The preview's logical key alone can't distinguish variants or
+  // a lower-density fallback selected after a broken image.
+  const media: DecodedMedia = { images: new Map(), sounds: new Map() };
   // Prefer @2x; skip the standard copy after a successful decode.
   entries.sort(([a], [b]) => Number(b.includes('@2x.')) - Number(a.includes('@2x.')));
   let pixels = 0;
@@ -114,10 +130,14 @@ export async function parseSkin(files: SkinFiles, audio: AudioContext): Promise<
     const type = Object.hasOwn(imageTypes, ext) ? imageTypes[ext] : undefined;
     if (type) {
       if (images[key]) continue;
-      const image = new Image();
-      image.src = 'data:' + type + ';base64,' + content;
       try {
-        await image.decode();
+        const cached = prior?.images.get(file);
+        let image = cached?.contents === content ? cached.media : undefined;
+        if (!image) {
+          image = new Image();
+          image.src = 'data:' + type + ';base64,' + content;
+          await image.decode();
+        }
         if (pixels + image.naturalWidth * image.naturalHeight > 32_000_000) {
           warnings.add('Some images exceeded the decoded pixel budget.');
           continue;
@@ -125,6 +145,7 @@ export async function parseSkin(files: SkinFiles, audio: AudioContext): Promise<
         pixels += image.naturalWidth * image.naturalHeight;
         images[key] = image;
         density[key] = /@2x\.[^.]+$/.test(file) ? 2 : 1;
+        media.images.set(file, { contents: content, media: image });
         const frame = /^(sliderb)(\d{1,4})$/.exec(key) ?? /^(.*)-(\d{1,4})$/.exec(key);
         if (frame) {
           const name = frame[1]!;
@@ -137,7 +158,11 @@ export async function parseSkin(files: SkinFiles, audio: AudioContext): Promise<
     } else if (/\.(ogg|wav|mp3)$/.test(file)) {
       if (sounds[key]) continue;
       try {
-        const sound = await audio.decodeAudioData(decode(content).buffer);
+        const cached = prior?.sounds.get(file);
+        const sound =
+          cached?.contents === content && cached.media.sampleRate === audio.sampleRate
+            ? cached.media
+            : await audio.decodeAudioData(decode(content).buffer);
         const values = sound.length * sound.numberOfChannels;
         if (
           sound.duration <= 5 &&
@@ -146,6 +171,7 @@ export async function parseSkin(files: SkinFiles, audio: AudioContext): Promise<
         ) {
           sounds[key] = sound;
           audioValues += values;
+          media.sounds.set(file, { contents: content, media: sound });
         } else {
           warnings.add('Some sounds exceeded the decoded audio budget.');
         }
@@ -173,7 +199,7 @@ export async function parseSkin(files: SkinFiles, audio: AudioContext): Promise<
   const base = lazer?.base;
   const fallback =
     base && base in baseColors ? baseColors[base as keyof typeof baseColors] : undefined;
-  return {
+  const skin: Skin = {
     name,
     images,
     sounds,
@@ -185,6 +211,8 @@ export async function parseSkin(files: SkinFiles, audio: AudioContext): Promise<
     lazer,
     warnings: [...warnings],
   };
+  decodedMedia.set(skin, media);
+  return skin;
 }
 
 /** Select a frame by map time so pausing and seeking give the same result. */

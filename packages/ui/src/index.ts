@@ -56,3 +56,8 @@ export { default as SplitCollection } from './components/SplitCollection.svelte'
 export { default as MediaRow } from './components/MediaRow.svelte';
 export { default as MediaControl } from './components/MediaControl.svelte';
 export { default as ReplayWorkspace } from './components/ReplayWorkspace.svelte';
+
+export { default as ContextAction } from './components/ContextAction.svelte';
+export { default as PreviewFrame } from './components/PreviewFrame.svelte';
+export { default as TextEditor } from './components/TextEditor.svelte';
+export { default as AssetTile } from './components/AssetTile.svelte';

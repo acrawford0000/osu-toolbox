@@ -123,3 +123,7 @@ Use `ConnectionGraph` for a selected item and its strongest relationships. Give 
 ## Replay and media controls
 
 Use `ReplayWorkspace` for an interactive canvas paired with a persistent time range, markers, transport actions and optional inspection or comparison panes. Event selection remains independent of the playhead. The module supplies frames, seek policy, labels and domain actions. Use `MediaControl` for volume, size and color controls with an accessible name and visible value. See Playback and timeline controls in the Patterns showcase.
+
+### Asset editing
+
+Use `ContextAction` for an additional right-click or Shift+F10 action on a control. Provide the same destination in the library. Use `AssetTile` for image, sample, or HUD choices with a name and source detail. `TextEditor` edits plain configuration text. `PreviewFrame` constrains canvases to an explicit ratio and shares normalized positioning, keyboard nudges and optional comparison split controls. Draw presentation data from the app renderer. Keep controls and layout in the UI package. Use `Layout` with editor, compact, strip, scroll, tiles, small-grid and duo variants.

@@ -249,7 +249,7 @@ const argonMain = [
   part('ArgonKeyCounterDisplay', bottomRight, { offset: [-36, -66] }),
 ];
 
-function hudDefaults(base: LazerSkin['base'], mode?: number) {
+export function hudDefaults(base: LazerSkin['base'], mode?: number) {
   const argon = base === 'argon' || base === 'argon-pro';
   if (mode === undefined) return argon ? argonMain : classicMain;
   if (argon) {

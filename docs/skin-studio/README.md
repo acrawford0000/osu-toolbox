@@ -1,5 +1,7 @@
 # Skin Studio research
 
+See [the app guide](../skin-studio.md) for implemented behavior, verification and remaining compatibility checks.
+
 This is a design and compatibility reference for a future Toolbox app. It covers the in-game editor, the components available to lazer layouts and the more limited placement settings that stable can save.
 
 | Goal                             | Reference                                                                                                                                                                                |
@@ -8,9 +10,11 @@ This is a design and compatibility reference for a future Toolbox app. It covers
 | Find a component or its artwork  | [Element catalog](elements.md) with 65 source candidates, their data dependencies, placement restrictions and pinned references to drawables and art. A specific screen offers a subset. |
 | Determine what a drag can export | [Stable editing and compatibility](stable.md) with a health-bar example, mania positioning keys, asset families and validation.                                                          |
 
-## Workspace proposals awaiting selection
+## Chosen workspace
 
-The workflow and component reviews favor a shared app shell, a persistent client label, independent export target, visible draft state and the Replay Viewer transport. The three proposals use Afterglow by Nori on osu!lazer at the same point in a replay. Compare the layout options before implementing the editor.
+The user approved the three layouts together. [A](A.png) is the editor, [B](B.png) is playtest, and [C](C.png) compares two skins on one timeline. The user added a draggable wipe, a full mode-aware library with donor previews, new stable or lazer projects, editable configuration and audio, custom image placement, interactive song selection, and resumable drafts. Keep the draft and player alive through navigation. Use the same search and drawing pipeline as Replay Viewer. The workflow review favored one clock, one selection and one draft. The component review calls for shared controls with a dedicated ratio-preserving viewport. Never save the lossy viewer preview in place of source files.
+
+The workflow and component reviews favor a shared app shell, a persistent client label, independent export target, visible draft state and the Replay Viewer transport. The three proposals use Afterglow by Nori on osu!lazer at the same point in a replay. These are the visual references for implementation.
 
 - [A · Canvas and layers](A.png) keeps the layer list, fixed-ratio preview and properties visible for precise edits.
 - [B · Playtest](B.png) gives playback the most space. The selected layer has quick controls below the timeline.
@@ -22,7 +26,7 @@ See the [Replay Viewer context menu](replay-skin-edit.png) and [stable artwork p
 
 On an installed skin row or the active skin trigger, right-click or use Shift+F10 or the visible overflow menu, then **Edit**. Use an accessible shared menu and restore focus on Escape. An individual option in a native select is an unreliable context-menu target. Keep the current client visible in the trigger and list. Pass the exact opaque installation-scoped ID and source, never the name, path or UI index. Two copies of Afterglow in stable and lazer must open distinct drafts. Resolve the ID again against the current installation. A stale ID should offer a refresh, with no fallback to a different copy. An imported file or older cached asset needs explicit import or source selection.
 
-Open a working copy, retain the current replay, skin and playhead, and offer a direct way back. Support the same action for keyboard users. Validate the client badge after a mode change and restart, plus the return path with a missing installation. Until a workspace is selected the live viewer stores this identity but has no editor destination.
+Open a working copy, retain the current replay, skin and playhead, and offer a direct way back. Support the same action for keyboard users. Validate the client badge after a mode change and restart, plus the return path with a missing installation. The viewer passes the selected identity to the editor in Toolbox.
 
 The UI review identified layer visibility and ordering as important in the comparison view, so C also includes **Layers**. Player reports of [editor scaling](https://github.com/ppy/osu/issues/25628) and [aspect differences](https://github.com/ppy/osu/discussions/14887) inform the fitting checks below.
 

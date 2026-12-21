@@ -1,5 +1,7 @@
 # osu! Toolbox
 
+[Skin Studio](docs/skin-studio.md) edits working copies of stable and lazer skins. Open it from Tools or an installed Replay Viewer skin to preview, mix, favorite and export assets.
+
 [Replay Viewer](docs/replay-viewer.md) plays stable and lazer replays locally. Choose **Open Replay Viewer** or **Watch replay** in a score’s details. Open **Compare** to load a second attempt on the same map. Both cursors follow one playhead, with separate colors and trails.
 
 [Beatmap Explorer](docs/beatmap-explorer.md) maps every indexed difficulty, including unplayed maps. Select **Open Beatmap Explorer**. If the index is empty or predates mode and set detection, choose **Refresh library** once. Select a circle and open the difficulty count to inspect its mapset. Search with **/** or switch to **List** for an exact match. **Analyze local maps** optionally estimates missing gameplay tags.

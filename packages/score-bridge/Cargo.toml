@@ -13,6 +13,8 @@ layer = "ipc"
 toolbox-storage = { path = "../../crates/toolbox-storage" }
 opener = "0.9"
 base64 = "0.22"
+encoding_rs = "0.8.44"
+same-file = "1.0"
 imagesize = { version = "0.15", default-features = false, features = ["jpeg", "png", "webp"] }
 verifier-core = { path = "../../crates/verifier-core" }
 osu-media = { path = "../../crates/osu-media" }

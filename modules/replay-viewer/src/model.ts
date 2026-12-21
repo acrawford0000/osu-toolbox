@@ -69,6 +69,7 @@ export type Skin = {
   warnings?: string[];
 };
 export type PaintView = {
+  previewHud?: boolean;
   replay: Replay;
   second: Replay | null;
   map: Beatmap;

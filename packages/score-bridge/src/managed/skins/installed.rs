@@ -102,6 +102,33 @@ pub(super) async fn list(window: Window) -> Reply<InstalledSkins> {
 }
 
 pub(super) async fn load_id(window: Window, id: String) -> Reply<Files> {
+    resolve_id(window, id, load_registered).await
+}
+
+pub(super) async fn load_studio_id(window: Window, id: String) -> Reply<Files> {
+    resolve_id(window, id, |source, key| {
+        let root = Path::new(&source.root);
+        match source.kind.as_str() {
+            "stable" => {
+                let entry = stable_entry(root, key)?;
+                if entry.folder {
+                    super::studio::load_folder(&entry.path)
+                } else {
+                    super::studio::load(&entry.path, false)
+                }
+            }
+            "lazer" => super::studio::load_lazer(root, manifest(root, key)?),
+            _ => Err(STALE),
+        }
+    })
+    .await
+}
+
+async fn resolve_id(
+    window: Window,
+    id: String,
+    read: impl FnOnce(&GameSource, &str) -> Reply<Files> + Send + 'static,
+) -> Reply<Files> {
     folders(window, move |registry, _, _| {
         let _lock = READING.try_lock().map_err(|_| BUSY)?;
         if id.len() > 112 {
@@ -114,7 +141,10 @@ pub(super) async fn load_id(window: Window, id: String) -> Reply<Files> {
             .into_iter()
             .find(|source| source.id() == scope)
             .ok_or(STALE)?;
-        load_registered(&source, key)
+        if !osu_media::pinned_directory(Path::new(&source.root)) {
+            return Err(STALE);
+        }
+        read(&source, key)
     })
     .await
 }
@@ -126,29 +156,37 @@ fn load_registered(source: &GameSource, key: &str) -> Reply<Files> {
     }
     match source.kind.as_str() {
         "stable" => {
-            let entry = stable(root)?
-                .into_iter()
-                .find(|entry| stable_key(&entry.path) == key)
-                .ok_or(STALE)?;
-            let base = root.join("Skins");
+            let entry = stable_entry(root, key)?;
             if entry.folder {
-                if !osu_media::pinned_directory(&entry.path) {
-                    return Err(STALE);
-                }
                 return super::load_folder(&entry.path);
             }
-            let path = osu_media::safe_file(&base, &entry.path).ok_or(STALE)?;
-            load(&path, false)
+            load(&entry.path, false)
         }
-        "lazer" => {
-            let deadline = Instant::now() + READ_TIME;
-            let manifest = osu_lazer::skin_manifest(root, key, || Instant::now() >= deadline)
-                .map_err(|_| UNREADABLE)?
-                .ok_or(STALE)?;
-            load_lazer(root, manifest)
-        }
+        "lazer" => load_lazer(root, manifest(root, key)?),
         _ => Err(STALE),
     }
+}
+
+fn stable_entry(root: &Path, key: &str) -> Reply<StableSkin> {
+    let mut entry = stable(root)?
+        .into_iter()
+        .find(|entry| stable_key(&entry.path) == key)
+        .ok_or(STALE)?;
+    if entry.folder {
+        if !osu_media::pinned_directory(&entry.path) {
+            return Err(STALE);
+        }
+    } else {
+        entry.path = osu_media::safe_file(&root.join("Skins"), &entry.path).ok_or(STALE)?;
+    }
+    Ok(entry)
+}
+
+fn manifest(root: &Path, key: &str) -> Reply<Vec<osu_lazer::NamedFile>> {
+    let deadline = Instant::now() + READ_TIME;
+    osu_lazer::skin_manifest(root, key, || Instant::now() >= deadline)
+        .map_err(|_| UNREADABLE)?
+        .ok_or(STALE)
 }
 
 fn load_lazer(root: &Path, manifest: Vec<osu_lazer::NamedFile>) -> Reply<Files> {

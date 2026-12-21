@@ -4,6 +4,7 @@
   "type": "module",
   "exports": "./src/index.ts",
   "dependencies": {
+    "@osu-toolbox/module-skin-studio": "workspace:*",
     "@osu-toolbox/module-replay-viewer": "workspace:*",
     "@osu-toolbox/module-mapset-verifier": "workspace:*",
     "@tauri-apps/api": "2.13.0",

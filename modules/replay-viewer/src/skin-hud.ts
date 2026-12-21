@@ -349,7 +349,9 @@ export function recordedHealth(replay: Replay, time: number) {
 
 function replayHealth(s: Scene) {
   return (
-    recordedHealth(s.replay, s.time) ?? (s.time < (s.map.objects[0]?.time ?? 0) ? 1 : undefined)
+    recordedHealth(s.replay, s.time) ??
+    (s.previewHud ? 0.72 + 0.22 * Math.sin(s.time / 2000) : undefined) ??
+    (s.time < (s.map.objects[0]?.time ?? 0) ? 1 : undefined)
   );
 }
 
@@ -509,7 +511,7 @@ function local(s: Scene, d: Drawable, results: Judgement[], end: number, area: S
   const bpm = Math.round((60_000 * replay.rate) / (timingAt(map, s.time)?.beatLength ?? 1000));
   const name = d.name;
   if (name === 'SkinnableSprite') {
-    const img = skinImage(skin, string(d.settings.sprite_name));
+    const img = skinImage(skin, string(d.settings.sprite_name, 1024));
     if (!img) return;
     const w = d.width ?? img.width,
       h = d.height ?? (img.height * w) / img.width;
@@ -561,6 +563,13 @@ function local(s: Scene, d: Drawable, results: Judgement[], end: number, area: S
     const health = replayHealth(s);
     const fill = animated(skin, 'scorebar-colour', s.time);
     const first = skinImage(skin, 'scorebar-colour-0') ?? skinImage(skin, 'scorebar-colour');
+    if (s.previewHud && (!fill || !first) && health !== undefined) {
+      const x = 10 - d.origin[0] * width,
+        y = 14 - d.origin[1] * height;
+      rect(ctx, x, y, width, 10, 5, '#10162c');
+      rect(ctx, x, y, width * health, 10, 5, skin.colors[0] ?? '#ef9abe');
+      return;
+    }
     if (health === undefined || !fill || !first) return;
     const fixed = skinImage(skin, 'scorebar-marker');
     const scaleX = background?.width ? width / background.width : 1;
@@ -669,15 +678,18 @@ function local(s: Scene, d: Drawable, results: Judgement[], end: number, area: S
       digits(s, d, skin.legacy?.scoreFont ?? 'score', value, 31);
     } else paintText(s, d, value, 19);
   } else if (name.endsWith('ScoreCounter')) {
-    if (replay.auto) return;
+    if (replay.auto && !s.previewHud) return;
     // The final score is recorded. Intermediate progress estimates are labelled.
     const done = s.time >= (replay.frames.at(-1)?.[0] ?? 0);
-    const estimate = !done && !!current;
-    const score = done
-      ? replay.score
-      : current
-        ? Math.round((replay.score * current.value) / Math.max(1, results.at(-1)!.value))
-        : 0;
+    const estimate = !replay.auto && !done && !!current;
+    const score =
+      replay.auto && s.previewHud
+        ? Math.round(1000000 * Math.min(1, s.time / Math.max(1, replay.frames.at(-1)?.[0] ?? 1)))
+        : done
+          ? replay.score
+          : current
+            ? Math.round((replay.score * current.value) / Math.max(1, results.at(-1)!.value))
+            : 0;
     const value = String(score).padStart(replay.version >= 30_000_000 ? 6 : 8, '0');
     if (name === 'LegacyScoreCounter') {
       ctx.translate(10 * (1 - 2 * d.origin[0]), 0);

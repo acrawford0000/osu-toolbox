@@ -125,7 +125,10 @@ export class Player {
   private mediaHash = '';
   private bookmarkKey = '';
   private viewer: Viewer;
-  constructor(viewer: Viewer) {
+  constructor(
+    viewer: Viewer,
+    private readonly manageSkins = true,
+  ) {
     this.viewer = viewer;
   }
   private skinGeneration = 0;
@@ -258,7 +261,7 @@ export class Player {
             this.notice = 'This skin will be available for this session only.';
           });
         }
-      } else if (previousMode !== replay.mode) void this.initSkins();
+      } else if (this.manageSkins && previousMode !== replay.mode) void this.initSkins();
       this.pendingSkin = undefined;
       if (!same || this.mediaHash !== replay.hash) void this.fetchMedia();
     } catch (e) {
@@ -293,7 +296,7 @@ export class Player {
     if (this.background) URL.revokeObjectURL(this.background);
     this.background = '';
     this.mediaHash = '';
-    if (!this.replay || !this.map) return;
+    if (!this.replay || !this.map || this.replay.hash.startsWith('demo:')) return;
     const hash = this.replay.hash,
       offset = this.map.offset;
     this.mediaHash = hash;

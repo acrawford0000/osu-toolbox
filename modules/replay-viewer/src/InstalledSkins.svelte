@@ -1,14 +1,29 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Button, Icon, Layout, Note, Pager, Panel, SearchField, Select } from '@osu-toolbox/ui';
+  import {
+    ContextAction,
+    Button,
+    Icon,
+    Layout,
+    Note,
+    Pager,
+    Panel,
+    SearchField,
+    Select,
+  } from '@osu-toolbox/ui';
   import type { InstalledSkin, Viewer } from './model';
   import { message, type Player } from './player.svelte';
   let {
     viewer,
     p,
     filters,
-  }: { viewer: Viewer; p: Player; filters: { query: string; source: string; page: number } } =
-    $props();
+    editSkin,
+  }: {
+    editSkin?: (skin: InstalledSkin) => void;
+    viewer: Viewer;
+    p: Player;
+    filters: { query: string; source: string; page: number };
+  } = $props();
   let list = $state.raw<InstalledSkin[]>([]);
   let unavailable = $state(0);
   let pending = $state(true);
@@ -86,13 +101,20 @@
       </Note>{/if}
     <Layout kind="tight">
       {#each matches.slice(filters.page * size, (filters.page + 1) * size) as skin (skin.id)}
-        <Button
-          variant="row"
-          disabled={p.skinBusy}
-          onclick={() => p.importSkin(() => viewer.installedSkin(skin.id), skin)}
+        <ContextAction
+          label="Edit in Skin Studio"
+          scope={skin.name + ' · osu!' + skin.source}
+          action={editSkin ? () => editSkin?.(skin) : undefined}
         >
-          <Icon name="Palette" />{skin.name}{skin.author ? ' · ' + skin.author : ''} · osu!{skin.source}
-        </Button>
+          <Button
+            variant="row"
+            size="auto"
+            disabled={p.skinBusy}
+            onclick={() => p.importSkin(() => viewer.installedSkin(skin.id), skin)}
+          >
+            <Icon name="Palette" />{skin.name}{skin.author ? ' · ' + skin.author : ''} · osu!{skin.source}
+          </Button>
+        </ContextAction>
       {:else}
         <Note live>
           {list.length

@@ -1,0 +1,644 @@
+import { decodeSkinText, encodeSkinText, skinPath, type SkinAssets } from './layout-text.ts';
+import { inheritedDrawables } from './layout-defaults.ts';
+
+export type LayoutScene = 'hud' | 'playfield' | 'song-select' | 'results';
+export type LayoutScope = 'global' | 'osu' | 'taiko' | 'fruits' | 'mania';
+type Json = Record<string, unknown>;
+
+const scenes: Record<LayoutScene, string> = {
+  hud: 'MainHUDComponents.json',
+  playfield: 'Playfield.json',
+  'song-select': 'SongSelect.json',
+  results: 'Results.json',
+};
+const modes = ['osu', 'taiko', 'fruits', 'mania'] as const;
+const anchorFlags = {
+  TopLeft: 9,
+  TopCentre: 17,
+  TopRight: 33,
+  CentreLeft: 10,
+  Centre: 18,
+  CentreRight: 34,
+  BottomLeft: 12,
+  BottomCentre: 20,
+  BottomRight: 36,
+};
+type Anchor = keyof typeof anchorFlags;
+export const anchors: Anchor[] = Object.keys(anchorFlags) as Anchor[];
+
+export type Layer = {
+  id: string;
+  parentId?: string;
+  name: string;
+  x: number;
+  y: number;
+  scale: number;
+  scaleX: number;
+  scaleY: number;
+  rotation: number;
+  anchor: string;
+  origin: string;
+  width?: number;
+  height?: number;
+  opacity: number;
+  color: string;
+  text: string;
+  image?: string;
+  scope: LayoutScope;
+  fixed: boolean;
+  inherited: boolean;
+  movable: boolean;
+  resizableWidth: boolean;
+  resizableHeight: boolean;
+  canEditColor: boolean;
+  canEditOpacity: boolean;
+};
+
+type LayoutEdit = Partial<Layer> | 'delete' | 'up' | 'down' | 'duplicate';
+type Placement = {
+  scene?: LayoutScene;
+  scope?: LayoutScope;
+  x?: number;
+  y?: number;
+};
+
+function scopeFor(mode: number): LayoutScope {
+  return modes[mode] ?? 'osu';
+}
+
+function modeIndex(scope: LayoutScope): number | undefined {
+  return scope === 'global' ? undefined : modes.indexOf(scope);
+}
+
+function object(value: unknown): value is Json {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function finite(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function string(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback;
+}
+
+function clamp(value: unknown, fallback: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, finite(value, fallback)));
+}
+
+function vector(raw: unknown, fallback: number): [number, number] {
+  const data = object(raw) ? raw : {};
+  return [finite(data.X ?? data.x, fallback), finite(data.Y ?? data.y, fallback)];
+}
+
+function writeVector(raw: unknown, x: number, y: number): Json {
+  const data = object(raw) ? { ...raw } : {};
+  const first = Object.hasOwn(data, 'x') && !Object.hasOwn(data, 'X') ? 'x' : 'X';
+  const second = Object.hasOwn(data, 'y') && !Object.hasOwn(data, 'Y') ? 'y' : 'Y';
+  data[first] = x;
+  data[second] = y;
+  return data;
+}
+
+function anchorKey(value: unknown): Anchor {
+  return (
+    anchors.find((anchor) =>
+      typeof value === 'number' ? anchorFlags[anchor] === value : anchor.toLowerCase() === value,
+    ) ?? 'TopLeft'
+  );
+}
+
+function anchorValue(value: unknown): number {
+  return anchorFlags[anchorKey(typeof value === 'string' ? value.toLowerCase() : value)];
+}
+
+/** Get the fraction of the attached container where the anchor is placed. */
+export function anchorPoint(anchor: string): [number, number] {
+  const flags = anchorValue(anchor);
+  return [flags & 32 ? 1 : flags & 16 ? 0.5 : 0, flags & 4 ? 1 : flags & 2 ? 0.5 : 0];
+}
+
+function drawableName(drawable: Json): string {
+  return string(drawable.Type).split(',', 1)[0]?.split('.').at(-1) || 'Unknown element';
+}
+
+function colorValue(raw: unknown): string {
+  const value = string(raw).trim();
+  if (/^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(value)) return value;
+  const channels = value.split(',').map((channel) => channel.trim());
+  if (
+    (channels.length === 3 || channels.length === 4) &&
+    channels.every((channel) => /^\d{1,3}$/.test(channel) && Number(channel) <= 255)
+  )
+    return '#' + channels.map((channel) => Number(channel).toString(16).padStart(2, '0')).join('');
+  return '#ffffff';
+}
+
+function readMetadata(files: SkinAssets): unknown {
+  const key = skinPath(files, 'skininfo.json');
+  if (!key) return undefined;
+  try {
+    return JSON.parse(decodeSkinText(files[key]!));
+  } catch {
+    return undefined;
+  }
+}
+
+function readLayout(files: SkinAssets, scene: LayoutScene) {
+  const key = skinPath(files, scenes[scene]) ?? scenes[scene];
+  const encoded = files[key];
+  if (encoded === undefined) return { key, root: { Version: 1 }, entries: {} as Json };
+  try {
+    // Version zero was stored as an unwrapped array. Preserve its version so
+    // lazer can still migrate old global combo counters to ruleset scopes.
+    const value: unknown = JSON.parse(decodeSkinText(encoded));
+    if (Array.isArray(value))
+      return { key, root: { Version: 0 }, entries: { global: value } as Json };
+    if (object(value) && object(value.DrawableInfo))
+      return { key, root: value, entries: value.DrawableInfo };
+  } catch {
+    // Use the same repair prompt for malformed JSON or unsupported encoding.
+  }
+  throw Error('This skin layout could not be read. Repair or replace its JSON before editing.');
+}
+
+function source(entries: Json, scope: LayoutScope): string {
+  if (scope === 'fruits' && !Object.hasOwn(entries, scope) && Array.isArray(entries.catch))
+    return 'catch';
+  return scope;
+}
+
+function sequence(
+  files: SkinAssets,
+  scene: LayoutScene,
+  entries: Json,
+  scope: LayoutScope,
+): {
+  draws: unknown[];
+  inherited: boolean;
+} {
+  const raw = entries[source(entries, scope)];
+  if (Array.isArray(raw)) return { draws: raw, inherited: false };
+  return {
+    draws: scene === 'hud' ? inheritedDrawables(readMetadata(files), modeIndex(scope)) : [],
+    inherited: true,
+  };
+}
+
+function saveLayout(
+  files: SkinAssets,
+  data: ReturnType<typeof readLayout>,
+  scope: LayoutScope,
+  draws: unknown[],
+) {
+  const key = source(data.entries, scope);
+  const result = {
+    ...data.root,
+    DrawableInfo: { ...data.entries, [key]: draws },
+  };
+  return {
+    ...files,
+    [data.key]: encodeSkinText(JSON.stringify(result, null, 2) + '\n', files[data.key]),
+  };
+}
+
+/** Read native element transforms while keeping original records in the draft. */
+export function layers(files: SkinAssets, mode: number, scene: LayoutScene = 'hud'): Layer[] {
+  let data: ReturnType<typeof readLayout>;
+  try {
+    data = readLayout(files, scene);
+  } catch {
+    return [];
+  }
+  const result: Layer[] = [];
+  function collect(
+    draws: unknown[],
+    scope: LayoutScope,
+    inherited: boolean,
+    prefix: string,
+    depth: number,
+    parentId?: string,
+  ) {
+    if (depth > 12) return;
+    for (const [i, value] of draws.entries()) {
+      if (result.length >= 4096) return;
+      if (!object(value)) continue;
+      const name = drawableName(value);
+      const id = prefix + i;
+      const settings = object(value.Settings) ? value.Settings : {};
+      const [x, y] = vector(value.Position, 0);
+      const [scaleX, scaleY] = vector(value.Scale, 1);
+      result.push({
+        id,
+        name,
+        x,
+        y,
+        scale: scaleX,
+        scaleX,
+        scaleY,
+        rotation: finite(value.Rotation, 0),
+        anchor: anchorKey(
+          typeof value.Anchor === 'string' ? value.Anchor.toLowerCase() : value.Anchor,
+        ),
+        origin: anchorKey(
+          typeof value.Origin === 'string' ? value.Origin.toLowerCase() : value.Origin,
+        ),
+        width: finite(value.Width, 0) || undefined,
+        height: finite(value.Height, 0) || undefined,
+        opacity: clamp(settings.opacity, 1, 0.01, 1),
+        color: colorValue(settings.text_colour ?? settings.accent_colour),
+        text: string(settings.text),
+        image: string(settings.sprite_name) || undefined,
+        fixed: value.UsesFixedAnchor === true,
+        movable: name !== 'ArgonResultsFooter',
+        resizableWidth: canResizeWidth(name, value),
+        resizableHeight: canResizeHeight(name, value),
+        canEditColor: Object.hasOwn(colorSettings, name),
+        canEditOpacity: opacitySettings.has(name),
+        scope,
+        inherited,
+        parentId,
+      });
+      if (Array.isArray(value.Children))
+        collect(value.Children, scope, inherited, id + '.', depth + 1, id);
+    }
+  }
+  for (const scope of ['global', scopeFor(mode)] as const) {
+    const dataScope = sequence(files, scene, data.entries, scope);
+    collect(dataScope.draws, scope, dataScope.inherited, scope + ':', 0);
+  }
+  return result;
+}
+
+const colorSettings: Record<string, string> = {
+  BoxElement: 'accent_colour',
+  ArgonWedgePiece: 'accent_colour',
+  DefaultSongProgress: 'accent_colour',
+  ArgonSongProgress: 'accent_colour',
+  TextElement: 'text_colour',
+  BeatmapAttributeText: 'text_colour',
+};
+const opacitySettings = new Set(['BoxElement', 'SkinnableSprite']);
+
+function canResizeWidth(name: string, value: Json): boolean {
+  if (name === 'SkinnableSprite' || name.endsWith('Text') || name === 'TextElement') return false;
+  return (
+    ['BoxElement', 'ArgonWedgePiece', 'ArgonHealthDisplay'].includes(name) ||
+    typeof value.Width === 'number'
+  );
+}
+
+function canResizeHeight(name: string, value: Json): boolean {
+  if (
+    name === 'SkinnableSprite' ||
+    name.endsWith('Text') ||
+    name === 'TextElement' ||
+    name === 'ArgonHealthDisplay' ||
+    name.endsWith('SongProgress')
+  )
+    return false;
+  return ['BoxElement', 'ArgonWedgePiece'].includes(name) || typeof value.Height === 'number';
+}
+
+function applyPatch(raw: Json, patch: Partial<Layer>): Json {
+  const result = { ...raw };
+  const name = drawableName(raw);
+  if (name !== 'ArgonResultsFooter') {
+    if (patch.x !== undefined || patch.y !== undefined) {
+      const [x, y] = vector(raw.Position, 0);
+      result.Position = writeVector(
+        raw.Position,
+        patch.x === undefined ? x : clamp(patch.x, x, -4096, 4096),
+        patch.y === undefined ? y : clamp(patch.y, y, -4096, 4096),
+      );
+    }
+    if (patch.scale !== undefined || patch.scaleX !== undefined || patch.scaleY !== undefined) {
+      const [x, y] = vector(raw.Scale, 1);
+      const nextX = patch.scaleX ?? patch.scale;
+      const nextY = patch.scaleY ?? patch.scale;
+      result.Scale = writeVector(
+        raw.Scale,
+        nextX === undefined ? x : clamp(nextX, x, -100, 100),
+        nextY === undefined ? y : clamp(nextY, y, -100, 100),
+      );
+    }
+    if (patch.rotation !== undefined) result.Rotation = clamp(patch.rotation, 0, -360, 360);
+    if (Object.hasOwn(patch, 'width') && canResizeWidth(name, raw))
+      result.Width = patch.width === undefined ? null : clamp(patch.width, 1, 1, 4096);
+    if (Object.hasOwn(patch, 'height') && canResizeHeight(name, raw))
+      result.Height = patch.height === undefined ? null : clamp(patch.height, 1, 1, 4096);
+  }
+  if (patch.anchor !== undefined) result.Anchor = anchorValue(patch.anchor);
+  if (patch.origin !== undefined) result.Origin = anchorValue(patch.origin);
+  if (patch.fixed !== undefined) result.UsesFixedAnchor = patch.fixed;
+  const settings = object(raw.Settings) ? { ...raw.Settings } : {};
+  if (patch.opacity !== undefined && opacitySettings.has(name))
+    settings.opacity = clamp(patch.opacity, 1, 0.01, 1);
+  const colorName = Object.hasOwn(colorSettings, name) ? colorSettings[name] : undefined;
+  if (patch.color !== undefined && colorName) settings[colorName] = colorValue(patch.color);
+  if (patch.text !== undefined && name === 'TextElement') settings.text = patch.text.slice(0, 1024);
+  if (patch.image !== undefined && name === 'SkinnableSprite')
+    settings.sprite_name = patch.image.slice(0, 1024);
+  if (Object.keys(settings).length > 0 || Object.hasOwn(raw, 'Settings'))
+    result.Settings = settings;
+  return result;
+}
+
+function edit(
+  draws: unknown[],
+  indices: number[],
+  patch: LayoutEdit,
+  depth = 0,
+): unknown[] | undefined {
+  const index = indices[depth];
+  if (index === undefined) return;
+  const entry = draws[index];
+  if (!object(entry)) return;
+  const result = draws.slice();
+  if (indices.length > depth + 1) {
+    if (!Array.isArray(entry.Children)) return;
+    const children = edit(entry.Children, indices, patch, depth + 1);
+    if (!children) return;
+    result[index] = { ...entry, Children: children };
+  } else if (patch === 'delete') result.splice(index, 1);
+  else if (patch === 'duplicate') result.splice(index + 1, 0, entry);
+  else if (patch === 'up' || patch === 'down') {
+    const neighbor = index + (patch === 'up' ? -1 : 1);
+    if (neighbor < 0 || neighbor >= draws.length) return;
+    [result[neighbor], result[index]] = [entry, result[neighbor]];
+  } else result[index] = applyPatch(entry, patch);
+  return result;
+}
+
+function layerAddress(
+  mode: number,
+  id: string,
+): { scope: LayoutScope; indices: number[] } | undefined {
+  const match = /^(global|osu|taiko|fruits|mania):(\d+(?:\.\d+)*)$/.exec(id);
+  if (!match || (match[1] !== 'global' && match[1] !== scopeFor(mode))) return;
+  const indices = match[2]!.split('.').map(Number);
+  if (indices.length <= 13) return { scope: match[1] as LayoutScope, indices };
+}
+
+/** Edit a single element or move it within its attachment. Untouched scopes and
+ * unknown properties stay in the serialized document. */
+export function changeLayer(
+  files: SkinAssets,
+  mode: number,
+  id: string,
+  patch: LayoutEdit,
+  scene: LayoutScene = 'hud',
+): SkinAssets {
+  const data = readLayout(files, scene);
+  const address = layerAddress(mode, id);
+  if (!address) return files;
+  const { scope, indices } = address;
+  const { draws } = sequence(files, scene, data.entries, scope);
+  const result = edit(draws, indices, patch);
+  return result ? saveLayout(files, data, scope, result) : files;
+}
+
+const spriteType = 'osu.Game.Skinning.SkinnableSprite, osu.Game';
+const typePattern =
+  /^osu\.Game(?:\.[A-Za-z0-9_]+)+, osu\.Game(?:\.Rulesets\.(?:Osu|Mania|Catch|Taiko))?$/;
+
+/** Insert a catalog element or a user image into a native layout. */
+export function addLayer(
+  files: SkinAssets,
+  mode: number,
+  name: string,
+  type?: string,
+  image?: string,
+  placement: LayoutScene | Placement = {},
+): SkinAssets {
+  const options = typeof placement === 'string' ? { scene: placement } : placement;
+  const scene = options.scene ?? 'hud';
+  const scope = options.scope ?? (scene === 'playfield' ? scopeFor(mode) : 'global');
+  if (scope !== 'global' && scope !== scopeFor(mode))
+    throw Error('Choose this layer’s game mode first.');
+  const candidate = type ?? (name === 'SkinnableSprite' || image ? spriteType : undefined);
+  if (!candidate || !typePattern.test(candidate))
+    throw Error('Choose a supported lazer element from the library.');
+  if (!candidate.startsWith('osu.Game.Skinning.SkinnableSprite,') && image)
+    throw Error('Images use the skinnable sprite element.');
+  // Scene-specific ruleset elements require their own mode container.
+  const ruleset = candidate.split(', ')[1]?.split('.').at(-1);
+  const onlyMode = ['Osu', 'Taiko', 'Catch', 'Mania'].indexOf(ruleset ?? '');
+  if (onlyMode >= 0 && scope !== scopeFor(onlyMode))
+    throw Error('This element requires its game mode’s layer.');
+  const data = readLayout(files, scene);
+  const { draws } = sequence(files, scene, data.entries, scope);
+  if (draws.length >= 2048) throw Error('This skin layer contains too many elements.');
+  const value: Json = {
+    Type: candidate,
+    Position: { X: 0, Y: 0 },
+    Rotation: 0,
+    Scale: { X: 1, Y: 1 },
+    Anchor: 18,
+    Origin: 18,
+    UsesFixedAnchor: true,
+    Settings: {},
+    Children: [],
+  };
+  const patch: Partial<Layer> = { x: options.x ?? 0, y: options.y ?? 0 };
+  if (image !== undefined) patch.image = image;
+  if (name === 'BoxElement') {
+    patch.width = 160;
+    patch.height = 48;
+  }
+  return saveLayout(files, data, scope, [...draws, applyPatch(value, patch)]);
+}
+
+function layerBranch(draws: unknown[], indices: number[], depth = 0): Json | undefined {
+  const layer = draws[indices[depth]!];
+  if (!object(layer)) return;
+  if (depth + 1 === indices.length) return layer;
+  // Copy only the selected branch. The ancestors carry the local coordinates
+  // and transforms needed to place an element inside a native container.
+  if (!Array.isArray(layer.Children)) return;
+  const child = layerBranch(layer.Children, indices, depth + 1);
+  if (child) return { ...layer, Children: [child] };
+}
+
+function mapSpriteReferences(layer: Json, map: (name: string) => string): Json {
+  let count = 0;
+  function visit(node: Json, depth: number): Json {
+    if (++count > 4096 || depth > 12) throw Error('This layer contains too many nested elements.');
+    const settings = node.Settings;
+    const image = object(settings) ? string(settings.sprite_name) : '';
+    const next = image.trim() && map(image);
+    const result =
+      next && next !== image
+        ? { ...node, Settings: { ...(settings as Json), sprite_name: next } }
+        : node;
+    if (!Array.isArray(node.Children)) return result;
+    const previous = node.Children;
+    const children = previous.map((child) => (object(child) ? visit(child, depth + 1) : child));
+    return children.some((child, i) => child !== previous[i])
+      ? { ...result, Children: children }
+      : result;
+  }
+  return visit(layer, 0);
+}
+
+const spriteSuffix = /\.(?:png|jpe?g|webp)$/i;
+const pathKey = (name: string) => name.replaceAll('\\', '/').toLowerCase();
+const spriteStem = (name: string) => pathKey(name).replace(spriteSuffix, '').replace(/@2x$/i, '');
+
+function spritesByName(files: SkinAssets) {
+  const groups = new Map<string, string[]>();
+  const register = (stem: string, file: string) => {
+    const group = groups.get(stem);
+    if (group) group.push(file);
+    else groups.set(stem, [file]);
+  };
+  for (const file of Object.keys(files)) {
+    if (!spriteSuffix.test(file)) continue;
+    const stem = spriteStem(file);
+    register(stem, file);
+    // Native sprite animation uses a base name plus numbered frames. Keep
+    // both the static texture and all SD/HD frames available to the copy.
+    const sequence = /^(.*)-\d{1,4}$/.exec(stem);
+    if (sequence) register(sequence[1]!, file);
+  }
+  return groups;
+}
+
+function claimedPaths(files: SkinAssets) {
+  const paths = new Map<string, { name: string; file: boolean }>();
+  for (const name of Object.keys(files)) {
+    paths.set(pathKey(name), { name, file: true });
+    for (let i = name.indexOf('/'); i !== -1; i = name.indexOf('/', i + 1)) {
+      const parent = name.slice(0, i);
+      const key = pathKey(parent);
+      if (!paths.has(key)) paths.set(key, { name: parent, file: false });
+    }
+  }
+  return paths;
+}
+
+function pathClashes(
+  name: string,
+  data: string,
+  existing: SkinAssets,
+  paths: ReturnType<typeof claimedPaths>,
+): boolean {
+  const claim = paths.get(pathKey(name));
+  if (claim && (!claim.file || claim.name !== name || existing[claim.name] !== data)) return true;
+  for (let i = name.indexOf('/'); i !== -1; i = name.indexOf('/', i + 1)) {
+    const parent = name.slice(0, i);
+    const current = paths.get(pathKey(parent));
+    if (current && (current.file || current.name !== parent)) return true;
+  }
+  return false;
+}
+
+/** Copy a native HUD layer with its original drawable settings and image variants. */
+export function copyLayer(
+  files: SkinAssets,
+  donor: SkinAssets,
+  mode: number,
+  id: string,
+): SkinAssets {
+  const address = layerAddress(mode, id);
+  if (!address) throw Error('Choose a layer in this game mode first.');
+  const { scope, indices } = address;
+  const source = readLayout(donor, 'hud');
+  const layer = layerBranch(sequence(donor, 'hud', source.entries, scope).draws, indices);
+  if (!layer) throw Error('This layer is no longer available in the source skin.');
+  const target = readLayout(files, 'hud');
+  const { draws } = sequence(files, 'hud', target.entries, scope);
+  if (draws.length >= 2048) throw Error('This skin layer contains too many elements.');
+
+  const incomingSprites = spritesByName(donor);
+  const existingSprites = spritesByName(files);
+  const existingPaths = claimedPaths(files);
+  const assets = new Set<string>();
+  const references = new Set<string>();
+  let needsFolder = false;
+  mapSpriteReferences(layer, (reference) => {
+    const stem = spriteStem(reference.trim());
+    const incoming = incomingSprites.get(stem);
+    const existing = existingSprites.get(stem);
+    if (!incoming) {
+      // Lazer may inherit this name from a base skin. Avoid silently binding
+      // the copied element to unrelated artwork already in the destination.
+      if (existing?.length)
+        throw Error('This layer references an image missing from the source skin.');
+      return reference;
+    }
+    if (references.has(reference)) return reference;
+    references.add(reference);
+    for (const file of incoming) {
+      if (
+        file.split('/').some((part) => !part || part.endsWith('.') || part.endsWith(' ')) ||
+        /[<>:"\\|?*\u0000-\u001f\u007f]/u.test(file)
+      )
+        throw Error('This layer references an image with an invalid file name.');
+      if (pathClashes(file, donor[file]!, files, existingPaths)) needsFolder = true;
+      assets.add(file);
+    }
+    // An unrelated existing HD or animated variant could take precedence over
+    // a newly copied SD file. Isolate the whole family in that case.
+    if (existing?.some((file) => !incoming.includes(file))) needsFolder = true;
+    return reference;
+  });
+  let prefix = '';
+  if (needsFolder) {
+    let suffix = 1;
+    while (existingPaths.has('studio art ' + suffix)) suffix++;
+    prefix = 'Studio Art ' + suffix + '/';
+  }
+  const merged = { ...files };
+  for (const file of assets) {
+    if ((prefix + file).length > 1024) throw Error('This layer’s image path is too long to copy.');
+    merged[prefix + file] = donor[file]!;
+  }
+  const layerCopy = prefix
+    ? mapSpriteReferences(layer, (reference) =>
+        references.has(reference) ? prefix + reference.trim().replaceAll('\\', '/') : reference,
+      )
+    : layer;
+  return saveLayout(merged, target, scope, [...draws, layerCopy]);
+}
+
+/** Preview an absent HUD scope without replacing the draft's implicit layout. */
+export function previewLayout(files: SkinAssets, mode: number): SkinAssets {
+  let projection = files;
+  for (const scope of ['global', scopeFor(mode)] as const) {
+    try {
+      const data = readLayout(projection, 'hud');
+      // Keep the shared renderer's legacy layout migration in charge when it
+      // encounters a version-zero list.
+      if (data.root.Version === 0) return files;
+      const candidate = sequence(projection, 'hud', data.entries, scope);
+      if (candidate.inherited) projection = saveLayout(projection, data, scope, candidate.draws);
+    } catch {
+      return files;
+    }
+  }
+  return projection;
+}
+
+/** The legacy art base is also a native editable lazer skin. */
+export function newLazer(name: string): SkinAssets {
+  const title =
+    name
+      .replace(/[\r\n\u0000-\u001f]/g, ' ')
+      .trim()
+      .slice(0, 128) || 'New skin';
+  return {
+    'skin.ini': encodeSkinText('[General]\nName: ' + title + '\nAuthor: \nVersion: latest\n'),
+    'skininfo.json': encodeSkinText(
+      JSON.stringify(
+        {
+          Name: title,
+          Creator: '',
+          InstantiationInfo: 'osu.Game.Skinning.LegacySkin, osu.Game',
+        },
+        null,
+        2,
+      ) + '\n',
+    ),
+  };
+}

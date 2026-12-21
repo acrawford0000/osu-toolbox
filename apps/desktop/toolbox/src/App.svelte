@@ -16,7 +16,9 @@
   } from '@osu-toolbox/ui';
   import { chart } from '@osu-toolbox/chart-bridge';
   import ReplayViewer from '@osu-toolbox/module-replay-viewer';
-  import { library, music, verifier, explorer, viewer } from '@osu-toolbox/score-bridge';
+  const loadStudio = () => import('@osu-toolbox/module-skin-studio');
+  import type { InstalledSkin } from '@osu-toolbox/module-replay-viewer/desktop';
+  import { library, music, verifier, explorer, viewer, studio } from '@osu-toolbox/score-bridge';
   import BeatmapExplorer from '@osu-toolbox/module-beatmap-explorer';
   import MapsetVerifier from '@osu-toolbox/module-mapset-verifier';
   import Chart from '@osu-toolbox/module-chart';
@@ -26,6 +28,7 @@
 
   playback.configure(music);
   const titles = {
+    '#skin-studio': 'Skin Studio · osu! Toolbox',
     '#tools': 'osu! Toolbox',
     '#replay-viewer': 'Replay Viewer · osu! Toolbox',
     '#api': 'Global Settings · osu! Toolbox',
@@ -43,6 +46,12 @@
   const initial = currentRoute();
   if (initial !== location.hash) history.replaceState(null, '', initial);
   let hash = $state(initial);
+  let studioModule = $state.raw(initial === '#skin-studio' ? loadStudio() : undefined);
+  let edit = $state.raw<InstalledSkin>();
+  function editSkin(skin: InstalledSkin) {
+    edit = { ...skin };
+    location.hash = '#skin-studio';
+  }
   let watch = $state<{ id: string; online?: boolean } | undefined>();
   function watchReplay(id: string, online = false) {
     watch = { id, online };
@@ -55,6 +64,7 @@
   async function navigate() {
     positions[hash] = window.scrollY;
     hash = currentRoute();
+    if (hash === '#skin-studio') studioModule ??= loadStudio();
     await tick();
     document.getElementById('main')?.focus({ preventScroll: true });
     window.scrollTo(0, positions[hash] ?? 0);
@@ -151,11 +161,46 @@
               <Button href="#replay-viewer">Open Replay Viewer<Icon name="ArrowRight" /></Button>
             {/snippet}
           </ToolCard>
+          <ToolCard
+            title="Skin Studio"
+            icon="Palette"
+            illustration="studio"
+            description="Build a skin for stable or lazer, mix favorite elements and compare the results in motion."
+          >
+            {#snippet actions()}<Button href="#skin-studio">
+                Open Skin Studio<Icon name="ArrowRight" />
+              </Button>{/snippet}
+          </ToolCard>
         </Layout>
       {/if}
     </AppShell>
   {/if}
-  <ReplayViewer {viewer} {watch} visible={hash === '#replay-viewer'} backToToolbox="#tools" />
+  {#if studioModule}
+    {#await studioModule then { default: SkinStudio }}
+      <SkinStudio
+        {viewer}
+        {studio}
+        {edit}
+        visible={hash === '#skin-studio'}
+        backToToolbox="#tools"
+      />
+    {:catch}
+      {#if hash === '#skin-studio'}<AppShell name="Skin Studio" backToToolbox="#tools" {rail}>
+          <PageHeader title="Skin Studio could not load" /><Button
+            onclick={() => (studioModule = loadStudio())}
+          >
+            Retry
+          </Button>
+        </AppShell>{/if}
+    {/await}
+  {/if}
+  <ReplayViewer
+    {editSkin}
+    {viewer}
+    {watch}
+    visible={hash === '#replay-viewer'}
+    backToToolbox="#tools"
+  />
   <ScoreExplorer
     {watchReplay}
     {library}

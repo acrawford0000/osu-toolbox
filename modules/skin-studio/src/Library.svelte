@@ -1,0 +1,308 @@
+<script lang="ts">
+  import { Button, Icon, Panel, Select, SearchField, Layout, Note, Pager } from '@osu-toolbox/ui';
+  import type { Studio } from './studio.svelte';
+  import { defaultMark } from './preview';
+  import { indexFiles, fingerprint } from './storage';
+  import { matches, unwrap, layerTitle, type Reference, type Favorite, type Client } from './draft';
+  let {
+    s,
+    manage,
+  }: { s: Studio; manage: (type: 'new' | 'rename' | 'copy' | 'overwrite') => void } = $props();
+  let query = $state('');
+  let filter = $state('');
+  let page = $state(0);
+  let source = $state<Client>('stable');
+  let size = 12;
+  let words = $derived(query.trim().toLowerCase().split(/\s+/));
+  function match(name: string, client: Client) {
+    return (!filter || filter === client) && words.every((w) => name.toLowerCase().includes(w));
+  }
+  let rows = $derived(
+    s.installed.filter((item) => match(item.name + ' ' + (item.author ?? ''), item.source)),
+  );
+  let drafts = $derived(s.summaries.filter((item) => match(item.name, item.client)));
+  let favorites = $derived(
+    s.favorites.filter((item) => match(item.name + ' ' + item.asset, item.client)),
+  );
+  async function pick(f: Favorite, donor: boolean) {
+    const draft = s.summaries.find((d) => d.id === f.id);
+    if (
+      draft &&
+      f.asset &&
+      (f.asset.startsWith('hud:') || !donor) &&
+      (!f.installed || f.installed.id === draft.installed?.id)
+    )
+      await s.resume(draft.id, false, donor);
+    else if (f.installed && s.linked(f)) await s.open(f.installed, donor);
+    else if (draft) await s.resume(draft.id, false, donor);
+    else if (s.donor?.id === f.id) {
+      if (!donor) await s.adoptDonor();
+    } else throw Error('Refresh installations or reopen the original skin.');
+    if (f.asset && s.draft) {
+      s.source = donor ? 'donor' : 'draft';
+      s.selected = f.asset;
+      s.query = f.asset;
+      s.showAllModes = true;
+      if (f.asset.startsWith('hud:')) {
+        const mode = Number(f.asset.split(':')[1]);
+        if (mode !== s.mode) await s.preview(s.bookmarks[mode] ?? defaultMark(mode));
+        s.page = 'elements';
+        return;
+      }
+      s.page = 'elements';
+      if (!(f.asset in (donor ? s.donor! : s.draft).files))
+        s.notice = 'The favorite is saved, but this version no longer contains that file.';
+    }
+  }
+  function starInstalled(skin: Studio['installed'][number]) {
+    const old = s.favorites.find((f) => !f.asset && f.installed?.id === skin.id);
+    if (old) return s.star(old);
+    void s.run(async () => {
+      const files = await s.bridge!.open(skin.id);
+      if (!files) return;
+      const signature = await fingerprint(await indexFiles(unwrap(files).files));
+      s.star({
+        id: crypto.randomUUID(),
+        client: skin.source,
+        installed: skin,
+        name: skin.name,
+        signature,
+      });
+    });
+  }
+</script>
+
+{#snippet favorite(d: Reference)}
+  {@const active = s.favorites.some((f) => !f.asset && matches(f, d))}
+  <Button
+    size="icon-sm"
+    variant={active ? 'secondary' : 'ghost'}
+    aria-label={(active ? 'Unfavorite ' : 'Favorite ') + d.name}
+    aria-pressed={active}
+    onclick={() => s.star(d)}
+  >
+    <Icon name="Star" />
+  </Button>
+{/snippet}
+<Layout kind="search">
+  <SearchField
+    label="Search skins"
+    placeholder="Skin, author or favorite file…"
+    bind:value={
+      () => query,
+      (v) => {
+        query = v;
+        page = 0;
+      }
+    }
+  />
+  <Layout kind="field-action">
+    <Select
+      label="Game client"
+      options={[
+        { value: '', label: 'Both clients' },
+        { value: 'stable', label: 'osu!stable' },
+        { value: 'lazer', label: 'osu!lazer' },
+      ]}
+      bind:value={
+        () => filter,
+        (v) => {
+          filter = v;
+          page = 0;
+        }
+      }
+    />
+    <Button
+      variant="outline"
+      disabled={s.busy}
+      onclick={() =>
+        s.run(async () => {
+          await s.refresh();
+          page = 0;
+          await s.findMoved();
+        })}
+    >
+      <Icon name="RefreshCw" />Refresh
+    </Button>
+  </Layout>
+</Layout>
+{#if s.page === 'favorites'}
+  <Panel title="Saved skins & elements" icon="Star">
+    {#snippet action()}<Button
+        size="sm"
+        variant="outline"
+        disabled={s.busy || !s.bridge}
+        onclick={() => s.run(() => s.findMoved(true))}
+      >
+        Find moved skins
+      </Button>{/snippet}
+    <Note>
+      Unavailable favorites stay here. Refresh to reconnect matching names, or scan installed skins
+      for exact matches after a rename.
+    </Note>
+    {#each favorites as item (item.id + '|' + item.asset)}
+      {@const available = s.linked(item)}
+      <Layout kind="between">
+        <Layout kind="tight">
+          <strong>{layerTitle(item.asset) || item.name}</strong><Note>
+            {item.asset ? item.name + ' · ' : ''}osu!{item.client} · {available
+              ? item.installed
+                ? 'Installed'
+                : 'Working copy'
+              : 'Source unavailable'}
+          </Note>
+        </Layout>
+        <Layout kind="row">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={s.busy || (!available && !s.summaries.some((d) => d.id === item.id))}
+            onclick={() => s.run(() => pick(item, false))}
+          >
+            {available ? 'Open' : 'Open saved copy'}
+          </Button>
+          {#if s.draft}<Button
+              size="sm"
+              variant="secondary"
+              disabled={s.busy || !available}
+              onclick={() => s.run(() => pick(item, true))}
+            >
+              Use as donor
+            </Button>{/if}
+          <Button size="sm" variant="ghost" onclick={() => s.star(item, item.asset)}>
+            Unfavorite
+          </Button>
+        </Layout>
+      </Layout>
+    {:else}<Note>
+        Use the star beside a skin or a file in the element library to save it here.
+      </Note>{/each}
+  </Panel>
+{:else}
+  <Layout kind="strip">
+    <Button onclick={() => manage('new')}><Icon name="Plus" />New skin</Button>
+    <Select
+      compact
+      label="Import target"
+      options={[
+        { label: 'Import for stable', value: 'stable' },
+        { label: 'Import for lazer', value: 'lazer' },
+      ]}
+      bind:value={() => source, (v) => (source = v as Client)}
+    />
+    {#each [false, true] as folder (String(folder))}
+      <Button
+        variant="outline"
+        disabled={!s.bridge || s.busy}
+        onclick={() => s.run(() => s.open(undefined, false, folder, source))}
+      >
+        <Icon name="FolderOpen" />{folder ? 'Open folder' : 'Import .osk'}
+      </Button>
+    {/each}
+    {#if s.draft}<Button
+        variant="secondary"
+        disabled={!s.bridge || s.busy}
+        onclick={() => s.run(() => s.open(undefined, true, false, source))}
+      >
+        Import donor .osk
+      </Button>{/if}
+  </Layout>
+  <Panel title="Working copies" icon="History" compact>
+    {#each drafts as d (d.id)}
+      <Layout kind="between">
+        <Layout kind="row">
+          {@render favorite(d)}<strong>{d.name}</strong><Note>
+            osu!{d.client} · {new Date(d.modified).toLocaleString()}
+          </Note>
+        </Layout>
+        <Layout kind="row">
+          {#if d.backup}<Button
+              size="sm"
+              variant="ghost"
+              disabled={s.busy}
+              onclick={() => s.run(() => s.resume(d.id, true))}
+            >
+              Restore previous revision
+            </Button>{/if}
+          {#if s.draft}<Button
+              size="sm"
+              variant="secondary"
+              disabled={s.busy}
+              onclick={() => s.run(() => s.resume(d.id, false, true))}
+            >
+              Use as donor
+            </Button>{/if}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={s.busy}
+            onclick={() => s.run(() => s.resume(d.id))}
+          >
+            Resume
+          </Button>
+        </Layout>
+      </Layout>
+    {:else}
+      <Note>
+        Start a skin or edit a copy from your installations. Changes save automatically on this
+        device. Original folders stay untouched.
+      </Note>
+    {/each}
+  </Panel>
+  <Panel title="Installed skins" icon="Palette" compact>
+    {#if s.unavailable}<Note>Some installations are unavailable. Check Global Settings.</Note>{/if}
+    {#each rows.slice(page * size, (page + 1) * size) as skin (skin.id)}
+      {@const active = s.favorites.some((f) => !f.asset && f.installed?.id === skin.id)}
+      <Layout kind="between">
+        <Layout kind="row">
+          <Button
+            variant={active ? 'secondary' : 'ghost'}
+            size="icon-sm"
+            aria-pressed={active}
+            aria-label={(active ? 'Unfavorite ' : 'Favorite ') + skin.name}
+            disabled={s.busy}
+            onclick={() => starInstalled(skin)}
+          >
+            <Icon name="Star" />
+          </Button>
+          <strong>{skin.name}</strong><Note>
+            osu!{skin.source}{skin.author ? ' · ' + skin.author : ''}
+          </Note>
+        </Layout>
+        <Layout kind="row">
+          {#if s.draft}<Button
+              size="sm"
+              variant="secondary"
+              disabled={s.busy}
+              onclick={() => s.run(() => s.open(skin, true))}
+            >
+              Use as donor
+            </Button>{/if}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={s.busy}
+            onclick={() => s.run(() => s.open(skin))}
+          >
+            Edit
+          </Button>
+        </Layout>
+      </Layout>
+    {:else}<Note>
+        {s.installed.length
+          ? 'No skins match your search.'
+          : s.bridge
+            ? 'Add game folders in Global Settings to browse installed skins.'
+            : 'Installed skins and file pickers are available in the desktop app.'}
+      </Note>{/each}
+    {#if rows.length > size}<Pager
+        {page}
+        {size}
+        total={rows.length}
+        noun="skins"
+        change={async (index) => {
+          page = index;
+        }}
+      />{/if}
+  </Panel>
+{/if}

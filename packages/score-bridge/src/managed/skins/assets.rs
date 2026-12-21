@@ -384,7 +384,7 @@ fn still_webp(bytes: &[u8]) -> Option<()> {
     Some(())
 }
 
-fn still_image(ext: &str, bytes: &[u8]) -> bool {
+pub(super) fn still_image(ext: &str, bytes: &[u8]) -> bool {
     match ext {
         "png" => still_png(bytes).is_some(),
         "webp" => still_webp(bytes).is_some(),

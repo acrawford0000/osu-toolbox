@@ -1,5 +1,13 @@
 <script lang="ts">
-  import { EventTimeline } from '@osu-toolbox/ui';
+  let text = $state('[General]');
+  let fraction = $state(0.5);
+  import {
+    ContextAction,
+    PreviewFrame,
+    TextEditor,
+    AssetTile,
+    EventTimeline,
+  } from '@osu-toolbox/ui';
   let selectedEvent = $state(1);
   import {
     Button,
@@ -134,3 +142,14 @@
   />
   <Button variant="outline" onclick={() => (open = true)}>Open {groups[observation]!.label}</Button>
 </AtlasWorkspace>
+
+<Layout kind="grid">
+  <Layout>
+    <ContextAction label="Edit label" action={() => (text = 'New label')}>
+      <Button variant="outline">Right-click to edit</Button>
+    </ContextAction>
+    <AssetTile label="Sample" detail="HUD" kind="hud" onclick={() => (text = 'HUD')} />
+    <PreviewFrame label="Split preview" bind:split={fraction} />
+  </Layout>
+  <TextEditor label="Source text" bind:value={text} />
+</Layout>

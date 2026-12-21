@@ -178,3 +178,18 @@ export const viewer: Viewer = {
   attempts: (hash) =>
     isTauri() ? invoke('viewer_attempts', { hash: hash ?? null }) : Promise.resolve([]),
 };
+
+import type { StudioBridge } from '@osu-toolbox/module-skin-studio/desktop';
+export const studio: StudioBridge | undefined = isTauri()
+  ? {
+      open: (id, folder = false) => invoke('studio_import', { id, folder }),
+      assets: () => invoke('studio_assets'),
+      export: (name, files) => invoke('studio_export', { name, files }),
+      active: (active) => invoke('studio_drop_active', { active }),
+      listen: (accept) =>
+        listen<{ token: number; names: string[] }>('studio-drop', ({ payload }) =>
+          accept(payload.token, payload.names),
+        ),
+      drop: (token) => invoke('studio_drop', { token }),
+    }
+  : undefined;

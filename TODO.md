@@ -89,7 +89,8 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Search imported stable and lazer recordings and exported files, confirm replay and skin drops, discover installed skins and render native gameplay layouts.
 - [ ] Replay precision — verify converted modes, historical judgements, catch banana patterns and matched-frame skin fidelity. Extend procedural base skins, remaining lazer widgets, live PP and avatar support.
 - [x] Search the shared catalog and collections from Replay Viewer, return to a previous search and watch generated Auto previews in all four native modes.
-- [ ] **Skin Studio** — [Choose a workspace](docs/skin-studio/README.md) for aspect-correct editing. Add **Edit** to Replay Viewer skin rows (right-click, keyboard and overflow). Open the selected stable or lazer copy by opaque ID, preserve the playhead and export a draft separately.
+- [x] **Skin Studio** — [Edit and compare working copies](docs/skin-studio.md), mix assets, audition sounds, save favorites and open the exact installed client from Replay Viewer.
+- [ ] Skin Studio release validation — import exported archives in both games, compare native control placement and behavior, and verify physical drops and overwrite confirmation across supported operating systems.
 - [ ] **Playstyle Analyzer** — Explore playstyle patterns across scores and beatmap types.
 - [ ] **Beatmap Auditor/Maintenance** — Inspect the installed library for missing files, duplicate copies and other maintenance needs.
 - [ ] **Replay Manager** — Find and organize saved replays across installations.
