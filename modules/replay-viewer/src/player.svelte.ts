@@ -151,6 +151,14 @@ export class Player {
     this.showWave = false;
   }
   private backgroundDim = $state(0.55);
+  private renderScale = $state(1);
+  get quality() {
+    return this.renderScale;
+  }
+  set quality(value: number) {
+    this.renderScale = value === 0.5 || value === 0.75 ? value : 1;
+    save(this.prefix + 'quality', this.renderScale);
+  }
   get dim() {
     return this.backgroundDim;
   }
@@ -243,6 +251,8 @@ export class Player {
   ) {
     this.viewer = viewer;
     this.prefix = manageSkins ? '' : 'studio.';
+    const scale = level(this.prefix + 'quality', 1);
+    this.renderScale = scale === 0.5 || scale === 0.75 ? scale : 1;
     this.backgroundDim = level(this.prefix + 'dim', 0.55);
     for (const name of ['master', 'music', 'hits'] as const) {
       this.levels[name] = level(this.prefix + name, level(name, this.levels[name]));
@@ -611,6 +621,7 @@ export class Player {
     } else {
       for (const voice of this.mix ?? [{ skin: this.skin, gain: 1, bus: 'main' }]) {
         const source = voice.second ? this.secondary : replay;
+        if (!this.volume || !this.effects) break;
         if (!source || voice.gain <= 0) continue;
         const until = Math.min(next, source.frames.at(-1)![0]);
         if (until <= this.time) continue;

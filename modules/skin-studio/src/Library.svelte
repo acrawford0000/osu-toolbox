@@ -18,23 +18,21 @@
     s,
     manage,
   }: { s: Studio; manage: (type: 'new' | 'rename' | 'copy' | 'overwrite') => void } = $props();
-  let query = $state('');
-  let filter = $state('');
-  let page = $state(0);
-  let source = $state<Client>('stable');
-  let size = 12;
-  let words = $derived(query.trim().toLowerCase().split(/\s+/));
-  function match(name: string, client: Client) {
-    return (!filter || filter === client) && words.every((w) => name.toLowerCase().includes(w));
-  }
+  let filters = $derived(s.page === 'favorites' ? s.favoriteSearch : s.skinSearch);
+  let size = $derived(filters.size);
   let rows = $derived(
-    s.installed.filter((item) => match(item.name + ' ' + (item.author ?? ''), item.source)),
+    s.installed.filter((item) =>
+      filters.matches(item.name + ' ' + (item.author ?? ''), item.source),
+    ),
   );
+  let page = $derived(filters.index(rows.length));
   let drafts = $derived(
-    s.summaries.filter((item) => match(item.name + ' ' + (item.saved?.name ?? ''), item.client)),
+    s.summaries.filter((item) =>
+      filters.matches(item.name + ' ' + (item.saved?.name ?? ''), item.client),
+    ),
   );
   let favorites = $derived(
-    s.favorites.filter((item) => match(item.name + ' ' + item.asset, item.client)),
+    s.favorites.filter((item) => filters.matches(item.name + ' ' + item.asset, item.client)),
   );
   async function pick(f: Favorite, donor: boolean) {
     const draft = s.summaries.find((d) => d.id === f.id);
@@ -96,15 +94,29 @@
     <Icon name="Star" />
   </Button>
 {/snippet}
+{#if s.choosingComparison}
+  <Layout kind="between">
+    <strong>Choose a skin to compare with {s.draft?.name}</strong>
+    <Button
+      variant="outline"
+      onclick={() => {
+        s.choosingComparison = false;
+        s.page = 'workspace';
+      }}
+    >
+      Cancel comparison selection
+    </Button>
+  </Layout>
+{/if}
 <Layout kind="search">
   <SearchField
     label="Search skins"
     placeholder="Skin, author or favorite file…"
     bind:value={
-      () => query,
+      () => filters.query,
       (v) => {
-        query = v;
-        page = 0;
+        filters.query = v;
+        filters.page = 0;
       }
     }
   />
@@ -117,10 +129,10 @@
         { value: 'lazer', label: 'osu!lazer' },
       ]}
       bind:value={
-        () => filter,
+        () => filters.source,
         (v) => {
-          filter = v;
-          page = 0;
+          filters.source = v;
+          filters.page = 0;
         }
       }
     />
@@ -130,7 +142,7 @@
       onclick={() =>
         s.run(async () => {
           await s.refresh();
-          page = 0;
+          filters.page = filters.index(rows.length);
           await s.findMoved();
         })}
     >
@@ -179,7 +191,7 @@
               disabled={s.busy || !available}
               onclick={() => s.run(() => pick(item, true))}
             >
-              Use as donor
+              {s.choosingComparison ? 'Compare' : 'Use as donor'}
             </Button>{/if}
           <Button size="sm" variant="ghost" onclick={() => s.star(item, item.asset)}>
             Unfavorite
@@ -192,7 +204,9 @@
   </Panel>
 {:else}
   <Layout kind="strip">
-    <Button onclick={() => manage('new')}><Icon name="Plus" />New skin</Button>
+    {#if !s.choosingComparison}<Button onclick={() => manage('new')}>
+        <Icon name="Plus" />New skin
+      </Button>{/if}
     <Select
       compact
       label="Import target"
@@ -200,21 +214,25 @@
         { label: 'Import for stable', value: 'stable' },
         { label: 'Import for lazer', value: 'lazer' },
       ]}
-      bind:value={() => source, (v) => (source = v as Client)}
+      bind:value={() => s.importTarget, (v) => (s.importTarget = v as Client)}
     />
     {#each [false, true] as folder (String(folder))}
       <Button
         variant="outline"
         disabled={!s.bridge || s.busy}
-        onclick={() => s.run(() => s.open(undefined, false, folder, source))}
+        onclick={() => s.run(() => s.open(undefined, s.choosingComparison, folder, s.importTarget))}
       >
-        <Icon name="FolderOpen" />{folder ? 'Open folder' : 'Import .osk'}
+        <Icon name="FolderOpen" />{folder
+          ? 'Open folder'
+          : s.choosingComparison
+            ? 'Compare .osk'
+            : 'Import .osk'}
       </Button>
     {/each}
-    {#if s.draft}<Button
+    {#if s.draft && !s.choosingComparison}<Button
         variant="secondary"
         disabled={!s.bridge || s.busy}
-        onclick={() => s.run(() => s.open(undefined, true, false, source))}
+        onclick={() => s.run(() => s.open(undefined, true, false, s.importTarget))}
       >
         Import donor .osk
       </Button>{/if}
@@ -231,7 +249,7 @@
           {/if}
         </Layout>
         <Layout kind="row">
-          {#if d.saved}
+          {#if d.saved && !s.choosingComparison}
             <Dialog
               trigger="Restore saved edits"
               title="Restore saved edits?"
@@ -248,7 +266,7 @@
               onconfirm={() => s.run(() => s.restoreVersion(d, 'saved'))}
             />
           {/if}
-          {#if d.backup}<Button
+          {#if d.backup && !s.choosingComparison}<Button
               size="sm"
               variant="ghost"
               disabled={s.busy}
@@ -262,16 +280,16 @@
               disabled={s.busy}
               onclick={() => s.run(() => s.resume(d.id, true))}
             >
-              Use as donor
+              {s.choosingComparison ? 'Compare' : 'Use as donor'}
             </Button>{/if}
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={s.busy}
-            onclick={() => s.run(() => s.resume(d.id))}
-          >
-            Resume
-          </Button>
+          {#if !s.choosingComparison}<Button
+              size="sm"
+              variant="outline"
+              disabled={s.busy}
+              onclick={() => s.run(() => s.resume(d.id))}
+            >
+              Resume
+            </Button>{/if}
         </Layout>
       </Layout>
     {:else}
@@ -308,16 +326,16 @@
               disabled={s.busy}
               onclick={() => s.run(() => s.open(skin, true))}
             >
-              Use as donor
+              {s.choosingComparison ? 'Compare' : 'Use as donor'}
             </Button>{/if}
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={s.busy}
-            onclick={() => s.run(() => s.open(skin))}
-          >
-            Edit
-          </Button>
+          {#if !s.choosingComparison}<Button
+              variant="outline"
+              size="sm"
+              disabled={s.busy}
+              onclick={() => s.run(() => s.open(skin))}
+            >
+              Edit
+            </Button>{/if}
         </Layout>
       </Layout>
     {:else}<Note>
@@ -327,13 +345,14 @@
             ? 'Add game folders in Global Settings to browse installed skins.'
             : 'Installed skins and file pickers are available in the desktop app.'}
       </Note>{/each}
-    {#if rows.length > size}<Pager
+    {#if rows.length}<Pager
         {page}
         {size}
         total={rows.length}
         noun="skins"
+        pageSize={filters.pageSize}
         change={async (index) => {
-          page = index;
+          filters.page = index;
         }}
       />{/if}
   </Panel>

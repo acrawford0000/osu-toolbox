@@ -6,11 +6,13 @@
   "exports": {
     ".": "./src/Program.svelte",
     "./skin-layout": "./src/skin-layout.ts",
+    "./skin-sounds": "./src/skin-sounds.ts",
     "./preview": "./src/Replica.svelte",
     "./studio": "./src/studio.ts",
     "./desktop": "./src/model.ts"
   },
   "dependencies": {
+    "@tauri-apps/api": "2.13.0",
     "@osu-toolbox/score-queries": "workspace:*",
     "@osu-toolbox/ui": "workspace:*",
     "svelte": "catalog:",

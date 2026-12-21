@@ -6,7 +6,7 @@ use crate::{Asset, Level, Map, Output};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod audio;
-pub use audio::{valid_skin_sample, waveform};
+pub use audio::{skin_sound_wave, valid_skin_sample, waveform};
 mod metadata;
 mod resources;
 mod samples;

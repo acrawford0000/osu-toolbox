@@ -50,8 +50,14 @@ async function setup(page: Page) {
               return args.handler;
             case 'viewer_installed_skins': {
               const id = localStorage.getItem('id') ?? 'original';
+              const extra = Number(localStorage.getItem('extraSkins') ?? 0);
               return {
                 skins: [
+                  ...Array.from({ length: extra }, (_, i) => ({
+                    ...skin,
+                    name: 'Pearl ' + i,
+                    id: 'pearl' + i,
+                  })),
                   { ...skin, id: 'other', source: 'stable' },
                   ...(id ? [{ ...skin, id }] : []),
                 ],
@@ -87,6 +93,11 @@ async function setup(page: Page) {
             case 'music_collections':
               return [];
             case 'studio_import':
+              if (localStorage.getItem('delayImport'))
+                await new Promise<void>((resolve) => {
+                  Object.assign(window, { completeImport: resolve });
+                });
+              return files;
             case 'viewer_installed_skin':
               return files;
             case 'studio_drop':
@@ -173,7 +184,7 @@ for (const [host, url] of Object.entries({ toolbox: embedded, standalone })) {
     await button(page, 'Copy 1 to draft').click();
     await button(page, 'Workspace').click();
     await button(page, 'Compare').click();
-    await expect(page.locator('canvas[aria-label="Reference preview"]')).toBeVisible();
+    await expect(page.locator('canvas[aria-label="Comparison preview"]')).toBeVisible();
     await capture(page, host + '-C');
     await button(page, 'Split wipe').click();
     const split = page.getByRole('slider', { name: 'Comparison split' });
@@ -265,7 +276,7 @@ test('lazer layer anchors support dragging, starring, and copying from a saved d
   await button(page, 'Use as donor').click();
   await expect(button(page, 'Copy HUD layer')).toBeVisible();
   await button(page, 'Compare on map').click();
-  await button(page, 'Donor assets').click();
+  await button(page, 'Comparison assets').click();
   await button(page, 'Copy HUD layer').click();
   await expect(page.getByText(/and its linked artwork/)).toBeVisible();
   await button(page, 'Undo').click();
@@ -404,6 +415,108 @@ test('structured skin controls synchronize to raw source, scroll direction and u
   await expect(picker(page, 'Scroll direction')).toHaveValue('0');
   await button(page, 'Examples').click();
   await expect(page.getByText('Replay player', { exact: true })).toBeVisible();
+});
+test('Studio retains separate skin, asset and replay searches and compares without leaving the draft', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.addInitScript(() => localStorage.setItem('extraSkins', '105'));
+  await page.goto(embedded + '#skin-studio');
+  const search = page.getByRole('searchbox', { name: 'Search skins' });
+  const client = picker(page, 'Game client');
+  const size = picker(page, 'Skins per page');
+  await expect(size).toHaveValue('36');
+  await client.selectOption('lazer');
+  await search.fill('Pearl');
+  await size.selectOption('100');
+  await expect(button(page, 'Edit')).toHaveCount(100);
+  await button(page, 'Edit').first().click();
+  await button(page, 'Element library').click();
+  const query = page.getByRole('searchbox', { name: 'Search elements' });
+  await query.fill('cursor');
+  await button(page, 'Sounds').click();
+  await expect(query).toHaveValue('');
+  await query.fill('drum');
+  await button(page, 'Workspace').click();
+  await button(page, 'Change map or replay').click();
+  await picker(page, 'Game client').selectOption('stable');
+  await button(page, 'Back to workspace').click();
+  await button(page, 'Change map or replay').click();
+  await expect(client).toHaveValue('stable');
+  await button(page, 'Back to workspace').click();
+  await button(page, 'Split wipe').click();
+  await button(page, 'Choose comparison skin').click();
+  await expect(search).toHaveValue('Pearl');
+  await expect(client).toHaveValue('lazer');
+  await expect(size).toHaveValue('100');
+  await expect(button(page, 'Use as donor')).toHaveCount(0);
+  await button(page, 'Compare').last().click();
+  await expect(page.getByRole('slider', { name: 'Comparison split' })).toBeVisible();
+  const slider = page.getByRole('slider', { name: 'Comparison skin volume' });
+  await slider.fill('0.32');
+  for (const name of ['Comparison skin', 'Both skins', 'Mute both', 'Current skin']) {
+    await button(page, name).click();
+    await expect(button(page, name)).toHaveAttribute('aria-pressed', 'true');
+    await expect(slider).toHaveValue('0.32');
+  }
+  const surfaces = page.locator('canvas[aria-label]');
+  const measure = () =>
+    surfaces.evaluateAll((list) =>
+      list.map((el) => [el.clientWidth, (el as HTMLCanvasElement).width]),
+    );
+  await expect.poll(async () => (await measure()).filter(([w]) => !!w).length).toBe(2);
+  await picker(page, 'Render quality').selectOption('0.5');
+  await expect
+    .poll(async () => (await measure()).every(([w, pixels]) => Math.abs(w! - pixels! * 2) <= 1))
+    .toBe(true);
+  await button(page, 'Element library').click();
+  await expect(query).toHaveValue('cursor');
+  await button(page, 'Sounds').click();
+  await expect(query).toHaveValue('drum');
+  await button(page, 'Skin library').click();
+  await expect(search).toHaveValue('Pearl');
+  await expect(size).toHaveValue('100');
+});
+test('cancel a pending comparison without redirecting to the element library', async ({ page }) => {
+  await setup(page);
+  await page.goto(standalone);
+  await create(page, 'lazer', 'Original');
+  await button(page, 'Compare').click();
+  await button(page, 'Choose comparison skin').click();
+  await page.evaluate(() => localStorage.setItem('delayImport', 'true'));
+  await button(page, 'Compare').last().click();
+  await page.waitForFunction(() => 'completeImport' in window);
+  await button(page, 'Cancel comparison selection').click();
+  await page.evaluate(() => (window as unknown as { completeImport: () => void }).completeImport());
+  await expect(button(page, 'Save edits')).toBeEnabled();
+  await expect(button(page, 'Choose comparison skin')).toBeVisible();
+});
+test('annotated examples support pointer and keyboard selection, adding one real layer and undo', async ({
+  page,
+}) => {
+  await page.goto(standalone);
+  await create(page, 'lazer', 'Recording');
+  await button(page, 'Examples').click();
+  const preview = button(page, 'Interact with preview');
+  const bounds = (await preview.boundingBox())!;
+  await preview.click({
+    position: { x: (bounds.width * 1023) / 1280, y: (bounds.height * 167) / 720 },
+  });
+  await expect(button(page, '3 · Drum inputs')).toHaveAttribute('aria-pressed', 'true');
+  await button(page, '5 · Tempo').press('Enter');
+  await button(page, 'Add to Recording').click();
+  await expect(picker(page, 'Preview mode')).toHaveValue('1');
+  await expect(button(page, 'Undo')).toBeEnabled();
+  await button(page, 'Undo').click();
+  await button(page, 'Examples').click();
+  await expect(button(page, '5 · Tempo')).toHaveAttribute('aria-pressed', 'true');
+  await button(page, 'Song select reading list').click();
+  await button(page, '3 · Caption').click();
+  await button(page, 'Add to Recording').click();
+  await expect(picker(page, 'Scene')).toHaveValue('song-select');
+  await button(page, 'Examples').click();
+  await button(page, 'Personal artwork').click();
+  await expect(button(page, 'Open workspace')).toBeVisible();
 });
 test('linked preview has one transport across Toolbox navigation', async ({ page }) => {
   await setup(page);

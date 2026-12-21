@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { observeSurface } from '@osu-toolbox/module-replay-viewer/studio';
   import { untrack } from 'svelte';
   import { Button, Layout, Note, PreviewFrame, Select } from '@osu-toolbox/ui';
   import type { Beatmap, Replay, Skin } from '@osu-toolbox/module-replay-viewer/desktop';
@@ -12,6 +13,7 @@
     replay,
     scene,
     ratio,
+    quality,
     grade,
     mods: syncedMods,
     setMods,
@@ -24,6 +26,7 @@
     replay: Replay;
     scene: string;
     ratio: number;
+    quality: number;
     grade?: string;
     mods?: string;
     setMods?: (value: string) => void;
@@ -87,14 +90,7 @@
   $effect(() => {
     if (!canvas) return;
     const el = canvas;
-    const observer = new ResizeObserver(() => {
-      const scale = Math.min(devicePixelRatio, 2);
-      el.width = Math.max(1, Math.round(el.clientWidth * scale));
-      el.height = Math.max(1, Math.round(el.clientHeight * scale));
-      size++;
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
+    return observeSurface([el], quality, () => size++);
   });
   let positions = $derived(
     !stable && !results

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { observeSurface, RenderQuality } from '@osu-toolbox/module-replay-viewer/studio';
   import { untrack } from 'svelte';
   import {
     PreviewFrame,
@@ -154,16 +155,7 @@
   }
   $effect(() => {
     const elements = [canvas, other].filter((el): el is HTMLCanvasElement => !!el);
-    const observer = new ResizeObserver(() => {
-      for (const el of elements) {
-        const scale = Math.min(2, devicePixelRatio);
-        el.width = Math.max(1, Math.round(el.clientWidth * scale));
-        el.height = Math.max(1, Math.round(el.clientHeight * scale));
-      }
-      size++;
-    });
-    for (const el of elements) observer.observe(el);
-    return () => observer.disconnect();
+    return observeSurface(elements, p.quality, () => size++);
   });
   function draw(el: HTMLCanvasElement, skin: Skin) {
     const ctx = el.getContext('2d');
@@ -203,20 +195,22 @@
       showHidden: p.showHidden,
     });
   }
+  const leftVisible = $derived(s.view !== 'wipe' || s.split > 0);
+  const rightVisible = $derived(s.view !== 'wipe' || s.split < 1);
   $effect(() => {
     if (!canvas || !size) return;
     if (songSelect) {
       let request = 0;
       function sync() {
-        if (canvas) draw(canvas, p.skin);
-        if (other && donorSkin) draw(other, donorSkin);
+        if (canvas && leftVisible) draw(canvas, p.skin);
+        if (rightVisible && other && donorSkin) draw(other, donorSkin);
         request = requestAnimationFrame(sync);
       }
       request = requestAnimationFrame(sync);
       return () => cancelAnimationFrame(request);
     }
-    draw(canvas, p.skin);
-    if (other && donorSkin) draw(other, donorSkin);
+    if (leftVisible) draw(canvas, p.skin);
+    if (rightVisible && other && donorSkin) draw(other, donorSkin);
   });
   function sample(key?: string) {
     updateMenu();
@@ -298,6 +292,7 @@
     options={opts(['16:9', '16:10', '4:3', '21:9', '32:9', '5:4', '3:2', '1:1', '9:16'])}
     bind:value={s.ratio}
   />
+  <RenderQuality {p} compact />
   <Checkbox label="Grid" bind:checked={s.grid} />
   {#if editor && !stable}
     <Select
@@ -351,7 +346,7 @@
         s.page = 'library';
       }}
     >
-      Choose donor
+      Choose comparison skin
     </Button>
   </Layout>
 {:else}
@@ -422,10 +417,28 @@
       </Layout>
       {#if comparison}
         <Layout kind="between">
-          <Note>Left · Draft · {s.draft!.name} · osu!{s.draft!.client}</Note><Note>
-            Right · Donor · {s.donor!.name} · osu!{s.donor!.client}
+          <Note>Left · Current skin · {s.draft!.name} · osu!{s.draft!.client}</Note><Note>
+            Right · Comparison skin · {s.donor!.name} · osu!{s.donor!.client}
           </Note>
-        </Layout>{/if}
+        </Layout>
+        <Layout kind="row">
+          <strong>Hitsounds from</strong>
+          {#each [['current', 'Current skin'], ['comparison', 'Comparison skin'], ['both', 'Both skins'], ['mute', 'Mute both']] as [source, label] (source)}
+            <Button
+              size="sm"
+              variant={s.links.source === source ? 'default' : 'outline'}
+              aria-pressed={s.links.source === source}
+              disabled={!donorSkin}
+              onclick={() => {
+                s.links.windowsOnly = false;
+                s.links.listenTo = source!;
+              }}
+            >
+              {label}
+            </Button>
+          {/each}
+        </Layout>
+      {/if}
       <Layout kind={s.view === 'compare' ? 'duo' : 'tight'}>
         {#if s.view === 'wipe'}
           <PreviewFrame
@@ -454,7 +467,7 @@
             background={art}
           />
           {#if s.view === 'compare'}<PreviewFrame
-              label="Reference preview"
+              label="Comparison preview"
               {ratio}
               bind:canvas={other}
               hit={songSelect ? hit : undefined}
@@ -607,7 +620,7 @@
                 s.page = 'elements';
               }}
             >
-              Draft assets
+              Current skin assets
             </Button>
             {#if comparison}
               <Button
@@ -619,7 +632,7 @@
                   s.page = 'elements';
                 }}
               >
-                Donor assets
+                Comparison assets
               </Button>
               <Button
                 size="sm"
@@ -629,7 +642,7 @@
                   s.page = 'library';
                 }}
               >
-                Change donor
+                Change comparison skin
               </Button>
             {/if}
           </Layout>

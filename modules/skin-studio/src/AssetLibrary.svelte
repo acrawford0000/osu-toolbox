@@ -25,9 +25,7 @@
   import { modes } from '@osu-toolbox/module-replay-viewer/studio';
   import { onDestroy } from 'svelte';
   let { s, sounds = false }: { s: Studio; sounds?: boolean } = $props();
-  let group = $state('');
-  let status = $state('');
-  let page = $state(0);
+  let preferences = $derived(sounds ? s.soundFilters : s.elementFilters);
   let related = $state(true);
   let gain = $state(1);
   let normalize = $state(false);
@@ -38,9 +36,6 @@
   let files = $derived(media(current.files));
   let size = 8;
   let inspect = $state(false);
-  let kind = $state('');
-  let sort = $state('default');
-  let stars = $state(true);
   let stagedOrder = $state.raw<string[]>([]);
   let groupsBySlot = $derived(groupSlots(files));
   let fps = $derived(animationFps(current.files));
@@ -62,7 +57,7 @@
   function addOrder() {
     if (row && !stagedOrder.includes(orderKey(row))) stagedOrder = [...stagedOrder, orderKey(row)];
   }
-  let scope = $derived(s.showAllModes ? 'all' : 'mode');
+  let scope = $derived(preferences.allModes ? 'all' : 'mode');
   let groups = $derived([
     ...new Set(
       catalog.filter((item) => (sounds ? item.kind === 'sound' : true)).map((f) => f.group),
@@ -98,25 +93,30 @@
           continue;
         result.push({ id: 'catalog:' + entry.id, label: entry.label, entry });
       }
-    const words = s.query.toLowerCase().trim().split(/\s+/);
+    const words = preferences.query.toLowerCase().trim().split(/\s+/);
     return result
       .filter(({ file, label, entry, layer, id }) => {
         const type = file ? (isSound(file) ? 'sound' : 'image') : (entry?.kind ?? 'hud');
         if (
-          kind &&
-          kind !== type &&
-          kind !== entry?.scene &&
-          !(kind === 'ui' && !entry?.modes.length && entry?.scene !== 'gameplay')
+          preferences.kind &&
+          preferences.kind !== type &&
+          preferences.kind !== entry?.scene &&
+          !(preferences.kind === 'ui' && !entry?.modes.length && entry?.scene !== 'gameplay')
         )
           return false;
         if (sounds && !(file ? isSound(file) : entry?.kind === 'sound')) return false;
         if (entry?.client === 'lazer' && current.client === 'stable') return false;
-        if (group === 'layout' ? !layer : group && group !== entry?.group) return false;
+        if (
+          preferences.group === 'layout'
+            ? !layer
+            : preferences.group && preferences.group !== entry?.group
+        )
+          return false;
         if (scope === 'mode' && entry?.modes.length && !entry.modes.includes(s.mode)) return false;
         if (
-          (status === 'present' && !file && !layer) ||
-          (status === 'missing' && (file || layer || entry?.kind === 'hud')) ||
-          (status === 'stars' &&
+          (preferences.status === 'present' && !file && !layer) ||
+          (preferences.status === 'missing' && (file || layer || entry?.kind === 'hud')) ||
+          (preferences.status === 'stars' &&
             !s.favorites.some(
               (f) => f.asset === (file ?? (layer ? id : undefined)) && matches(f, current),
             ))
@@ -128,21 +128,25 @@
       })
       .sort(
         (a, b) =>
-          (s.query
-            ? Number((b.entry?.id ?? b.label).toLowerCase() === s.query.trim().toLowerCase()) -
-              Number((a.entry?.id ?? a.label).toLowerCase() === s.query.trim().toLowerCase())
+          (preferences.query
+            ? Number(
+                (b.entry?.id ?? b.label).toLowerCase() === preferences.query.trim().toLowerCase(),
+              ) -
+              Number(
+                (a.entry?.id ?? a.label).toLowerCase() === preferences.query.trim().toLowerCase(),
+              )
             : 0) ||
-          (stars ? Number(favorite(b)) - Number(favorite(a)) : 0) ||
-          (sort === 'custom'
+          (preferences.stars ? Number(favorite(b)) - Number(favorite(a)) : 0) ||
+          (preferences.sort === 'custom'
             ? rank(a) - rank(b)
-            : sort === 'name'
+            : preferences.sort === 'name'
               ? a.label.localeCompare(b.label)
-              : sort === 'group'
+              : preferences.sort === 'group'
                 ? (a.entry?.group ?? '').localeCompare(b.entry?.group ?? '')
                 : 0),
       );
   });
-  let index = $derived(Math.min(page, Math.max(0, Math.ceil(rows.length / size) - 1)));
+  let index = $derived(Math.min(preferences.page, Math.max(0, Math.ceil(rows.length / size) - 1)));
   let row = $derived(
     rows.find(
       (item) => item.id === s.selected || (item.file && keyOf(item.file) === keyOf(s.selected)),
@@ -163,13 +167,13 @@
     files.filter((f) => toCopy.some((key) => (related ? family(key) === family(f) : f === key))),
   );
   function reset() {
-    s.query = '';
+    preferences.query = '';
     s.selected = '';
-    group = '';
-    status = '';
-    page = 0;
+    preferences.group = '';
+    preferences.status = '';
+    preferences.page = 0;
     chosen = [];
-    kind = '';
+    preferences.kind = '';
     inspect = false;
   }
   async function volume() {
@@ -183,7 +187,7 @@
     if (s.draft !== d) throw Error('Your draft changed. Apply the sound adjustments again.');
     s.edit(next);
     s.selected = file.replace(/\.[^.]+$/, '.wav');
-    s.query = '';
+    preferences.query = '';
     gain = 1;
     normalize = false;
     batch = false;
@@ -223,8 +227,8 @@
       bind:value={
         () => scope,
         (v) => {
-          s.showAllModes = v === 'all';
-          page = 0;
+          preferences.allModes = v === 'all';
+          preferences.page = 0;
         }
       }
       options={[
@@ -251,7 +255,7 @@
       <Select
         compact
         label="Sort elements"
-        bind:value={sort}
+        bind:value={preferences.sort}
         options={[
           { label: 'Skin order', value: 'default' },
           { label: 'Name', value: 'name' },
@@ -259,18 +263,18 @@
           { label: 'My order', value: 'custom' },
         ]}
       />
-      <Checkbox label="Favorites first" bind:checked={stars} />
+      <Checkbox label="Favorites first" bind:checked={preferences.stars} />
     </Layout>
     <Layout kind="tight">
       <SearchField
         label="Search elements"
         placeholder="Filename, element or group…"
         bind:value={
-          () => s.query,
+          () => preferences.query,
           (v) => {
-            s.query = v;
+            preferences.query = v;
             s.selected = '';
-            page = 0;
+            preferences.page = 0;
           }
         }
       />
@@ -278,10 +282,10 @@
         <Select
           label="Group"
           bind:value={
-            () => group,
+            () => preferences.group,
             (v) => {
-              group = v;
-              page = 0;
+              preferences.group = v;
+              preferences.page = 0;
             }
           }
           options={[
@@ -295,10 +299,10 @@
         <Select
           label="Show"
           bind:value={
-            () => status,
+            () => preferences.status,
             (v) => {
-              status = v;
-              page = 0;
+              preferences.status = v;
+              preferences.page = 0;
             }
           }
           options={[
@@ -315,10 +319,10 @@
           compact
           label="Element type"
           bind:value={
-            () => kind,
+            () => preferences.kind,
             (v) => {
-              kind = v;
-              page = 0;
+              preferences.kind = v;
+              preferences.page = 0;
             }
           }
           options={[
@@ -399,7 +403,7 @@
         total={rows.length}
         noun="elements"
         change={async (next) => {
-          page = next;
+          preferences.page = next;
           s.selected = '';
         }}
       />{/if}
@@ -413,9 +417,9 @@
           onclick={() => {
             s.write('order', stagedOrder);
             s.order = stagedOrder;
-            sort = 'custom';
-            stars = false;
-            page = 0;
+            preferences.sort = 'custom';
+            preferences.stars = false;
+            preferences.page = 0;
             stagedOrder = [];
           }}
         >
@@ -525,17 +529,17 @@
           {/if}
         {:else if isSound(file)}
           <Layout kind="row">
-            <Button onclick={() => s.listen(current.files[file!]!, gain, normalize)}>
+            <Button onclick={() => s.listen(current.files[file!]!, file!, gain, normalize)}>
               <Icon name="Play" />Preview sound
             </Button><Button variant="outline" onclick={() => s.stop()}>Stop</Button>
           </Layout>
           {#if !donor}
-            <MediaControl label="Gain" min={0} max={2} bind:value={gain} />
+            <MediaControl label="Sound volume" min={0} max={2} bind:value={gain} />
             <Checkbox label="Normalize peaks to −1 dB" bind:checked={normalize} />
             <Checkbox label="Apply to all filtered sounds" bind:checked={batch} />
             <Note>
-              Each selected sample becomes a PCM16 WAV. Gain follows peak normalization. Peaks are
-              limited to avoid clipping.
+              Each selected sample becomes a PCM16 WAV. Volume applies after peak normalization.
+              Peaks are limited to avoid clipping.
             </Note>
             <Button disabled={s.busy} onclick={() => s.run(volume)}>
               Apply to {batch

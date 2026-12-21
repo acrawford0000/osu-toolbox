@@ -1,5 +1,6 @@
 import type { Skin, SkinFiles, InstalledSkin } from './model.ts';
-import { assetName, object, readLazer, readLegacy, string } from './skin-layout.ts';
+import { assetName, isSkinSidecar, object, readLazer, readLegacy, string } from './skin-layout.ts';
+import { base64Bytes, decodeSkinSound, isPreviewSample } from './skin-sounds.ts';
 
 export const builtins: Skin[] = [
   {
@@ -19,10 +20,6 @@ export const builtins: Skin[] = [
   },
   { name: 'Mint', colors: ['#5ed9a2', '#65c6e9', '#a4e2cd'], flat: true, images: {}, sounds: {} },
 ];
-function decode(s: string) {
-  return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-}
-
 const baseColors = {
   argon: ['#ff86be', '#7bccff', '#ffd681', '#b395fd'],
   'argon-pro': ['#f5b055', '#4cd3d5', '#f785ce', '#a486f5'],
@@ -57,7 +54,7 @@ export async function parseSkin(
   );
   const normalized = new Map(entries);
   const getText = (key: string) => {
-    const bytes = decode(normalized.get(key) ?? '');
+    const bytes = base64Bytes(normalized.get(key) ?? '');
     const encoding =
       bytes[0] === 255 && bytes[1] === 254
         ? 'utf-16le'
@@ -68,6 +65,7 @@ export async function parseSkin(
   };
   const ini = getText('skin.ini');
   const warnings = new Set<string>();
+  const failedSounds = new Map<string, string>();
   const json = (key: string): unknown => {
     const source = getText(key);
     if (!source) return undefined;
@@ -90,6 +88,9 @@ export async function parseSkin(
   const lazer = readLazer(metadata, hud, overlays, warnings);
   if (normalized.has('viewer-limited')) {
     warnings.add('Some skin assets exceeded the viewer’s size limits.');
+  }
+  if (normalized.has('viewer-unreadable-sounds')) {
+    warnings.add('The installed skin contains unsupported or damaged gameplay sounds.');
   }
   const name =
     string(metadata.Name, 96).trim() ||
@@ -124,7 +125,9 @@ export async function parseSkin(
   entries.sort(([a], [b]) => Number(b.includes('@2x.')) - Number(a.includes('@2x.')));
   let pixels = 0;
   let audioValues = 0;
+  const loadedAudio = new Set<AudioBuffer>();
   for (const [file, content] of entries) {
+    if (isSkinSidecar(file, content)) continue;
     const key = baseKey(file);
     const ext = file.split('.').at(-1)!;
     const type = Object.hasOwn(imageTypes, ext) ? imageTypes[ext] : undefined;
@@ -155,15 +158,15 @@ export async function parseSkin(
       } catch {
         warnings.add('Some skin images could not be decoded.');
       }
-    } else if (/\.(ogg|wav|mp3)$/.test(file)) {
+    } else if (/\.(ogg|wav|mp3)$/.test(file) && isPreviewSample(key)) {
       if (sounds[key]) continue;
       try {
         const cached = prior?.sounds.get(file);
         const sound =
           cached?.contents === content && cached.media.sampleRate === audio.sampleRate
             ? cached.media
-            : await audio.decodeAudioData(decode(content).buffer);
-        const values = sound.length * sound.numberOfChannels;
+            : await decodeSkinSound(audio, content, { filename: file, gameplay: true });
+        const values = loadedAudio.has(sound) ? 0 : sound.length * sound.numberOfChannels;
         if (
           sound.duration <= 5 &&
           sound.numberOfChannels <= 2 &&
@@ -171,14 +174,21 @@ export async function parseSkin(
         ) {
           sounds[key] = sound;
           audioValues += values;
+          loadedAudio.add(sound);
           media.sounds.set(file, { contents: content, media: sound });
+          failedSounds.delete(key);
         } else {
           warnings.add('Some sounds exceeded the decoded audio budget.');
         }
       } catch {
-        warnings.add('Some skin sounds could not be decoded.');
+        failedSounds.set(key, file);
       }
     }
+  }
+  if (failedSounds.size) {
+    const names = [...failedSounds.values()].slice(0, 4).join(', ');
+    const extra = failedSounds.size > 4 ? ' and ' + (failedSounds.size - 4) + ' more' : '';
+    warnings.add('Could not decode gameplay sounds: ' + names + extra + '.');
   }
   for (const [key, frames] of animationFrames) {
     if (!frames.has(0)) continue;

@@ -4,6 +4,7 @@ import {
   Player,
   Linked,
   ReplayFilters,
+  SkinFilters,
   message,
   type Viewer,
   type InstalledSkin,
@@ -56,9 +57,29 @@ function read<T>(key: string, fallback: T): T {
     return fallback;
   }
 }
+class AssetFilters {
+  query = $state('');
+  group = $state('');
+  status = $state('');
+  page = $state(0);
+  kind = $state('');
+  sort = $state('default');
+  stars = $state(true);
+  allModes = $state(false);
+  alternatives = $state({ term: '', filter: '', sort: 'name', prioritize: true });
+  focus(query: string) {
+    this.query = query;
+    this.group = this.status = this.kind = '';
+    this.page = 0;
+  }
+}
+
 export class Studio {
   readonly p: Player;
   readonly links: Linked;
+  readonly skinSearch = new SkinFilters();
+  readonly favoriteSearch = new SkinFilters();
+  importTarget = $state<Client>('stable');
   readonly filters = new ReplayFilters();
   readonly viewer: Viewer;
   readonly bridge?: StudioBridge;
@@ -103,7 +124,12 @@ export class Studio {
   motion = $state(
     read('motion', matchMedia('(prefers-reduced-motion: reduce)').matches ? 'off' : 'visible'),
   );
-  showAllModes = $state(false);
+  get showAllModes() {
+    return this.elementFilters.allModes;
+  }
+  set showAllModes(value: boolean) {
+    this.elementFilters.allModes = value;
+  }
   sourceIndex = $state.raw<Awaited<ReturnType<StudioBridge['catalog']>>>([]);
   shelf = $state.raw<Awaited<ReturnType<typeof uploads>>>([]);
   uploadStars = $state.raw<string[]>(read('uploadStars', []));
@@ -161,7 +187,15 @@ export class Studio {
     );
   }
   source = $state('draft');
-  query = $state('');
+  readonly elementFilters = new AssetFilters();
+  readonly soundFilters = new AssetFilters();
+  get query() {
+    return this.elementFilters.query;
+  }
+  set query(value: string) {
+    this.elementFilters.focus(value);
+  }
+  example = $state({ index: 0, step: 0 });
   selected = $state('');
   layerId = $state('');
   stack = $derived(
@@ -181,7 +215,14 @@ export class Studio {
   future = $state.raw<Draft[]>([]);
   private revision = 0;
   previewCache?: { files: Files; skin: import('@osu-toolbox/module-replay-viewer/studio').Skin };
-  choosingComparison = false;
+  // A late picker result must not turn into a transfer after Cancel or Back.
+  comparisonRequest = $state<symbol>();
+  get choosingComparison() {
+    return !!this.comparisonRequest;
+  }
+  set choosingComparison(active: boolean) {
+    this.comparisonRequest = active ? Symbol() : undefined;
+  }
   private prior?: { files: Files; index: Files };
   private queue = Promise.resolve();
   private audition?: AbortController;
@@ -319,9 +360,7 @@ export class Studio {
     this.saveError = '';
     this.layerId = '';
     this.source = 'draft';
-    this.showAllModes = false;
     this.selected = '';
-    this.query = '';
     this.modsOpen = false;
     this.links.mods = '';
     this.scene = 'hud';
@@ -353,10 +392,11 @@ export class Studio {
     await this.commitCopy(draft, index, revision, saved ? savedRevision : undefined);
   }
   async resume(id: string, donor = false) {
+    const request = this.comparisonRequest;
     await this.flush();
     const { draft, index, revision } = await load(id);
     if (donor) {
-      this.setDonor(draft);
+      if (request === this.comparisonRequest) this.setDonor(draft);
       return;
     }
     this.write('active', draft.id);
@@ -404,10 +444,18 @@ export class Studio {
   }
   async open(skin?: InstalledSkin, donor = false, folder = false, client?: Client) {
     if (!this.bridge) throw Error('Open the desktop app to import a skin.');
+    const request = this.comparisonRequest;
     const raw = await this.bridge.open(skin?.id ?? null, folder);
-    if (raw) await this.openFiles(raw, client, skin, donor);
+    if (raw) await this.openFiles(raw, client, skin, donor, request);
   }
-  async openFiles(raw: Files, client?: Client, skin?: InstalledSkin, donor = false) {
+  async openFiles(
+    raw: Files,
+    client?: Client,
+    skin?: InstalledSkin,
+    donor = false,
+    request?: symbol,
+  ) {
+    if (donor && request !== this.comparisonRequest) return;
     const { files, wrapper } = unwrap(raw);
     const source =
       skin?.source ?? (readText(files, 'skininfo.json') ? 'lazer' : (client ?? 'stable'));
@@ -439,6 +487,7 @@ export class Studio {
       );
       if (archived) incoming.id = archived.id;
     }
+    if (donor && request !== this.comparisonRequest) return;
     if (skin) this.reconnect(incoming);
     if (donor) {
       this.setDonor(incoming);
@@ -446,7 +495,7 @@ export class Studio {
     }
     if (existing) {
       await this.resume(existing.id);
-      this.notice = 'Opened the saved working copy. Use the original as a donor to compare.';
+      this.notice = 'Opened the saved working copy. Select the original as the comparison skin.';
       return;
     }
     await this.flush();
@@ -460,15 +509,15 @@ export class Studio {
   }
   setDonor(draft: Draft) {
     this.donor = draft;
+    if (this.draft && this.choosingComparison) {
+      this.page = 'workspace';
+      this.choosingComparison = false;
+      return;
+    }
     this.source = 'donor';
     this.selected = '';
     this.query = '';
     if (this.draft) {
-      if (this.choosingComparison) {
-        this.page = 'workspace';
-        this.choosingComparison = false;
-        return;
-      }
       this.page = 'elements';
       this.notice = 'Preview the donor files and choose what to copy.';
     } else this.notice = 'Reference loaded. Create or open the destination skin.';
@@ -662,7 +711,7 @@ export class Studio {
       const sample = media(this.donor.files).find(
         (key) => key.toLowerCase().replace(/\.(wav|ogg|mp3)$/, '') === stem,
       );
-      if (sample) return this.listen(this.donor.files[sample]!);
+      if (sample) return this.listen(this.donor.files[sample]!, sample);
     }
     const installed = this.installed.find(
       (s) => s.name.toLowerCase() === 'default' && s.source === this.draft?.client,
@@ -672,7 +721,7 @@ export class Studio {
       ?.files.find((f) => f.name.toLowerCase().replace(/\.(wav|ogg|mp3)$/, '') === stem);
     if (sample && installed && this.bridge) {
       const files = await this.bridge.members(installed.id, [sample.name]);
-      if (files[sample.name]) return this.listen(files[sample.name]!);
+      if (files[sample.name] !== undefined) return this.listen(files[sample.name]!, sample.name);
     }
     this.notice = 'Synthesized reference · Original sample unavailable.';
     const ctx = this.p.audio.audio;
@@ -698,11 +747,11 @@ export class Studio {
       gain.disconnect();
     };
   }
-  async listen(data: string, gain = 1, normalize = false) {
+  async listen(data: string, name: string, gain = 1, normalize = false) {
     this.stop();
     const c = (this.audition = new AbortController());
     try {
-      await audition(this.p.audio.audio, data, gain, normalize, c.signal);
+      await audition(this.p.audio.audio, data, gain, normalize, c.signal, name);
     } catch (error) {
       if (!c.signal.aborted) this.problem = message(error);
     }

@@ -543,6 +543,18 @@ test('editing BOM-marked settings preserves UTF-8, UTF-16LE and UTF-16BE bytes',
   expect(changed).toEqual(expected);
 });
 
+test('AppleDouble metadata stays in the draft but is not an audible sample', async ({ page }) => {
+  await open(page);
+  const visible = await page.evaluate(() => {
+    const d = Reflect.get(window, 'StudioDraft') as DraftTools;
+    return d.media({
+      '__MACOSX/._click-short-confirm.wav': 'AAUWBwACAAA=',
+      '._custom.wav': 'UklGRg==',
+      'click-short-confirm.wav': 'UklGRg==',
+    });
+  });
+  expect(visible.sort()).toEqual(['._custom.wav', 'click-short-confirm.wav']);
+});
 test('copying an asset family changes only its files and replaces stale variants', async ({
   page,
 }) => {

@@ -92,8 +92,14 @@
   let favorite = $derived(s.draft && s.favorites.some((f) => !f.asset && matches(f, s.draft!)));
   const restoreHistory = screenHistory({
     active: () => visible && s.ready,
-    read: () => ({ page: showSearch ? 'search' : s.page, screen: s.page, search: showSearch }),
-    restore: ({ screen, search }) => {
+    read: () => ({
+      page: showSearch ? 'search' : s.page,
+      screen: s.page,
+      search: showSearch,
+      picking: s.choosingComparison,
+    }),
+    restore: ({ screen, search, picking }) => {
+      s.choosingComparison = picking;
       task = undefined;
       reviewed = undefined;
       s.issueList = undefined;
@@ -102,6 +108,7 @@
     },
   });
   function go(page: Page) {
+    s.choosingComparison = false;
     p.page = 'viewer';
     s.page = page;
     s.notice = '';
@@ -148,7 +155,8 @@
     if (!studio) return;
     const bridge = studio;
     void s.run(async () => {
-      await s.openFiles(await bridge.drop(token), client);
+      const request = s.comparisonRequest;
+      await s.openFiles(await bridge.drop(token), client, undefined, !!request, request);
       p.page = 'viewer';
     });
   }
@@ -214,20 +222,23 @@
     };
   });
   const compare = $derived(s.view === 'compare' || s.view === 'wipe');
+  const needsReference = $derived(
+    rendering && (compare || s.links.slots.some((x) => x.source === 'reference')),
+  );
+  let comparisonCache: typeof s.previewCache;
   $effect(() => {
-    if (
-      !rendering ||
-      !s.donor ||
-      (!compare && !s.links.slots.some((x) => x.source === 'reference'))
-    )
-      return;
+    s.links.comparing = compare && !!s.donor;
+  });
+  $effect(() => {
+    if (!needsReference || !s.donor) return;
     const donor = s.donor;
     let cancelled = false;
     const files = donor.client === 'lazer' ? previewLayout(donor.files, s.mode) : donor.files;
-    void parseSkin(files, p.audio.audio)
+    void parseSkin(files, p.audio.audio, comparisonCache)
       .then((skin) => {
         if (cancelled) return;
         skin.client = donor.client;
+        comparisonCache = { skin, files };
         p.reference = skin;
       })
       .catch((error) => {
@@ -247,6 +258,7 @@
     if (s.links.slots.length) return;
     const idle = setTimeout(() => {
       s.previewCache = undefined;
+      comparisonCache = undefined;
       p.skins = [];
       p.suspendMedia();
       s.sourceIndex = [];

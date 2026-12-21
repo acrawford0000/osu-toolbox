@@ -90,15 +90,7 @@ pub(super) fn gameplay(key: &str) -> Option<usize> {
                 .unwrap_or(stem);
             matches!(
                 sample,
-                "hitnormal"
-                    | "hitfinish"
-                    | "hitwhistle"
-                    | "hitclap"
-                    | "slidertick"
-                    | "sliderslide"
-                    | "sliderwhistle"
-                    | "spinnerspin"
-                    | "spinnerbonus"
+                "hitnormal" | "hitfinish" | "hitwhistle" | "hitclap" | "slidertick"
             )
             .then_some(1 << 20)
         }
@@ -234,6 +226,7 @@ struct Assets {
     textures: BTreeMap<String, Frames>,
     references: References,
     limited: bool,
+    unreadable_sounds: bool,
 }
 
 impl Assets {
@@ -278,7 +271,25 @@ impl Assets {
                 });
             }
             return Ok(());
+        } else if bytes.is_empty() {
+            // Empty sample placeholders in existing skins explicitly mute a slot.
         } else if !verifier_core::valid_skin_sample(&bytes) {
+            let source_size = bytes.len();
+            if let Some(wave) =
+                verifier_core::skin_sound_wave(bytes, 5.).filter(|wave| wave.len() <= 1 << 20)
+            {
+                // Keep the expanded-input charge even for a large padded
+                // file that decodes to a single silent frame.
+                let projected = self.bytes + wave.len().saturating_sub(source_size);
+                if projected <= MAX {
+                    self.bytes = projected;
+                    self.files.insert(key, STANDARD.encode(wave));
+                } else {
+                    self.limited = true;
+                }
+            } else {
+                self.unreadable_sounds = true;
+            }
             return Ok(());
         }
         self.files.insert(key, STANDARD.encode(bytes));
@@ -345,6 +356,10 @@ impl Assets {
         }
         if self.limited {
             self.files.insert("viewer-limited".into(), String::new());
+        }
+        if self.unreadable_sounds {
+            self.files
+                .insert("viewer-unreadable-sounds".into(), String::new());
         }
         Ok(self.files)
     }
@@ -594,6 +609,21 @@ mod tests {
         assert!(refs.allowance("sac/score/score-9.png").is_some());
         assert!(refs.allowance("maniay-hold.png").is_some());
         assert!(refs.allowance("fx/private.png").is_none());
+    }
+
+    #[test]
+    fn shorter_audio_never_refunds_expanded_input() -> Reply<()> {
+        let bytes =
+            include_bytes!("../../../../../crates/verifier-core/tests/fixtures/empty-vorbis.ogg");
+        let mut assets = Assets {
+            bytes: MAX - bytes.len(),
+            ..Assets::default()
+        };
+        assets.insert("normal-hitnormal.ogg".into(), bytes.to_vec(), 1 << 20)?;
+        assert!(assets.files.contains_key("normal-hitnormal.ogg"));
+        assert_eq!(assets.bytes, MAX);
+        assert_eq!(assets.insert("skin.ini".into(), vec![0], 1), Err(LARGE));
+        Ok(())
     }
 
     #[test]

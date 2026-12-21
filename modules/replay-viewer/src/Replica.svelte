@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { observeSurface } from './render-size';
   import { onMount, type Snippet } from 'svelte';
   import {
     Layout,
@@ -24,6 +25,7 @@
           replay: Replay;
           scene: string;
           ratio: number;
+          quality: number;
           grade?: string;
           mods?: string;
           setMods?: (value: string) => void;
@@ -82,6 +84,12 @@
   let problem = $state('');
   let channel: BroadcastChannel;
   let version = 0;
+  const quality = $derived(tick?.quality ?? 1);
+  const skinTitle = $derived(
+    selection && !['main', 'reference'].includes(selection.source)
+      ? choices.find((item) => item.value === selection?.source)?.label
+      : undefined,
+  );
   let resize = $state(0);
   onMount(() => {
     channel = new BroadcastChannel(channelName(id));
@@ -162,14 +170,7 @@
   $effect(() => {
     if (!canvas) return;
     const el = canvas;
-    const observer = new ResizeObserver(() => {
-      const scale = Math.min(2, devicePixelRatio);
-      el.width = Math.max(1, Math.round(el.clientWidth * scale));
-      el.height = Math.max(1, Math.round(el.clientHeight * scale));
-      resize++;
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
+    return observeSurface([el], quality, () => resize++);
   });
   $effect(() => {
     const ctx = canvas?.getContext('2d'),
@@ -187,7 +188,9 @@
       paint(ctx, { ...selection, ...state, skin: look, time, previewHud: !!state.scene });
       if (state.rate && time < state.end) raf = requestAnimationFrame(render);
     };
-    render();
+    // Clock corrections replace the pending frame rather than painting a second one.
+    if (state.rate) raf = requestAnimationFrame(render);
+    else render();
     return () => cancelAnimationFrame(raf);
   });
 </script>
@@ -195,7 +198,7 @@
 <Layout kind="inset">
   {#if map && tick}
     <Layout kind="between">
-      <strong>{map.map.title} · {skin?.name ?? 'Loading skin…'}</strong>
+      <strong>{map.map.title} · {skinTitle ?? skin?.name ?? 'Loading skin…'}</strong>
       <Layout kind="row">
         {#if roster?.attempts.length}
           <Select
@@ -261,6 +264,7 @@
         replay: map.replay,
         scene: scene!,
         ratio: tick.ratio,
+        quality,
         grade: tick.grade,
         sample: (key) => channel.postMessage({ session, type: 'sample', sample: key }),
         mods: together ? tick.mods : undefined,

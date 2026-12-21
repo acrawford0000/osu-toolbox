@@ -1,4 +1,5 @@
 import type { InstalledSkin } from '@osu-toolbox/module-replay-viewer/desktop';
+import { isSkinSidecar } from '@osu-toolbox/module-replay-viewer/skin-layout';
 import type { Files } from './desktop';
 import { skinPath, encodeSkinText, decodeSkinText } from './layout-text';
 import { family } from './catalog';
@@ -122,7 +123,7 @@ export const isSound = (file: string) => /\.(wav|ogg|mp3)$/i.test(file);
 export const isImage = (file: string) => /\.(png|jpg|jpeg|webp)$/i.test(file);
 export const media = (files: Files) =>
   Object.keys(files)
-    .filter((key) => isImage(key) || isSound(key))
+    .filter((key) => (isImage(key) || isSound(key)) && !isSkinSidecar(key, files[key]!))
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 export function imageUrl(file: string, content: string) {
   return (

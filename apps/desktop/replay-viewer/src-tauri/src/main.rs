@@ -31,6 +31,7 @@ fn main() -> tauri::Result<()> {
                 score_bridge::managed::viewer::viewer_waveform,
                 score_bridge::managed::viewer::viewer_drop,
                 score_bridge::managed::skins::viewer_skin,
+                score_bridge::managed::skins::viewer_skin_sound,
                 score_bridge::managed::music_collections,
                 score_bridge::managed::music_members,
                 score_bridge::managed::music_songs,

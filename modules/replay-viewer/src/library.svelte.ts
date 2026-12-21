@@ -1,6 +1,31 @@
 import type { CollectionInfo } from '@osu-toolbox/ui';
 import type { MapChoice, Search, SearchPage, Viewer } from './model';
 
+/** Session preferences live with the app, never the transient list or skin files. */
+export class SkinFilters {
+  query = $state('');
+  source = $state('');
+  page = $state(0);
+  size = $state(36);
+  readonly pageSize = {
+    choices: [12, 24, 36, 50, 75, 100],
+    label: 'Skins per page',
+    change: (size: number) => {
+      this.page = Math.floor((this.page * this.size) / size);
+      this.size = size;
+    },
+  };
+  private words = $derived(this.query.trim().toLowerCase().split(/\s+/));
+  matches(name: string, client: string) {
+    if (this.source && this.source !== client) return false;
+    const text = name.toLowerCase();
+    return this.words.every((word) => text.includes(word));
+  }
+  index(total: number) {
+    return Math.min(this.page, Math.max(0, Math.ceil(total / this.size) - 1));
+  }
+}
+
 type Response = { key: string; result?: SearchPage; error?: string };
 
 // One bounded page per search context. No recordings, typed names or labels

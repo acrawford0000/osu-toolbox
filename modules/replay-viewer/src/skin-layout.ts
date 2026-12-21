@@ -175,6 +175,12 @@ export function string(value: unknown, limit = 240) {
   return typeof value === 'string' ? value.slice(0, limit) : '';
 }
 
+// AppleDouble sidecars carry Finder metadata even when their names end in
+// .wav or .png. Require both the filename convention and the file signature.
+export function isSkinSidecar(file: string, encoded: string) {
+  return /(?:^|[/\\])\._/.test(file) && encoded.startsWith('AAUWBwAC');
+}
+
 export function assetName(value: string) {
   return value.replaceAll('\\', '/').trim().toLowerCase();
 }

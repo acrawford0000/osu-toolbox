@@ -1,37 +1,36 @@
-const maxAssetBytes = 16 << 20;
+import {
+  decodeSkinSound,
+  encodedSoundSize as encodedSize,
+  maxSkinSoundBytes as maxAssetBytes,
+} from '@osu-toolbox/module-replay-viewer/skin-sounds';
+
 const maxSkinBytes = 64 << 20;
 const maxSelection = 128;
+// Audition can play more PCM than a draft WAV can store. Bound retained
+// buffers and the peak scan even for highly compressed menu tracks.
+const maxAuditionValues = 120 * 48_000 * 2;
 const waveHeader = 44;
 const peakTarget = 10 ** (-1 / 20);
 
 function checkGain(gain: number) {
   if (!Number.isFinite(gain) || gain < 0 || gain > 2) {
-    throw Error('Sound gain must be between 0 and 200%.');
+    throw Error('Sound volume must be between 0 and 200%.');
   }
 }
 
-function encodedSize(base64: string) {
-  return (
-    Math.ceil((base64.length * 3) / 4) - (base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0)
-  );
-}
-
-async function decode(ctx: AudioContext, base64: string, signal?: AbortSignal) {
+async function decode(ctx: AudioContext, base64: string, filename: string, signal?: AbortSignal) {
   signal?.throwIfAborted();
-  if (!base64 || encodedSize(base64) > maxAssetBytes) {
-    throw Error('The sound exceeds the editable size limit or is empty.');
+  if (encodedSize(base64) > maxAssetBytes) {
+    throw Error('The sound exceeds the editable size limit.');
   }
   let audio: AudioBuffer;
   try {
-    const input = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-    audio = await ctx.decodeAudioData(input.buffer);
+    audio = await decodeSkinSound(ctx, base64, { filename, signal });
   } catch {
+    signal?.throwIfAborted();
     throw Error('This sound could not be decoded. Choose a valid WAV, MP3 or OGG file.');
   }
   signal?.throwIfAborted();
-  if (audio.length * audio.numberOfChannels * 2 + waveHeader > maxAssetBytes) {
-    throw Error('The decoded sound exceeds the 16 MiB WAV size limit.');
-  }
   return audio;
 }
 
@@ -100,11 +99,15 @@ export async function audition(
   gain: number,
   normalize: boolean,
   signal?: AbortSignal,
+  filename = '',
 ): Promise<AudioBufferSourceNode> {
   checkGain(gain);
   signal?.throwIfAborted();
   if (ctx.state === 'suspended') await ctx.resume();
-  const audio = await decode(ctx, base64, signal);
+  const audio = await decode(ctx, base64, filename, signal);
+  if (audio.duration > 120 || audio.length * audio.numberOfChannels > maxAuditionValues) {
+    throw Error('Sound previews support up to two minutes of stereo audio at 48 kHz.');
+  }
   const source = ctx.createBufferSource();
   const volume = ctx.createGain();
   source.buffer = audio;
@@ -172,7 +175,11 @@ export async function processAudio(
 
   const result = { ...files };
   for (const { name, destination } of replacements) {
-    const audio = await decode(ctx, files[name]!, signal);
+    const audio = await decode(ctx, files[name]!, name, signal);
+    // Long compressed menu music can be auditioned without creating a WAV.
+    if (audio.length * audio.numberOfChannels * 2 + waveHeader > maxAssetBytes) {
+      throw Error('The edited WAV would exceed 16 MiB.');
+    }
     const encoded = wave(audio, factor(audio, gain, normalize));
     size += encodedSize(encoded) - encodedSize(files[name]!);
     if (size > maxSkinBytes) throw Error('The adjusted skin would exceed 64 MiB.');

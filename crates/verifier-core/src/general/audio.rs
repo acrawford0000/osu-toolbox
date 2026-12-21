@@ -3,12 +3,17 @@ use super::{
     split_extension,
 };
 use crate::Asset;
+use oxideav_gsm::{DecoderState, MSGSM_BLOCK_LEN, MSGSM_BLOCK_SAMPLES, UnpackedFrame};
 use std::{collections::BTreeMap, io::Cursor, sync::Arc};
 use symphonia::core::{
-    codecs::audio::well_known::{CODEC_ID_FLAC, CODEC_ID_MP3, CODEC_ID_VORBIS},
+    checksum::Crc32,
+    codecs::audio::AudioCodecParameters,
+    codecs::audio::well_known::{
+        CODEC_ID_ADPCM_IMA_WAV, CODEC_ID_ADPCM_MS, CODEC_ID_FLAC, CODEC_ID_MP3, CODEC_ID_VORBIS,
+    },
     common::Limit,
     formats::{TrackType, probe::Hint},
-    io::MediaSourceStream,
+    io::{MediaSourceStream, Monitor},
     meta::MetadataOptions,
 };
 
@@ -418,6 +423,328 @@ pub fn valid_skin_sample(bytes: &[u8]) -> bool {
     analyze(&asset, true, &mut budget).is_ok_and(|a| a.duration <= 5000. && a.peaks.len() <= 5000)
 }
 
+const MAX_SKIN_SOUND_BYTES: usize = 16 << 20;
+const MAX_PCM_VALUES: usize = (MAX_SKIN_SOUND_BYTES - 44) / 2;
+
+/// Convert a supported skin sound to PCM16 WAV for webviews with limited codecs.
+///
+/// Reads only the supplied bytes and limits both input and decoded output to
+/// 16 MiB. Use a five-second limit for loaded gameplay samples and a longer
+/// limit for individual audition or editing. Only mono and stereo are admitted.
+/// Empty data with a recognized legacy WAV mute header becomes one silent frame.
+/// Invalid data, exhausted limits and unsupported codecs return `None`.
+///
+/// ```
+/// assert!(verifier_core::skin_sound_wave(Vec::new(), 5.).is_none());
+/// ```
+pub fn skin_sound_wave(bytes: Vec<u8>, max_seconds: f64) -> Option<Vec<u8>> {
+    if bytes.len() > MAX_SKIN_SOUND_BYTES || !(0. ..=120.).contains(&max_seconds) {
+        return None;
+    }
+    let mut input = bytes.as_slice();
+    if let Some((fmt, data)) = riff_audio(&bytes) {
+        let format = u16::from_le_bytes(fmt[0..2].try_into().ok()?);
+        let channels = u16::from_le_bytes(fmt[2..4].try_into().ok()?);
+        let rate = u32::from_le_bytes(fmt[4..8].try_into().ok()?);
+        if !(1000..=192_000).contains(&rate) {
+            return None;
+        }
+        if format == 1 && data.is_empty() && (1..=2).contains(&channels) {
+            return Some(mute_wave(rate, channels));
+        }
+        if format == 0x31 && channels == 1 {
+            return gsm_wave(fmt, data, rate, max_seconds);
+        }
+        // Some older WAV encoders wrap a complete Ogg/Vorbis stream in the
+        // data chunk. Let the same bounded Ogg reader validate it directly.
+        if format == 0x674f && data.starts_with(b"OggS") {
+            input = data;
+        }
+    }
+    if let Some((rate, channels)) = empty_vorbis(input).or_else(|| empty_mp3_info(input)) {
+        return Some(mute_wave(rate, channels));
+    }
+    let mut budget = Budget {
+        remaining: MAX_PCM_VALUES,
+        packets: 20_000,
+        cancelled: &|| false,
+    };
+    let mut output = vec![0; 44];
+    let analysis = decode(
+        input,
+        Decode::PcmWave {
+            output: &mut output,
+            max_seconds,
+        },
+        &mut budget,
+    )
+    .ok()?;
+    write_wave_header(&mut output, analysis.sample_rate, analysis.channels as u16);
+    Some(output)
+}
+
+fn mute_wave(rate: u32, channels: u16) -> Vec<u8> {
+    let mut output = vec![0; 44 + usize::from(channels) * 2];
+    write_wave_header(&mut output, rate, channels);
+    output
+}
+
+/// Recognize a fully formed Vorbis configuration ending before its first
+/// audio packet. FFmpeg writes just two complete pages for zero duration.
+fn empty_vorbis(bytes: &[u8]) -> Option<(u32, u16)> {
+    let serial = bytes.get(14..18)?;
+    let (table, ident, rest) = ogg_page(bytes, serial, 0, 2)?;
+    let (headers, header_data, tail) = ogg_page(rest, serial, 1, 0)?;
+    if table != [30] || !ident.starts_with(b"\x01vorbis") {
+        return None;
+    }
+    // The middle page contains the complete comment and setup packets.
+    let mut ends = headers
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &size)| (size < 255).then_some(i));
+    let (comment_end, setup_end) = (ends.next()?, ends.next()?);
+    if setup_end != headers.len() - 1 || ends.next().is_some() {
+        return None;
+    }
+    let comment_size = headers[..=comment_end]
+        .iter()
+        .map(|&value| usize::from(value))
+        .sum();
+    let (comment, setup) = header_data.split_at_checked(comment_size)?;
+    let vendor = vorbis_comment(comment)?;
+    if !setup.starts_with(b"\x05vorbis") {
+        return None;
+    }
+    if tail.is_empty() {
+        let version = vendor.strip_prefix("Lavf")?;
+        if version.is_empty()
+            || !version
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b'.')
+        {
+            return None;
+        }
+    } else {
+        let (table, packet, rest) = ogg_page(tail, serial, 2, 4)?;
+        if !(table.is_empty() && packet.is_empty() && rest.is_empty()) {
+            return None;
+        }
+    }
+    let rate = u32::from_le_bytes(ident[12..16].try_into().ok()?);
+    let channels = u16::from(ident[11]);
+    if !(1000..=192_000).contains(&rate) || !(1..=2).contains(&channels) {
+        return None;
+    }
+    let mut params = AudioCodecParameters::new();
+    params
+        .for_codec(CODEC_ID_VORBIS)
+        .with_extra_data([ident, setup].concat().into_boxed_slice());
+    symphonia::default::get_codecs()
+        .make_audio_decoder(&params, &Default::default())
+        .ok()?;
+    Some((rate, channels))
+}
+
+fn ogg_page<'a>(
+    bytes: &'a [u8],
+    serial: &[u8],
+    seq: u32,
+    flags: u8,
+) -> Option<(&'a [u8], &'a [u8], &'a [u8])> {
+    let (head, after_header) = bytes.split_at_checked(27)?;
+    let granule = u64::from_le_bytes(head[6..14].try_into().ok()?);
+    if !head.starts_with(b"OggS\0")
+        || head[5] != flags
+        || &head[14..18] != serial
+        || (granule != 0 && !(flags == 4 && granule == u64::MAX))
+        || u32::from_le_bytes(head[18..22].try_into().ok()?) != seq
+    {
+        return None;
+    }
+    let (table, after_table) = after_header.split_at_checked(usize::from(head[26]))?;
+    let packet_size = table.iter().map(|&value| usize::from(value)).sum();
+    let (packet, next) = after_table.split_at_checked(packet_size)?;
+    let mut crc = Crc32::new(0);
+    crc.process_buf_bytes(&head[..22]);
+    crc.process_buf_bytes(&[0; 4]);
+    crc.process_buf_bytes(&head[26..]);
+    crc.process_buf_bytes(table);
+    crc.process_buf_bytes(packet);
+    (crc.crc() == u32::from_le_bytes(head[22..26].try_into().ok()?))
+        .then_some((table, packet, next))
+}
+
+fn vorbis_comment(packet: &[u8]) -> Option<&str> {
+    fn word(bytes: &mut &[u8]) -> Option<usize> {
+        let (size, tail) = bytes.split_at_checked(4)?;
+        *bytes = tail;
+        Some(u32::from_le_bytes(size.try_into().ok()?) as usize)
+    }
+    fn string<'a>(bytes: &mut &'a [u8]) -> Option<&'a str> {
+        let size = word(bytes)?;
+        let (value, tail) = bytes.split_at_checked(size)?;
+        *bytes = tail;
+        std::str::from_utf8(value).ok()
+    }
+    let mut rest = packet.strip_prefix(b"\x03vorbis")?;
+    let vendor = string(&mut rest)?;
+    let count = word(&mut rest)?;
+    if count > rest.len() / 4 {
+        return None;
+    }
+    for _ in 0..count {
+        let (name, _) = string(&mut rest)?.split_once('=')?;
+        if name.is_empty() || !name.bytes().all(|byte| (0x20..=0x7d).contains(&byte)) {
+            return None;
+        }
+    }
+    (rest == [1]).then_some(vendor)
+}
+
+/// FFmpeg can write a single MPEG Layer III metadata frame with zero
+/// recorded frames. Recognize the exact Info layout without guessing from
+/// an ID3 tag, an audio frame, or an incomplete file.
+fn empty_mp3_info(bytes: &[u8]) -> Option<(u32, u16)> {
+    const MPEG1_KBPS: [u32; 14] = [
+        32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+    ];
+    const MPEG2_KBPS: [u32; 14] = [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+    let frames = if bytes.starts_with(b"ID3") {
+        let (tag, rest) = bytes.split_at_checked(10)?;
+        if !matches!(tag[3..6], [3 | 4, 0, 0]) || tag[6..].iter().any(|&byte| byte > 127) {
+            return None;
+        }
+        let size = tag[6..]
+            .iter()
+            .fold(0, |size, &byte| (size << 7) | usize::from(byte));
+        if size > 65_536 {
+            return None;
+        }
+        rest.get(size..)?
+    } else {
+        bytes
+    };
+    let &[sync, version, rates, mode] = frames.first_chunk::<4>()?;
+    if sync != 0xff || (version & 0xe7) != 0xe3 || mode & 3 == 2 {
+        return None;
+    }
+    let (divisor, row, coefficient) = match (version >> 3) & 3 {
+        3 => (1, &MPEG1_KBPS, 144_000),
+        2 => (2, &MPEG2_KBPS, 72_000),
+        0 => (4, &MPEG2_KBPS, 72_000),
+        _ => return None,
+    };
+    let kbps = *row.get(usize::from(rates >> 4).checked_sub(1)?)?;
+    let rate = [44_100, 48_000, 32_000].get(usize::from((rates >> 2) & 3))? / divisor;
+    let frame_size = (coefficient * kbps / rate) as usize + usize::from((rates >> 1) & 1);
+    if frames.len() != frame_size {
+        return None;
+    }
+    let mono = mode >> 6 == 3;
+    let side_size = match (divisor == 1, mono) {
+        (true, true) | (false, false) => 17,
+        (true, false) => 32,
+        (false, true) => 9,
+    };
+    let (side, payload) = frames[4..].split_at_checked(side_size)?;
+    if side.iter().any(|&byte| byte != 0) {
+        return None;
+    }
+    let (info, rest) = payload.split_at_checked(120)?;
+    if &info[..12] != b"Info\0\0\0\x0f\0\0\0\0"
+        || u32::from_be_bytes(info[12..16].try_into().ok()?) as usize != frame_size
+        || info[16..116].iter().any(|&byte| byte != 0)
+        || u32::from_be_bytes(info[116..120].try_into().ok()?) > 100
+    {
+        return None;
+    }
+    let (encoder, padding) = rest.split_at_checked(36)?;
+    if !encoder.starts_with(b"Lavc")
+        || !encoder[4..9]
+            .iter()
+            .all(|&byte| byte.is_ascii_digit() || byte == b'.')
+        || u32::from_be_bytes(encoder[28..32].try_into().ok()?) as usize != frame_size
+        || padding.iter().any(|&byte| byte != 0)
+    {
+        return None;
+    }
+    Some((rate, if mono { 1 } else { 2 }))
+}
+
+/// Find the format and data chunks, skipping RIFF padding and metadata.
+fn riff_audio(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let header = bytes.get(..12)?;
+    if &header[..4] != b"RIFF" || &header[8..] != b"WAVE" {
+        return None;
+    }
+    let mut rest = bytes.get(12..)?;
+    let (mut format, mut data) = (None, None);
+    while let Some((header, payload)) = rest.split_at_checked(8) {
+        let size = u32::from_le_bytes(header[4..].try_into().ok()?) as usize;
+        // Legacy skins commonly store an otherwise valid PCM header that
+        // advertises data which was replaced with one zero byte to mute it.
+        if &header[..4] == b"data" && bytes.len() == 45 && payload == [0] {
+            data = Some(&[][..]);
+            break;
+        }
+        let (chunk, next) = payload.split_at_checked(size)?;
+        match &header[..4] {
+            b"fmt " if chunk.len() >= 16 => format = Some(chunk),
+            b"data" => data = Some(chunk),
+            _ => (),
+        }
+        if format.is_some() && data.is_some() {
+            break;
+        }
+        rest = next.get(size % 2..)?;
+    }
+    Some((format?, data?))
+}
+
+fn gsm_wave(format: &[u8], data: &[u8], rate: u32, max_seconds: f64) -> Option<Vec<u8>> {
+    let block_size = u16::from_le_bytes(format.get(12..14)?.try_into().ok()?);
+    let samples_per_block = u16::from_le_bytes(format.get(18..20)?.try_into().ok()?);
+    if usize::from(block_size) != MSGSM_BLOCK_LEN
+        || usize::from(samples_per_block) != MSGSM_BLOCK_SAMPLES
+        || data.is_empty()
+        || !data.len().is_multiple_of(MSGSM_BLOCK_LEN)
+    {
+        return None;
+    }
+    let count = (data.len() / MSGSM_BLOCK_LEN).checked_mul(MSGSM_BLOCK_SAMPLES)?;
+    if count > MAX_PCM_VALUES || count as f64 > max_seconds * f64::from(rate) {
+        return None;
+    }
+    let mut output = Vec::with_capacity(44 + count * 2);
+    output.resize(44, 0);
+    let mut decoder = DecoderState::new();
+    for block in data.as_chunks::<MSGSM_BLOCK_LEN>().0 {
+        let (first, second) = UnpackedFrame::pair_from_msgsm_block(block).ok()?;
+        for frame in [first, second] {
+            for value in decoder.decode_frame_with_homing(&frame) {
+                output.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+    }
+    write_wave_header(&mut output, rate, 1);
+    Some(output)
+}
+
+fn write_wave_header(bytes: &mut [u8], rate: u32, channels: u16) {
+    let count = bytes.len() as u32 - 44;
+    bytes[..4].copy_from_slice(b"RIFF");
+    bytes[4..8].copy_from_slice(&(36 + count).to_le_bytes());
+    bytes[8..20].copy_from_slice(b"WAVEfmt \x10\0\0\0");
+    bytes[20..22].copy_from_slice(&1_u16.to_le_bytes());
+    bytes[22..24].copy_from_slice(&channels.to_le_bytes());
+    bytes[24..28].copy_from_slice(&rate.to_le_bytes());
+    bytes[28..32].copy_from_slice(&(rate * 2 * u32::from(channels)).to_le_bytes());
+    bytes[32..34].copy_from_slice(&(2 * channels).to_le_bytes());
+    bytes[34..40].copy_from_slice(b"\x10\0data");
+    bytes[40..44].copy_from_slice(&count.to_le_bytes());
+}
+
 /// Return 300 absolute peaks in [0, 1] across the chart's duration in milliseconds.
 /// Chart time zero corresponds to `offset_ms` in the recording. Uncovered time is silent.
 /// Takes ownership of compressed audio and retains only one decoded packet at a time.
@@ -454,6 +781,10 @@ pub fn waveform(
 enum Decode<'a> {
     Track,
     Sample,
+    PcmWave {
+        output: &'a mut Vec<u8>,
+        max_seconds: f64,
+    },
     Waveform {
         duration_ms: f64,
         offset_ms: f64,
@@ -479,7 +810,7 @@ fn analyze(file: &Asset, sample: bool, budget: &mut Budget<'_>) -> Result<Analys
 }
 
 fn decode(
-    bytes: impl AsRef<[u8]> + Send + Sync + 'static,
+    bytes: impl AsRef<[u8]> + Send + Sync,
     mut mode: Decode<'_>,
     budget: &mut Budget<'_>,
 ) -> Result<Analysis, Failure> {
@@ -499,6 +830,13 @@ fn decode(
         .as_ref()
         .and_then(|p| p.audio())
         .ok_or(Failure::Unsupported)?;
+    // Legacy ADPCM support here is for skin sounds. Preserve the verifier's
+    // existing audio format policy and analysis results.
+    if matches!(params.codec, CODEC_ID_ADPCM_MS | CODEC_ID_ADPCM_IMA_WAV)
+        && !matches!(mode, Decode::PcmWave { .. })
+    {
+        return Err(Failure::Unsupported);
+    }
     let codec = match params.codec {
         CODEC_ID_MP3 => Codec::Mp3,
         CODEC_ID_VORBIS => Codec::Vorbis,
@@ -564,6 +902,25 @@ fn decode(
         budget.remaining = budget.remaining.checked_sub(count).ok_or(Failure::Limit)?;
         scratch.resize(count, 0.);
         buffer.copy_to_slice_interleaved::<f32, _>(&mut scratch);
+        if let Decode::PcmWave {
+            output,
+            max_seconds,
+        } = &mut mode
+        {
+            decoded += buffer.frames() as u64;
+            if decoded as f64 > *max_seconds * f64::from(rate) {
+                return Err(Failure::Limit);
+            }
+            output.reserve(count * 2);
+            for &value in &scratch {
+                if !value.is_finite() {
+                    return Err(Failure::Invalid);
+                }
+                let value = (value.clamp(-1., 1.) * 32768.).round() as i16;
+                output.extend_from_slice(&value.to_le_bytes());
+            }
+            continue;
+        }
         if let Decode::Waveform {
             duration_ms,
             offset_ms,
@@ -609,6 +966,16 @@ fn decode(
             }
             decoded += 1;
         }
+    }
+    // Some editors export sub-millisecond Vorbis mute samples. Validated
+    // packets can trim away every sample. Keep an explicit silent override.
+    if decoded == 0
+        && encoded > 0
+        && codec == Codec::Vorbis
+        && let Decode::PcmWave { output, .. } = &mut mode
+    {
+        output.resize(44 + channels * 2, 0);
+        decoded = 1;
     }
     if decoded == 0 || encoded == 0 {
         return Err(Failure::Invalid);
@@ -656,6 +1023,125 @@ mod waveform_tests {
         data.extend(len.to_le_bytes());
         data.extend(frames.into_iter().flatten().flat_map(i16::to_le_bytes));
         data
+    }
+
+    #[test]
+    fn fallback_preserves_samples_and_limits_duration() {
+        let bytes = song();
+        assert_eq!(skin_sound_wave(bytes.clone(), 1.), Some(bytes.clone()));
+        assert_eq!(skin_sound_wave(bytes.clone(), 0.001), None);
+        assert_eq!(skin_sound_wave(vec![7; 128], 1.), None);
+        assert_eq!(skin_sound_wave(vec![0; MAX_SKIN_SOUND_BYTES + 1], 1.), None);
+        let mut silent = bytes[..44].to_vec();
+        write_wave_header(&mut silent, 2000, 2);
+        let wave = skin_sound_wave(silent, 1.).expect("valid empty PCM");
+        assert_eq!(wave.len(), 48);
+        assert_eq!(&wave[44..], &[0; 4]);
+    }
+
+    #[test]
+    fn completed_empty_vorbis_keeps_silence_and_rejects_corruption() {
+        // Generated from FFmpeg's mono anullsrc headers, followed by a
+        // checksummed Ogg end-of-stream page with zero audio packets.
+        // FFmpeg -t 0 also writes two complete pages with no EOS page.
+        for bytes in [
+            include_bytes!("../../tests/fixtures/empty-vorbis.ogg").as_slice(),
+            include_bytes!("../../tests/fixtures/ffmpeg-empty-vorbis.ogg").as_slice(),
+        ] {
+            let wave = skin_sound_wave(bytes.to_vec(), 1.).expect("complete empty Vorbis stream");
+            assert_eq!(wave.len(), 46);
+            assert_eq!(&wave[24..28], &8000_u32.to_le_bytes());
+            assert_eq!(&wave[44..], &[0; 2]);
+            assert_eq!(skin_sound_wave(bytes[..bytes.len() - 1].to_vec(), 1.), None);
+            let mut corrupt = bytes.to_vec();
+            corrupt[25] ^= 1;
+            assert_eq!(skin_sound_wave(corrupt, 1.), None);
+        }
+        let comment = b"\x03vorbis\x05\0\0\0Lavf1\x01\0\0\0\x03\0\0\0X=Y\x01";
+        assert_eq!(vorbis_comment(comment), Some("Lavf1"));
+        assert_eq!(vorbis_comment(&comment[..comment.len() - 1]), None);
+        let mut corrupt = comment.to_vec();
+        corrupt[12 + 6] = 255; // Comment length exceeds the packet.
+        assert_eq!(vorbis_comment(&corrupt), None);
+    }
+
+    #[test]
+    fn complete_zero_frame_mp3_info_is_a_mute() {
+        // Generated with FFmpeg's stereo anullsrc, libmp3lame and -t 0.
+        let bytes = include_bytes!("../../tests/fixtures/ffmpeg-empty-info.mp3");
+        let wave = skin_sound_wave(bytes.to_vec(), 1.).expect("complete zero-frame Info");
+        assert_eq!(&wave[24..28], &44100_u32.to_le_bytes());
+        assert_eq!(&wave[44..], &[0; 4]);
+        let info = bytes
+            .windows(4)
+            .position(|window| window == b"Info")
+            .unwrap();
+        assert_eq!(skin_sound_wave(bytes[..44].to_vec(), 1.), None);
+        assert_eq!(skin_sound_wave(bytes[..bytes.len() - 1].to_vec(), 1.), None);
+        for at in [info + 7, info + 11, info + 15, info + 23] {
+            let mut corrupt = bytes.to_vec();
+            corrupt[at] ^= 1;
+            assert_eq!(skin_sound_wave(corrupt, 1.), None);
+        }
+    }
+
+    #[test]
+    fn skin_fallback_decodes_microsoft_and_ima_adpcm_wav() {
+        // Short 16 kHz mono tones generated with FFmpeg's two ADPCM encoders.
+        for sample in [
+            include_bytes!("../../tests/fixtures/ms-adpcm.wav").as_slice(),
+            include_bytes!("../../tests/fixtures/ima-adpcm.wav").as_slice(),
+        ] {
+            let wave = skin_sound_wave(sample.to_vec(), 1.).expect("supported ADPCM sound");
+            assert_eq!(&wave[8..12], b"WAVE");
+            assert_eq!(&wave[20..22], &1_u16.to_le_bytes());
+            assert_eq!(&wave[22..24], &1_u16.to_le_bytes());
+            assert_eq!(&wave[24..28], &16000_u32.to_le_bytes());
+            assert!(wave[44..].iter().any(|&byte| byte != 0));
+            assert_eq!(skin_sound_wave(sample.to_vec(), 0.001), None);
+            assert!(!valid_skin_sample(sample));
+        }
+    }
+
+    #[test]
+    fn skin_fallback_reads_vorbis_in_a_legacy_wave_data_chunk() {
+        let ogg = include_bytes!("../../tests/fixtures/empty-vorbis.ogg");
+        let padding = ogg.len() % 2;
+        let mut wrapped = b"RIFF".to_vec();
+        wrapped.extend_from_slice(&((36 + ogg.len() + padding) as u32).to_le_bytes());
+        wrapped.extend_from_slice(b"WAVEfmt \x10\0\0\0\x4f\x67\x01\0");
+        wrapped.extend_from_slice(&8000_u32.to_le_bytes());
+        wrapped.extend_from_slice(b"\0\0\0\0\x01\0\x10\0data");
+        wrapped.extend_from_slice(&(ogg.len() as u32).to_le_bytes());
+        wrapped.extend_from_slice(ogg);
+        wrapped.resize(wrapped.len() + padding, 0);
+        assert_eq!(
+            skin_sound_wave(wrapped.clone(), 1.),
+            skin_sound_wave(ogg.to_vec(), 1.),
+        );
+        wrapped[44] ^= 1;
+        assert_eq!(skin_sound_wave(wrapped, 1.), None);
+    }
+
+    #[test]
+    fn fallback_decodes_legacy_wav49_at_the_declared_sample_rate() {
+        let frame = oxideav_gsm::EncoderState::new().encode_frame(&[1100; 160]);
+        let data = UnpackedFrame::pair_to_msgsm_block(&frame, &frame);
+        let mut source = b"RIFF".to_vec();
+        source.extend_from_slice(&((40 + data.len()) as u32).to_le_bytes());
+        source.extend_from_slice(b"WAVEfmt \x14\0\0\0\x31\0\x01\0");
+        source.extend_from_slice(&44100_u32.to_le_bytes());
+        source.extend_from_slice(&8957_u32.to_le_bytes());
+        source.extend_from_slice(b"\x41\0\0\0\x02\0\x40\x01data");
+        source.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        source.extend_from_slice(&data);
+        let wave = skin_sound_wave(source.clone(), 1.).expect("valid WAV49");
+        assert_eq!(wave.len(), 44 + 320 * 2);
+        assert_eq!(&wave[24..28], &44100_u32.to_le_bytes());
+        assert!(wave[44..].iter().any(|&byte| byte != 0));
+        assert_eq!(skin_sound_wave(source.clone(), 0.001), None);
+        source.pop();
+        assert_eq!(skin_sound_wave(source, 1.), None);
     }
 
     #[test]

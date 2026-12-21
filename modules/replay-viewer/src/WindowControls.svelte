@@ -80,14 +80,15 @@
       {#if links.full}<Note live>
           All 10 previews are open. Close one in Skin Studio or Replay Viewer to open another.
         </Note>{/if}
-      {#if links.slots.length || links.p.reference}
+      {#if links.slots.length}
         <Layout kind="row">
           <Button
             size="sm"
             variant="outline"
             onclick={() => {
+              links.windowsOnly = false;
               links.main = 1;
-              links.other = 0;
+              links.listenTo = 'current';
               for (const x of links.slots) links.volume(x.id, 0);
             }}
           >
@@ -97,15 +98,26 @@
             size="sm"
             variant="outline"
             onclick={() => {
+              links.windowsOnly = false;
               links.main = 1;
               links.other = 1;
+              links.listenTo = links.comparing ? 'both' : 'current';
               for (const x of links.slots) links.volume(x.id, 1);
             }}
           >
             All hitsounds
           </Button>
         </Layout>
-        <MediaControl label="Main window hitsounds" bind:value={links.main} />
+        {#if !links.comparing}<MediaControl
+            label="Main window hitsounds"
+            bind:value={
+              () => (links.windowsOnly ? 0 : links.main),
+              (v) => {
+                links.windowsOnly = false;
+                links.main = Number(v);
+              }
+            }
+          />{/if}
       {/if}
       {#each links.slots as win (win.id)}
         <Layout kind="row">
@@ -139,8 +151,7 @@
             size="sm"
             variant="outline"
             onclick={() => {
-              links.main = 0;
-              links.other = 0;
+              links.windowsOnly = true;
               for (const x of links.slots) links.volume(x.id, x.id === win.id ? 1 : 0);
             }}
           >

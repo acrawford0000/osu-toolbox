@@ -26,7 +26,7 @@
   import DropPrompt from './DropPrompt.svelte';
   import InstalledSkins from './InstalledSkins.svelte';
   import ReplaySearch from './ReplaySearch.svelte';
-  import { ReplayFilters } from './library.svelte';
+  import { ReplayFilters, SkinFilters } from './library.svelte';
   import { Linked } from './linked.svelte';
   import WindowControls from './WindowControls.svelte';
   import Playback from './Playback.svelte';
@@ -56,7 +56,7 @@
   let link = $state('');
   let compareOnline = $state(false);
   const filters = new ReplayFilters();
-  const skinSearch = $state({ query: '', source: '', page: 0 });
+  const skinSearch = new SkinFilters();
   let initialized = false;
   const restore = screenHistory({
     active: () => visible,

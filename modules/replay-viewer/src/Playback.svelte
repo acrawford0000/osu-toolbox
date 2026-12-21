@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { observeSurface } from './render-size';
+  import RenderQuality from './RenderQuality.svelte';
   import {
     Button,
     Icon,
@@ -61,14 +63,7 @@
   $effect(() => {
     const el = canvas;
     if (!el) return;
-    const observer = new ResizeObserver(() => {
-      const d = Math.min(2, window.devicePixelRatio);
-      el.width = Math.max(1, Math.round(el.clientWidth * d));
-      el.height = Math.max(1, Math.round(el.clientHeight * d));
-      size++;
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
+    return observeSurface([el], p.quality, () => size++);
   });
   $effect(() => {
     if (!canvas || !size || !replay || !map) return;
@@ -401,6 +396,7 @@
       </Layout>
       <Layout kind="compact">
         <Layout kind="line"><Icon name="Eye" /><Text>Display</Text></Layout>
+        <RenderQuality {p} />
         <MediaControl label="Background dim" editable bind:value={p.dim} />
         {#if !p.background}<Note>No background image available for this map.</Note>{/if}
         {#if replay.mode === 0 || replay.mode === 2}

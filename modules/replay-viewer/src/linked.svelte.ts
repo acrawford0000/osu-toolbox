@@ -34,6 +34,7 @@ export type Payload =
       rate: number;
       end: number;
       ratio: number;
+      quality: number;
       colors: [string, string];
       cursorSize: number;
       trails: boolean;
@@ -126,7 +127,14 @@ export class Linked {
       : [];
   });
   main = $state(1);
-  other = $state(0);
+  other = $state(1);
+  windowsOnly = $state(false);
+  comparing = $state(false);
+  listenTo = $state('current');
+  get source() {
+    if (this.windowsOnly && this.slots.length) return 'mute';
+    return this.comparing && this.p.reference ? this.listenTo : 'current';
+  }
   ratio = $state(16 / 9);
   scene = $state<string>();
   grade = $state<string>();
@@ -157,9 +165,23 @@ export class Linked {
       const base = p.skin,
         reference = p.reference;
       const mix: NonNullable<Player['mix']> = [
-        { bus: 'main', skin: base, gain: !reference && !this.slots.length ? 1 : this.main },
+        {
+          bus: 'main',
+          skin: base,
+          gain:
+            this.source === 'comparison' || this.source === 'mute'
+              ? 0
+              : this.comparing || this.slots.length
+                ? this.main
+                : 1,
+        },
       ];
-      if (reference) mix.push({ bus: 'compare', skin: reference, gain: this.other });
+      if (reference && this.comparing)
+        mix.push({
+          bus: 'compare',
+          skin: reference,
+          gain: this.source === 'comparison' || this.source === 'both' ? this.other : 0,
+        });
       for (const slot of this.slots)
         mix.push({
           bus: slot.id,
@@ -188,6 +210,7 @@ export class Linked {
         p.skin,
         p.background,
         p.dim,
+        p.quality,
         p.trails,
         p.showHidden,
         p.showFlashlight,
@@ -211,7 +234,7 @@ export class Linked {
       now = performance.timeOrigin + performance.now();
     if (!p.map || !p.replay) return;
     for (const slot of this.slots) {
-      if (!slot.ready) continue;
+      if (!slot.ready || slot.hidden) continue;
       const send = (data: Payload) => slot.channel.postMessage(data);
       if (!p.secondary) slot.attempt = 'follow';
       if (slot.sentRoster !== this.attempts || slot.sentAttempt !== slot.attempt) {
@@ -272,6 +295,7 @@ export class Linked {
         rate,
         end: p.end,
         ratio: this.ratio,
+        quality: p.quality,
         comparisonView: p.comparisonView,
         division: p.division,
         colors: soloB ? [p.colors[1], p.colors[0]] : [p.colors[0], p.colors[1]],
@@ -312,6 +336,7 @@ export class Linked {
     this.slots = this.slots.filter((x) => x !== slot);
     capacity.used--;
     if (!this.slots.length) {
+      this.windowsOnly = false;
       clearInterval(this.timer);
       this.timer = undefined;
     }
@@ -346,6 +371,7 @@ export class Linked {
       slot.alive = Date.now();
       switch (data.type) {
         case 'hello':
+          slot.hidden = false;
           slot.ready = true;
           slot.channel.postMessage({ type: 'choices', choices: this.choices });
           this.selection(slot);

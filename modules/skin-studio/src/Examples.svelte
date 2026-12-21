@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { Layout, Panel, Button, Note } from '@osu-toolbox/ui';
+  import { Layout, Panel, Button, Note, PreviewFrame } from '@osu-toolbox/ui';
+  import { observeSurface } from '@osu-toolbox/module-replay-viewer/studio';
+  import { drawExample, exampleStepAt } from './example-preview';
+  import { defaultMark } from './preview';
   import type { Studio } from './studio.svelte';
   import { hudCatalog } from './catalog';
   import { addLayer, changeLayer, layers } from './layout';
@@ -8,7 +11,7 @@
     {
       title: 'Taiko recording overlay',
       description:
-        'Stack live input and tempo in a single corner. Pick a taiko preview first to see the drum keys.',
+        'Stack live inputs and tempo in a recording overlay. Adding an element here selects your taiko preview and edits only its taiko layer.',
       items: [
         [
           'PlayerName',
@@ -63,23 +66,51 @@
       ],
     },
   ] as const;
-  let index = $state(0),
-    step = $state(0);
+  let index = $derived(s.example.index);
+  let step = $derived(s.example.step);
+  let canvas = $state<HTMLCanvasElement>();
+  let version = $state(0);
+  $effect(() => {
+    if (canvas) return observeSurface([canvas], 1, () => version++);
+  });
+  $effect(() => {
+    if (canvas && version) drawExample(canvas, index, step);
+  });
+  function select(x: number, y: number) {
+    const hit = exampleStepAt(x, y, index);
+    if (hit !== undefined) s.example.step = hit;
+  }
   let guide = $derived(guides[index]!);
   let item = $derived(guide.items[step]!);
   let entry = $derived(hudCatalog.find((row) => row.id === item[0]));
-  function add() {
-    if (!s.draft || !entry) return;
-    const scene = index === 1 ? 'song-select' : 'hud';
-    const next = addLayer(s.draft.files, s.mode, entry.id, entry.type, undefined, { scene });
+  async function add() {
+    if (!s.draft || s.draft.client !== 'lazer' || !entry?.addable || index === 2) return;
+    const taiko = index === 0,
+      selected = entry,
+      position = step;
+    const scene = taiko ? 'hud' : 'song-select';
+    const scope = taiko ? 'taiko' : 'global';
+    if (taiko && s.mode !== 1) {
+      await s.preview(s.bookmarks[1] ?? { ...defaultMark(1), ratio: s.ratio });
+      if (s.p.problem || s.mode !== 1)
+        throw Error('Choose a taiko preview before adding this element.');
+    }
+    const next = addLayer(s.draft.files, s.mode, selected.id, selected.type, undefined, {
+      scene,
+      scope,
+    });
     const layer = layers(next, s.mode, scene)
-      .filter((l) => l.scope === 'global')
+      .filter((l) => l.scope === scope && !l.parentId)
       .at(-1)!;
-    const x = index === 0 ? -32 : 42;
-    const anchor = index === 0 ? 'TopRight' : 'TopLeft';
-    s.edit(
-      changeLayer(next, s.mode, layer.id, { anchor, origin: anchor, x, y: 64 + step * 62 }, scene),
-    );
+    const anchor = taiko ? 'TopRight' : 'Centre';
+    const placement = taiko
+      ? { x: position === 0 ? -80 : -26, y: [94, 94, 150, 218, 264][position]! }
+      : position === 1
+        ? { x: 16, y: 28, width: 196, height: 286, color: '#0b1424', opacity: 0.8 }
+        : position === 2
+          ? { x: 16, y: -76, text: 'MAP STATS' }
+          : { x: 16, y: -16 };
+    s.edit(changeLayer(next, s.mode, layer.id, { anchor, origin: anchor, ...placement }, scene));
     s.scene = scene;
     s.layerId = layer.id;
     s.view = 'edit';
@@ -93,31 +124,39 @@
       variant={i === index ? 'secondary' : 'outline'}
       aria-pressed={i === index}
       onclick={() => {
-        index = i;
-        step = 0;
+        s.example = { index: i, step: 0 };
       }}
     >
       {example.title}
     </Button>
   {/each}
 </Layout>
-<Layout kind="duo">
+<Layout kind="inspector">
   <Panel title={guide.title} icon="Layers">
-    <Note>{guide.description}</Note>
-    {#each guide.items as row, i (row[0])}
-      <Button
-        variant={i === step ? 'secondary' : 'outline'}
-        aria-pressed={i === step}
-        onclick={() => (step = i)}
-      >
-        {i + 1} · {row[1]}
-      </Button>
-    {/each}
+    <PreviewFrame
+      label={guide.title + ' · annotated example'}
+      ratio={16 / 9}
+      bind:canvas
+      hit={select}
+    />
+    <Note>Illustrative preview · Select a numbered marker or an element below.</Note>
+    <Layout kind="row">
+      {#each guide.items as row, i (row[0])}
+        <Button
+          variant={i === step ? 'secondary' : 'outline'}
+          aria-pressed={i === step}
+          onclick={() => (s.example.step = i)}
+        >
+          {i + 1} · {row[1]}
+        </Button>
+      {/each}
+    </Layout>
   </Panel>
   <Panel title={item[1]} icon="Info">
+    <Note>{guide.description}</Note>
     <strong>{item[0]}</strong><Note>{item[2]}</Note>
     {#if entry?.addable && index !== 2 && s.draft?.client === 'lazer'}<Button
-        disabled={s.busy}
+        disabled={s.busy || !!s.layoutReview}
         onclick={() => s.run(add)}
       >
         Add to {s.draft.name}

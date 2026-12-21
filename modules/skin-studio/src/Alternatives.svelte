@@ -30,11 +30,10 @@
     posterSize?: number;
   };
   let editing = $state('');
-  let term = $state(''),
-    filter = $state(''),
-    sort = $state('name'),
-    prioritize = $state(true),
-    page = $state(0);
+  let preferences = $derived(
+    (s.page === 'sounds' ? s.soundFilters : s.elementFilters).alternatives,
+  );
+  let page = $state(0);
   let selected = $state('');
   const size = 4;
   const key = (o: Option) => o.id + '|' + o.names[0];
@@ -102,17 +101,18 @@
     return result
       .filter(
         (o) =>
-          (!filter || (filter === 'stars' ? starred(o) : o.kind === filter)) &&
-          (o.label + ' ' + o.source).toLowerCase().includes(term.trim().toLowerCase()),
+          (!preferences.filter ||
+            (preferences.filter === 'stars' ? starred(o) : o.kind === preferences.filter)) &&
+          (o.label + ' ' + o.source).toLowerCase().includes(preferences.term.trim().toLowerCase()),
       )
       .sort(
         (a, b) =>
-          (prioritize ? Number(starred(b)) - Number(starred(a)) : 0) ||
-          (sort === 'count'
+          (preferences.prioritize ? Number(starred(b)) - Number(starred(a)) : 0) ||
+          (preferences.sort === 'count'
             ? b.names.length - a.names.length
-            : sort === 'bytes'
+            : preferences.sort === 'bytes'
               ? b.bytes - a.bytes
-              : sort === 'source'
+              : preferences.sort === 'source'
                 ? a.source.localeCompare(b.source)
                 : 0) ||
           a.label.localeCompare(b.label),
@@ -255,7 +255,7 @@
     onclick={() =>
       s.run(async () => {
         await s.keep(await s.bridge!.assets());
-        filter = 'upload';
+        preferences.filter = 'upload';
         page = 0;
       })}
   >
@@ -267,9 +267,9 @@
     label="Search sources"
     placeholder="Skins and uploads…"
     bind:value={
-      () => term,
+      () => preferences.term,
       (v) => {
-        term = v;
+        preferences.term = v;
         page = 0;
       }
     }
@@ -277,9 +277,9 @@
   <Select
     label="Sources"
     bind:value={
-      () => filter,
+      () => preferences.filter,
       (v) => {
-        filter = v;
+        preferences.filter = v;
         page = 0;
       }
     }
@@ -295,7 +295,7 @@
   <Select
     compact
     label="Sort sources"
-    bind:value={sort}
+    bind:value={preferences.sort}
     options={[
       { label: 'Skin name', value: 'name' },
       { label: 'Source', value: 'source' },
@@ -303,7 +303,7 @@
       { label: 'Installed size', value: 'bytes' },
     ]}
   />
-  <Checkbox label="Favorites first" bind:checked={prioritize} />
+  <Checkbox label="Favorites first" bind:checked={preferences.prioritize} />
   {#if s.indexing}<Note live>Reading skin index…</Note>{:else if s.skipped}<Note>
       {s.skipped} unavailable sources
     </Note>{/if}
@@ -349,7 +349,7 @@
                 selected = key(o);
                 const sample =
                   data ?? (await get({ ...o, names: o.names.slice(0, 1) }, () => false));
-                await s.listen(sample[o.names[0]!]!);
+                await s.listen(sample[o.names[0]!]!, o.names[0]!);
               })}
           >
             Listen

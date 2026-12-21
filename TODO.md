@@ -99,6 +99,7 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Share taiko motion between installed and simplified skins, restore skin choices per mode, and expose playback mod toggles, timing feedback, editable dim and an audible sample check.
 - [x] Replay comparison across four modes, per-attempt Auto during playback, separate skin HUDs and independently selectable linked replay windows.
 - [ ] Validate converted beatmap patterns against each client and verify HUD typography at non-default UI scales.
+- [x] Share session skin filtering and page sizes up to 100, add annotated lazer examples, label comparison hitsounds, support legacy skin sound decoding and scale preview resolution across linked views. See [Skin Studio](docs/skin-studio.md#browsing-and-comparing-skins) and [Replay Viewer](docs/replay-viewer.md#preview-performance-and-library-settings).
 - [ ] Skin Studio release validation — import exported archives in both games, compare native control placement and behavior, and verify physical drops and overwrite confirmation across supported operating systems.
 - [ ] **Playstyle Analyzer** — Explore playstyle patterns across scores and beatmap types.
 - [ ] **Beatmap Auditor/Maintenance** — Inspect the installed library for missing files, duplicate copies and other maintenance needs.

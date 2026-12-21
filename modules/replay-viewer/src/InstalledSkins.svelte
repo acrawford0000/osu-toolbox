@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { SkinFilters } from './library.svelte';
   import { onMount } from 'svelte';
   import {
     ContextAction,
@@ -22,20 +23,15 @@
     editSkin?: (skin: InstalledSkin) => void;
     viewer: Viewer;
     p: Player;
-    filters: { query: string; source: string; page: number };
+    filters: SkinFilters;
   } = $props();
   let list = $state.raw<InstalledSkin[]>([]);
   let unavailable = $state(0);
   let pending = $state(true);
   let error = $state('');
-  const size = 16;
-  let words = $derived(filters.query.trim().toLowerCase().split(/\s+/));
+  let size = $derived(filters.size);
   let matches = $derived(
-    list.filter(
-      (s) =>
-        (!filters.source || s.source === filters.source) &&
-        words.every((w) => [s.name, s.author].join(' ').toLowerCase().includes(w)),
-    ),
+    list.filter((s) => filters.matches([s.name, s.author].join(' '), s.source)),
   );
   async function load() {
     pending = true;
@@ -44,7 +40,7 @@
       const data = await viewer.installed();
       list = data.skins;
       unavailable = data.unavailable;
-      filters.page = Math.min(filters.page, Math.max(0, Math.ceil(matches.length / size) - 1));
+      filters.page = filters.index(matches.length);
     } catch (e) {
       error = message(e);
     } finally {
@@ -74,7 +70,7 @@
       <Select
         label="Game client"
         options={[
-          { label: 'All installations', value: '' },
+          { label: 'Both clients', value: '' },
           { label: 'osu!stable', value: 'stable' },
           { label: 'osu!lazer', value: 'lazer' },
         ]}
@@ -131,6 +127,7 @@
         {size}
         total={matches.length}
         noun="skins"
+        pageSize={filters.pageSize}
         change={async (index) => {
           filters.page = index;
         }}

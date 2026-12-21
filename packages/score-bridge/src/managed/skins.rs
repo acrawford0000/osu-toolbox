@@ -6,11 +6,13 @@ mod studio;
 
 use super::{LOCAL_ONLY, PICKER_BUSY, Reply, archive, blocking};
 use assets::{BAD, ENTRIES, Files, LARGE, MAX};
+use base64::{Engine, engine::general_purpose::STANDARD};
 pub use installed::{InstalledSkin, InstalledSkins};
 pub use mixer::*;
 use std::{collections::BTreeMap, fs, path::Path};
 pub use studio::*;
 use tauri::Window;
+use tauri::ipc::Response;
 use tauri_plugin_dialog::DialogExt;
 
 /// Select a skin and read supported sprites, hitsounds, settings and layouts.
@@ -59,6 +61,40 @@ pub async fn viewer_installed_skins(window: Window) -> Reply<InstalledSkins> {
 #[tauri::command]
 pub async fn viewer_installed_skin(window: Window, id: String) -> Reply<Files> {
     installed::load_id(window, id).await
+}
+
+/// Decode one already selected skin sound when the webview codec cannot.
+///
+/// # Errors
+/// Rejects oversized, malformed and unsupported audio. Receives bytes only,
+/// so the decoder can't access files on behalf of the webview.
+#[tauri::command]
+pub async fn viewer_skin_sound(window: Window, encoded: String, gameplay: bool) -> Reply<Response> {
+    const ERROR: &str = "This skin sound is damaged, unsupported or exceeds the decoding limit.";
+    let limit: usize = if gameplay { 1 << 20 } else { 16 << 20 };
+    if encoded.len() > limit.div_ceil(3) * 4 {
+        return Err(ERROR);
+    }
+    // Do not queue large encoded buffers behind the blocking worker pool.
+    // Keep a separate lane for short hitsounds during a batch edit.
+    static PREVIEWS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    static AUDITIONS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let pool = if gameplay { &PREVIEWS } else { &AUDITIONS };
+    let permit = pool
+        .try_acquire()
+        .map_err(|_| "Skin audio is busy. Try again in a moment.")?;
+    blocking(window, move |_, _| {
+        let _permit = permit;
+        let bytes = STANDARD
+            .decode(encoded)
+            .ok()
+            .filter(|bytes| bytes.len() <= limit)
+            .ok_or(ERROR)?;
+        verifier_core::skin_sound_wave(bytes, if gameplay { 5. } else { 120. })
+            .map(Response::new)
+            .ok_or(ERROR)
+    })
+    .await
 }
 
 pub(super) fn load(path: &Path, folder: bool) -> Reply<Files> {

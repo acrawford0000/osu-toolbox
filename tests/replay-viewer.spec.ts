@@ -582,6 +582,8 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await button(page, 'Change skins').click();
       const search = page.getByRole('searchbox', { name: 'Search skins' });
       await expect(page.getByRole('button', { name: /Cloud · Artist · osu!stable/ })).toBeVisible();
+      await page.getByLabel('Skins per page').selectOption('100');
+      await page.getByLabel('Game client').selectOption('lazer');
       await search.fill('editor');
       await expect(page.getByRole('button', { name: /Summer · osu/ })).toHaveCount(0);
       await page.getByRole('button', { name: /Cloud · Map editor/ }).click();
@@ -595,6 +597,8 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await expect(seek(page)).toHaveValue('14321');
       await button(page, 'Skins').click();
       await expect(search).toHaveValue('editor');
+      await expect(page.getByLabel('Game client')).toHaveValue('lazer');
+      await expect(page.getByLabel('Skins per page')).toHaveValue('100');
       await page.reload();
       await expect(page.getByText('Cloud · osu!lazer', { exact: true })).toBeVisible();
       await button(page, 'Open replay').click();
@@ -795,6 +799,11 @@ test('recorded visibility mods, numeric dim and the effects preview use live vie
   await button(page, 'Viewer options').click();
   const modal = page.getByRole('dialog');
   await expect(modal.getByRole('checkbox', { name: /Hidden|Flashlight/ })).toHaveCount(0);
+  const quality = modal.getByLabel('Render quality');
+  await quality.selectOption('0.5');
+  await expect
+    .poll(() => canvas.evaluate((el: HTMLCanvasElement) => Math.abs(el.clientWidth - 2 * el.width)))
+    .toBeLessThanOrEqual(1);
   const dim = modal.getByRole('slider', { name: 'Background dim' });
   const number = modal.getByRole('spinbutton', { name: 'Background dim percentage' });
   await number.fill('83');
@@ -822,6 +831,7 @@ test('recorded visibility mods, numeric dim and the effects preview use live vie
   await expect(hd).toHaveAttribute('aria-pressed', 'true');
   await button(page, 'Viewer options').click();
   await expect(number).toHaveValue('42');
+  await expect(quality).toHaveValue('0.5');
   await page.setViewportSize({ width: 420, height: 710 });
   expect(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
   await snapshot(page, 'toolbox', 'options-compact');

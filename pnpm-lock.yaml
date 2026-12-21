@@ -282,6 +282,9 @@ importers:
       '@osu-toolbox/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@tauri-apps/api':
+        specifier: 2.13.0
+        version: 2.13.0
       svelte:
         specifier: 'catalog:'
         version: 5.61.0

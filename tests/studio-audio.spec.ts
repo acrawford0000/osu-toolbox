@@ -78,6 +78,61 @@ test('sound editing writes protected stereo PCM and keeps unrelated assets', asy
   expect(Math.abs(limited.readInt16LE(46) + 16384)).toBeLessThanOrEqual(1);
 });
 
+test('a compressed song can be previewed even if the edited WAV would be too large', async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { audition, processAudio } = Reflect.get(
+      window,
+      'StudioAudio',
+    ) as typeof import('../modules/skin-studio/src/audio.ts');
+    const ctx = new AudioContext({ sampleRate: 48000 });
+    try {
+      const clip = ctx.createBuffer(2, 1 << 22, ctx.sampleRate);
+      ctx.decodeAudioData = async () => clip;
+      const data = btoa('compressed song');
+      const source = await audition(ctx, data, 0, false, undefined, 'applause.mp3');
+      source.stop();
+      const message = await processAudio(
+        ctx,
+        { 'applause.mp3': data },
+        ['applause.mp3'],
+        1,
+        false,
+      ).then(
+        () => '',
+        (e) => String(e),
+      );
+      return { preview: source.buffer === clip, message };
+    } finally {
+      await ctx.close();
+    }
+  });
+  expect(result.preview).toBe(true);
+  expect(result.message).toContain('16 MiB');
+});
+
+test('an oversized decoded preview is refused before the peak scan', async ({ page }) => {
+  const message = await page.evaluate(async () => {
+    const { audition } = Reflect.get(
+      window,
+      'StudioAudio',
+    ) as typeof import('../modules/skin-studio/src/audio.ts');
+    const ctx = new AudioContext();
+    try {
+      ctx.decodeAudioData = async () =>
+        ({ duration: 121, length: 121 * 48_000, numberOfChannels: 2 }) as AudioBuffer;
+      return await audition(ctx, btoa('long'), 1, true, undefined, 'menu.mp3').then(
+        () => '',
+        (e) => String(e),
+      );
+    } finally {
+      await ctx.close();
+    }
+  });
+  expect(message).toContain('two minutes');
+});
+
 test('sound edits reject competing formats and cancelled work', async ({ page }) => {
   const result = await page.evaluate(async (encoded) => {
     const { processAudio, audition } = Reflect.get(

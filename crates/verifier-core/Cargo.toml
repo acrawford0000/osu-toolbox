@@ -9,7 +9,7 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "portable"
-capabilities = { mapset-verification-cached = "verifier_core::verify_with_ratings", mapset-verification = "verifier_core::verify", editor-time = "verifier_core::timestamp", waveform = "verifier_core::waveform", skin-sample = "verifier_core::valid_skin_sample" }
+capabilities = { mapset-verification-cached = "verifier_core::verify_with_ratings", mapset-verification = "verifier_core::verify", editor-time = "verifier_core::timestamp", waveform = "verifier_core::waveform", skin-sample = "verifier_core::valid_skin_sample", skin-sound-wave = "verifier_core::skin_sound_wave" }
 keywords = ["mapper", "timing", "verification", "beatmap", "diagnostics", "mapset", "osu","audio","skin","waveform","hitsound"]
 
 [dependencies]
@@ -18,7 +18,8 @@ regex = "1"
 imagesize = {version = "0.15", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"]}
 rosu-map = "0.2.1"
 lazer-pp.workspace = true
-symphonia = { version = "0.6.1", default-features = false, features = ["mp3","ogg","vorbis","wav","pcm","flac","all-meta"] }
+symphonia = { version = "0.6.1", default-features = false, features = ["mp3","ogg","vorbis","wav","pcm","adpcm","flac","all-meta"] }
+oxideav-gsm = "=0.0.10"
 md5 = "0.8"
 
 [dev-dependencies]
