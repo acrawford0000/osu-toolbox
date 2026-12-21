@@ -9,7 +9,7 @@
     Note,
     PageHeader,
     Panel,
-    Select,
+    LabelValue,
     StateView,
     RailGroup,
     RailItem,
@@ -20,6 +20,7 @@
   } from '@osu-toolbox/ui';
   import GlobalSettings from '@osu-toolbox/api-bridge/global';
   import { Player, save, type Page } from './player.svelte';
+  import { builtins } from './skin';
   import { modes, modText, stamp } from './review';
   import type { InstalledSkin, Viewer } from './model';
   import DropPrompt from './DropPrompt.svelte';
@@ -29,6 +30,7 @@
   import { Linked } from './linked.svelte';
   import WindowControls from './WindowControls.svelte';
   import Playback from './Playback.svelte';
+  import ReplayMods from './ReplayMods.svelte';
 
   let {
     viewer,
@@ -70,6 +72,7 @@
         if (!map) filters.detail = undefined;
       }
       p.page = searching && p.replay ? 'recent' : screen;
+      p.searchB = false;
       options = false;
       linkOpen = false;
     },
@@ -99,16 +102,15 @@
   });
   $effect(() => p.audio.volumes(p.volume, p.music));
   $effect(() => save('colors', [p.colors[0], p.colors[1]]));
-  let skinChoices = $derived(
-    p.skins.map((s, i) => ({
-      value: String(i),
-      label: s.name + (s.installed ? ' · osu!' + s.installed.source : ''),
-    })),
+  const skinName = $derived(
+    p.skin.installed ? p.skin.installed.name + ' · osu!' + p.skin.installed.source : p.skin.name,
   );
+  const simple = $derived(Number(p.skinId) < builtins.length);
   function open() {
     void p.load(() => viewer.open());
   }
   function go(page: Page) {
+    p.searchB = false;
     p.page = page;
     p.notice = '';
     p.problem = '';
@@ -153,21 +155,16 @@
 {#snippet skinPicker()}
   <ContextAction
     label="Edit in Skin Studio"
-    scope={p.skin.installed ? p.skin.name + ' · osu!' + p.skin.installed.source : undefined}
+    scope={p.skin.installed ? skinName : undefined}
     action={editSkin && p.skin.installed
       ? () => {
           if (p.skin.installed) editSkin?.(p.skin.installed);
         }
       : undefined}
   >
-    <Select
-      label="Skin"
-      disabled={p.skinBusy}
-      compact
-      icon="Palette"
-      options={skinChoices}
-      bind:value={() => p.skinId, (v) => p.selectSkin(v)}
-    />
+    <Button variant="outline" title={'Current skin · ' + skinName} onclick={() => go('skins')}>
+      <Icon name="Palette" />Change skins
+    </Button>
   </ContextAction>
 {/snippet}
 {#snippet back()}
@@ -177,7 +174,7 @@
 {/snippet}
 {#snippet attempts()}
   <Panel title="Find a replay or beatmap" icon="Search">
-    <ReplaySearch {p} {viewer} {filters} />
+    <ReplaySearch {p} {viewer} {filters} allowCompare />
   </Panel>
 {/snippet}
 {#if visible}
@@ -191,14 +188,14 @@
       onclick: () => go('settings'),
     }}
   >
-    {#if p.problem}
+    {#if p.problem && !p.searchB}
       <StateView kind="error" title="Replay Viewer" description={p.problem}>
         {#snippet action()}<Button variant="outline" onclick={() => (p.problem = '')}>
             Dismiss
           </Button>{/snippet}
       </StateView>
     {/if}
-    {#if p.pending}<Layout kind="row">
+    {#if p.pending && !p.searchB}<Layout kind="row">
         <Note live>Opening replay…</Note><Button variant="outline" onclick={() => p.cancel()}>
           Cancel
         </Button>
@@ -232,12 +229,9 @@
         description="Choose a skin for each game mode. Changes keep your current replay position."
         actions={back}
       />
-      <Panel title="Playback skin" icon="Palette">
+      <Panel title={skinName} icon="Palette">
         <Layout kind="row">
-          {@render skinPicker()}<Button
-            disabled={p.skinBusy}
-            onclick={() => p.importSkin(() => viewer.skin(false))}
-          >
+          <Button disabled={p.skinBusy} onclick={() => p.importSkin(() => viewer.skin(false))}>
             Import .osk
           </Button><Button
             variant="outline"
@@ -245,12 +239,20 @@
             onclick={() => p.importSkin(() => viewer.skin(true))}
           >
             Choose skin folder
-          </Button><Button variant="ghost" onclick={() => p.selectSkin('0')}>Reset</Button>
+          </Button>
+          {#if editSkin && p.skin.installed}
+            <Button
+              variant="outline"
+              onclick={() => p.skin.installed && editSkin?.(p.skin.installed)}
+            >
+              Edit in Skin Studio
+            </Button>
+          {/if}
         </Layout>
         <Note>
           {p.skinBusy
             ? 'Preparing skin…'
-            : p.skin.name +
+            : (p.skin.installed?.name ?? p.skin.name) +
               ' · ' +
               p.skin.colors.length +
               ' combo colors · ' +
@@ -259,10 +261,38 @@
               Object.keys(p.skin.sounds).length +
               ' custom samples'}
         </Note>
-        <Note>
-          Drop an .osk file or skin folder anywhere in Replay Viewer. The last imported skin for
-          each mode stays on this device.
-        </Note>
+        <Layout kind="row">
+          <LabelValue size="small" tone="muted">Simplified</LabelValue>
+          {#each builtins as skin, i (i)}
+            <Button
+              size="sm"
+              disabled={p.skinBusy}
+              variant={p.skinId === String(i) ? 'default' : 'secondary'}
+              aria-pressed={p.skinId === String(i)}
+              onclick={() => p.selectSkin(String(i))}
+            >
+              {skin.name}
+            </Button>
+          {/each}
+        </Layout>
+        {#if simple && p.skins[builtins.length]}
+          {@const last = p.skins[builtins.length]!}
+          <Layout kind="row">
+            <LabelValue size="small" tone="muted">Last custom skin</LabelValue>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={p.skinBusy}
+              onclick={() => p.selectSkin(String(builtins.length))}
+            >
+              <LabelValue truncate>
+                {last.installed
+                  ? last.installed.name + ' · osu!' + last.installed.source
+                  : last.name}
+              </LabelValue>
+            </Button>
+          </Layout>
+        {/if}
         {#each p.skin.warnings ?? [] as warning (warning)}<Note>{warning}</Note>{/each}
       </Panel>
       <InstalledSkins {editSkin} {viewer} {p} filters={skinSearch} />
@@ -306,9 +336,7 @@
               ? 'osu!lazer'
               : 'osu!stable',
           modes[p.replay.mode],
-          p.replay.auto ? '' : modText(p.replay),
-          p.replay.mods & 8 && !p.showHidden ? 'HD visuals off' : '',
-          p.replay.mods & 1024 && !p.showFlashlight ? 'FL visuals off' : '',
+          simple ? 'Simplified · ' + skinName : skinName,
           p.replay.mode !== p.map.mode ? 'Converted map · approximate objects' : '',
           p.replay.lazer?.mods?.some((m) => m.acronym === 'AS')
             ? 'Variable speed · fixed-rate preview'
@@ -336,7 +364,7 @@
           </Layout>
         {/snippet}
       </PageHeader>
-      <WindowControls {links} />
+      <WindowControls {links}><ReplayMods {p} /></WindowControls>
       <Playback {p} {viewer} bind:options compareLink={() => online(true)} />
     {:else if p.replay}
       <PageHeader
@@ -372,6 +400,11 @@
         description="Watch a play, revisit a miss or compare two attempts on one playfield."
       />
       <Panel title="Open your replay" icon="Clapperboard">
+        <Layout kind="line">
+          <Icon name="Palette" /><LabelValue size="small">
+            {simple ? 'Simplified · ' : ''}{skinName}
+          </LabelValue>
+        </Layout>
         <Note>
           Drop a replay (.osr), a skin (.osk) or a skin folder here, or search your installations
           below. Toolbox looks for the exact beatmap in your shared library.
@@ -388,6 +421,7 @@
       {viewer}
       {p}
       onoffer={() => {
+        p.searchB = false;
         options = false;
         linkOpen = false;
       }}
@@ -397,12 +431,12 @@
       title="Open score link"
       description="Use your shared osu! connection to request a replay. Availability depends on the score."
     >
-      <Layout>
-        <Field
-          label="osu! score URL"
-          placeholder="https://osu.ppy.sh/scores/…"
-          bind:value={link}
-        /><Button disabled={!link.trim()} onclick={submit}>Load replay</Button>
+      <Layout kind="inset">
+        <Field label="osu! score URL" placeholder="https://osu.ppy.sh/scores/…" bind:value={link} />
+        <Layout kind="actions">
+          <Button variant="outline" onclick={() => (linkOpen = false)}>Cancel</Button>
+          <Button disabled={!link.trim()} onclick={submit}>Load replay</Button>
+        </Layout>
       </Layout>
     </Modal>
   </AppShell>

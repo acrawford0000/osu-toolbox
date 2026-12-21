@@ -145,6 +145,7 @@ const knownDrawables = new Set([
   'BarHitErrorMeter',
   'LegacyBarHitErrorMeter',
   'ColourHitErrorMeter',
+  'ArgonUnstableRateCounter',
   'TrianglesUnstableRateCounter',
   'DefaultUnstableRateCounter',
   'UnstableRateCounter',
@@ -268,6 +269,7 @@ const topLeft: Vec = [0, 0];
 const topRight: Vec = [1, 0];
 const bottomLeft: Vec = [0, 1];
 const bottomRight: Vec = [1, 1];
+const topCentre: Vec = [0.5, 0];
 const bottomCentre: Vec = [0.5, 1];
 
 function part(name: string, at: Vec, overrides: Partial<Drawable> = {}): Drawable {
@@ -314,23 +316,79 @@ const argonMain = [
   part('ArgonKeyCounterDisplay', bottomRight, { offset: [-36, -66] }),
 ];
 
+// Standalone Toolbox artwork has its own legible HUD. Imported skins use
+// their native layout or base defaults, even when those layouts are empty.
+const toolboxMain = [
+  part('ToolboxScoreCounter', topRight, { offset: [-22, 18] }),
+  part('ToolboxAccuracyCounter', topRight, { offset: [-22, 59] }),
+  part('ToolboxComboCounter', bottomLeft, { offset: [22, -16] }),
+];
+
+const toolboxTiming = [
+  part('ToolboxBarHitErrorMeter', bottomCentre, {
+    origin: [0, 0.5],
+    rotation: -90,
+    offset: [0, -12],
+    width: 20,
+    height: 320,
+    settings: { label_style: 0 },
+  }),
+  part('ToolboxUnstableRateCounter', bottomCentre, { offset: [0, -36] }),
+];
+
+const toolboxCatch = part('ColourHitErrorMeter', bottomCentre, {
+  origin: [0, 0.5],
+  rotation: -90,
+  offset: [0, -12],
+  settings: { judgement_count: 20, judgement_spacing: 3 },
+});
+
+const toolboxHud = [
+  [...toolboxMain, ...toolboxTiming],
+  [...toolboxMain, ...toolboxTiming],
+  [...toolboxMain, toolboxCatch],
+  [...toolboxMain, ...toolboxTiming],
+];
+
+export function playbackHud(layout: LazerSkin | undefined, mode: number) {
+  return layout === undefined ? toolboxHud[mode] : layout.hud[mode];
+}
+
+const trianglesMain = [
+  part('DefaultScoreCounter', topCentre, { offset: [0, 30] }),
+  part('DefaultAccuracyCounter', topCentre, { offset: [-125, 35], origin: topRight }),
+  part('DefaultComboCounter', topCentre, { offset: [125, 35], origin: topLeft }),
+  part('DefaultHealthDisplay', topLeft),
+  part('DefaultSongProgress', bottomCentre),
+  part('DefaultKeyCounterDisplay', bottomRight, { offset: [-10, -83] }),
+];
+
 export function hudDefaults(base: LazerSkin['base'], mode?: number) {
   const argon = base === 'argon' || base === 'argon-pro';
-  if (mode === undefined) return argon ? argonMain : classicMain;
+  const triangles = base === 'triangles';
+  if (mode === undefined) return argon ? argonMain : triangles ? trianglesMain : classicMain;
+  const sideMeters = [
+    part('BarHitErrorMeter', [0, 0.5]),
+    part('BarHitErrorMeter', [1, 0.5], { origin: [0, 0.5], scale: [-1, 1] }),
+  ];
+  // Catch records positioning at object time rather than a keypress offset.
+  const catchMeter = part('ColourHitErrorMeter', bottomCentre, {
+    origin: [0, 0.5],
+    rotation: -90,
+    scale: [1.7, 1.7],
+    settings: { judgement_count: 28, judgement_spacing: 1.25, judgement_shape: 1 },
+  });
+  const meters = mode === 2 ? [catchMeter] : sideMeters;
   if (argon) {
     return [
       part('ArgonComboCounter', bottomLeft, { offset: [36, -66], scale: [1.3, 1.3] }),
-      part('BarHitErrorMeter', [0, 0.5]),
-      part('BarHitErrorMeter', [1, 0.5], { origin: [0, 0.5], scale: [-1, 1] }),
+      ...meters,
     ];
   }
+  if (triangles) return meters;
   const timing =
     mode === 2
-      ? part('ColourHitErrorMeter', bottomCentre, {
-          origin: [0, 0.5],
-          rotation: -90,
-          scale: [1.7, 1.7],
-        })
+      ? catchMeter
       : part('LegacyBarHitErrorMeter', bottomCentre, { origin: [0, 0.5], rotation: -90 });
   if (mode === 3) return [timing];
   return [

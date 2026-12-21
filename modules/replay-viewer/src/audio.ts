@@ -7,6 +7,7 @@ export class Soundtrack {
   private url?: string;
   private output?: AudioContext;
   private gain?: GainNode;
+  private master = 1;
   private songSource?: MediaElementAudioSourceNode;
   private capture?: MediaStreamAudioDestinationNode;
   private sounds = new Set<AudioScheduledSourceNode>();
@@ -17,6 +18,7 @@ export class Soundtrack {
     if (!this.output) {
       this.output = new AudioContext();
       this.gain = this.output.createGain();
+      this.gain.gain.value = this.master;
       this.gain.connect(this.output.destination);
     }
     return this.output;
@@ -46,6 +48,7 @@ export class Soundtrack {
     this.available = true;
   }
   volumes(master: number, music: number) {
+    this.master = master;
     if (this.gain) this.gain.gain.value = master;
     if (this.track) this.track.volume = music;
   }
@@ -84,6 +87,21 @@ export class Soundtrack {
     void this.audio.resume().catch(() => {});
     this.hit(bus, buffer, 1, 0);
   }
+  previewSample(skin: Skin, mode: number, map: Beatmap) {
+    const first = map.objects[0];
+    const edge = first?.samples?.edges?.[0];
+    const samples = edge?.node === 0 ? edge : first?.samples;
+    const start = first?.kind === 'slider' ? first.time : (first?.end ?? 0);
+    const bank = bankName(samples?.bank ?? timingAt(map, start + 5)?.bank);
+    const prefix = mode === 1 ? 'taiko-' : '';
+    const candidates = [bank, 'normal'].map((b) => prefix + b + '-hitnormal');
+    const name = candidates.find((key) => skin.sounds[key]) ?? candidates[0]!;
+    return { name, clip: skin.sounds[name], frequency: mode === 1 ? 150 : 760 };
+  }
+  async previewHit(source: ReturnType<Soundtrack['previewSample']>) {
+    await this.audio.resume();
+    this.hit('main', source.clip, 1, source.frequency);
+  }
   hits(
     hits: Finding[],
     from: number,
@@ -110,9 +128,11 @@ export class Soundtrack {
           for (const voice of group) voice.stop();
           group.clear();
         }
-        const timing = timingAt(map, press.time);
-        const bank = bankName(timing?.bank);
-        const clipVolume = volume * ((timing?.volume ?? 100) / 100);
+        const hit = hits[nearby(hits, press.time) - 1];
+        const matched = hit?.time === press.time ? hit : undefined;
+        const timing = timingAt(map, matched?.sampleTime ?? press.time);
+        const bank = bankName(matched?.samples?.bank ?? timing?.bank);
+        const clipVolume = volume * ((matched?.samples?.volume ?? timing?.volume ?? 100) / 100);
         for (const [layer, name] of drumSampleNames(press).entries()) {
           const clip = drumClip(skin, bank, name);
           this.hit(
@@ -129,27 +149,30 @@ export class Soundtrack {
     }
     let i = nearby(hits, from);
     for (; i < hits.length && hits[i]!.time <= to && this.sounds.size < 24; i++) {
-      const { sound, time, sample, error } = hits[i]!;
+      const { sound, time, sample, error, samples } = hits[i]!;
       // Select samples at object time even when the press is early or late.
-      const timing = timingAt(map, time - (error ?? 0));
-      const bank = bankName(timing?.bank);
-      const level = volume * ((timing?.volume ?? 100) / 100);
+      const timing = timingAt(map, hits[i]!.sampleTime ?? time - (error ?? 0));
+      const bank = bankName(samples?.bank ?? timing?.bank);
+      const level = volume * ((samples?.volume ?? timing?.volume ?? 100) / 100);
       if (sample === 'tick') {
         const tick = skin.sounds[bank + '-slidertick'] ?? skin.sounds['normal-slidertick'];
-        if (tick) this.hit(bus, tick, level, 0);
+        this.hit(bus, tick, tick ? level : level * 0.4, 1420);
         continue;
       }
       const additions = ['whistle', 'finish', 'clap'].filter((_, bit) => sound & (2 << bit));
       const layers =
-        skin.legacy?.layeredSounds === false && additions.length
+        (replay.mode === 3 || skin.legacy?.layeredSounds === false) &&
+        additions.length &&
+        !(sound & 1)
           ? additions
           : ['normal', ...additions];
       for (const layer of layers) {
         if (this.sounds.size >= 24) break;
         const name = '-hit' + layer;
-        const clip = skin.sounds[bank + name] ?? skin.sounds['normal' + name];
-        if (clip || (!sample && layer === layers[0]))
-          this.hit(bus, clip, level, sound & 10 ? 1160 : 760);
+        const source =
+          layer !== 'normal' && samples?.additionBank ? bankName(samples.additionBank) : bank;
+        const clip = skin.sounds[source + name] ?? skin.sounds['normal' + name];
+        if (clip || layer === layers[0]) this.hit(bus, clip, level, sound & 10 ? 1160 : 760);
       }
     }
   }
@@ -176,7 +199,7 @@ export class Soundtrack {
       gain.gain.value = volume;
     } else {
       src.frequency.value = frequency;
-      gain.gain.setValueAtTime(Math.max(0.002, volume * 0.25), ctx.currentTime);
+      gain.gain.setValueAtTime(Math.max(0.002, volume * 0.5), ctx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.043);
     }
     src.connect(gain);

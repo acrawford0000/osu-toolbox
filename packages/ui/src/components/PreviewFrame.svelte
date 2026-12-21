@@ -16,6 +16,7 @@
     hit,
     hover,
     background,
+    dim,
   }: {
     label: string;
     ratio?: number;
@@ -25,6 +26,7 @@
     grid?: boolean;
     detached?: boolean;
     background?: string;
+    dim?: number;
     points?: {
       id: string;
       name: string;
@@ -93,10 +95,21 @@
     ratio +
     ')'}
   style:background-image={background
-    ? 'linear-gradient(var(--replay-stage) 0 0), url("' + background + '")'
+    ? dim === undefined
+      ? 'linear-gradient(var(--replay-stage) 0 0), url("' + background + '")'
+      : 'none'
     : 'radial-gradient(ellipse at 55% 125%,color-mix(in srgb,var(--primary) 32%,var(--replay-stage)),var(--replay-stage) 78%)'}
-  style:background-blend-mode={background ? 'soft-light' : 'normal'}
+  style:background-color={background && dim !== undefined ? 'var(--replay-dim)' : undefined}
+  style:background-blend-mode={background && dim === undefined ? 'soft-light' : 'normal'}
 >
+  {#if background && dim !== undefined}
+    <img
+      src={background}
+      alt=""
+      class="absolute inset-0 size-full object-cover"
+      style:opacity={1 - dim}
+    />
+  {/if}
   {#if split !== undefined}<canvas
       bind:this={secondary}
       aria-label={label + ' reference'}

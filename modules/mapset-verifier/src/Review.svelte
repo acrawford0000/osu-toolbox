@@ -808,5 +808,13 @@
   title="Copy findings"
   description={'Copy ' + bulk.length + ' findings to the clipboard?'}
 >
-  <Button onclick={() => copyRows(bulk, true)}>Copy all</Button>
+  <Layout kind="inset">
+    <Layout kind="between">
+      <Note>Copy {bulk.length} findings to the clipboard?</Note>
+      <Layout kind="actions">
+        <Button variant="outline" onclick={() => (confirm = false)}>Cancel</Button>
+        <Button onclick={() => copyRows(bulk, true)}>Copy all</Button>
+      </Layout>
+    </Layout>
+  </Layout>
 </Modal>

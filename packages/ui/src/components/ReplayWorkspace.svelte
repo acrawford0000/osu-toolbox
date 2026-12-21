@@ -3,12 +3,19 @@
   import Icon from './Icon.svelte';
   import { Button } from './ui/button';
   import { onMount } from 'svelte';
-  type Lane = { label: string; color: string; segments: { start: number; end: number }[] };
+  type Lane = {
+    channel: number;
+    label: string;
+    slot: string;
+    color: string;
+    segments: { start: number; end: number }[];
+  };
   let {
     canvas = $bindable(),
     side,
     controls,
     overlay,
+    fullActions,
     background = '',
     dim = 0.55,
     skinHud = false,
@@ -30,11 +37,13 @@
     lanes = [],
     summary = '',
     waveform = false,
+    compact = $bindable(false),
   }: {
     canvas?: HTMLCanvasElement;
     side?: Snippet;
     controls: Snippet;
     overlay?: Snippet;
+    fullActions?: Snippet;
     background?: string;
     dim?: number;
     skinHud?: boolean;
@@ -56,16 +65,36 @@
     lanes?: Lane[];
     summary?: string;
     waveform?: boolean;
+    compact?: boolean;
   } = $props();
   let outer: HTMLDivElement;
   let full = $state(false);
   let dragging = false;
   let progress = $derived((100 * position) / Math.max(1, duration));
-  let visible = $derived.by(() => {
-    const result: number[] = [];
-    const step = Math.max(1, Math.ceil(markers.length / 80));
-    for (let i = 0; i < markers.length; i += step) if (i !== selected) result.push(i);
-    if (selected >= 0 && selected < markers.length) result.push(selected);
+  // Keep both recordings against one input label, even when a mode has
+  // asymmetric controls or one side is idle during the visible interval.
+  const groups = $derived.by(() => {
+    const rows = new Map<number, Lane[]>();
+    for (const lane of lanes) {
+      const row = rows.get(lane.channel);
+      if (row) row.push(lane);
+      else rows.set(lane.channel, [lane]);
+    }
+    return Array.from(rows).sort(([a], [b]) => a - b);
+  });
+  const slots = $derived(Array.from(new Map(lanes.map((l) => [l.slot, l.color]))));
+  let railWidth = $state(0);
+  let lastJump = $state.raw<{ index: number; markers: number[] }>();
+  // Misses are in chronological order. Group nearby targets so an X never
+  // covers another. Keep the group stationary while stepping through it.
+  const visible = $derived.by(() => {
+    const result: { first: number; last: number }[] = [];
+    const spacing = Math.max(22 / Math.max(1, railWidth), 1 / 80) * duration;
+    for (let i = 0; i < markers.length; i++) {
+      const group = result.at(-1);
+      if (group && markers[i]! - markers[group.first]! < spacing) group.last = i;
+      else result.push({ first: i, last: i });
+    }
     return result;
   });
   let plot = $derived.by(() => {
@@ -142,6 +171,7 @@
             </div>
           {/if}
           <div class="hud pointer-events-auto">
+            {#if full && fullActions}{@render fullActions()}{/if}
             <Button
               variant="ghost"
               size="icon-sm"
@@ -160,8 +190,8 @@
         {@render side()}
       </aside>{/if}
   </div>
-  <section aria-label="Replay timeline" class="tape">
-    {#if mode !== 'theater' && !full}
+  <section aria-label="Replay timeline" class={['tape', { compact }]}>
+    {#if mode !== 'theater' && !full && !compact}
       <div class="flex flex-wrap justify-between items-center gap-2 text-xs text-muted-foreground">
         <div class="flex flex-wrap items-center gap-3">
           <strong class="text-foreground text-sm">Replay timeline</strong>{summary}
@@ -171,97 +201,156 @@
         </span>
       </div>
     {/if}
-    <div>
-      <div class="relative h-12 seek-wrapper">
-        <svg
-          class="absolute inset-0 h-full w-full text-muted-foreground/60"
-          aria-hidden="true"
-          viewBox="0 0 1200 44"
-          preserveAspectRatio="none"
+    <div class="flex items-center gap-3">
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-expanded={!compact}
+        aria-label={compact ? 'Expand timeline' : 'Collapse timeline'}
+        title={compact ? 'Expand timeline' : 'Collapse timeline'}
+        onclick={() => (compact = !compact)}
+      >
+        <Icon name={compact ? 'ChevronDown' : 'ChevronUp'} />
+      </Button>
+      <div class="min-w-0 flex-1">
+        <div
+          bind:clientWidth={railWidth}
+          class={['relative seek-wrapper', { marked: visible.length > 0 }]}
         >
-          <defs>
-            <clipPath id="played"><rect x="0" width={progress * 12} height="44" /></clipPath>
-          </defs>
-          <path stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d={plot} />
-          <path
-            class="text-primary"
-            stroke="currentColor"
-            stroke-width="2.4"
-            stroke-linecap="round"
-            d={plot}
-            clip-path="url(#played)"
+          {#if compact}
+            <div class="rail">
+              <div class="h-full rounded-full bg-primary" style:width={progress + '%'}></div>
+            </div>
+          {:else}
+            <svg
+              class="absolute inset-0 h-full w-full text-muted-foreground/60"
+              aria-hidden="true"
+              viewBox="0 0 1200 44"
+              preserveAspectRatio="none"
+            >
+              <defs>
+                <clipPath id="played"><rect x="0" width={progress * 12} height="44" /></clipPath>
+              </defs>
+              <path stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d={plot} />
+              <path
+                class="text-primary"
+                stroke="currentColor"
+                stroke-width="2.4"
+                stroke-linecap="round"
+                d={plot}
+                clip-path="url(#played)"
+              />
+            </svg>
+          {/if}
+          {#if loopStart !== undefined}<div
+              class={['absolute h-full border-l-2 border-success', looping && 'bg-success/20']}
+              style:left={(loopStart / duration) * 100 + '%'}
+              style:width={(((loopEnd ?? loopStart) - loopStart) / duration) * 100 + '%'}
+            ></div>{/if}
+          {#if loopEnd !== undefined}<div
+              class="absolute h-full border-r-2 border-success"
+              style:left={(loopEnd / duration) * 100 + '%'}
+            ></div>{/if}
+          <div class="needle" style:left={progress + '%'}></div>
+          <input
+            type="range"
+            class="seek"
+            aria-label="Replay position"
+            aria-valuetext={format(position)}
+            min="0"
+            max={duration}
+            step="1"
+            value={position}
+            onpointerdown={(e) => {
+              if (e.button === 0) {
+                dragging = true;
+                scrub(true);
+              }
+            }}
+            oninput={(e) => seek(e.currentTarget.valueAsNumber)}
+            onkeydown={(e) => {
+              if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                e.preventDefault();
+                seek(position + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 1000 : 10));
+              }
+            }}
           />
-        </svg>
-        {#if loopStart !== undefined}<div
-            class={['absolute h-full border-l-2 border-success', looping && 'bg-success/20']}
-            style:left={(loopStart / duration) * 100 + '%'}
-            style:width={(((loopEnd ?? loopStart) - loopStart) / duration) * 100 + '%'}
-          ></div>{/if}
-        {#if loopEnd !== undefined}<div
-            class="absolute h-full border-r-2 border-success"
-            style:left={(loopEnd / duration) * 100 + '%'}
-          ></div>{/if}
-        <div class="needle" style:left={progress + '%'}></div>
-        <input
-          type="range"
-          class="seek"
-          aria-label="Replay position"
-          aria-valuetext={format(position)}
-          min="0"
-          max={duration}
-          step="1"
-          value={position}
-          onpointerdown={(e) => {
-            if (e.button === 0) {
-              dragging = true;
-              scrub(true);
-            }
-          }}
-          oninput={(e) => seek(e.currentTarget.valueAsNumber)}
-          onkeydown={(e) => {
-            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-              e.preventDefault();
-              seek(position + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 1000 : 10));
-            }
-          }}
-        />
-        {#each visible as i (i)}
-          <Button
-            variant="secondary"
-            size="icon-sm"
-            class="absolute bottom-0 size-4.5 translate-y-1/3 -translate-x-1/2 border border-destructive rounded-sm bg-card text-destructive aria-pressed:bg-destructive aria-pressed:text-background"
-            style={'left:' + (markers[i]! / duration) * 100 + '%'}
-            aria-pressed={i === selected}
-            tabindex={i === selected ? 0 : -1}
-            aria-label={'Estimated miss ' + (i + 1) + ' at ' + format(markers[i]!)}
-            onclick={() => jump(i)}
-          >
-            <Icon name="X" size={14} />
-          </Button>
-        {/each}
-      </div>
-      <div class="mt-2 flex justify-between text-[11px] text-muted-foreground">
-        {#each [0, 1, 2, 3, 4, 5, 6] as tick (tick)}<span>
-            {format((tick * duration) / 6, duration < 6000)}
-          </span>{/each}
+          {#each visible as { first, last } (first)}
+            {@const current = selected >= first && selected <= last}
+            {@const next =
+              current &&
+              selected < last &&
+              lastJump?.markers === markers &&
+              lastJump.index === selected
+                ? selected + 1
+                : first}
+            {@const hint =
+              'Estimated miss ' +
+              (next + 1) +
+              ' at ' +
+              format(markers[next]!) +
+              (last > first ? ' · Click to cycle through ' + (last - first + 1) + ' misses' : '')}
+            <Button
+              variant="secondary"
+              size="icon-sm"
+              class={[
+                'absolute bottom-0 size-4.5 -translate-x-1/2 border border-destructive rounded-sm bg-card text-destructive aria-pressed:bg-destructive aria-pressed:text-background',
+                !compact && 'translate-y-1/3',
+              ]}
+              style={'left:' + (markers[first]! / duration) * 100 + '%'}
+              aria-pressed={current}
+              tabindex={current ? 0 : -1}
+              aria-label={hint}
+              title={hint}
+              onclick={() => {
+                const index = next;
+                lastJump = { index, markers };
+                jump(index);
+              }}
+            >
+              <Icon name="X" size={14} />
+              {#if last > first}<span
+                  aria-hidden="true"
+                  class="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-destructive ring-1 ring-card"
+                ></span>{/if}
+            </Button>
+          {/each}
+        </div>
+        {#if !compact}<div class="mt-2 flex justify-between text-[11px] text-muted-foreground">
+            {#each [0, 1, 2, 3, 4, 5, 6] as tick (tick)}<span>
+                {format((tick * duration) / 6, duration < 6000)}
+              </span>{/each}
+          </div>{/if}
       </div>
     </div>
     {#if lanes.length && !full}
-      <div class="lane-grid border-t pt-2">
-        <span class="text-muted-foreground">Inputs · 4 seconds</span>
+      <div class="lane-grid border-t pt-2" role="group" aria-label="Inputs · 4 seconds">
+        <div class="flex flex-wrap items-center gap-x-2 text-muted-foreground">
+          <span>Inputs · 4s</span>
+          {#each slots as [slot, color] (slot)}
+            <span class="inline-flex items-center gap-1 text-foreground">
+              <i class="size-2 rounded-sm" style:background={color}></i>{slot}
+            </span>
+          {/each}
+        </div>
         <div class="flex justify-between text-muted-foreground">
           <span>{format(position - 2000)}</span><strong class="text-primary">
             {format(position)}
           </strong><span>{format(position + 2000)}</span>
         </div>
-        {#each lanes as lane (lane.label)}
-          <span class="truncate">{lane.label}</span>
-          <div class="lane">
-            {#each lane.segments as bar (bar.start)}<i
-                style:background={lane.color}
-                style:left={bar.start + '%'}
-                style:width={bar.end - bar.start + '%'}
-              ></i>{/each}
+        {#each groups as [channel, tracks] (channel)}
+          {@const label = [...new Set(tracks.map((t) => t.label))].join(' / ')}
+          <span class="truncate">{label}</span>
+          <div class="lane" role="group" aria-label={label}>
+            {#each tracks as lane (lane.slot)}
+              <div class="track" role="group" aria-label={lane.slot + ' · ' + lane.label}>
+                {#each lane.segments as bar (bar.start)}<i
+                    style:background={lane.color}
+                    style:left={bar.start + '%'}
+                    style:width={bar.end - bar.start + '%'}
+                  ></i>{/each}
+              </div>
+            {/each}
           </div>
         {/each}
       </div>
@@ -289,16 +378,34 @@
     flex-direction: column;
     min-width: 0;
     gap: 1rem;
-    height: max(39rem, calc(100dvh - 9rem));
+    min-height: max(39rem, calc(100dvh - 9rem));
     font-variant-numeric: tabular-nums;
   }
   .workspace-row {
-    flex: 1;
+    flex: 1 0 19rem;
     display: flex;
     gap: 1rem;
-    min-height: 0;
+    min-height: 19rem;
+  }
+  /* The page header can wrap. Give the workspace only the remaining viewport
+     and let the page grow when the playfield and all channels cannot fit. */
+  @media (min-width: 1151px) and (min-height: 681px) {
+    :global(main):has(> .replay-workspace:not(.fullscreen)) {
+      display: flex;
+      flex-direction: column;
+      min-height: 100dvh;
+    }
+    :global(main) > .replay-workspace:not(.fullscreen) {
+      flex: 1 0 auto;
+      min-height: 0;
+    }
+    :global(main) > .replay-workspace:not(.fullscreen) .workspace-row {
+      flex-basis: auto;
+      min-height: clamp(14rem, 30dvh, 20rem);
+    }
   }
   aside {
+    contain: size;
     width: 22rem;
     max-width: 38%;
     border-radius: var(--radius-xl, 0.85rem);
@@ -355,6 +462,9 @@
     position: absolute;
     top: 0;
     left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: 100%;
     opacity: 0;
   }
   .skin-hud.fullscreen .tape:is(:hover, :focus-within),
@@ -379,12 +489,46 @@
   }
   .tape {
     display: grid;
+    flex: none;
     min-width: 0;
     gap: 0.65rem;
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 0.9rem;
     padding: 0.9rem 1.1rem;
+  }
+  .tape.compact {
+    gap: 0.45rem;
+    padding-block: 0.6rem;
+  }
+  .seek-wrapper {
+    height: 3rem;
+  }
+  .compact .seek-wrapper {
+    height: 2rem;
+    --rail-center: 50%;
+  }
+  .compact .seek-wrapper.marked {
+    height: 2.5rem;
+    --rail-center: 0.7rem;
+  }
+  .rail {
+    position: absolute;
+    inset: var(--rail-center) 0 auto;
+    height: 0.3rem;
+    transform: translateY(-50%);
+    background: var(--muted);
+    border-radius: 1rem;
+  }
+  .compact .needle {
+    top: var(--rail-center);
+    bottom: auto;
+  }
+  .compact .needle:before {
+    top: -0.425rem;
+    width: 0.85rem;
+    height: 0.85rem;
+    left: -0.49rem;
   }
   .seek {
     cursor: pointer;
@@ -418,18 +562,24 @@
   }
   .lane-grid {
     display: grid;
-    grid-template-columns: minmax(6rem, 12%) 1fr;
+    grid-template-columns: clamp(4.25rem, 12%, 10rem) minmax(0, 1fr);
     align-items: center;
     font-size: 0.76rem;
     gap: 0.25rem 0.5rem;
-    max-height: 8rem;
-    overflow: auto;
   }
   .lane {
     position: relative;
-    height: 1.2rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-height: 1.2rem;
+    border-radius: 0.18rem;
+    overflow: hidden;
     background: var(--field);
-    border-top: 1px solid var(--border);
+  }
+  .track {
+    position: relative;
+    height: 0.625rem;
   }
   .lane:after {
     content: '';
@@ -439,14 +589,16 @@
   }
   .lane i {
     position: absolute;
-    top: 20%;
-    height: 60%;
-    border-radius: 2px;
+    top: 0;
+    height: 100%;
+    min-width: 1px;
+    border-radius: 1px;
   }
   .fullscreen {
     position: fixed;
     inset: 0;
     height: 100dvh;
+    min-height: 0;
     z-index: 50;
     background: var(--background);
     padding: 0.5rem;
@@ -455,7 +607,7 @@
   }
   @media (max-width: 1150px), (max-height: 680px) {
     .replay-workspace:not(.fullscreen) {
-      height: auto;
+      min-height: 0;
     }
     .workspace-row {
       display: contents;
@@ -470,10 +622,19 @@
     }
     aside,
     [data-view='compare'] aside {
+      contain: none;
       order: 3;
       width: 100%;
       max-width: none;
       max-height: none;
+    }
+  }
+  @media (max-width: 520px) {
+    .lane-grid {
+      font-size: 0.625rem;
+    }
+    .tape {
+      padding-inline: 0.75rem;
     }
   }
 </style>

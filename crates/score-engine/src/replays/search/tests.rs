@@ -61,6 +61,82 @@ impl Fixture {
 }
 
 #[test]
+fn replay_results_report_saved_judgements_and_highest_combo_for_all_rulesets() {
+    let fixture = Fixture::new();
+    let stable = fixture.install("stable");
+    let lazer = fixture.install("lazer");
+    fs::create_dir_all(stable.join("Data/r")).unwrap();
+    fs::create_dir(stable.join("Replays")).unwrap();
+    fs::create_dir(lazer.join("exports")).unwrap();
+
+    for (mode, [n300, n100, n50, geki, katu, misses]) in [
+        (0, [102, 5, 3, 12, 4, 1]),
+        (1, [83, 9, 0, 0, 0, 4]),
+        (2, [190, 22, 58, 0, 7, 3]),
+        (3, [83, 12, 5, 390, 18, 6]),
+    ] {
+        let mut play = score("stable");
+        play.mode = mode;
+        play.id = format!("stable:mode-{mode}");
+        play.map_hash = format!("{mode:032x}");
+        play.n300 = n300;
+        play.n100 = n100;
+        play.n50 = n50;
+        play.n_geki = geki;
+        play.n_katu = katu;
+        play.misses = misses;
+        play.combo = 93 + u32::from(mode);
+        play.max_combo = Some(600); // A difficulty limit is not the achieved max.
+        fixture.add(&play);
+        let bytes = replay_bytes(&play, 20_170_101);
+        fs::write(
+            stable.join("Data/r").join(stable_filename(&play).unwrap()),
+            &bytes,
+        )
+        .unwrap();
+        fs::write(stable.join(format!("Replays/{mode}.osr")), bytes).unwrap();
+        fs::write(
+            lazer.join(format!("exports/{mode}.osr")),
+            replay_bytes(&play, 30_000_019),
+        )
+        .unwrap();
+    }
+
+    let started = std::time::Instant::now();
+    let exports = loop {
+        let page = fixture
+            .profile
+            .search_replays("", None, None, None, Some("exports"), 0)
+            .unwrap();
+        if !page.indexing {
+            break page.rows;
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let history = fixture
+        .profile
+        .search_replays("", None, None, None, Some("history"), 0)
+        .unwrap()
+        .rows;
+    assert_eq!(history.len(), 4);
+    assert_eq!(exports.len(), 8);
+    for attempt in history.into_iter().chain(exports) {
+        let expected = match attempt.mode {
+            0 => [102, 5, 3, 12, 4, 1, 93],
+            1 => [83, 9, 0, 0, 0, 4, 94],
+            2 => [190, 22, 58, 0, 7, 3, 95],
+            3 => [83, 12, 5, 390, 18, 6, 96],
+            _ => panic!("unknown ruleset"),
+        };
+        let row = serde_json::to_value(attempt).unwrap();
+        let actual = ["n300", "n100", "n50", "nGeki", "nKatu", "misses", "combo"]
+            .map(|key| row[key].as_u64().unwrap());
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
 fn text_filter_finds_older_recordings_and_excludes_incorrect_headers() {
     let fixture = Fixture::new();
     let stable = fixture.install("stable");
@@ -100,6 +176,7 @@ fn text_filter_finds_older_recordings_and_excludes_incorrect_headers() {
             None,
             ReplayScope {
                 hash: None,
+                mapset: None,
                 collection: Some((list, rev)),
             },
             Some("history"),
@@ -301,6 +378,7 @@ fn collection_resolves_lazer_only_through_a_verified_revision() {
                 None,
                 ReplayScope {
                     hash: None,
+                    mapset: None,
                     collection: Some(scope),
                 },
                 Some("history"),
@@ -317,6 +395,128 @@ fn collection_resolves_lazer_only_through_a_verified_revision() {
         )
         .unwrap();
     assert_eq!(search().rows.len(), 1);
+}
+
+#[test]
+fn mapset_search_applies_direct_published_membership_to_history_and_exports() {
+    let fixture = Fixture::new();
+    let stable = fixture.install("stable");
+    fs::create_dir_all(stable.join("Data/r")).unwrap();
+    fs::create_dir(stable.join("Replays")).unwrap();
+    let hashes = ["a", "b", "c", "d"].map(|digit| digit.repeat(32));
+    let [anchor, sibling, across, unrelated] = &hashes;
+    for (i, hash) in hashes.iter().enumerate() {
+        let mut play = score("stable");
+        play.id = format!("stable:{hash}");
+        play.map_hash.clone_from(hash);
+        play.date = format!("2017-01-01T00:00:{i:02}Z");
+        let bytes = replay_bytes(&play, 20_170_101);
+        fs::write(
+            stable.join("Data/r").join(stable_filename(&play).unwrap()),
+            &bytes,
+        )
+        .unwrap();
+        fs::write(stable.join(format!("Replays/{i}.osr")), bytes).unwrap();
+        fixture.add(&play);
+    }
+    let anchors = anchor.to_uppercase();
+    let find = |origin, hash, collection| {
+        fixture.profile.search_scoped_replays(
+            "",
+            None,
+            Some(0),
+            ReplayScope {
+                hash,
+                mapset: Some(&anchors),
+                collection,
+            },
+            origin,
+            0,
+        )
+    };
+    let hashes_of = |page: ReplaySearchPage| {
+        let mut hashes: Vec<_> = page.rows.into_iter().map(|row| row.hash).collect();
+        hashes.sort_unstable();
+        hashes
+    };
+    assert_eq!(
+        hashes_of(find(Some("history"), None, None).unwrap()),
+        std::slice::from_ref(anchor)
+    );
+    assert!(find(Some("history"), Some(sibling), None).is_err());
+
+    let published = fixture.profile.catalog_connection().unwrap();
+    published
+        .execute_batch(
+            "CREATE TABLE metadata(key TEXT PRIMARY KEY, data TEXT NOT NULL);
+         CREATE TABLE catalog_sets(installation TEXT, set_key TEXT, hash TEXT,
+             PRIMARY KEY(installation,set_key,hash)) WITHOUT ROWID;
+         INSERT INTO metadata VALUES('catalog_commit','identity-1:fixture');",
+        )
+        .unwrap();
+    sources::save(&published, sources::list(&fixture.db).unwrap()).unwrap();
+    for (installation, key, hash) in [
+        ("stable-one", "set-a", anchor),
+        ("stable-one", "set-a", sibling),
+        ("lazer-two", "set-b", anchor),
+        ("lazer-two", "set-b", across),
+        ("stable-three", "set-c", across),
+        ("stable-three", "set-c", unrelated),
+    ] {
+        published
+            .execute(
+                "INSERT INTO catalog_sets VALUES(?1,?2,?3)",
+                params![installation, key, hash],
+            )
+            .unwrap();
+    }
+    let matching = vec![anchor.clone(), sibling.clone(), across.clone()];
+    assert_eq!(
+        hashes_of(find(Some("history"), None, None).unwrap()),
+        matching
+    );
+    let started = std::time::Instant::now();
+    loop {
+        let page = find(Some("exports"), None, None).unwrap();
+        if !page.indexing {
+            assert_eq!(hashes_of(page), matching);
+            break;
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    crate::collections::schema(&published).unwrap();
+    let (list, version) = fixture.collection(sibling);
+    published
+        .execute(
+            "INSERT INTO game_collections VALUES(?1,'stable',0,'Winter',?2,2,'stable')",
+            params![list, version],
+        )
+        .unwrap();
+    for (ordinal, hash) in (0_i64..).zip([sibling, unrelated]) {
+        published
+            .execute(
+                "INSERT INTO collection_entries VALUES(?1,?2,?3)",
+                params![list, ordinal, osu_source::revision_md5(hash).unwrap()],
+            )
+            .unwrap();
+    }
+    for origin in ["history", "exports"] {
+        assert_eq!(
+            hashes_of(find(Some(origin), None, Some((list, version))).unwrap()),
+            std::slice::from_ref(sibling),
+        );
+    }
+    published
+        .execute(
+            "UPDATE metadata SET data='legacy' WHERE key='catalog_commit'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(
+        hashes_of(find(Some("history"), None, None).unwrap()),
+        std::slice::from_ref(anchor)
+    );
 }
 
 #[test]
@@ -387,6 +587,7 @@ fn loose_exports_page_and_revalidate_paths() {
                 None,
                 ReplayScope {
                     hash: None,
+                    mapset: None,
                     collection: Some(scope),
                 },
                 Some("exports"),

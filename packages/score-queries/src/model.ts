@@ -206,7 +206,8 @@ export const defaultFilters: Filters = {
   maxNon300: null,
 };
 
-export function hitBreakdown(s: Score): { text: string; label: string } {
+/** Saved judgement columns shared by score details and replay inventories. */
+export function hitCounts(s: Pick<Score, 'mode' | 'n300' | 'n100' | 'n50' | 'nGeki' | 'nKatu'>) {
   const counts =
     s.mode === 3
       ? [s.nGeki ?? 0, s.n300, s.nKatu ?? 0, s.n100, s.n50]
@@ -219,10 +220,16 @@ export function hitBreakdown(s: Score): { text: string; label: string } {
     s.mode === 3
       ? ['MAX', '300', '200', '100', '50']
       : s.mode === 1
-        ? ['300', '100']
+        ? // The legacy n100 field stores taiko's OK judgements.
+          ['300', '150']
         : s.mode === 2
           ? ['fruits', 'droplets', 'tiny droplets', 'tiny droplet misses']
           : ['300', '100', '50'];
+  return { counts, labels };
+}
+
+export function hitBreakdown(s: Score): { text: string; label: string } {
+  const { counts, labels } = hitCounts(s);
   return {
     text: `${counts.join(' / ')} · ${s.misses}× miss`,
     label: `${counts.map((n, i) => `${labels[i]}: ${n}`).join(', ')}; misses: ${s.misses}`,

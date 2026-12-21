@@ -272,6 +272,7 @@
         detached
         label="Linked replay"
         ratio={tick.ratio}
+        dim={tick.dim}
         background={map.background}
         bind:canvas
       />{/if}

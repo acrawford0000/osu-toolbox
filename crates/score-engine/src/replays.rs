@@ -66,6 +66,16 @@ pub struct ReplayAttempt {
     pub accuracy: Option<f64>,
     /// Recorded highest combo.
     pub combo: u32,
+    /// Recorded 300-equivalent count, interpreted by ruleset.
+    pub n300: u32,
+    /// Recorded 100-equivalent count, interpreted by ruleset.
+    pub n100: u32,
+    /// Recorded 50-equivalent count, interpreted by ruleset.
+    pub n50: u32,
+    /// Recorded Geki count, used for MAX judgements in osu!mania.
+    pub n_geki: u32,
+    /// Recorded Katu count, used for mania 200s or missed tiny droplets in osu!catch.
+    pub n_katu: u32,
     /// Recorded miss count.
     pub misses: u32,
 }
@@ -91,6 +101,11 @@ impl From<Score> for ReplayAttempt {
             },
             accuracy: score.accuracy,
             combo: score.combo,
+            n300: score.n300,
+            n100: score.n100,
+            n50: score.n50,
+            n_geki: score.n_geki,
+            n_katu: score.n_katu,
             misses: score.misses,
         }
     }
@@ -739,19 +754,19 @@ pub(crate) mod tests {
     }
     pub(crate) fn replay_bytes(score: &Score, version: u32) -> Vec<u8> {
         let replay = osu_db::Replay {
-            mode: osu_db::Mode::Standard,
+            mode: osu_db::Mode::from_raw(score.mode).unwrap(),
             version,
             beatmap_hash: Some(score.map_hash.clone()),
             player_name: Some(score.player.clone()),
             replay_hash: None,
-            count_300: 99,
-            count_100: 1,
-            count_50: 0,
-            count_geki: 0,
-            count_katsu: 0,
-            count_miss: 0,
-            score: 12345,
-            max_combo: 100,
+            count_300: u16::try_from(score.n300).unwrap(),
+            count_100: u16::try_from(score.n100).unwrap(),
+            count_50: u16::try_from(score.n50).unwrap(),
+            count_geki: u16::try_from(score.n_geki).unwrap(),
+            count_katsu: u16::try_from(score.n_katu).unwrap(),
+            count_miss: u16::try_from(score.misses).unwrap(),
+            score: score.raw_score,
+            max_combo: u16::try_from(score.combo).unwrap(),
             perfect_combo: true,
             mods: osu_db::ModSet::from_bits(score.mods),
             life_graph: None,

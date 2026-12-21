@@ -67,7 +67,10 @@ export class Player {
   }
   replay = $state.raw<Replay | null>(null);
   comparison = $state.raw(new ReplayFilters());
+  searchB = $state(false);
   map = $state.raw<Beatmap | null>(null);
+  // Null for a shared revision. A distinct B owns its own object stream and layout.
+  secondMap = $state.raw<Beatmap | null>(null);
   secondary = $state.raw<Replay | null>(null);
   hideSecond = $state(false);
   time = $state(0);
@@ -112,6 +115,14 @@ export class Player {
   waveform = $state.raw<number[] | null>(null);
   readingWave = $state(false);
   showWave = $state(false);
+  private compact = $state(stored<boolean>('compactTimeline', false) === true);
+  get compactTimeline() {
+    return this.compact;
+  }
+  set compactTimeline(value: boolean) {
+    this.compact = value;
+    save('compactTimeline', value);
+  }
   private waveJob = 0;
   async toggleWave() {
     if (this.waveform || this.showWave) {
@@ -139,7 +150,15 @@ export class Player {
     this.waveform = null;
     this.showWave = false;
   }
-  dim = $state(0.55);
+  private backgroundDim = $state(0.55);
+  get dim() {
+    return this.backgroundDim;
+  }
+  set dim(v: number) {
+    if (!Number.isFinite(v)) return;
+    this.backgroundDim = Math.min(1, Math.max(0, v));
+    save(this.prefix + 'dim', this.backgroundDim);
+  }
   // Storage profiles and live gains belong to one player. Opening Viewer must
   // never take the transport or mix away from a detached Studio session.
   private levels = $state({ master: 0.7, music: 0.8, hits: 0.25 });
@@ -180,7 +199,11 @@ export class Player {
     return this.map && source ? analysisFor(this.map, source) : null;
   }
   analysis = $derived(this.analyze(this.replay));
-  private otherAnalysis = $derived(this.analyze(this.secondary));
+  private otherAnalysis = $derived(
+    this.secondary && this.secondMap
+      ? analysisFor(this.secondMap, this.secondary)
+      : this.analyze(this.secondary),
+  );
   marker = $state(-1);
   markers = $derived(this.analysis?.misses.map((m) => m.time) ?? []);
   active = $derived(
@@ -220,6 +243,7 @@ export class Player {
   ) {
     this.viewer = viewer;
     this.prefix = manageSkins ? '' : 'studio.';
+    this.backgroundDim = level(this.prefix + 'dim', 0.55);
     for (const name of ['master', 'music', 'hits'] as const) {
       this.levels[name] = level(this.prefix + name, level(name, this.levels[name]));
     }
@@ -227,34 +251,44 @@ export class Player {
   private skinGeneration = 0;
   private selectedBeforePlayback = false;
   private pendingSkin?: SavedSkin;
+  private skinSlot?: number;
   async initSkins() {
+    // Point at the per-mode entry instead of copying the last skin's assets.
+    const lastMode = stored('skin.lastMode', -1);
+    const mode =
+      this.replay?.mode ??
+      (Number.isInteger(lastMode) && lastMode >= 0 && lastMode < 4 ? lastMode : undefined);
+    if (mode !== undefined && this.skinSlot === mode) return;
+    this.skinSlot = mode;
     const generation = ++this.skinGeneration;
-    const mode = this.replay?.mode;
     this.skins = builtins;
-    this.preference();
+    this.preference(mode);
     try {
       const saved =
         (await saveSkin(undefined, mode)) ?? (mode !== undefined ? await saveSkin() : undefined);
       if (saved && this.skinGeneration === generation) {
         const skin = await parseSkin(saved.files, this.audio.audio);
         skin.installed = saved.installed;
+        if (saved.installed) skin.client = saved.installed.source;
         if (this.skinGeneration !== generation) return;
-        if (mode === undefined) this.pendingSkin = saved;
+        if (!this.replay) this.pendingSkin = saved;
         this.skins = [...builtins, skin];
-        if (!this.selectedBeforePlayback) this.preference();
+        if (!this.selectedBeforePlayback) this.preference(mode);
       }
     } catch {
       /* Browsers can disable persistent storage. Built-in skins always work. */
     }
   }
-  preference() {
-    const id = stored('skin.' + (this.replay?.mode ?? 'start'), '0');
+  private preference(mode?: number) {
+    const id = stored('skin.' + (mode ?? 'start'), '0');
     this.skinId = this.skins[Number(id)] ? id : '0';
   }
   selectSkin(id: string) {
     this.selectedBeforePlayback = !this.replay;
     this.skinId = id;
     save('skin.' + (this.replay?.mode ?? 'start'), id);
+    save('skin.lastMode', this.replay?.mode ?? -1);
+    this.skinSlot = this.replay?.mode;
   }
   async importSkin(load: () => Promise<SkinFiles | null>, installed?: InstalledSkin) {
     if (this.skinBusy) return;
@@ -267,13 +301,14 @@ export class Player {
         const skin = await parseSkin(files, this.audio.audio);
         if (this.skinGeneration !== generation) return;
         skin.installed = installed;
+        if (installed) skin.client = installed.source;
         const saved = { files, installed };
         if (!this.replay) this.pendingSkin = saved;
         this.skins = [...builtins, skin];
         this.selectSkin(String(builtins.length));
         this.notice =
           'Applied ' +
-          skin.name +
+          (installed?.name ?? skin.name) +
           (installed ? ' · osu!' + installed.source : '') +
           '.' +
           (skin.warnings?.length ? ' Some elements use fallbacks. See Skins for details.' : '');
@@ -300,7 +335,11 @@ export class Player {
   private autoFor(attempt: Replay) {
     let result = this.generated.get(attempt);
     if (!result) {
-      result = autoReplay(this.map!, attempt.hash, attempt);
+      result = autoReplay(
+        attempt === this.secondary && this.secondMap ? this.secondMap : this.map!,
+        attempt.hash,
+        attempt,
+      );
       this.generated.set(attempt, result);
     }
     return result;
@@ -330,6 +369,7 @@ export class Player {
   removeSecond() {
     const duration = this.end;
     this.secondary = this.otherOriginal = null;
+    this.secondMap = null;
     this.hideSecond = false;
     this.audio.stopHits();
     this.reconcileDuration(duration);
@@ -361,7 +401,12 @@ export class Player {
       };
     }, second);
   }
-  async load(fetch: () => Promise<Loaded | null>, second = false, keep?: boolean) {
+  async load(
+    fetch: () => Promise<Loaded | null>,
+    second = false,
+    keep?: boolean,
+    sibling?: { anchor: string; revision: string },
+  ) {
     const switchAttempt = keep !== undefined;
     const id = ++this.generation;
     this.pending = true;
@@ -375,12 +420,37 @@ export class Player {
       if (beatmap && beatmap.mode !== 0 && beatmap.mode !== replay.mode)
         throw Error('The map does not support this replay’s game mode.');
       if ((second || switchAttempt) && this.replay && this.map) {
-        const error = compatible(this.map, this.replay, replay);
+        const verified =
+          sibling &&
+          sibling.anchor === this.replay.hash &&
+          sibling.revision.toLowerCase() === replay.hash.toLowerCase();
+        if (sibling && !verified)
+          throw Error('The selected recording changed. Refresh and choose it again.');
+        const error = compatible(
+          this.map,
+          this.replay,
+          replay,
+          second ? beatmap : undefined,
+          verified,
+        );
         if (error) throw Error(error);
         if (second) {
+          const different = replay.hash.toLowerCase() !== this.replay.hash.toLowerCase();
+          if (different) {
+            const primary = this.replay;
+            const matched = await this.viewer.sameAudio(primary.hash, replay.hash);
+            if (id !== this.generation || primary !== this.replay) return;
+            if (!matched)
+              throw Error(
+                'These difficulties need the same playable audio file. Choose another recording.',
+              );
+          }
           const duration = this.end;
           this.audio.stopHits();
+          this.secondMap = different ? beatmap : null;
+          if (this.secondMap) this.comparisonView = 'split';
           this.secondary = replay;
+          this.searchB = false;
           this.otherOriginal = null;
           this.hideSecond = false;
           this.view = 'compare';
@@ -396,9 +466,13 @@ export class Player {
       if (!same || previousMode !== replay.mode) this.comparison = new ReplayFilters();
       this.original = null;
       this.replay = replay;
+      this.searchB = false;
       this.resetWave();
       if (!switchAttempt) {
+        // Viewer overrides are local to the attempt. Studio has independent visibility controls.
+        if (this.manageSkins) this.showHidden = this.showFlashlight = true;
         this.secondary = this.otherOriginal = null;
+        this.secondMap = null;
         this.comparisonView = replay.mode === 1 || replay.mode === 3 ? 'split' : 'overlay';
         this.division = 0.5;
       }
@@ -463,9 +537,10 @@ export class Player {
       void this.fetchMedia();
     }
   }
-  private async fetchMedia() {
+  private async fetchMedia(reuseSong = false) {
     const id = ++this.mediaId;
-    this.audio.detach();
+    const keepAudio = reuseSong && this.audio.available && !this.silent;
+    if (!keepAudio) this.audio.detach();
     this.silent = false;
     if (this.background) URL.revokeObjectURL(this.background);
     this.background = '';
@@ -481,6 +556,7 @@ export class Player {
           this.background = URL.createObjectURL(new Blob([data]));
       })
       .catch(() => {});
+    if (keepAudio) return;
     try {
       const data = await this.viewer.media(hash, 'audio');
       if (id !== this.mediaId) return;
@@ -500,6 +576,15 @@ export class Player {
     this.replay = this.secondary;
     [this.original, this.otherOriginal] = [this.otherOriginal, this.original];
     this.secondary = a;
+    if (this.secondMap) {
+      [this.map, this.secondMap] = [this.secondMap, this.map];
+      this.comparison = new ReplayFilters();
+      this.bookmarkKey = 'bookmarks.' + this.replay.hash + '.' + this.replay.mode;
+      this.marks = stored<Mark[]>(this.bookmarkKey, []);
+      // A cross-difficulty pair has identical audio bytes and offsets. Only
+      // artwork changes when swapping, and the combined clock stays intact.
+      void this.fetchMedia(true);
+    }
     this.colors = [this.colors[1], this.colors[0]];
     this.marker = -1;
     this.hideSecond = false;
@@ -536,7 +621,7 @@ export class Player {
           voice.skin,
           1,
           source,
-          map,
+          voice.second && this.secondMap ? this.secondMap : map,
           voice.bus,
         );
       }

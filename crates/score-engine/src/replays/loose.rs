@@ -347,6 +347,11 @@ fn read_export(
                     .then(|| header.hits.stable_accuracy(header.mode))
                     .flatten(),
                 combo: header.combo.into(),
+                n300: header.hits.n300,
+                n100: header.hits.n100,
+                n50: header.hits.n50,
+                n_geki: header.hits.n_geki,
+                n_katu: header.hits.n_katu,
                 misses: header.hits.misses,
             },
             stamp,

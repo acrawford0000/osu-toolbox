@@ -77,6 +77,65 @@ fn geometry_includes_ordered_ticks_full_spans_and_inherited_timing()
     assert_eq!(json["timing"][2]["tempoStart"], 2200.0);
     assert_eq!(json["timing"][2]["meter"], 3);
     assert_eq!(json["timing"][2]["omitFirstBarLine"], true);
+    assert!(
+        json["objects"]
+            .as_array()
+            .is_some_and(|objects| objects.iter().all(|object| object.get("samples").is_none()))
+    );
+    Ok(())
+}
+
+#[test]
+fn mapset_id_is_optional_and_filenames_stay_out_of_playback()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = |id: &str| {
+        CHART
+            .replace("[General]", "[General]\nAudioFilename:PrivateSong.mp3")
+            .replace("[Metadata]", &format!("[Metadata]\nBeatmapSetID:{id}"))
+    };
+    let chart = serde_json::to_value(beatmap(fixture("123 // set").as_bytes())?)?;
+    assert_eq!(chart["beatmapSetId"], 123);
+    assert!(!chart.to_string().contains("PrivateSong.mp3"));
+    for id in ["-1", "0", "n/a", "999999999999999999999", ""] {
+        let parsed = serde_json::to_value(beatmap(fixture(id).as_bytes())?)?;
+        assert!(parsed.get("beatmapSetId").is_none(), "{id}");
+    }
+    Ok(())
+}
+
+#[test]
+fn sample_overrides_preserve_banks_gain_and_chronological_slider_edges()
+-> Result<(), Box<dyn std::error::Error>> {
+    let data = "osu file format v14
+[TimingPoints]
+0,500,4,2,1,50,1,0
+[HitObjects]
+64,92,1000,1,3,3:2:0:85:
+128,128,2000,2,4,L|256:128,2,128,3|4|8,0:0|1:2|3:0,1:2:0:0:
+256,128,5000,1,2,3:0:0:140:
+320,128,6000,1,0,0:0:1:40:mapper-only.wav
+";
+    let chart = serde_json::to_value(beatmap(data.as_bytes())?)?;
+    let objects = &chart["objects"];
+    assert_eq!(objects[0]["sound"], 3);
+    assert_eq!(
+        objects[0]["samples"],
+        serde_json::json!({
+            "bank": 3, "additionBank": 2, "volume": 85
+        })
+    );
+    assert_eq!(
+        objects[1]["samples"],
+        serde_json::json!({
+            "bank": 1, "additionBank": 2,
+            "edges": [{"node": 0, "sound": 3}, {"node": 2, "sound": 8, "bank": 3}]
+        })
+    );
+    assert_eq!(
+        objects[2]["samples"],
+        serde_json::json!({ "bank": 3, "volume": 100 })
+    );
+    assert_eq!(objects[3]["samples"], serde_json::json!({ "volume": 40 }));
     Ok(())
 }
 

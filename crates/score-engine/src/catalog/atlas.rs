@@ -220,11 +220,7 @@ impl Profile {
             return Err(Error::Unmanaged);
         }
         let db = self.atlas_reader(token)?;
-        let found:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='catalog_sets' AND type='table')",[],|r|r.get(0)).map_err(sql)?;
-        let context = if found
-            && sources::checked_value(&db, "catalog_commit")?
-                .is_some_and(|commit| commit.starts_with(super::PROJECTION))
-        {
+        let context = if super::has_set_projection(&db)? {
             db.query_row("SELECT installation,min(set_key) FROM catalog_sets WHERE hash=?1 AND (?2='' OR installation=?2)
                 GROUP BY installation HAVING COUNT(*)=1 ORDER BY installation LIMIT 1",
                 params![hash,installation],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional().map_err(sql)?

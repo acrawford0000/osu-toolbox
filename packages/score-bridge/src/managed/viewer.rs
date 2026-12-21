@@ -17,6 +17,7 @@ use maps::Located;
 use osu_replay::{Beatmap, Replay};
 use score_engine::{Profile, ReplayAttempt, ReplayDownloadError};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     io::{self, Write},
     path::{Path, PathBuf},
@@ -575,6 +576,38 @@ fn media_bytes(
     Ok(if valid { data } else { Vec::new() })
 }
 
+/// Check whether two revisions resolve to matching validated audio bytes.
+///
+/// # Errors
+/// Rejects invalid revisions, stale grants and unreadable storage.
+#[tauri::command]
+pub async fn viewer_same_audio(window: Window, first: Revision, second: Revision) -> Reply<bool> {
+    blocking(window, move |state, window| {
+        same_audio(&first, &second, |hash| {
+            media_bytes(state, window, hash, MediaKind::Audio)
+        })
+    })
+    .await
+}
+
+fn same_audio(
+    first: &Revision,
+    second: &Revision,
+    mut read: impl FnMut(&Revision) -> Reply<Vec<u8>>,
+) -> Reply<bool> {
+    let signature = |bytes: Vec<u8>| {
+        // The first track is dropped before opening the second.
+        (!bytes.is_empty()).then(|| (bytes.len(), Sha256::digest(bytes)))
+    };
+    let Some(first_audio) = signature(read(first)?) else {
+        return Ok(false);
+    };
+    if first.0 == second.0 {
+        return Ok(true);
+    }
+    Ok(signature(read(second)?) == Some(first_audio))
+}
+
 /// Compute 300 chart-aligned peaks on demand from the same track used for playback.
 ///
 /// # Errors
@@ -632,6 +665,7 @@ pub struct ReplaySearch {
     kind: Option<String>,
     mode: Option<u8>,
     hash: Option<Revision>,
+    mapset: Option<Revision>,
     origin: Option<String>,
     collection: Option<(Revision, Revision)>,
     offset: usize,
@@ -653,11 +687,15 @@ pub async fn viewer_search(
         kind,
         mode,
         hash,
+        mapset,
         origin,
         collection,
         offset,
         refresh,
     } = filters;
+    if hash.is_some() && mapset.is_some() {
+        return Err("Choose either a single difficulty or the whole mapset.");
+    }
     if query.len() > 256
         || mode.is_some_and(|m| m > 3)
         || !matches!(kind.as_deref(), None | Some("stable" | "lazer"))
@@ -698,6 +736,7 @@ pub async fn viewer_search(
                 mode,
                 score_engine::ReplayScope {
                     hash: hash.as_ref().map(|s| s.0.as_str()),
+                    mapset: mapset.as_ref().map(|s| s.0.as_str()),
                     collection: collection
                         .as_ref()
                         .map(|(id, revision)| (id.0.as_str(), revision.0.as_str())),
@@ -742,6 +781,40 @@ mod tests {
     use super::*;
     use std::fs;
     use tauri::ipc::IpcResponse;
+
+    #[test]
+    fn cross_difficulty_audio_requires_matching_nonempty_bytes() -> Reply<()> {
+        let first = Revision::try_from("a".repeat(32))?;
+        let second = Revision::try_from("b".repeat(32))?;
+        let audio = b"Same audio bytes";
+        assert!(same_audio(&first, &second, |_| Ok(audio.to_vec()))?);
+        assert!(!same_audio(&first, &second, |hash| {
+            Ok(if hash.0 == first.0 {
+                audio.to_vec()
+            } else {
+                b"Diff audio bytes".to_vec()
+            })
+        })?);
+        assert!(!same_audio(&first, &second, |hash| {
+            Ok(if hash.0 == first.0 {
+                audio.to_vec()
+            } else {
+                Vec::new()
+            })
+        })?);
+        assert!(!same_audio(&first, &second, |hash| {
+            assert_eq!(
+                hash.0, first.0,
+                "a missing first track stops the comparison"
+            );
+            Ok(Vec::new())
+        })?);
+        assert_eq!(
+            same_audio(&first, &second, |_| Err(MEDIA_ERROR)),
+            Err(MEDIA_ERROR)
+        );
+        Ok(())
+    }
 
     #[test]
     fn a_new_load_only_supersedes_its_own_app_and_waveform() -> Reply<()> {

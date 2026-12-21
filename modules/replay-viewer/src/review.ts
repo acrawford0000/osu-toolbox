@@ -5,6 +5,7 @@ import {
   type Replay,
   type Frame,
   type HitObject,
+  type SampleSettings,
 } from './model.ts';
 import { catchObjects, judgeCatch, type CatchResult } from './catch.ts';
 import { grade, windows, classicSlider, classic, type Grade } from './windows.ts';
@@ -71,9 +72,27 @@ export function fixedGeometry(r: Replay) {
     r.lazer?.mods?.some((m) => ['RD', 'TP', 'WU', 'WD', 'AS', 'RA'].includes(m.acronym))
   );
 }
-export function compatible(map: Beatmap, a: Replay, b: Replay) {
-  if (a.hash.toLowerCase() !== b.hash.toLowerCase())
-    return 'Choose a replay of the same difficulty and map revision.';
+export function compatible(
+  map: Beatmap,
+  a: Replay,
+  b: Replay,
+  other?: Beatmap | null,
+  inSet = false,
+) {
+  if (a.hash.toLowerCase() !== b.hash.toLowerCase()) {
+    if (
+      !other ||
+      (!inSet &&
+        !(map.beatmapSetId && map.beatmapSetId > 0 && map.beatmapSetId === other.beatmapSetId))
+    )
+      return 'Choose the same difficulty and map revision, or an installed difficulty from this mapset.';
+    if (map.offset !== other.offset)
+      return 'These difficulties need the same audio file and timing offset for synchronized playback.';
+    if (a.mode !== b.mode) return 'Choose a replay in the same game mode.';
+    if (!fixedGeometry(a) || !fixedGeometry(b))
+      return 'Choose replays with fixed rates and supported mods.';
+    return '';
+  }
   if (a.mode !== b.mode) return 'Choose a replay in the same game mode.';
   const x = playfield(map, a),
     y = playfield(map, b);
@@ -129,6 +148,8 @@ export type Finding = {
   miss: boolean;
   sound: number;
   sample?: 'tick' | 'edge';
+  samples?: SampleSettings;
+  sampleTime?: number;
 };
 
 // One immutable head state per map object, even for a chord or a stack.
@@ -330,18 +351,30 @@ export function review(map: Beatmap, r: Replay) {
       events.push(result);
       if (obj.kind === 'banana') continue;
       // Tiny droplets affect accuracy but never count as combo misses.
-      if (!small)
+      if (!small) {
+        const source = map.objects[obj.index]!;
+        const node =
+          source.kind === 'slider' && obj.kind === 'fruit'
+            ? Math.round(
+                ((obj.time - source.time) * source.spans) / Math.max(1, source.end - source.time),
+              )
+            : undefined;
+        const edge =
+          node === undefined ? undefined : source.samples?.edges?.find((e) => e.node === node);
         record(
           {
             time: obj.time,
             label: obj.kind === 'fruit' ? 'Fruit' : 'Droplet',
             error: success ? 0 : null,
             miss: !success,
-            sound: obj.sound,
+            sound: edge?.sound ?? obj.sound,
+            samples: edge ?? source.samples,
+            sampleTime: obj.kind === 'droplet' ? source.time + 6 : obj.time + 5,
             sample: obj.kind === 'droplet' ? 'tick' : undefined,
           },
           obj.time,
         );
+      }
     }
   }
   // Match standard clicks chronologically. A later target in lazer can
@@ -436,6 +469,8 @@ export function review(map: Beatmap, r: Replay) {
             error: result ? 0 : null,
             miss: !result,
             sound: o.sound,
+            samples: o.samples,
+            sampleTime: o.end + 5,
           },
           o.end,
         );
@@ -483,7 +518,18 @@ export function review(map: Beatmap, r: Replay) {
               : mania
                 ? 'Note'
                 : 'Hit circle';
-      const f = { time: o.time, label, error: head.error, miss: !head.result, sound: o.sound };
+      const edges = o.samples?.edges;
+      const first = edges?.[0]?.node === 0 ? edges[0] : undefined;
+      // LegacyBeatmapDecoder samples 5 ms after each node or non-slider end.
+      const f = {
+        time: o.time,
+        label,
+        error: head.error,
+        miss: !head.result,
+        sound: first?.sound ?? o.sound,
+        samples: first ?? o.samples,
+        sampleTime: (o.kind === 'slider' ? o.time : o.end) + 5,
+      };
       // A missed classic slider head can be recovered for partial credit.
       // Wait for the tail before labelling the slider as a full miss.
       const partial =
@@ -507,7 +553,9 @@ export function review(map: Beatmap, r: Replay) {
           lost = false;
         head.counts = !legacySlider;
         head.bonus = head.result ? 30 : 0;
+        let edgeIndex = first ? 1 : 0;
         for (let span = 0; span < o.spans; span++) {
+          const edge = edges?.[edgeIndex]?.node === span + 1 ? edges[edgeIndex++] : undefined;
           const reverse = span % 2 === 1;
           for (let j = 0; j <= o.ticks.length; j++) {
             if (++work > budget) return unavailable;
@@ -555,7 +603,9 @@ export function review(map: Beatmap, r: Replay) {
                 label: turn ? 'Slider edge' : 'Slider tick',
                 error: 0,
                 miss: false,
-                sound: 0,
+                sound: turn ? (edge?.sound ?? o.sound) : 0,
+                samples: turn ? (edge ?? o.samples) : o.samples,
+                sampleTime: turn ? t + 5 : o.time + 6,
                 sample: turn ? 'edge' : 'tick',
               });
           }

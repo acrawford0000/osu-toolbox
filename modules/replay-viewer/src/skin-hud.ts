@@ -26,8 +26,8 @@ type Judgement = {
   result: number;
   combo: number;
   value: number;
-  sum: number;
-  squares: number;
+  movingError: number;
+  varianceSum: number;
   successes: number;
   counts: readonly number[];
   judged: number;
@@ -66,8 +66,9 @@ export function skinJudgements(s: Scene) {
   let combo = 0,
     value = 0,
     judged = 0,
-    sum = 0,
-    squares = 0,
+    mean = 0,
+    varianceSum = 0,
+    movingError = 0,
     successes = 0;
   const counts = [0, 0, 0, 0, 0, 0];
   const multiplier = scoreMultiplier(s.map, s.replay);
@@ -95,21 +96,27 @@ export function skinJudgements(s: Scene) {
         // Tiny misses reduce accuracy without adding a combo miss.
         if (catchResult !== 'small_tick_miss') counts[result] = counts[result]! + 1;
       }
-      if (error !== null) {
-        sum += error;
-        squares += error ** 2;
+      // Replay offsets are recorded in map time. Normalize for the play's
+      // rate so double-time and half-time use the same real-time UR units.
+      const timed = error !== null && result > 0;
+      if (timed) {
+        const offset = error / rateAt(s.map, s.replay, time);
         successes++;
+        const delta = offset - mean;
+        mean += delta / successes;
+        varianceSum += delta * (offset - mean);
+        movingError = 0.9 * movingError + 0.1 * error;
       }
       return {
         time,
         lastGrade,
-        error,
+        error: timed ? error : null,
         result,
         combo,
         value,
         judged,
-        sum,
-        squares,
+        movingError,
+        varianceSum,
         successes,
         legacyScore: multiplier === undefined ? undefined : score,
         counts: [...counts],
@@ -130,6 +137,11 @@ function paintText(s: Scene, d: Drawable, input: string, size: number, width?: n
   ctx.fillStyle = cssColor(d.settings.text_colour) ?? light;
   const measured = ctx.measureText(text).width;
   const w = width === undefined ? measured : Math.min(measured, width);
+  if (d.name.startsWith('Toolbox') || d.name.startsWith('Legacy')) {
+    ctx.lineWidth = Math.max(1.5, size / 10);
+    ctx.strokeStyle = '#061022e0';
+    ctx.strokeText(text, -d.origin[0] * w, (0.5 - d.origin[1]) * size, w || undefined);
+  }
   ctx.fillText(text, -d.origin[0] * w, (0.5 - d.origin[1]) * size, w || undefined);
 }
 
@@ -319,6 +331,7 @@ function timingMeter(s: Scene, d: Drawable, results: Judgement[], index: number)
   // turn it into a horizontal bar, and its labels stay upright.
   const stable =
     d.name === 'LegacyBarHitErrorMeter' && s.skin.client === 'stable' && s.replay.mode === 0;
+  const toolbox = d.name === 'ToolboxBarHitErrorMeter';
   const width = stable ? 38 : (d.width ?? 14);
   const height = stable ? 352 : (d.height ?? 200);
   const x = -width * d.origin[0],
@@ -327,22 +340,27 @@ function timingMeter(s: Scene, d: Drawable, results: Judgement[], index: number)
   const midY = y + height / 2;
   const ranges = windows(s.field, s.replay, rateAt(s.map, s.replay, s.time));
   const limit = ranges.meh;
-  if (stable) {
+  if (stable || toolbox) {
     for (const [range, color] of [
       [ranges.meh, '#f4c24f'],
       [ranges.ok, '#82e428'],
+      [ranges.good, '#f4a856'],
       [ranges.great, '#52c9fb'],
+      [ranges.perfect, '#e3efeb'],
     ] as const) {
+      if (range <= 0) continue;
       const len = (height * range) / limit;
-      rect(ctx, midX - 5, midY - len / 2, 10, len, 0, color);
+      const thickness = toolbox ? 6 : 10;
+      rect(ctx, midX - thickness / 2, midY - len / 2, thickness, len, 0, color);
     }
   } else if (d.settings.colour_bar_visibility !== false) {
     rect(ctx, midX - 1, y, 2, height, 1, '#88a723ae');
     const ratio = ranges.great / limit;
     rect(ctx, midX - 1, y + (height * (1 - ratio)) / 2, 2, height * ratio, 1, '#42bbef');
   }
-  if (stable) {
-    rect(ctx, midX - 11, midY - 0.6, 22, 1.2, 0, light);
+  if (stable || toolbox) {
+    const thickness = Math.min(22, width);
+    rect(ctx, midX - thickness / 2, midY - 0.6, thickness, 1.2, 0, light);
   } else if (d.settings.centre_marker_style === 2) {
     rect(ctx, x, midY - 0.5, width, 1, 0, light);
   } else if (d.settings.centre_marker_style !== 0) {
@@ -362,12 +380,9 @@ function timingMeter(s: Scene, d: Drawable, results: Judgement[], index: number)
     rect(ctx, x, py - thickness / 2, width, thickness, 1, colors[result.result]!);
     ctx.restore();
   }
-  if (d.settings.show_moving_average !== false) {
-    let mean = 0;
-    for (let i = Math.max(0, index - 50); i < index; i++) {
-      const error = results[i]!.error;
-      if (error !== null) mean = 0.9 * mean + 0.1 * error;
-    }
+  const current = results[index - 1];
+  if (current && current.successes > 0 && d.settings.show_moving_average !== false) {
+    const mean = current.movingError;
     const py = y + height * clamp(0.5 + mean / (2 * limit));
     ctx.beginPath();
     ctx.moveTo(x - 5, py - 3.5);
@@ -574,9 +589,21 @@ function judgementCounter(s: Scene, d: Drawable, current?: Judgement) {
   });
 }
 
-function local(s: Scene, d: Drawable, results: Judgement[], end: number, area: SkinArea) {
+function bpmAt(s: Scene) {
+  return Math.round(
+    (60_000 * rateAt(s.map, s.replay, s.time)) / (timingAt(s.map, s.time)?.beatLength ?? 1000),
+  );
+}
+
+function local(
+  s: Scene,
+  d: Drawable,
+  results: Judgement[],
+  index: number,
+  end: number,
+  area: SkinArea,
+) {
   const { ctx, replay, map, skin } = s;
-  const index = before(results, s.time);
   const current = results[index - 1];
   const estimated = current?.judged
     ? current.value / current.judged
@@ -591,9 +618,6 @@ function local(s: Scene, d: Drawable, results: Judgement[], end: number, area: S
         : s.time < (map.objects[0]?.time ?? 0)
           ? 100
           : undefined;
-  const bpm = Math.round(
-    (60_000 * rateAt(map, replay, s.time)) / (timingAt(map, s.time)?.beatLength ?? 1000),
-  );
   const name = d.name;
   if (name === 'SkinnableSprite') {
     const img = skinImage(skin, string(d.settings.sprite_name, 1024));
@@ -648,7 +672,7 @@ function local(s: Scene, d: Drawable, results: Judgement[], end: number, area: S
     const health = replayHealth(s);
     const fill = animated(skin, 'scorebar-colour', s.time);
     const first = skinImage(skin, 'scorebar-colour-0') ?? skinImage(skin, 'scorebar-colour');
-    if (s.previewHud && (!fill || !first) && health !== undefined) {
+    if ((!fill || !first) && health !== undefined) {
       const x = 10 - d.origin[0] * width,
         y = 14 - d.origin[1] * height;
       rect(ctx, x, y, width, 10, 5, '#10162c');
@@ -704,7 +728,7 @@ function local(s: Scene, d: Drawable, results: Judgement[], end: number, area: S
         map.creator,
         clock(end / replay.rate),
         '—',
-        String(bpm),
+        String(bpmAt(s)),
         map.source ?? '—',
         '—',
       ],
@@ -789,15 +813,14 @@ function local(s: Scene, d: Drawable, results: Judgement[], end: number, area: S
     timingMeter(s, d, results, index);
   } else if (name.includes('UnstableRateCounter')) {
     const n = current?.successes ?? 0;
-    const ur =
-      current && n >= 2
-        ? 10 * Math.sqrt(Math.max(0, current.squares / n - (current.sum / n) ** 2))
-        : undefined;
-    paintText(s, d, (ur === undefined ? '—' : ur.toFixed(0)) + ' UR', 15);
+    const ur = current && n ? 10 * Math.sqrt(Math.max(0, current.varianceSum / n)) : undefined;
+    const value = ur === undefined ? '—' : ur.toFixed(0);
+    if (name === 'ArgonUnstableRateCounter') argonNumber(s, d, value, 'UR', 25);
+    else paintText(s, d, value + ' UR', 15);
   } else if (name === 'BPMCounter' || name === 'ClicksPerSecondCounter') {
     const isBpm = name === 'BPMCounter';
     const label = isBpm ? 'BPM' : 'CLICKS/SEC';
-    const value = String(isBpm ? bpm : pressesPerSecond(replay, s.time));
+    const value = String(isBpm ? bpmAt(s) : pressesPerSecond(replay, s.time));
     const origin = { ...d, origin: [0, 0.5] as [number, number] };
     const labelWidth = isBpm ? 22 : 47;
     const numberWidth = value.length * 13;
@@ -819,6 +842,7 @@ export function skinLayer(s: Scene, drawables: Drawable[], area: SkinArea) {
   const { ctx } = s;
   if (!drawables.length) return;
   const results = skinJudgements(s);
+  const index = before(results, s.time);
   const end = s.map.objects.at(-1)?.end ?? 0;
   function draw(entries: Drawable[], region: SkinArea) {
     for (const d of entries) {
@@ -831,7 +855,7 @@ export function skinLayer(s: Scene, drawables: Drawable[], area: SkinArea) {
       ctx.rotate((d.rotation * Math.PI) / 180);
       ctx.scale(d.scale[0] * region.unit, d.scale[1] * region.unit);
       ctx.globalAlpha *= clamp(finite(d.settings.opacity, 1));
-      local(s, d, results, end, region);
+      local(s, d, results, index, end, region);
       if (d.children.length) {
         const width = d.width ?? region.width / region.unit;
         const height = d.height ?? region.height / region.unit;

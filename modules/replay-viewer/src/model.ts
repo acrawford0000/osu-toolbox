@@ -20,6 +20,7 @@ export type Replay = {
     mods?: { acronym: string; settings?: Record<string, unknown> }[];
   } | null;
 };
+export type SampleSettings = { bank?: number; additionBank?: number; volume?: number };
 export type HitObject = {
   time: number;
   end: number;
@@ -30,9 +31,11 @@ export type HitObject = {
   path: [number, number][];
   spans: number;
   sound: number;
+  samples?: SampleSettings & { edges?: (SampleSettings & { node: number; sound: number })[] };
   combo: boolean;
 };
 export type Beatmap = {
+  beatmapSetId?: number;
   offset: number;
   stackLeniency: number;
   timing?: {
@@ -77,6 +80,7 @@ export type Skin = {
 };
 export type ComparisonView = 'overlay' | 'split';
 export type PaintView = {
+  secondMap?: Beatmap | null;
   comparisonView?: ComparisonView;
   division?: number;
   previewHud?: boolean;
@@ -126,6 +130,11 @@ export type Attempt = {
   modsDisplay: string;
   accuracy: number | null;
   combo: number;
+  n300: number;
+  n100: number;
+  n50: number;
+  nGeki: number;
+  nKatu: number;
   misses: number;
 };
 export type Loaded = { replay: Replay; beatmap: Beatmap | null };
@@ -141,6 +150,7 @@ export type DropOffer =
   | { token: number; kind: 'assets'; names: string[] }
   | { kind: 'unsupported' };
 export type Search = {
+  mapset?: string;
   refresh?: boolean;
   collection?: [id: string, revision: string];
   query: string;
@@ -189,6 +199,7 @@ export type Viewer = {
   open: (scoreId?: string, client?: Attempt['source']) => Promise<Loaded | null>;
   locate: (hash: string, mode: number) => Promise<Beatmap | null>;
   media: (hash: string, kind: 'audio' | 'background') => Promise<ArrayBuffer>;
+  sameAudio: (first: string, second: string) => Promise<boolean>;
   waveform: (hash: string, duration: number, offset: number) => Promise<number[]>;
   attempts: (hash?: string) => Promise<Attempt[]>;
 };

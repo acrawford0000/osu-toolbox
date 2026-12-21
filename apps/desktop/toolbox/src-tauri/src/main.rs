@@ -29,6 +29,7 @@ fn main() -> tauri::Result<()> {
                 score_bridge::managed::viewer::viewer_locate,
                 score_bridge::managed::viewer::viewer_attempts,
                 score_bridge::managed::viewer::viewer_media,
+                score_bridge::managed::viewer::viewer_same_audio,
                 score_bridge::managed::viewer::viewer_waveform,
                 score_bridge::managed::viewer::viewer_drop,
                 score_bridge::managed::skins::viewer_skin,

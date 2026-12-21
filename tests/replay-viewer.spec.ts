@@ -18,18 +18,22 @@ async function open(
   audio = false,
   mode = 0,
   shortFirst = false,
+  visualMods = false,
 ) {
   await page.setViewportSize({ width: 1500, height: 960 });
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.addInitScript(
     ({ replay, beatmap, missingMap, score, audio, local, mode, shortFirst }) => {
       beatmap.mode = replay.mode = mode;
+      // Two consecutive misses should share one clickable target in the compact bar.
+      if (mode === 1) replay.frames = replay.frames.filter(([time]) => time !== 38625);
       let opened = 0,
         located = 0;
       const calls: string[] = [];
       const second = {
         ...replay,
         player: 'Kira',
+        lazer: null,
         mods: 64,
         rate: 1.5,
         frames: replay.frames
@@ -59,6 +63,8 @@ async function open(
               id?: string;
               revision?: string;
               scoreId?: string;
+              first?: string;
+              second?: string;
               client?: string;
               query?: string;
               mode?: number;
@@ -162,6 +168,11 @@ async function open(
                   calls.push('scope:' + JSON.stringify(args.filters.collection));
                 const row = {
                   ...second,
+                  n300: 351,
+                  n100: 17,
+                  n50: 0,
+                  nGeki: 293,
+                  nKatu: 4,
                   id: 'saved',
                   title: beatmap.title,
                   artist: beatmap.artist,
@@ -169,6 +180,18 @@ async function open(
                   modsDisplay: 'DT',
                   source: 'lazer',
                 };
+                if (args.filters?.mapset) {
+                  if (args.hash || args.filters.mapset !== replay.hash || args.mode !== replay.mode)
+                    throw Error('Wrong mapset scope');
+                  return {
+                    rows: [
+                      { ...row, id: 'sibling', difficulty: 'Expert', hash: 'b'.repeat(32) },
+                      { ...row, id: 'mismatch', difficulty: 'Edited', hash: 'c'.repeat(32) },
+                    ],
+                    next: null,
+                    unavailable: false,
+                  };
+                }
                 if (args.hash)
                   return {
                     rows: args.hash === replay.hash && args.mode === replay.mode ? [row] : [],
@@ -264,7 +287,20 @@ async function open(
               case 'viewer_online':
                 if (args.scoreId) calls.push('online:' + args.scoreId);
                 return { replay: second, beatmap };
+              case 'viewer_same_audio':
+                return args.first === replay.hash && args.second === 'b'.repeat(32);
               case 'viewer_open':
+                if (args.scoreId === 'sibling' || args.scoreId === 'mismatch') {
+                  const ok = args.scoreId === 'sibling';
+                  return {
+                    replay: { ...second, hash: (ok ? 'b' : 'c').repeat(32) },
+                    beatmap: {
+                      ...beatmap,
+                      version: ok ? 'Expert' : 'Edited',
+                      objects: beatmap.objects.filter((_, i) => i % 2 === 0),
+                    },
+                  };
+                }
                 if (args.scoreId === score.id) {
                   calls.push('watch:' + score.id);
                   return { replay, beatmap };
@@ -296,6 +332,16 @@ async function open(
     },
     {
       ...recording(),
+      ...(visualMods
+        ? {
+            replay: {
+              ...recording().replay,
+              version: 30000000,
+              mods: 0,
+              lazer: { mods: [{ acronym: 'HD' }, { acronym: 'FL' }] },
+            },
+          }
+        : {}),
       mode,
       shortFirst,
       missingMap,
@@ -320,6 +366,53 @@ async function open(
   }
   await page.goto(routes[host]);
   await button(page, 'Open replay').click();
+}
+
+for (const host of ['toolbox', 'standalone'] as const) {
+  test(
+    host + ' · add replay B from search and compare a different difficulty on one clock',
+    async ({ page }) => {
+      await open(page, host);
+      await seek(page).fill('25000');
+      await button(page, 'Search replays').click();
+      await page.getByRole('button', { name: /Use as B/ }).click();
+      await expect(page.getByLabel(/^B · Kira/)).toBeVisible();
+      await expect(seek(page)).toHaveValue('25000');
+      await expect(button(page, 'Overlay')).toBeEnabled();
+      expect(await recordedCalls(page)).not.toContain('viewer_same_audio');
+      const compare = page.getByRole('complementary', { name: 'Replay comparison' });
+      await compare.getByRole('button', { name: 'Search replays' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Search replays for B' });
+      await expect(dialog.getByLabel('Difficulty')).toHaveValue('exact');
+      await expect(dialog.getByRole('article')).toContainText('351× 300');
+      await expect(dialog.getByRole('article')).toContainText('Highest combo 512×');
+      await expect(dialog.getByRole('button', { name: /Use as B · Beyond/ })).toBeVisible();
+      await dialog.getByLabel('Game client').selectOption('lazer');
+      await dialog.getByLabel('Difficulty').selectOption('set');
+      await dialog.getByRole('button', { name: /Use as B · Edited/ }).click();
+      await expect(dialog).toContainText('same playable audio file');
+      await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(button(page, 'Overlay')).toBeEnabled();
+      await expect(page.getByLabel(/^B · Kira/)).toBeVisible();
+      await compare.getByRole('button', { name: 'Search replays' }).click();
+      await expect(dialog.getByLabel('Game client')).toHaveValue('lazer');
+      await expect(dialog.getByLabel('Difficulty')).toHaveValue('set');
+      await dialog.getByRole('button', { name: /Use as B · Expert/ }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(button(page, 'Split view')).toHaveAttribute('aria-pressed', 'true');
+      await expect(button(page, 'Overlay')).toBeDisabled();
+      await expect(compare).toContainText('A · Beyond / B · Expert');
+      await expect(seek(page)).toHaveValue('25000');
+      await button(page, 'Auto for B').click();
+      await button(page, 'Restore B').click();
+      await button(page, 'Swap A/B').click();
+      await expect(compare).toContainText('A · Expert / B · Beyond');
+      await expect(seek(page)).toHaveValue('25000');
+      await button(page, 'Remove B').click();
+      await expect(page.getByLabel(/^A · Kira/)).toBeVisible();
+      await expect(button(page, 'Open second replay')).toBeVisible();
+    },
+  );
 }
 
 async function snapshot(page: Page, host: string, layout: string) {
@@ -485,25 +578,27 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await button(page, 'Apply skin').click();
       await expect.poll(() => recordedCalls(page)).toContain('skin:6');
       await expect(seek(page)).toHaveValue('14321');
-      await button(page, 'Skins').click();
+      await expect(page.getByRole('combobox', { name: 'Skin' })).toHaveCount(0);
+      await button(page, 'Change skins').click();
       const search = page.getByRole('searchbox', { name: 'Search skins' });
       await expect(page.getByRole('button', { name: /Cloud · Artist · osu!stable/ })).toBeVisible();
       await search.fill('editor');
       await expect(page.getByRole('button', { name: /Summer · osu/ })).toHaveCount(0);
       await page.getByRole('button', { name: /Cloud · Map editor/ }).click();
       await expect(page.getByText(/Applied Cloud/)).toBeVisible();
-      await expect(page.getByLabel('Skin', { exact: true }).locator('option:checked')).toHaveText(
-        'Cloud · osu!lazer',
+      await expect(page.getByRole('heading', { name: 'Cloud · osu!lazer' })).toBeVisible();
+      await expect(page.getByRole('button', { name: /Cloud · Map editor/ })).toHaveAttribute(
+        'aria-pressed',
+        'true',
       );
       await button(page, 'Back to viewer').click();
       await expect(seek(page)).toHaveValue('14321');
       await button(page, 'Skins').click();
       await expect(search).toHaveValue('editor');
       await page.reload();
+      await expect(page.getByText('Cloud · osu!lazer', { exact: true })).toBeVisible();
       await button(page, 'Open replay').click();
-      await expect(page.getByLabel('Skin', { exact: true }).locator('option:checked')).toHaveText(
-        'Cloud · osu!lazer',
-      );
+      await expect(button(page, 'Change skins')).toHaveAttribute('title', /Cloud · osu!lazer/);
     },
   );
   test(host + ' · study, theater and two attempts share one playhead', async ({ page }) => {
@@ -547,7 +642,7 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await button(page, 'Compare').click();
     await button(page, 'Open second replay').click();
     await expect(comparison.getByText('B · Recorded inputs')).toBeVisible();
-    await expect(page.getByText('B · K2', { exact: true })).toBeVisible();
+    await expect(page.getByRole('group', { name: 'B · K2', exact: true })).toBeVisible();
     await expect(position).toHaveValue('84375');
     await expect(button(page, 'Loop on')).toBeVisible();
     await button(page, 'Clear loop').click();
@@ -583,7 +678,16 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await position.fill('120000');
     await expect(comparison.getByText('Replay ended')).toBeVisible();
     await button(page, 'Remove B').click();
+    await expect(page.getByRole('button', { name: /Sample .* from desktop/ })).toHaveCount(0);
     await comparison.getByRole('combobox', { name: 'Compare with' }).selectOption('saved');
+    await expect(b).toBeVisible();
+    await expect(position).toHaveValue('120000');
+    await button(page, 'Remove B').click();
+    await comparison.getByRole('button', { name: 'Search replays' }).click();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: /Use as B/ })
+      .click();
     await expect(b).toBeVisible();
     await expect(position).toHaveValue('120000');
     const calls = await page.evaluate(() => Reflect.get(window, 'replayCalls') as string[]);
@@ -668,6 +772,61 @@ test('View Replay uses the explicit online check when no local recording is avai
   expect(calls).not.toContain('watch:watch-this');
 });
 
+test('recorded visibility mods, numeric dim and the effects preview use live viewer state', async ({
+  page,
+}) => {
+  await open(page, 'toolbox', false, false, false, 0, false, true);
+  await seek(page).fill('84375');
+  const canvas = page.locator('canvas[aria-label="Replay playfield"]');
+  const pixels = () => canvas.evaluate((el: HTMLCanvasElement) => el.toDataURL());
+  const fl = button(page, 'Flashlight visuals'),
+    hd = button(page, 'Hidden visuals');
+  await expect(fl).toHaveAttribute('aria-pressed', 'true');
+  await expect(hd).toHaveAttribute('aria-pressed', 'true');
+  const initial = await pixels();
+  await fl.click();
+  await expect(fl).toHaveAttribute('aria-pressed', 'false');
+  expect((await pixels()) !== initial).toBe(true);
+  await fl.click();
+  expect((await pixels()) === initial).toBe(true);
+  await hd.click();
+  await expect(hd).toHaveAttribute('aria-pressed', 'false');
+  await expect(seek(page)).toHaveValue('84375');
+  await button(page, 'Viewer options').click();
+  const modal = page.getByRole('dialog');
+  await expect(modal.getByRole('checkbox', { name: /Hidden|Flashlight/ })).toHaveCount(0);
+  const dim = modal.getByRole('slider', { name: 'Background dim' });
+  const number = modal.getByRole('spinbutton', { name: 'Background dim percentage' });
+  await number.fill('83');
+  await expect(dim).toHaveValue('0.83');
+  await number.fill('103');
+  await number.press('Enter');
+  await expect(dim).toHaveValue('1');
+  await dim.fill('0');
+  await expect(number).toHaveValue('0');
+  await number.fill('');
+  await number.blur();
+  await expect(number).toHaveValue('0');
+  await dim.fill('0.42');
+  await modal.getByRole('slider', { name: 'Hitsounds' }).fill('0');
+  await expect(button(page, 'Test hit')).toBeDisabled();
+  await modal.getByRole('slider', { name: 'Hitsounds' }).fill('0.25');
+  await button(page, 'Test hit').click();
+  await expect(modal.getByText(/Built-in hitsound/)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await button(page, 'Open replay').click();
+  await expect(hd).toHaveCount(0);
+  await expect(fl).toHaveCount(0);
+  await page.reload();
+  await button(page, 'Open replay').click();
+  await expect(hd).toHaveAttribute('aria-pressed', 'true');
+  await button(page, 'Viewer options').click();
+  await expect(number).toHaveValue('42');
+  await page.setViewportSize({ width: 420, height: 710 });
+  expect(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+  await snapshot(page, 'toolbox', 'options-compact');
+});
+
 test('audio analysis is opt-in, cached, and shared with an online comparison', async ({ page }) => {
   await open(page, 'standalone', false, false, true);
   const count = () =>
@@ -684,6 +843,19 @@ test('audio analysis is opt-in, cached, and shared with an online comparison', a
     await expect(page.getByText(show ? /Waveform ·/ : /Object density ·/)).toBeVisible();
   }
   await button(page, 'Compare').click();
+  await button(page, 'Score link').click();
+  const dialog = page.getByRole('dialog');
+  const padding = await dialog.evaluate((el) => {
+    const body = el.getBoundingClientRect();
+    const field = el.querySelector('input')!.getBoundingClientRect();
+    const submit = [...el.querySelectorAll('button')]
+      .find((b) => b.textContent?.includes('Load replay'))!
+      .getBoundingClientRect();
+    return [field.left - body.left, body.right - field.right, body.bottom - submit.bottom];
+  });
+  expect(padding.every((n) => n >= 15 && n <= 19)).toBe(true);
+  await snapshot(page, 'standalone', 'score-link');
+  await button(page, 'Cancel').click();
   await button(page, 'Score link').click();
   await page.getByLabel('osu! score URL').fill('https://osu.ppy.sh/scores/1234');
   await button(page, 'Load replay').click();
@@ -714,13 +886,13 @@ test('a confirmed skin before playback is applied and restored after restart', a
   await button(page, 'Apply skin').click();
   await expect(page.getByText(/Applied Summer/)).toBeVisible();
   await button(page, 'Open replay').click();
-  const active = page.getByLabel('Skin', { exact: true }).locator('option:checked');
+  const active = button(page, 'Change skins');
   await expect(seek(page)).toBeVisible();
-  await expect(active).toHaveText('Summer');
+  await expect(active).toHaveAttribute('title', /Summer/);
   await page.reload();
   await button(page, 'Open replay').click();
   await expect(seek(page)).toBeVisible();
-  await expect(active).toHaveText('Summer');
+  await expect(active).toHaveAttribute('title', /Summer/);
 });
 
 test('missing revision recovery, playback scrubbing and local preferences', async ({ page }) => {
@@ -761,9 +933,7 @@ test('missing revision recovery, playback scrubbing and local preferences', asyn
   await button(page, 'Import .osk').click();
   await expect(page.getByText(/Papaya · 1 combo/)).toBeVisible();
   await button(page, 'Back to viewer').click();
-  await expect(page.getByLabel('Skin', { exact: true }).locator('option:checked')).toHaveText(
-    'Papaya',
-  );
+  await expect(button(page, 'Change skins')).toHaveAttribute('title', /Papaya/);
   await expect(position).toHaveValue('84375');
   await page.setViewportSize({ width: 480, height: 820 });
   await expect(position).toBeVisible();
@@ -815,6 +985,99 @@ for (const host of ['toolbox', 'standalone'] as const) {
     },
   );
 }
+for (const [mode, grades] of [
+  ['351× 300', '17× 100', '0× 50'],
+  ['351× 300', '17× 150'],
+  ['351× fruits', '17× droplets', '0× tiny droplets', '4× tiny droplet misses'],
+  ['293× MAX', '351× 300', '4× 200', '17× 100', '0× 50'],
+].entries()) {
+  test(
+    'replay search · saved mode ' + mode + ' grades, misses and achieved combo before loading',
+    async ({ page }) => {
+      await open(page, 'toolbox', false, false, false, mode);
+      await button(page, 'Search replays').click();
+      const row = page.getByRole('region', { name: 'Search results' }).getByRole('article');
+      for (const grade of [...grades, '3× Miss', 'Highest combo 512×']) {
+        await expect(row).toContainText(grade);
+      }
+      if (mode === 1) await expect(row).not.toContainText('0× 50');
+      expect((await recordedCalls(page)).filter((c) => c === 'viewer_open')).toHaveLength(1);
+      await page.getByRole('button', { name: /Use as B/ }).click();
+      const option = page
+        .getByRole('combobox', { name: 'Compare with' })
+        .locator('option[value=saved]');
+      await expect(option).toContainText(grades[0]!);
+      await expect(option).toContainText('Highest combo 512×');
+    },
+  );
+}
+
+test('taiko · four paired input rows fit without scrolling and the compact playhead retains misses', async ({
+  page,
+}) => {
+  await open(page, 'toolbox', false, false, false, 1);
+  await button(page, 'Compare').click();
+  await button(page, 'Open second replay').click();
+  const timeline = page.getByRole('region', { name: 'Replay timeline' });
+  const inputs = timeline.getByRole('group', { name: 'Inputs · 4 seconds' });
+  const position = seek(page);
+  await position.fill('25000');
+  for (const label of ['Don L', 'Rim L', 'Don R', 'Rim R']) {
+    const row = inputs.getByRole('group', { name: label, exact: true });
+    await expect(inputs.getByText(label, { exact: true })).toHaveCount(1);
+    const top = await row.getByRole('group', { name: 'A · ' + label }).boundingBox();
+    const bottom = await row.getByRole('group', { name: 'B · ' + label }).boundingBox();
+    expect(top!.y + top!.height).toBeCloseTo(bottom!.y, 1);
+  }
+  await expect(inputs.getByRole('group', { name: /^A ·/ })).toHaveCount(4);
+  await expect(inputs.getByRole('group', { name: /^B ·/ })).toHaveCount(4);
+  expect(await inputs.evaluate((e) => e.scrollHeight <= e.clientHeight)).toBe(true);
+  const initial = (await timeline.boundingBox())!.height;
+  expect(await timeline.evaluate((e) => e.getBoundingClientRect().bottom <= innerHeight)).toBe(
+    true,
+  );
+  const misses = timeline.getByRole('button', { name: /^Estimated miss/ });
+  const count = await misses.count();
+  expect(count).toBeGreaterThan(0);
+  await button(page, 'Collapse timeline').click();
+  await expect(button(page, 'Expand timeline')).toHaveAttribute('aria-expanded', 'false');
+  expect((await timeline.boundingBox())!.height).toBeLessThan(initial - 40);
+  await expect(position).toHaveValue('25000');
+  await expect(misses).toHaveCount(count);
+  await misses.last().click();
+  await expect(misses.last()).toHaveAttribute('aria-pressed', 'true');
+  const grouped = timeline.getByRole('button', { name: /cycle through/ }).first();
+  await position.fill('25000');
+  await grouped.click();
+  await expect(position).toHaveValue('38250');
+  await grouped.click();
+  await expect(position).toHaveValue('38625');
+  await position.fill('25000');
+  await position.press('ArrowRight');
+  await expect(position).toHaveValue('25010');
+  await position.scrollIntoViewIfNeeded();
+  const rail = (await position.boundingBox())!;
+  await page.mouse.move(rail.x + rail.width * 0.2, rail.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(rail.x + rail.width * 0.6, rail.y + 10, { steps: 4 });
+  await page.mouse.up();
+  expect(Number(await position.inputValue())).toBeGreaterThan(100000);
+  await snapshot(page, 'toolbox', 'taiko-compact');
+  await button(page, 'Hide B').click();
+  await expect(inputs.getByRole('group', { name: /^B ·/ })).toHaveCount(0);
+  await button(page, 'Show B').click();
+  await page.setViewportSize({ width: 550, height: 640 });
+  expect(
+    await inputs.evaluate(
+      (e) => e.scrollHeight <= e.clientHeight && e.scrollWidth <= e.clientWidth,
+    ),
+  ).toBe(true);
+  await page.reload();
+  await button(page, 'Open replay').click();
+  await button(page, 'Expand timeline').click();
+  await expect(button(page, 'Collapse timeline')).toHaveAttribute('aria-expanded', 'true');
+});
+
 for (const [mode, name] of ['standard', 'taiko', 'catch', 'mania'].entries()) {
   test(
     name + ' · paired playfields, per-slot Auto and a longer second recording',

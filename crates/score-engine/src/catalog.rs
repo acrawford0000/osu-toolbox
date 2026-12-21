@@ -21,6 +21,19 @@ pub use tags::{PatternSource, PatternTag, PatternTags};
 const FILE: &str = "beatmaps-v1.sqlite";
 const PROJECTION: &str = "identity-1:";
 
+pub(super) fn has_set_projection(db: &Connection) -> Result<bool, Error> {
+    let found: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='catalog_sets' AND type='table')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(collections::sql)?;
+    Ok(found
+        && sources::checked_value(db, "catalog_commit")?
+            .is_some_and(|commit| commit.starts_with(PROJECTION)))
+}
+
 /// Never let a missing optional collection file overwrite another host's
 /// committed lists. Failure to decode a live media store blocks publication.
 #[derive(Default)]

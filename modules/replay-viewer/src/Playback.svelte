@@ -16,7 +16,8 @@
   import type { Player } from './player.svelte';
   import type { Viewer, PaintView } from './model';
   import { sample } from './model';
-  import { paint } from './paint';
+  import { paint, hasPlaybackHud } from './paint';
+  import ReplayMods from './ReplayMods.svelte';
   import { stamp, labels, keys, segments, modText } from './review';
   import Inspector from './Inspector.svelte';
   let {
@@ -32,21 +33,20 @@
   let map = $derived(p.map!);
   let lanes = $derived.by(() => {
     if (p.layout !== 'compare') return [];
-    const tracks = [replay, p.visibleSecond].flatMap((r, i) => {
+    return [replay, p.visibleSecond].flatMap((r, i) => {
       if (!r) return [];
-      const names = labels(r, map);
+      const names = labels(r, i && p.secondMap ? p.secondMap : map);
       const rows = segments(r, p.time, names.length);
       return rows
         .map((segments, j) => ({
           channel: j,
-          label: (i ? 'B' : 'A') + ' · ' + names[j],
+          label: names[j]!,
+          slot: i ? 'B' : 'A',
           color: p.colors[i]!,
           segments,
         }))
         .filter((_, j) => j < 2 || rows[j]!.length || r.mode !== 0);
     });
-    // Keep the matching pair adjacent even in a short, scrolling timeline.
-    return tracks.sort((a, b) => a.channel - b.channel);
   });
   let rateOptions = ['0.1', '0.25', '0.5', '0.75', '1', '1.25', '1.5', '1.75', '2'].map(
     (value) => ({ value, label: Number(value).toFixed(2) + '×' }),
@@ -76,6 +76,7 @@
       map,
       replay,
       second: p.visibleSecond,
+      secondMap: p.secondMap,
       comparisonView: p.comparisonView,
       division: p.division,
       time: p.time,
@@ -87,6 +88,26 @@
       cursorSize: p.cursorSize,
     });
   });
+  const audioMuted = $derived(
+    !p.volume
+      ? 'Master volume is muted'
+      : !p.effects
+        ? 'Hitsounds are muted'
+        : p.mix?.find((v) => v.bus === 'main')?.gain === 0
+          ? 'Main window hitsounds are muted'
+          : '',
+  );
+  const sampleSource = $derived(p.audio.previewSample(p.skin, replay.mode, map));
+  let audioProblem = $state('');
+  async function audition() {
+    audioProblem = '';
+    try {
+      p.audio.volumes(p.volume, p.music);
+      await p.audio.previewHit(sampleSource);
+    } catch {
+      audioProblem = 'Could not play the test hit. Check your audio output.';
+    }
+  }
   let recording = $state(false);
   let recorder = $state.raw<MediaRecorder>();
   let clipUrl = $state('');
@@ -223,7 +244,7 @@
   </Button>{/if}
 <ReplayWorkspace
   bind:canvas
-  skinHud={!!p.skin.lazer?.hudVisible[replay.mode] ||
+  skinHud={hasPlaybackHud(p.skin, replay.mode) ||
     (!!p.visibleSecond && p.comparisonView === 'split')}
   background={p.background}
   dim={p.dim}
@@ -235,6 +256,7 @@
   selected={p.active}
   density={p.showWave && p.waveform ? p.waveform : p.density}
   waveform={p.showWave}
+  bind:compact={p.compactTimeline}
   format={stamp}
   seek={(t) => p.seek(t)}
   scrub={(v) => p.scrub(v)}
@@ -246,6 +268,7 @@
   {lanes}
   summary={p.summary}
 >
+  {#snippet fullActions()}<ReplayMods {p} />{/snippet}
   {#snippet overlay()}
     <Layout kind="row">
       {#if p.layout !== 'study'}
@@ -357,103 +380,152 @@
   title="Viewer options"
   description={'Active mods · ' + modText(replay) + ' · Map rate ' + p.mapRate + '×'}
 >
-  <Layout>
-    <Layout kind="row">
-      <Button
-        variant="secondary"
-        onclick={() => {
-          p.seek(0);
-          options = false;
-        }}
-      >
-        Restart
-      </Button>
-      <Button
-        variant="secondary"
-        onclick={() => {
-          p.seek((map.objects[0]?.time ?? 0) - 1500);
-          options = false;
-        }}
-      >
-        Skip intro
-      </Button>
-      <Button
-        variant="secondary"
-        onclick={() => {
-          p.layout = 'theater';
-          options = false;
-        }}
-      >
-        Theater
-      </Button>
-      <Button
-        variant="secondary"
-        disabled={p.a === undefined ||
-          p.b === undefined ||
-          p.b <= p.a ||
-          p.b - p.a > 120000 ||
-          recording}
-        onclick={clip}
-      >
-        Record A–B clip
-      </Button>
+  <Layout kind="inset">
+    <Layout kind="duo">
+      <Layout kind="compact">
+        <Layout kind="between">
+          <Layout kind="line"><Icon name="Headphones" /><Text>Audio</Text></Layout>
+          <Button size="sm" variant="outline" disabled={!!audioMuted} onclick={audition}>
+            <Icon name="Volume2" />Test hit
+          </Button>
+        </Layout>
+        <MediaControl label="Music" bind:value={p.music} />
+        <MediaControl label="Hitsounds" bind:value={p.effects} />
+        <Note live>
+          {audioMuted ||
+            audioProblem ||
+            (sampleSource.clip
+              ? 'Skin sample · ' + sampleSource.name
+              : 'Built-in hitsound · no matching skin sample')}
+        </Note>
+      </Layout>
+      <Layout kind="compact">
+        <Layout kind="line"><Icon name="Eye" /><Text>Display</Text></Layout>
+        <MediaControl label="Background dim" editable bind:value={p.dim} />
+        {#if !p.background}<Note>No background image available for this map.</Note>{/if}
+        {#if replay.mode === 0 || replay.mode === 2}
+          <MediaControl label="Cursor size" min={0.4} max={2} bind:value={p.cursorSize} />
+          <Checkbox label="Cursor trails" bind:checked={p.trails} />
+        {/if}
+      </Layout>
+    </Layout>
+    {#if replay.mode === 0 || replay.mode === 2 || p.layout === 'compare'}
+      <Layout kind="compact">
+        <Layout kind="between">
+          <Layout kind="line">
+            <Icon name="Palette" /><Text>
+              {replay.mode === 0 ? 'Cursor colors' : 'Player colors'}
+            </Text>
+          </Layout>
+          <Button size="sm" variant="ghost" onclick={() => p.resetColors()}>
+            <Icon name="RotateCcw" />Reset colors
+          </Button>
+        </Layout>
+        <Layout kind="duo">
+          <MediaControl
+            compactColor
+            label={replay.mode === 0 ? 'Cursor A' : 'Player A'}
+            bind:value={p.colors[0]}
+          />
+          <MediaControl
+            compactColor
+            label={replay.mode === 0 ? 'Cursor B' : 'Player B'}
+            bind:value={p.colors[1]}
+          />
+        </Layout>
+      </Layout>
+    {/if}
+    <Layout kind="compact">
+      <Layout kind="line"><Icon name="Clapperboard" /><Text>Playback</Text></Layout>
+      <Layout kind="row">
+        <Button
+          size="sm"
+          variant="secondary"
+          onclick={() => {
+            p.seek(0);
+            options = false;
+          }}
+        >
+          Restart
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          onclick={() => {
+            p.seek((map.objects[0]?.time ?? 0) - 1500);
+            options = false;
+          }}
+        >
+          Skip intro
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          onclick={() => {
+            p.layout = 'theater';
+            options = false;
+          }}
+        >
+          Theater
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={p.a === undefined ||
+            p.b === undefined ||
+            p.b <= p.a ||
+            p.b - p.a > 120000 ||
+            recording}
+          onclick={clip}
+        >
+          Record A–B clip
+        </Button>
+      </Layout>
+      <Note>Set A and B up to two minutes apart to record a clip with audio.</Note>
+      <Layout kind="between">
+        <Note>Timeline · {p.showWave ? 'Audio waveform' : 'Object density'}</Note>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={p.readingWave || p.silent}
+          onclick={() => {
+            options = false;
+            p.compactTimeline = false;
+            void p.toggleWave();
+          }}
+        >
+          {p.readingWave
+            ? 'Reading audio…'
+            : p.showWave
+              ? 'Show object density'
+              : 'Show audio waveform'}
+        </Button>
+      </Layout>
+
+      <Layout kind="duo">
+        <Layout kind="field-action">
+          <Field label="Jump to time" placeholder="1:24.375" bind:value={target} /><Button
+            onclick={go}
+          >
+            Go
+          </Button>
+        </Layout>
+        <Layout kind="field-action">
+          <Field label="Bookmark note" placeholder="Tricky section" bind:value={bookmark} /><Button
+            onclick={() => {
+              p.bookmark(bookmark);
+              bookmark = '';
+              options = false;
+            }}
+          >
+            Bookmark
+          </Button>
+        </Layout>
+      </Layout>
     </Layout>
     <Note>
-      Set A and B up to two minutes apart to record the playfield and audio at the current speed.
-    </Note>
-    <Layout kind="between">
-      <Note>Timeline · {p.showWave ? 'Audio waveform' : 'Object density'}</Note>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={p.readingWave || p.silent}
-        onclick={() => {
-          options = false;
-          void p.toggleWave();
-        }}
-      >
-        {p.readingWave
-          ? 'Reading audio…'
-          : p.showWave
-            ? 'Show object density'
-            : 'Show audio waveform'}
-      </Button>
-    </Layout>
-    <Layout kind="field-action">
-      <Field label="Jump to time" placeholder="1:24.375" bind:value={target} /><Button onclick={go}>
-        Go
-      </Button>
-    </Layout>
-    <Layout kind="field-action">
-      <Field label="Bookmark note" placeholder="Tricky section" bind:value={bookmark} /><Button
-        onclick={() => {
-          p.bookmark(bookmark);
-          bookmark = '';
-          options = false;
-        }}
-      >
-        Bookmark
-      </Button>
-    </Layout>
-    <Layout kind="split">
-      <MediaControl label="Music" bind:value={p.music} />
-      <MediaControl label="Hitsounds" bind:value={p.effects} />
-      <MediaControl label="Background dim" bind:value={p.dim} />
-      <MediaControl label="Cursor size" min={0.4} max={2} bind:value={p.cursorSize} />
-      <MediaControl label="Cursor A" bind:value={p.colors[0]} />
-      <MediaControl label="Cursor B" bind:value={p.colors[1]} />
-    </Layout>
-    <Layout kind="row">
-      <Checkbox label="Cursor trails" bind:checked={p.trails} />
-      <Checkbox label="Apply Hidden visuals" bind:checked={p.showHidden} />
-      <Checkbox label="Apply Flashlight" bind:checked={p.showFlashlight} />
-      <Button size="sm" variant="ghost" onclick={() => p.resetColors()}>Reset colors</Button>
-    </Layout>
-    <Note>
-      Space plays or pauses. Left and right seek one second or five with Shift. Comma and period
-      step through frames. V switches between your replay and Auto. M jumps to the next estimated
-      miss, Shift + M to the previous. B bookmarks. Brackets set A and B, L loops. Home and End jump
-      to the boundaries.
+      Space to play or pause · ← / → to seek · Shift to seek five seconds · V for Auto · M for next
+      miss · B to bookmark · [ and ] to set a loop · L to toggle it
     </Note>
   </Layout>
 </Modal>

@@ -1,4 +1,5 @@
 import type { Beatmap, HitObject, Replay } from './model.ts';
+import { taikoVelocity } from './drum.ts';
 
 export const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
 
@@ -132,7 +133,15 @@ export function playfield(map: Beatmap, replay: Replay) {
     },
     hidden: !!(mods & 8 || getMod('HD')),
     flashlight: !!(mods & 1024 || getMod('FL')),
-    scrollRate: mode === 1 ? (hard ? 1.4 : easy ? 0.8 : 1) : 1,
+    scrollRate:
+      mode === 1
+        ? (hard ? 1.4 : easy ? 0.8 : 1) *
+          (typeof da?.scroll_speed === 'number' && Number.isFinite(da.scroll_speed)
+            ? clamp(da.scroll_speed, 0.25, 4)
+            : 1)
+        : 1,
+    hardDrums: mode === 1 && hard,
+    constantDrums: mode === 1 && !!getMod('CS'),
   };
 }
 
@@ -189,14 +198,24 @@ function indexMap(map: Beatmap) {
 
   // An end-time tree skips complete sections, even when a single long slider
   // or hold started far before the visible window. Return in back-to-front order.
-  function visible(from: number, to: number) {
+  // Taiko notes can overtake one another. The slowest note in a subtree
+  // bounds its earliest possible entry, even across abrupt SV changes.
+  let minimum: Float64Array | undefined;
+  function visible(from: number, to: number, drumTime?: number) {
+    if (drumTime !== undefined && !minimum) {
+      minimum = new Float64Array(size * 2).fill(Infinity);
+      for (let i = 0; i < objects.length; i++)
+        minimum[size + i] = taikoVelocity(map, objects[i]!.time);
+      for (let i = size - 1; i > 0; i--)
+        minimum[i] = Math.min(minimum[i * 2]!, minimum[i * 2 + 1]!);
+    }
     const indices: number[] = [];
     function visit(start: number, width: number, node: number) {
       if (
         indices.length >= 512 ||
         start >= objects.length ||
         latest[node]! < from ||
-        objects[start]!.time > to
+        objects[start]!.time > (drumTime === undefined ? to : drumTime + to / minimum![node]!)
       )
         return;
       if (width === 1) indices.push(start);

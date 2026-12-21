@@ -19,6 +19,7 @@ const PAGE: usize = 24;
 const CANDIDATES: usize = 256;
 const SEARCH_PROBE_BYTES: usize = 32 << 20;
 const MOD_LABEL_CACHE: usize = 128;
+const MAX_SET_REVISIONS: u16 = 4096;
 
 /// Playable recordings selected from a bounded portion of the matching history.
 #[derive(Debug, Serialize)]
@@ -41,6 +42,8 @@ pub struct ReplaySearchPage {
 pub struct ReplayScope<'a> {
     /// Exact replay beatmap MD5.
     pub hash: Option<&'a str>,
+    /// Installed revision anchoring a mapset search, mutually exclusive with `hash`.
+    pub mapset: Option<&'a str>,
     /// Shared collection ID and its expected revision.
     pub collection: Option<(&'a str, &'a str)>,
 }
@@ -48,6 +51,43 @@ pub struct ReplayScope<'a> {
 fn contains(members: &[u8], hash: &str) -> bool {
     osu_source::revision_md5(hash)
         .is_some_and(|id| members.as_chunks::<16>().0.binary_search(&id).is_ok())
+}
+
+fn set_members(db: &Connection, anchor: &str) -> Result<Vec<[u8; 16]>, Error> {
+    let revision = osu_source::revision_md5(anchor).ok_or_else(filter_error)?;
+    let mut out = vec![revision];
+    if !crate::catalog::has_set_projection(db)? {
+        return Ok(out);
+    }
+    // Each included installation must establish set membership through the
+    // exact anchor. A sibling found in some other set does not expand this one.
+    let mut stmt = db
+        .prepare(
+            "SELECT DISTINCT siblings.hash FROM catalog_sets roots
+             JOIN catalog_sets siblings USING(installation,set_key)
+             WHERE roots.hash=?1 LIMIT ?2",
+        )
+        .map_err(sql)?;
+    let mut rows = stmt
+        .query(params![anchor.to_ascii_lowercase(), MAX_SET_REVISIONS + 1])
+        .map_err(sql)?;
+    while let Some(row) = rows.next().map_err(sql)? {
+        let text: &str = row
+            .get_ref(0)
+            .map_err(sql)?
+            .as_str()
+            .map_err(|_| Error::Unmanaged)?;
+        let id = osu_source::revision_md5(text).ok_or(Error::Unmanaged)?;
+        if id != revision {
+            if out.len() >= usize::from(MAX_SET_REVISIONS) {
+                return Err(Error::Operation("Too many mapset revisions".into()));
+            }
+            out.push(id);
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    Ok(out)
 }
 
 struct Filter<'a> {
@@ -69,7 +109,7 @@ impl<'a> Filter<'a> {
             || mode.is_some_and(|m| m > 3)
             || hash.is_some_and(|h| osu_source::revision_md5(h).is_none())
         {
-            return Err(Error::Operation("Invalid replay search filter".into()));
+            return Err(filter_error());
         }
         Ok(Self {
             query: fold(query).split_whitespace().map(str::to_owned).collect(),
@@ -164,14 +204,14 @@ impl Profile {
             mode,
             ReplayScope {
                 hash,
-                collection: None,
+                ..ReplayScope::default()
             },
             origin,
             offset,
         )
     }
 
-    /// Search recordings in one published collection or exact map revision.
+    /// Search recordings in a published collection, mapset, or exact revision.
     /// Both exported files and imported scores use the same packed membership.
     ///
     /// # Errors
@@ -186,6 +226,11 @@ impl Profile {
         offset: usize,
     ) -> Result<ReplaySearchPage, Error> {
         let filter = Filter::new(query, kind, mode, scope.hash)?;
+        if scope.mapset.is_some_and(|anchor| {
+            scope.hash.is_some() || osu_source::revision_md5(anchor).is_none()
+        }) {
+            return Err(filter_error());
+        }
         if origin.is_some_and(|s| !matches!(s, "history" | "exports")) {
             return Err(Error::Operation("Invalid replay search origin".into()));
         }
@@ -196,10 +241,19 @@ impl Profile {
         )
         .map_err(|_| offset_error())?;
         self.check_folders()?;
-        let members = scope
+        let mut members = scope
             .collection
             .map(|(id, version)| self.collection_members(id, version))
             .transpose()?;
+        if let Some(anchor) = scope.mapset {
+            let catalog = self.read_published(false)?;
+            let mut set = set_members(&catalog, anchor)?;
+            if let Some(collection) = &members {
+                let ids = collection.as_chunks::<16>().0;
+                set.retain(|id| ids.binary_search(id).is_ok());
+            }
+            members = Some(set.into_flattened());
+        }
         let mut reader = self.music_reader()?;
         let db = reader.transaction().map_err(sql)?;
         let sources = sources::list(&db)?;
@@ -321,6 +375,10 @@ fn offset_error() -> Error {
     Error::Operation("Invalid replay search offset".into())
 }
 
+fn filter_error() -> Error {
+    Error::Operation("Invalid replay search filter".into())
+}
+
 fn stale_source(db: &Connection, source: &sources::GameSource) -> bool {
     if !source.is_readable() {
         return true;
@@ -352,9 +410,9 @@ fn search_history(
     } else {
         "?1 IS NULL"
     };
-    let collection = if let Some(members) = members {
+    let membership = if let Some(members) = members {
         db.create_scalar_function(
-            "in_replay_collection",
+            "in_replay_membership",
             1,
             FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
             move |ctx| {
@@ -365,7 +423,7 @@ fn search_history(
             },
         )
         .map_err(sql)?;
-        "in_replay_collection(CASE length(json_extract(s.data,'$.mapHash'))
+        "in_replay_membership(CASE length(json_extract(s.data,'$.mapHash'))
           WHEN 64 THEN (SELECT md5 FROM verified_revisions WHERE sha=lower(json_extract(s.data,'$.mapHash')))
           ELSE json_extract(s.data,'$.mapHash') END)"
     } else {
@@ -403,7 +461,7 @@ fn search_history(
 
     let mut statements = db
         .prepare(&format!(
-            "SELECT s.id FROM scores s WHERE {scope} AND {collection}
+            "SELECT s.id FROM scores s WHERE {scope} AND {membership}
          AND (?2 IS NULL OR json_extract(s.data,'$.mode')=?2)
          AND (?3 IS NULL OR json_extract(s.data,'$.source')=?3 OR EXISTS (
              SELECT 1 FROM score_links a JOIN scores other ON other.id=a.alias_id

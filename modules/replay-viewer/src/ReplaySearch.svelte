@@ -6,11 +6,12 @@
     Icon,
     Layout,
     MediaRow,
+    LabelValue as Text,
     Note,
-    SearchField,
     LibrarySearch,
     Select,
   } from '@osu-toolbox/ui';
+  import { hitCounts } from '@osu-toolbox/score-queries';
   import type { Viewer, SearchPage, Attempt } from './model';
   import { message, type Player } from './player.svelte';
   import { modes } from './review';
@@ -20,17 +21,29 @@
     p,
     filters: root,
     compare = false,
-  }: { viewer: Viewer; p: Player; filters: ReplayFilters; compare?: boolean } = $props();
+    quick = false,
+    allowCompare = false,
+  }: {
+    viewer: Viewer;
+    p: Player;
+    filters: ReplayFilters;
+    compare?: boolean;
+    quick?: boolean;
+    allowCompare?: boolean;
+  } = $props();
   let detail = $derived(root.detail);
   let filters = $derived(detail?.list ?? root);
   let keep = $state(true);
-  let attempt = $state('');
+  const broaden = $derived(compare && filters.scope === 'set');
   const criteria = $derived({
-    request: filters.request(
-      compare ? p.replay?.hash : detail?.map.revision,
-      compare ? p.replay?.mode : undefined,
-      root.choices,
-    ),
+    request: {
+      ...filters.request(
+        compare && !broaden ? p.replay?.hash : detail?.map.revision,
+        compare ? p.replay?.mode : undefined,
+        root.choices,
+      ),
+      mapset: broaden ? p.replay?.hash : undefined,
+    },
     maps: filters.maps,
     missing: !!filters.collection && !root.choices?.some((c) => c.id === filters.collection),
   });
@@ -42,7 +55,7 @@
   let input = $state<HTMLInputElement | null>(null);
 
   onMount(() => {
-    if (!compare) void root.collections(viewer);
+    if (!quick) void root.collections(viewer);
   });
 
   $effect(() => {
@@ -123,10 +136,10 @@
     };
   });
 
-  function pick(id: string) {
-    const choice = result?.rows.find((r) => r.id === id);
-    if (choice) void p.load(() => viewer.open(id, choice.source), true);
-    attempt = '';
+  function pick(row: Attempt) {
+    if (!p.replay) return;
+    const sibling = broaden ? { anchor: p.replay.hash, revision: row.hash } : undefined;
+    void p.load(() => viewer.open(row.id, row.source), true, undefined, sibling);
   }
   function date(row: Attempt) {
     const t = new Date(row.date);
@@ -137,16 +150,51 @@
   function caption(row: Attempt) {
     return [row.player, row.modsDisplay, date(row)].filter(Boolean).join(' · ');
   }
+  function results(row: Attempt) {
+    const { counts, labels } = hitCounts(row);
+    return [
+      ...labels.map((grade, i) => ({ grade, count: counts[i] })),
+      { grade: 'Miss', count: row.misses },
+    ];
+  }
+  function summary(row: Attempt) {
+    return [
+      ...results(row).map(({ grade, count }) => (count ?? '–') + '× ' + grade),
+      'Highest combo ' + row.combo + '×',
+    ].join(' · ');
+  }
 </script>
 
-{#if compare}
-  <strong>Attempts on this map</strong>
-  <SearchField
-    label="Search attempts"
+{#if quick}
+  <Select
+    label="Compare with"
     compact
-    quick
-    placeholder="Player, mods…"
-    bind:value={() => filters.query, (v) => filters.update('query', v)}
+    disabled={p.pending || !result?.rows.length}
+    options={[
+      {
+        value: '',
+        label: page?.error
+          ? 'Open search to retry'
+          : !result
+            ? 'Finding replays…'
+            : !result.rows.length
+              ? 'No replays on this difficulty'
+              : p.secondary
+                ? 'Replace second replay'
+                : 'Choose second replay',
+      },
+      ...(result?.rows ?? []).map((row) => ({
+        label: caption(row) + ' · ' + summary(row) + ' · osu!' + row.source,
+        value: row.id,
+      })),
+    ]}
+    bind:value={
+      () => '',
+      (id) => {
+        const row = result?.rows.find((r) => r.id === id);
+        if (row) pick(row);
+      }
+    }
   />
 {:else}
   {#if detail}
@@ -178,19 +226,30 @@
         ]}
         bind:value={() => filters.source, (v) => filters.update('source', v)}
       />
-      <Select
-        label="Mode"
-        options={[
-          { label: 'All modes', value: '' },
-          ...modes.map((label, i) => ({ label, value: String(i) })),
-        ]}
-        bind:value={() => filters.mode, (v) => filters.update('mode', v)}
-      />
+      {#if compare}
+        <Select
+          label="Difficulty"
+          options={[
+            { label: 'This difficulty', value: 'exact' },
+            { label: 'Entire mapset', value: 'set' },
+          ]}
+          bind:value={() => filters.scope, (v) => filters.update('scope', v)}
+        />
+      {:else}
+        <Select
+          label="Mode"
+          options={[
+            { label: 'All modes', value: '' },
+            ...modes.map((label, i) => ({ label, value: String(i) })),
+          ]}
+          bind:value={() => filters.mode, (v) => filters.update('mode', v)}
+        />
+      {/if}
     {/snippet}
   </LibrarySearch>
   <Layout kind="between">
     <Layout kind="row">
-      {#if !detail}
+      {#if !detail && !compare}
         <Checkbox
           label="Show maps without replays"
           bind:checked={
@@ -243,181 +302,220 @@
     </Layout>
   </Layout>
   {#if root.issue}<Note live>{root.issue}</Note>{/if}
-{/if}
-<section aria-label={compare ? 'Matching attempts' : 'Search results'} bind:this={container}>
-  <Layout kind="stack">
-    {#if criteria.missing}
-      <Note live>Choose an available collection to search.</Note>
-    {:else if !page}
-      <Note live>{filters.maps ? 'Searching beatmaps…' : 'Searching local replays…'}</Note>
-    {:else if page.error}
-      <Note live>{page.error}</Note>
-      {#if filters.maps}<Note>
-          Add game folders in Global Settings and choose Refresh beatmaps to index them here.
-        </Note>{/if}
-      <Button
-        variant="outline"
-        onclick={() => {
-          filters.refresh++;
-          if (!compare) void root.collections(viewer);
-        }}
-      >
-        Try again
-      </Button>
-    {:else if result}
-      {#if result.indexing}<Note live>
-          Finding exported files in the background. Results will update as they become available.
-        </Note>{/if}
-      {#if result.unavailable}
-        <Note live>
-          Some recordings may be missing. Check your game folders and rescan scores in Score
-          Explorer.
-        </Note>
-      {/if}
-      {#if result.maps}
-        <Note live>{result.total?.toLocaleString()} difficulties</Note>
-        <Layout kind="tight">
-          {#each result.maps as map (map.revision)}
-            {@const title = [map.artist, map.title].filter(Boolean).join(' – ') || 'Untitled'}
-            {@const label = title + ' [' + map.difficulty + ']'}
-            <MediaRow
-              compact
-              heading={title}
-              tag={map.difficulty || undefined}
-              byline={map.mapper ? 'Mapped by ' + map.mapper : 'Unknown mapper'}
-            >
-              {#snippet metrics()}
-                <Note>
-                  {[...new Set(map.installations.map((i) => 'osu!' + i.split('-')[0]))].join(
-                    ' · ',
-                  )}{map.mode != null ? ' · ' + modes[map.mode] : ''}
-                </Note>
-              {/snippet}
-              {#snippet actions()}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  data-watch={'list-' + map.revision}
-                  aria-label={'Find recordings for ' + label}
-                  onclick={() => filters.recordings(map)}
-                >
-                  Recordings
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  data-watch={map.revision}
-                  disabled={p.pending}
-                  aria-label={'Watch Auto ' + label}
-                  onclick={() => {
-                    filters.remember(map.revision);
-                    void p.preview(map.revision);
-                  }}
-                >
-                  <Icon name="CirclePlay" />Watch Auto
-                </Button>
-              {/snippet}
-            </MediaRow>
-          {:else}
-            <Note live>
-              {filters.query || filters.collection || filters.mode || filters.source
-                ? 'No matching beatmaps. Try resetting the filters.'
-                : 'Add a game folder in Global Settings, then refresh beatmaps. No score import is needed.'}
-            </Note>
-          {/each}
-        </Layout>
-      {:else if !result.rows.length}
-        {#if !result.indexing}<Note live>
-            {result.next !== null
-              ? 'No playable files in this group. Continue to the next group.'
-              : filters.query ||
-                  filters.source ||
-                  filters.mode ||
-                  filters.origin ||
-                  filters.collection ||
-                  detail ||
-                  compare ||
-                  filters.pages.length > 1
-                ? 'No matching local replays.'
-                : 'No local replays found. Add your game folders in Global Settings and scan your scores in Score Explorer, or open an .osr file.'}
+  {#if compare}
+    {#if broaden}<Note>
+        Other installed difficulties in this mode open in split view and follow A’s music. Both need
+        the same audio file and offset.
+      </Note>
+    {:else}<Checkbox label="Keep map time when switching A" bind:checked={keep} />{/if}
+  {/if}
+  <section aria-label={compare ? 'Matching attempts' : 'Search results'} bind:this={container}>
+    <Layout kind="stack">
+      {#if criteria.missing}
+        <Note live>Choose an available collection to search.</Note>
+      {:else if !page}
+        <Note live>{filters.maps ? 'Searching beatmaps…' : 'Searching local replays…'}</Note>
+      {:else if page.error}
+        <Note live>{page.error}</Note>
+        {#if filters.maps}<Note>
+            Add game folders in Global Settings and choose Refresh beatmaps to index them here.
           </Note>{/if}
-      {:else if compare}
-        <Select
-          label="Compare with"
-          options={[
-            { label: 'Choose second replay', value: '' },
-            ...result.rows.map((a) => ({ label: caption(a), value: a.id })),
-          ]}
-          bind:value={() => attempt, pick}
-        />
-        <Checkbox label="Keep map time when switching" bind:checked={keep} />
-        {#each result.rows as row (row.id)}
-          <Button
-            variant="row"
-            disabled={p.pending}
-            onclick={() => p.load(() => viewer.open(row.id, row.source), false, keep)}
-          >
-            <Icon name="Play" />Watch as A · {caption(row)} · {row.misses} misses
-          </Button>
-        {/each}
-      {:else}
-        <Layout kind="tight">
-          {#each result.rows as row (row.id)}
-            {@const title =
-              [row.artist, row.title].filter(Boolean).join(' – ') || row.filename || 'Local replay'}
-            <MediaRow
-              compact
-              heading={title}
-              tag={row.difficulty || undefined}
-              byline={caption(row)}
-            >
-              {#snippet metrics()}
-                <Note>osu!{row.source} · {modes[row.mode]}{row.filename ? ' · Export' : ''}</Note>
-              {/snippet}
-              {#snippet actions()}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  aria-label={'Watch ' + title + ' ' + caption(row)}
-                  disabled={p.pending}
-                  data-watch={row.id}
-                  onclick={() => {
-                    filters.remember(row.id);
-                    void p.load(() => viewer.open(row.id, row.source));
-                  }}
-                >
-                  <Icon name="CirclePlay" />Watch
-                </Button>
-              {/snippet}
-            </MediaRow>
-          {/each}
-        </Layout>
-      {/if}
-      {#if filters.pages.length > 1 || result.next !== null}
-        <Layout kind="between">
-          <Note live>Page {filters.pages.length}</Note>
-          <Layout kind="row">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={filters.pages.length === 1}
-              onclick={() => filters.pages.pop()}
-            >
-              Previous
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={result.next === null}
-              onclick={() => {
-                if (result?.next != null) filters.pages.push(result.next);
-              }}
-            >
-              Next
-            </Button>
+        <Button
+          variant="outline"
+          onclick={() => {
+            filters.refresh++;
+            if (!compare) void root.collections(viewer);
+          }}
+        >
+          Try again
+        </Button>
+      {:else if result}
+        {#if result.indexing}<Note live>
+            Finding exported files in the background. Results will update as they become available.
+          </Note>{/if}
+        {#if result.unavailable}
+          <Note live>
+            Some recordings may be missing. Check your game folders and rescan scores in Score
+            Explorer.
+          </Note>
+        {/if}
+        {#if result.maps}
+          <Note live>{result.total?.toLocaleString()} difficulties</Note>
+          <Layout kind="tight">
+            {#each result.maps as map (map.revision)}
+              {@const title = [map.artist, map.title].filter(Boolean).join(' – ') || 'Untitled'}
+              {@const label = title + ' [' + map.difficulty + ']'}
+              <MediaRow
+                compact
+                heading={title}
+                tag={map.difficulty || undefined}
+                byline={map.mapper ? 'Mapped by ' + map.mapper : 'Unknown mapper'}
+              >
+                {#snippet metrics()}
+                  <Note>
+                    {[...new Set(map.installations.map((i) => 'osu!' + i.split('-')[0]))].join(
+                      ' · ',
+                    )}{map.mode != null ? ' · ' + modes[map.mode] : ''}
+                  </Note>
+                {/snippet}
+                {#snippet actions()}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    data-watch={'list-' + map.revision}
+                    aria-label={'Find recordings for ' + label}
+                    onclick={() => filters.recordings(map)}
+                  >
+                    Recordings
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    data-watch={map.revision}
+                    disabled={p.pending}
+                    aria-label={'Watch Auto ' + label}
+                    onclick={() => {
+                      filters.remember(map.revision);
+                      void p.preview(map.revision);
+                    }}
+                  >
+                    <Icon name="CirclePlay" />Watch Auto
+                  </Button>
+                {/snippet}
+              </MediaRow>
+            {:else}
+              <Note live>
+                {filters.query || filters.collection || filters.mode || filters.source
+                  ? 'No matching beatmaps. Try resetting the filters.'
+                  : 'Add a game folder in Global Settings, then refresh beatmaps. No score import is needed.'}
+              </Note>
+            {/each}
           </Layout>
-        </Layout>
+        {:else if !result.rows.length}
+          {#if !result.indexing}<Note live>
+              {result.next !== null
+                ? 'No playable files in this group. Continue to the next group.'
+                : filters.query ||
+                    filters.source ||
+                    filters.mode ||
+                    filters.origin ||
+                    filters.collection ||
+                    detail ||
+                    compare ||
+                    filters.pages.length > 1
+                  ? 'No matching local replays.'
+                  : 'No local replays found. Add your game folders in Global Settings and scan your scores in Score Explorer, or open an .osr file.'}
+            </Note>{/if}
+        {:else}
+          <Layout kind="tight">
+            {#each result.rows as row (row.id)}
+              {@const title =
+                [row.artist, row.title].filter(Boolean).join(' – ') ||
+                row.filename ||
+                'Local replay'}
+              <MediaRow
+                compact
+                heading={title}
+                tag={row.difficulty || undefined}
+                byline={caption(row) +
+                  ' · osu!' +
+                  row.source +
+                  ' · ' +
+                  modes[row.mode] +
+                  (row.filename ? ' · Export' : '')}
+              >
+                {#snippet metrics()}
+                  <Layout kind="row">
+                    {#each results(row) as stat (stat.grade)}
+                      <Text
+                        size="small"
+                        tone={stat.grade === 'Miss' && stat.count ? 'negative' : undefined}
+                      >
+                        <strong>{stat.count ?? '–'}×</strong>
+                        {stat.grade}
+                      </Text>
+                    {/each}
+                    <Text size="small">Highest combo <strong>{row.combo}×</strong></Text>
+                  </Layout>
+                {/snippet}
+                {#snippet actions()}
+                  {#if compare}
+                    {#if !broaden}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={p.pending}
+                        aria-label={'Watch as A · ' + caption(row)}
+                        onclick={() => p.load(() => viewer.open(row.id, row.source), false, keep)}
+                      >
+                        Watch as A
+                      </Button>
+                    {/if}
+                    <Button
+                      size="sm"
+                      disabled={p.pending}
+                      aria-label={'Use as B · ' + row.difficulty + ' · ' + caption(row)}
+                      onclick={() => pick(row)}
+                    >
+                      Use as B
+                    </Button>
+                  {:else}
+                    {#if allowCompare && p.replay && p.map && p.replay.mode === row.mode && p.replay.hash.toLowerCase() === row.hash.toLowerCase()}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={p.pending}
+                        aria-label={'Use as B · ' + caption(row)}
+                        onclick={() => pick(row)}
+                      >
+                        Use as B
+                      </Button>
+                    {/if}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      aria-label={'Watch ' + title + ' ' + caption(row)}
+                      disabled={p.pending}
+                      data-watch={row.id}
+                      onclick={() => {
+                        filters.remember(row.id);
+                        void p.load(() => viewer.open(row.id, row.source));
+                      }}
+                    >
+                      <Icon name="CirclePlay" />Watch
+                    </Button>
+                  {/if}
+                {/snippet}
+              </MediaRow>
+            {/each}
+          </Layout>
+        {/if}
+        {#if filters.pages.length > 1 || result.next !== null}
+          <Layout kind="between">
+            <Note live>Page {filters.pages.length}</Note>
+            <Layout kind="row">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={filters.pages.length === 1}
+                onclick={() => filters.pages.pop()}
+              >
+                Previous
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={result.next === null}
+                onclick={() => {
+                  if (result?.next != null) filters.pages.push(result.next);
+                }}
+              >
+                Next
+              </Button>
+            </Layout>
+          </Layout>
+        {/if}
       {/if}
-    {/if}
-  </Layout>
-</section>
+    </Layout>
+  </section>
+{/if}

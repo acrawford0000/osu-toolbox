@@ -1,34 +1,66 @@
-import { frameIndex, sample, type PaintView, type Replay } from './model.ts';
+import { frameIndex, sample, type PaintView, type Replay, type Skin } from './model.ts';
 import { playfield, chart, clamp } from './playfield.ts';
 import { arc, fill, ink, light, rect, sprite, stroke, text, type Scene } from './brush.ts';
 import { standard } from './standard.ts';
 import { mania, taiko, fruit, catchLine, drawCatchObject, taikoArea } from './tracks.ts';
-import { recordedHealth, skinLayer } from './skin-hud.ts';
+import { recordedHealth, skinJudgements, skinLayer } from './skin-hud.ts';
+import { finite, playbackHud } from './skin-layout.ts';
 import { animated, skinImage } from './skin.ts';
 import { importedSprite, isArgon } from './standard-art.ts';
 import { avoidsFruit, catchIndex, catchObjects, catchWidth, caught } from './catch.ts';
-import { timingAt } from './drum.ts';
+import { before, timingAt } from './drum.ts';
 
-function flashlight(s: Scene, w: number, h: number) {
-  const { ctx, frames, replay } = s;
-  const x = frames[0]?.[1] ?? 256,
-    y = replay.mode === 2 ? catchLine : (frames[0]?.[2] ?? 192);
+function flashlight(s: Scene, shift: number) {
+  const { ctx, frames, replay, viewport } = s;
+  const settings = replay.lazer?.mods?.find((mod) => mod.acronym === 'FL')?.settings;
+  const multiplier = clamp(finite(settings?.size_multiplier, 1), 0.5, 2);
+  const first = replay.frames[0];
+  const point = frames[0] ?? (s.time < (first?.[0] ?? 0) ? first : replay.frames.at(-1));
+  let x = point?.[1] ?? 256,
+    y = replay.mode === 2 ? catchLine : (point?.[2] ?? 192),
+    radius = 200;
+  if (replay.mode === 0) {
+    const elapsed = s.time - (first?.[0] ?? 0);
+    if (replay.version >= 30_000_000 && elapsed > 0) {
+      const delay = clamp(finite(settings?.follow_delay, 120), 120, 1200);
+      // Sample a bounded history so seeking and continuous playback use
+      // the same smoothed cursor position at the same map timestamp.
+      let weight = 1;
+      for (let i = 1; i <= 8; i++) {
+        const frame = sample(replay, s.time - (delay * i) / 8);
+        if (!frame) break;
+        const add = (1 - i / 9) ** 2;
+        x += frame[1] * add;
+        y += frame[2] * add;
+        weight += add;
+      }
+      x /= weight;
+      y /= weight;
+    }
+    const results = skinJudgements(s);
+    const combo = results[before(results, s.time) - 1]?.combo ?? 0;
+    const scale =
+      settings?.combo_based_size === false ? 1 : combo >= 200 ? 0.625 : combo >= 100 ? 0.8125 : 1;
+    radius = 125 * scale;
+  }
+  radius *= multiplier;
+  const lane = replay.mode === 1 ? taikoArea(viewport) : undefined;
   const shade =
     replay.mode === 3
       ? ctx.createLinearGradient(0, 275, 0, 36)
-      : replay.mode === 1
-        ? ctx.createLinearGradient(88, 0, 325, 0)
-        : ctx.createRadialGradient(x, y, 70, x, y, replay.mode === 2 ? 280 : 169);
+      : lane
+        ? ctx.createLinearGradient(lane.x + lane.unit * 330, 0, lane.x + lane.unit * 720, 0)
+        : ctx.createRadialGradient(x, y, radius, x, y, radius * 1.4);
   shade.addColorStop(0, 'transparent');
-  shade.addColorStop(1, '#02050c');
+  shade.addColorStop(1, '#000');
   ctx.save();
-  if (replay.mode === 1) {
+  if (lane) {
     ctx.beginPath();
-    ctx.rect(-12, 129, 536, 106);
+    ctx.rect(lane.x, lane.y, lane.width, lane.height);
     ctx.clip();
   }
   ctx.fillStyle = shade;
-  ctx.fillRect(256 - w / 2, 192 - h / 2, w, h);
+  ctx.fillRect(viewport.x, viewport.y - shift, viewport.width, viewport.height);
   ctx.restore();
 }
 
@@ -297,8 +329,13 @@ function cursors(s: Scene) {
   }
 }
 
-/** Draw a complete transparent frame in the 512 × 384 coordinate system.
- * Canvas dimensions are physical pixels. Leave the background and HUD to the host. */
+/** An intentionally empty native layout still owns the HUD for that mode. */
+export function hasPlaybackHud(skin: Skin, mode: number): boolean {
+  return playbackHud(skin.lazer, mode) !== undefined;
+}
+
+/** Draw a complete transparent frame in the 512 × 384 gameplay coordinate system.
+ * Canvas dimensions are physical pixels. The host owns the background. */
 export function paint(ctx: CanvasRenderingContext2D, view: PaintView): void {
   const { width, height } = ctx.canvas;
   if (!width || !height) return;
@@ -312,7 +349,13 @@ export function paint(ctx: CanvasRenderingContext2D, view: PaintView): void {
     panel(ctx, { ...view, second: null }, 'A', 0, 0, w, h, unit);
     panel(
       ctx,
-      { ...view, replay: view.second, second: null, colors: [view.colors[1], view.colors[0]] },
+      {
+        ...view,
+        replay: view.second,
+        map: view.secondMap ?? view.map,
+        second: null,
+        colors: [view.colors[1], view.colors[0]],
+      },
       'B',
       stacked ? 0 : w,
       stacked ? h : 0,
@@ -366,14 +409,13 @@ function panel(
   ctx.fillStyle = light;
   ctx.fillText(status, x + width - 10 * unit, y + header / 2, width * 0.38);
   ctx.restore();
-  if (height <= header || ended) return;
+  if (height <= header) return;
   // Use matching geometry for both Taiko strips, even off centre. This keeps
   // the two receptors aligned and gives equal time offsets equal distances.
   const extent = replay.mode === 1 ? Math.min(height, ctx.canvas.height - height) : height;
   const room = extent - header;
   if (room <= 0) return;
-  const builtinDrum = replay.mode === 1 && !view.skin.legacy && !view.skin.lazer;
-  fieldFrame(ctx, view, x, y + header + (height - extent) / 2, width, room, builtinDrum);
+  fieldFrame(ctx, view, x, y + header + (height - extent) / 2, width, room, !ended);
 }
 
 function fieldFrame(
@@ -383,17 +425,16 @@ function fieldFrame(
   y: number,
   width: number,
   height: number,
-  drumStrip = false,
+  drawObjects = true,
 ) {
   if (!width || !height) return;
   const { replay, second, map, time } = view;
   const field = playfield(map, replay);
-  const scale = drumStrip
-    ? Math.min(width / 560, height / 168)
-    : Math.min(width / 640, height / 480);
+  const scale = Math.min(width / 640, height / 480);
+  const centerY = 192;
   const viewport = {
     x: 256 - width / (2 * scale),
-    y: 192 - height / (2 * scale),
+    y: centerY - height / (2 * scale),
     width: width / scale,
     height: height / scale,
     unit: height / scale / 768,
@@ -423,40 +464,39 @@ function fieldFrame(
   ctx.clearRect(x, y, width, height);
   ctx.translate(x + width / 2, y + height / 2);
   ctx.scale(scale, scale);
-  ctx.translate(-256, drumStrip ? -204 : -192);
+  ctx.translate(-256, -centerY);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.globalAlpha = 1;
 
-  ctx.translate(0, shift);
-  switch (replay.mode) {
-    case 1:
-      taiko(scene, drumStrip);
-      break;
-    case 2:
-      fruit(scene);
-      break;
-    case 3:
-      mania(scene);
-      break;
-    default:
-      standard(scene);
-  }
-  if (field.flashlight && view.showFlashlight) flashlight(scene, width / scale, height / scale);
-  if (replay.mode === 0 || replay.mode === 2) cursors(scene);
-  ctx.translate(0, -shift);
-  const layout = view.skin.lazer;
-  if (layout && time <= replay.frames.at(-1)![0]) {
-    const hud = layout.hud[replay.mode];
-    const overlays = layout.overlays[replay.mode];
-    if (hud?.length) skinLayer(scene, hud, viewport);
-    if (overlays?.length) {
-      const area =
-        replay.mode === 1
-          ? taikoArea(viewport)
-          : { x: 0, y: shift, width: 512, height: 384, unit: viewport.unit };
-      skinLayer(scene, overlays, area);
+  if (drawObjects) {
+    ctx.translate(0, shift);
+    switch (replay.mode) {
+      case 1:
+        taiko(scene);
+        break;
+      case 2:
+        fruit(scene);
+        break;
+      case 3:
+        mania(scene);
+        break;
+      default:
+        standard(scene);
     }
+    if (field.flashlight && view.showFlashlight) flashlight(scene, shift);
+    if (replay.mode === 0 || replay.mode === 2) cursors(scene);
+    ctx.translate(0, -shift);
   }
+  const overlays = view.skin.lazer?.overlays[replay.mode];
+  if (drawObjects && overlays?.length) {
+    const area =
+      replay.mode === 1
+        ? taikoArea(viewport)
+        : { x: 0, y: shift, width: 512, height: 384, unit: viewport.unit };
+    skinLayer(scene, overlays, area);
+  }
+  const hud = playbackHud(view.skin.lazer, replay.mode);
+  if (hud?.length) skinLayer(scene, hud, viewport);
   ctx.restore();
 }

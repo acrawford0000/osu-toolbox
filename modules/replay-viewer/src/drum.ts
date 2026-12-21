@@ -54,6 +54,39 @@ export function timingAt(map: Beatmap, time: number) {
   return timing[Math.max(0, before(timing, time) - 1)];
 }
 
+// MultiplierControlPoint uses a one-second reference beat in taiko. Unlike
+// mania, each object keeps the control point at its head while it scrolls.
+export function taikoVelocity(map: Beatmap, time: number) {
+  const point = timingAt(map, time);
+  if (!point || point.beatLength <= 0 || point.velocity <= 0) return 1;
+  return (1000 * point.velocity) / point.beatLength;
+}
+
+const constantRates = new WeakMap<Beatmap, number>();
+export function constantVelocity(map: Beatmap) {
+  const cached = constantRates.get(map);
+  if (cached !== undefined) return cached;
+  const timing = map.timing ?? [];
+  const end = map.objects.at(-1)?.end ?? 0;
+  const durations = new Map<number, number>();
+  for (const [i, point] of timing.entries()) {
+    if (point.time > end) break;
+    const stop = Math.min(timing[i + 1]?.time ?? end, end);
+    const start = i ? point.time : 0;
+    const beat = Math.round(point.beatLength * 1000) / 1000;
+    durations.set(beat, (durations.get(beat) ?? 0) + Math.max(0, stop - start));
+  }
+  let most = -1,
+    velocity = 1;
+  for (const [beat, duration] of durations) {
+    if (beat <= 0 || duration <= most) continue;
+    most = duration;
+    velocity = 1000 / beat;
+  }
+  constantRates.set(map, velocity);
+  return velocity;
+}
+
 export function bankName(bank?: number) {
   return bank === 2 ? 'soft' : bank === 3 ? 'drum' : 'normal';
 }

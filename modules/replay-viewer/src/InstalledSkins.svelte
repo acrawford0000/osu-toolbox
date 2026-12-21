@@ -109,10 +109,13 @@
           <Button
             variant="row"
             size="auto"
+            aria-pressed={p.skin.installed?.id === skin.id}
             disabled={p.skinBusy}
             onclick={() => p.importSkin(() => viewer.installedSkin(skin.id), skin)}
           >
-            <Icon name="Palette" />{skin.name}{skin.author ? ' · ' + skin.author : ''} · osu!{skin.source}
+            <Icon
+              name={p.skin.installed?.id === skin.id ? 'Check' : 'Palette'}
+            />{skin.name}{skin.author ? ' · ' + skin.author : ''} · osu!{skin.source}
           </Button>
         </ContextAction>
       {:else}

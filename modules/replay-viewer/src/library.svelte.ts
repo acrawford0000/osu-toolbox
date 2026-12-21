@@ -15,6 +15,7 @@ export class ReplayFilters {
   choices = $state.raw<CollectionInfo[]>();
   issue = $state('');
   maps = $state(false);
+  scope = $state('exact');
   pages = $state([0]);
   refresh = $state(0);
   scanning = $state(false);
@@ -36,13 +37,14 @@ export class ReplayFilters {
     this.issue = '';
     this.query = this.source = this.origin = this.mode = this.collection = '';
     this.maps = false;
+    this.scope = 'exact';
     this.first();
   }
   first() {
     this.anchor = undefined;
     this.pages = [0];
   }
-  update(key: 'query' | 'source' | 'mode' | 'origin' | 'collection', value: string) {
+  update(key: 'query' | 'source' | 'mode' | 'origin' | 'collection' | 'scope', value: string) {
     this[key] = value;
     if (key === 'collection') this.issue = '';
     this.first();

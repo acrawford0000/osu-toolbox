@@ -10,12 +10,14 @@ use rosu_map::{
         hit_objects::{
             BorrowedCurve, CurveBuffers, HitObjectKind, HitObjectSlider, HitObjects,
             HitObjectsState, SliderEvent, SliderEventType, SliderEventsIter,
+            hit_samples::{HitSampleDefaultName, HitSampleInfo, HitSampleInfoName},
         },
         timing_points::{ControlPoints, TimingPoints, TimingPointsState},
     },
-    util::Pos,
+    util::{Pos, StrExt},
 };
 use serde::Serialize;
+use std::num::NonZeroU32;
 
 const MAX_TIME: f64 = 21_600_000.0;
 
@@ -35,6 +37,9 @@ pub struct Beatmap {
     /// Source title supplied by the mapper.
     #[serde(skip_serializing_if = "str::is_empty")]
     pub source: String,
+    /// Published beatmap set identifier from the difficulty metadata.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beatmap_set_id: Option<NonZeroU32>,
     /// Native ruleset ID.
     pub mode: u8,
     /// Base circle size or mania column count.
@@ -108,6 +113,109 @@ pub struct HitObject {
     pub sound: u8,
     /// Whether this starts a new combo.
     pub combo: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    samples: Option<Box<ObjectSamples>>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SampleSettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bank: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    addition_bank: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    volume: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct ObjectSamples {
+    #[serde(flatten)]
+    settings: SampleSettings,
+    /// Sparse edge overrides. Node zero is the head and the last node is the tail.
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    edges: Box<[EdgeSample]>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+struct EdgeSample {
+    node: u16,
+    sound: u8,
+    // The edge's unset fields inherit timing, even if the object specifies a bank.
+    #[serde(flatten)]
+    settings: SampleSettings,
+}
+
+fn sample_settings(samples: &[HitSampleInfo]) -> (u8, SampleSettings) {
+    let mut sound = 0;
+    let mut settings = SampleSettings {
+        // rosu-map applies the same volume to every layer. Zero means inherit.
+        volume: samples
+            .first()
+            .filter(|sample| sample.volume > 0)
+            .and_then(|sample| u8::try_from(sample.volume.min(100)).ok()),
+        ..SampleSettings::default()
+    };
+    for sample in samples {
+        let bank = sample.bank_specified.then_some(sample.bank as u8);
+        match sample.name {
+            HitSampleInfoName::Default(HitSampleDefaultName::Normal) => {
+                settings.bank = bank;
+                if !sample.is_layered {
+                    sound |= 1;
+                }
+            }
+            HitSampleInfoName::Default(name) => {
+                settings.addition_bank = bank;
+                sound |= match name {
+                    HitSampleDefaultName::Whistle => 2,
+                    HitSampleDefaultName::Finish => 4,
+                    HitSampleDefaultName::Clap => 8,
+                    HitSampleDefaultName::Normal => 0,
+                };
+            }
+            HitSampleInfoName::File(_) => sound |= 1,
+        }
+    }
+    if settings.addition_bank == settings.bank {
+        settings.addition_bank = None;
+    }
+    (normalise_sound(sound), settings)
+}
+
+fn normalise_sound(sound: u8) -> u8 {
+    // Zero and explicit Normal are equivalent when there are no additions.
+    if sound & 0x0e == 0 { 0 } else { sound & 0x0f }
+}
+
+fn object_samples(
+    raw: &rosu_map::section::hit_objects::HitObject,
+    sound: u8,
+) -> Result<Option<Box<ObjectSamples>>, Error> {
+    let (_, settings) = sample_settings(&raw.samples);
+    let mut edges = Vec::new();
+    if let HitObjectKind::Slider(slider) = &raw.kind {
+        let default_sound = normalise_sound(sound);
+        for (node, samples) in slider.node_samples.iter().enumerate() {
+            let (sound, edge) = sample_settings(samples);
+            if sound != default_sound || edge != settings {
+                let node = u16::try_from(node).map_err(|_| Error::Limit)?;
+                edges.push(EdgeSample {
+                    node,
+                    sound,
+                    settings: edge,
+                });
+            }
+        }
+    }
+    Ok(
+        (settings != SampleSettings::default() || !edges.is_empty()).then(|| {
+            Box::new(ObjectSamples {
+                settings,
+                edges: edges.into_boxed_slice(),
+            })
+        }),
+    )
 }
 
 /// Decode native hit objects and slider geometry from an in-memory .osu file.
@@ -165,6 +273,7 @@ pub fn beatmap_with_cancel(bytes: &[u8], cancelled: impl Fn() -> bool) -> Result
     let mut difficulty = DifficultyState::create(format);
     let mut section = None;
     let mut labels = [""; 7];
+    let mut beatmap_set_id = None;
     let mut has_hp = false;
     let mut changes = Vec::new();
     let mut objects = Vec::new();
@@ -187,6 +296,10 @@ pub fn beatmap_with_cancel(bytes: &[u8], cancelled: impl Fn() -> bool) -> Result
                         "TitleUnicode" => 4,
                         "ArtistUnicode" => 5,
                         "Source" => 6,
+                        "BeatmapSetID" => {
+                            beatmap_set_id = value.trim_comment().trim().parse::<NonZeroU32>().ok();
+                            continue;
+                        }
                         _ => continue,
                     };
                     if value.len() > 4096 {
@@ -299,6 +412,7 @@ pub fn beatmap_with_cancel(bytes: &[u8], cancelled: impl Fn() -> bool) -> Result
         version: version.to_owned(),
         creator: creator.to_owned(),
         source: source.to_owned(),
+        beatmap_set_id,
         mode: points.mode as u8,
         cs: difficulty.circle_size.into(),
         ar: difficulty.approach_rate.into(),
@@ -430,7 +544,7 @@ impl<'a> Geometry<'a> {
                 .ok_or(Error::Limit)?;
         }
         HitObjects::parse_hit_objects(state, line).map_err(|_| Error::Beatmap)?;
-        // Drop per-node samples and control points after each object. Converting
+        // Keep only projected samples and control points for this object. Converting
         // the entire HitObjectsState in one go would cache every expanded curve.
         let raw = state.hit_objects.pop().ok_or(Error::Beatmap)?;
         let time = raw.start_time;
@@ -444,6 +558,7 @@ impl<'a> Geometry<'a> {
             y: 0.0,
             combo: raw.new_combo(),
             sound,
+            samples: object_samples(&raw, sound)?,
             path: Vec::new(),
             ticks: Vec::new(),
             spans: 1,

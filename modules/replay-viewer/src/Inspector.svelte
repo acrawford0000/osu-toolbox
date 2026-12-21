@@ -1,6 +1,15 @@
 <script lang="ts">
-  import { Button, Icon, Layout, Note, LabelValue as Text, MediaControl } from '@osu-toolbox/ui';
+  import {
+    Button,
+    Icon,
+    Layout,
+    Note,
+    LabelValue as Text,
+    MediaControl,
+    Modal,
+  } from '@osu-toolbox/ui';
   import ReplaySearch from './ReplaySearch.svelte';
+  import { ReplayFilters } from './library.svelte';
   import type { Player } from './player.svelte';
   import type { Viewer, Replay } from './model';
   import { recordedHealth } from './skin-hud';
@@ -13,6 +22,7 @@
     compareLink,
   }: { p: Player; viewer: Viewer; openSecond: () => void; compareLink: () => void } = $props();
   let filter = $state<'misses' | 'breaks' | 'all'>('misses');
+  const quickPicks = new ReplayFilters();
   let active = $derived(p.active);
   let at = $derived(p.markers[active]);
   let findings = $derived(
@@ -58,7 +68,7 @@
         </Note>
       {/if}
       <Layout kind="row">
-        {#each labels(r, p.map!) as key, i (key)}
+        {#each labels(r, r === p.secondary && p.secondMap ? p.secondMap : p.map!) as key, i (key)}
           <Button
             size={who && key.length <= 2 ? 'icon-sm' : 'sm'}
             variant={mask & (1 << i) ? 'default' : 'secondary'}
@@ -90,25 +100,59 @@
       </Button>
     </Layout>
     <Layout kind="tight">
-      <Layout kind="grid">
+      <Layout kind="duo">
         <MediaControl
+          compactColor
           label={'A · ' + p.replay.player + ' · ' + modText(p.replay)}
           bind:value={p.colors[0]}
         />
         <MediaControl
+          compactColor
           label={'B · ' +
             (p.secondary ? p.secondary.player + ' · ' + modText(p.secondary) : 'Second replay')}
           bind:value={p.colors[1]}
         />
       </Layout>
-      <Layout kind="between">
-        <Button size="sm" variant="outline" disabled={p.pending} onclick={openSecond}>
-          <Icon name="FolderOpen" />{p.secondary ? 'Replace replay B' : 'Open second replay'}
+      {#if !p.searchB}
+        <ReplaySearch {p} {viewer} filters={quickPicks} compare quick />
+      {/if}
+      <Layout kind="row">
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={p.pending}
+          onclick={() => {
+            p.problem = '';
+            p.searchB = true;
+          }}
+        >
+          <Icon name="Search" />Search replays
+        </Button>
+        <Button
+          size="icon-sm"
+          variant="outline"
+          aria-label={p.secondary ? 'Replace replay B' : 'Open second replay'}
+          title="Open replay B from a file"
+          disabled={p.pending}
+          onclick={openSecond}
+        >
+          <Icon name="FolderOpen" />
         </Button>
         <Button size="sm" variant="ghost" onclick={compareLink}>Score link</Button>
-        <Button size="sm" variant="ghost" onclick={() => p.resetColors()}>Reset colors</Button>
+        <Button
+          size="icon-sm"
+          aria-label="Reset colors"
+          title="Reset colors"
+          variant="ghost"
+          onclick={() => p.resetColors()}
+        >
+          <Icon name="RotateCcw" />
+        </Button>
       </Layout>
       {#if p.secondary}
+        {#if p.secondMap}<Note>
+            A · {p.map?.version} / B · {p.secondMap.version} · Different difficulties use split view.
+          </Note>{/if}
         <Layout kind="row">
           <Button size="sm" variant="secondary" onclick={() => (p.hideSecond = !p.hideSecond)}>
             {p.hideSecond ? 'Show B' : 'Hide B'}
@@ -122,6 +166,7 @@
               size="sm"
               variant={p.comparisonView === view ? 'default' : 'secondary'}
               aria-pressed={p.comparisonView === view}
+              disabled={view === 'overlay' && !!p.secondMap}
               onclick={() => (p.comparisonView = view === 'split' ? 'split' : 'overlay')}
             >
               {view === 'split' ? 'Split view' : 'Overlay'}
@@ -159,9 +204,7 @@
           {@render inputs(p.replay, 'A · ')}
           {@render inputs(p.secondary, 'B · ')}
         </Layout>
-      {:else}<Note>
-          Open another .osr for this exact difficulty or choose a saved attempt below.
-        </Note>{/if}
+      {:else}<Note>Search your installations or open an .osr file to add replay B.</Note>{/if}
     </Layout>
     {#if !p.replay.auto && p.autoAvailable && !p.secondary}
       <Button
@@ -173,7 +216,33 @@
         Compare with Auto
       </Button>
     {/if}
-    <ReplaySearch {viewer} {p} filters={p.comparison} compare />
+    <Modal
+      title="Search replays for B"
+      description="Search for a second recording to compare."
+      bind:open={
+        () => p.searchB,
+        (open) => {
+          if (!open && p.searchB) {
+            if (p.pending) p.cancel();
+            p.problem = '';
+          }
+          p.searchB = open;
+        }
+      }
+    >
+      {#if p.searchB}
+        <Layout kind="inset">
+          <strong>{p.map?.title} [{p.map?.version}]</strong>
+          {#if p.pending}<Layout kind="between">
+              <Note live>Opening replay…</Note><Button variant="outline" onclick={() => p.cancel()}>
+                Cancel
+              </Button>
+            </Layout>{/if}
+          {#if p.problem}<Note live>{p.problem}</Note>{/if}
+          <ReplaySearch {viewer} {p} filters={p.comparison} compare />
+        </Layout>
+      {/if}
+    </Modal>
   {:else if p.replay}
     <Layout kind="between">
       <strong>Event inspector</strong>

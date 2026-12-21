@@ -56,6 +56,7 @@ describe('score exploration', () => {
       label: '300: 400, 100: 3, 50: 2; misses: 1',
     });
     assert.equal(hitBreakdown({ ...s, mode: 1 }).text, '400 / 3 · 1× miss');
+    assert.equal(hitBreakdown({ ...s, mode: 1 }).label, '300: 400, 150: 3; misses: 1');
     assert.equal(
       hitBreakdown({ ...s, mode: 2 }).label,
       'fruits: 400, droplets: 3, tiny droplets: 2, tiny droplet misses: 4; misses: 1',

@@ -3,7 +3,12 @@
   import type { Linked } from './linked.svelte';
   import type { InstalledSkin } from './model';
   import { message } from './player.svelte';
-  let { links, installed }: { links: Linked; installed?: InstalledSkin[] } = $props();
+  import type { Snippet } from 'svelte';
+  let {
+    links,
+    installed,
+    children,
+  }: { links: Linked; installed?: InstalledSkin[]; children?: Snippet } = $props();
   let expanded = $state(false);
   let busy = $state(false);
   const choices = $derived(links.choices);
@@ -22,8 +27,9 @@
   }
 </script>
 
-{#if links.viewer.popout || (!installed && links.p.canSwitch)}
+{#if children || links.viewer.popout || (!installed && links.p.canSwitch)}
   <Layout kind="row">
+    {@render children?.()}
     {#if !installed && links.p.canSwitch}
       <Button
         size="sm"

@@ -121,7 +121,9 @@
   title="Recorded values"
   description="A detail view can open without changing the results layout."
 >
-  <Identity name={groups[observation]!.label} description="Example observation" />
+  <Layout kind="inset">
+    <Identity name={groups[observation]!.label} description="Example observation" />
+  </Layout>
 </Modal>
 {@render events()}
 <ConnectionGraph

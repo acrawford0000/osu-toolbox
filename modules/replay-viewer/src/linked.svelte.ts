@@ -14,7 +14,14 @@ export type Payload =
   | { type: 'choices'; choices: Choice[] }
   | { type: 'selection'; source: string; busy: boolean; problem?: string }
   | { type: 'skin'; skin: Visual }
-  | { type: 'map'; map: Beatmap; replay: Replay; second: Replay | null; background: string }
+  | {
+      type: 'map';
+      map: Beatmap;
+      secondMap?: Beatmap | null;
+      replay: Replay;
+      second: Replay | null;
+      background: string;
+    }
   | {
       type: 'tick';
       scene?: string;
@@ -32,6 +39,7 @@ export type Payload =
       trails: boolean;
       showHidden: boolean;
       showFlashlight: boolean;
+      dim?: number;
       gain: number;
     }
   | { type: 'stop' };
@@ -166,6 +174,7 @@ export class Linked {
     $effect(() => {
       const values = [
         p.map,
+        p.secondMap,
         p.reference,
         p.replay,
         p.time,
@@ -178,6 +187,7 @@ export class Linked {
         p.hideSecond,
         p.skin,
         p.background,
+        p.dim,
         p.trails,
         p.showHidden,
         p.showFlashlight,
@@ -212,15 +222,23 @@ export class Linked {
       const soloB = slot.attempt === 'b' && !!p.secondary;
       const replay = soloB ? p.secondary! : p.replay;
       const second = slot.attempt === 'follow' ? p.visibleSecond : null;
+      const map = soloB && p.secondMap ? p.secondMap : p.map;
       const changed =
         slot.sentReplay !== replay ||
-        slot.sentMap !== p.map ||
+        slot.sentMap !== map ||
         slot.sentSecond !== second ||
         slot.sentBackground !== p.background;
       if (changed) {
-        send({ type: 'map', map: p.map, replay, second, background: p.background });
+        send({
+          type: 'map',
+          map,
+          secondMap: second ? p.secondMap : null,
+          replay,
+          second,
+          background: p.background,
+        });
         slot.sentReplay = replay;
-        slot.sentMap = p.map;
+        slot.sentMap = map;
         slot.sentSecond = second;
         slot.sentBackground = p.background;
       }
@@ -261,6 +279,7 @@ export class Linked {
         trails: p.trails,
         showHidden: p.showHidden,
         showFlashlight: p.showFlashlight,
+        dim: this.scene ? undefined : p.dim,
         gain: slot.gain,
       });
     }

@@ -15,7 +15,7 @@ import {
 import { analysisFor } from './review.ts';
 import { clamp } from './playfield.ts';
 import { animated, skinImage } from './skin.ts';
-import { before, drumPresses, timingAt } from './drum.ts';
+import { before, constantVelocity, drumPresses, taikoVelocity, timingAt } from './drum.ts';
 import { skinJudgements, type SkinArea } from './skin-hud.ts';
 import { cssColor } from './skin-layout.ts';
 import { catchIndex, catchObjects, caught, type CatchObject } from './catch.ts';
@@ -252,80 +252,6 @@ export function mania(s: Scene) {
   }
 }
 
-export function taiko(s: Scene, extended = false) {
-  if (s.skin.legacy || s.skin.lazer) {
-    skinnedTaiko(s);
-    return;
-  }
-  const { ctx, field, skin, map, time } = s;
-  const left = extended ? s.viewport.x + 12 : -12;
-  const width = extended ? s.viewport.width - 24 : 536;
-  const y = 182,
-    target = left + 61;
-  const { distance, visible } = track(s, 0.36 * field.scrollRate, width + 24);
-  ctx.save();
-  rect(ctx, left, y - 53, width, 106, 20, '#0a1427dd');
-  stroke(ctx, '#ffffff4a', 1.5);
-  ctx.clip();
-  const pressed = (s.frames[0]?.[3] ?? 0) & 15;
-  arc(ctx, target, y, 33);
-  fill(ctx, pressed ? '#fff7c255' : '#ffffff13');
-  stroke(ctx, light, 2);
-  arc(ctx, target, y, 26);
-  stroke(ctx, '#ffffff68', 1.5);
-  const { heads } = analysisFor(map, s.replay);
-  for (const i of visible) {
-    const o = map.objects[i]!;
-    if ((heads[i]?.time ?? Infinity) <= time) continue;
-    const long = o.kind === 'slider' || o.kind === 'spinner';
-    const big = !!(o.sound & 4),
-      rim = !!(o.sound & 10),
-      r = big ? 30 : 21;
-    const x = target + (long ? Math.max(0, distance(o.time)) : distance(o.time));
-    const end = target + distance(o.end);
-    const color = long ? '#ffbf4f' : rim ? '#60c6ef' : '#ff6c65';
-    ctx.globalAlpha = clamp(1 + (o.end - time) / 120);
-    if (s.hidden) ctx.globalAlpha *= clamp((end - target - 30) / 125);
-    if (long && end > x) {
-      rect(ctx, x, y - r * 0.64, end - x, r * 1.28, 7, color);
-      stroke(ctx, light, 1.5);
-      for (let p = x + 34; p < Math.min(left + width + 4, end - 5); p += 18) {
-        arc(ctx, p, y, 2.1);
-        fill(ctx, ink);
-      }
-    }
-    const name = big ? 'taikobigcircle' : 'taikohitcircle';
-    if (!sprite(ctx, skin.images[name], x, y, r * 2, r * 2, color)) {
-      orb(s, x, y, r, color);
-    }
-    if (!sprite(ctx, skin.images[name + 'overlay'], x, y, r * 2)) {
-      if (long) text(ctx, o.kind === 'spinner' ? 'Spin' : 'Roll', x, y, 12, ink);
-      else {
-        arc(ctx, x, y, 0.36 * r);
-        if (rim) stroke(ctx, ink, 2.5);
-        else fill(ctx, ink);
-      }
-    }
-  }
-  ctx.restore();
-  const results = skinJudgements(s);
-  const last = results[before(results, time) - 1];
-  if (last && time - last.time < 220) {
-    ctx.save();
-    ctx.globalAlpha = clamp(1 - (time - last.time) / 220);
-    text(
-      ctx,
-      last.result === 3 ? 'Great' : last.result ? 'OK' : 'Miss',
-      target,
-      y - 67,
-      16,
-      last.result ? light : '#ff6383',
-    );
-    ctx.restore();
-  }
-  keys(s, 254, 88, 84);
-}
-
 export function taikoArea(view: SkinArea): SkinArea {
   const aspect = view.width / view.height;
   const scale = aspect > 16 / 9 ? aspect / (16 / 9) : aspect < 5 / 4 ? aspect / (5 / 4) : 1;
@@ -344,7 +270,46 @@ function legacyDrum(s: Scene, lane: SkinArea) {
   const old = (skin.legacy?.version ?? 2.7) < 2.1;
   const bar = skinImage(skin, 'taiko-bar-left');
   const w = lane.unit * 180;
-  if (!bar) return;
+  if (!bar) {
+    // The simplified view has the same drum and receptor footprint.
+    const cx = lane.x + w / 2,
+      cy = lane.y + lane.height / 2;
+    const u = lane.unit;
+    const strikes = drumPresses(s.replay);
+    // A tap is often shorter than one rendered frame. Flash the actual
+    // left/right half of the drum on a recorded strike, including after a seek.
+    let pressed = s.frames[0]?.[3] ?? 0;
+    for (
+      let i = before(strikes, time) - 1;
+      i >= 0 && time - strikes[i]!.time < 90 && pressed !== 15;
+      i--
+    ) {
+      const hit = strikes[i]!;
+      pressed |= (hit.right ? 4 : 1) * (hit.rim ? 2 : 1);
+    }
+    rect(ctx, lane.x, lane.y, w, lane.height, 0, '#1a1a20');
+    rect(ctx, lane.x + w - u * 3, lane.y, u * 3, lane.height, 0, '#ffffff52');
+    arc(ctx, cx, cy, 78 * u);
+    fill(ctx, '#141417');
+    stroke(ctx, light, 3 * u);
+    for (const side of [0, 1]) {
+      const start = (side - 0.5) * Math.PI;
+      const mask = side ? 1 : 4;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 72 * u, start, start + Math.PI);
+      fill(ctx, pressed & (mask * 2) ? '#48bde8' : '#b8b8bd');
+      ctx.beginPath();
+      ctx.arc(cx, cy, 53 * u, start, start + Math.PI);
+      fill(ctx, pressed & mask ? '#ff604b' : '#fbf2e3');
+    }
+    arc(ctx, cx, cy, 53 * u);
+    stroke(ctx, '#35333a', 3 * u);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 76 * lane.unit);
+    ctx.lineTo(cx, cy + 76 * lane.unit);
+    stroke(ctx, '#35333a', 2 * u);
+    return;
+  }
   sprite(ctx, bar.image, lane.x + w / 2, lane.y + lane.height / 2, w, lane.height);
   const strikes = drumPresses(s.replay);
   const latest = before(strikes, time);
@@ -405,25 +370,53 @@ function targetRing(s: Scene, lane: SkinArea, x: number, y: number) {
   } else {
     arc(ctx, x, y, lane.unit * 51);
     stroke(ctx, '#cdd9e4', Math.max(1.5, lane.unit * 3.2));
+    if (!skin.legacy && !skin.lazer) {
+      arc(ctx, x, y, lane.unit * 45);
+      stroke(ctx, light, Math.max(1, lane.unit * 1.5));
+      arc(ctx, x, y, lane.unit * 12);
+      fill(ctx, '#ffffff50');
+    }
   }
   ctx.restore();
 }
 
-function skinnedTaiko(s: Scene) {
-  const { ctx, skin, map, field, time } = s;
-  const lane = taikoArea(s.viewport);
-  const { unit } = lane;
-  const target = lane.x + unit * 256;
-  const y = lane.y + lane.height / 2;
+// The playfield and its aspect limits are shared by every skin. Clock-rate
+// mods already advance map time, so never multiply a distance by DT or HT.
+export function taikoMotion(
+  s: Pick<Scene, 'viewport' | 'time' | 'map' | 'field' | 'replay' | 'data'>,
+) {
+  const { map, field, time, viewport, replay } = s;
+  const lane = taikoArea(viewport);
+  const target = lane.x + 256 * lane.unit;
   const right = lane.x + lane.width;
+  const aspect = clamp(viewport.width / viewport.height, 5 / 4, 16 / 9);
+  const timeRange = (aspect * 480 - 160) / 0.14;
+  const hardScale = !field.hardDrums
+    ? 1
+    : replay.version >= 30_000_000 || replay.lazer
+      ? 4 / 3
+      : aspect / (4 / 3);
+  const speed =
+    ((right - target) / timeRange) * field.scrollRate * hardScale * (map.sliderMultiplier ?? 1.4);
+  const constant = field.constantDrums ? constantVelocity(map) : undefined;
+  const range = (right - target + lane.height / 2) / speed;
+  const visible =
+    constant === undefined
+      ? s.data.visible(time - 120, range, time)
+      : s.data.visible(time - 120, time + range / constant);
+  function distance(t: number, origin = t) {
+    return (t - time) * speed * (constant ?? taikoVelocity(map, origin));
+  }
+  return { lane, target, right, visible, distance };
+}
+
+export function taiko(s: Scene) {
+  const { ctx, skin, map, time } = s;
+  const { lane, target, right, visible, distance } = taikoMotion(s);
+  const { unit } = lane;
+  const simple = !skin.lazer && !skin.legacy;
+  const y = lane.y + lane.height / 2;
   const timing = timingAt(map, time);
-  const aspect = clamp(s.viewport.width / s.viewport.height, 5 / 4, 16 / 9);
-  const scrollTime = (aspect * 480 - 160) / 0.14;
-  const { visible, distance } = track(
-    s,
-    ((right - target) / scrollTime) * field.scrollRate * (map.sliderMultiplier ?? 1.4),
-    Math.max(1, right - target + 70 * unit),
-  );
   ctx.save();
   ctx.beginPath();
   ctx.rect(lane.x, lane.y, lane.width, lane.height);
@@ -431,8 +424,14 @@ function skinnedTaiko(s: Scene) {
   const barStart = (skin.legacy?.version ?? 2.7) < 2.1 ? unit * 180 : 0;
   const barWidth = lane.width - barStart;
   const barCenter = lane.x + barStart + barWidth / 2;
-  if (!sprite(ctx, animated(skin, 'taiko-bar-right', time), barCenter, y, barWidth, lane.height))
-    rect(ctx, lane.x, lane.y, lane.width, lane.height, 0, '#0912219c');
+  if (!sprite(ctx, animated(skin, 'taiko-bar-right', time), barCenter, y, barWidth, lane.height)) {
+    rect(ctx, lane.x, lane.y, lane.width, lane.height, 0, simple ? '#151419d9' : '#0912219c');
+    if (simple) {
+      const trim = timing?.kiai ? '#ffcf65' : '#ffffff8a';
+      for (const edge of [lane.y, lane.y + lane.height - 3 * unit])
+        rect(ctx, lane.x, edge, lane.width, 3 * unit, 0, trim);
+    }
+  }
   if (timing?.kiai)
     sprite(ctx, animated(skin, 'taiko-bar-right-glow', time), barCenter, y, barWidth, lane.height);
   if (timing) {
@@ -441,7 +440,7 @@ function skinnedTaiko(s: Scene) {
     const next = Math.max(timing.omitFirstBarLine ? 1 : 0, Math.ceil((time - anchor) / period));
     for (let i = 0; i < 32; i++) {
       const x = target + distance(anchor + (next + i) * period);
-      if (x > right) break;
+      if (x > right) continue;
       if (!sprite(ctx, skin.images['taiko-barline'], x, y, 2 * unit, lane.height))
         rect(
           ctx,
@@ -462,7 +461,15 @@ function skinnedTaiko(s: Scene) {
     const suffix = current.result === 3 ? '300' : current.result ? '100' : '0';
     const hit = animated(skin, 'taiko-hit' + suffix, age, false);
     ctx.globalAlpha = 1 - age / 250;
-    sprite(ctx, hit, target, y, 150 * unit);
+    if (!sprite(ctx, hit, target, y, 150 * unit) && !skin.lazer && !skin.legacy)
+      text(
+        ctx,
+        current.result === 3 ? 'Great' : current.result ? 'OK' : 'Miss',
+        target,
+        y - 76 * unit,
+        22 * unit,
+        current.result ? light : '#ff6383',
+      );
     ctx.globalAlpha = 1;
   }
   const { heads } = analysisFor(map, s.replay);
@@ -476,7 +483,7 @@ function skinnedTaiko(s: Scene) {
     // keep their alpha padding within the same drawable bounds.
     const diameter = (0.475 * lane.height) / (strong ? 0.65 : 1);
     const x = target + (long ? Math.max(0, distance(object.time)) : distance(object.time));
-    const end = target + distance(object.end);
+    const end = target + distance(object.end, object.time);
     if (x < target - diameter / 2) continue;
     ctx.globalAlpha = clamp(1 + (object.end - time) / 90);
     if (s.hidden) ctx.globalAlpha *= clamp((x - target - 30 * unit) / (125 * unit));
@@ -491,7 +498,15 @@ function skinnedTaiko(s: Scene) {
       long && object.kind === 'spinner'
         ? skin.images['spinner-circle']
         : (skin.images[main] ?? skin.images.taikohitcircle);
-    if (!sprite(ctx, base, x, y, diameter, diameter, color)) orb(s, x, y, diameter / 2, color);
+    if (!sprite(ctx, base, x, y, diameter, diameter, color)) {
+      if (simple) {
+        arc(ctx, x, y, diameter * 0.49);
+        fill(ctx, '#16161b');
+        arc(ctx, x, y, diameter * 0.428);
+        fill(ctx, long ? '#ffc743' : rim ? '#48bde8' : '#f45340');
+        stroke(ctx, '#fff9ec', diameter * 0.058);
+      } else orb(s, x, y, diameter / 2, color);
+    }
     const overlayName = main + 'overlay';
     const beat = timing?.beatLength ?? 1000;
     const frame =
@@ -505,14 +520,33 @@ function skinnedTaiko(s: Scene) {
       skin.animations?.[overlayName]?.[frame] ??
       animated(skin, overlayName) ??
       animated(skin, 'taikohitcircleoverlay');
-    sprite(ctx, overlay, x, y, diameter);
+    if (!sprite(ctx, overlay, x, y, diameter) && !skin.lazer && !skin.legacy) {
+      if (long) text(ctx, object.kind === 'spinner' ? 'Spin' : 'Roll', x, y, 18 * unit, ink);
+      else {
+        // Keep the features inside the central half so the rim stays legible
+        // in fast patterns. Large notes get a wider smile.
+        for (const dir of [-1, 1]) {
+          arc(ctx, x + dir * diameter * 0.138, y - diameter * 0.054, diameter * 0.038);
+          fill(ctx, ink);
+        }
+        ctx.beginPath();
+        ctx.arc(
+          x,
+          y - diameter * 0.045,
+          diameter * (strong ? 0.195 : 0.15),
+          0.19 * Math.PI,
+          0.81 * Math.PI,
+        );
+        stroke(ctx, ink, diameter * 0.029);
+      }
+    }
   }
   ctx.restore();
   legacyDrum(s, lane);
   const useCustomKeys = [...(skin.lazer?.hud[1] ?? []), ...(skin.lazer?.overlays[1] ?? [])].some(
     (d) => d.name.endsWith('KeyCounterDisplay'),
   );
-  if (s.second || !useCustomKeys) {
+  if (s.second || (!simple && !useCustomKeys)) {
     const buttonWidth = Math.min(84, lane.width / 5);
     keys(s, lane.y + lane.height + 12, lane.x + (lane.width - buttonWidth * 4) / 2, buttonWidth);
   }

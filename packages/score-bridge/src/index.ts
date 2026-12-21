@@ -195,6 +195,7 @@ function replayBridge(studio: boolean): Viewer {
     skin: (folder) => invoke('viewer_skin', { folder }),
     locate: (hash, mode) => invoke('viewer_locate', { studio, hash, mode }),
     media: (hash, kind) => bytes('viewer_media', { hash, kind }),
+    sameAudio: (first, second) => invoke('viewer_same_audio', { first, second }),
     waveform: (hash, duration, offset) =>
       invoke('viewer_waveform', { studio, hash, duration, offset }),
     attempts: (hash) =>

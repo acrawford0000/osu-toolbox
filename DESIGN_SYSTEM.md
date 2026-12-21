@@ -112,7 +112,7 @@ Use the shared `AudioPlayer` with the per-window `playback` controller. The cont
 
 Use `Layout kind="field-action"` for a labeled field with a bottom-aligned action such as Refresh collections.
 
-Use `Modal` when many existing triggers share one controlled, scrollable detail view. Keep the original results mounted, return focus to the opener and support Escape. Use `Dialog` for a confirmation or a single dedicated trigger. See the History showcase.
+Use `Modal` when many existing triggers share one controlled, scrollable detail view. Keep the original results mounted, return focus to the opener and support Escape. Use `Dialog` for a confirmation or a single dedicated trigger. Use `Layout kind="inset"` for modal forms, notices and actions. The sticky header provides its own spacing. Check alignment at both edges, including the bottom action row, in narrow and wide windows. See the History showcase.
 
 Use `EventTimeline` for elapsed milliseconds in an ordered recording. Supply sorted events, selection and a keyboard-accessible list alongside it. Dense locations form buttons that cycle through nearby events. Use `MediaCover` with size `banner` for selected media and actions. The responsive `Layout` variants `inspector`, `details`, `review`, `item`, `selected` and `search` place evidence beside a list, group review actions and stack content in compact windows.
 
@@ -122,7 +122,7 @@ Use `ConnectionGraph` for a selected item and its strongest relationships. Give 
 
 ## Replay and media controls
 
-Use `ReplayWorkspace` for an interactive canvas paired with a persistent time range, markers, transport actions and optional inspection or comparison panes. Event selection remains independent of the playhead. The module supplies frames, seek policy, labels and domain actions. Use `MediaControl` for volume, size and color controls with an accessible name and visible value. See Playback and timeline controls in the Patterns showcase.
+Use `ReplayWorkspace` for an interactive canvas paired with a persistent time range, markers, transport actions and optional inspection or comparison panes. Event selection remains independent of the playhead. The module supplies frames, seek policy, labels and domain actions. Use `MediaControl` for volume, size and color controls with an accessible name and visible value. Use `compactColor` for small player swatches without desktop sampling. Keep the fuller sampler for skin assets. Use `editable` for percentage sliders that also accept a typed value. In compact timelines keep the same seek range, miss actions and keyboard behavior. Group compared inputs by channel with A above B and grow the timeline to fit all rows. See Playback and timeline controls in the Patterns showcase.
 
 ### Asset editing
 
