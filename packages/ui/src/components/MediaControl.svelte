@@ -7,8 +7,8 @@
     step = 0.01,
     sample,
     commitColor = false,
-    showValue = true,
-    editable = false,
+    unit = 'percent',
+    editable = true,
     compactColor = false,
   }: {
     label: string;
@@ -18,10 +18,11 @@
     step?: number;
     sample?: () => Promise<string | undefined>;
     commitColor?: boolean;
-    showValue?: boolean;
+    unit?: 'percent' | 'time' | 'frame';
     editable?: boolean;
     compactColor?: boolean;
   } = $props();
+  import RangeValue from './RangeValue.svelte';
   import { Button } from './ui/button';
   const id = $props.id();
   let sampling = $state(false);
@@ -64,33 +65,8 @@
     <span class="flex flex-wrap items-center justify-between gap-2">
       <label for={id} class="min-w-0 truncate">{label}</label>
       {#if editable && typeof value === 'number'}
-        <span class="flex items-center gap-1 text-xs tabular-nums">
-          <input
-            type="number"
-            aria-label={label + ' percentage'}
-            class="h-8 w-17 rounded-md border border-input bg-field px-1.5 text-right text-sm"
-            min={Math.round(min * 100)}
-            max={Math.round(max * 100)}
-            step={Math.round(step * 100) || 1}
-            value={Math.round(value * 100)}
-            oninput={(e) => {
-              const n = e.currentTarget.valueAsNumber / 100;
-              if (Number.isFinite(n) && n >= min && n <= max) value = n;
-            }}
-            onkeydown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                e.currentTarget.blur();
-              }
-            }}
-            onblur={(e) => {
-              const n = e.currentTarget.valueAsNumber;
-              if (Number.isFinite(n)) value = Math.max(min, Math.min(max, Math.round(n) / 100));
-              e.currentTarget.value = String(Math.round(Number(value) * 100));
-            }}
-          />%
-        </span>
-      {:else if showValue}<span class="text-xs text-muted-foreground tabular-nums">
+        <RangeValue {label} {unit} {value} {min} {max} {step} set={(n) => (value = n)} />
+      {:else}<span class="text-xs text-muted-foreground tabular-nums">
           {typeof value === 'string' ? value : Math.round(value * 100) + '%'}
         </span>{/if}
     </span>

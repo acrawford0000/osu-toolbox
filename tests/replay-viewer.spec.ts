@@ -1266,12 +1266,68 @@ for (const [mode, name] of ['standard', 'taiko', 'catch', 'mania'].entries()) {
     },
   );
 }
+test('three linked windows collapse without squashing the playfield or resetting their mix', async ({
+  page,
+}) => {
+  await open(page, 'toolbox');
+  await page.setViewportSize({ width: 1920, height: 1040 });
+  const stage = page.getByLabel('Replay playfield', { exact: true });
+  // Wait for the dynamic viewport units to reflect the resize from 1500 × 960.
+  await expect.poll(async () => (await stage.boundingBox())?.height ?? 0).toBeGreaterThan(630);
+  const before = (await stage.boundingBox())!;
+  expect(before.width / before.height).toBeCloseTo(16 / 9, 2);
+  await button(page, 'Linked windows (0)').click();
+  const children: Page[] = [];
+  for (let i = 0; i < 3; i++) {
+    const popup = page.waitForEvent('popup');
+    await button(page, 'Pop out replay').click();
+    children.push(await popup);
+  }
+  const mix = page.getByLabel('Window 2 hitsounds percentage');
+  await mix.fill('27');
+  await mix.press('Enter');
+  const expanded = (await stage.boundingBox())!;
+  expect(expanded.height).toBeCloseTo(before.height, 0);
+  await button(page, 'Collapse').click();
+  const toggle = button(page, 'Linked windows (3)');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByLabel('New window skin')).toHaveCount(0);
+  expect((await stage.boundingBox())!.y).toBeCloseTo(before.y, 0);
+  await expect(children[1]!.getByRole('slider', { name: 'Window hitsounds' })).toHaveValue('0.27');
+  await toggle.click();
+  await expect(mix).toHaveValue('27');
+  for (const child of children) await child.close();
+});
+
 test('A linked replay can seek to the same slider break as the main timeline', async ({ page }) => {
   await open(page, 'toolbox');
   await button(page, 'Linked windows (0)').click();
   const popup = page.waitForEvent('popup');
   await button(page, 'Pop out replay').click();
   const child = await popup;
+  await child.setViewportSize({ width: 1024, height: 640 });
+  await expect(button(child, 'Play')).toHaveCount(1);
+  await expect(child.getByText(/Recorded inputs/)).toHaveCount(0);
+  const volume = child.getByRole('slider', { name: 'Window hitsounds' });
+  const track = child.getByRole('slider', { name: 'Seek' });
+  await expect(track).toBeVisible();
+  const controls = await Promise.all(
+    [button(child, 'Play'), track, volume].map((el) => el.boundingBox()),
+  );
+  expect(controls[0]!.x).toBeLessThan(controls[1]!.x);
+  expect(controls[1]!.x).toBeLessThan(controls[2]!.x);
+  expect(controls[2]!.width).toBeLessThan(256);
+  expect(Math.abs(controls[1]!.y - controls[2]!.y)).toBeLessThan(6);
+  const gain = child.getByLabel('Window hitsounds percentage');
+  await gain.fill('36');
+  await gain.press('Enter');
+  await expect(volume).toHaveValue('0.36');
+  const clock = child.getByLabel('Replay position time');
+  await clock.fill('0:12.375');
+  await clock.press('Enter');
+  await expect(seek(page)).toHaveValue('12375');
+  await button(child, 'Next recorded frame').click();
+  await expect.poll(async () => Number(await seek(page).inputValue())).toBeGreaterThan(12375);
   const events = child.getByRole('region', { name: 'Replay events' });
   await events.getByRole('button', { name: 'Slider break · 01:24.600' }).click();
   await expect(seek(page)).toHaveValue('84600');
@@ -1279,6 +1335,23 @@ test('A linked replay can seek to the same slider break as the main timeline', a
     'aria-pressed',
     'true',
   );
+  for (const [width, height] of [
+    [1024, 640],
+    [380, 280],
+  ] as const) {
+    await child.setViewportSize({ width, height });
+    await expect
+      .poll(() =>
+        child.evaluate(() => {
+          const root = document.querySelector('canvas')!.closest('.preview-window')!;
+          return Math.max(
+            root.scrollWidth - root.clientWidth,
+            root.scrollHeight - root.clientHeight,
+          );
+        }),
+      )
+      .toBeLessThanOrEqual(1);
+  }
   await child.close();
 });
 
@@ -1299,15 +1372,16 @@ test('Two linked replay windows follow their own slots through swap, hide and re
   };
   const a = await pop('a'),
     b = await pop('b');
-  await expect(a.getByText(/Nori · Recorded inputs/)).toBeVisible();
-  await expect(b.getByText(/Kira · Recorded inputs/)).toBeVisible();
+  const chosen = (w: Page) => w.getByLabel('Window replay').locator('option:checked');
+  await expect(chosen(a)).toHaveText('A · Nori');
+  await expect(chosen(b)).toHaveText('B · Kira');
   await button(page, 'Hide B').click();
-  await expect(b.getByText(/Kira · Recorded inputs/)).toBeVisible();
+  await expect(chosen(b)).toHaveText('B · Kira');
   await button(page, 'Swap A/B').click();
-  await expect(b.getByText(/Nori · Recorded inputs/)).toBeVisible();
+  await expect(chosen(b)).toHaveText('B · Nori');
   await b.getByLabel('Window replay').selectOption('a');
   await expect(page.getByLabel('Window 2 replay')).toHaveValue('a');
-  await expect(b.getByText(/Kira · Recorded inputs/)).toBeVisible();
+  await expect(chosen(b)).toHaveText('A · Kira');
   await button(b, 'Play').click();
   await expect(button(a, 'Pause')).toBeVisible();
   await button(a, 'Pause').click();
@@ -1315,7 +1389,8 @@ test('Two linked replay windows follow their own slots through swap, hide and re
   await button(page, 'Remove B').click();
   for (const child of [a, b]) {
     await expect(child.getByLabel('Window replay')).toHaveCount(0);
-    await expect(child.getByText(/Kira · Recorded inputs/)).toBeVisible();
+    await expect(child.getByText(/Recorded inputs/)).toHaveCount(0);
+    await expect(child.getByLabel('Linked replay')).toBeVisible();
     await child.close();
   }
 });

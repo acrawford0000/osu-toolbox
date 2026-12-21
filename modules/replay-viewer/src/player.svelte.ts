@@ -693,14 +693,17 @@ export class Player {
       this.play();
     }
   }
-  step(dir: number) {
+  step(dir: number, attempt: 'a' | 'b' | 'follow' = 'follow') {
     if (!this.replay) return;
     this.pause();
     const source =
-      this.time >= this.primaryEnd && this.end > this.primaryEnd && this.secondary
+      this.secondary &&
+      (attempt === 'b' ||
+        (attempt === 'follow' && this.time >= this.primaryEnd && this.end > this.primaryEnd))
         ? this.secondary
         : this.replay;
-    this.seek(stepTime(source, this.time, dir));
+    const next = stepTime(source, this.time, dir);
+    if ((next - this.time) * dir > 0) this.seek(next);
   }
   jump(index: number) {
     const event = this.markers[index];

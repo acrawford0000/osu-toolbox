@@ -13,6 +13,7 @@
     Select,
     Note,
     ReplayWorkspace,
+    ReplayTransport,
     LabelValue as Text,
   } from '@osu-toolbox/ui';
   import { onDestroy } from 'svelte';
@@ -291,48 +292,18 @@
     <Inspector {p} {viewer} {compareLink} openSecond={() => p.load(() => viewer.open(), true)} />
   {/snippet}
   {#snippet controls()}
-    <Layout kind="row">
-      <Button
-        variant="ghost"
-        size="sm"
-        disabled={!p.markers.length}
-        onclick={() => p.moveEvent(-1)}
-        title="Previous miss or break (Shift + E)"
-      >
-        <Icon name="SkipBack" />Prev event
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={p.replay?.auto ? 'Previous Auto frame' : 'Previous recorded frame'}
-        title="Previous frame (,)"
-        onclick={() => p.step(-1)}
-      >
-        <Icon name="StepBack" />
-      </Button>
-      <Button onclick={() => p.toggle()}>
-        <Icon name={p.playing ? 'Pause' : 'Play'} />{p.playing ? 'Pause' : 'Play'}
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={p.replay?.auto ? 'Next Auto frame' : 'Next recorded frame'}
-        title="Next frame (.)"
-        onclick={() => p.step(1)}
-      >
-        <Icon name="StepForward" />
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        disabled={!p.markers.length}
-        onclick={() => p.moveEvent(1)}
-        title="Next miss or break (E)"
-      >
-        Next event<Icon name="SkipForward" />
-      </Button>
-      <Text size="small">{stamp(p.time)} / {stamp(p.end, false)}</Text>
-    </Layout>
+    <ReplayTransport
+      playing={p.playing}
+      auto={p.replay?.auto}
+      position={p.time}
+      duration={p.end}
+      format={stamp}
+      markers={p.markers}
+      seek={(n) => p.seek(n)}
+      toggle={() => p.toggle()}
+      step={(dir) => p.step(dir)}
+      move={(dir) => p.moveEvent(dir)}
+    />
     <Layout kind="row">
       {#if p.layout === 'theater'}<Button
           variant="secondary"

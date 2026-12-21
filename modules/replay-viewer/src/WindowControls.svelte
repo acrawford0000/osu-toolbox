@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Layout, Button, MediaControl, Select, Note } from '@osu-toolbox/ui';
+  import { Layout, Button, MediaControl, Select, Note, Icon } from '@osu-toolbox/ui';
   import type { Linked } from './linked.svelte';
   import type { InstalledSkin } from './model';
   import { message } from './player.svelte';
@@ -10,6 +10,11 @@
     children,
   }: { links: Linked; installed?: InstalledSkin[]; children?: Snippet } = $props();
   let expanded = $state(false);
+  const toggleId = $props.id();
+  function collapse() {
+    expanded = false;
+    document.getElementById(toggleId)?.focus({ preventScroll: true });
+  }
   let busy = $state(false);
   const choices = $derived(links.choices);
   $effect(() => {
@@ -47,9 +52,11 @@
     {/if}
     {#if links.viewer.popout}
       <Button
+        id={toggleId}
         size="sm"
         variant="outline"
         aria-expanded={expanded}
+        title={expanded ? 'Collapse window controls' : 'Expand window controls'}
         onclick={() => {
           expanded = !expanded;
           if (expanded && !installed)
@@ -59,9 +66,9 @@
         }}
       >
         Linked windows ({links.slots.length})
+        <Icon name={expanded ? 'ChevronUp' : 'ChevronDown'} />
       </Button>
     {/if}
-    {#if links.slots.length}<Note>One music track · Play and seek in any window</Note>{/if}
   </Layout>
   {#if expanded}
     <Layout kind="compact">
@@ -70,18 +77,33 @@
       {/if}
       <Layout kind="pair">
         <Select label="New window skin" options={choices} bind:value={links.destination} />
-        <Button
-          disabled={busy || links.full || !links.p.map}
-          onclick={() => run(() => links.open(links.destination))}
-        >
-          Pop out replay
-        </Button>
+        <Layout kind="row">
+          <Button
+            disabled={busy || links.full || !links.p.map}
+            onclick={() => run(() => links.open(links.destination))}
+          >
+            Pop out replay
+          </Button>
+          <Button variant="ghost" size="sm" onclick={collapse}>
+            <Icon name="ChevronUp" />Collapse
+          </Button>
+        </Layout>
       </Layout>
       {#if links.full}<Note live>
           All 10 previews are open. Close one in Skin Studio or Replay Viewer to open another.
         </Note>{/if}
       {#if links.slots.length}
         <Layout kind="row">
+          {#if !links.comparing}<MediaControl
+              label="Main window hitsounds"
+              bind:value={
+                () => (links.windowsOnly ? 0 : links.main),
+                (v) => {
+                  links.windowsOnly = false;
+                  links.main = Number(v);
+                }
+              }
+            />{/if}
           <Button
             size="sm"
             variant="outline"
@@ -107,17 +129,8 @@
           >
             All hitsounds
           </Button>
+          <Note>One music track · Play and seek in any window</Note>
         </Layout>
-        {#if !links.comparing}<MediaControl
-            label="Main window hitsounds"
-            bind:value={
-              () => (links.windowsOnly ? 0 : links.main),
-              (v) => {
-                links.windowsOnly = false;
-                links.main = Number(v);
-              }
-            }
-          />{/if}
       {/if}
       {#each links.slots as win (win.id)}
         <Layout kind="row">

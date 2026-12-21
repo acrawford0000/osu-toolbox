@@ -13,6 +13,7 @@
 
 <script lang="ts">
   import { tick } from 'svelte';
+  import RangeValue from './RangeValue.svelte';
   import { innerHeight, innerWidth } from 'svelte/reactivity/window';
   import { Button } from './ui/button';
   import Icon from './Icon.svelte';
@@ -265,11 +266,18 @@
     </Button>
   </div>
   <div id={id + '-controls'} hidden={!playback.expanded} class="grid gap-1 text-xs tabular-nums">
-    <label class="grid gap-0.5">
-      <span class="flex justify-between gap-1">
-        Song position <span class="text-muted-foreground">
-          {time(playback.position)} / {time(playback.duration)}
-        </span>
+    <div class="grid gap-0.5">
+      <span class="flex items-center justify-between gap-1">
+        <RangeValue
+          label="Song position"
+          unit="time"
+          value={playback.position * 1000}
+          max={playback.duration * 1000}
+          step={1}
+          disabled={!playback.duration}
+          set={(n) => playback.seek(n / 1000)}
+        />
+        <span class="text-muted-foreground">/ {time(playback.duration)}</span>
       </span>
       <input
         aria-label="Song position"
@@ -283,10 +291,14 @@
         value={playback.position}
         oninput={(e) => playback.seek(e.currentTarget.valueAsNumber)}
       />
-    </label>
-    <label class="grid gap-0.5">
-      <span class="flex justify-between">
-        Volume <span class="text-muted-foreground">{Math.round(playback.volume * 100)}%</span>
+    </div>
+    <div class="grid gap-0.5">
+      <span class="flex items-center justify-between">
+        Volume <RangeValue
+          label="Music volume"
+          value={playback.volume}
+          set={(n) => playback.setVolume(n)}
+        />
       </span>
       <input
         aria-label="Music volume"
@@ -299,7 +311,7 @@
         value={playback.volume}
         oninput={(e) => playback.setVolume(e.currentTarget.valueAsNumber)}
       />
-    </label>
+    </div>
   </div>
   {#if playback.problem}
     <p role="status" class="text-xs text-destructive">{playback.problem}</p>

@@ -23,6 +23,10 @@ for (const host of ['toolbox', 'score-explorer']) {
       await expect.poll(async () => Number(await position.inputValue())).toBeGreaterThan(0);
       await volume.press('ArrowLeft');
       await expect(volume).toHaveValue('0.49');
+      const level = page.getByLabel('Music volume percentage');
+      await level.fill('32');
+      await level.press('Enter');
+      await expect(volume).toHaveValue('0.32');
       await button(page, 'Pause audio').click();
       const before = Number(await position.inputValue());
       await position.press('ArrowRight');
@@ -41,7 +45,7 @@ for (const host of ['toolbox', 'score-explorer']) {
         await page.getByRole('link', { name: 'Open osu! Chart' }).click();
         await expect(page.getByRole('heading', { name: 'Players', exact: true })).toBeVisible();
         await expect.poll(async () => Number(await position.inputValue())).toBeGreaterThan(current);
-        await expect(volume).toHaveValue('0.49');
+        await expect(volume).toHaveValue('0.32');
       }
       await page.setViewportSize({ width: 480, height: 420 });
       await expect(handle).toBeInViewport();
@@ -50,7 +54,7 @@ for (const host of ['toolbox', 'score-explorer']) {
       await button(page, 'Stop audio').click();
       await expect(idle).toBeVisible();
       await expect(button(page, 'Browse music')).toBeVisible();
-      expect(await page.evaluate(() => localStorage.getItem('osu-toolbox.volume.v1'))).toBe('0.49');
+      expect(await page.evaluate(() => localStorage.getItem('osu-toolbox.volume.v1'))).toBe('0.32');
     },
   );
 }

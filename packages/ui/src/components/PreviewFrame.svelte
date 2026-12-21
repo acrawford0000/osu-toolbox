@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RangeValue from './RangeValue.svelte';
   let {
     label,
     ratio = 16 / 9,
@@ -89,9 +90,11 @@
   bind:this={frame}
   class="relative mx-auto isolate w-full overflow-hidden rounded-md ring-1 ring-inset ring-border bg-muted bg-center bg-cover"
   style:aspect-ratio={ratio}
-  style:max-width={'calc(max(13rem, 100dvh - ' +
-    (detached ? '14rem' : '30rem') +
-    ') * ' +
+  style:max-width={'calc(' +
+    (detached
+      ? 'var(--preview-height, max(13rem, 100dvh - 14rem))'
+      : 'max(13rem, 100dvh - 30rem)') +
+    ' * ' +
     ratio +
     ')'}
   style:background-image={background
@@ -238,5 +241,10 @@
       step=".005"
       bind:value={split}
     />
+    <span
+      class="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-md bg-card px-1 text-card-foreground"
+    >
+      <RangeValue label="Comparison split" value={split} step={0.005} set={(n) => (split = n)} />
+    </span>
   {/if}
 </div>

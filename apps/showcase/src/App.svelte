@@ -3,6 +3,8 @@
     AppShell,
     MediaControl,
     ReplayWorkspace,
+    PreviewWindow,
+    ReplayTransport,
     Brand,
     ToolCard,
     Select,
@@ -136,6 +138,24 @@
       >
         {#snippet controls()}<Button onclick={() => (demoTime = 0)}>Restart</Button>{/snippet}
       </ReplayWorkspace>
+      <PreviewWindow title="Linked preview" embedded>
+        {#snippet pickers()}<span>Current skin</span>{/snippet}
+        <p>Playback area</p>
+        {#snippet controls()}
+          <ReplayTransport
+            playing={false}
+            position={demoTime * 1000}
+            duration={12000}
+            markers={[]}
+            format={(v) => (v / 1000).toFixed(1) + ' s'}
+            toggle={() => (demoTime = 0)}
+            step={(d) => (demoTime = Math.max(0, Math.min(12, demoTime + d)))}
+            move={() => {}}
+            seek={(t) => (demoTime = t / 1000)}
+            volume={{ value: demoVolume, set: (n) => (demoVolume = n) }}
+          />
+        {/snippet}
+      </PreviewWindow>
     </details>
   {:else}
     <PageHeader

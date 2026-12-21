@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import Icon from './Icon.svelte';
+  import RangeValue from './RangeValue.svelte';
   import { Button } from './ui/button';
   import { onMount } from 'svelte';
   type Lane = {
@@ -10,7 +11,7 @@
     color: string;
     segments: { start: number; end: number }[];
   };
-  type Marker = { time: number; kind: 'miss' | 'break'; name: string };
+  import { groupMarkers, type ReplayMarker as Marker } from './replay-markers';
   let {
     canvas = $bindable(),
     side,
@@ -87,19 +88,7 @@
   let railWidth = $state(0);
   let lastJump = $state.raw<{ index: number; markers: Marker[] }>();
   const hasBreaks = $derived(markers.some((marker) => marker.kind === 'break'));
-  // Group nearby targets within each row so a break remains visible even when
-  // a miss happened at the same time.
-  const visible = $derived.by(() => {
-    const rows: Record<Marker['kind'], number[][]> = { miss: [], break: [] };
-    const spacing = Math.max(22 / Math.max(1, railWidth), 1 / 80) * duration;
-    markers.forEach((marker, index) => {
-      const row = rows[marker.kind];
-      const group = row.at(-1);
-      if (group && marker.time - markers[group[0]!]!.time < spacing) group.push(index);
-      else row.push([index]);
-    });
-    return [...rows.break, ...rows.miss];
-  });
+  const visible = $derived(groupMarkers(markers, duration, railWidth));
   let plot = $derived.by(() => {
     const max = Math.max(1, ...density);
     return density
@@ -376,7 +365,7 @@
     {/if}
     <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
       {@render controls()}
-      <label class="flex items-center gap-2">
+      <div class="flex items-center gap-2">
         <Icon name="Volume2" /><input
           type="range"
           min="0"
@@ -386,7 +375,8 @@
           bind:value={volume}
           class="w-16 accent-primary"
         />
-      </label>
+        <RangeValue label="Replay volume" value={volume} set={(n) => (volume = n)} />
+      </div>
     </div>
   </section>
 </div>
@@ -397,7 +387,6 @@
     flex-direction: column;
     min-width: 0;
     gap: 1rem;
-    min-height: max(39rem, calc(100dvh - 9rem));
     font-variant-numeric: tabular-nums;
   }
   .workspace-row {
@@ -406,22 +395,17 @@
     gap: 1rem;
     min-height: 19rem;
   }
-  /* The page header can wrap. Give the workspace only the remaining viewport
-     and let the page grow when the playfield and all channels cannot fit. */
-  @media (min-width: 1151px) and (min-height: 681px) {
-    :global(main):has(> .replay-workspace:not(.fullscreen)) {
-      display: flex;
-      flex-direction: column;
-      min-height: 100dvh;
-    }
-    :global(main) > .replay-workspace:not(.fullscreen) {
-      flex: 1 0 auto;
-      min-height: 0;
-    }
-    :global(main) > .replay-workspace:not(.fullscreen) .workspace-row {
-      flex-basis: auto;
-      min-height: clamp(14rem, 30dvh, 20rem);
-    }
+  /* Use the available width to size gameplay. Expanding linked windows or
+     input lanes can grow the page, but cannot take height from the canvas. */
+  .replay-workspace:not(.fullscreen) .workspace-row {
+    flex: none;
+    min-height: 0;
+  }
+  .replay-workspace:not(.fullscreen) .replay-stage {
+    align-self: center;
+    aspect-ratio: 16 / 9;
+    max-width: max(32rem, calc((100dvh - 24rem) * 16 / 9));
+    margin-inline: auto;
   }
   aside {
     contain: size;
@@ -507,6 +491,7 @@
     padding: 0;
   }
   .tape {
+    container-type: inline-size;
     display: grid;
     flex: none;
     min-width: 0;
@@ -635,9 +620,10 @@
     .workspace-row {
       display: contents;
     }
-    .replay-stage {
+    .replay-workspace:not(.fullscreen) .replay-stage {
       flex: none;
-      height: clamp(16rem, 52vh, 44rem);
+      width: 100%;
+      max-width: 100%;
     }
     .fullscreen .replay-stage {
       flex: 1;

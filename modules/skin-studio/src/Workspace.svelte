@@ -548,8 +548,10 @@
       {:else}
         <MediaControl
           label={stamp(p.time) + ' / ' + stamp(p.end)}
-          step={0.0001}
-          bind:value={() => p.time / p.end, (v) => p.seek(Number(v) * p.end)}
+          unit="time"
+          max={p.end}
+          step={1}
+          bind:value={() => p.time, (v) => p.seek(Number(v))}
         />
         <Layout kind="between">
           <Layout kind="row">

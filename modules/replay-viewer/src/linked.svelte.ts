@@ -1,5 +1,6 @@
 import type { Player } from './player.svelte';
 import { flagCode, identity, updateFlag } from './flags';
+import { adjacentIssue } from './review';
 import type { ComparisonView, Skin, Viewer, Beatmap, Replay, InstalledSkin } from './model';
 import { builtins, parseSkin } from './skin';
 import { message } from './player.svelte';
@@ -63,6 +64,8 @@ type Action = {
     | 'resume'
     | 'bye'
     | 'toggle'
+    | 'step'
+    | 'event'
     | 'alive'
     | 'volume'
     | 'seek';
@@ -441,6 +444,16 @@ export class Linked {
           break;
         case 'toggle':
           this.p.toggle();
+          break;
+        case 'step':
+          if (data.value === 1 || data.value === -1) this.p.step(data.value, slot.attempt);
+          break;
+        case 'event':
+          if (data.value !== 1 && data.value !== -1) break;
+          if (slot.attempt === 'b' && this.p.secondary) {
+            const event = adjacentIssue(this.p.secondMarkers, this.p.time, data.value);
+            if (event) this.p.seek(event.time);
+          } else this.p.moveEvent(data.value);
           break;
         case 'seek':
           if (Number.isFinite(data.value)) this.p.seek(data.value!);

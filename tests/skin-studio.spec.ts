@@ -190,6 +190,11 @@ for (const [host, url] of Object.entries({ toolbox: embedded, standalone })) {
     const split = page.getByRole('slider', { name: 'Comparison split' });
     await split.press('ArrowRight');
     await expect(split).toHaveValue('0.505');
+    const amount = page.getByLabel('Comparison split percentage');
+    await expect(amount).toHaveValue('50.5');
+    await amount.fill('67.5');
+    await amount.press('Enter');
+    await expect(split).toHaveValue('0.675');
     await button(page, 'Export skin').click();
     await button(page, 'Export .osk').click();
     await expect
@@ -624,7 +629,8 @@ test('ten concurrent previews across Toolbox, mixed clients, and one capacity fr
   await button(stable, 'Pause').click();
   await stable.getByRole('slider', { name: /Seek/ }).press('End');
   await picker(stable, 'Preview stage').selectOption('hud');
-  await expect(children[1]!.getByRole('slider', { name: /Seek/ })).toHaveValue('1');
+  const end = await stable.getByRole('slider', { name: 'Seek' }).getAttribute('max');
+  await expect(children[1]!.getByRole('slider', { name: 'Seek' })).toHaveValue(end!);
   await page.getByRole('link', { name: 'Back to Toolbox' }).click();
   await page.getByRole('link', { name: 'Open Replay Viewer' }).click();
   await button(page, 'Open replay').click();
@@ -729,12 +735,12 @@ test('detached Studio and Replay Viewer play, seek, mix and close independently 
   await expect.poll(async () => Number(await seek(studio).inputValue())).toBeGreaterThan(t);
   await button(viewer, 'Pause').click();
   await seek(viewer).press('End');
-  await expect(seek(viewer)).toHaveValue('1');
+  await expect(seek(viewer)).toHaveValue('180000');
   await expect(button(studio, 'Pause')).toBeVisible();
   await button(studio, 'Pause').click();
   await seek(studio).press('Home');
   await expect(seek(studio)).toHaveValue('0');
-  await expect(seek(viewer)).toHaveValue('1');
+  await expect(seek(viewer)).toHaveValue('180000');
   await picker(studio, 'Window skin').selectOption('builtin:2');
   await expect(studio.getByText(/Prism · Sunset/)).toBeVisible();
   await expect(viewer.getByText(/Afterglow · Toolbox Default/)).toBeVisible();
@@ -782,8 +788,9 @@ test('fifth popout controls its own skin and gain with synchronized stages and p
   await picker(page, 'Scene').selectOption('hud');
   await expect(picker(fifth, 'Preview stage')).toHaveValue('hud');
   await fifth.getByRole('slider', { name: /Seek/ }).press('End');
+  const duration = await fifth.getByRole('slider', { name: 'Seek' }).getAttribute('max');
   for (const child of children)
-    await expect(child.getByRole('slider', { name: /Seek/ })).toHaveValue('1');
+    await expect(child.getByRole('slider', { name: 'Seek' })).toHaveValue(duration!);
   await picker(fifth, 'Window skin').selectOption('original');
   await expect(fifth.getByText(/Working preview · osu!lazer/)).toBeVisible();
   await expect(picker(fifth, 'Preview stage').locator('option[value="mods"]')).toHaveCount(0);

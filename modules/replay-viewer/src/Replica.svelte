@@ -3,9 +3,8 @@
   import { applyReplicaFlag } from './flags';
   import { onMount, type Snippet } from 'svelte';
   import {
-    Layout,
-    Button,
-    MediaControl,
+    PreviewWindow,
+    ReplayTransport,
     PreviewFrame,
     Note,
     Select,
@@ -14,7 +13,7 @@
   import { paint } from './paint';
   import { channelName, type Payload } from './linked.svelte';
   import type { Skin, Beatmap, Replay } from './model';
-  import { adjacentIssue, nearby, stamp } from './review';
+  import { stamp } from './review';
   let {
     stage,
   }: {
@@ -87,15 +86,11 @@
   let version = 0;
   const quality = $derived(tick?.quality ?? 1);
   const issues = $derived(map?.issues ?? []);
-  const firstIssue = $derived(
-    Math.max(0, Math.min(issues.length - 6, nearby(issues, tick?.time ?? 0) - 2)),
+  const lastFrame = $derived(
+    Math.max(map?.replay.frames.at(-1)?.[0] ?? 0, map?.second?.frames.at(-1)?.[0] ?? 0),
   );
-  function seekTo(time: number) {
-    channel.postMessage({ session, type: 'seek', value: time });
-  }
-  function seekEvent(direction: number) {
-    const event = adjacentIssue(issues, tick?.time ?? 0, direction);
-    if (event) seekTo(event.time);
+  function command(type: 'seek' | 'step' | 'event' | 'volume' | 'toggle', value?: number) {
+    channel.postMessage({ session, type, value });
   }
   const skinTitle = $derived(
     selection && !['main', 'reference'].includes(selection.source)
@@ -213,68 +208,54 @@
   });
 </script>
 
-<Layout kind="inset">
-  {#if map && tick}
-    <Layout kind="between">
-      <strong>{map.map.title} · {skinTitle ?? skin?.name ?? 'Loading skin…'}</strong>
-      <Layout kind="row">
-        {#if roster?.attempts.length}
-          <Select
-            label="Window replay"
-            compact
-            options={roster.attempts}
-            bind:value={() => roster!.attempt, (v) => send('attempt', v)}
-          />
-        {/if}
-        {#if selection && choices.length}
-          <Select
-            label="Window skin"
-            compact
-            options={choices}
-            disabled={selection.busy}
-            bind:value={() => selection!.source, (value) => send('choose', value)}
-          />
-        {/if}
-        {#if stage && tick.scene}
-          <Select
-            label="Preview stage"
-            compact
-            options={stageOptions}
-            bind:value={() => scene, choose}
-          />
-          <Checkbox
-            label="Sync stage"
-            bind:checked={
-              () => together,
-              (value) => {
-                selected = scene;
-                together = value;
-              }
-            }
-          />
-        {/if}
-      </Layout>
-      <Button onclick={() => channel.postMessage({ session, type: 'toggle' })}>
-        {tick.rate ? 'Pause' : 'Play'}
-      </Button>
-    </Layout>
-    {#if !tick.scene && !map.second}
-      <Note>
-        {map.replay.player} · {tick.time > map.replay.frames.at(-1)![0]
-          ? 'Replay ended'
-          : map.replay.auto
-            ? 'Generated inputs'
-            : map.replay.lifeGraph?.length
-              ? 'Recorded inputs'
-              : 'Recorded inputs · HP unavailable'}
-      </Note>
-    {/if}
-    {#if selection?.problem}<Note live>{selection.problem}</Note>{/if}
-    {#if tick.scene}<Note live>
-        {skin?.proposed
+{#if map && tick}
+  <PreviewWindow
+    title={map.map.title + ' · ' + (skinTitle ?? skin?.name ?? 'Loading skin…')}
+    status={selection?.problem ||
+      (tick.scene
+        ? skin?.proposed
           ? 'Preview only · ' + skin.proposed
-          : 'Working preview · ' + (stable ? 'osu!stable' : 'osu!lazer')}
-      </Note>{/if}
+          : 'Working preview · ' + (stable ? 'osu!stable' : 'osu!lazer')
+        : undefined)}
+    fixed={!!fixed}
+  >
+    {#snippet pickers()}
+      {#if roster?.attempts.length}
+        <Select
+          label="Window replay"
+          compact
+          options={roster.attempts}
+          bind:value={() => roster!.attempt, (v) => send('attempt', v)}
+        />
+      {/if}
+      {#if selection && choices.length}
+        <Select
+          label="Window skin"
+          compact
+          options={choices}
+          disabled={selection.busy}
+          bind:value={() => selection!.source, (value) => send('choose', value)}
+        />
+      {/if}
+      {#if stage && tick?.scene}
+        <Select
+          label="Preview stage"
+          compact
+          options={stageOptions}
+          bind:value={() => scene, choose}
+        />
+        <Checkbox
+          label="Sync stage"
+          bind:checked={
+            () => together,
+            (value) => {
+              selected = scene;
+              together = value;
+            }
+          }
+        />
+      {/if}
+    {/snippet}
     {#if stage && fixed && skin}
       {@render stage({
         skin,
@@ -298,44 +279,22 @@
         background={map.background}
         bind:canvas
       />{/if}
-    <Layout kind="duo">
-      <MediaControl
-        label={'Seek · ' + stamp(tick.time)}
-        bind:value={() => tick!.time / tick!.end, (v) => seekTo(Number(v) * tick!.end)}
-        step={0.0001}
+    {#snippet controls()}
+      <ReplayTransport
+        playing={!!tick!.rate}
+        auto={map!.replay.auto}
+        position={tick!.time}
+        duration={tick!.end}
+        format={stamp}
+        markers={issues}
+        seek={(n) => command('seek', n)}
+        volume={{ value: tick!.gain, set: (n) => command('volume', n) }}
+        toggle={() => command('toggle')}
+        step={(dir) => command('step', dir)}
+        previous={tick!.time > 0}
+        next={tick!.time < lastFrame}
+        move={(dir) => command('event', dir)}
       />
-      <MediaControl
-        label="Window hitsounds"
-        bind:value={
-          () => tick!.gain,
-          (v) => channel.postMessage({ session, type: 'volume', value: Number(v) })
-        }
-      />
-    </Layout>
-    {#if !tick.scene && issues.length}
-      <section aria-label="Replay events">
-        <Layout kind="tight">
-          <Layout kind="between">
-            <strong>Replay events</strong>
-            <Layout kind="row">
-              <Button size="sm" variant="ghost" onclick={() => seekEvent(-1)}>Prev event</Button>
-              <Button size="sm" variant="ghost" onclick={() => seekEvent(1)}>Next event</Button>
-            </Layout>
-          </Layout>
-          <Layout kind="row">
-            {#each issues.slice(firstIssue, firstIssue + 6) as event, i (firstIssue + i)}
-              <Button
-                size="sm"
-                variant="outline"
-                aria-pressed={Math.abs(event.time - tick.time) < 0.001}
-                onclick={() => seekTo(event.time)}
-              >
-                {event.name} · {stamp(event.time)}
-              </Button>
-            {/each}
-          </Layout>
-        </Layout>
-      </section>
-    {/if}
-  {:else}<Note live>{problem || 'Linking to replay…'}</Note>{/if}
-</Layout>
+    {/snippet}
+  </PreviewWindow>
+{:else}<Note live>{problem || 'Linking to replay…'}</Note>{/if}

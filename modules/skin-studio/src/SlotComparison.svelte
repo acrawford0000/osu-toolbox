@@ -136,15 +136,15 @@
       </Button>
       <MediaControl
         label={'Frame ' + (frame + 1) + ' / ' + count}
-        showValue={false}
-        min={0}
-        max={count - 1}
+        unit="frame"
+        min={1}
+        max={count}
         step={1}
         bind:value={
-          () => frame,
+          () => frame + 1,
           (v) => {
             override = false;
-            frame = Number(v);
+            frame = Number(v) - 1;
           }
         }
       />
