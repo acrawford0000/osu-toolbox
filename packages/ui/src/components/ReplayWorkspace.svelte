@@ -16,6 +16,10 @@
     canvas = $bindable(),
     side,
     controls,
+    timelineAction,
+    timelineOnly = false,
+    hideTimeline = false,
+    hideSide = false,
     overlay,
     fullActions,
     background = '',
@@ -44,6 +48,10 @@
     canvas?: HTMLCanvasElement;
     side?: Snippet;
     controls: Snippet;
+    timelineAction?: Snippet;
+    hideTimeline?: boolean;
+    hideSide?: boolean;
+    timelineOnly?: boolean;
     overlay?: Snippet;
     fullActions?: Snippet;
     background?: string;
@@ -139,246 +147,253 @@
 <div
   bind:this={outer}
   data-view={mode}
-  class={['replay-workspace', full && 'fullscreen', skinHud && 'skin-hud']}
+  class={['replay-workspace', hideTimeline && 'roomy', full && 'fullscreen', skinHud && 'skin-hud']}
 >
-  <div class="workspace-row">
-    <div class="replay-stage">
-      {#if background}<img src={background} alt="" style:opacity={1 - dim} />{/if}
-      <canvas bind:this={canvas} aria-label="Replay playfield"></canvas>
-      <div
-        class="absolute inset-3 flex flex-col justify-between gap-2 pointer-events-none sm:inset-4"
-      >
-        {#if !skinHud}<div class="flex items-start justify-between gap-2">
-            <div class="hud">
-              <Icon name={playing ? 'Play' : 'Pause'} size={14} />{playing ? 'Playing' : 'Paused'}
+  {#if !timelineOnly}<div class="workspace-row">
+      <div class="replay-stage">
+        {#if background}<img src={background} alt="" style:opacity={1 - dim} />{/if}
+        <canvas bind:this={canvas} aria-label="Replay playfield"></canvas>
+        <div
+          class="absolute inset-3 flex flex-col justify-between gap-2 pointer-events-none sm:inset-4"
+        >
+          {#if !skinHud}<div class="flex items-start justify-between gap-2">
+              <div class="hud">
+                <Icon name={playing ? 'Play' : 'Pause'} size={14} />{playing ? 'Playing' : 'Paused'}
+              </div>
+              {@render overlay?.()}
+            </div>{/if}
+          <div class={skinHud ? 'flex justify-end mt-auto' : 'flex items-end justify-between'}>
+            {#if !skinHud}<div class="hud">{format(position)}</div>{/if}
+            {#if !skinHud && (mode === 'theater' || full) && markers[selected] !== undefined}
+              {@const marker = markers[selected]!}
+              {@const distance = Math.round(marker.time - position)}
+              <div class="hud text-center">
+                Estimated {marker.name.toLowerCase()}
+                {distance >= 0 ? 'in ' + distance + ' ms' : -distance + ' ms ago'}
+              </div>
+            {/if}
+            <div class="hud pointer-events-auto">
+              {#if full && fullActions}{@render fullActions()}{/if}
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={full ? 'Exit full screen' : 'Full screen'}
+                onclick={fullscreen}
+              >
+                <Icon name="Maximize2" />
+              </Button>
             </div>
-            {@render overlay?.()}
-          </div>{/if}
-        <div class={skinHud ? 'flex justify-end mt-auto' : 'flex items-end justify-between'}>
-          {#if !skinHud}<div class="hud">{format(position)}</div>{/if}
-          {#if !skinHud && (mode === 'theater' || full) && markers[selected] !== undefined}
-            {@const marker = markers[selected]!}
-            {@const distance = Math.round(marker.time - position)}
-            <div class="hud text-center">
-              Estimated {marker.name.toLowerCase()}
-              {distance >= 0 ? 'in ' + distance + ' ms' : -distance + ' ms ago'}
-            </div>
-          {/if}
-          <div class="hud pointer-events-auto">
-            {#if full && fullActions}{@render fullActions()}{/if}
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={full ? 'Exit full screen' : 'Full screen'}
-              onclick={fullscreen}
-            >
-              <Icon name="Maximize2" />
-            </Button>
           </div>
         </div>
       </div>
-    </div>
-    {#if side && mode !== 'theater' && !full}<aside
-        aria-label={mode === 'study' ? 'Replay inspector' : 'Replay comparison'}
-      >
-        {@render side()}
-      </aside>{/if}
-  </div>
-  <section aria-label="Replay timeline" class={['tape', { compact }]}>
-    {#if mode !== 'theater' && !full && !compact}
-      <div class="flex flex-wrap justify-between items-center gap-2 text-xs text-muted-foreground">
-        <div class="flex flex-wrap items-center gap-3">
-          <strong class="text-foreground text-sm">Replay timeline</strong>{summary}
-        </div>
-        <span>
-          {waveform ? 'Waveform' : 'Object density'} · {format(duration - position)} remaining
-        </span>
-      </div>
-    {/if}
-    <div class="flex items-center gap-3">
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-expanded={!compact}
-        aria-label={compact ? 'Expand timeline' : 'Collapse timeline'}
-        title={compact ? 'Expand timeline' : 'Collapse timeline'}
-        onclick={() => (compact = !compact)}
-      >
-        <Icon name={compact ? 'ChevronDown' : 'ChevronUp'} />
-      </Button>
-      <div class="min-w-0 flex-1">
-        <div
-          bind:clientWidth={railWidth}
-          class={['relative seek-wrapper', { marked: visible.length > 0, breaks: hasBreaks }]}
+      {#if side && !hideSide && mode !== 'theater' && !full}<aside
+          aria-label={mode === 'study' ? 'Replay inspector' : 'Replay comparison'}
         >
-          {#if compact}
-            <div class="rail">
-              <div class="h-full rounded-full bg-primary" style:width={progress + '%'}></div>
-            </div>
-          {:else}
-            <svg
-              class="absolute inset-0 h-full w-full text-muted-foreground/60"
-              aria-hidden="true"
-              viewBox="0 0 1200 44"
-              preserveAspectRatio="none"
-            >
-              <defs>
-                <clipPath id="played"><rect x="0" width={progress * 12} height="44" /></clipPath>
-              </defs>
-              <path stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d={plot} />
-              <path
-                class="text-primary"
-                stroke="currentColor"
-                stroke-width="2.4"
-                stroke-linecap="round"
-                d={plot}
-                clip-path="url(#played)"
-              />
-            </svg>
-          {/if}
-          {#if loopStart !== undefined}<div
-              class={['absolute h-full border-l-2 border-success', looping && 'bg-success/20']}
-              style:left={(loopStart / duration) * 100 + '%'}
-              style:width={(((loopEnd ?? loopStart) - loopStart) / duration) * 100 + '%'}
-            ></div>{/if}
-          {#if loopEnd !== undefined}<div
-              class="absolute h-full border-r-2 border-success"
-              style:left={(loopEnd / duration) * 100 + '%'}
-            ></div>{/if}
-          <div class="needle" style:left={progress + '%'}></div>
-          <input
-            type="range"
-            class="seek"
-            aria-label="Replay position"
-            aria-valuetext={format(position)}
-            min="0"
-            max={duration}
-            step="1"
-            value={position}
-            onpointerdown={(e) => {
-              if (e.button === 0) {
-                dragging = true;
-                scrub(true);
-              }
-            }}
-            oninput={(e) => seek(e.currentTarget.valueAsNumber)}
-            onkeydown={(e) => {
-              if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-                e.preventDefault();
-                seek(position + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 1000 : 10));
-              }
-            }}
-          />
-          {#each visible as group (group[0])}
-            {@const first = group[0]!}
-            {@const active = group.indexOf(selected)}
-            {@const current = active >= 0}
-            {@const next =
-              current &&
-              active < group.length - 1 &&
-              lastJump?.markers === markers &&
-              lastJump.index === selected
-                ? group[active + 1]!
-                : first}
-            {@const marker = markers[next]!}
-            {@const isBreak = marker.kind === 'break'}
-            {@const hint =
-              'Estimated ' +
-              marker.name.toLowerCase() +
-              ' at ' +
-              format(marker.time) +
-              (group.length > 1
-                ? ' · Click to cycle through ' + group.length + (isBreak ? ' breaks' : ' misses')
-                : '')}
-            <Button
-              variant="secondary"
-              size="icon-sm"
-              class={[
-                'absolute size-4.5 -translate-x-1/2 border rounded-sm bg-card aria-pressed:text-background',
-                isBreak
-                  ? 'top-0 border-warning text-warning aria-pressed:bg-warning'
-                  : [
-                      'bottom-0 border-destructive text-destructive aria-pressed:bg-destructive',
-                      !compact && 'translate-y-1/3',
-                    ],
-              ]}
-              style={'left:' + (markers[first]!.time / duration) * 100 + '%'}
-              aria-pressed={current}
-              tabindex={current ? 0 : -1}
-              aria-label={hint}
-              title={hint}
-              onclick={() => {
-                const index = next;
-                lastJump = { index, markers };
-                jump(index);
-              }}
-            >
-              <Icon name={isBreak ? 'TriangleAlert' : 'X'} size={14} />
-              {#if group.length > 1}<span
-                  aria-hidden="true"
-                  class={[
-                    'absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-1 ring-card',
-                    isBreak ? 'bg-warning' : 'bg-destructive',
-                  ]}
-                ></span>{/if}
-            </Button>
-          {/each}
-        </div>
-        {#if !compact}<div class="mt-2 flex justify-between text-[11px] text-muted-foreground">
-            {#each [0, 1, 2, 3, 4, 5, 6] as tick (tick)}<span>
-                {format((tick * duration) / 6, duration < 6000)}
-              </span>{/each}
-          </div>{/if}
-      </div>
+          {@render side()}
+        </aside>{/if}
     </div>
-    {#if lanes.length && !full}
-      <div class="lane-grid border-t pt-2" role="group" aria-label="Inputs · 4 seconds">
-        <div class="flex flex-wrap items-center gap-x-2 text-muted-foreground">
-          <span>Inputs · 4s</span>
-          {#each slots as [slot, color] (slot)}
-            <span class="inline-flex items-center gap-1 text-foreground">
-              <i class="size-2 rounded-sm" style:background={color}></i>{slot}
-            </span>
-          {/each}
+  {/if}
+  {#if !hideTimeline}
+    <section aria-label="Replay timeline" class={['tape', { compact }]}>
+      {#if mode !== 'theater' && !full && !compact}
+        <div
+          class="flex flex-wrap justify-between items-center gap-2 text-xs text-muted-foreground"
+        >
+          <div class="flex flex-wrap items-center gap-3">
+            <strong class="text-foreground text-sm">Replay timeline</strong>{summary}
+          </div>
+          <span class="flex items-center gap-2">
+            {waveform ? 'Waveform' : 'Object density'} · {format(duration - position)} remaining
+            {@render timelineAction?.()}
+          </span>
         </div>
-        <div class="flex justify-between text-muted-foreground">
-          <span>{format(position - 2000)}</span><strong class="text-primary">
-            {format(position)}
-          </strong><span>{format(position + 2000)}</span>
-        </div>
-        {#each groups as [channel, tracks] (channel)}
-          {@const label = [...new Set(tracks.map((t) => t.label))].join(' / ')}
-          <span class="truncate">{label}</span>
-          <div class="lane" role="group" aria-label={label}>
-            {#each tracks as lane (lane.slot)}
-              <div class="track" role="group" aria-label={lane.slot + ' · ' + lane.label}>
-                {#each lane.segments as bar (bar.start)}<i
-                    style:background={lane.color}
-                    style:left={bar.start + '%'}
-                    style:width={bar.end - bar.start + '%'}
-                  ></i>{/each}
+      {/if}
+      <div class="flex items-center gap-3">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-expanded={!compact}
+          aria-label={compact ? 'Expand timeline' : 'Collapse timeline'}
+          title={compact ? 'Expand timeline' : 'Collapse timeline'}
+          onclick={() => (compact = !compact)}
+        >
+          <Icon name={compact ? 'ChevronDown' : 'ChevronUp'} />
+        </Button>
+        {#if compact || mode === 'theater' || full}{@render timelineAction?.()}{/if}
+        <div class="min-w-0 flex-1">
+          <div
+            bind:clientWidth={railWidth}
+            class={['relative seek-wrapper', { marked: visible.length > 0, breaks: hasBreaks }]}
+          >
+            {#if compact}
+              <div class="rail">
+                <div class="h-full rounded-full bg-primary" style:width={progress + '%'}></div>
               </div>
+            {:else}
+              <svg
+                class="absolute inset-0 h-full w-full text-muted-foreground/60"
+                aria-hidden="true"
+                viewBox="0 0 1200 44"
+                preserveAspectRatio="none"
+              >
+                <defs>
+                  <clipPath id="played"><rect x="0" width={progress * 12} height="44" /></clipPath>
+                </defs>
+                <path stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d={plot} />
+                <path
+                  class="text-primary"
+                  stroke="currentColor"
+                  stroke-width="2.4"
+                  stroke-linecap="round"
+                  d={plot}
+                  clip-path="url(#played)"
+                />
+              </svg>
+            {/if}
+            {#if loopStart !== undefined}<div
+                class={['absolute h-full border-l-2 border-success', looping && 'bg-success/20']}
+                style:left={(loopStart / duration) * 100 + '%'}
+                style:width={(((loopEnd ?? loopStart) - loopStart) / duration) * 100 + '%'}
+              ></div>{/if}
+            {#if loopEnd !== undefined}<div
+                class="absolute h-full border-r-2 border-success"
+                style:left={(loopEnd / duration) * 100 + '%'}
+              ></div>{/if}
+            <div class="needle" style:left={progress + '%'}></div>
+            <input
+              type="range"
+              class="seek"
+              aria-label="Replay position"
+              aria-valuetext={format(position)}
+              min="0"
+              max={duration}
+              step="1"
+              value={position}
+              onpointerdown={(e) => {
+                if (e.button === 0) {
+                  dragging = true;
+                  scrub(true);
+                }
+              }}
+              oninput={(e) => seek(e.currentTarget.valueAsNumber)}
+              onkeydown={(e) => {
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                  e.preventDefault();
+                  seek(position + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 1000 : 10));
+                }
+              }}
+            />
+            {#each visible as group (group[0])}
+              {@const first = group[0]!}
+              {@const active = group.indexOf(selected)}
+              {@const current = active >= 0}
+              {@const next =
+                current &&
+                active < group.length - 1 &&
+                lastJump?.markers === markers &&
+                lastJump.index === selected
+                  ? group[active + 1]!
+                  : first}
+              {@const marker = markers[next]!}
+              {@const isBreak = marker.kind === 'break'}
+              {@const hint =
+                'Estimated ' +
+                marker.name.toLowerCase() +
+                ' at ' +
+                format(marker.time) +
+                (group.length > 1
+                  ? ' · Click to cycle through ' + group.length + (isBreak ? ' breaks' : ' misses')
+                  : '')}
+              <Button
+                variant="secondary"
+                size="icon-sm"
+                class={[
+                  'absolute size-4.5 -translate-x-1/2 border rounded-sm bg-card aria-pressed:text-background',
+                  isBreak
+                    ? 'top-0 border-warning text-warning aria-pressed:bg-warning'
+                    : [
+                        'bottom-0 border-destructive text-destructive aria-pressed:bg-destructive',
+                        !compact && 'translate-y-1/3',
+                      ],
+                ]}
+                style={'left:' + (markers[first]!.time / duration) * 100 + '%'}
+                aria-pressed={current}
+                tabindex={current ? 0 : -1}
+                aria-label={hint}
+                title={hint}
+                onclick={() => {
+                  const index = next;
+                  lastJump = { index, markers };
+                  jump(index);
+                }}
+              >
+                <Icon name={isBreak ? 'TriangleAlert' : 'X'} size={14} />
+                {#if group.length > 1}<span
+                    aria-hidden="true"
+                    class={[
+                      'absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-1 ring-card',
+                      isBreak ? 'bg-warning' : 'bg-destructive',
+                    ]}
+                  ></span>{/if}
+              </Button>
             {/each}
           </div>
-        {/each}
+          {#if !compact}<div class="mt-2 flex justify-between text-[11px] text-muted-foreground">
+              {#each [0, 1, 2, 3, 4, 5, 6] as tick (tick)}<span>
+                  {format((tick * duration) / 6, duration < 6000)}
+                </span>{/each}
+            </div>{/if}
+        </div>
       </div>
-    {/if}
-    <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-      {@render controls()}
-      <div class="flex items-center gap-2">
-        <Icon name="Volume2" /><input
-          type="range"
-          min="0"
-          max="1"
-          step="0.01"
-          aria-label="Replay volume"
-          bind:value={volume}
-          class="w-16 accent-primary"
-        />
-        <RangeValue label="Replay volume" value={volume} set={(n) => (volume = n)} />
+      {#if lanes.length && !full}
+        <div class="lane-grid border-t pt-2" role="group" aria-label="Inputs · 4 seconds">
+          <div class="flex flex-wrap items-center gap-x-2 text-muted-foreground">
+            <span>Inputs · 4s</span>
+            {#each slots as [slot, color] (slot)}
+              <span class="inline-flex items-center gap-1 text-foreground">
+                <i class="size-2 rounded-sm" style:background={color}></i>{slot}
+              </span>
+            {/each}
+          </div>
+          <div class="flex justify-between text-muted-foreground">
+            <span>{format(position - 2000)}</span><strong class="text-primary">
+              {format(position)}
+            </strong><span>{format(position + 2000)}</span>
+          </div>
+          {#each groups as [channel, tracks] (channel)}
+            {@const label = [...new Set(tracks.map((t) => t.label))].join(' / ')}
+            <span class="truncate">{label}</span>
+            <div class="lane" role="group" aria-label={label}>
+              {#each tracks as lane (lane.slot)}
+                <div class="track" role="group" aria-label={lane.slot + ' · ' + lane.label}>
+                  {#each lane.segments as bar (bar.start)}<i
+                      style:background={lane.color}
+                      style:left={bar.start + '%'}
+                      style:width={bar.end - bar.start + '%'}
+                    ></i>{/each}
+                </div>
+              {/each}
+            </div>
+          {/each}
+        </div>
+      {/if}
+      <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        {@render controls()}
+        <div class="flex items-center gap-2">
+          <Icon name="Volume2" /><input
+            type="range"
+            min="0"
+            max="1"
+            step="0.01"
+            aria-label="Replay volume"
+            bind:value={volume}
+            class="w-16 accent-primary"
+          />
+          <RangeValue label="Replay volume" value={volume} set={(n) => (volume = n)} />
+        </div>
       </div>
-    </div>
-  </section>
+    </section>
+  {/if}
 </div>
 
 <style>
@@ -406,6 +421,9 @@
     aspect-ratio: 16 / 9;
     max-width: max(32rem, calc((100dvh - 24rem) * 16 / 9));
     margin-inline: auto;
+  }
+  .replay-workspace.roomy:not(.fullscreen) .replay-stage {
+    max-width: max(32rem, calc((100dvh - 15rem) * 16 / 9));
   }
   aside {
     contain: size;

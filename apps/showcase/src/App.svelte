@@ -3,6 +3,8 @@
     AppShell,
     MediaControl,
     ReplayWorkspace,
+    InputLights,
+    WaveformAlign,
     PreviewWindow,
     ReplayTransport,
     Brand,
@@ -138,6 +140,22 @@
       >
         {#snippet controls()}<Button onclick={() => (demoTime = 0)}>Restart</Button>{/snippet}
       </ReplayWorkspace>
+      <InputLights
+        items={[
+          { label: 'Don L', active: true },
+          { label: 'Rim R', active: false },
+        ]}
+      />
+      <WaveformAlign
+        a={[0, 1, 0, 0.4, 0]}
+        b={[0, 0, 1, 0, 0.4]}
+        position={4000}
+        duration={10000}
+        initial={0}
+        suggestion={2000}
+        apply={(v) => (demoTime = Math.max(0, 4 + v / 1000))}
+        cancel={() => (demoTime = 4)}
+      />
       <PreviewWindow title="Linked preview" embedded>
         {#snippet pickers()}<span>Current skin</span>{/snippet}
         <p>Playback area</p>

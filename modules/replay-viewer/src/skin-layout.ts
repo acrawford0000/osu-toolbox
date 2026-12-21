@@ -97,6 +97,7 @@ export type LegacySkin = {
   layeredSounds: boolean;
   sliderBorder?: string;
   sliderTrack?: string;
+  hyperDashFruit?: string;
   inputOverlayText?: string;
   songSelectActiveText?: string;
   songSelectInactiveText?: string;
@@ -242,6 +243,7 @@ export function readLegacy(ini: string): LegacySkin {
     layeredSounds: general.get('layeredhitsounds') !== '0',
     sliderBorder: cssColor(general.get('sliderborder')),
     sliderTrack: cssColor(general.get('slidertrackoverride')),
+    hyperDashFruit: cssColor(general.get('hyperdashfruit')),
     inputOverlayText: cssColor(general.get('inputoverlaytext')),
     songSelectActiveText: cssColor(general.get('songselectactivetext')),
     songSelectInactiveText: cssColor(general.get('songselectinactivetext')),

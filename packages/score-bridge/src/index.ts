@@ -199,8 +199,8 @@ function replayBridge(studio: boolean): Viewer {
     locate: (hash, mode) => invoke('viewer_locate', { studio, hash, mode }),
     media: (hash, kind) => bytes('viewer_media', { hash, kind }),
     sameAudio: (first, second) => invoke('viewer_same_audio', { first, second }),
-    waveform: (hash, duration, offset) =>
-      invoke('viewer_waveform', { studio, hash, duration, offset }),
+    waveform: (hash, duration, offset, alignment) =>
+      invoke('viewer_waveform', { studio, hash, duration, offset, alignment }),
     attempts: (hash) =>
       isTauri() ? invoke('viewer_attempts', { hash: hash ?? null }) : Promise.resolve([]),
   };

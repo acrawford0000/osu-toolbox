@@ -638,7 +638,7 @@ fn same_audio(
     Ok(signature(read(second)?) == Some(first_audio))
 }
 
-/// Compute 300 chart-aligned peaks on demand from the same track used for playback.
+/// Compute the normal 300 peaks or a bounded high-resolution alignment envelope.
 ///
 /// # Errors
 /// Rejects missing or unsupported audio, exhausted decoding budgets and superseded requests.
@@ -648,6 +648,7 @@ pub async fn viewer_waveform(
     hash: Revision,
     duration: f64,
     offset: f64,
+    alignment: Option<bool>,
     studio: Option<bool>,
 ) -> Reply<Vec<f32>> {
     let generation = window
@@ -666,7 +667,12 @@ pub async fn viewer_waveform(
             return Err(CANCELLED);
         }
         let bytes = media_bytes(state, window, &hash, MediaKind::Audio)?;
-        let peaks = verifier_core::waveform(bytes, duration, offset, &cancelled);
+        let peaks = if alignment == Some(true) {
+            let buckets = (duration / 10.).ceil().clamp(300., 60_000.) as usize;
+            verifier_core::waveform_peaks(bytes, duration, offset, buckets, &cancelled)
+        } else {
+            verifier_core::waveform(bytes, duration, offset, &cancelled)
+        };
         if cancelled() {
             return Err(CANCELLED);
         }

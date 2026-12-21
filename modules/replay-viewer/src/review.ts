@@ -78,22 +78,27 @@ export function compatible(
   b: Replay,
   other?: Beatmap | null,
   inSet = false,
+  flexible = false,
 ) {
   if (a.hash.toLowerCase() !== b.hash.toLowerCase()) {
     if (
       !other ||
       (!inSet &&
+        !flexible &&
         !(map.beatmapSetId && map.beatmapSetId > 0 && map.beatmapSetId === other.beatmapSetId))
     )
       return 'Choose the same difficulty and map revision, or an installed difficulty from this mapset.';
-    if (map.offset !== other.offset)
+    if (!flexible && map.offset !== other.offset)
       return 'These difficulties need the same audio file and timing offset for synchronized playback.';
-    if (a.mode !== b.mode) return 'Choose a replay in the same game mode.';
+    if (a.mode !== b.mode && !inSet && !flexible) return 'Choose a replay in the same game mode.';
     if (!fixedGeometry(a) || !fixedGeometry(b))
       return 'Choose replays with fixed rates and supported mods.';
     return '';
   }
-  if (a.mode !== b.mode) return 'Choose a replay in the same game mode.';
+  if (a.mode !== b.mode)
+    return (inSet || flexible) && fixedGeometry(a) && fixedGeometry(b)
+      ? ''
+      : 'Choose a replay in the same game mode.';
   const x = playfield(map, a),
     y = playfield(map, b);
   if (
@@ -117,10 +122,18 @@ export function stamp(t: number, precise = true) {
 }
 // OsuReplayFrame.ToLegacy stores logical button actions for lazer scores.
 // Those bits cannot identify the physical keyboard or mouse button used.
-export function keys(f: Frame | null, r: Replay) {
+export function keys(f: Frame | null, r: Replay, index?: number) {
   if (!f) return 0;
   if (r.mode === 3) return f[1] | 0;
-  if (r.mode === 2) return f[3] === 1 ? 1 : 0;
+  if (r.mode === 2) {
+    // Legacy Catch records the target position and dash. As in lazer,
+    // assign direction to the interval leading into the next position.
+    const i = index ?? frameIndex(r.frames, f[0]);
+    const start = r.frames[i],
+      next = r.frames[i + 1];
+    const delta = start && next && next[0] > start[0] ? next[1] - start[1] : 0;
+    return (f[3] === 1 ? 1 : 0) | (delta < 0 ? 2 : delta > 0 ? 4 : 0);
+  }
   if (r.mode === 0) {
     const mask = f[3];
     if (r.version >= 30_000_000) return (mask & 5 ? 1 : 0) | (mask & 10 ? 2 : 0);
@@ -133,7 +146,7 @@ export function labels(r: Replay, map: Beatmap) {
     case 1:
       return ['Don L', 'Rim L', 'Don R', 'Rim R'];
     case 2:
-      return ['Dash'];
+      return ['Dash', 'Left', 'Right'];
     case 3:
       return Array.from({ length: playfield(map, r).columns }, (_, i) => String(i + 1));
     default:
@@ -723,7 +736,7 @@ export function segments(r: Replay, time: number, count: number) {
   for (let i = first; i < Math.min(frames.length - 1, first + 4000); i++) {
     const f = frames[i]!;
     if (f[0] > time + 2000) break;
-    const mask = keys(f, r);
+    const mask = keys(f, r, i);
     const from = clamp((f[0] - start) / 4000) * 100,
       to = clamp((frames[i + 1]![0] - start) / 4000) * 100;
     if (to <= from) continue;

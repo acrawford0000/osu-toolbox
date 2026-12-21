@@ -9,7 +9,7 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "portable"
-capabilities = { mapset-verification-cached = "verifier_core::verify_with_ratings", mapset-verification = "verifier_core::verify", editor-time = "verifier_core::timestamp", waveform = "verifier_core::waveform", skin-sample = "verifier_core::valid_skin_sample", skin-sound-wave = "verifier_core::skin_sound_wave" }
+capabilities = { mapset-verification-cached = "verifier_core::verify_with_ratings", mapset-verification = "verifier_core::verify", editor-time = "verifier_core::timestamp", waveform = "verifier_core::waveform", waveform-peaks = "verifier_core::waveform_peaks", skin-sample = "verifier_core::valid_skin_sample", skin-sound-wave = "verifier_core::skin_sound_wave" }
 keywords = ["mapper", "timing", "verification", "beatmap", "diagnostics", "mapset", "osu","audio","skin","waveform","hitsound"]
 
 [dependencies]

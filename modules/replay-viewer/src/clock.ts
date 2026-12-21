@@ -2,7 +2,7 @@ import type { Beatmap, Replay } from './model.ts';
 import { clamp } from './playfield.ts';
 
 const endTimes = new WeakMap<Beatmap, number>();
-function lastEnd(map: Beatmap) {
+export function lastEnd(map: Beatmap) {
   let end = endTimes.get(map);
   if (end === undefined) {
     end = map.objects.reduce((latest, object) => Math.max(latest, object.end), 0);

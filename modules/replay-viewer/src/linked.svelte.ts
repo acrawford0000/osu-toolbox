@@ -28,6 +28,8 @@ export type Payload =
     }
   | {
       type: 'tick';
+      chartOffset: number;
+      secondOffset: number;
       flag: string;
       secondFlag: string;
       scene?: string;
@@ -112,12 +114,13 @@ type Slot = {
   sentSecond?: Replay | null;
   sentSkin?: Skin;
   sentBackground?: string;
+  offset?: number;
   last?: number;
   time?: number;
   rate?: number;
 };
 // Studio and Viewer live in the same host. Only capacity is shared.
-const capacity = $state({ used: 0 });
+export const capacity = $state({ used: 0 });
 const maximumPreviews = 10;
 export class Linked {
   full = $derived(capacity.used >= maximumPreviews);
@@ -217,6 +220,7 @@ export class Linked {
       const values = [
         p.map,
         p.secondMap,
+        p.secondOffset,
         p.reference,
         p.replay,
         flagCode(p.replay),
@@ -281,11 +285,12 @@ export class Linked {
           replay,
           second,
           background: p.background,
-          issues: this.scene ? [] : soloB ? p.secondMarkers : p.markers,
+          issues: this.scene ? [] : soloB ? p.chartMarkers : p.markers,
         });
         slot.sentReplay = replay;
         slot.sentMap = map;
         slot.sentSecond = second;
+
         slot.sentBackground = p.background;
       }
       const skin =
@@ -298,6 +303,7 @@ export class Linked {
       if (
         !force &&
         !changed &&
+        slot.offset === p.secondOffset &&
         rate &&
         slot.rate === rate &&
         slot.last &&
@@ -305,11 +311,14 @@ export class Linked {
         Math.abs((slot.time ?? 0) + rate * (now - slot.last) - p.time) < 20
       )
         continue;
+      slot.offset = p.secondOffset;
       slot.last = now;
       slot.time = p.time;
       slot.rate = rate;
       send({
         type: 'tick',
+        chartOffset: soloB ? p.secondOffset : 0,
+        secondOffset: second ? p.secondOffset : 0,
         flag: flagCode(replay),
         secondFlag: flagCode(second),
         scene: this.scene,

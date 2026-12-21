@@ -6,6 +6,8 @@
     Note,
     LabelValue as Text,
     MediaControl,
+    InputLights,
+    WaveformAlign,
     Modal,
   } from '@osu-toolbox/ui';
   import ReplaySearch from './ReplaySearch.svelte';
@@ -13,69 +15,43 @@
   import type { Player } from './player.svelte';
   import type { Viewer, Replay } from './model';
   import { recordedHealth } from './skin-hud';
+  import { lights } from './input-display';
   import { sample } from './model';
-  import { stamp, keys, labels, nearby, modText } from './review';
+  import EventList from './EventList.svelte';
+  import { eventData } from './panels.svelte';
+  import { stamp, modText } from './review';
   let {
     p,
     viewer,
     openSecond,
     compareLink,
-  }: { p: Player; viewer: Viewer; openSecond: () => void; compareLink: () => void } = $props();
-  let filter = $state<'all' | 'misses' | 'breaks' | 'hits'>('all');
+    actions,
+  }: {
+    p: Player;
+    viewer: Viewer;
+    openSecond: () => void;
+    compareLink: () => void;
+    actions?: import('svelte').Snippet;
+  } = $props();
   const quickPicks = new ReplayFilters();
-  const issues = $derived(p.markers.map((event, index) => ({ ...event, index })));
-  const hits = $derived(
-    (p.analysis?.findings ?? [])
-      .filter((event) => !event.miss && event.error !== null)
-      .map((event, index) => ({
-        time: event.time,
-        kind: 'hit' as const,
-        name: event.label,
-        detail: Math.round(event.error!) + ' ms',
-        index,
-      })),
-  );
-  const findings = $derived<Array<(typeof issues)[number] | (typeof hits)[number]>>(
-    filter === 'all'
-      ? issues
-      : filter === 'hits'
-        ? hits
-        : issues.filter((event) =>
-            filter === 'misses' ? event.kind === 'miss' : event.kind === 'break',
-          ),
-  );
-  const active = $derived(
-    (filter === 'hits' ? undefined : findings.find((event) => event.index === p.active)) ??
-      findings[Math.min(nearby(findings, p.time - 0.001), findings.length - 1)],
-  );
-  function jump(row: (typeof findings)[number]) {
-    if (row.kind === 'hit') p.seek(row.time);
-    else p.jump(row.index);
-  }
-  const filters = [
-    { id: 'all', label: 'All' },
-    { id: 'misses', label: 'Misses' },
-    { id: 'breaks', label: 'Breaks' },
-    { id: 'hits', label: 'Hits' },
-  ] as const;
-  let first = $derived(Math.max(0, Math.min(findings.length - 8, nearby(findings, p.time) - 3)));
+  const events = $derived(eventData(p));
 </script>
 
 {#snippet inputs(r: Replay, who: string)}
-  {@const f = sample(r, p.time)}
-  {@const mask = keys(f, r)}
+  {@const time = who.startsWith('B') ? p.secondTime : p.time}
+  {@const f = sample(r, time)}
   <Layout kind="tight">
     <Layout kind="between">
       <strong>{who}{r.auto ? 'Auto inputs' : 'Recorded inputs'}</strong><Text
         size="tiny"
         tone="muted"
       >
-        {stamp(p.time)}
+        {stamp(Math.max(0, time))}
       </Text>
     </Layout>
     {@const lastInput = r.frames.at(-1)![0]}
     {@const tail = r.lifeGraph?.at(-1)}
-    {#if !r.auto && tail && tail[0] > lastInput && p.time >= lastInput}
+    {#if !r.auto && tail && tail[0] > lastInput && time >= lastInput}
       <Note>
         Final HP sample · {Math.round(tail[1] * 100)}% at {stamp(tail[0])}, {Math.round(
           tail[0] - lastInput,
@@ -84,7 +60,7 @@
     {/if}
     {#if f}
       {#if !r.auto}
-        {@const hp = recordedHealth(r, p.time)}
+        {@const hp = recordedHealth(r, time)}
         <Note>
           {hp === undefined
             ? r.lifeGraph?.length
@@ -93,19 +69,20 @@
             : Math.round(hp * 100) + '% HP · recorded'}
         </Note>
       {/if}
-      <Layout kind="row">
-        {#each labels(r, r === p.secondary && p.secondMap ? p.secondMap : p.map!) as key, i (key)}
-          <Button
-            size={who && key.length <= 2 ? 'icon-sm' : 'sm'}
-            variant={mask & (1 << i) ? 'default' : 'secondary'}
-            tabindex={-1}
-            aria-disabled="true"
-            aria-pressed={!!(mask & (1 << i))}
-          >
-            {key}
-          </Button>
-        {/each}
-      </Layout>
+      <InputLights
+        items={lights(
+          r,
+          who.startsWith('B') && p.secondMap ? p.secondMap : p.map!,
+          time,
+          p.skin,
+          p.inputs,
+        )}
+        paired={r.mode === 1 && p.inputs.layout === 'drums'}
+        compact={!!who}
+      />
+      {#if r.mode === 2}<Text size="tiny" tone="muted">
+          Left and right inferred from movement
+        </Text>{/if}
       {#if r.mode === 0 || r.mode === 2}<Layout kind="between">
           <Note>Cursor position</Note><Text size="small">
             X {Math.round(f[1])}
@@ -113,14 +90,33 @@
           </Text>
         </Layout>{/if}
     {:else}<Note>
-        {p.time > r.frames.at(-1)![0] ? 'Replay ended' : 'Waiting for inputs'}
+        {time > r.frames.at(-1)![0] ? 'Replay ended' : 'Waiting for inputs'}
       </Note>{/if}
   </Layout>
+{/snippet}
+{#snippet align(waves: import('./alignment').Alignment, initial: number)}
+  <strong>{p.map?.title} · {p.proposal?.map.version ?? p.secondMap?.version}</strong>
+  <Note live>
+    {waves.confidence === 'unavailable'
+      ? 'Audio could not be decoded. Enter a manual offset or cancel.'
+      : waves.confidence === 'uncertain'
+        ? 'No reliable match. Confirm the song and align B manually.'
+        : waves.confidence === 'same audio'
+          ? 'Identical audio. The suggestion accounts for map timing.'
+          : 'Estimated from the audio. Check both waveforms before applying.'}
+  </Note>
+  <WaveformAlign
+    {...waves}
+    {initial}
+    position={p.time}
+    apply={(value) => p.applyOffset(value)}
+    cancel={() => p.cancelAlignment()}
+  />
 {/snippet}
 <Layout>
   {#if p.layout === 'compare' && p.replay}
     <Layout kind="between">
-      <strong>Compare attempts</strong>
+      <strong>Compare attempts</strong>{@render actions?.()}
       <Button size="sm" variant="ghost" onclick={() => (p.layout = 'study')}>
         <Icon name="ArrowLeft" />Inspector
       </Button>
@@ -178,7 +174,18 @@
       {#if p.secondary}
         {#if p.secondMap}<Note>
             A · {p.map?.version} / B · {p.secondMap.version} · Different difficulties use split view.
-          </Note>{/if}
+          </Note>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={p.aligning || p.pending}
+            onclick={() => p.adjust()}
+          >
+            {p.aligning
+              ? 'Reading waveforms…'
+              : 'Align audio · B ' + (p.secondOffset > 0 ? '+' : '') + p.secondOffset + ' ms'}
+          </Button>
+        {/if}
         <Layout kind="row">
           <Button size="sm" variant="secondary" onclick={() => (p.hideSecond = !p.hideSecond)}>
             {p.hideSecond ? 'Show B' : 'Hide B'}
@@ -232,7 +239,7 @@
         </Layout>
       {:else}<Note>Search your installations or open an .osr file to add replay B.</Note>{/if}
     </Layout>
-    {#if !p.replay.auto && p.autoAvailable && !p.secondary}
+    {#if p.autoAvailable && !p.secondary}
       <Button
         size="sm"
         variant="outline"
@@ -243,13 +250,26 @@
       </Button>
     {/if}
     <Modal
+      title="Align replay B"
+      description="Match B to the soundtrack of A."
+      bind:open={
+        () => !!p.waves,
+        (open) => {
+          if (!open) p.cancelAlignment();
+        }
+      }
+    >
+      {#if p.waves}<Layout kind="inset">{@render align(p.waves, p.secondOffset)}</Layout>{/if}
+    </Modal>
+    <Modal
       title="Search replays for B"
-      description="Search for a second recording to compare."
+      description="Pick a recording, or enable Show maps without replays to watch Auto as B."
       bind:open={
         () => p.searchB,
         (open) => {
           if (!open && p.searchB) {
             if (p.pending) p.cancel();
+            p.cancelAlignment();
             p.problem = '';
           }
           p.searchB = open;
@@ -258,20 +278,29 @@
     >
       {#if p.searchB}
         <Layout kind="inset">
-          <strong>{p.map?.title} [{p.map?.version}]</strong>
-          {#if p.pending}<Layout kind="between">
-              <Note live>Opening replay…</Note><Button variant="outline" onclick={() => p.cancel()}>
-                Cancel
-              </Button>
-            </Layout>{/if}
-          {#if p.problem}<Note live>{p.problem}</Note>{/if}
-          <ReplaySearch {viewer} {p} filters={p.comparison} compare />
+          {#if p.proposal}
+            <strong>
+              Review different audio · {p.proposal.map.artist} – {p.proposal.map.title}
+            </strong>
+            {@render align(p.proposal.waves, p.proposal.waves.suggestion)}
+          {:else}
+            <strong>{p.map?.title} [{p.map?.version}]</strong>
+            {#if p.pending}<Layout kind="between">
+                <Note live>Opening replay…</Note><Button
+                  variant="outline"
+                  onclick={() => p.cancel()}
+                >
+                  Cancel
+                </Button>
+              </Layout>{/if}
+            {#if p.problem}<Note live>{p.problem}</Note>{/if}
+            <ReplaySearch {viewer} {p} filters={p.comparison} compare />{/if}
         </Layout>
       {/if}
     </Modal>
   {:else if p.replay}
     <Layout kind="between">
-      <strong>Event inspector</strong>
+      <strong>Event inspector</strong>{@render actions?.()}
       <Button
         variant="ghost"
         size="icon-sm"
@@ -281,85 +310,15 @@
         <Icon name="PanelRightClose" />
       </Button>
     </Layout>
-    {#if p.replay.auto}
-      <Note>
-        Auto preview · Select a map object to seek to it. Generated inputs are excluded from score
-        history.
-      </Note>
-      {@render inputs(p.replay, '')}
-      <strong>Map objects</strong>
-      {@const objects = p.map?.objects ?? []}
-      {@const start = Math.max(0, Math.min(objects.length - 8, nearby(objects, p.time) - 3))}
-      {#each objects.slice(start, start + 8) as object, i (start + i)}
-        <Button variant="row" onclick={() => p.seek(object.time)}>
-          {stamp(object.time)} · {object.kind}
-        </Button>
-      {/each}
-    {:else}
-      {#if active}
-        <Layout kind="tight">
-          <Layout kind="between">
-            <Text size="headline" tone={active.kind === 'miss' ? 'negative' : undefined}>
-              {active.name}{active.kind === 'miss' ? ' of ' + p.analysis?.misses.length : ''}
-            </Text><strong>{stamp(active.time)}</strong>
-          </Layout>
-          <Note>
-            Estimated · {Math.round(Math.abs(active.time - p.time)) +
-              (active.time >= p.time ? ' ms ahead' : ' ms ago')}{active.detail
-              ? ' · ' + active.detail
-              : ''}
-          </Note>
-          <Layout kind="row">
-            <Button size="sm" variant="secondary" onclick={() => active && jump(active)}>
-              <Icon name="Crosshair" />Jump to event
-            </Button>
-            <Button size="sm" variant="ghost" onclick={() => active && p.section(active.time)}>
-              <Icon name="Repeat2" />Loop section
-            </Button>
-          </Layout>
-        </Layout>
-      {:else}
-        <Note>
-          {p.analysis?.available
-            ? 'No estimated ' +
-              (filter === 'all' ? 'misses or breaks' : filter) +
-              ' on supported objects.'
-            : 'Event estimates unavailable for this map or mod combination.'} Recorded misses · {p
-            .replay.misses}
-        </Note>
-      {/if}
-      {@render inputs(p.replay, '')}
-      <Layout kind="between">
-        <strong>Events</strong><Layout kind="group">
-          {#each filters as option (option.id)}
-            <Button
-              size="sm"
-              variant={filter === option.id ? 'secondary' : 'ghost'}
-              aria-pressed={filter === option.id}
-              onclick={() => (filter = option.id)}
-            >
-              {option.label}
-            </Button>
-          {/each}
-        </Layout>
-      </Layout>
-      <div>
-        {#each findings.slice(first, first + 8) as row (row.kind + row.index)}
-          <Button variant="row" aria-pressed={row === active} onclick={() => jump(row)}>
-            <Icon
-              name={row.kind === 'miss' ? 'X' : row.kind === 'break' ? 'TriangleAlert' : 'Check'}
-            />
-            {row.name}{row.kind === 'hit' ? ' · ' + row.detail : ''} · {stamp(row.time)}
-          </Button>
-        {/each}
-      </div>
-      <Note>
-        Estimates use recorded inputs and map objects. Slider and hold breaks are separate from
-        misses. Recorded misses · {p.replay.misses}{p.analysis?.available &&
-        p.analysis.misses.length !== p.replay.misses
-          ? ' · Estimated misses located · ' + p.analysis.misses.length
-          : ''}{p.analysis?.ur != null ? ' · Estimated UR ' + p.analysis.ur.toFixed(1) : ''}
-      </Note>
-    {/if}
+    <EventList
+      data={events}
+      selected={p.active}
+      time={p.time}
+      seek={(n) => p.seek(n)}
+      select={(n) => p.jump(n)}
+      loop={(n) => p.section(n)}
+    >
+      {#if p.replay}{@render inputs(p.replay, '')}{/if}
+    </EventList>
   {/if}
 </Layout>

@@ -128,7 +128,7 @@ impl References {
                 };
                 let setting = setting.trim().to_ascii_lowercase();
                 let value = value.split_once("//").map_or(value, |(value, _)| value);
-                let Some(value) = name(value.trim()) else {
+                let Some(value) = name(value.trim().trim_matches('"')) else {
                     continue;
                 };
                 if matches!(
@@ -136,7 +136,31 @@ impl References {
                     "hitcircleprefix" | "scoreprefix" | "comboprefix"
                 ) {
                     self.prefixes.insert(setting, format!("{value}-"));
-                } else if setting.starts_with("noteimage") || setting.starts_with("keyimage") {
+                } else if setting.starts_with("noteimage")
+                    || setting.starts_with("keyimage")
+                    || matches!(
+                        setting.as_str(),
+                        "stageleft"
+                            | "stageright"
+                            | "stagebottom"
+                            | "stagehint"
+                            | "stagelight"
+                            | "lightingn"
+                            | "lightingl"
+                            | "hit0"
+                            | "hit50"
+                            | "hit100"
+                            | "hit200"
+                            | "hit300"
+                            | "hit300g"
+                    )
+                {
+                    let mut value = value;
+                    if let Some((base, ext)) = stem(&value)
+                        && is_image(ext)
+                    {
+                        value.truncate(base.len());
+                    }
                     self.images.insert(value);
                 }
             }
@@ -176,6 +200,7 @@ impl References {
             return None;
         }
         (self.images.contains(stem)
+            || self.images.contains(family(stem).0)
             || self.images.contains(key)
             || self.images.contains(&format!("{stem}.{ext}"))
             || self.prefixes.values().any(|p| stem.starts_with(p)))
@@ -609,6 +634,26 @@ mod tests {
         assert!(refs.allowance("sac/score/score-9.png").is_some());
         assert!(refs.allowance("maniay-hold.png").is_some());
         assert!(refs.allowance("fx/private.png").is_none());
+    }
+
+    #[test]
+    fn mania_includes_only_referenced_stage_and_animation_families() {
+        let mut refs = References::default();
+        refs.extend(
+            "skin.ini",
+            b"[Mania]\nKeys:4\nStageLeft: \"art\\border.png\"\nNoteImage0: art\\left\nHit300g: art\\max\nLightingL: art\\glow",
+        );
+        for key in [
+            "art/border@2x.png",
+            "art/left-0.png",
+            "art/max-6@2x.png",
+            "art/glow.png",
+        ] {
+            assert!(refs.allowance(key).is_some(), "{key}");
+        }
+        for key in ["art/max-alt.png", "art/max.mp3", "other/max-6.png"] {
+            assert!(refs.allowance(key).is_none(), "{key}");
+        }
     }
 
     #[test]

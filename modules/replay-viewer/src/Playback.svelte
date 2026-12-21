@@ -1,6 +1,7 @@
 <script lang="ts">
   import { observeSurface } from './render-size';
   import RenderQuality from './RenderQuality.svelte';
+  import ManiaSpeed from './ManiaSpeed.svelte';
   import PlayerFlag from './PlayerFlag.svelte';
   import {
     Button,
@@ -13,6 +14,7 @@
     Select,
     Note,
     ReplayWorkspace,
+    InputLights,
     ReplayTransport,
     startDraw,
     finishDraw,
@@ -21,44 +23,42 @@
   import { onDestroy } from 'svelte';
   import type { Player } from './player.svelte';
   import type { Viewer, PaintView } from './model';
-  import { sample } from './model';
+  import Detach from './Detach.svelte';
+  import { inputRows, speeds as rateOptions, type Panels } from './panels.svelte';
+  import { lights } from './input-display';
+  import { save } from './player.svelte';
   import { paint, hasPlaybackHud } from './paint';
   import ReplayMods from './ReplayMods.svelte';
-  import { stamp, labels, keys, segments, modText } from './review';
+  import { stamp, modText } from './review';
   import Inspector from './Inspector.svelte';
   let {
     p,
     viewer,
     options = $bindable(false),
     compareLink,
-  }: { p: Player; viewer: Viewer; options?: boolean; compareLink: () => void } = $props();
+    panels,
+  }: {
+    panels: Panels;
+    p: Player;
+    viewer: Viewer;
+    options?: boolean;
+    compareLink: () => void;
+  } = $props();
   let canvas = $state<HTMLCanvasElement>();
   let bookmark = $state('');
   let target = $state('');
   let replay = $derived(p.replay!);
   let map = $derived(p.map!);
-  let lanes = $derived.by(() => {
-    if (p.layout !== 'compare') return [];
-    return [replay, p.visibleSecond].flatMap((r, i) => {
-      if (!r) return [];
-      const names = labels(r, i && p.secondMap ? p.secondMap : map);
-      const rows = segments(r, p.time, names.length);
-      return rows
-        .map((segments, j) => ({
-          channel: j,
-          label: names[j]!,
-          slot: i ? 'B' : 'A',
-          color: p.colors[i]!,
-          segments,
-        }))
-        .filter((_, j) => j < 2 || rows[j]!.length || r.mode !== 0);
-    });
+  const lanes = $derived(panels.open.includes('timeline') ? [] : inputRows(p));
+  $effect(() => {
+    if (p.searchB || p.waves || p.proposal) panels.dock('inspector');
   });
-  let rateOptions = ['0.1', '0.25', '0.5', '0.75', '1', '1.25', '1.5', '1.75', '2'].map(
-    (value) => ({ value, label: Number(value).toFixed(2) + '×' }),
-  );
-  let frame = $derived(sample(replay, p.time));
-  let mask = $derived(keys(frame, replay));
+  $effect(() => {
+    save('taikoOrder', p.inputs.order);
+    save('taikoLayout', p.inputs.layout);
+    save('taikoColors', p.inputs.taiko);
+    save('maniaColors', p.inputs.mania);
+  });
   function draw(el: HTMLCanvasElement, v: PaintView) {
     const ctx = el.getContext('2d');
     if (ctx) {
@@ -80,6 +80,8 @@
       replay,
       second: p.visibleSecond,
       secondMap: p.secondMap,
+      secondOffset: p.secondOffset,
+      maniaSpeed: p.maniaSpeed,
       comparisonView: p.comparisonView,
       division: p.division,
       time: p.time,
@@ -248,7 +250,18 @@
   >
     Save recorded clip
   </Button>{/if}
+{#if replay.mode === 3 || p.visibleSecond?.mode === 3}
+  {@const useB = replay.mode !== 3}
+  <ManiaSpeed
+    replay={useB ? p.visibleSecond! : replay}
+    map={useB ? (p.secondMap ?? map) : map}
+    time={useB ? p.secondTime : p.time}
+    bind:value={p.maniaSpeed}
+  />
+{/if}
 <ReplayWorkspace
+  hideTimeline={panels.open.includes('timeline')}
+  hideSide={panels.open.includes('inspector')}
   bind:canvas
   skinHud={hasPlaybackHud(p.skin, replay.mode) ||
     (!!p.visibleSecond && p.comparisonView === 'split')}
@@ -274,20 +287,12 @@
   {lanes}
   summary={p.summary}
 >
+  {#snippet timelineAction()}<Detach {panels} name="timeline" />{/snippet}
   {#snippet fullActions()}<ReplayMods {p} />{/snippet}
   {#snippet overlay()}
     <Layout kind="row">
       {#if p.layout !== 'study'}
-        {#each labels(replay, map) as key, i (key)}
-          <Button
-            size="sm"
-            variant={mask & (1 << i) ? 'default' : 'secondary'}
-            tabindex={-1}
-            aria-disabled="true"
-          >
-            {key}
-          </Button>
-        {/each}
+        <InputLights items={lights(replay, map, p.time, p.skin, p.inputs)} />
       {/if}
       <Text tone="accent" size="large">
         {replay.accuracy == null ? '' : replay.accuracy.toFixed(2) + '% final'}
@@ -295,7 +300,9 @@
     </Layout>
   {/snippet}
   {#snippet side()}
-    <Inspector {p} {viewer} {compareLink} openSecond={() => p.load(() => viewer.open(), true)} />
+    <Inspector {p} {viewer} {compareLink} openSecond={() => p.load(() => viewer.open(), true)}>
+      {#snippet actions()}<Detach {panels} name="inspector" />{/snippet}
+    </Inspector>
   {/snippet}
   {#snippet controls()}
     <ReplayTransport
@@ -398,6 +405,40 @@
         {/if}
       </Layout>
     </Layout>
+    {#if replay.mode === 1 || p.secondary?.mode === 1}
+      <Layout kind="compact">
+        <strong>Taiko inputs</strong>
+        <Layout kind="duo">
+          <Select
+            label="Timeline order"
+            options={[
+              { label: 'Don L · Rim L · Don R · Rim R', value: 'original' },
+              { label: 'DDKK · Don L, Don R, Rim L, Rim R', value: 'ddkk' },
+              { label: 'KDDK · Rim L, Don L, Don R, Rim R', value: 'kddk' },
+            ]}
+            bind:value={p.inputs.order}
+          />
+          <Select
+            label="Recorded input layout"
+            options={[
+              { label: 'Classic', value: 'original' },
+              { label: 'Drums · rims above dons', value: 'drums' },
+              { label: 'Follow timeline', value: 'line' },
+              { label: 'DDKK', value: 'ddkk' },
+              { label: 'KDDK', value: 'kddk' },
+            ]}
+            bind:value={p.inputs.layout}
+          />
+        </Layout>
+        <Checkbox
+          label="Flash blue rims and orange dons instead of theme colors"
+          bind:checked={p.inputs.taiko}
+        />
+      </Layout>
+    {/if}
+    {#if replay.mode === 3 || p.secondary?.mode === 3}
+      <Checkbox label="Use mania skin colors for pressed keys" bind:checked={p.inputs.mania} />
+    {/if}
     <PlayerFlag {viewer} {replay} second={p.visibleSecond} />
     {#if replay.mode === 0 || replay.mode === 2 || p.layout === 'compare'}
       <Layout kind="compact">

@@ -1,4 +1,5 @@
 import { clamp, position, type Scene, type Frame } from './view.ts';
+import { detailLayer } from './detail.ts';
 
 type Ctx = CanvasRenderingContext2D;
 type Placement = { group: number | undefined; above: boolean };
@@ -97,15 +98,16 @@ export function painter(scene: Scene) {
     // avoid per-play style changes and allocation of individual UI nodes.
     const pathsByTone = Array.from({ length: tones * 3 }, () => new Path2D());
     const radius = clamp((scale <= 2 ? 1.28 : 1) * Math.sqrt(scale) * density, 0.62, 5);
+    const edge = radius * 1.16;
     visit(
-      (-left - radius) / scale,
-      (-top - radius) / scale,
-      (w - left + radius) / scale,
-      (h - top + radius) / scale,
+      (-left - edge) / scale,
+      (-top - edge) / scale,
+      (w - left + edge) / scale,
+      (h - top + edge) / scale,
       (i) => {
         const x = left + data.x[i]! * scale,
           y = top + data.y[i]! * scale;
-        if (x < -radius || x > w + radius || y < -radius || y > h + radius) return;
+        if (x < -edge || x > w + edge || y < -edge || y > h + edge) return;
         const tier = (Math.imul(i, 2654435761) >>> 16) % 3,
           r = radius * (0.76 + tier * 0.2);
         const p = pathsByTone[data.tone[i]! + tier * tones]!;
@@ -233,6 +235,7 @@ export function painter(scene: Scene) {
   // The overview is reused across pan and wheel events. At reading scale
   // the viewport index bounds actual drawing work to nearby points.
   let overview: HTMLCanvasElement | undefined;
+  const detail = detailLayer(layer);
   // Dense paths can retain substantial GPU scratch storage in WebView2.
   // Prefer a software backing store for large atlases. Discard the overview
   // when its filter changes instead of relying on a later GC cycle.
@@ -256,6 +259,7 @@ export function painter(scene: Scene) {
     ctx.fillStyle = water;
     ctx.fillRect(0, 0, w, h);
     if (scale <= 2 && data.x.length > 1000) {
+      detail.dispose();
       if (!overview) {
         overview = document.createElement('canvas');
         overview.width = 2 * data.width;
@@ -264,12 +268,14 @@ export function painter(scene: Scene) {
         layer(off, { w: overview.width, h: overview.height, left: 0, top: 0, scale: 2, zoom: 1 });
       }
       ctx.drawImage(overview, left, top, data.width * scale, data.height * scale);
-    } else layer(ctx, view);
+    } else if (matches.length > 1000) detail.draw(ctx, view, ratio);
+    else layer(ctx, view);
     annotate(ctx, view, point, placement);
     if (accent) highlight(ctx, view, related, accent, point);
   };
   return Object.assign(draw, {
     dispose() {
+      detail.dispose();
       if (overview) overview.width = 0;
       overview = undefined;
     },

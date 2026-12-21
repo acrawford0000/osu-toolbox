@@ -17,7 +17,7 @@ function flashlight(s: Scene, shift: number) {
   const first = replay.frames[0];
   const point = frames[0] ?? (s.time < (first?.[0] ?? 0) ? first : replay.frames.at(-1));
   let x = point?.[1] ?? 256,
-    y = replay.mode === 2 ? catchLine : (point?.[2] ?? 192),
+    y = replay.mode === 2 ? catchLine(viewport) : (point?.[2] ?? 192),
     radius = 200;
   if (replay.mode === 0) {
     const elapsed = s.time - (first?.[0] ?? 0);
@@ -121,7 +121,7 @@ function trail(s: Scene, player: Player) {
   if (!s.second && replay.mode === 0 && singleCursorTrail(s)) return;
   const catcher = replay.mode === 2;
   const argon = !s.second && replay.mode === 0 && isArgon(skin);
-  const y = catchLine + 5 + player * 15;
+  const y = catchLine(s.viewport) + 5 + player * 15;
   ctx.save();
   let previous = sample(replay, time - 180);
   for (let i = 18; i >= 1; i--) {
@@ -252,6 +252,7 @@ function drawCatcher(
     // Missed bananas do not change animation state. Recent fruit use their
     // recorded offset on the plate, so a backwards seek draws the same pile.
     const rotten = avoidsFruit(replay);
+    const linger = replay.version < 30_000_000 ? 650 : 120;
     let placed = 0;
     for (let i = last - 1; i >= Math.max(0, last - 24); --i) {
       const object = objects[i]!;
@@ -265,11 +266,14 @@ function drawCatcher(
         hit &&
         !rotten &&
         (object.kind === 'fruit' || object.kind === 'banana') &&
-        time - object.time < 650 &&
+        time - object.time < linger &&
         placed < 5
       ) {
         const position = clamp(sample(replay, object.time)![1], 0, 512);
+        ctx.save();
+        ctx.globalAlpha *= clamp(2 * (1 - (time - object.time) / linger));
         drawCatchObject(s, object, x + object.x - position, y - 10 - 6 * placed++, 0.5);
+        ctx.restore();
       }
     }
   }
@@ -279,13 +283,27 @@ function drawCatcher(
     const art = animated(skin, name, elapsed);
     if (!art?.naturalWidth) continue;
     const density = skin.density?.[name] ?? skin.density?.[name + '-0'] ?? 1;
-    const factor = (0.35 * field.radius) / (32 * density);
-    const w = art.naturalWidth * factor;
-    const h = art.naturalHeight * factor;
+    const factor = (0.35 * field.radius) / 32;
+    const w = (art.naturalWidth * factor) / density;
+    const h = (art.naturalHeight * factor) / density;
     const before = sample(replay, time - 25)?.[1] ?? x;
     ctx.save();
     ctx.translate(x, y);
-    if (before > x) ctx.scale(-1, 1);
+    const facing = before > x ? -1 : 1;
+    ctx.scale(facing, 1);
+    // Sample the replay itself so dash afterimages survive seeking and loops.
+    if (s.trails && !s.second && dash) {
+      ctx.save();
+      for (let age = 120; age > 0; age -= 20) {
+        const prior = sample(replay, time - age);
+        if (!prior || prior[3] !== 1) continue;
+        const dx = clamp(prior[1], 0, 512) - x;
+        if (Math.abs(dx) < 2) continue;
+        ctx.globalAlpha = (140 - age) / 320;
+        sprite(ctx, art, dx * facing, h / 2 - 16 * factor, w, h);
+      }
+      ctx.restore();
+    }
     sprite(ctx, art, 0, h / 2 - 16 * factor, w, h);
     ctx.restore();
     drawn = true;
@@ -301,7 +319,11 @@ function drawCatcher(
 function cursors(s: Scene) {
   const { ctx, frames, colors, replay } = s;
   const catcher = replay.mode === 2;
-  if (s.trails) {
+  const skinnedCatcher =
+    catcher &&
+    !s.second &&
+    (animated(s.skin, 'fruit-catcher-idle') || animated(s.skin, 'fruit-ryuuta'));
+  if (s.trails && !skinnedCatcher) {
     trail(s, 1);
     trail(s, 0);
   }
@@ -311,7 +333,7 @@ function cursors(s: Scene) {
     const f = frames[p];
     if (!f) continue;
     const x = catcher ? clamp(f[1], 0, 512) : f[1],
-      y = catcher ? catchLine + p * 15 : f[2];
+      y = catcher ? catchLine(s.viewport) + p * 15 : f[2];
     const pressed = catcher ? f[3] === 1 : !!(f[3] & 15);
     const r = (pressed ? 10.25 : 8.8) * s.cursorSize * (catcher ? 0.72 : 1);
     const half = catcher ? drawCatcher(s, p ? s.second! : replay, p, x, y, pressed) : 0;
@@ -321,7 +343,7 @@ function cursors(s: Scene) {
       const other = frames[p ? 0 : 1];
       const side = other && other[1] !== x ? Math.sign(x - other[1]) : p ? 1 : -1;
       const tx = clamp(x + side * (catcher ? half + 15 : 1.65 * r + 6), -37, 549);
-      const ty = clamp(y + (catcher ? 0 : (p ? 1 : -1) * (1.45 * r + 5)), -26, 410);
+      const ty = catcher ? y : clamp(y + (p ? 1 : -1) * (1.45 * r + 5), -26, 410);
       rect(ctx, tx - 9, ty - 9, 18, 18, 5, ink);
       stroke(ctx, colors[p], 1.5);
       text(ctx, p ? 'B' : 'A', tx, ty + 0.3, 11.5);
@@ -341,7 +363,7 @@ export function paint(ctx: CanvasRenderingContext2D, view: PaintView): void {
   if (!width || !height) return;
   if (view.comparisonView === 'split' && view.second) {
     // Share the output canvas so a captured clip contains both playfields.
-    const stacked = view.replay.mode === 1;
+    const stacked = view.replay.mode === 1 || view.second.mode === 1;
     const boundary = Math.round((stacked ? height : width) * clamp(view.division ?? 0.5, 0.3, 0.7));
     const w = stacked ? width : boundary,
       h = stacked ? boundary : height;
@@ -352,6 +374,7 @@ export function paint(ctx: CanvasRenderingContext2D, view: PaintView): void {
       {
         ...view,
         replay: view.second,
+        time: view.time + (view.secondOffset ?? 0),
         map: view.secondMap ?? view.map,
         second: null,
         colors: [view.colors[1], view.colors[0]],

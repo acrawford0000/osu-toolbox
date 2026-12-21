@@ -65,6 +65,8 @@ export type { MusicLibrary, CollectionInfo, Song, SongQuery, SongPage } from './
 export { default as ComparisonPanel } from './components/ComparisonPanel.svelte';
 export { default as ComparisonRow } from './components/ComparisonRow.svelte';
 export { default as SplitCollection } from './components/SplitCollection.svelte';
+export { default as WaveformAlign } from './components/WaveformAlign.svelte';
+export { default as InputLights } from './components/InputLights.svelte';
 export { default as MediaRow } from './components/MediaRow.svelte';
 export { default as MediaControl } from './components/MediaControl.svelte';
 export { default as ReplayWorkspace } from './components/ReplayWorkspace.svelte';

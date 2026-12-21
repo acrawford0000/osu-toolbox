@@ -82,6 +82,8 @@ export type Skin = {
 };
 export type ComparisonView = 'overlay' | 'split';
 export type PaintView = {
+  maniaSpeed?: number;
+  secondOffset?: number;
   secondMap?: Beatmap | null;
   comparisonView?: ComparisonView;
   division?: number;
@@ -212,6 +214,11 @@ export type Viewer = {
   locate: (hash: string, mode: number) => Promise<Beatmap | null>;
   media: (hash: string, kind: 'audio' | 'background') => Promise<ArrayBuffer>;
   sameAudio: (first: string, second: string) => Promise<boolean>;
-  waveform: (hash: string, duration: number, offset: number) => Promise<number[]>;
+  waveform: (
+    hash: string,
+    duration: number,
+    offset: number,
+    alignment?: boolean,
+  ) => Promise<number[]>;
   attempts: (hash?: string) => Promise<Attempt[]>;
 };

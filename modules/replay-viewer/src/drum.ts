@@ -98,7 +98,22 @@ export function taikoWindows(od: number, fractional = false) {
   return { great, ok };
 }
 
+// Some legacy taiko skins supply their drums as ordinary bank samples. Keep
+// dedicated drum overrides first, including intentional empty/muted clips.
+export function drumSampleKey(skin: Skin, bank: string, sample: string) {
+  const selected = bank + '-' + sample;
+  const normal = 'normal-' + sample;
+  const keys = [
+    'taiko-' + selected,
+    'taiko-' + normal,
+    'taiko-' + sample,
+    selected,
+    normal,
+    sample,
+  ];
+  return keys.find((key) => skin.sounds[key]) ?? keys[0]!;
+}
+
 export function drumClip(skin: Skin, bank: string, sample: string) {
-  const { sounds } = skin;
-  return sounds['taiko-' + bank + '-' + sample] ?? sounds['taiko-normal-' + sample];
+  return skin.sounds[drumSampleKey(skin, bank, sample)];
 }

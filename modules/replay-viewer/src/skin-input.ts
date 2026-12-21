@@ -16,8 +16,8 @@ function pressHistory(replay: Replay): Presses {
   const byKey: number[][] = [];
   let previous = 0;
   let count = 0;
-  for (const frame of replay.frames) {
-    const state = keys(frame, replay);
+  for (const [i, frame] of replay.frames.entries()) {
+    const state = keys(frame, replay, i);
     let rising = state & ~previous;
     previous = state;
     if (!rising) continue;

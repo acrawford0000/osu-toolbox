@@ -1,4 +1,10 @@
 <script lang="ts">
+  import Detached from './Detached.svelte';
+  import type { PanelMessage } from './panels.svelte';
+  let panel = $state.raw<PanelMessage>();
+  let initial = $state.raw<PanelMessage>();
+  import ManiaSpeed from './ManiaSpeed.svelte';
+  let maniaSpeed = $state<number>();
   import { observeSurface } from './render-size';
   import { applyReplicaFlag } from './flags';
   import { onMount, type Snippet } from 'svelte';
@@ -88,9 +94,18 @@
   let channel: BroadcastChannel;
   let version = 0;
   const quality = $derived(tick?.quality ?? 1);
-  const issues = $derived(map?.issues ?? []);
+  const chartShift = $derived(tick?.chartOffset ?? 0);
+  const issues = $derived(
+    chartShift
+      ? (map?.issues.map((m) => ({ ...m, time: m.time - chartShift })).filter((m) => m.time >= 0) ??
+          [])
+      : (map?.issues ?? []),
+  );
   const lastFrame = $derived(
-    Math.max(map?.replay.frames.at(-1)?.[0] ?? 0, map?.second?.frames.at(-1)?.[0] ?? 0),
+    Math.max(
+      (map?.replay.frames.at(-1)?.[0] ?? 0) - (tick?.chartOffset ?? 0),
+      (map?.second?.frames.at(-1)?.[0] ?? 0) - (tick?.secondOffset ?? 0),
+    ),
   );
   function command(type: 'seek' | 'step' | 'event' | 'volume' | 'toggle', value?: number) {
     channel.postMessage({ session, type, value });
@@ -103,7 +118,12 @@
   let resize = $state(0);
   onMount(() => {
     channel = new BroadcastChannel(channelName(id));
-    channel.onmessage = async ({ data }: MessageEvent<Payload>) => {
+    channel.onmessage = async ({ data }: MessageEvent<Payload | PanelMessage>) => {
+      if (data.type === 'panel') {
+        if ('events' in data || 'rail' in data) initial = data;
+        else panel = data;
+        return;
+      }
       if (data.type === 'stop') {
         tick = undefined;
         skin = undefined;
@@ -189,6 +209,7 @@
     return observeSurface([el], quality, () => resize++);
   });
   $effect(() => {
+    const speedOverride = maniaSpeed;
     const ctx = canvas?.getContext('2d'),
       state = tick,
       selection = map,
@@ -202,7 +223,14 @@
           state.rate * Math.max(0, performance.timeOrigin + performance.now() - state.at),
       );
       const start = startDraw(ctx.canvas, look);
-      paint(ctx, { ...selection, ...state, skin: look, time, previewHud: !!state.scene });
+      paint(ctx, {
+        ...selection,
+        ...state,
+        skin: look,
+        time: time + state.chartOffset,
+        maniaSpeed: speedOverride,
+        previewHud: !!state.scene,
+      });
       finishDraw(start);
       if (state.rate && time < state.end) raf = requestAnimationFrame(render);
     };
@@ -213,7 +241,13 @@
   });
 </script>
 
-{#if map && tick}
+{#if panel}
+  <Detached
+    {initial}
+    {panel}
+    send={(command) => channel.postMessage({ session, type: 'control', command })}
+  />
+{:else if map && tick}
   <PreviewWindow
     title={map.map.title + ' · ' + (skinTitle ?? skin?.name ?? 'Loading skin…')}
     status={selection?.problem ||
@@ -287,6 +321,15 @@
         bind:canvas
       />{/if}
     {#snippet controls()}
+      {#if !fixed && (map?.replay.mode === 3 || map?.second?.mode === 3) && tick}
+        {@const useB = map.replay.mode !== 3 && !!map.second}
+        <ManiaSpeed
+          replay={useB ? map.second! : map.replay}
+          map={useB ? (map.secondMap ?? map.map) : map.map}
+          time={tick.time + (useB ? tick.secondOffset : tick.chartOffset)}
+          bind:value={maniaSpeed}
+        />
+      {/if}
       <ReplayTransport
         playing={!!tick!.rate}
         auto={map!.replay.auto}

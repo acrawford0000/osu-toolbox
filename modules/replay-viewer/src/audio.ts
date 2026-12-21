@@ -1,6 +1,16 @@
 import type { Beatmap, Replay, Skin } from './model.ts';
 import { nearby, type Finding } from './review.ts';
-import { bankName, before, drumClip, drumPresses, drumSampleNames, timingAt } from './drum.ts';
+import {
+  bankName,
+  before,
+  drumClip,
+  drumPresses,
+  drumSampleKey,
+  drumSampleNames,
+  timingAt,
+} from './drum.ts';
+
+const voiceLimit = 24;
 
 export class Soundtrack {
   private track?: HTMLAudioElement;
@@ -10,7 +20,7 @@ export class Soundtrack {
   private master = 1;
   private songSource?: MediaElementAudioSourceNode;
   private capture?: MediaStreamAudioDestinationNode;
-  private sounds = new Set<AudioScheduledSourceNode>();
+  private sounds = new Map<AudioScheduledSourceNode, string>();
   private drumVoices = new Map<string, Set<AudioScheduledSourceNode>[]>();
   offset = 0;
   available = false;
@@ -83,7 +93,7 @@ export class Soundtrack {
     return node;
   }
   menu(bus: string, buffer?: AudioBuffer) {
-    if (!buffer || this.sounds.size >= 24) return;
+    if (!buffer || this.sounds.size >= voiceLimit) return;
     void this.audio.resume().catch(() => {});
     this.hit(bus, buffer, 1, 0);
   }
@@ -93,10 +103,14 @@ export class Soundtrack {
     const samples = edge?.node === 0 ? edge : first?.samples;
     const start = first?.kind === 'slider' ? first.time : (first?.end ?? 0);
     const bank = bankName(samples?.bank ?? timingAt(map, start + 5)?.bank);
-    const prefix = mode === 1 ? 'taiko-' : '';
-    const candidates = [bank, 'normal'].map((b) => prefix + b + '-hitnormal');
+    if (mode === 1) {
+      const rim = !!((edge?.node === 0 ? edge.sound : (first?.sound ?? 0)) & 10);
+      const name = drumSampleKey(skin, bank, rim ? 'hitclap' : 'hitnormal');
+      return { name, clip: skin.sounds[name], frequency: rim ? 1140 : 150 };
+    }
+    const candidates = [bank + '-hitnormal', 'normal-hitnormal'];
     const name = candidates.find((key) => skin.sounds[key]) ?? candidates[0]!;
-    return { name, clip: skin.sounds[name], frequency: mode === 1 ? 150 : 760 };
+    return { name, clip: skin.sounds[name], frequency: 760 };
   }
   async previewHit(source: ReturnType<Soundtrack['previewSample']>) {
     await this.audio.resume();
@@ -115,8 +129,9 @@ export class Soundtrack {
     if (!volume || to - from > 160) return;
     if (replay.mode === 1) {
       const presses = drumPresses(replay);
-      let i = before(presses, from);
-      for (; i < presses.length && presses[i]!.time <= to && this.sounds.size < 24; i++) {
+      const first = before(presses, from);
+      const end = Math.min(presses.length, first + voiceLimit);
+      for (let i = first; i < end && presses[i]!.time <= to; i++) {
         const press = presses[i]!;
         let voices = this.drumVoices.get(bus);
         if (!voices) {
@@ -125,7 +140,10 @@ export class Soundtrack {
         }
         const group = voices[Number(press.rim)]!;
         if (press.strong) {
-          for (const voice of group) voice.stop();
+          for (const voice of group) {
+            voice.stop();
+            this.sounds.delete(voice);
+          }
           group.clear();
         }
         const hit = hits[nearby(hits, press.time) - 1];
@@ -148,7 +166,7 @@ export class Soundtrack {
       return;
     }
     let i = nearby(hits, from);
-    for (; i < hits.length && hits[i]!.time <= to && this.sounds.size < 24; i++) {
+    for (; i < hits.length && hits[i]!.time <= to && this.sounds.size < voiceLimit; i++) {
       const { sound, time, sample, error, samples } = hits[i]!;
       // Select samples at object time even when the press is early or late.
       const timing = timingAt(map, hits[i]!.sampleTime ?? time - (error ?? 0));
@@ -167,7 +185,7 @@ export class Soundtrack {
           ? additions
           : ['normal', ...additions];
       for (const layer of layers) {
-        if (this.sounds.size >= 24) break;
+        if (this.sounds.size >= voiceLimit) break;
         const name = '-hit' + layer;
         const source =
           layer !== 'normal' && samples?.additionBank ? bankName(samples.additionBank) : bank;
@@ -184,7 +202,18 @@ export class Soundtrack {
     balance = 0,
     group?: Set<AudioScheduledSourceNode>,
   ) {
-    if (volume <= 0 || this.sounds.size >= 24) return;
+    if (volume <= 0) return;
+    if (group && this.sounds.size >= voiceLimit) {
+      // Long drum samples can occupy every voice across the linked windows.
+      // Reuse the oldest tail, keeping a preview from cutting off the main mix.
+      for (const [source, owner] of this.sounds) {
+        if (owner === 'main' && bus !== 'main' && this.levels.get(owner) !== 0) continue;
+        source.stop();
+        this.sounds.delete(source);
+        break;
+      }
+    }
+    if (this.sounds.size >= voiceLimit) return;
     const ctx = this.audio;
     const gain = ctx.createGain();
     const pan = balance ? ctx.createStereoPanner() : undefined;
@@ -203,7 +232,7 @@ export class Soundtrack {
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.043);
     }
     src.connect(gain);
-    this.sounds.add(src);
+    this.sounds.set(src, bus);
     group?.add(src);
     src.onended = () => {
       this.sounds.delete(src);
@@ -223,7 +252,7 @@ export class Soundtrack {
     this.stopHits();
   }
   stopHits() {
-    for (const src of this.sounds) src.stop();
+    for (const src of this.sounds.keys()) src.stop();
     this.sounds.clear();
     this.drumVoices.clear();
   }

@@ -28,6 +28,8 @@
   import ReplaySearch from './ReplaySearch.svelte';
   import { ReplayFilters, SkinFilters } from './library.svelte';
   import { Linked } from './linked.svelte';
+  import { Panels, titles } from './panels.svelte';
+  import Detach from './Detach.svelte';
   import WindowControls from './WindowControls.svelte';
   import Playback from './Playback.svelte';
   import ReplayMods from './ReplayMods.svelte';
@@ -50,6 +52,8 @@
     p,
     untrack(() => viewer),
   );
+  const panels = new Panels(links);
+  onDestroy(() => panels.close());
   let consumed: typeof watch;
   let options = $state(false);
   let linkOpen = $state(false);
@@ -117,6 +121,7 @@
     options = false;
   }
   function compare() {
+    panels.dock('inspector');
     p.layout = p.layout === 'compare' ? 'study' : 'compare';
   }
   function online(second = false) {
@@ -372,8 +377,16 @@
           </Layout>
         {/snippet}
       </PageHeader>
-      <WindowControls {links}><ReplayMods {p} /></WindowControls>
-      <Playback {p} {viewer} bind:options compareLink={() => online(true)} />
+      <WindowControls {links} detached={panels.open.includes('windows')}>
+        {#snippet actions()}<Detach {panels} name="windows" />{/snippet}
+        <ReplayMods {p} />
+        {#each panels.open as name (name)}
+          <Button size="sm" variant="outline" onclick={() => panels.dock(name)}>
+            <Icon name="PanelRightOpen" />Dock {titles[name].toLowerCase()}
+          </Button>
+        {/each}
+      </WindowControls>
+      <Playback {p} {viewer} {panels} bind:options compareLink={() => online(true)} />
     {:else if p.replay}
       <PageHeader
         title="Find the matching beatmap"

@@ -1,5 +1,6 @@
 import { playback, profileTask } from '@osu-toolbox/ui';
 import { ReplayFilters } from './library.svelte';
+import { alignment, type Alignment } from './alignment';
 import { autoReplay } from './auto';
 import { pitchFollowsRate, playbackStart, rateAt } from './clock';
 import { Soundtrack } from './audio';
@@ -74,8 +75,73 @@ export class Player {
   // Null for a shared revision. A distinct B owns its own object stream and layout.
   secondMap = $state.raw<Beatmap | null>(null);
   secondary = $state.raw<Replay | null>(null);
-  hideSecond = $state(false);
+  maniaSpeed = $state<number>();
+  inputs = $state({
+    order: stored('taikoOrder', 'original'),
+    layout: stored('taikoLayout', 'original'),
+    taiko: stored('taikoColors', false),
+    mania: stored('maniaColors', false),
+  });
+  secondOffset = $state(0);
   time = $state(0);
+  secondTime = $derived(this.time + this.secondOffset);
+  private sameTrack = true;
+  aligning = $state(false);
+  waves = $state.raw<Alignment>();
+  proposal = $state.raw<{ map: Beatmap; replay: Replay; waves: Alignment }>();
+  private syncRequest = 0;
+  async adjust() {
+    if (!this.replay || !this.map || !this.secondary || !this.secondMap || this.aligning) return;
+    const job = ++this.syncRequest;
+    this.aligning = true;
+    const result = await alignment(
+      this.viewer,
+      [this.replay.hash, this.secondary.hash],
+      [this.map, this.secondMap],
+      this.sameTrack,
+      () => job === this.syncRequest,
+    );
+    if (job === this.syncRequest) {
+      this.aligning = false;
+      this.waves = result;
+    }
+  }
+  cancelAlignment() {
+    this.syncRequest++;
+    this.aligning = false;
+    this.waves = undefined;
+    this.proposal = undefined;
+  }
+  applyOffset(offset: number) {
+    if (!Number.isFinite(offset)) return;
+    const shift = Math.max(-3600000, Math.min(3600000, Math.round(offset)));
+    const duration = this.end;
+    const next = this.proposal;
+    if (next) this.attachSecond(next.replay, next.map, shift, false);
+    else if (this.secondary && this.secondMap) {
+      this.secondOffset = shift;
+      this.audio.stopHits();
+      this.reconcileDuration(duration);
+      this.cancelAlignment();
+    }
+  }
+  private attachSecond(replay: Replay, map: Beatmap | null, shift: number, same: boolean) {
+    const duration = this.end;
+    this.cancelAlignment();
+    this.audio.stopHits();
+    this.secondMap = map;
+    this.secondOffset = shift;
+    this.sameTrack = same;
+    if (map) this.comparisonView = 'split';
+    this.secondary = replay;
+    this.searchB = false;
+    this.otherOriginal = null;
+    this.hideSecond = false;
+    this.view = 'compare';
+    this.reconcileDuration(duration);
+    this.page = 'viewer';
+  }
+  hideSecond = $state(false);
   private original = $state.raw<Replay | null>(null);
   private otherOriginal = $state.raw<Replay | null>(null);
   private generated = new WeakMap<Replay, Replay>();
@@ -91,7 +157,7 @@ export class Player {
   // A hidden B can still be playing in its own linked window.
   end = $derived(
     this.view === 'compare' && this.secondary
-      ? Math.max(this.primaryEnd, this.secondary.frames.at(-1)?.[0] ?? 0)
+      ? Math.max(this.primaryEnd, (this.secondary.frames.at(-1)?.[0] ?? 0) - this.secondOffset)
       : this.primaryEnd,
   );
   density = $derived.by(() => {
@@ -216,7 +282,12 @@ export class Player {
   );
   marker = $state(-1);
   markers = $derived(reviewIssues(this.analysis));
-  secondMarkers = $derived(reviewIssues(this.otherAnalysis));
+  chartMarkers = $derived(reviewIssues(this.otherAnalysis));
+  secondMarkers = $derived(
+    this.chartMarkers
+      .map((m) => ({ ...m, time: m.time - this.secondOffset }))
+      .filter((m) => m.time >= 0),
+  );
   active = $derived(
     this.marker >= 0
       ? this.marker
@@ -343,6 +414,7 @@ export class Player {
     this.colors = [...defaults];
   }
   cancel() {
+    this.cancelAlignment();
     this.generation++;
     this.pending = false;
     void this.viewer.cancel().catch(() => {});
@@ -385,6 +457,8 @@ export class Player {
     const duration = this.end;
     this.secondary = this.otherOriginal = null;
     this.secondMap = null;
+    this.cancelAlignment();
+    this.secondOffset = 0;
     this.hideSecond = false;
     this.audio.stopHits();
     this.reconcileDuration(duration);
@@ -401,27 +475,35 @@ export class Player {
       this.notice = 'Playback paused at the last available frame · ' + stamp(this.end);
     }
   }
-  preview(hash: string, second = false) {
-    return this.load(async () => {
-      const beatmap =
-        second && this.replay?.hash === hash && this.map
-          ? this.map
-          : await this.viewer.beatmap(hash);
-      return {
-        beatmap,
-        replay:
-          second && this.replay && this.map === beatmap
-            ? this.autoFor(this.replay)
-            : autoReplay(beatmap, hash),
-      };
-    }, second);
+  preview(hash: string, second = false, across = false) {
+    return this.load(
+      async () => {
+        const beatmap =
+          second && this.replay?.hash === hash && this.map
+            ? this.map
+            : await this.viewer.beatmap(hash);
+        return {
+          beatmap,
+          replay:
+            second && this.replay && this.map === beatmap
+              ? this.autoFor(this.replay)
+              : autoReplay(beatmap, hash),
+        };
+      },
+      second,
+      undefined,
+      second && across && this.replay
+        ? { anchor: this.replay.hash, revision: hash, across: true }
+        : undefined,
+    );
   }
   async load(
     fetch: () => Promise<Loaded | null>,
     second = false,
     keep?: boolean,
-    sibling?: { anchor: string; revision: string },
+    sibling?: { anchor: string; revision: string; across?: boolean },
   ) {
+    this.cancelAlignment();
     const switchAttempt = keep !== undefined;
     const id = ++this.generation;
     this.pending = true;
@@ -446,31 +528,47 @@ export class Player {
           this.replay,
           replay,
           second ? beatmap : undefined,
-          verified,
+          verified && !sibling?.across,
+          !!sibling?.across,
         );
         if (error) throw Error(error);
         if (second) {
           const different = replay.hash.toLowerCase() !== this.replay.hash.toLowerCase();
-          if (different) {
-            const primary = this.replay;
-            const matched = await this.viewer.sameAudio(primary.hash, replay.hash);
+          const primary = this.replay,
+            first = this.map;
+          if (different && !beatmap) throw Error('Install this difficulty before comparing.');
+          if (different && beatmap) {
+            const matched = await this.viewer
+              .sameAudio(primary.hash, replay.hash)
+              .catch((e: unknown) => {
+                if (!sibling?.across) throw e;
+                return false;
+              });
             if (id !== this.generation || primary !== this.replay) return;
-            if (!matched)
+            if (!matched && !sibling?.across)
               throw Error(
-                'These difficulties need the same playable audio file. Choose another recording.',
+                'These difficulties need the same playable audio file. Choose another recording or search across mapsets.',
               );
+            if (!matched) {
+              const waves = await alignment(
+                this.viewer,
+                [primary.hash, replay.hash],
+                [first, beatmap],
+                false,
+                () => id === this.generation,
+              );
+              if (id !== this.generation || primary !== this.replay) return;
+              this.proposal = { map: beatmap, replay, waves };
+              return;
+            }
           }
-          const duration = this.end;
-          this.audio.stopHits();
-          this.secondMap = different ? beatmap : null;
-          if (this.secondMap) this.comparisonView = 'split';
-          this.secondary = replay;
-          this.searchB = false;
-          this.otherOriginal = null;
-          this.hideSecond = false;
-          this.view = 'compare';
-          this.reconcileDuration(duration);
-          this.page = 'viewer';
+          const split = different || primary.mode !== replay.mode;
+          this.attachSecond(
+            replay,
+            split ? (beatmap ?? first) : null,
+            different ? (first.offset ?? 0) - (beatmap?.offset ?? 0) : 0,
+            true,
+          );
           return;
         }
       }
@@ -488,6 +586,7 @@ export class Player {
         if (this.manageSkins) this.showHidden = this.showFlashlight = true;
         this.secondary = this.otherOriginal = null;
         this.secondMap = null;
+        this.secondOffset = 0;
         this.comparisonView = replay.mode === 1 || replay.mode === 3 ? 'split' : 'overlay';
         this.division = 0.5;
       }
@@ -587,6 +686,8 @@ export class Player {
   }
   swap() {
     if (!this.secondary || !this.replay) return;
+    this.cancelAlignment();
+    const shift = this.secondOffset;
     const a = this.replay;
     this.replay = this.secondary;
     [this.original, this.otherOriginal] = [this.otherOriginal, this.original];
@@ -596,15 +697,21 @@ export class Player {
       this.comparison = new ReplayFilters();
       this.bookmarkKey = 'bookmarks.' + this.replay.hash + '.' + this.replay.mode;
       this.marks = stored<Mark[]>(this.bookmarkKey, []);
-      // A cross-difficulty pair has identical audio bytes and offsets. Only
-      // artwork changes when swapping, and the combined clock stays intact.
-      void this.fetchMedia(true);
+      this.secondOffset = -shift;
+      if (this.a !== undefined) this.a = Math.max(0, this.a + shift);
+      if (this.b !== undefined) this.b = Math.max(0, this.b + shift);
+      if (this.a !== undefined && this.b !== undefined && this.b <= this.a) this.clearLoop();
+      if (this.sameTrack) this.audio.offset = this.map?.offset ?? 0;
+      void this.fetchMedia(this.sameTrack);
+      const show = this.showWave;
+      this.resetWave();
+      if (show) void this.toggleWave();
     }
     this.colors = [this.colors[1], this.colors[0]];
     this.marker = -1;
     this.hideSecond = false;
     if (this.end < (this.b ?? 0)) this.clearLoop();
-    this.seek(this.time);
+    this.seek(this.time + shift);
   }
   private sync(force = false) {
     const id = this.mediaId;
@@ -628,11 +735,12 @@ export class Player {
         const source = voice.second ? this.secondary : replay;
         if (!this.volume || !this.effects) break;
         if (!source || voice.gain <= 0) continue;
-        const until = Math.min(next, source.frames.at(-1)![0]);
-        if (until <= this.time) continue;
+        const offset = voice.second ? this.secondOffset : 0;
+        const until = Math.min(next + offset, source.frames.at(-1)![0]);
+        if (until <= this.time + offset) continue;
         this.audio.hits(
           (voice.second ? this.otherAnalysis : this.analysis)?.sounds ?? [],
-          this.time,
+          this.time + offset,
           until,
           voice.skin,
           1,
@@ -704,7 +812,8 @@ export class Player {
         (attempt === 'follow' && this.time >= this.primaryEnd && this.end > this.primaryEnd))
         ? this.secondary
         : this.replay;
-    const next = stepTime(source, this.time, dir);
+    const offset = source === this.secondary ? this.secondOffset : 0;
+    const next = stepTime(source, this.time + offset, dir) - offset;
     if ((next - this.time) * dir > 0) this.seek(next);
   }
   jump(index: number) {

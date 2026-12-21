@@ -140,6 +140,8 @@ async function open(
                   throw Error(
                     'This beatmap changed or is missing. Refresh beatmaps and try again.',
                   );
+                if (args.hash === '2'.padStart(32, '0'))
+                  return { ...beatmap, title: 'Orbits 2', mode: 1, version: 'Oni' };
                 return { ...beatmap, title: 'Orbits 24' };
               case 'score_storage':
                 return { ready: false, choices: [] };
@@ -351,6 +353,7 @@ async function open(
                 if (args.scoreId) calls.push('online:' + args.scoreId);
                 return { replay: second, beatmap };
               case 'viewer_same_audio':
+                if (args.second === '2'.padStart(32, '0')) throw Error('Unverified audio');
                 return args.first === replay.hash && args.second === 'b'.repeat(32);
               case 'viewer_open':
                 if (args.scoreId === 'sibling' || args.scoreId === 'mismatch') {
@@ -547,6 +550,91 @@ for (const host of ['toolbox', 'standalone'] as const) {
     },
   );
 }
+
+test('two Auto previews across modes, review audio and keep A on cancel', async ({ page }) => {
+  await open(page, 'toolbox');
+  await button(page, 'Search replays').click();
+  await page.getByRole('checkbox', { name: 'Show maps without replays' }).click();
+  await button(page, 'Watch Auto Kinu – Orbits 1 [Beyond]').click();
+  await expect(page.getByText('Auto inputs', { exact: true })).toBeVisible();
+  await button(page, 'Compare').click();
+  const side = page.getByRole('complementary', { name: 'Replay comparison' });
+  await side.getByRole('button', { name: 'Compare with Auto' }).click();
+  await expect(side.getByText('B · Auto inputs')).toBeVisible();
+  await side.getByRole('button', { name: 'Search replays' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Search replays for B' });
+  await dialog.getByRole('checkbox', { name: 'Show maps without replays' }).click();
+  await expect(dialog.getByLabel('Difficulty')).toHaveValue('song');
+  await dialog.getByLabel('Mode', { exact: true }).selectOption('1');
+  const choose = dialog.getByRole('button', { name: 'Watch Auto as B · Kinu – Orbits 2 [Beyond]' });
+  await choose.click();
+  await expect(dialog.getByLabel('B offset (ms)')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await choose.click();
+  const waveform = dialog.getByRole('slider', { name: 'Drag waveform B' });
+  await waveform.press('ArrowRight');
+  await dialog.getByLabel('B offset (ms)').fill('250');
+  await dialog.getByRole('button', { name: 'Apply offset' }).click();
+  await expect(side.getByText('B · Auto inputs')).toBeVisible();
+  await expect(side.getByRole('button', { name: /Align audio · B \+250 ms/ })).toBeVisible();
+  await expect(button(page, 'Split view')).toHaveAttribute('aria-pressed', 'true');
+  await button(page, 'Viewer options').click();
+  await page.getByLabel('Timeline order').selectOption('kddk');
+  await page.getByLabel('Recorded input layout').selectOption('drums');
+  await page.getByRole('checkbox', { name: /Flash blue rims/ }).check();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('group', { name: /Inputs · 4 seconds/ })).toContainText('Rim L');
+  await button(page, 'Swap A/B').click();
+  await expect(side.getByRole('button', { name: /Align audio · B -250 ms/ })).toBeVisible();
+});
+test('float transport, event inspector and window mixer and rejoin them', async ({ page }) => {
+  await open(page, 'toolbox');
+  const detach = async (name: string) => {
+    const popup = page.waitForEvent('popup');
+    await button(page, 'Pop out ' + name).click();
+    const child = await popup;
+    await expect(button(child, 'Dock ' + name)).toBeVisible();
+    return child;
+  };
+  const inspector = await detach('event inspector');
+  await expect(page.getByRole('complementary', { name: 'Replay inspector' })).toHaveCount(0);
+  await expect(inspector.getByText('Recorded inputs', { exact: true })).toBeVisible();
+  const t = await detach('replay timeline');
+  await expect(seek(page)).toHaveCount(0);
+  await seek(t).fill('10000');
+  await expect(inspector.getByText(/00:10\.000/)).toBeVisible();
+  await button(t, 'Dock replay timeline').click();
+  await expect(seek(page)).toHaveValue('10000');
+  await inspector.close();
+  await expect(page.getByRole('complementary', { name: 'Replay inspector' })).toBeVisible();
+  await button(page, 'Linked windows (0)').click();
+  const mixer = await detach('linked windows');
+  await expect(button(mixer, 'New window skin')).toBeVisible();
+  await expect(button(page, 'New window skin')).toHaveCount(0);
+  await button(page, 'Dock linked windows').click();
+  await expect(button(page, 'New window skin')).toBeVisible();
+});
+test('mania speed hotkeys stay in the focused replay window', async ({ page }) => {
+  await open(page, 'standalone', false, false, false, 3);
+  const speed = (p: Page) => p.getByRole('slider', { name: 'Mania scroll speed' });
+  await speed(page).fill('22');
+  await page.locator('canvas').first().click();
+  await page.keyboard.press('F4');
+  await expect(speed(page)).toHaveValue('23');
+  await button(page, 'Linked windows (0)').click();
+  const popup = page.waitForEvent('popup');
+  await button(page, 'Pop out replay').click();
+  const child = await popup;
+  await speed(child).fill('27');
+  await child.locator('canvas').first().click();
+  await child.keyboard.press('Control+Minus');
+  await expect(speed(child)).toHaveValue('26');
+  await child.keyboard.press('Control+Equal');
+  await child.keyboard.press('F3');
+  await expect(speed(child)).toHaveValue('26');
+  await expect(speed(page)).toHaveValue('23');
+  await child.close();
+});
 
 async function snapshot(page: Page, host: string, layout: string) {
   if (!capture) return;

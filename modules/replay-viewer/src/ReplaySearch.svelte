@@ -36,12 +36,21 @@
   let detail = $derived(root.detail);
   let filters = $derived(detail?.list ?? root);
   let keep = $state(true);
-  const broaden = $derived(compare && filters.scope === 'set');
+  const across = $derived(compare && root.scope === 'song');
+  const broaden = $derived(compare && root.scope === 'set');
+  function scope(value: string) {
+    if (value === 'song' && !root.query) root.query = p.map?.title ?? '';
+    if (value !== 'song' && root.query === p.map?.title) root.query = '';
+    root.mode = '';
+    root.maps = false;
+    root.detail = undefined;
+    root.update('scope', value);
+  }
   const criteria = $derived({
     request: {
       ...filters.request(
-        compare && !broaden ? p.replay?.hash : detail?.map.revision,
-        compare ? p.replay?.mode : undefined,
+        compare && !broaden && !across ? p.replay?.hash : detail?.map.revision,
+        compare && !across && (!broaden || !filters.mode) ? p.replay?.mode : undefined,
         root.choices,
       ),
       mapset: broaden ? p.replay?.hash : undefined,
@@ -142,7 +151,8 @@
 
   function pick(row: Attempt) {
     if (!p.replay) return;
-    const sibling = broaden ? { anchor: p.replay.hash, revision: row.hash } : undefined;
+    const sibling =
+      broaden || across ? { anchor: p.replay.hash, revision: row.hash, across } : undefined;
     void p.load(() => viewer.open(row.id, row.source), true, undefined, sibling);
   }
   function date(row: Attempt) {
@@ -233,20 +243,22 @@
         ]}
         bind:value={() => filters.source, (v) => filters.update('source', v)}
       />
-      {#if compare}
+      {#if compare && !detail}
         <Select
           label="Difficulty"
           options={[
             { label: 'This difficulty', value: 'exact' },
             { label: 'Entire mapset', value: 'set' },
+            { label: 'Across mapsets · align audio', value: 'song' },
           ]}
-          bind:value={() => filters.scope, (v) => filters.update('scope', v)}
+          bind:value={() => root.scope, scope}
         />
-      {:else}
+      {/if}
+      {#if !compare || across || broaden}
         <Select
           label="Mode"
           options={[
-            { label: 'All modes', value: '' },
+            { label: broaden ? 'Same as A' : 'All modes', value: '' },
             ...modes.map((label, i) => ({ label, value: String(i) })),
           ]}
           bind:value={() => filters.mode, (v) => filters.update('mode', v)}
@@ -256,12 +268,13 @@
   </LibrarySearch>
   <Layout kind="between">
     <Layout kind="row">
-      {#if !detail && !compare}
+      {#if !detail}
         <Checkbox
           label="Show maps without replays"
           bind:checked={
             () => filters.maps,
             (v) => {
+              if (v && compare && !across) scope('song');
               filters.maps = v;
               filters.first();
             }
@@ -333,9 +346,13 @@
   </Layout>
   {#if root.issue}<Note live>{root.issue}</Note>{/if}
   {#if compare}
-    {#if broaden}<Note>
-        Other installed difficulties in this mode open in split view and follow A’s music. Both need
-        the same audio file and offset.
+    {#if across}<Note>
+        Search any installed song or mode. Different audio opens a waveform check before replacing
+        B. A supplies the music. A single offset can’t fix a different arrangement or tempo.
+      </Note>
+    {:else if broaden}<Note>
+        Other installed difficulties open in split view and follow A’s music. Both need the same
+        audio file and offset.
       </Note>
     {:else}<Checkbox label="Keep map time when switching A" bind:checked={keep} />{/if}
   {/if}
@@ -405,13 +422,13 @@
                       variant="outline"
                       data-watch={map.revision}
                       disabled={p.pending}
-                      aria-label={'Watch Auto ' + label}
+                      aria-label={(compare ? 'Watch Auto as B · ' : 'Watch Auto ') + label}
                       onclick={() => {
                         filters.remember(map.revision);
-                        void p.preview(map.revision);
+                        void p.preview(map.revision, compare, compare);
                       }}
                     >
-                      <Icon name="CirclePlay" />Watch Auto
+                      <Icon name="CirclePlay" />{compare ? 'Watch Auto as B' : 'Watch Auto'}
                     </Button>
                   {/snippet}
                 </MediaRow>
@@ -518,7 +535,7 @@
                   {/snippet}
                   {#snippet actions()}
                     {#if compare}
-                      {#if !broaden}
+                      {#if !broaden && !across}
                         <Button
                           variant="ghost"
                           size="sm"

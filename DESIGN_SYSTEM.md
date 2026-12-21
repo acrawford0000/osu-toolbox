@@ -130,6 +130,8 @@ For compact `MediaRow` results with multiple score columns, use `spacedMetrics="
 
 Replay markers have separate rows for misses and breaks. Keep the event labels and seek targets available in both timeline sizes.
 
+Use `InputLights` for read-only key activity. Use paired rows for opposing hands and keep key labels visible with either skin or theme colors. Use `WaveformAlign` for a draggable two-track preview with an editable signed offset in milliseconds and an explicit apply action. Detachable timelines reuse `ReplayWorkspace` in timeline-only mode. See Playback and timeline controls in the Patterns showcase.
+
 Use `ReplayWorkspace` for an interactive canvas paired with a persistent time range, markers, transport actions and optional inspection or comparison panes. Event selection remains independent of the playhead. The module supplies frames, seek policy, labels and domain actions. Use `MediaControl` for volume, size and color controls with an accessible name and visible value. Use `compactColor` for small player swatches without desktop sampling. Keep the fuller sampler for skin assets. Numeric `MediaControl` values are editable by default. A sample index slider can display a bounded `trend` with one entry per step. Use null for missing readings and display the scale and selected value beside it. Use `unit="time"` with milliseconds or `unit="frame"` with the actual frame number. In compact timelines keep the same seek range, miss actions and keyboard behavior. Group compared inputs by channel with A above B and grow the timeline to fit all rows. See Playback and timeline controls in the Patterns showcase.
 
 ### Asset editing

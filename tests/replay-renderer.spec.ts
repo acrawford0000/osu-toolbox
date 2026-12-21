@@ -302,6 +302,154 @@ async function browserBundle(entry: string, name: string) {
   return output.output[0].code;
 }
 
+test('taiko preview and recorded strikes share dedicated, legacy and muted skin samples', async ({
+  page,
+}) => {
+  await page.addScriptTag({
+    content: await browserBundle('modules/replay-viewer/src/audio.ts', 'ReplayAudio'),
+  });
+  const result = await page.evaluate(({ map, replay, skin }) => {
+    const { Soundtrack } = Reflect.get(
+      window,
+      'ReplayAudio',
+    ) as typeof import('../modules/replay-viewer/src/audio.ts');
+    const track = new Soundtrack();
+    try {
+      const ctx = track.audio;
+      const scheduled: AudioBufferSourceNode[] = [];
+      const make = ctx.createBufferSource.bind(ctx);
+      ctx.createBufferSource = () => {
+        const node = make();
+        scheduled.push(node);
+        return node;
+      };
+      const sounds: Record<string, AudioBuffer> = {};
+      for (const key of ['soft-hitclap', 'normal-hitnormal', 'taiko-hitfinish', 'hitwhistle'])
+        sounds[key] = ctx.createBuffer(1, 32, ctx.sampleRate);
+      const custom = { ...skin, sounds };
+      const note = { ...map.objects[1]!, sound: 8, time: 100, end: 100 };
+      const chart = { ...map, objects: [note], timing: [{ ...map.timing[0]!, bank: 2 }] };
+      replay.frames = [
+        [0, 0, 0, 0],
+        [100, 0, 0, 2],
+        [150, 0, 0, 1],
+        [170, 0, 0, 4],
+        [200, 0, 0, 8],
+        [218, 0, 0, 2],
+      ];
+      const preview = track.previewSample(custom, 1, chart);
+      track.hits([], 90, 220, custom, 1, replay, chart);
+      sounds['taiko-normal-hitclap'] = ctx.createBuffer(1, 1, ctx.sampleRate);
+      const mute = track.previewSample(custom, 1, chart);
+      track.hits([], 90, 100, custom, 1, replay, chart);
+      const strikes = scheduled.splice(0);
+      track.stopHits();
+      // A full pool of still-playing preview clips must not suppress the main strike.
+      for (let i = 0; i < 24; i++) track.hits([], 145, 150, custom, 1, replay, chart, 'preview');
+      track.hits([], 90, 100, custom, 1, replay, chart);
+      return {
+        preview: preview.name,
+        mute: mute.name,
+        heardMain: scheduled.at(-1)?.buffer === mute.clip,
+        scheduled: strikes.map((node) =>
+          Object.keys(sounds).find((key) => sounds[key] === node.buffer),
+        ),
+      };
+    } finally {
+      track.close();
+    }
+  }, fixture(1));
+  expect(result).toEqual({
+    preview: 'soft-hitclap',
+    mute: 'taiko-normal-hitclap',
+    heardMain: true,
+    scheduled: [
+      'soft-hitclap',
+      'normal-hitnormal',
+      'normal-hitnormal',
+      'taiko-hitfinish',
+      'soft-hitclap',
+      'soft-hitclap',
+      'hitwhistle',
+      'taiko-normal-hitclap',
+    ],
+  });
+});
+
+test('Catch preserves plate height and fall distance across skin densities and aspect ratios', async ({
+  page,
+}) => {
+  await page.addScriptTag({
+    content: await browserBundle('modules/replay-viewer/src/paint.ts', 'ReplayRenderer'),
+  });
+  const legacy = readLegacy('[CatchTheBeat]\nHyperDashFruit: 255,0,0,0');
+  expect(legacy.hyperDashFruit).toBe('#ff000000');
+  const bounds = await page.evaluate(
+    async ({ view, legacy }) => {
+      const { paint } = Reflect.get(
+        window,
+        'ReplayRenderer',
+      ) as typeof import('../modules/replay-viewer/src/paint.ts');
+      const canvas = document.createElement('canvas');
+      canvas.width = 640;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+      const art = async (width: number, height: number, color: string) => {
+        const asset = document.createElement('canvas');
+        asset.width = width;
+        asset.height = height;
+        const brush = asset.getContext('2d')!;
+        brush.fillStyle = color;
+        brush.fillRect(0, 0, width, height);
+        const image = new Image();
+        image.src = asset.toDataURL();
+        await image.decode();
+        return image;
+      };
+      const fruit = await art(64, 64, '#ffffff');
+      const note = { ...view.map.objects[1]!, x: 256, time: 1500, end: 1500 };
+      const map = { ...view.map, ar: 5, objects: [note] };
+      const replay = {
+        ...view.replay,
+        frames: [
+          [0, 256, 0, 0],
+          [2000, 256, 0, 0],
+        ],
+      } as Replay;
+      const observations = [];
+      for (const [height, density] of [
+        [480, 1],
+        [480, 2],
+        [720, 2],
+      ] as const) {
+        canvas.height = height;
+        const plate = await art(128 * density, 32 * density, '#0000ff');
+        const skin = {
+          ...view.skin,
+          legacy,
+          colors: ['#00ff00'],
+          images: { 'fruit-pear': fruit, 'fruit-ryuuta': plate },
+          density: { 'fruit-ryuuta': density },
+        };
+        paint(ctx, { ...view, map, skin, replay, time: 900, second: null });
+        const pixels = ctx.getImageData(320, 0, 1, height).data;
+        function centre(channel: number) {
+          const rows = [];
+          for (let y = 0; y < height; y++)
+            if (pixels[y * 4 + channel]! > 240 && pixels[y * 4 + 3]! > 128) rows.push(y);
+          return (rows[0]! + rows.at(-1)! + 1) / 2;
+        }
+        observations.push({ height, fruit: centre(1), plate: centre(2) });
+      }
+      return observations;
+    },
+    { view: fixture(2), legacy },
+  );
+  for (const { height, fruit, plate } of bounds) {
+    expect(Math.abs(plate - height * 0.86)).toBeLessThan(1);
+    expect(Math.abs(plate - fruit - (height * 220) / 480)).toBeLessThan(1);
+  }
+});
+
 test('layout-only skins load and paint embedded assets at the ruleset anchor', async ({ page }) => {
   await page.addScriptTag({
     content: await browserBundle('modules/replay-viewer/src/paint.ts', 'ReplayRenderer'),

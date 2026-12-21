@@ -755,7 +755,29 @@ pub fn waveform(
     offset_ms: f64,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<Vec<f32>> {
+    waveform_peaks(bytes, duration_ms, offset_ms, 300, cancelled)
+}
+
+/// Sample a bounded chart-aligned envelope for replay alignment. Even a long
+/// track retains at most 240 KiB of peaks and one decoded packet.
+/// Pass 1..=60_000 buckets. Invalid dimensions, unsupported audio, exhausted
+/// decode budgets and cancellation return `None`.
+///
+/// # Examples
+///
+/// ```
+/// use verifier_core::waveform_peaks;
+/// assert!(waveform_peaks(Vec::new(), 5000., 0., 500, &|| false).is_none());
+/// ```
+pub fn waveform_peaks(
+    bytes: Vec<u8>,
+    duration_ms: f64,
+    offset_ms: f64,
+    buckets: usize,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<Vec<f32>> {
     if bytes.len() > 32 << 20
+        || !(1..=60_000).contains(&buckets)
         || !duration_ms.is_finite()
         || duration_ms <= 0.
         || !offset_ms.is_finite()
@@ -768,7 +790,7 @@ pub fn waveform(
         packets: 100_000,
         cancelled,
     };
-    let mut peaks = vec![0.; 300];
+    let mut peaks = vec![0.; buckets];
     let mode = Decode::Waveform {
         duration_ms,
         offset_ms,
@@ -1150,7 +1172,19 @@ mod waveform_tests {
         expected[0] = 0.5;
         expected[29] = 1.;
         expected[299] = 0.25;
-        assert_eq!(waveform(song(), 300., 2., &|| false), Some(expected));
+        assert_eq!(
+            waveform(song(), 300., 2., &|| false).as_ref(),
+            Some(&expected)
+        );
+        let detailed =
+            super::waveform_peaks(song(), 300., 2., 600, &|| false).expect("detailed waveform");
+        assert_eq!(detailed.len(), 600);
+        for (pair, value) in detailed.as_chunks::<2>().0.iter().zip(&expected) {
+            assert_eq!(pair[0].max(pair[1]), *value);
+        }
+        for buckets in [0, 60_001] {
+            assert!(super::waveform_peaks(song(), 300., 2., buckets, &|| false).is_none());
+        }
         let mut expected = vec![0.; 300];
         expected[1] = 0.25;
         expected[2] = 0.5;

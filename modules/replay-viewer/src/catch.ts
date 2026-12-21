@@ -9,6 +9,7 @@ export type CatchObject = {
   index: number;
   sound: number;
   hyperDash: boolean;
+  angle: number;
 };
 
 const width = 512;
@@ -185,12 +186,23 @@ function shower(o: HitObject, random: PositionRandom, add: Add) {
 function generate(map: Beatmap, field: Playfield, hard: boolean, rotten: boolean) {
   const result: CatchObject[] = [];
   const random = new PositionRandom();
+  // Cosmetic rotation must never advance the stream used for scoring positions.
+  const rotation = new PositionRandom();
   let previousX = 0;
   let previousTime = 0;
   for (const [index, o] of map.objects.entries()) {
     const add: Add = (time, x, kind, sound = 0) => {
       if (result.length >= maxObjects) return false;
-      result.push({ time, x: clamp(field.x(x), 0, width), kind, index, sound, hyperDash: false });
+      const angle = (rotation.fraction() * 2 - 1) * (kind === 'fruit' ? Math.PI / 9 : Math.PI);
+      result.push({
+        time,
+        x: clamp(field.x(x), 0, width),
+        kind,
+        index,
+        sound,
+        hyperDash: false,
+        angle,
+      });
       return true;
     };
     if (o.kind === 'slider') {

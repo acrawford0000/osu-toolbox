@@ -1,5 +1,7 @@
 # Beatmap Explorer
 
+See [Map layout and pan performance](atlas.md) for how tags get their positions, what changes between libraries and how to reproduce the drag benchmarks.
+
 The December 19 decision pairs [A’s full map](beatmap-explorer-design/A.png) with [B’s difficulty inspector](beatmap-explorer-design/B.png) in an on-demand dialog. Those two images are design previews using fictional data. The implemented [workspace](../modules/beatmap-explorer/src/Workspace.svelte) is shared by Toolbox and the [standalone host](../apps/desktop/beatmap-explorer).
 
 ## How locations are chosen

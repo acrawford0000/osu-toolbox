@@ -1,5 +1,7 @@
 # Score Explorer
 
+See [Map layout and pan performance](atlas.md) for how tags get their positions, what changes between libraries and how to reproduce the drag benchmarks.
+
 Open **Score Explorer** in Toolbox or start the independent executable. Both render the [same feature](../modules/score-explorer) and follow the [approved design](score-explorer-design.md). In the combined app, **Back to Toolbox** returns to the launcher. Open Score Explorer again to resume the current session.
 
 ## Choose your data
