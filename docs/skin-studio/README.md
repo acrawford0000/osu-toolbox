@@ -8,6 +8,24 @@ This is a design and compatibility reference for a future Toolbox app. It covers
 | Find a component or its artwork  | [Element catalog](elements.md) with 65 source candidates, their data dependencies, placement restrictions and pinned references to drawables and art. A specific screen offers a subset. |
 | Determine what a drag can export | [Stable editing and compatibility](stable.md) with a health-bar example, mania positioning keys, asset families and validation.                                                          |
 
+## Workspace proposals awaiting selection
+
+The workflow and component reviews favor a shared app shell, a persistent client label, independent export target, visible draft state and the Replay Viewer transport. The three proposals use Afterglow by Nori on osu!lazer at the same point in a replay. Compare the layout options before implementing the editor.
+
+- [A · Canvas and layers](A.png) keeps the layer list, fixed-ratio preview and properties visible for precise edits.
+- [B · Playtest](B.png) gives playback the most space. The selected layer has quick controls below the timeline.
+- [C · Asset comparison](C.png) puts original and draft side by side with a searchable asset tray and shared playhead.
+
+### Entry from Replay Viewer
+
+See the [Replay Viewer context menu](replay-skin-edit.png) and [stable artwork proposal](stable-artwork-preview.png). The mockups use fictional data. A frame-size test measured 16:9 at 1600 × 1000 and 4:3 at 940 × 760 for every option. Test actual editor hit targets and exported placement separately when building the chosen design.
+
+On an installed skin row or the active skin trigger, right-click or use Shift+F10 or the visible overflow menu, then **Edit**. Use an accessible shared menu and restore focus on Escape. An individual option in a native select is an unreliable context-menu target. Keep the current client visible in the trigger and list. Pass the exact opaque installation-scoped ID and source, never the name, path or UI index. Two copies of Afterglow in stable and lazer must open distinct drafts. Resolve the ID again against the current installation. A stale ID should offer a refresh, with no fallback to a different copy. An imported file or older cached asset needs explicit import or source selection.
+
+Open a working copy, retain the current replay, skin and playhead, and offer a direct way back. Support the same action for keyboard users. Validate the client badge after a mode change and restart, plus the return path with a missing installation. Until a workspace is selected the live viewer stores this identity but has no editor destination.
+
+The UI review identified layer visibility and ordering as important in the comparison view, so C also includes **Layers**. Player reports of [editor scaling](https://github.com/ppy/osu/issues/25628) and [aspect differences](https://github.com/ppy/osu/discussions/14887) inform the fitting checks below.
+
 ## Product direction
 
 **Keep the preview at the player's aspect ratio.** Store the target width and height independently of the editor window. Fit a centred rectangle inside the remaining workspace using the smaller of the available width and height scale factors. Convert pointer coordinates through the inverse preview transform. Changing the inspector width, opening a drawer or zooming the canvas must leave the exported placement unchanged. Test a 4:3 scene in a widescreen window and an ultrawide scene on a smaller monitor. Provide fit, actual size and a clean preview without tools.
