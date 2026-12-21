@@ -13,11 +13,8 @@ export function nameConflict(from: string, to: string, links: NameLink[]) {
   if (from === to) return 'Choose two different players.';
   if (links.some((link) => link.from === from || link.to === from || link.from === to))
     return 'Unlink this name before moving it to another player.';
-  if (
-    from.startsWith('id:') &&
-    (to.startsWith('id:') || links.some((link) => link.to === to && link.from.startsWith('id:')))
-  )
-    return 'These names belong to different osu! accounts and must stay separate.';
+  // A former username may now be held by another account. Explicit
+  // groups affect only the local display, never the source player IDs.
   return '';
 }
 

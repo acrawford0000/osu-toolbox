@@ -13,7 +13,9 @@ Open **Score Explorer** in Toolbox or start the independent executable. Both ren
 
 Open your imported scores and go to **Library & settings → Player names**. Choose the **Display name** to keep and a **Previous username**. Check the combined play count and choose **Link names**. Repeat for additional names. Use **Unlink** to split them again.
 
-Capitalization variants and names already associated with the same account are grouped automatically. A manual link combines histories for browsing, progression, comparisons and retry lists. It preserves original play records, account IDs and CSV names. The link is local to this app's managed history. Sample data and external read-only libraries stay separate. Two known osu! accounts cannot be joined. If a later import changes an identity, the affected link can become inactive. Unlink it and check the imported names before linking again.
+Capitalization variants and names already associated with the same account are grouped automatically. In **Library & settings → Player names**, choose the display name and a previous username, check the combined play count and select **Link names**. This groups all local plays from the selected entries, even when a former username now belongs to a different osu! account. Use **Unlink** to separate them again.
+
+Manual links affect browsing, progression, comparisons and retry lists. They preserve original play records, account IDs, replay ownership and CSV names. Links stay in this app's managed history. Sample data and external read-only libraries stay separate. Links follow the exact selected entries. If a later import replaces a name-only entry with a known ID, the old link becomes inactive. Select the new entry explicitly to group it.
 
 ## Compare attempts
 

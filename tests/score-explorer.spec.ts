@@ -484,8 +484,8 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await expect(link).toBeDisabled();
       await display.selectOption('id:42');
       await previous.selectOption('id:99');
-      await expect(page.getByText(/different osu! accounts/)).toBeVisible();
-      await expect(link).toBeDisabled();
+      await expect(page.getByText(/2 plays will appear under Aki/)).toBeVisible();
+      await expect(link).toBeEnabled();
       await display.selectOption('name:rin');
       await previous.selectOption('name:rin');
       await expect(link).toBeDisabled();
@@ -545,6 +545,47 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await button(page, 'Open play').click();
       await expect(button(page, 'Pinned')).toBeVisible();
       await expect(page.getByRole('dialog')).toContainText('3 attempts');
+    },
+  );
+}
+
+for (const host of ['toolbox', 'standalone'] as const) {
+  test(
+    host + ' · player names group different account IDs and unlink after a rescan',
+    async ({ page }) => {
+      await importedNames(page);
+      await start(page, host);
+      await button(page, 'Open imported scores').click();
+      const settings = button(page, 'Library & settings');
+      const player = page.getByLabel('Player', { exact: true });
+      const cards = page.getByRole('article');
+      await player.selectOption('id:99');
+      await settings.click();
+      await page.getByLabel('Display name', { exact: true }).selectOption('id:42');
+      await page.getByLabel('Previous username').selectOption('id:99');
+      await button(page, 'Link names').click();
+      const unlink = button(page, 'Unlink Mika from Aki');
+      await expect(unlink).toBeEnabled();
+      await button(page, 'Back to scores').click();
+      await expect(player).toHaveValue('id:42');
+      await expect(cards).toHaveCount(2);
+      await page.getByRole('button', { name: /^Inspect Song 4 .*Aki/ }).click();
+      await expect(page.getByRole('dialog')).toContainText('Played as Mika');
+      await page.keyboard.press('Escape');
+      await page.reload();
+      await expect(cards).toHaveCount(5);
+      await expect(player.getByRole('option', { name: 'Mika' })).toHaveCount(0);
+      await player.selectOption('id:42');
+      await button(page, 'Rescan').click();
+      await button(page, 'Rescan now').click();
+      await expect(cards).toHaveCount(2);
+      await settings.click();
+      await unlink.click();
+      await button(page, 'Back to scores').click();
+      await expect(cards).toHaveCount(1);
+      await player.selectOption('id:99');
+      await expect(cards).toHaveCount(1);
+      await expect(cards.first()).toContainText('Song 4');
     },
   );
 }

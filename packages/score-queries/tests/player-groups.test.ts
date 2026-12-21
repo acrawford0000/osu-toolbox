@@ -97,21 +97,36 @@ test('local links combine player filters, attempts, progression, search and comp
   assert.equal(store.attempts('a', false, 0, 10).total, 2);
 });
 
-test('a group never bridges accounts, including after a rescan or native identity update', () => {
+test('manual groups can span account IDs without changing the identity of a play', () => {
   const store = new ScoreStore();
   const first = { from: 'id:42', to: 'name:first' };
   const links = [first, { from: 'id:99', to: 'name:first' }];
   const { summary } = store.load(snapshot(), undefined, links);
-  assert.match(summary.nameLinks[1]!.problem, /different osu! accounts/);
+  assert.ok(summary.nameLinks.every((link) => !link.problem));
   assert.equal(
     store.query({ ...query, filters: { ...query.filters, player: 'name:first' } }).total,
-    3,
+    4,
   );
+  const direct = [{ from: 'id:99', to: 'id:42' }];
+  assert.equal(store.setNameLinks(direct).nameLinks[0]!.problem, '');
+  assert.equal(store.query(query).total, 3);
+  const [other] = store.lookup(['e']);
+  assert.equal(playerKey(other!), 'id:42');
+  assert.equal(other?.player, 'Other');
+  assert.equal(other?.playerId, 99);
+  assert.match(store.export(query.filters, null, false).csv, /"Other","99"/);
+  assert.equal(store.attempts('e', false, 0, 10).total, 3);
+  store.load(snapshot(), undefined, direct);
+  assert.equal(store.query(query).total, 3);
+  store.setNameLinks([]);
   assert.equal(playerKey(store.lookup(['e'])[0]!), 'id:99');
-  assert.match(
-    store.setNameLinks([{ from: 'id:42', to: 'id:99' }]).nameLinks[0]!.problem,
-    /different/,
-  );
+  assert.equal(store.attempts('e', false, 0, 10).total, 1);
+});
+
+test('a rescan never transfers a link to another key just because its name matches', () => {
+  const store = new ScoreStore();
+  store.load(snapshot());
+  const first = { from: 'id:42', to: 'name:first' };
   store.setNameLinks([first]);
   const assigned = store.identity({ accounts: [], assignments: [['f', 99]] }, 'id:42');
   assert.match(assigned.nameLinks[0]!.problem, /no longer/);

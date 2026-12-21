@@ -13,7 +13,15 @@
   let imported = $derived(new Map(summary.importedPlayers.map((p) => [p.value, p])));
   let display = $derived(available.find((p) => p.value === to));
   let previous = $derived(available.find((p) => p.value === from));
-  let problem = $derived(display && previous ? nameConflict(from, to, links) : '');
+  let problem = $derived(
+    display && previous
+      ? nameConflict(
+          from,
+          to,
+          links.filter((link) => !link.problem),
+        )
+      : '',
+  );
   let options = $derived([
     { value: '', label: 'Choose a player' },
     ...available.map((p) => ({ value: p.value, label: p.label + ' · ' + plays(p.count) })),
@@ -41,8 +49,8 @@
 
 <Panel title="Player names" icon="Users">
   <Note>
-    Link previous usernames to see one score history in this app. Capitalization and names on the
-    same osu! account are grouped automatically. Original plays stay unchanged.
+    Group all local plays from the selected names, even if a former username now belongs to another
+    account. Original names and account IDs stay unchanged. You can unlink at any time.
   </Note>
   {#if available.length > 1}
     <Layout kind="grid">
@@ -62,7 +70,11 @@
       </Note>
       <Button
         disabled={disabled || !display || !previous || !!problem}
-        onclick={(event) => update(event.currentTarget, [...links, { from, to }])}
+        onclick={(event) =>
+          update(event.currentTarget, [
+            ...links.filter((link) => link.from !== from),
+            { from, to },
+          ])}
       >
         Link names
       </Button>
