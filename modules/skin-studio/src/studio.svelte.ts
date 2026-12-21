@@ -242,7 +242,7 @@ export class Studio {
       const grade = grades.find((g) => g.value === value);
       if (grade) this.grade = grade.value;
     };
-    this.filters.maps = true;
+    this.filters.auto = 'only';
   }
   write(key: string, value: unknown) {
     try {

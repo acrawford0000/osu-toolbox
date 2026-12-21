@@ -9,6 +9,7 @@ import { animated, skinImage } from './skin.ts';
 import { importedSprite, isArgon } from './standard-art.ts';
 import { avoidsFruit, catchIndex, catchObjects, catchWidth, caught } from './catch.ts';
 import { before, timingAt } from './drum.ts';
+import { modText } from './review.ts';
 
 function flashlight(s: Scene, shift: number) {
   const { ctx, frames, replay, viewport } = s;
@@ -346,7 +347,7 @@ function cursors(s: Scene) {
       const ty = catcher ? y : clamp(y + (p ? 1 : -1) * (1.45 * r + 5), -26, 410);
       rect(ctx, tx - 9, ty - 9, 18, 18, 5, ink);
       stroke(ctx, colors[p], 1.5);
-      text(ctx, p ? 'B' : 'A', tx, ty + 0.3, 11.5);
+      text(ctx, s.labels?.[p] ?? (p ? 'B' : 'A'), tx, ty + 0.3, 11.5);
     }
   }
 }
@@ -368,18 +369,19 @@ export function paint(ctx: CanvasRenderingContext2D, view: PaintView): void {
     const w = stacked ? width : boundary,
       h = stacked ? boundary : height;
     const unit = clamp(Math.min(width / 850, height / 475), 0.8, 3);
-    panel(ctx, { ...view, second: null }, 'A', 0, 0, w, h, unit);
+    panel(ctx, { ...view, second: null }, view.labels?.[0] ?? 'A', 0, 0, w, h, unit);
     panel(
       ctx,
       {
         ...view,
         replay: view.second,
+        skin: view.secondSkin ?? view.skin,
         time: view.time + (view.secondOffset ?? 0),
         map: view.secondMap ?? view.map,
         second: null,
         colors: [view.colors[1], view.colors[0]],
       },
-      'B',
+      view.labels?.[1] ?? 'B',
       stacked ? 0 : w,
       stacked ? h : 0,
       stacked ? width : width - w,
@@ -394,7 +396,7 @@ export function paint(ctx: CanvasRenderingContext2D, view: PaintView): void {
 function panel(
   ctx: CanvasRenderingContext2D,
   view: PaintView,
-  slot: 'A' | 'B',
+  slot: string,
   x: number,
   y: number,
   width: number,
@@ -411,7 +413,7 @@ function panel(
       : time < replay.frames[0]![0]
         ? 'Waiting'
         : hp === undefined
-          ? 'HP unavailable'
+          ? ''
           : Math.round(hp * 100) + '% HP';
   const header = Math.min(Math.round(unit * 27), height);
   ctx.save();
@@ -427,10 +429,26 @@ function panel(
   ctx.font = '600 ' + 13 * unit + 'px system-ui, sans-serif';
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
-  ctx.fillText(slot + ' · ' + replay.player, x + 11 * unit, y + header / 2, width * 0.52);
-  ctx.textAlign = 'right';
-  ctx.fillStyle = light;
-  ctx.fillText(status, x + width - 10 * unit, y + header / 2, width * 0.38);
+  const name = slot + ' · ' + replay.player;
+  const details = [view.map.version, modText(replay)].filter(Boolean).join(' · ');
+  const available = Math.max(
+    0,
+    width -
+      24 * unit -
+      (status ? Math.min(width * 0.38, ctx.measureText(status).width) + 8 * unit : 0),
+  );
+  const full = name + ' · ' + details;
+  ctx.fillText(
+    ctx.measureText(full).width <= available ? full : name,
+    x + 11 * unit,
+    y + header / 2,
+    available,
+  );
+  if (status) {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = light;
+    ctx.fillText(status, x + width - 10 * unit, y + header / 2, width * 0.38);
+  }
   ctx.restore();
   if (height <= header) return;
   // Use matching geometry for both Taiko strips, even off centre. This keeps

@@ -1,5 +1,14 @@
 # Toolbox roadmap
 
+## GPU work in order
+
+- [ ] **Replay Viewer first.** Verify real cross-mode playback, sync and split skins. Profile one, four and ten visible windows with different difficulties and skin sizes. Measure actual GPU engine usage, p95 frame time, missed frames, memory, seek latency and drift. Compare the current accelerated Canvas 2D path with batching sprites in a GPU renderer, bounded texture caches and offscreen work. Keep a fallback, suspend hidden rendering and check visual parity before adopting it.
+- [ ] **Interest-point maps next.** Evaluate GPU instancing and culling for Score Map and Beatmap Explorer with the same library, pan and zoom route. Keep text, picking and node placement stable. Compare frame times, upload cost, memory and power on integrated and discrete GPUs.
+
+## Replay Viewer follow-up
+
+- [ ] **Demonstration** — Find a song across the local installations with native difficulties in all four modes. Prefer identical audio, check offsets before opening synchronized windows and offer Auto for missing recordings. Keep all discovery local.
+
 Checked items have working code or a recorded review. Update this list when a capability moves, and link its owner from Cargo metadata.
 
 ## Foundation and consistency

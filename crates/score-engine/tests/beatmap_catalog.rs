@@ -47,6 +47,104 @@ fn beatmap_details_requires_live_exact_bytes_even_after_a_cache_hit() -> Test {
 }
 
 #[test]
+fn mapset_filter_uses_exact_published_siblings_before_counting_and_paging() -> Test {
+    let tmp = tempdir()?;
+    let stable = tmp.path().join("stable");
+    let songs = stable.join("Songs");
+    let easy = song(&stable, "Easy")?;
+    let hard = song(&stable, "Hard")?;
+    let unrelated = song(&stable, "Other")?;
+    fs::create_dir(songs.join("Set"))?;
+    for name in ["Easy.osu", "Hard.osu"] {
+        fs::rename(songs.join(name), songs.join("Set").join(name))?;
+    }
+    let profile = Profile::open(&tmp.path().join("app"))?;
+    profile.add(Installation::Stable(&stable, None))?;
+    profile.refresh_beatmaps()?;
+    let mut query = Query {
+        mapset: Some(easy.to_ascii_uppercase()),
+        limit: 1,
+        ..Query::default()
+    };
+    let first = profile.beatmaps(&query)?;
+    assert_eq!((first.total, first.items.len()), (2, 1));
+    query.offset = 1;
+    let second = profile.beatmaps(&query)?;
+    assert_eq!(second.total, 2);
+    assert_ne!(first.items[0].revision, second.items[0].revision);
+    assert_ne!(first.items[0].revision, unrelated);
+    assert_ne!(second.items[0].revision, unrelated);
+
+    query.offset = 0;
+    query.search = "Hard".into();
+    assert_eq!(profile.beatmaps(&query)?.items[0].revision, hard);
+    query.revision = easy;
+    assert!(profile.beatmaps(&query).is_err());
+    query.revision.clear();
+    query.mapset = Some("invalid".into());
+    assert!(profile.beatmaps(&query).is_err());
+    Ok(())
+}
+
+#[test]
+fn mapset_membership_must_come_from_the_selected_installation_or_client() -> Test {
+    let tmp = tempdir()?;
+    let together = tmp.path().join("together");
+    let separate = tmp.path().join("separate");
+    for (root, split) in [(&together, false), (&separate, true)] {
+        for difficulty in ["Easy", "Hard"] {
+            song(root, difficulty)?;
+            let songs = root.join("Songs");
+            let folder = songs.join(if split { difficulty } else { "Both" });
+            fs::create_dir_all(&folder)?;
+            let name = format!("{difficulty}.osu");
+            fs::rename(songs.join(&name), folder.join(&name))?;
+        }
+    }
+    let shared = tmp.path().join("shared");
+    let profile = Profile::open_shared(&tmp.path().join("app"), &shared)?;
+    profile.add(Installation::Stable(&together, None))?;
+    profile.add(Installation::Stable(&separate, None))?;
+    profile.refresh_beatmaps()?;
+    let sources = profile.sources()?;
+    let easy = format!(
+        "{:x}",
+        md5::compute(fs::read(together.join("Songs/Both/Easy.osu"))?)
+    );
+    let mut query = Query {
+        mapset: Some(easy.clone()),
+        ..Query::default()
+    };
+    assert_eq!(profile.beatmaps(&query)?.total, 2);
+    query.installation = sources[0].id();
+    assert_eq!(profile.beatmaps(&query)?.total, 2);
+    query.installation = sources[1].id();
+    let isolated = profile.beatmaps(&query)?;
+    assert_eq!(isolated.total, 1);
+    assert_eq!(isolated.items[0].revision, easy);
+
+    // Model the grouping as a lazer set in the published projection. Both
+    // revisions remain installed for stable in different folders.
+    let db = rusqlite::Connection::open(shared.join("beatmaps-v1.sqlite"))?;
+    db.execute(
+        "UPDATE catalog_sets SET installation='lazer-fixture' WHERE installation=?1",
+        [sources[0].id()],
+    )?;
+    db.execute(
+        "UPDATE catalog_members SET installation='lazer-fixture' WHERE installation=?1",
+        [sources[0].id()],
+    )?;
+    query.installation.clear();
+    query.kind = Some("stable".into());
+    let stable = profile.beatmaps(&query)?;
+    assert_eq!(stable.total, 1);
+    assert_eq!(stable.items[0].revision, easy);
+    query.kind = Some("lazer".into());
+    assert_eq!(profile.beatmaps(&query)?.total, 2);
+    Ok(())
+}
+
+#[test]
 fn shared_pages_and_audio_work_without_importing_another_hosts_scores() -> Test {
     let tmp = tempdir()?;
     let root = tmp.path();

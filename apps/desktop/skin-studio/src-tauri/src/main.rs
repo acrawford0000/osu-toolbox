@@ -19,6 +19,7 @@ fn main() -> tauri::Result<()> {
                 score_bridge::managed::viewer_player_flag,
                 score_bridge::managed::viewer::viewer_beatmap,
                 score_bridge::managed::beatmap_search,
+                score_bridge::managed::atlas::beatmap_details,
                 score_bridge::managed::viewer::viewer_drop_active,
                 score_bridge::managed::viewer::viewer_discard,
                 score_bridge::managed::viewer::viewer_skin_drop,

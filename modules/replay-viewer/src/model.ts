@@ -82,6 +82,8 @@ export type Skin = {
 };
 export type ComparisonView = 'overlay' | 'split';
 export type PaintView = {
+  secondSkin?: Skin;
+  labels?: [string, string];
   maniaSpeed?: number;
   secondOffset?: number;
   secondMap?: Beatmap | null;
@@ -129,8 +131,10 @@ export type Attempt = {
   date: string;
   title: string;
   artist: string;
+  mapper?: string;
   difficulty: string;
   mods: number;
+  rate?: number | null;
   modsDisplay: string;
   accuracy: number | null;
   pp: number | null;
@@ -160,6 +164,7 @@ export type ReplaySort = 'date' | 'pp' | 'misses' | 'accuracy' | 'combo' | 'scor
 export type ReplayOrder = { by: ReplaySort; ascending: boolean };
 export type Search = {
   order?: ReplayOrder;
+  player?: string | null;
   mapset?: string;
   refresh?: boolean;
   collection?: [id: string, revision: string];
@@ -172,6 +177,8 @@ export type Search = {
 };
 export type SearchPage = {
   maps?: MapChoice[];
+  mapNext?: number | null;
+  players?: string[];
   total?: number;
   rows: Attempt[];
   next: number | null;
@@ -192,6 +199,7 @@ export type FlagTarget = 'preview' | { account: number } | { recording: string }
 export type FlagAction = 'read' | 'refresh' | { set: string | null } | { link: number | null };
 export type FlagRecord = { cached: string | null; manual: string | null; linked?: number | null };
 export type Viewer = {
+  details?: import('@osu-toolbox/ui').ReadBeatmapDetails;
   playerFlag?: (target: FlagTarget, action: FlagAction) => Promise<FlagRecord>;
   closePopout?: (id: string, session: string) => Promise<void>;
   popout?: (id: string, session: string) => Promise<void>;

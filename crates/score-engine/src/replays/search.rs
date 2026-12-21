@@ -14,9 +14,11 @@ use std::{
 };
 
 mod order;
+mod players;
 pub(crate) use order::RankCache;
 use order::{Candidate, Item};
 pub use order::{ReplayOrder, ReplaySort};
+pub(crate) use players::PlayerCache;
 
 #[cfg(test)]
 mod tests;
@@ -25,7 +27,14 @@ const PAGE: usize = 24;
 const CANDIDATES: usize = 256;
 const SEARCH_PROBE_BYTES: usize = 32 << 20;
 const MOD_LABEL_CACHE: usize = 128;
-const MAX_SET_REVISIONS: u16 = 4096;
+
+// Both the picker and the results show the canonical play's recorded name,
+// even if a linked installation is the one holding the recording.
+const HISTORY_CLIENT: &str = "
+    (?1 IS NULL OR json_extract(s.data,'$.source')=?1 OR EXISTS (
+        SELECT 1 FROM score_links a JOIN scores other ON other.id=a.alias_id
+        WHERE a.canonical_id=s.id AND json_extract(other.data,'$.source')=?1))
+    AND NOT EXISTS (SELECT 1 FROM score_links WHERE alias_id=s.id)";
 
 /// Playable recordings selected from a bounded portion of the matching history.
 #[derive(Debug, Serialize)]
@@ -33,6 +42,9 @@ const MAX_SET_REVISIONS: u16 = 4096;
 pub struct ReplaySearchPage {
     /// Exact local score IDs or session-discovered loose export IDs.
     pub rows: Vec<ReplayAttempt>,
+    /// Recorded names for this client and origin, independent of the current page and query.
+    /// Includes indexed scores before file verification, up to 8,192 distinct choices.
+    pub players: Vec<String>,
     /// Continue at this position, even after an empty page if candidates failed verification.
     pub next: Option<usize>,
     /// An installation is unavailable, its score index needs refreshing, or an export scan was incomplete.
@@ -46,6 +58,8 @@ pub struct ReplaySearchPage {
 /// Optional revision constraints, intersected before page boundaries.
 #[derive(Default)]
 pub struct ReplayScope<'a> {
+    /// Exact recorded display name, independent of aliases and account links.
+    pub player: Option<&'a str>,
     /// Exact replay beatmap MD5.
     pub hash: Option<&'a str>,
     /// Installed revision anchoring a mapset search, mutually exclusive with `hash`.
@@ -61,45 +75,9 @@ fn contains(members: &[u8], hash: &str) -> bool {
         .is_some_and(|id| members.as_chunks::<16>().0.binary_search(&id).is_ok())
 }
 
-fn set_members(db: &Connection, anchor: &str) -> Result<Vec<[u8; 16]>, Error> {
-    let revision = osu_source::revision_md5(anchor).ok_or_else(filter_error)?;
-    let mut out = vec![revision];
-    if !crate::catalog::has_set_projection(db)? {
-        return Ok(out);
-    }
-    // Each included installation must establish set membership through the
-    // exact anchor. A sibling found in some other set does not expand this one.
-    let mut stmt = db
-        .prepare(
-            "SELECT DISTINCT siblings.hash FROM catalog_sets roots
-             JOIN catalog_sets siblings USING(installation,set_key)
-             WHERE roots.hash=?1 LIMIT ?2",
-        )
-        .map_err(sql)?;
-    let mut rows = stmt
-        .query(params![anchor.to_ascii_lowercase(), MAX_SET_REVISIONS + 1])
-        .map_err(sql)?;
-    while let Some(row) = rows.next().map_err(sql)? {
-        let text: &str = row
-            .get_ref(0)
-            .map_err(sql)?
-            .as_str()
-            .map_err(|_| Error::Unmanaged)?;
-        let id = osu_source::revision_md5(text).ok_or(Error::Unmanaged)?;
-        if id != revision {
-            if out.len() >= usize::from(MAX_SET_REVISIONS) {
-                return Err(Error::Operation("Too many mapset revisions".into()));
-            }
-            out.push(id);
-        }
-    }
-    out.sort_unstable();
-    out.dedup();
-    Ok(out)
-}
-
 struct Filter<'a> {
     query: Vec<String>,
+    player: Option<&'a str>,
     kind: Option<&'a str>,
     mode: Option<u8>,
     hash: Option<&'a str>,
@@ -111,8 +89,10 @@ impl<'a> Filter<'a> {
         kind: Option<&'a str>,
         mode: Option<u8>,
         hash: Option<&'a str>,
+        player: Option<&'a str>,
     ) -> Result<Self, Error> {
         if query.len() > 256
+            || player.is_some_and(|name| !players::selectable(name))
             || kind.is_some_and(|s| !matches!(s, "stable" | "lazer"))
             || mode.is_some_and(|m| m > 3)
             || hash.is_some_and(|h| osu_source::revision_md5(h).is_none())
@@ -121,6 +101,7 @@ impl<'a> Filter<'a> {
         }
         Ok(Self {
             query: fold(query).split_whitespace().map(str::to_owned).collect(),
+            player,
             kind,
             mode,
             hash,
@@ -130,6 +111,7 @@ impl<'a> Filter<'a> {
     fn matches(&self, export: &loose::Export) -> bool {
         let row = &export.attempt;
         self.kind.is_none_or(|kind| row.source == kind)
+            && self.player.is_none_or(|name| name == row.player)
             && self.mode.is_none_or(|mode| row.mode == mode)
             && self
                 .hash
@@ -233,7 +215,7 @@ impl Profile {
         origin: Option<&str>,
         offset: usize,
     ) -> Result<ReplaySearchPage, Error> {
-        let filter = Filter::new(query, kind, mode, scope.hash)?;
+        let filter = Filter::new(query, kind, mode, scope.hash, scope.player)?;
         if scope.mapset.is_some_and(|anchor| {
             scope.hash.is_some() || osu_source::revision_md5(anchor).is_none()
         }) {
@@ -255,7 +237,7 @@ impl Profile {
             .transpose()?;
         if let Some(anchor) = scope.mapset {
             let catalog = self.read_published(false)?;
-            let mut set = set_members(&catalog, anchor)?;
+            let mut set = crate::catalog::set_members(&catalog, anchor)?;
             if let Some(collection) = &members {
                 let ids = collection.as_chunks::<16>().0;
                 set.retain(|id| ids.binary_search(id).is_ok());
@@ -277,6 +259,13 @@ impl Profile {
         // pinning the read, this page has a transitional, uncacheable revision.
         let observed = self.revision()?;
         let stable = observed == history_revision;
+        let players = self.player_choices(
+            &db,
+            stable.then_some(history_revision),
+            &exports,
+            kind,
+            origin,
+        )?;
         let mut revision = format!("{history_revision}:{observed}:{}", exports.revision);
         if let Some(membership) = &members {
             use sha2::{Digest, Sha256};
@@ -341,6 +330,7 @@ impl Profile {
         let (rows, next) = verified_page(&db, &sources, &exports, lazer, kind, offset, &ranked)?;
         Ok(ReplaySearchPage {
             rows,
+            players,
             next,
             unavailable,
             indexing,
@@ -432,6 +422,12 @@ fn project_export(
         row.pp = play.pp;
         row.stars = play.stars;
         row.accuracy = play.accuracy.or(row.accuracy);
+        if row.rate.is_none() {
+            row.rate = super::score_rate(&play);
+        }
+        if row.mapper.is_empty() {
+            row.mapper = play.mapper;
+        }
     }
     Ok(row)
 }
@@ -684,9 +680,9 @@ fn rank_history(
 ) -> Result<(), Error> {
     let scope = if filter.hash.is_some() {
         "lower(json_extract(s.data,'$.mapHash')) IN (
-            SELECT lower(?1) UNION ALL SELECT sha FROM verified_revisions WHERE md5=lower(?1))"
+            SELECT lower(?3) UNION ALL SELECT sha FROM verified_revisions WHERE md5=lower(?3))"
     } else {
-        "?1 IS NULL"
+        "?3 IS NULL"
     };
     let membership = if let Some(members) = members {
         db.create_scalar_function(
@@ -730,7 +726,7 @@ fn rank_history(
         "matches_replay(concat_ws(' ',
             json_extract(s.data,'$.title'), json_extract(s.data,'$.titleRomanized'),
             json_extract(s.data,'$.artist'), json_extract(s.data,'$.artistRomanized'),
-            json_extract(s.data,'$.difficulty'), json_extract(s.data,'$.player'),
+            json_extract(s.data,'$.difficulty'), json_extract(s.data,'$.mapper'), json_extract(s.data,'$.player'),
             json_extract(s.data,'$.modsDisplay'), json_extract(s.data,'$.date')),
             CASE WHEN trim(coalesce(json_extract(s.data,'$.modsDisplay'),''))=''
                 THEN json_extract(s.data,'$.mods') END,
@@ -738,6 +734,12 @@ fn rank_history(
     };
 
     let (projection, join) = order.by.projection(lazer);
+    // Keep the equality directly indexable for names with very few plays.
+    let player = if filter.player.is_some() {
+        "json_extract(s.data,'$.player')=?4"
+    } else {
+        "?4 IS NULL"
+    };
     let ordering = match (order.by, order.ascending) {
         (ReplaySort::Date, false) => {
             "ORDER BY json_extract(s.data,'$.date') COLLATE BINARY DESC,s.id"
@@ -751,20 +753,24 @@ fn rank_history(
         .prepare(&format!(
             "SELECT s.rowid,json_extract(s.data,'$.date'),{projection} FROM scores s {join} WHERE {scope} AND {membership}
          AND (?2 IS NULL OR json_extract(s.data,'$.mode')=?2)
-         AND (?3 IS NULL OR json_extract(s.data,'$.source')=?3 OR EXISTS (
-             SELECT 1 FROM score_links a JOIN scores other ON other.id=a.alias_id
-             WHERE a.canonical_id=s.id AND json_extract(other.data,'$.source')=?3))
-         AND NOT EXISTS (SELECT 1 FROM score_links WHERE alias_id=s.id)
+         AND {player}
+         AND {HISTORY_CLIENT}
          AND {matches} {ordering}"
         ))
         .map_err(sql)?;
     let mut ids = if join.is_empty() {
-        statements.query(params![filter.hash, filter.mode, filter.kind])
+        statements.query(params![
+            filter.kind,
+            filter.mode,
+            filter.hash,
+            filter.player
+        ])
     } else {
         statements.query(params![
-            filter.hash,
-            filter.mode,
             filter.kind,
+            filter.mode,
+            filter.hash,
+            filter.player,
             crate::calculators::ENGINE
         ])
     }

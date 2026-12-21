@@ -9,6 +9,7 @@
     position,
     initial,
     suggestion,
+    target = 'B',
     apply,
     cancel,
   }: {
@@ -18,6 +19,7 @@
     position: number;
     initial: number;
     suggestion: number;
+    target?: string;
     apply: (shift: number) => void;
     cancel: () => void;
   } = $props();
@@ -98,11 +100,11 @@
       >
         <path d={trace(a, 0)} stroke="currentColor" />
       </svg>
-      <span>B · Drag to align</span>
+      <span>{target} · Drag to align</span>
       <div
         role="slider"
         tabindex="0"
-        aria-label="Drag waveform B"
+        aria-label={'Drag waveform ' + target}
         aria-valuetext={offset + ' milliseconds'}
         aria-valuemin={-range}
         aria-valuemax={range}
@@ -143,7 +145,7 @@
   {/if}
   <div class="flex flex-wrap items-end gap-2">
     <label class="grid gap-1 text-sm font-medium">
-      B offset (ms)
+      {target} offset (ms)
       <input
         type="number"
         class="h-9 w-36 rounded-lg border border-input bg-field px-2 tabular-nums"
@@ -164,8 +166,8 @@
     </Button>
   </div>
   <p class="text-sm text-muted-foreground">
-    A positive offset advances B. Drag B to the left to make its notes arrive earlier. Check the
-    beginning and end for drift.
+    A positive offset advances {target}. Drag {target} to the left to make its notes arrive earlier. Check
+    the beginning and end for drift.
   </p>
   <div class="flex justify-end gap-2">
     <Button variant="outline" onclick={cancel}>Cancel</Button>

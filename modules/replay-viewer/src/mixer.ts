@@ -18,7 +18,13 @@ export function mixer(l: Linked, busy = false) {
     comparing: l.comparing,
     target: l.target,
     destination: l.destination,
-    slots: l.slots.map(({ id, gain, attempt, source }) => ({ id, gain, attempt, source })),
+    slots: l.slots.map(({ id, gain, attempt, source, pair }) => ({
+      id,
+      gain,
+      attempt,
+      source,
+      track: pair?.first.id,
+    })),
   };
 }
 export type MixerState = ReturnType<typeof mixer>;

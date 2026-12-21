@@ -2,7 +2,7 @@ mod loose;
 mod search;
 
 pub(crate) use loose::ReplayFolders;
-pub(crate) use search::RankCache;
+pub(crate) use search::{PlayerCache, RankCache};
 pub use search::{ReplayOrder, ReplayScope, ReplaySearchPage, ReplaySort};
 
 use crate::library::{self, Score};
@@ -59,6 +59,10 @@ pub struct ReplayAttempt {
     pub artist: String,
     /// Difficulty name.
     pub difficulty: String,
+    /// Mapper of the recorded difficulty, or empty when unknown.
+    pub mapper: String,
+    /// Recorded fixed clock multiplier, if known. Variable rates have no single value.
+    pub rate: Option<f64>,
     /// Legacy mod mask.
     pub mods: u32,
     /// Display names for recorded or legacy mods.
@@ -101,6 +105,7 @@ impl ReplayAttempt {
     fn from_score(db: &Connection, mut score: Score, lazer: bool) -> Result<Self, crate::Error> {
         crate::calculators::project_play(db, &mut score, lazer)?;
         Ok(Self {
+            rate: score_rate(&score),
             id: score.id,
             source: score.source,
             filename: None,
@@ -111,6 +116,7 @@ impl ReplayAttempt {
             title: score.title,
             artist: score.artist,
             difficulty: score.difficulty,
+            mapper: score.mapper,
             mods: score.mods,
             mods_display: if score.mods_display.trim().is_empty() {
                 legacy_mod_text(score.mods)
@@ -130,6 +136,17 @@ impl ReplayAttempt {
             misses: score.misses,
         })
     }
+}
+
+fn score_rate(score: &Score) -> Option<f64> {
+    let mods = if score.mods_json.is_empty() {
+        None
+    } else {
+        Some(serde_json::from_str(&score.mods_json).ok()?)
+    };
+    osu_replay::fixed_rate(score.mods, mods.as_ref())
+        .ok()
+        .flatten()
 }
 
 fn legacy_mod_text(mods: u32) -> String {

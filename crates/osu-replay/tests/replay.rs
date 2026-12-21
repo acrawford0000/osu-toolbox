@@ -150,6 +150,25 @@ fn lazer_mod_list_replaces_legacy_clock_flags_even_when_empty() -> Result<(), Er
 }
 
 #[test]
+fn fixed_rate_distinguishes_variable_mods_and_rejects_bad_settings() {
+    use osu_replay::fixed_rate;
+    use serde_json::json;
+    for acronym in ["WU", "WD", "AS"] {
+        assert_eq!(
+            fixed_rate(64, Some(&json!([{"acronym":acronym}]))),
+            Ok(None)
+        );
+    }
+    for mods in [
+        json!([{"acronym":"DT","settings":{"speed_change":0}}]),
+        json!([{"acronym":"DT"},{"acronym":"HT"}]),
+        json!({}),
+    ] {
+        assert_eq!(fixed_rate(0, Some(&mods)), Err(Error::Extension));
+    }
+}
+
+#[test]
 fn empty_invalid_nonfinite_and_oversized_frames_fail_closed() {
     for (data, error) in [
         (&[][..], Error::Empty),

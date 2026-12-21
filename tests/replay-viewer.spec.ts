@@ -166,15 +166,16 @@ async function open(
                 };
               case 'beatmap_details':
                 calls.push('detail:' + args.revision);
-                return args.revision === score.mapHash
+                return args.revision === score.mapHash || args.revision?.startsWith('000000')
                   ? {
-                      mode: 0,
+                      mode,
                       cs: 5,
                       ar: 7.25,
                       od: 7,
                       hp: 3.5,
                       bpmMin: 140,
                       bpmMax: 160,
+                      lengthMs: 222000,
                       stars: 5.11,
                       ssPp: 476.22,
                     }
@@ -197,6 +198,7 @@ async function open(
                 };
               case 'viewer_search': {
                 Object.assign(args, args.filters);
+                calls.push('recordings:' + JSON.stringify(args.filters));
                 if (args.filters?.order)
                   calls.push('sort:' + JSON.stringify(args.filters.order) + ':' + args.offset);
                 if (args.filters?.collection)
@@ -211,6 +213,7 @@ async function open(
                   id: 'saved',
                   title: beatmap.title,
                   artist: beatmap.artist,
+                  mapper: beatmap.creator,
                   difficulty: beatmap.version,
                   modsDisplay: 'DT',
                   source: 'lazer',
@@ -228,6 +231,7 @@ async function open(
                         ...row,
                         id: 'unmatched',
                         filename: 'loose.osr',
+                        rate: null,
                         pp: null,
                         stars: null,
                         accuracy: null,
@@ -238,7 +242,7 @@ async function open(
                   };
                 }
                 if (args.filters?.mapset) {
-                  if (args.hash || args.filters.mapset !== replay.hash || args.mode !== replay.mode)
+                  if (args.hash || args.filters.mapset !== replay.hash || args.mode != null)
                     throw Error('Wrong mapset scope');
                   return {
                     rows: [
@@ -251,7 +255,10 @@ async function open(
                 }
                 if (args.hash)
                   return {
-                    rows: args.hash === replay.hash && args.mode === replay.mode ? [row] : [],
+                    rows:
+                      args.hash === replay.hash && (args.mode == null || args.mode === replay.mode)
+                        ? [row]
+                        : [],
                     next: null,
                     unavailable: false,
                   };
@@ -282,7 +289,28 @@ async function open(
                     unavailable: true,
                   };
                 }
-                return { rows: args.query ? [] : [row], next: null, unavailable: false };
+                if (args.filters?.player === 'Sora') {
+                  return {
+                    rows: [
+                      {
+                        ...row,
+                        player: 'Sora',
+                        mode: 1,
+                        rate: 1.25,
+                        title: args.offset ? 'Second' : 'First',
+                      },
+                    ],
+                    players: ['Kira', 'Sora'],
+                    next: args.offset ? null : 295,
+                    unavailable: false,
+                  };
+                }
+                return {
+                  rows: args.query && args.query !== beatmap.title ? [] : [row],
+                  players: ['Kira', 'Sora'],
+                  next: null,
+                  unavailable: false,
+                };
               }
               case 'viewer_drop_active':
                 return;
@@ -469,16 +497,22 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await open(page, host);
       await button(page, 'Search replays').click();
       const search = page.getByRole('searchbox', { name: 'Search replays' });
+      await expect(search).toBeFocused();
       const results = page.getByRole('region', { name: 'Search results' });
       await expect(results.locator('article img')).toHaveCount(1);
       const backgrounds = async () =>
         (await recordedCalls(page)).filter((c) => c === 'viewer_media/background').length;
       const before = await backgrounds();
+      const details = async () =>
+        (await recordedCalls(page)).filter((c) => c === 'detail:' + 'a'.repeat(32)).length;
+      await expect(results.getByText('2:28 · 210–240 BPM')).toBeVisible();
+      const beforeDetails = await details();
       await search.fill('stats');
       const cards = results.getByRole('article');
       await expect(cards).toHaveCount(3);
       await expect(results.locator('article img')).toHaveCount(3);
       expect(await backgrounds()).toBe(before + 1);
+      await expect.poll(details).toBe(beforeDetails + 1);
       const sources = await results
         .locator('article img')
         .evaluateAll((images) => images.map((img) => img.getAttribute('src')));
@@ -490,6 +524,15 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await expect(cards.nth(2)).toContainText('PP unavailable');
       await expect(cards.nth(2)).not.toContainText('0.0 pp');
       await expect(cards.nth(2)).not.toContainText('★');
+      await expect(cards.nth(0)).toContainText('Map stats · Base');
+      for (const stat of ['AR 7.25', 'CS 5', 'OD 7', 'HP 3.5', '2:28 · 210–240 BPM'])
+        await expect(cards.nth(0)).toContainText(stat);
+      await expect(cards.nth(0).getByText('2:28 · 210–240 BPM')).toHaveAttribute(
+        'title',
+        /1\.5× speed · Base 3:42/,
+      );
+      await expect(cards.nth(2)).toContainText('— · — BPM');
+      await snapshot(page, host, 'search');
       await search.fill('none');
       await expect(cards).toHaveCount(0);
       await expect
@@ -506,6 +549,53 @@ for (const host of ['toolbox', 'standalone'] as const) {
     },
   );
   test(
+    host + ' · filter by player before paging and keep the selected mode and sort',
+    async ({ page }) => {
+      await open(page, host);
+      await button(page, 'Search replays').click();
+      const results = page.getByRole('region', { name: 'Search results' });
+      await expect(results.getByRole('article')).toContainText('Kira');
+      await button(page, 'Player').click();
+      const picker = page.getByRole('searchbox', { name: 'Search players' });
+      await expect(picker).toBeFocused();
+      await picker.fill('sora');
+      await picker.press('Enter');
+      await expect(results.getByRole('article')).toContainText('Sora');
+      await expect(results.getByRole('article')).toContainText('2:57 · 175–200 BPM');
+      const mode = page.getByLabel('Mode', { exact: true });
+      const sort = page.getByLabel('Sort by', { exact: true });
+      await mode.selectOption('1');
+      await sort.selectOption('stars');
+      await button(page, 'Next').click();
+      await expect(results.getByRole('article')).toContainText('Kinu – Second');
+      const requests = (await recordedCalls(page)).filter((c) => c.startsWith('recordings:'));
+      expect(JSON.parse(requests.at(-1)!.slice('recordings:'.length))).toMatchObject({
+        player: 'Sora',
+        mode: 1,
+        order: { by: 'stars', ascending: false },
+        offset: 295,
+      });
+      await button(page, 'Reset filters').click();
+      await expect(mode).toHaveValue('');
+      await expect(sort).toHaveValue('date');
+      await expect(button(page, 'Player')).toContainText('All players');
+      await expect(results.getByRole('article')).toContainText('Kira');
+      await page.getByRole('checkbox', { name: 'Include Auto maps' }).check();
+      await expect(results.getByRole('article')).toHaveCount(25);
+      await expect(results.getByRole('article').nth(1)).toContainText('★ 5.11');
+      await button(page, 'Next').click();
+      await expect(results.getByRole('article')).toHaveCount(1);
+      await expect(results.getByRole('article')).toContainText('Orbits 24');
+      await button(page, 'Previous').click();
+      await expect(results.getByRole('article')).toHaveCount(25);
+      await page.setViewportSize({ width: 420, height: 800 });
+      await expect(mode).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        420,
+      );
+    },
+  );
+  test(
     host + ' · add replay B from search and compare a different difficulty on one clock',
     async ({ page }) => {
       await open(page, host);
@@ -518,23 +608,33 @@ for (const host of ['toolbox', 'standalone'] as const) {
       expect(await recordedCalls(page)).not.toContain('viewer_same_audio');
       const compare = page.getByRole('complementary', { name: 'Replay comparison' });
       await compare.getByRole('button', { name: 'Search replays' }).click();
-      const dialog = page.getByRole('dialog', { name: 'Search replays for B' });
-      await expect(dialog.getByLabel('Difficulty')).toHaveValue('exact');
-      await expect(dialog.getByRole('article')).toContainText('351× 300');
-      await expect(dialog.getByRole('article')).toContainText('Highest combo 512×');
-      await expect(dialog.getByRole('button', { name: /Use as B · Beyond/ })).toBeVisible();
-      await dialog.getByLabel('Game client').selectOption('lazer');
-      await dialog.getByLabel('Difficulty').selectOption('set');
-      await dialog.getByRole('button', { name: /Use as B · Edited/ }).click();
-      await expect(dialog).toContainText('same playable audio file');
-      await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+      const heading = page.getByRole('heading', { name: 'Choose replay · B' });
+      await expect(heading).toBeVisible();
+      const query = page.getByRole('searchbox', { name: 'Search replays' });
+      await expect(query).toBeFocused();
+      await expect(query).toHaveValue('Afterglow');
+      await expect(page.getByLabel('Mode', { exact: true })).toHaveValue('');
+      await expect(page.getByRole('checkbox', { name: 'Include Auto maps' })).toBeChecked();
+      const match = page.getByRole('article').filter({ hasText: 'Kira' });
+      await expect(match).toContainText('351× 300');
+      await expect(match).toContainText('Highest combo 512×');
+      await expect(match.getByRole('button', { name: /Use as B · Beyond/ })).toBeVisible();
+      await snapshot(page, host, 'choose');
+      await button(page, 'More filters').click();
+      const difficulty = page.getByLabel('Difficulty', { exact: true });
+      await expect(difficulty).toHaveValue('song');
+      await page.getByLabel('Game client').selectOption('lazer');
+      await difficulty.selectOption('set');
+      await page.getByRole('button', { name: /Use as B · Edited/ }).click();
+      await expect(page.getByText(/same playable audio file/)).toBeVisible();
+      await button(page, 'Cancel').click();
       await expect(button(page, 'Overlay')).toBeEnabled();
       await expect(page.getByLabel(/^B · Kira/)).toBeVisible();
       await compare.getByRole('button', { name: 'Search replays' }).click();
-      await expect(dialog.getByLabel('Game client')).toHaveValue('lazer');
-      await expect(dialog.getByLabel('Difficulty')).toHaveValue('set');
-      await dialog.getByRole('button', { name: /Use as B · Expert/ }).click();
-      await expect(dialog).toHaveCount(0);
+      await expect(page.getByLabel('Game client')).toHaveValue('lazer');
+      await expect(difficulty).toHaveValue('set');
+      await page.getByRole('button', { name: /Use as B · Expert/ }).click();
+      await expect(heading).toHaveCount(0);
       await expect(button(page, 'Split view')).toHaveAttribute('aria-pressed', 'true');
       await expect(button(page, 'Overlay')).toBeDisabled();
       await expect(compare).toContainText('A · Beyond / B · Expert');
@@ -554,7 +654,7 @@ for (const host of ['toolbox', 'standalone'] as const) {
 test('two Auto previews across modes, review audio and keep A on cancel', async ({ page }) => {
   await open(page, 'toolbox');
   await button(page, 'Search replays').click();
-  await page.getByRole('checkbox', { name: 'Show maps without replays' }).click();
+  await page.getByRole('checkbox', { name: 'Auto only' }).click();
   await button(page, 'Watch Auto Kinu – Orbits 1 [Beyond]').click();
   await expect(page.getByText('Auto inputs', { exact: true })).toBeVisible();
   await button(page, 'Compare').click();
@@ -562,11 +662,10 @@ test('two Auto previews across modes, review audio and keep A on cancel', async 
   await side.getByRole('button', { name: 'Compare with Auto' }).click();
   await expect(side.getByText('B · Auto inputs')).toBeVisible();
   await side.getByRole('button', { name: 'Search replays' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Search replays for B' });
-  await dialog.getByRole('checkbox', { name: 'Show maps without replays' }).click();
-  await expect(dialog.getByLabel('Difficulty')).toHaveValue('song');
-  await dialog.getByLabel('Mode', { exact: true }).selectOption('1');
-  const choose = dialog.getByRole('button', { name: 'Watch Auto as B · Kinu – Orbits 2 [Beyond]' });
+  await page.getByRole('checkbox', { name: 'Auto only' }).click();
+  await page.getByLabel('Mode', { exact: true }).selectOption('1');
+  const choose = page.getByRole('button', { name: 'Watch Auto as B · Kinu – Orbits 2 [Beyond]' });
+  const dialog = page.getByRole('dialog', { name: 'Align replay B' });
   await choose.click();
   await expect(dialog.getByLabel('B offset (ms)')).toBeVisible();
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -680,11 +779,12 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await page.goto(routes[host]);
       await page.reload();
       await button(page, 'Search replays').click();
-      const show = page.getByRole('checkbox', { name: 'Show maps without replays' });
+      const show = page.getByRole('checkbox', { name: 'Auto only' });
       await show.click();
       await expect(page.getByLabel('Sort by', { exact: true })).toHaveCount(0);
       const search = page.getByRole('searchbox', { name: 'Search beatmaps' });
       await search.fill('Orbits');
+      await button(page, 'More filters').click();
       await page.getByLabel('Game client').selectOption('stable');
       await page.getByLabel('Mode', { exact: true }).selectOption('0');
       await page.getByLabel('Collection', { exact: true }).selectOption('list-a');
@@ -721,12 +821,16 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await snapshot(page, host, 'auto');
       await button(page, 'Search replays').click();
       await expect(search).toHaveValue('Orbits');
-      await expect(row(24)).toBeFocused();
+      await expect(search).toBeFocused();
+      await expect(row(24)).toBeVisible();
       await expect(show).toBeChecked();
       await page.getByRole('button', { name: /Find recordings for Kinu – Orbits 24/ }).click();
+      await expect(page.getByRole('searchbox', { name: 'Search attempts' })).toBeFocused();
       await expect(page.getByText('No matching local replays.')).toBeVisible();
       await button(page, 'Back to beatmaps').click();
-      await expect(row(24)).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: /Find recordings for Kinu – Orbits 24/ }),
+      ).toBeFocused();
       await show.click();
       await expect.poll(() => recordedCalls(page)).toContain('scope:["list-a","v1"]');
       await button(page, 'Reset filters').click();
@@ -750,18 +854,19 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await search.fill('past');
       await page.getByLabel('Game client').selectOption('lazer');
       await page.getByLabel('Mode', { exact: true }).selectOption('0');
+      await button(page, 'More filters').click();
       await page.getByLabel('Recordings', { exact: true }).selectOption('history');
-      await expect(page.getByText('Past A – Kinu', { exact: true })).toBeVisible();
+      await expect(page.getByText('Kinu – Past A', { exact: true })).toBeVisible();
       await expect(page.getByText(/Some recordings may be missing/)).toBeVisible();
       await button(page, 'Next').click();
-      await expect(page.getByText('Past B – Kinu', { exact: true })).toBeVisible();
+      await expect(page.getByText('Kinu – Past B', { exact: true })).toBeVisible();
       const sort = page.getByLabel('Sort by', { exact: true });
       await expect(sort).toHaveValue('date');
       await sort.selectOption('pp');
       await expect
         .poll(() => recordedCalls(page))
         .toContain('sort:{"by":"pp","ascending":false}:0');
-      await expect(page.getByText('Past A – Kinu', { exact: true })).toBeVisible();
+      await expect(page.getByText('Kinu – Past A', { exact: true })).toBeVisible();
       await sort.selectOption('misses');
       await expect
         .poll(() => recordedCalls(page))
@@ -824,6 +929,7 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await expect(page.getByRole('combobox', { name: 'Skin' })).toHaveCount(0);
       await button(page, 'Change skins').click();
       const search = page.getByRole('searchbox', { name: 'Search skins' });
+      await expect(search).toBeFocused();
       await expect(page.getByRole('button', { name: /Cloud · Artist · osu!stable/ })).toBeVisible();
       await page.getByLabel('Skins per page').selectOption('100');
       await page.getByLabel('Game client').selectOption('lazer');
@@ -946,10 +1052,7 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await expect(position).toHaveValue('120000');
     await button(page, 'Remove B').click();
     await comparison.getByRole('button', { name: 'Search replays' }).click();
-    await page
-      .getByRole('dialog')
-      .getByRole('button', { name: /Use as B/ })
-      .click();
+    await page.getByRole('button', { name: /Split with A · Beyond/ }).click();
     await expect(b).toBeVisible();
     await expect(position).toHaveValue('120000');
     const calls = await page.evaluate(() => Reflect.get(window, 'replayCalls') as string[]);
@@ -1081,6 +1184,8 @@ test('recorded visibility mods, numeric dim and the effects preview use live vie
   await button(page, 'Test hit').click();
   await expect(modal.getByText(/Built-in hitsound/)).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(button(page, 'Open replay')).toHaveCount(0);
+  await button(page, 'Search replays').click();
   await button(page, 'Open replay').click();
   await expect(hd).toHaveCount(0);
   await expect(fl).toHaveCount(0);
@@ -1138,8 +1243,9 @@ test('a completed export index resets the page and manual refresh runs once', as
   await page.getByRole('searchbox', { name: 'Search replays' }).fill('inventory');
   await expect(page.getByText(/Finding exported files/)).toBeVisible();
   await button(page, 'Next').click();
-  await expect(page.getByText('Signed export – Kinu')).toBeVisible();
+  await expect(page.getByText('Kinu – Signed export')).toBeVisible();
   await expect(page.getByText(/Finding exported files/)).toHaveCount(0);
+  await button(page, 'More filters').click();
   await button(page, 'Refresh').click();
   await expect
     .poll(async () => (await recordedCalls(page)).filter((c) => c === 'forced').length)
@@ -1269,8 +1375,16 @@ for (const [mode, grades] of [
         await expect(row).toContainText(grade);
       }
       if (mode === 1) await expect(row).not.toContainText('0× 50');
+      await expect(row).toContainText('OD 7');
+      await expect(row).toContainText('HP 3.5');
+      if (mode === 1 || mode === 3) {
+        await expect(row).not.toContainText('CS 5');
+        await expect(row).not.toContainText('AR 7.25');
+      }
+      if (mode === 3) await expect(row).toContainText('Keys 5K');
       expect((await recordedCalls(page)).filter((c) => c === 'viewer_open')).toHaveLength(1);
-      await page.getByRole('button', { name: /Use as B/ }).click();
+      await button(page, 'Back to viewer').click();
+      await button(page, 'Compare').click();
       const option = page
         .getByRole('combobox', { name: 'Compare with' })
         .locator('option[value=saved]');
@@ -1278,6 +1392,8 @@ for (const [mode, grades] of [
       await expect(option).toContainText('Highest combo 512×');
       await expect(option).toContainText('300.3 pp');
       await expect(option).toContainText('97.44%');
+      await page.getByRole('combobox', { name: 'Compare with' }).selectOption('saved');
+      await expect(page.getByLabel(/^B · Kira/)).toBeVisible();
     },
   );
 }

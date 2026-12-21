@@ -124,13 +124,13 @@
         <Layout kind="tight">
           <Layout kind="between">
             <strong>
-              {state.inputs.length > 1 ? (i ? 'B' : 'A') + ' · ' + row.player + ' · ' : ''}{row.auto
+              {state.inputs.length > 1 ? row.letter + ' · ' + row.player + ' · ' : ''}{row.auto
                 ? 'Auto inputs'
                 : 'Recorded inputs'}
             </strong>{stamp(Math.max(0, row.time))}
           </Layout>
-          {#if !row.auto}<Note>
-              {row.hp == null ? 'HP unavailable' : Math.round(row.hp * 100) + '% HP · recorded'}
+          {#if !row.auto && row.hp != null}<Note>
+              {Math.round(row.hp * 100) + '% HP · recorded'}
             </Note>{/if}
           <InputLights items={row.items} paired={row.paired} />
           {#if row.x != null}<Note>

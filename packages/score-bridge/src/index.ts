@@ -68,6 +68,7 @@ export interface BeatmapQuery {
   collection_revision?: string;
   search?: string;
   revision?: string;
+  mapset?: string;
   installation?: string;
   collection?: string;
   offset?: number;
@@ -140,6 +141,7 @@ import { listen } from '@tauri-apps/api/event';
 // Search data and parsers stay shared, even when both players are open.
 function replayBridge(studio: boolean): Viewer {
   return {
+    details: library?.details,
     playerFlag: isTauri()
       ? (target, action) => invoke('viewer_player_flag', { target, action })
       : undefined,
@@ -160,10 +162,12 @@ function replayBridge(studio: boolean): Viewer {
     collections: () => (library ? music.collections() : Promise.resolve([])),
     refreshMaps: () => music.refresh(),
     beatmap: (hash) => invoke('viewer_beatmap', { studio, hash }),
-    maps: ({ query, kind, mode, collection, offset }) =>
+    maps: ({ query, kind, mode, collection, offset, hash, mapset }) =>
       beatmaps
         ? beatmaps.search({
             search: query,
+            revision: hash ?? undefined,
+            mapset,
             kind,
             mode,
             collection: collection?.[0],

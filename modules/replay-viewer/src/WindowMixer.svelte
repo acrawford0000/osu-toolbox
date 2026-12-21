@@ -63,7 +63,9 @@
   {/if}
   {#each links.slots as win (win.id)}
     <Layout kind="row">
-      {#if links.attempts.length}
+      {#if win.track}
+        <strong>{win.track}</strong>
+      {:else if links.attempts.length}
         <Select
           label={'Window ' + win.id + ' replay'}
           options={links.attempts}

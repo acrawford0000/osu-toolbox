@@ -700,6 +700,7 @@ pub struct ReplaySearch {
     #[serde(default)]
     order: score_engine::ReplayOrder,
     query: String,
+    player: Option<String>,
     kind: Option<String>,
     mode: Option<u8>,
     hash: Option<Revision>,
@@ -723,6 +724,7 @@ pub async fn viewer_search(
     let ReplaySearch {
         order,
         query,
+        player,
         kind,
         mode,
         hash,
@@ -736,6 +738,7 @@ pub async fn viewer_search(
         return Err("Choose either a single difficulty or the whole mapset.");
     }
     if query.len() > 256
+        || player.as_ref().is_some_and(|name| name.len() > 256)
         || mode.is_some_and(|m| m > 3)
         || !matches!(kind.as_deref(), None | Some("stable" | "lazer"))
         || !matches!(origin.as_deref(), None | Some("history" | "exports"))
@@ -775,6 +778,7 @@ pub async fn viewer_search(
                 mode,
                 score_engine::ReplayScope {
                     order,
+                    player: player.as_deref(),
                     hash: hash.as_ref().map(|s| s.0.as_str()),
                     mapset: mapset.as_ref().map(|s| s.0.as_str()),
                     collection: collection
@@ -821,6 +825,20 @@ mod tests {
     use super::*;
     use std::fs;
     use tauri::ipc::IpcResponse;
+
+    #[test]
+    fn player_selection_is_optional_and_preserves_the_recorded_name() -> serde_json::Result<()> {
+        let mut filters = serde_json::json!({"query":"song","offset":0});
+        assert!(
+            serde_json::from_value::<ReplaySearch>(filters.clone())?
+                .player
+                .is_none()
+        );
+        filters["player"] = serde_json::json!("D'Été");
+        let search: ReplaySearch = serde_json::from_value(filters)?;
+        assert_eq!(search.player.as_deref(), Some("D'Été"));
+        Ok(())
+    }
 
     #[test]
     fn cross_difficulty_audio_requires_matching_nonempty_bytes() -> Reply<()> {

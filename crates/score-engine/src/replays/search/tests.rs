@@ -61,6 +61,56 @@ impl Fixture {
 }
 
 #[test]
+#[ignore = "release measurement for 100,000 indexed scores with one rare player"]
+fn player_search_latency() {
+    let fixture = Fixture::new();
+    let stable = fixture.install("stable");
+    fs::create_dir_all(stable.join("Data/r")).unwrap();
+    let mut rare = score("stable");
+    rare.player = "Rare".into();
+    fixture.add(&rare);
+    fs::write(
+        stable.join("Data/r").join(stable_filename(&rare).unwrap()),
+        replay_bytes(&rare, 20_170_101),
+    )
+    .unwrap();
+    fixture
+        .db
+        .execute(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<99999)
+         INSERT INTO scores(id,data)
+         SELECT 'stable:'||i, json_set(?1, '$.id', 'stable:'||i,
+             '$.date', strftime('%Y-%m-%dT%H:%M:%SZ',1600000000+i,'unixepoch')) FROM n",
+            [serde_json::to_string(&score("stable")).unwrap()],
+        )
+        .unwrap();
+    for player in [None, None, Some("Rare"), Some("Rare")] {
+        let started = std::time::Instant::now();
+        let page = fixture
+            .profile
+            .search_scoped_replays(
+                "",
+                None,
+                None,
+                ReplayScope {
+                    player,
+                    ..ReplayScope::default()
+                },
+                Some("history"),
+                0,
+            )
+            .unwrap();
+        eprintln!(
+            "player filter {}: {:?}",
+            player.is_some(),
+            started.elapsed()
+        );
+        assert_eq!(page.players.len(), 2);
+        assert_eq!(page.rows.len(), usize::from(player.is_some()));
+    }
+}
+
+#[test]
 fn recording_order_merges_exports_and_history_before_paging_and_revalidates() {
     let fixture = Fixture::new();
     let stable = fixture.install("stable");
@@ -272,6 +322,8 @@ fn export_stats_follow_one_canonical_play_and_refresh_without_reindexing() {
     fs::create_dir(&folder).unwrap();
     let mut play = score("lazer");
     play.date = "2026-02-20T01:55:59.492694300Z".into();
+    play.mods = 64;
+    play.mods_json = r#"[{"acronym":"DT","settings":{"speed_change":1.25}}]"#.into();
     // The first lazer header has no legacy accuracy or required extension.
     fs::write(folder.join("export.osr"), replay_bytes(&play, 30_000_000)).unwrap();
     let read = || {
@@ -291,6 +343,7 @@ fn export_stats_follow_one_canonical_play_and_refresh_without_reindexing() {
     };
     let empty = read();
     assert!(empty.pp.is_none() && empty.accuracy.is_none());
+    assert!(empty.rate.is_none() && empty.mapper.is_empty());
     play.date = "2026-02-20T01:55:59.492+00:00".into();
     play.pp = Some(321.0);
     play.calculation_version = crate::lazer::ENGINE.into();
@@ -299,6 +352,8 @@ fn export_stats_follow_one_canonical_play_and_refresh_without_reindexing() {
     let pending = read();
     assert_eq!(pending.accuracy, play.accuracy);
     assert_eq!(pending.pp, None);
+    assert_eq!(pending.rate, Some(1.25));
+    assert_eq!(pending.mapper, play.mapper);
     fixture
         .db
         .execute("UPDATE metadata SET data='rosu' WHERE key='calculator'", [])
@@ -455,6 +510,103 @@ fn replay_player_uses_recorded_identity_and_never_promotes_manual_aliases() {
 }
 
 #[test]
+fn player_filter_combines_exports_and_history_before_ranking_and_respects_client() {
+    let fixture = Fixture::new();
+    let data = fixture.install("stable").join("Data/r");
+    let folder = fixture.install("lazer").join("exports");
+    fs::create_dir_all(&data).unwrap();
+    fs::create_dir(&folder).unwrap();
+    let mut play = score("stable");
+    play.player = "A'B".into();
+    play.mods = 256;
+    play.player_aliases = vec!["Other".into()];
+    play.mapper = "Painter".into();
+    fixture.add(&play);
+    fs::write(
+        data.join(stable_filename(&play).unwrap()),
+        replay_bytes(&play, 20_170_101),
+    )
+    .unwrap();
+    for (index, name) in ["A'B", "AB", "Other"].into_iter().enumerate() {
+        let mut exported = play.clone();
+        exported.player = name.into();
+        exported.combo = 200 + index as u32;
+        fs::write(
+            folder.join(format!("{index}.osr")),
+            replay_bytes(&exported, 20_170_101),
+        )
+        .unwrap();
+    }
+    let find = |player: &str, kind, origin| {
+        let start = std::time::Instant::now();
+        loop {
+            let page = fixture
+                .profile
+                .search_scoped_replays(
+                    "",
+                    kind,
+                    None,
+                    ReplayScope {
+                        player: Some(player),
+                        order: ReplayOrder {
+                            by: ReplaySort::Combo,
+                            ascending: false,
+                        },
+                        ..ReplayScope::default()
+                    },
+                    origin,
+                    0,
+                )
+                .unwrap();
+            if !page.indexing {
+                return page;
+            }
+            assert!(start.elapsed().as_secs() < 5);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    let combined = find("A'B", None, None);
+    assert_eq!(combined.players, ["A'B", "AB", "Other"]);
+    assert_eq!(combined.next, None);
+    assert_eq!(combined.rows.len(), 2);
+    assert_eq!(combined.rows[0].source, "lazer");
+    assert_eq!(combined.rows[1].mapper, "Painter");
+    assert!(combined.rows.iter().all(|r| r.rate == Some(0.75)));
+    // Same ranking key except player. General text folding removes apostrophes,
+    // while the dedicated filter preserves exact recorded names.
+    let alternate = find("AB", None, None);
+    assert_eq!(alternate.rows.len(), 1);
+    assert_eq!(alternate.rows[0].combo, 201);
+    assert_eq!(find("A'B", Some("stable"), None).players, ["A'B"]);
+    assert_eq!(find("A'B", None, Some("exports")).rows.len(), 1);
+    assert!(find("Other", None, Some("history")).rows.is_empty());
+
+    let mut new_play = score("stable");
+    new_play.id = "stable:new".into();
+    new_play.player = "New".into();
+    fixture.add(&new_play);
+    assert_eq!(find("Other", None, Some("history")).players, ["A'B", "New"]);
+    for invalid in ["", "\0", &"é".repeat(129)] {
+        assert!(
+            fixture
+                .profile
+                .search_scoped_replays(
+                    "",
+                    None,
+                    None,
+                    ReplayScope {
+                        player: Some(invalid),
+                        ..ReplayScope::default()
+                    },
+                    None,
+                    0,
+                )
+                .is_err()
+        );
+    }
+}
+
+#[test]
 fn text_filter_finds_older_recordings_and_excludes_incorrect_headers() {
     let fixture = Fixture::new();
     let stable = fixture.install("stable");
@@ -468,6 +620,7 @@ fn text_filter_finds_older_recordings_and_excludes_incorrect_headers() {
         fixture.add(&newer);
     }
     let mut old = score("stable");
+    old.player = "Étoile".into();
     old.title = "Étoile des neiges".into();
     old.difficulty = "Winter Very Hard".into();
     fixture.add(&old);
@@ -494,10 +647,8 @@ fn text_filter_finds_older_recordings_and_excludes_incorrect_headers() {
             None,
             None,
             ReplayScope {
-                order: ReplayOrder::default(),
-                hash: None,
-                mapset: None,
                 collection: Some((list, rev)),
+                ..ReplayScope::default()
             },
             Some("history"),
             0,
@@ -522,12 +673,13 @@ fn text_filter_finds_older_recordings_and_excludes_incorrect_headers() {
         .search_replays("", None, None, None, None, 0)
         .unwrap();
     assert!(first.rows.is_empty());
+    assert_eq!(first.players, ["Fixture", "Étoile"]);
     let last = fixture
         .profile
         .search_replays("", None, None, None, None, first.next.unwrap())
         .unwrap();
     assert_eq!(last.rows[0].id, old.id);
-    let sorted = |offset| {
+    let sorted = |offset, player| {
         fixture
             .profile
             .search_scoped_replays(
@@ -535,6 +687,7 @@ fn text_filter_finds_older_recordings_and_excludes_incorrect_headers() {
                 None,
                 None,
                 ReplayScope {
+                    player,
                     order: ReplayOrder {
                         by: ReplaySort::Combo,
                         ascending: false,
@@ -546,9 +699,12 @@ fn text_filter_finds_older_recordings_and_excludes_incorrect_headers() {
             )
             .unwrap()
     };
-    let missing = sorted(0);
+    let missing = sorted(0, None);
     assert!(missing.rows.is_empty());
-    assert_eq!(sorted(missing.next.unwrap()).rows[0].id, old.id);
+    assert_eq!(sorted(missing.next.unwrap(), None).rows[0].id, old.id);
+    let selected = sorted(0, Some("Étoile"));
+    assert_eq!(selected.rows[0].id, old.id);
+    assert_eq!(selected.next, None);
     let mut different_play = old.clone();
     different_play.player = "Someone else".into();
     fs::write(&file, replay_bytes(&different_play, 20_170_101)).unwrap();
@@ -617,6 +773,7 @@ fn linked_lazer_alias_is_searchable_by_hash_and_owns_the_fallback_file() {
     let mut alias = primary.clone();
     alias.id = "lazer:linked".into();
     alias.source = "lazer".into();
+    alias.player = "fixture".into();
     let bytes = replay_bytes(&alias, 20_170_101);
     let stable = fixture.install("stable");
     fs::create_dir_all(stable.join("Data/r")).unwrap();
@@ -660,16 +817,21 @@ fn linked_lazer_alias_is_searchable_by_hash_and_owns_the_fallback_file() {
         .unwrap();
     let page = fixture
         .profile
-        .search_replays(
+        .search_scoped_replays(
             "old song",
             Some("lazer"),
             Some(0),
-            Some(&primary.map_hash),
+            ReplayScope {
+                hash: Some(&primary.map_hash),
+                player: Some(&primary.player),
+                ..ReplayScope::default()
+            },
             Some("history"),
             0,
         )
         .unwrap();
     assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.players, ["Fixture"]);
     assert_eq!(page.rows[0].source, "lazer");
     assert_eq!(page.rows[0].id, primary.id);
     assert_eq!(
@@ -719,10 +881,8 @@ fn collection_resolves_lazer_only_through_a_verified_revision() {
                 Some("lazer"),
                 None,
                 ReplayScope {
-                    order: ReplayOrder::default(),
-                    hash: None,
-                    mapset: None,
                     collection: Some(scope),
+                    ..ReplayScope::default()
                 },
                 Some("history"),
                 0,
@@ -769,10 +929,10 @@ fn mapset_search_applies_direct_published_membership_to_history_and_exports() {
             None,
             Some(0),
             ReplayScope {
-                order: ReplayOrder::default(),
                 hash,
                 mapset: Some(&anchors),
                 collection,
+                ..ReplayScope::default()
             },
             origin,
             0,
@@ -930,10 +1090,8 @@ fn loose_exports_page_and_revalidate_paths() {
                 Some("lazer"),
                 None,
                 ReplayScope {
-                    order: ReplayOrder::default(),
-                    hash: None,
-                    mapset: None,
                     collection: Some(scope),
+                    ..ReplayScope::default()
                 },
                 Some("exports"),
                 0,

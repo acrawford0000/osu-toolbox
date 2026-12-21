@@ -18,11 +18,18 @@
     Select,
     SearchPicker,
     Checkbox,
+    Badge,
+    Button,
+    Icon,
+    InputLights,
+    LabelValue,
+    Layout,
+    MediaControl,
   } from '@osu-toolbox/ui';
   import { paint } from './paint';
   import { channelName, type Payload } from './linked.svelte';
   import type { Skin, Beatmap, Replay } from './model';
-  import { stamp } from './review';
+  import { modes, modText, stamp } from './review';
   let {
     stage,
   }: {
@@ -50,8 +57,23 @@
   let choices = $state.raw<Extract<Payload, { type: 'choices' }>['choices']>([]);
   let roster = $state.raw<Extract<Payload, { type: 'roster' }>>();
   let selection = $state.raw<Extract<Payload, { type: 'selection' }>>();
-  function send(type: string, text: string) {
+  let tracks = $state.raw<Extract<Payload, { type: 'tracks' }>>();
+  let inputs = $state.raw<Extract<Payload, { type: 'inputs' }>['rows']>([]);
+  let showInputs = $state(false);
+  const selectedInputs = $derived(
+    tracks?.choices.filter((item) => item.selected).map((item) => item.id) ?? [],
+  );
+  const rows = $derived(inputs.filter((row) => selectedInputs.includes(row.id)));
+  function send(type: string, text = '') {
     channel.postMessage({ session, type, text });
+  }
+  function setInputs(ids: string[]) {
+    if (!tracks) return;
+    tracks = {
+      ...tracks,
+      choices: tracks.choices.map((item) => ({ ...item, selected: ids.includes(item.id) })),
+    };
+    send('inputs', ids.join(','));
   }
   function choose(value: string) {
     selected = value;
@@ -63,6 +85,11 @@
   let tick = $state.raw<Extract<Payload, { type: 'tick' }>>();
   let map = $state.raw<Extract<Payload, { type: 'map' }>>();
   let skin = $state.raw<Skin>();
+  let secondSkin = $state.raw<Skin>();
+  const split = $derived(!!map?.second && tick?.comparisonView === 'split');
+  const labels = $derived<[string, string] | undefined>(
+    tracks?.second ? [tracks.first, tracks.second] : undefined,
+  );
   let stable = $derived(skin?.client === 'stable');
   let stageOptions = $derived([
     { label: 'Beatmap', value: 'hud' },
@@ -88,11 +115,56 @@
       skin &&
       (scene === 'song-select' || (stable && (scene === 'mods' || scene === 'results'))),
   );
-  // Unchanged image entries reuse the previous decode, including in-flight work.
-  let decoded = new Map<string, Promise<HTMLImageElement | undefined>>();
+  // Each lane receives deltas relative to its own last skin. Reuse in-flight
+  // image decodes and discard superseded batches when a lane changes or closes.
+  type Batch = Map<string, Promise<HTMLImageElement | undefined>>;
+  const decoded: [Batch?, Batch?] = [];
+  async function loadSkin(data: Extract<Payload, { type: 'skin' }>) {
+    const lane = data.second ? 1 : 0;
+    const prior = decoded[lane];
+    const batch: Batch = new Map();
+    decoded[lane] = batch;
+    const { images: src, animations, ...rest } = data.skin;
+    for (const [name, url] of Object.entries(src)) {
+      if (!url) {
+        const cached = prior?.get(name);
+        if (cached) batch.set(name, cached);
+      } else if (url.startsWith('data:image/')) {
+        const img = new Image();
+        img.src = url;
+        batch.set(
+          name,
+          img.decode().then(
+            () => img,
+            () => undefined,
+          ),
+        );
+      }
+    }
+    const images: Skin['images'] = {};
+    await Promise.all(
+      Array.from(batch, async ([name, work]) => {
+        const image = await work;
+        if (image) images[name] = image;
+      }),
+    );
+    if (decoded[lane] !== batch) return;
+    const next: Skin = {
+      ...rest,
+      images,
+      sounds: {},
+      animations: Object.fromEntries(
+        Object.entries(animations).map(([k, frames]) => [
+          k,
+          frames.flatMap((f) => (images[f] ? [images[f]!] : [])),
+        ]),
+      ),
+    };
+    if (lane) secondSkin = next;
+    else skin = next;
+  }
   let problem = $state('');
   let channel: BroadcastChannel;
-  let version = 0;
   const quality = $derived(tick?.quality ?? 1);
   const chartShift = $derived(tick?.chartOffset ?? 0);
   const issues = $derived(
@@ -118,7 +190,7 @@
   let resize = $state(0);
   onMount(() => {
     channel = new BroadcastChannel(channelName(id));
-    channel.onmessage = async ({ data }: MessageEvent<Payload | PanelMessage>) => {
+    channel.onmessage = ({ data }: MessageEvent<Payload | PanelMessage>) => {
       if (data.type === 'panel') {
         if ('events' in data || 'rail' in data) initial = data;
         else panel = data;
@@ -127,13 +199,18 @@
       if (data.type === 'stop') {
         tick = undefined;
         skin = undefined;
+        secondSkin = undefined;
+        decoded.length = 0;
         map = undefined;
-        version++;
+        inputs = [];
+        tracks = undefined;
         problem = 'Preview disconnected.';
         window.close();
         return;
       }
       if (data.type === 'choices') choices = data.choices;
+      if (data.type === 'tracks') tracks = data;
+      if (data.type === 'inputs') inputs = data.rows;
       if (data.type === 'selection') selection = data;
       if (data.type === 'roster') roster = data;
       if (data.type === 'tick') {
@@ -143,49 +220,14 @@
         }
         tick = data;
       }
-      if (data.type === 'map') map = data;
-      if (data.type === 'skin') {
-        const generation = ++version;
-        const images: Skin['images'] = {};
-        const { images: src, animations, ...rest } = data.skin;
-        const prior = decoded;
-        decoded = new Map();
-        for (const [name, url] of Object.entries(src)) {
-          if (!url) {
-            const cached = prior.get(name);
-            if (cached) decoded.set(name, cached);
-            continue;
-          }
-          if (!url.startsWith('data:image/')) continue;
-          const img = new Image();
-          img.src = url;
-          decoded.set(
-            name,
-            img.decode().then(
-              () => img,
-              () => undefined,
-            ),
-          );
+      if (data.type === 'map') {
+        map = data;
+        if (!data.second) {
+          decoded[1] = undefined;
+          secondSkin = undefined;
         }
-        await Promise.all(
-          Array.from(decoded, async ([name, work]) => {
-            const image = await work;
-            if (image) images[name] = image;
-          }),
-        );
-        if (generation === version)
-          skin = {
-            ...rest,
-            images,
-            sounds: {},
-            animations: Object.fromEntries(
-              Object.entries(animations).map(([k, frames]) => [
-                k,
-                frames.flatMap((f) => (images[f] ? [images[f]!] : [])),
-              ]),
-            ),
-          };
       }
+      if (data.type === 'skin') void loadSkin(data);
     };
     channel.postMessage({ session, type: 'hello' });
     const alive = setInterval(() => channel.postMessage({ session, type: 'alive' }), 2000);
@@ -199,6 +241,7 @@
       document.removeEventListener('visibilitychange', visibility);
       window.removeEventListener('pagehide', bye);
       clearInterval(alive);
+      decoded.length = 0;
       bye();
       channel.close();
     };
@@ -213,7 +256,9 @@
     const ctx = canvas?.getContext('2d'),
       state = tick,
       selection = map,
-      look = skin;
+      look = skin,
+      other = secondSkin,
+      badges = labels;
     if (!ctx || !state || !selection || !look || !resize) return;
     let raf = 0;
     const render = () => {
@@ -227,7 +272,10 @@
         ...selection,
         ...state,
         skin: look,
+        secondSkin: other,
+        labels: badges,
         time: time + state.chartOffset,
+        secondOffset: state.secondOffset - state.chartOffset,
         maniaSpeed: speedOverride,
         previewHud: !!state.scene,
       });
@@ -241,6 +289,143 @@
   });
 </script>
 
+{#snippet inputToggle()}
+  <Button
+    size="sm"
+    variant={showInputs ? 'secondary' : 'outline'}
+    aria-expanded={showInputs}
+    onclick={() => (showInputs = !showInputs)}
+  >
+    <Icon name="Layers" />Inputs from ({selectedInputs.length})
+    <Icon name={showInputs ? 'ChevronUp' : 'ChevronDown'} />
+  </Button>
+{/snippet}
+
+{#snippet checklist()}
+  {#if tracks}
+    <Layout>
+      <strong>Inputs in this window</strong>
+      {#each tracks.choices as item (item.id)}
+        <Checkbox
+          label={item.label}
+          bind:checked={
+            () => item.selected,
+            (checked) =>
+              setInputs(
+                tracks!.choices
+                  .filter((c) => (c.id === item.id ? checked : c.selected))
+                  .map((c) => c.id),
+              )
+          }
+        />
+      {/each}
+      <Layout kind="row">
+        <Button size="sm" variant="outline" onclick={() => setInputs(labels ?? [tracks!.first])}>
+          This window only
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onclick={() => setInputs(tracks!.choices.map((c) => c.id))}
+        >
+          All
+        </Button>
+        <Button size="sm" variant="ghost" onclick={() => setInputs([])}>None</Button>
+      </Layout>
+    </Layout>
+  {/if}
+{/snippet}
+
+{#snippet lights()}
+  {#each rows as row (row.id)}
+    <section aria-label={row.label + ' inputs'}>
+      <Layout kind="between">
+        <LabelValue size="small" truncate title={row.label}>{row.label}</LabelValue>
+        <InputLights items={row.items} paired={row.paired} compact />
+        <LabelValue size="tiny" tone="muted">
+          {row.auto ? 'Auto' : 'Recorded'} · {stamp(row.time)}
+        </LabelValue>
+      </Layout>
+    </section>
+  {/each}
+{/snippet}
+
+{#snippet attempt(id: string, replay: Replay)}
+  <Layout kind="line">
+    <LabelValue size="small" truncate title={replay.player}>
+      <strong>{id} · {replay.player}</strong>
+    </LabelValue>
+    <Badge variant="secondary">{modText(replay)}</Badge>
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label={'Replace replay ' + id}
+      title={'Search for a replacement for ' + id + ' in the main viewer'}
+      onclick={() => send('search', id)}
+    >
+      <Icon name="Search" />
+    </Button>
+  </Layout>
+{/snippet}
+
+{#snippet sessionTools()}
+  {#if tracks && map}
+    <Layout kind="between">
+      <Layout kind="row">
+        {@render attempt(tracks.first, map.replay)}
+        {#if tracks.second && map.second}
+          {@render attempt(tracks.second, map.second)}
+        {/if}
+      </Layout>
+      <Layout kind="row">
+        {#if tracks.second}
+          <Button size="sm" variant="ghost" onclick={() => send('swap')}>Swap sides</Button>
+          <Button size="sm" variant="outline" onclick={() => send('detach')}>
+            <Icon name="ArrowUpRight" />Pop out {tracks.second}
+          </Button>
+        {:else}
+          <Button
+            size="sm"
+            variant="outline"
+            title="Choose a second play in the main viewer"
+            onclick={() => send('split')}
+          >
+            <Icon name="Plus" />Split view
+          </Button>
+          {#if tracks.join}
+            <Button size="sm" variant="outline" onclick={() => send('join')}>
+              Join {tracks.join}
+            </Button>
+          {/if}
+        {/if}
+        {#each labels ?? [tracks.first] as id (id)}
+          <Button
+            size="sm"
+            variant="outline"
+            title="Align this play in the main viewer"
+            onclick={() => send('align', id)}
+          >
+            <Icon name="ChartLine" />Align audio · {id}
+          </Button>
+        {/each}
+        {@render inputToggle()}
+      </Layout>
+    </Layout>
+  {/if}
+{/snippet}
+
+{#snippet skinPicker(label: string, source: string, secondary = false)}
+  <SearchPicker
+    {label}
+    searchLabel="Search skins"
+    placeholder="Skin name, author or client…"
+    compact
+    options={choices}
+    disabled={selection?.busy}
+    bind:value={() => source, (value) => send(secondary ? 'chooseSecond' : 'choose', value)}
+  />
+{/snippet}
+
 {#if panel}
   <Detached
     {initial}
@@ -249,7 +434,17 @@
   />
 {:else if map && tick}
   <PreviewWindow
-    title={map.map.title + ' · ' + (skinTitle ?? skin?.name ?? 'Loading skin…')}
+    title={tracks?.own
+      ? [
+          modes[map.replay.mode],
+          labels?.join(' + ') ?? tracks.first,
+          map.map.title,
+          'Synced to main',
+        ].join(' · ')
+      : map.map.title + ' · ' + (skinTitle ?? skin?.name ?? 'Loading skin…')}
+    toolbar={tracks?.own ? sessionTools : undefined}
+    sidebar={tracks && showInputs ? checklist : undefined}
+    readout={rows.length ? lights : undefined}
     status={selection?.problem ||
       (tick.scene
         ? skin?.proposed
@@ -259,7 +454,7 @@
     fixed={!!fixed}
   >
     {#snippet pickers()}
-      {#if roster?.attempts.length}
+      {#if !tracks?.own && roster?.attempts.length}
         <Select
           label="Window replay"
           compact
@@ -268,15 +463,39 @@
         />
       {/if}
       {#if selection && choices.length}
-        <SearchPicker
-          label="Window skin"
-          searchLabel="Search skins"
-          placeholder="Skin name, author or client…"
-          compact
-          options={choices}
-          disabled={selection.busy}
-          bind:value={() => selection!.source, (value) => send('choose', value)}
-        />
+        {#if tracks?.own}
+          <Layout kind="line">
+            <strong>{tracks.first}</strong>
+            {@render skinPicker('Skin for ' + tracks.first, selection.source)}
+          </Layout>
+        {:else}
+          {@render skinPicker('Window skin', selection.source)}
+        {/if}
+        {#if split && tracks?.second && tracks.secondSource}
+          <Layout kind="line">
+            <strong>{tracks.own ? tracks.second : 'Main ' + tracks.second}</strong>
+            {@render skinPicker(
+              'Skin for ' + (tracks.own ? '' : 'main ') + tracks.second,
+              tracks.secondSource,
+              true,
+            )}
+          </Layout>
+        {/if}
+      {/if}
+      {#if tracks?.own && split}
+        <Layout kind="line">
+          <MediaControl
+            label={map?.replay.mode === 1 || map?.second?.mode === 1
+              ? 'Lane divider'
+              : 'View divider'}
+            min={0.3}
+            max={0.7}
+            bind:value={() => tick!.division, (value) => send('division', String(value))}
+          />
+          <Button size="sm" variant="ghost" onclick={() => send('division', '0.5')}>Center</Button>
+        </Layout>
+      {:else if tracks && !tracks.own}
+        {@render inputToggle()}
       {/if}
       {#if stage && tick?.scene}
         <Select

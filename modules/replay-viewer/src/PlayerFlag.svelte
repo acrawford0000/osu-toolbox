@@ -8,7 +8,8 @@
     viewer,
     replay,
     second = null,
-  }: { viewer: Viewer; replay: Replay; second?: Replay | null } = $props();
+    secondId = 'B',
+  }: { viewer: Viewer; replay: Replay; second?: Replay | null; secondId?: string } = $props();
   let side = $state('a');
   const current = $derived(side === 'b' && second ? second : replay);
   const source = $derived(identity(current));
@@ -59,7 +60,7 @@
         label="Flag player"
         options={[
           { label: 'A · ' + replay.player, value: 'a' },
-          { label: 'B · ' + second.player, value: 'b' },
+          { label: secondId + ' · ' + second.player, value: 'b' },
         ]}
         bind:value={side}
         disabled={pending}

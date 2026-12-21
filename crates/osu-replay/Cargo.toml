@@ -9,7 +9,7 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "portable"
-capabilities = { replay-decode = "osu_replay::decode", replay-beatmap = "osu_replay::beatmap", replay-envelope = "osu_replay::sections" }
+capabilities = { replay-decode = "osu_replay::decode", replay-beatmap = "osu_replay::beatmap", replay-envelope = "osu_replay::sections", replay-rate = "osu_replay::fixed_rate" }
 keywords = ["osr", "lzma", "frames", "stable", "lazer", "osu", "timing", "slider", "replays"]
 
 [features]

@@ -1,4 +1,4 @@
-import { matchWords, profileTask, type CollectionInfo } from '@osu-toolbox/ui';
+import { matchWords, profileTask, type BeatmapDetails, type CollectionInfo } from '@osu-toolbox/ui';
 import type { MapChoice, ReplayOrder, ReplaySort, Search, SearchPage, Viewer } from './model';
 
 /** Session preferences live with the app, never the transient list or skin files. */
@@ -25,12 +25,13 @@ export class SkinFilters {
   }
 }
 
-type Response = { key: string; result?: SearchPage; error?: string };
+type Response = { key: string; result?: SearchPage; error?: string; warning?: string };
 
-/** Share one cover across visible attempts on the same revision. Release it when
- * the last row leaves the viewport, even if the page changes during a read. */
+/** Share artwork and base stats across visible rows on the same revision.
+ * Native difficulty reads are exclusive, so only request one at a time. */
 export class ReplayCovers {
   readonly images = $state<Record<string, string>>({});
+  readonly details = $state<Record<string, BeatmapDetails | null>>({});
   #visible = new Map<string, { references: number; url?: string }>();
   #pending = new Set<string>();
   #reading = false;
@@ -44,10 +45,14 @@ export class ReplayCovers {
         const entry = this.#visible.get(hash);
         if (!entry) continue;
         const bytes = await viewer.media(hash, 'background').catch(() => null);
-        if (this.#visible.get(hash) !== entry || !bytes?.byteLength) continue;
-        const type = new Uint8Array(bytes)[0] === 255 ? 'image/jpeg' : 'image/png';
-        entry.url = URL.createObjectURL(new Blob([bytes], { type }));
-        this.images[hash] = entry.url;
+        if (this.#visible.get(hash) !== entry) continue;
+        if (bytes?.byteLength) {
+          const type = new Uint8Array(bytes)[0] === 255 ? 'image/jpeg' : 'image/png';
+          entry.url = URL.createObjectURL(new Blob([bytes], { type }));
+          this.images[hash] = entry.url;
+        }
+        const details = await viewer.details?.(hash).catch(() => null);
+        if (this.#visible.get(hash) === entry) this.details[hash] = details ?? null;
       }
     } finally {
       this.#reading = false;
@@ -66,6 +71,7 @@ export class ReplayCovers {
         this.#visible.delete(hash);
         if (entry.url) URL.revokeObjectURL(entry.url);
         delete this.images[hash];
+        delete this.details[hash];
       };
       const observer = new IntersectionObserver(
         (events) => {
@@ -105,6 +111,11 @@ export const replaySortLabels: Record<ReplaySort, [string, string]> = {
   stars: ['Most stars', 'Fewest stars'],
 };
 
+// The replay index may skip missing files. Its cursor must never be inferred
+// from the row count or from the independent beatmap catalog offset.
+type Cursor = { recordings: number | null; maps: number | null };
+const start: Cursor = { recordings: 0, maps: 0 };
+
 export class ReplayFilters {
   order = $state.raw<ReplayOrder>(newest);
   revision: string | number | undefined;
@@ -115,15 +126,25 @@ export class ReplayFilters {
   collection = $state('');
   choices = $state.raw<CollectionInfo[]>();
   issue = $state('');
-  maps = $state(false);
-  scope = $state('exact');
-  pages = $state([0]);
+  player = $state('');
+  players = $state.raw<string[]>([]);
+  auto = $state<'include' | 'only' | 'off'>();
+  scope = $state('song');
+  more = $state(false);
+  pages = $state<Cursor[]>([start]);
+  cursor = $derived(this.pages.at(-1) ?? start);
   refresh = $state(0);
   scanning = $state(false);
   response = $state.raw<Response>();
   detail = $state.raw<{ map: MapChoice; list: ReplayFilters }>();
   anchor?: { id: string; scroll: number };
   private listing = 0;
+  private seeded = false;
+
+  suggestSong(title?: string) {
+    if (!this.seeded && !this.query && this.scope === 'song') this.query = title ?? '';
+    this.seeded = true;
+  }
 
   remember(id: string) {
     this.anchor = { id, scroll: window.scrollY };
@@ -132,6 +153,10 @@ export class ReplayFilters {
     const list = new ReplayFilters();
     list.source = this.source;
     list.order = this.order;
+    list.collection = this.collection;
+    list.origin = this.origin;
+    list.player = this.player;
+    list.mode = this.mode;
     this.remember('list-' + map.revision);
     this.detail = { map, list };
   }
@@ -139,20 +164,28 @@ export class ReplayFilters {
     this.issue = '';
     this.order = newest;
     this.query = this.source = this.origin = this.mode = this.collection = '';
-    this.maps = false;
-    this.scope = 'exact';
+    this.player = '';
+    this.auto = undefined;
+    this.scope = 'song';
     this.first();
   }
   first() {
     this.anchor = undefined;
-    this.pages = [0];
+    this.pages = [start];
+  }
+  next(page: SearchPage) {
+    if (page.next == null && page.mapNext == null) return;
+    this.pages.push({ recordings: page.next, maps: page.mapNext ?? null });
   }
   sort(by: string, ascending = by === 'misses') {
     if (!Object.hasOwn(replaySortLabels, by)) return;
     this.order = { by: by as ReplaySort, ascending };
     this.first();
   }
-  update(key: 'query' | 'source' | 'mode' | 'origin' | 'collection' | 'scope', value: string) {
+  update(
+    key: 'query' | 'source' | 'mode' | 'origin' | 'collection' | 'scope' | 'player',
+    value: string,
+  ) {
     this[key] = value;
     if (key === 'collection') this.issue = '';
     this.first();
@@ -200,11 +233,12 @@ export class ReplayFilters {
     return {
       query: this.query.trim(),
       kind: this.source || null,
-      origin: this.maps ? null : this.origin || null,
-      order: this.maps ? undefined : this.order,
+      origin: this.origin || null,
+      order: this.order,
+      player: this.player || null,
       collection: selected ? [selected.id, selected.revision] : undefined,
       mode: mode ?? (this.mode ? Number(this.mode) : null),
-      offset: this.pages.at(-1) ?? 0,
+      offset: this.cursor.recordings ?? 0,
       hash: hash ?? null,
     };
   }

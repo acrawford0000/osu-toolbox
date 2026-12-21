@@ -2,16 +2,22 @@
   import type { Snippet } from 'svelte';
   let {
     title,
+    toolbar,
     pickers,
     children,
+    sidebar,
+    readout,
     controls,
     status,
     fixed = false,
     embedded = false,
   }: {
     title: string;
+    toolbar?: Snippet;
     pickers: Snippet;
     children: Snippet;
+    sidebar?: Snippet;
+    readout?: Snippet;
     controls: Snippet;
     status?: string;
     fixed?: boolean;
@@ -19,17 +25,33 @@
   } = $props();
 </script>
 
-<div class="preview-window" class:embedded>
-  <div class="pickers">
-    <strong class="truncate text-sm" {title}>{title}</strong>
-    {@render pickers()}
-  </div>
+<div class={['preview-window', embedded && 'embedded']}>
+  {#if toolbar}
+    <strong class="truncate text-base" {title}>{title}</strong>
+    {@render toolbar()}
+  {:else}
+    <div class="pickers">
+      <strong class="truncate text-sm" {title}>{title}</strong>
+      {@render pickers()}
+    </div>
+  {/if}
   {#if status}<p role="status" class="truncate text-xs text-muted-foreground" title={status}>
       {status}
     </p>{/if}
-  <div class="surface" class:fixedStage={fixed}>
-    {@render children()}
+  <div class={['body', sidebar && 'with-sidebar']}>
+    <div class={['surface', fixed && 'fixedStage']}>
+      {@render children()}
+    </div>
+    {#if sidebar}
+      <aside>{@render sidebar()}</aside>
+    {/if}
+    {#if readout}
+      <div class="readout">{@render readout()}</div>
+    {/if}
   </div>
+  {#if toolbar}
+    <div class="pickers settings">{@render pickers()}</div>
+  {/if}
   {@render controls()}
 </div>
 
@@ -59,11 +81,57 @@
   .pickers > :global(label) {
     flex: 0 0 auto;
   }
+  .pickers > :global(button) {
+    flex: none;
+  }
   .pickers > strong {
     max-width: 44%;
   }
+  .settings {
+    flex-wrap: wrap;
+  }
+  .settings > :global(*) {
+    flex: 1 1 12rem;
+  }
+  .settings > :global(div) > :global(div) {
+    flex: 1;
+  }
+  .body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(5rem, 1fr) auto;
+    flex: 1 0 auto;
+  }
+  .body:has(.readout) {
+    row-gap: 0.375rem;
+  }
+  .body:has(.fixedStage) {
+    grid-template-rows: minmax(11rem, 1fr) auto;
+  }
+  .with-sidebar {
+    grid-template-columns: minmax(0, 1fr) clamp(18rem, 22%, 20rem);
+    column-gap: 0.75rem;
+  }
+  aside {
+    grid-area: 1 / 2 / 3 / 3;
+    contain: size;
+    padding: 0.875rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--card);
+    overflow: auto;
+    overflow-wrap: anywhere;
+  }
+  .readout {
+    max-height: clamp(4rem, 22dvh, 12rem);
+    display: grid;
+    grid-column: 1;
+    gap: 0.375rem;
+    padding-inline: 0.125rem;
+    overflow: auto;
+    scrollbar-gutter: stable;
+  }
   .surface {
-    flex: 1 0 5rem;
     display: grid;
     place-items: center;
     container-type: size;
@@ -73,9 +141,16 @@
     grid-template-rows: minmax(0, 1fr) auto;
     gap: 0.25rem;
     --preview-height: max(3rem, 100cqh - 3rem);
-    flex-basis: 11rem;
   }
   @container (width < 42rem) {
+    .with-sidebar {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    aside {
+      grid-area: auto;
+      contain: none;
+      max-height: 40dvh;
+    }
     .pickers > strong {
       display: none;
     }

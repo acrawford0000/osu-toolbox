@@ -16,6 +16,7 @@
     quick = false,
     disabled = false,
     controls,
+    additional,
   }: {
     label: string;
     placeholder?: string;
@@ -27,6 +28,7 @@
     quick?: boolean;
     disabled?: boolean;
     controls?: Snippet;
+    additional?: Snippet<[collection: Snippet]>;
   } = $props();
   let options = $derived([
     { value: '', label: all },
@@ -48,11 +50,24 @@
 {#snippet query()}
   <SearchField {label} {placeholder} {disabled} {quick} bind:ref bind:value />
 {/snippet}
-{#if collections || collection || controls}
+{#snippet collectionPicker()}
+  <Select label="Collection" {options} {disabled} bind:value={collection} />
+{/snippet}
+{#if additional}
+  <div class="@container grid min-w-0 grid-cols-1 gap-3 rounded-[0.875rem] border bg-card p-4">
+    <div
+      class="grid min-w-0 grid-cols-1 items-end gap-3 @min-[26rem]:grid-cols-2 @min-[60rem]:grid-cols-[minmax(14rem,2fr)_repeat(3,minmax(8rem,1fr))_minmax(12rem,1fr)] @max-[60rem]:[&>:first-child]:col-span-full"
+    >
+      {@render query()}
+      {@render controls?.()}
+    </div>
+    {@render additional(collectionPicker)}
+  </div>
+{:else if collections || collection || controls}
   <Layout kind={controls ? 'atlas-controls' : 'search'}>
     {@render query()}
     {@render controls?.()}
-    <Select label="Collection" {options} {disabled} bind:value={collection} />
+    {@render collectionPicker()}
   </Layout>
 {:else}
   {@render query()}

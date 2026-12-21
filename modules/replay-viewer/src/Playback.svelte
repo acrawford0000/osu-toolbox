@@ -49,7 +49,12 @@
   let target = $state('');
   let replay = $derived(p.replay!);
   let map = $derived(p.map!);
-  const lanes = $derived(panels.open.includes('timeline') ? [] : inputRows(p));
+  const session = $derived(panels.links.session);
+  let showLanes = $state(false);
+  const comparingWindows = $derived(p.layout === 'compare' && session.rooms.length > 0);
+  const lanes = $derived(
+    panels.open.includes('timeline') || (comparingWindows && !showLanes) ? [] : inputRows(p),
+  );
   $effect(() => {
     if (p.searchB || p.waves || p.proposal) panels.dock('inspector');
   });
@@ -79,6 +84,8 @@
       map,
       replay,
       second: p.visibleSecond,
+      secondSkin: p.secondSkin,
+      labels: ['A', p.secondId],
       secondMap: p.secondMap,
       secondOffset: p.secondOffset,
       maniaSpeed: p.maniaSpeed,
@@ -288,6 +295,33 @@
   summary={p.summary}
 >
   {#snippet timelineAction()}<Detach {panels} name="timeline" />{/snippet}
+  {#snippet inputStrip()}
+    {#if comparingWindows && session.selected}
+      <Layout kind="review">
+        <strong>Selected inputs</strong>
+        {#each session.slotsFor(session.selected.id) as t (t.id)}
+          {@const line = session.input(t)}
+          <Layout kind="line">
+            <Text size="small" truncate>{t.id} · {t.replay.player}</Text>
+            <InputLights items={line.items} paired={line.paired} compact />
+          </Layout>
+        {/each}
+        {#if !panels.open.includes('timeline')}
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-pressed={showLanes}
+            onclick={() => (showLanes = !showLanes)}
+          >
+            {showLanes ? 'Hide input lanes' : 'Show input lanes'}
+          </Button>
+        {/if}
+        <Button size="sm" variant="outline" onclick={() => (p.page = 'inputs')}>
+          <Icon name="Layers" />All inputs
+        </Button>
+      </Layout>
+    {/if}
+  {/snippet}
   {#snippet fullActions()}<ReplayMods {p} />{/snippet}
   {#snippet overlay()}
     <Layout kind="row">
@@ -300,7 +334,13 @@
     </Layout>
   {/snippet}
   {#snippet side()}
-    <Inspector {p} {viewer} {compareLink} openSecond={() => p.load(() => viewer.open(), true)}>
+    <Inspector
+      {p}
+      {viewer}
+      links={panels.links}
+      {compareLink}
+      openSecond={() => p.load(() => viewer.open(), true)}
+    >
       {#snippet actions()}<Detach {panels} name="inspector" />{/snippet}
     </Inspector>
   {/snippet}
@@ -439,7 +479,7 @@
     {#if replay.mode === 3 || p.secondary?.mode === 3}
       <Checkbox label="Use mania skin colors for pressed keys" bind:checked={p.inputs.mania} />
     {/if}
-    <PlayerFlag {viewer} {replay} second={p.visibleSecond} />
+    <PlayerFlag {viewer} {replay} second={p.visibleSecond} secondId={p.secondId} />
     {#if replay.mode === 0 || replay.mode === 2 || p.layout === 'compare'}
       <Layout kind="compact">
         <Layout kind="between">
@@ -460,7 +500,7 @@
           />
           <MediaControl
             compactColor
-            label={replay.mode === 0 ? 'Cursor B' : 'Player B'}
+            label={(replay.mode === 0 ? 'Cursor ' : 'Player ') + p.secondId}
             bind:value={p.colors[1]}
           />
         </Layout>

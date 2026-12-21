@@ -12,7 +12,7 @@ mod replay;
 #[cfg(feature = "playback")]
 pub use map::{Beatmap, HitObject, TimingPoint, beatmap, beatmap_with_cancel};
 #[cfg(feature = "playback")]
-pub use replay::{Replay, decode, decode_with_cancel};
+pub use replay::{Replay, decode, decode_with_cancel, fixed_rate};
 
 /// Input failures safe to show without disclosing scores or filenames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

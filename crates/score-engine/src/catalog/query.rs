@@ -1,7 +1,7 @@
 //! Read a bounded page, or resolve one current file by exact revision.
 use super::decode;
 use crate::{Error, Profile, collections::sql, maps, sources};
-use rusqlite::{Connection, params_from_iter};
+use rusqlite::{Connection, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -27,6 +27,8 @@ pub struct Query {
     pub collection_revision: Option<String>,
     /// Optional exact MD5, e.g. the revision of a particular score.
     pub revision: String,
+    /// An exact revision anchoring a direct mapset search. Exclusive with `revision`.
+    pub mapset: Option<String>,
     /// First result, zero based.
     pub offset: u32,
     /// Page size, between 1 and 100.
@@ -43,6 +45,7 @@ impl Default for Query {
             collection: String::new(),
             collection_revision: None,
             revision: String::new(),
+            mapset: None,
             offset: 0,
             limit: 40,
         }
@@ -86,6 +89,64 @@ fn revision(hash: &str) -> Result<String, Error> {
     osu_source::revision_md5(hash)
         .map(|_| hash.to_ascii_lowercase())
         .ok_or_else(|| Error::Operation("Expected a beatmap MD5".into()))
+}
+
+const MAX_SET_REVISIONS: u16 = 4096;
+
+/// A recording's source client need not own the installed beatmap.
+pub(crate) fn set_members(db: &Connection, anchor: &str) -> Result<Vec<[u8; 16]>, Error> {
+    scoped_set_members(db, anchor, "", None)
+}
+
+fn scoped_set_members(
+    db: &Connection,
+    anchor: &str,
+    installation: &str,
+    kind: Option<&str>,
+) -> Result<Vec<[u8; 16]>, Error> {
+    let revision = osu_source::revision_md5(anchor)
+        .ok_or_else(|| Error::Operation("Expected a beatmap MD5".into()))?;
+    let mut out = vec![revision];
+    if !super::has_set_projection(db)? {
+        return Ok(out);
+    }
+    // Each included installation must establish set membership through the
+    // exact anchor. A sibling found in some other set does not expand this one.
+    let mut stmt = db
+        .prepare(
+            "SELECT DISTINCT siblings.hash FROM catalog_sets roots
+             JOIN catalog_sets siblings USING(installation,set_key)
+             WHERE roots.hash=?1
+               AND (?2='' OR roots.installation=?2)
+               AND (?3 IS NULL OR roots.installation GLOB (?3 || '-*'))
+             LIMIT ?4",
+        )
+        .map_err(sql)?;
+    let mut rows = stmt
+        .query(params![
+            anchor.to_ascii_lowercase(),
+            installation,
+            kind,
+            MAX_SET_REVISIONS + 1
+        ])
+        .map_err(sql)?;
+    while let Some(row) = rows.next().map_err(sql)? {
+        let text: &str = row
+            .get_ref(0)
+            .map_err(sql)?
+            .as_str()
+            .map_err(|_| Error::Unmanaged)?;
+        let id = osu_source::revision_md5(text).ok_or(Error::Unmanaged)?;
+        if id != revision {
+            if out.len() >= usize::from(MAX_SET_REVISIONS) {
+                return Err(Error::Operation("Too many mapset revisions".into()));
+            }
+            out.push(id);
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    Ok(out)
 }
 
 pub(super) fn lookup(db: &Connection, hash: &str) -> Result<Option<Beatmap>, Error> {
@@ -147,6 +208,7 @@ impl Profile {
             || !matches!(q.kind.as_deref(), None | Some("stable" | "lazer"))
             || q.offset > 1_000_000
             || q.search.len() > 1024
+            || (q.mapset.is_some() && !q.revision.is_empty())
             || q.installation.len() > 128
             || q.collection.len() > 64
             || q.search.split_whitespace().count() > 32
@@ -171,6 +233,19 @@ impl Profile {
         if !q.revision.is_empty() {
             filter.push_str(" AND r.hash=?");
             args.push(revision(&q.revision)?);
+        }
+        if let Some(anchor) = &q.mapset {
+            let members = scoped_set_members(&db, anchor, &q.installation, q.kind.as_deref())?;
+            filter.push_str(" AND r.hash IN (?");
+            for _ in 1..members.len() {
+                filter.push_str(",?");
+            }
+            filter.push(')');
+            args.extend(
+                members
+                    .into_iter()
+                    .map(|id| format!("{:032x}", u128::from_be_bytes(id))),
+            );
         }
         if !q.installation.is_empty() {
             if !sources::list(&db)?.iter().any(|s| s.id() == q.installation) {

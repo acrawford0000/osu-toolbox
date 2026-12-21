@@ -17,7 +17,7 @@
     children,
   }: {
     compact?: boolean;
-    spacedMetrics?: boolean | 'wide' | 'aligned';
+    spacedMetrics?: boolean | 'wide' | 'aligned' | 'scores';
     src?: string;
     heading: string;
     byline?: string;
@@ -30,10 +30,14 @@
     children?: Snippet;
   } = $props();
   const aligned = $derived(compact && spacedMetrics === 'aligned');
+  const scores = $derived(compact && spacedMetrics === 'scores');
 </script>
 
 <article
-  class="@container min-w-0 rounded-[0.875rem] border bg-card text-card-foreground transition-colors focus-within:border-primary/70 hover:border-primary/60"
+  class={[
+    '@container min-w-0 rounded-[0.875rem] border bg-card text-card-foreground transition-colors focus-within:border-primary/70 hover:border-primary/60',
+    scores && 'my-0.5',
+  ]}
 >
   <div
     class={[
@@ -45,9 +49,11 @@
           : 'grid-cols-[minmax(0,1fr)_auto] p-2.5',
       compact &&
         !aligned &&
-        (spacedMetrics === 'wide'
-          ? '@min-[72rem]:grid-cols-[minmax(0,1fr)_auto_auto]'
-          : '@min-[60rem]:grid-cols-[minmax(0,1fr)_auto_auto]'),
+        (scores
+          ? '@min-[72rem]:grid-cols-[minmax(0,1fr)_43rem_8.5rem]'
+          : spacedMetrics === 'wide'
+            ? '@min-[72rem]:grid-cols-[minmax(0,1fr)_auto_auto]'
+            : '@min-[60rem]:grid-cols-[minmax(0,1fr)_auto_auto]'),
       !compact &&
         metrics &&
         '@min-[40rem]:grid-cols-[minmax(0,1fr)_auto_auto] @min-[44rem]:gap-x-5',
@@ -57,9 +63,11 @@
       class={[
         'relative flex min-w-0 items-center gap-3',
         compact &&
-          (spacedMetrics === 'wide'
-            ? 'col-span-full @min-[72rem]:col-span-1'
-            : 'col-span-full @min-[60rem]:col-span-1'),
+          (scores
+            ? 'col-span-full @min-[34rem]:col-span-1'
+            : spacedMetrics === 'wide'
+              ? 'col-span-full @min-[72rem]:col-span-1'
+              : 'col-span-full @min-[60rem]:col-span-1'),
         !compact && metrics && 'col-span-full @min-[40rem]:col-span-1',
       ]}
     >
@@ -95,7 +103,7 @@
         </div>
         {#if byline || status}
           <span
-            class="truncate text-muted-foreground"
+            class={['text-muted-foreground', scores ? 'line-clamp-2 wrap-anywhere' : 'truncate']}
             title={status || byline}
             aria-live={status !== undefined ? 'polite' : undefined}
           >
@@ -119,8 +127,13 @@
         class={[
           'min-w-0 gap-x-2 gap-y-1 tabular-nums @min-[44rem]:gap-x-4',
           aligned ? 'grid auto-cols-fr grid-flow-col' : 'flex flex-wrap items-center',
-          spacedMetrics && !aligned && '@min-[70rem]:[&>div]:pr-3',
-          compact && !aligned && '@min-[70rem]:divide-x @min-[70rem]:[&>div]:min-w-[5.25rem]',
+          scores &&
+            '@min-[34rem]:@max-[72rem]:row-start-2 @max-[72rem]:col-span-full @max-[72rem]:border-t @max-[72rem]:pt-3 @min-[43rem]:grid @min-[43rem]:grid-cols-[minmax(11rem,1fr)_minmax(15rem,1.16fr)_5rem_5.8rem] @min-[72rem]:grid-cols-[13rem_minmax(0,1fr)_5rem_5.8rem] @min-[43rem]:[&>div:nth-child(-n+2)]:border-r @min-[43rem]:[&>div:nth-child(-n+2)]:pr-2',
+          spacedMetrics && !aligned && !scores && '@min-[70rem]:[&>div]:pr-3',
+          compact &&
+            !aligned &&
+            !scores &&
+            '@min-[70rem]:divide-x @min-[70rem]:[&>div]:min-w-[5.25rem]',
         ]}
       >
         {@render metrics()}
@@ -129,6 +142,7 @@
     {#if actions}<div
         class={[
           'flex items-center justify-end',
+          scores && '@min-[72rem]:[&>*]:w-full',
           aligned
             ? 'gap-2 @max-[22rem]:flex-col @max-[22rem]:items-stretch'
             : compact

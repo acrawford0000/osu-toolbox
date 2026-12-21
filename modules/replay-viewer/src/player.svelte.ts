@@ -26,9 +26,10 @@ import type {
   SkinFiles,
   InstalledSkin,
 } from './model';
-type Voice = { skin: Skin; gain: number; bus: string; second?: boolean };
+export type Comparison = { replay: Replay; map: Beatmap; shift: number; same: boolean };
+type Voice = { track?: Comparison; skin: Skin; gain: number; bus: string; second?: boolean };
 type Layout = 'study' | 'theater' | 'compare';
-export type Page = 'viewer' | 'recent' | 'skins' | 'bookmarks' | 'settings';
+export type Page = 'viewer' | 'recent' | 'skins' | 'bookmarks' | 'settings' | 'windows' | 'inputs';
 type Mark = { time: number; label: string };
 const defaults: [string, string] = ['#ffd368', '#63e8fc'];
 function stored<T>(key: string, fallback: T): T {
@@ -85,7 +86,15 @@ export class Player {
   secondOffset = $state(0);
   time = $state(0);
   secondTime = $derived(this.time + this.secondOffset);
-  private sameTrack = true;
+  sameTrack = true;
+  secondId = $state('B');
+  secondSkin = $state.raw<Skin>();
+  secondSource = $state('main');
+  linkedEnd = $state(0);
+  onCompare?: (track: Comparison) => boolean;
+  onReset?: () => void;
+  onSwap?: (shift: number) => void;
+  flexibleSearch = false;
   aligning = $state(false);
   waves = $state.raw<Alignment>();
   proposal = $state.raw<{ map: Beatmap; replay: Replay; waves: Alignment }>();
@@ -126,6 +135,10 @@ export class Player {
     }
   }
   private attachSecond(replay: Replay, map: Beatmap | null, shift: number, same: boolean) {
+    if (this.onCompare?.({ replay, map: map ?? this.map!, shift, same })) return;
+    this.showPair(replay, map, shift, same);
+  }
+  showPair(replay: Replay, map: Beatmap | null, shift: number, same: boolean) {
     const duration = this.end;
     this.cancelAlignment();
     this.audio.stopHits();
@@ -156,9 +169,12 @@ export class Player {
   primaryEnd = $derived(Math.max(1, this.replay?.frames.at(-1)?.[0] ?? 1));
   // A hidden B can still be playing in its own linked window.
   end = $derived(
-    this.view === 'compare' && this.secondary
-      ? Math.max(this.primaryEnd, (this.secondary.frames.at(-1)?.[0] ?? 0) - this.secondOffset)
-      : this.primaryEnd,
+    Math.max(
+      this.linkedEnd,
+      this.view === 'compare' && this.secondary
+        ? Math.max(this.primaryEnd, (this.secondary.frames.at(-1)?.[0] ?? 0) - this.secondOffset)
+        : this.primaryEnd,
+    ),
   );
   density = $derived.by(() => {
     if (this.primaryEnd === this.end || !this.map) return this.analysis?.density;
@@ -456,6 +472,8 @@ export class Player {
   removeSecond() {
     const duration = this.end;
     this.secondary = this.otherOriginal = null;
+    this.secondSource = 'main';
+    this.secondSkin = undefined;
     this.secondMap = null;
     this.cancelAlignment();
     this.secondOffset = 0;
@@ -463,7 +481,7 @@ export class Player {
     this.audio.stopHits();
     this.reconcileDuration(duration);
   }
-  private reconcileDuration(previous: number) {
+  reconcileDuration(previous: number) {
     if (this.end === previous) return;
     const waveform = this.showWave || this.readingWave;
     this.resetWave();
@@ -517,6 +535,8 @@ export class Player {
       if (beatmap && beatmap.mode !== 0 && beatmap.mode !== replay.mode)
         throw Error('The map does not support this replay’s game mode.');
       if ((second || switchAttempt) && this.replay && this.map) {
+        if (second && !sibling && this.flexibleSearch)
+          sibling = { anchor: this.replay.hash, revision: replay.hash, across: true };
         const verified =
           sibling &&
           sibling.anchor === this.replay.hash &&
@@ -582,6 +602,9 @@ export class Player {
       this.searchB = false;
       this.resetWave();
       if (!switchAttempt) {
+        this.onReset?.();
+        this.secondSource = 'main';
+        this.secondSkin = undefined;
         // Viewer overrides are local to the attempt. Studio has independent visibility controls.
         if (this.manageSkins) this.showHidden = this.showFlashlight = true;
         this.secondary = this.otherOriginal = null;
@@ -692,6 +715,23 @@ export class Player {
     this.replay = this.secondary;
     [this.original, this.otherOriginal] = [this.otherOriginal, this.original];
     this.secondary = a;
+    // An explicit comparison skin belongs to that play. A swap is temporary
+    // and must not overwrite either mode's saved preference.
+    if (this.secondSkin) {
+      const previous = this.skin;
+      const source = previous.installed?.id ?? 'builtin:' + this.skinId;
+      const next = this.secondSkin;
+      const index = this.secondSource.startsWith('builtin:')
+        ? Number(this.secondSource.slice(8))
+        : -1;
+      this.secondSkin = previous;
+      this.secondSource = source;
+      if (builtins[index]) this.skinId = String(index);
+      else {
+        this.skins = [...builtins, next];
+        this.skinId = String(builtins.length);
+      }
+    }
     if (this.secondMap) {
       [this.map, this.secondMap] = [this.secondMap, this.map];
       this.comparison = new ReplayFilters();
@@ -707,6 +747,7 @@ export class Player {
       this.resetWave();
       if (show) void this.toggleWave();
     }
+    this.onSwap?.(shift);
     this.colors = [this.colors[1], this.colors[0]];
     this.marker = -1;
     this.hideSecond = false;
@@ -732,20 +773,25 @@ export class Player {
       this.seek(this.a + ((next - this.b) % (this.b - this.a)));
     } else {
       for (const voice of this.mix ?? [{ skin: this.skin, gain: 1, bus: 'main' }]) {
-        const source = voice.second ? this.secondary : replay;
+        const source = voice.track?.replay ?? (voice.second ? this.secondary : replay);
         if (!this.volume || !this.effects) break;
         if (!source || voice.gain <= 0) continue;
-        const offset = voice.second ? this.secondOffset : 0;
+        const offset = voice.track?.shift ?? (voice.second ? this.secondOffset : 0);
         const until = Math.min(next + offset, source.frames.at(-1)![0]);
         if (until <= this.time + offset) continue;
         this.audio.hits(
-          (voice.second ? this.otherAnalysis : this.analysis)?.sounds ?? [],
+          (voice.track
+            ? analysisFor(voice.track.map, source)
+            : voice.second
+              ? this.otherAnalysis
+              : this.analysis
+          )?.sounds ?? [],
           this.time + offset,
           until,
           voice.skin,
           1,
           source,
-          voice.second && this.secondMap ? this.secondMap : map,
+          voice.track?.map ?? (voice.second && this.secondMap ? this.secondMap : map),
           voice.bus,
         );
       }

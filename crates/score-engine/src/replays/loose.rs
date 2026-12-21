@@ -341,6 +341,14 @@ fn read_export(
                 title: filename,
                 artist: String::new(),
                 difficulty: String::new(),
+                mapper: String::new(),
+                // Newer headers omit custom speed settings. Only a matching
+                // imported score can supply them without inflating the replay.
+                rate: if header.version < 30_000_000 {
+                    osu_replay::fixed_rate(header.mods, None).ok()?
+                } else {
+                    None
+                },
                 mods: header.mods,
                 mods_display: super::legacy_mod_text(header.mods),
                 accuracy: (header.version < 30_000_000)
@@ -364,15 +372,16 @@ fn read_export(
     if let Some(catalog) = catalog
         && let Ok(mut query) = catalog.prepare_cached(
             "SELECT json_extract(data,'$.title'), json_extract(data,'$.artist'),
-                    json_extract(data,'$.difficulty') FROM beatmap_files
+                    json_extract(data,'$.difficulty'), json_extract(data,'$.mapper') FROM beatmap_files
              WHERE hash=?1 AND present=1 ORDER BY path LIMIT 1",
         )
-        && let Ok(Some((title, artist, difficulty))) = query
+        && let Ok(Some((title, artist, difficulty, mapper))) = query
             .query_row([&attempt.hash], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
                 ))
             })
             .optional()
@@ -380,12 +389,14 @@ fn read_export(
         attempt.title = title;
         attempt.artist = artist;
         attempt.difficulty = difficulty;
+        attempt.mapper = mapper;
     }
     let search_text = super::search::fold(
         &[
             attempt.title.as_str(),
             attempt.artist.as_str(),
             attempt.difficulty.as_str(),
+            attempt.mapper.as_str(),
             attempt.player.as_str(),
             attempt.date.as_str(),
             attempt.mods_display.as_str(),

@@ -9,8 +9,8 @@ pub use atlas::{AtlasFilter, DifficultySet};
 pub use details::BeatmapDetails;
 mod query;
 mod tags;
-pub(crate) use query::read_md5;
 pub use query::{Beatmap, Page, Query};
+pub(crate) use query::{read_md5, set_members};
 use rusqlite::{Connection, OpenFlags, params};
 use std::{
     path::{Path, PathBuf},

@@ -17,6 +17,7 @@
     side,
     controls,
     timelineAction,
+    inputStrip,
     timelineOnly = false,
     hideTimeline = false,
     hideSide = false,
@@ -49,6 +50,7 @@
     side?: Snippet;
     controls: Snippet;
     timelineAction?: Snippet;
+    inputStrip?: Snippet;
     hideTimeline?: boolean;
     hideSide?: boolean;
     timelineOnly?: boolean;
@@ -193,6 +195,7 @@
         </aside>{/if}
     </div>
   {/if}
+  {#if !full}{@render inputStrip?.()}{/if}
   {#if !hideTimeline}
     <section aria-label="Replay timeline" class={['tape', { compact }]}>
       {#if mode !== 'theater' && !full && !compact}

@@ -20,7 +20,7 @@
           ? ''
           : primary.includes(mod)
             ? 'A · '
-            : 'B · '}
+            : p.secondId + ' · '}
       {#if mod === 'HD' || mod === 'FL'}
         {@const label = mod === 'HD' ? 'Hidden' : 'Flashlight'}
         {@const active = mod === 'HD' ? p.showHidden : p.showFlashlight}

@@ -115,7 +115,7 @@ impl ReplaySort {
             Self::Date => ("NULL", ""),
             Self::Pp | Self::Stars if lazer => (
                 "s.data,r.input_key,r.data AS result_data,m.data AS native_input",
-                "LEFT JOIN calculator_results r ON r.score_id=s.id AND r.engine=?4
+                "LEFT JOIN calculator_results r ON r.score_id=s.id AND r.engine=?5
                  LEFT JOIN metadata m ON m.key='lazer-input:' || r.score_id",
             ),
             Self::Pp | Self::Stars => ("s.data", ""),
@@ -173,6 +173,7 @@ pub(super) struct RankKey {
     revision: String,
     order: ReplayOrder,
     terms: Vec<String>,
+    player: Option<String>,
     mode: Option<u8>,
     kind: Option<String>,
     hash: Option<String>,
@@ -190,6 +191,7 @@ impl RankKey {
             revision: revision.to_owned(),
             order,
             terms: filter.query.clone(),
+            player: filter.player.map(str::to_owned),
             mode: filter.mode,
             kind: filter.kind.map(str::to_owned),
             hash: filter.hash.map(str::to_owned),

@@ -450,6 +450,53 @@ test('Catch preserves plate height and fall distance across skin densities and a
   }
 });
 
+test('a split keeps the two skins, slot names and recorded health independent', async ({
+  page,
+}) => {
+  await page.addScriptTag({
+    content: await browserBundle('modules/replay-viewer/src/paint.ts', 'ReplayRenderer'),
+  });
+  const result = await page.evaluate((view) => {
+    const { paint } = Reflect.get(
+      window,
+      'ReplayRenderer',
+    ) as typeof import('../modules/replay-viewer/src/paint.ts');
+    const canvas = document.createElement('canvas');
+    canvas.width = 1280;
+    canvas.height = 480;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+    const headers: string[] = [];
+    const fill = ctx.fillText.bind(ctx);
+    ctx.fillText = (...args) => {
+      headers.push(args[0]);
+      fill(...args);
+    };
+    const split: PaintView = {
+      ...view,
+      comparisonView: 'split',
+      labels: ['C', 'E'],
+      second: { ...view.second, lifeGraph: [[1100, 0]] },
+      secondOffset: 80,
+    };
+    const pixels = (x: number) => ctx.getImageData(x, 0, 640, 480).data;
+    paint(ctx, split);
+    const left = pixels(0),
+      right = pixels(640);
+    paint(ctx, { ...split, secondSkin: { ...view.skin, colors: ['#0000ff'], flat: true } });
+    const changed = (data: Uint8ClampedArray, x: number) => {
+      const now = pixels(x);
+      return data.some((value, index) => value !== now[index]);
+    };
+    return { headers, left: changed(left, 0), right: changed(right, 640) };
+  }, fixture(0));
+  expect(result.headers).toContainEqual(expect.stringMatching(/^C · A/));
+  expect(result.headers).toContainEqual(expect.stringMatching(/^E · B/));
+  expect(result.headers).toContain('0% HP');
+  expect(result.headers).not.toContain('HP unavailable');
+  expect(result.left).toBe(false);
+  expect(result.right).toBe(true);
+});
+
 test('layout-only skins load and paint embedded assets at the ruleset anchor', async ({ page }) => {
   await page.addScriptTag({
     content: await browserBundle('modules/replay-viewer/src/paint.ts', 'ReplayRenderer'),

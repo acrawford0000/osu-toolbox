@@ -10,6 +10,9 @@
     WaveformAlign,
     Modal,
   } from '@osu-toolbox/ui';
+  import SessionRoster from './SessionRoster.svelte';
+  import type { Linked } from './linked.svelte';
+  import TrackSkin from './TrackSkin.svelte';
   import ReplaySearch from './ReplaySearch.svelte';
   import { ReplayFilters } from './library.svelte';
   import type { Player } from './player.svelte';
@@ -22,12 +25,14 @@
   import { stamp, modText } from './review';
   let {
     p,
+    links,
     viewer,
     openSecond,
     compareLink,
     actions,
   }: {
     p: Player;
+    links: Linked;
     viewer: Viewer;
     openSecond: () => void;
     compareLink: () => void;
@@ -38,7 +43,7 @@
 </script>
 
 {#snippet inputs(r: Replay, who: string)}
-  {@const time = who.startsWith('B') ? p.secondTime : p.time}
+  {@const time = r === p.secondary ? p.secondTime : p.time}
   {@const f = sample(r, time)}
   <Layout kind="tight">
     <Layout kind="between">
@@ -61,20 +66,14 @@
     {#if f}
       {#if !r.auto}
         {@const hp = recordedHealth(r, time)}
-        <Note>
-          {hp === undefined
-            ? r.lifeGraph?.length
-              ? 'Waiting for HP sample'
-              : 'HP unavailable'
-            : Math.round(hp * 100) + '% HP · recorded'}
-        </Note>
+        {#if hp != null}<Note>{Math.round(hp * 100)}% HP · recorded</Note>{/if}
       {/if}
       <InputLights
         items={lights(
           r,
-          who.startsWith('B') && p.secondMap ? p.secondMap : p.map!,
+          r === p.secondary && p.secondMap ? p.secondMap : p.map!,
           time,
-          p.skin,
+          r === p.secondary ? (p.secondSkin ?? p.skin) : p.skin,
           p.inputs,
         )}
         paired={r.mode === 1 && p.inputs.layout === 'drums'}
@@ -100,12 +99,13 @@
     {waves.confidence === 'unavailable'
       ? 'Audio could not be decoded. Enter a manual offset or cancel.'
       : waves.confidence === 'uncertain'
-        ? 'No reliable match. Confirm the song and align B manually.'
+        ? 'No reliable match. Confirm the song and align ' + p.secondId + ' manually.'
         : waves.confidence === 'same audio'
           ? 'Identical audio. The suggestion accounts for map timing.'
           : 'Estimated from the audio. Check both waveforms before applying.'}
   </Note>
   <WaveformAlign
+    target={p.secondId}
     {...waves}
     {initial}
     position={p.time}
@@ -121,21 +121,9 @@
         <Icon name="ArrowLeft" />Inspector
       </Button>
     </Layout>
+    <SessionRoster session={links.session} />
     <Layout kind="tight">
-      <Layout kind="duo">
-        <MediaControl
-          compactColor
-          label={'A · ' + p.replay.player + ' · ' + modText(p.replay)}
-          bind:value={p.colors[0]}
-        />
-        <MediaControl
-          compactColor
-          label={'B · ' +
-            (p.secondary ? p.secondary.player + ' · ' + modText(p.secondary) : 'Second replay')}
-          bind:value={p.colors[1]}
-        />
-      </Layout>
-      {#if !p.searchB}
+      {#if !p.secondary && !links.session.rooms.length}
         <ReplaySearch {p} {viewer} filters={quickPicks} compare quick />
       {/if}
       <Layout kind="row">
@@ -145,7 +133,7 @@
           disabled={p.pending}
           onclick={() => {
             p.problem = '';
-            p.searchB = true;
+            links.session.openSearch(p.secondary ? p.secondId : '');
           }}
         >
           <Icon name="Search" />Search replays
@@ -153,8 +141,8 @@
         <Button
           size="icon-sm"
           variant="outline"
-          aria-label={p.secondary ? 'Replace replay B' : 'Open second replay'}
-          title="Open replay B from a file"
+          aria-label={p.secondary ? 'Replace replay ' + p.secondId : 'Open second replay'}
+          title={'Open replay ' + (p.secondary ? p.secondId : links.session.next) + ' from a file'}
           disabled={p.pending}
           onclick={openSecond}
         >
@@ -172,8 +160,17 @@
         </Button>
       </Layout>
       {#if p.secondary}
+        {#if links.session.primary && links.session.secondary}
+          <Layout kind="small-grid">
+            <TrackSkin session={links.session} track={links.session.primary} /><TrackSkin
+              session={links.session}
+              track={links.session.secondary}
+            />
+          </Layout>
+        {/if}
         {#if p.secondMap}<Note>
-            A · {p.map?.version} / B · {p.secondMap.version} · Different difficulties use split view.
+            A · {p.map?.version} / {p.secondId} · {p.secondMap.version} · Different difficulties use split
+            view.
           </Note>
           <Button
             size="sm"
@@ -183,15 +180,24 @@
           >
             {p.aligning
               ? 'Reading waveforms…'
-              : 'Align audio · B ' + (p.secondOffset > 0 ? '+' : '') + p.secondOffset + ' ms'}
+              : 'Align audio · ' +
+                p.secondId +
+                ' ' +
+                (p.secondOffset > 0 ? '+' : '') +
+                p.secondOffset +
+                ' ms'}
           </Button>
         {/if}
         <Layout kind="row">
           <Button size="sm" variant="secondary" onclick={() => (p.hideSecond = !p.hideSecond)}>
-            {p.hideSecond ? 'Show B' : 'Hide B'}
+            {p.hideSecond ? 'Show ' + p.secondId : 'Hide ' + p.secondId}
           </Button>
-          <Button size="sm" variant="secondary" onclick={() => p.swap()}>Swap A/B</Button>
-          <Button size="sm" variant="ghost" onclick={() => p.removeSecond()}>Remove B</Button>
+          <Button size="sm" variant="secondary" onclick={() => p.swap()}>
+            Swap A/{p.secondId}
+          </Button>
+          <Button size="sm" variant="ghost" onclick={() => p.removeSecond()}>
+            Remove {p.secondId}
+          </Button>
         </Layout>
         <Layout kind="row">
           {#each ['overlay', 'split'] as view (view)}
@@ -213,7 +219,7 @@
               disabled={p.pending || !p.autoAvailable}
               onclick={() => p.toggleAuto(true)}
             >
-              {p.secondary.auto ? 'Restore B' : 'Auto for B'}
+              {p.secondary.auto ? 'Restore ' + p.secondId : 'Auto for ' + p.secondId}
             </Button>
           {/if}
         </Layout>
@@ -235,9 +241,9 @@
         </Note>
         <Layout kind="grid">
           {@render inputs(p.replay, 'A · ')}
-          {@render inputs(p.secondary, 'B · ')}
+          {@render inputs(p.secondary, p.secondId + ' · ')}
         </Layout>
-      {:else}<Note>Search your installations or open an .osr file to add replay B.</Note>{/if}
+      {/if}
     </Layout>
     {#if p.autoAvailable && !p.secondary}
       <Button
@@ -250,8 +256,8 @@
       </Button>
     {/if}
     <Modal
-      title="Align replay B"
-      description="Match B to the soundtrack of A."
+      title={'Align replay ' + p.secondId}
+      description={'Match ' + p.secondId + ' to the soundtrack of A.'}
       bind:open={
         () => !!p.waves,
         (open) => {
@@ -260,43 +266,6 @@
       }
     >
       {#if p.waves}<Layout kind="inset">{@render align(p.waves, p.secondOffset)}</Layout>{/if}
-    </Modal>
-    <Modal
-      title="Search replays for B"
-      description="Pick a recording, or enable Show maps without replays to watch Auto as B."
-      bind:open={
-        () => p.searchB,
-        (open) => {
-          if (!open && p.searchB) {
-            if (p.pending) p.cancel();
-            p.cancelAlignment();
-            p.problem = '';
-          }
-          p.searchB = open;
-        }
-      }
-    >
-      {#if p.searchB}
-        <Layout kind="inset">
-          {#if p.proposal}
-            <strong>
-              Review different audio · {p.proposal.map.artist} – {p.proposal.map.title}
-            </strong>
-            {@render align(p.proposal.waves, p.proposal.waves.suggestion)}
-          {:else}
-            <strong>{p.map?.title} [{p.map?.version}]</strong>
-            {#if p.pending}<Layout kind="between">
-                <Note live>Opening replay…</Note><Button
-                  variant="outline"
-                  onclick={() => p.cancel()}
-                >
-                  Cancel
-                </Button>
-              </Layout>{/if}
-            {#if p.problem}<Note live>{p.problem}</Note>{/if}
-            <ReplaySearch {viewer} {p} filters={p.comparison} compare />{/if}
-        </Layout>
-      {/if}
     </Modal>
   {:else if p.replay}
     <Layout kind="between">

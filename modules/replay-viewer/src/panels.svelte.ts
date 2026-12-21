@@ -37,7 +37,15 @@ export function inputRows(p: Player) {
   return [
     ...lanes(p.replay, p.map, p.time, p.inputs.order, 'A', p.colors[0], separate),
     ...(b
-      ? lanes(b, p.secondMap ?? p.map, p.secondTime, p.inputs.order, 'B', p.colors[1], separate)
+      ? lanes(
+          b,
+          p.secondMap ?? p.map,
+          p.secondTime,
+          p.inputs.order,
+          p.secondId,
+          p.colors[1],
+          separate,
+        )
       : []),
   ];
 }
@@ -50,6 +58,7 @@ function inputs(p: Player) {
     return [
       {
         player: r.player,
+        letter: i ? p.secondId : 'A',
         auto: r.auto,
         time,
         hp: recordedHealth(r, time),
@@ -57,7 +66,7 @@ function inputs(p: Player) {
         y: f && r.mode === 0 ? Math.round(f[2]) : undefined,
         catch: r.mode === 2,
         paired: r.mode === 1 && p.inputs.layout === 'drums',
-        items: lights(r, map, time, p.skin, p.inputs),
+        items: lights(r, map, time, i ? (p.secondSkin ?? p.skin) : p.skin, p.inputs),
       },
     ];
   });

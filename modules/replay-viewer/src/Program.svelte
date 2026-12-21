@@ -16,6 +16,8 @@
     Field,
     Modal,
     playback,
+    Select,
+    WaveformAlign,
     screenHistory,
   } from '@osu-toolbox/ui';
   import GlobalSettings from '@osu-toolbox/api-bridge/global';
@@ -32,6 +34,8 @@
   import Detach from './Detach.svelte';
   import WindowControls from './WindowControls.svelte';
   import Playback from './Playback.svelte';
+  import SessionRoster from './SessionRoster.svelte';
+  import SessionManager from './SessionManager.svelte';
   import ReplayMods from './ReplayMods.svelte';
 
   let {
@@ -51,7 +55,24 @@
   const links = new Linked(
     p,
     untrack(() => viewer),
+    true,
   );
+  const session = links.session;
+  $effect(() => {
+    if (p.layout === 'compare' || p.page === 'windows') void links.ensureChoices();
+  });
+  function escape(e: KeyboardEvent) {
+    if (
+      e.key === 'Escape' &&
+      p.searchB &&
+      !linkOpen &&
+      !document.querySelector('[role="dialog"]') &&
+      !e.defaultPrevented
+    ) {
+      if (p.proposal) p.cancelAlignment();
+      else session.cancelSearch();
+    }
+  }
   const panels = new Panels(links);
   onDestroy(() => panels.close());
   let consumed: typeof watch;
@@ -68,7 +89,12 @@
       const screen: Page = p.page;
       const searching = screen === 'recent' || (screen === 'viewer' && !p.replay);
       const map = searching ? filters.detail?.map : undefined;
-      return { page: screen + (map ? '-recordings' : ''), screen, searching, map };
+      return {
+        page: (p.searchB ? 'choose-' : '') + screen + (map ? '-recordings' : ''),
+        screen,
+        searching,
+        map,
+      };
     },
     restore: ({ screen, searching, map }) => {
       if (searching) {
@@ -76,7 +102,7 @@
         if (!map) filters.detail = undefined;
       }
       p.page = searching && p.replay ? 'recent' : screen;
-      p.searchB = false;
+      if (p.searchB) session.cancelSearch();
       options = false;
       linkOpen = false;
     },
@@ -101,7 +127,10 @@
     }
   });
   $effect(() => {
-    if (((!visible || p.page !== 'viewer') && !links.slots.length) || playback.playing)
+    if (
+      ((!visible || !['viewer', 'windows', 'inputs'].includes(p.page)) && !links.slots.length) ||
+      playback.playing
+    )
       untrack(() => p.pause());
   });
   $effect(() => p.audio.volumes(p.volume, p.music));
@@ -114,7 +143,8 @@
     void p.load(() => viewer.open());
   }
   function go(page: Page) {
-    p.searchB = false;
+    if (page === 'recent') filters.anchor = undefined;
+    if (p.searchB) session.cancelSearch();
     p.page = page;
     p.notice = '';
     p.problem = '';
@@ -135,15 +165,37 @@
   }
 </script>
 
-<svelte:window onpopstate={restore} />
+{#snippet roster()}<Layout kind="compact"><SessionRoster {session} title /></Layout>{/snippet}
+
+<svelte:window onkeydown={escape} onpopstate={restore} />
 {#snippet rail()}
   <RailGroup label="Playback">
-    <RailItem icon="Clapperboard" current={p.page === 'viewer'} onclick={() => go('viewer')}>
+    <RailItem
+      icon="Clapperboard"
+      current={p.page === 'viewer' && !p.searchB}
+      onclick={() => go('viewer')}
+    >
       Viewer
     </RailItem>
-    <RailItem icon="Search" current={p.page === 'recent'} onclick={() => go('recent')}>
+    <RailItem icon="Search" current={p.page === 'recent' || p.searchB} onclick={() => go('recent')}>
       Search replays
     </RailItem>
+    {#if p.replay && p.map}
+      <RailItem
+        icon="Monitor"
+        current={p.page === 'windows' && !p.searchB}
+        onclick={() => go('windows')}
+      >
+        Linked windows
+      </RailItem>
+      <RailItem
+        icon="Layers"
+        current={p.page === 'inputs' && !p.searchB}
+        onclick={() => go('inputs')}
+      >
+        All inputs
+      </RailItem>
+    {/if}
     <RailItem icon="Bookmark" current={p.page === 'bookmarks'} onclick={() => go('bookmarks')}>
       Bookmarks
     </RailItem>
@@ -222,20 +274,102 @@
           Dismiss
         </Button>
       </Layout>{/if}
-    {#if p.page === 'settings'}
+    {#if p.searchB && p.replay && p.map}
+      <PageHeader
+        title={'Choose replay · ' + session.target}
+        description={p.map.artist +
+          ' – ' +
+          p.map.title +
+          ' · ' +
+          (session.replacing
+            ? 'Replace only ' + session.target
+            : 'Choose a recording or Auto. Other modes open separately by default.')}
+      >
+        {#snippet actions()}
+          <Layout kind="row">
+            <Button
+              variant="outline"
+              disabled={p.pending || session.busy}
+              onclick={() => p.load(() => viewer.open(), true)}
+            >
+              <Icon name="FolderOpen" />Open replay
+            </Button>
+            <Button variant="outline" onclick={() => online(true)}>
+              <Icon name="ExternalLink" />Score link
+            </Button>
+            <Button
+              variant="outline"
+              disabled={session.busy}
+              onclick={() => session.cancelSearch()}
+            >
+              <Icon name="ArrowLeft" />Cancel
+            </Button>
+          </Layout>
+        {/snippet}
+      </PageHeader>
+      {#if !session.replacing}<Layout kind="row">
+          <Select
+            label="Placement"
+            compact
+            options={session.destinations}
+            bind:value={session.placement}
+          />
+          <Note>One soundtrack · Align other mapsets before adding them.</Note>
+        </Layout>{/if}
+      {#if p.problem}<Note live>{p.problem}</Note>{/if}
+      {#if p.pending || session.busy}<Note live>Opening replay…</Note>{/if}
+      <ReplaySearch
+        {viewer}
+        {p}
+        compare
+        filters={p.comparison}
+        targetLabel={session.target}
+        compareAction={(mode) => session.action(mode)}
+        aside={roster}
+      />
+    {:else if (p.page === 'windows' || p.page === 'inputs') && p.replay && p.map}
+      <PageHeader
+        title={p.page === 'windows' ? 'Linked windows' : 'All inputs'}
+        description={p.map.artist +
+          ' – ' +
+          p.map.title +
+          ' · ' +
+          session.tracks.length +
+          ' plays · One soundtrack'}
+      >
+        {#snippet actions()}<Layout kind="row">
+            <Button disabled={session.busy || p.pending} onclick={() => session.openSearch()}>
+              <Icon name="Plus" />Add replay
+            </Button>
+            {@render back()}
+          </Layout>{/snippet}
+      </PageHeader>
+      <SessionManager {session} />
+    {:else if p.page === 'settings'}
       <PageHeader title="Global Settings" actions={back} /><GlobalSettings />
     {:else if p.page === 'recent'}
       <PageHeader
         title="Search replays"
         description="Watch your recordings or preview any installed beatmap with Auto."
-        actions={back}
+      >
+        {#snippet actions()}
+          <Layout kind="row">
+            {@render openFile(true)}
+            <Button variant="outline" onclick={() => online()}>
+              <Icon name="ExternalLink" />Open score link
+            </Button>
+            {@render back()}
+          </Layout>
+        {/snippet}
+      </PageHeader>
+      <ReplaySearch
+        {viewer}
+        {p}
+        {filters}
+        allowCompare
+        targetLabel={session.secondary?.id ?? session.next}
+        aside={p.replay && p.map ? roster : undefined}
       />
-      <Layout kind="row">
-        {@render openFile(true)}<Button variant="outline" onclick={() => online()}>
-          Open score link
-        </Button>
-      </Layout>
-      {@render attempts()}
     {:else if p.page === 'skins'}
       <PageHeader
         title="Skins"
@@ -373,7 +507,6 @@
             <Button variant="outline" onclick={() => (options = true)}>
               <Icon name="SlidersHorizontal" />Viewer options
             </Button>
-            {@render openFile()}
           </Layout>
         {/snippet}
       </PageHeader>
@@ -430,11 +563,67 @@
       </PageHeader>
       {@render attempts()}
     {/if}
+    <Modal
+      bind:open={
+        () => !!p.proposal,
+        (v) => {
+          if (!v) p.cancelAlignment();
+        }
+      }
+      title={'Align replay ' + session.target}
+      description="Check both waveforms before starting playback."
+    >
+      {#if p.proposal}
+        <Layout kind="inset">
+          <strong>
+            Review different audio · {p.proposal.map.artist} – {p.proposal.map.title} [{p.proposal
+              .map.version}]
+          </strong>
+          <Note>
+            Check the start and end. A single offset cannot correct different tempos or edits.
+          </Note>
+          <WaveformAlign
+            {...p.proposal.waves}
+            target={session.target}
+            initial={p.proposal.waves.suggestion}
+            position={p.time}
+            apply={(v) => p.applyOffset(v)}
+            cancel={() => p.cancelAlignment()}
+          />
+        </Layout>
+      {/if}
+    </Modal>
+    <Modal
+      bind:open={
+        () => !!session.adjusting,
+        (v) => {
+          if (!v) session.adjusting = undefined;
+        }
+      }
+      title={'Align audio · ' + (session.adjusting?.track.id ?? '')}
+      description="Align the selected replay to the main soundtrack."
+    >
+      {#if session.adjusting}
+        <Layout kind="inset">
+          <strong>
+            {session.adjusting.track.map.version} · {session.adjusting.track.replay.player}
+          </strong>
+          <WaveformAlign
+            {...session.adjusting.waves}
+            target={session.adjusting.track.id}
+            initial={session.adjusting.track.shift}
+            position={p.time}
+            apply={(v) => session.apply(v)}
+            cancel={() => (session.adjusting = undefined)}
+          />
+        </Layout>
+      {/if}
+    </Modal>
     <DropPrompt
       {viewer}
       {p}
       onoffer={() => {
-        p.searchB = false;
+        if (p.searchB) session.cancelSearch();
         options = false;
         linkOpen = false;
       }}

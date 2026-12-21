@@ -45,7 +45,7 @@ export function lanes(
       ? []
       : [
           {
-            channel: i + (separate && slot === 'B' ? 100 : 0),
+            channel: i + (separate && slot !== 'A' ? 100 : 0),
             label: (separate ? slot + ' · ' : '') + names[j]!,
             slot,
             color,

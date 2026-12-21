@@ -1,6 +1,7 @@
 import type { Player } from './player.svelte';
 import { flagCode, identity, updateFlag } from './flags';
-import { adjacentIssue } from './review';
+import { Session, caption, type Track, type Pair } from './session.svelte';
+import { adjacentIssue, analysisFor, reviewIssues, stepTime } from './review';
 import type { ComparisonView, Skin, Viewer, Beatmap, Replay, InstalledSkin } from './model';
 import { builtins, parseSkin } from './skin';
 import { profileTask } from '@osu-toolbox/ui';
@@ -12,11 +13,22 @@ type Visual = Omit<Skin, 'images' | 'sounds' | 'animations'> & {
 };
 type Attempt = 'follow' | 'a' | 'b';
 type Choice = { label: string; value: string; detail?: string };
+const noChoices: Choice[] = [];
 export type Payload =
+  | {
+      type: 'tracks';
+      first: string;
+      second?: string;
+      own: boolean;
+      join?: string;
+      secondSource?: string;
+      choices: { id: string; label: string; selected: boolean }[];
+    }
+  | { type: 'inputs'; rows: ReturnType<Session['input']>[] }
   | { type: 'roster'; attempt: Attempt; attempts: Choice[] }
   | { type: 'choices'; choices: Choice[] }
   | { type: 'selection'; source: string; busy: boolean; problem?: string }
-  | { type: 'skin'; skin: Visual }
+  | { type: 'skin'; skin: Visual; second?: boolean }
   | {
       type: 'map';
       map: Beatmap;
@@ -56,6 +68,15 @@ type Action = {
   session: string;
   text?: string;
   type:
+    | 'inputs'
+    | 'chooseSecond'
+    | 'split'
+    | 'detach'
+    | 'join'
+    | 'search'
+    | 'division'
+    | 'align'
+    | 'swap'
     | 'choose'
     | 'attempt'
     | 'stage'
@@ -93,7 +114,17 @@ function visual(skin: Skin, prior?: Skin): Visual {
 }
 export const channelName = (id: string) => 'osu-toolbox.preview.' + id;
 
-type Slot = {
+export type Slot = {
+  starting?: boolean;
+  pair?: Pair;
+  inputs?: string[];
+  lastInputs?: string[];
+  hadInputs?: boolean;
+  inputAt?: number;
+  lastTracks?: Track[];
+  lastFirst?: string;
+  lastExtra?: string;
+  sentSecondSkin?: Skin;
   token: string;
   busy?: boolean;
   session?: string;
@@ -133,7 +164,7 @@ export class Linked {
       ? [
           { value: 'follow', label: 'Follow viewer' },
           { value: 'a', label: 'A · ' + replay.player },
-          { value: 'b', label: 'B · ' + secondary.player },
+          { value: 'b', label: this.p.secondId + ' · ' + secondary.player },
         ]
       : [];
   });
@@ -165,10 +196,26 @@ export class Linked {
   ]);
   private loading = new Map<string, Promise<Skin>>();
   private timer?: number;
+  readonly session: Session;
+  private skinQuery?: Promise<void>;
+  ensureChoices() {
+    if (!this.skinQuery)
+      this.skinQuery = this.viewer
+        .installed()
+        .then((data) => {
+          this.installed = data.skins;
+        })
+        .catch(() => {
+          this.skinQuery = undefined;
+        });
+    return this.skinQuery;
+  }
   constructor(
     readonly p: Player,
     readonly viewer: Viewer,
+    enableSession = false,
   ) {
+    this.session = new Session(this, enableSession);
     $effect(() => {
       const players = [p.replay, p.secondary];
       untrack(() => {
@@ -205,7 +252,12 @@ export class Linked {
           skin: reference,
           gain: this.source === 'comparison' || this.source === 'both' ? this.other : 0,
         });
-      for (const slot of this.slots)
+      for (const slot of this.slots) {
+        if (slot.pair) {
+          const t = slot.pair.first;
+          mix.push({ bus: slot.id, track: t, skin: t.skin ?? base, gain: slot.gain });
+          continue;
+        }
         mix.push({
           bus: slot.id,
           second: slot.attempt === 'b' && !!p.secondary,
@@ -213,6 +265,7 @@ export class Linked {
             slot.source === 'reference' ? (reference ?? slot.skin ?? base) : (slot.skin ?? base),
           gain: slot.gain,
         });
+      }
       p.mix = mix;
       p.audio.updateMix(mix, p.effects);
     });
@@ -221,6 +274,12 @@ export class Linked {
         p.map,
         p.secondMap,
         p.secondOffset,
+        p.secondSkin,
+        p.secondSource,
+        p.inputs.layout,
+        p.inputs.order,
+        p.inputs.mania,
+        p.inputs.taiko,
         p.reference,
         p.replay,
         flagCode(p.replay),
@@ -255,55 +314,123 @@ export class Linked {
       for (const slot of this.slots) this.close(slot.id);
     });
   }
+  refresh() {
+    this.sync(true);
+  }
   private sync(force = false) {
     const p = this.p,
       now = performance.timeOrigin + performance.now();
     if (!p.map || !p.replay) return;
     for (const slot of this.slots) {
-      if (!slot.ready || slot.hidden) continue;
+      if (slot.starting || !slot.ready || slot.hidden) continue;
       const send = (data: Payload) => slot.channel.postMessage(data);
+      const pair = slot.pair;
       if (!p.secondary) slot.attempt = 'follow';
-      if (slot.sentRoster !== this.attempts || slot.sentAttempt !== slot.attempt) {
-        send({ type: 'roster', attempt: slot.attempt, attempts: this.attempts });
-        slot.sentRoster = this.attempts;
+      const roster = pair ? noChoices : this.attempts;
+      if (slot.sentRoster !== roster || slot.sentAttempt !== slot.attempt) {
+        send({ type: 'roster', attempt: slot.attempt, attempts: roster });
+        slot.sentRoster = roster;
         slot.sentAttempt = slot.attempt;
       }
-      const soloB = slot.attempt === 'b' && !!p.secondary;
-      const replay = soloB ? p.secondary! : p.replay;
-      const second = slot.attempt === 'follow' ? p.visibleSecond : null;
-      const map = soloB && p.secondMap ? p.secondMap : p.map;
+      const soloB = !pair && slot.attempt === 'b' && !!p.secondary;
+      const replay = pair?.first.replay ?? (soloB ? p.secondary! : p.replay);
+      const second = pair
+        ? (pair.second?.replay ?? null)
+        : slot.attempt === 'follow'
+          ? p.visibleSecond
+          : null;
+      const map = pair?.first.map ?? (soloB && p.secondMap ? p.secondMap : p.map);
+      const chartOffset = pair?.first.shift ?? (soloB ? p.secondOffset : 0);
+      const secondOffset = pair?.second?.shift ?? (second ? p.secondOffset : 0);
+      const background =
+        pair?.first.background ?? (replay.hash === p.replay.hash ? p.background : '');
       const changed =
         slot.sentReplay !== replay ||
         slot.sentMap !== map ||
         slot.sentSecond !== second ||
-        slot.sentBackground !== p.background;
+        slot.sentBackground !== background;
       if (changed) {
         send({
           type: 'map',
           map,
-          secondMap: second ? p.secondMap : null,
+          secondMap: second ? (pair?.second?.map ?? p.secondMap) : null,
           replay,
           second,
-          background: p.background,
-          issues: this.scene ? [] : soloB ? p.chartMarkers : p.markers,
+          background,
+          issues: this.scene
+            ? []
+            : pair
+              ? reviewIssues(analysisFor(map, replay))
+              : soloB
+                ? p.chartMarkers
+                : p.markers,
         });
         slot.sentReplay = replay;
         slot.sentMap = map;
         slot.sentSecond = second;
-
-        slot.sentBackground = p.background;
+        slot.sentBackground = background;
+        if (!second) slot.sentSecondSkin = undefined;
       }
-      const skin =
-        slot.source === 'reference' ? (p.reference ?? slot.skin ?? p.skin) : (slot.skin ?? p.skin);
+      const skin = pair
+        ? (pair.first.skin ?? p.skin)
+        : slot.source === 'reference'
+          ? (p.reference ?? slot.skin ?? p.skin)
+          : (slot.skin ?? p.skin);
       if (slot.sentSkin !== skin) {
         send({ type: 'skin', skin: visual(skin, slot.sentSkin) });
         slot.sentSkin = skin;
       }
+      if (second && this.session.enabled) {
+        const other = pair?.second?.skin ?? (pair ? p.skin : (p.secondSkin ?? skin));
+        if (slot.sentSecondSkin !== other) {
+          send({ type: 'skin', second: true, skin: visual(other, slot.sentSecondSkin) });
+          slot.sentSecondSkin = other;
+        }
+      }
       const rate = p.playing ? p.speed : 0;
+      if (this.session.enabled) {
+        const first = pair?.first.id ?? (soloB ? p.secondId : 'A');
+        const extra = pair?.second?.id ?? (second ? p.secondId : undefined);
+        const tracks = this.session.tracks;
+        const ids = slot.inputs ?? (pair ? [first, extra] : []);
+        if (
+          force ||
+          changed ||
+          slot.lastTracks !== tracks ||
+          slot.lastInputs !== slot.inputs ||
+          slot.lastFirst !== first ||
+          slot.lastExtra !== extra
+        ) {
+          send({
+            type: 'tracks',
+            first,
+            second: extra,
+            own: !!pair,
+            join: this.session.joinTarget(slot),
+            secondSource: extra ? (pair?.second?.source ?? p.secondSource) : undefined,
+            choices: tracks.map((t) => ({
+              id: t.id,
+              label: caption(t),
+              selected: ids.includes(t.id),
+            })),
+          });
+          this.selection(slot);
+          slot.lastTracks = tracks;
+          slot.lastInputs = slot.inputs;
+          slot.lastFirst = first;
+          slot.lastExtra = extra;
+        }
+        if (force || changed || !rate || !slot.inputAt || now - slot.inputAt >= 32) {
+          const rows = tracks.filter((t) => ids.includes(t.id)).map((t) => this.session.input(t));
+          if (rows.length || slot.hadInputs) send({ type: 'inputs', rows });
+          slot.hadInputs = !!rows.length;
+          slot.inputAt = now;
+        }
+      }
       if (
         !force &&
         !changed &&
-        slot.offset === p.secondOffset &&
+        slot.offset === secondOffset &&
         rate &&
         slot.rate === rate &&
         slot.last &&
@@ -311,14 +438,14 @@ export class Linked {
         Math.abs((slot.time ?? 0) + rate * (now - slot.last) - p.time) < 20
       )
         continue;
-      slot.offset = p.secondOffset;
+      slot.offset = secondOffset;
       slot.last = now;
       slot.time = p.time;
       slot.rate = rate;
       send({
         type: 'tick',
-        chartOffset: soloB ? p.secondOffset : 0,
-        secondOffset: second ? p.secondOffset : 0,
+        chartOffset,
+        secondOffset,
         flag: flagCode(replay),
         secondFlag: flagCode(second),
         scene: this.scene,
@@ -330,9 +457,13 @@ export class Linked {
         end: p.end,
         ratio: this.ratio,
         quality: p.quality,
-        comparisonView: p.comparisonView,
-        division: p.division,
-        colors: soloB ? [p.colors[1], p.colors[0]] : [p.colors[0], p.colors[1]],
+        comparisonView: pair ? 'split' : p.comparisonView,
+        division: pair?.division ?? p.division,
+        colors: pair
+          ? [pair.first.color, pair.second?.color ?? p.colors[1]]
+          : soloB
+            ? [p.colors[1], p.colors[0]]
+            : [p.colors[0], p.colors[1]],
         cursorSize: p.cursorSize,
         trails: p.trails,
         showHidden: p.showHidden,
@@ -344,7 +475,12 @@ export class Linked {
   }
   selectAttempt(id: string, value: string) {
     const slot = this.slots.find((s) => s.id === id);
-    if (!slot || !this.p.secondary || (value !== 'a' && value !== 'b' && value !== 'follow'))
+    if (
+      !slot ||
+      slot.pair ||
+      !this.p.secondary ||
+      (value !== 'a' && value !== 'b' && value !== 'follow')
+    )
       return;
     slot.attempt = value;
     this.slots = [...this.slots];
@@ -362,6 +498,10 @@ export class Linked {
   close(id: string) {
     const slot = this.slots.find((x) => x.id === id);
     if (!slot) return;
+    if (slot.pair && !slot.starting) {
+      for (const track of [slot.pair.first, slot.pair.second])
+        if (track?.background) URL.revokeObjectURL(track.background);
+    }
     slot.channel.postMessage({ type: 'stop' });
     slot.channel.close();
     void Promise.resolve(this.viewer.closePopout?.(id, slot.token)).catch(() => {
@@ -375,7 +515,7 @@ export class Linked {
       this.timer = undefined;
     }
   }
-  async open(source: string) {
+  async open(source: string, pair?: Pair) {
     if (this.full) throw Error('Close a preview first. Toolbox supports up to ten popouts.');
     if (!this.viewer.popout) throw Error('This host cannot open preview windows.');
     // Numbers are for display only. The channel and native label include a
@@ -388,8 +528,13 @@ export class Linked {
     const slot: Slot = {
       id,
       token,
+      starting: !!pair,
+      pair,
+      skin: pair?.first.skin,
       attempt:
-        this.p.secondary && (this.target === 'a' || this.target === 'b') ? this.target : 'follow',
+        !pair && this.p.secondary && (this.target === 'a' || this.target === 'b')
+          ? this.target
+          : 'follow',
       source,
       channel: new BroadcastChannel(channelName(id + '-' + token)),
       alive: Date.now(),
@@ -412,6 +557,7 @@ export class Linked {
           slot.sentRoster = undefined;
           slot.sentMap = undefined;
           slot.sentSkin = undefined;
+          slot.sentSecondSkin = undefined;
           this.sync(true);
           break;
         case 'hidden':
@@ -438,6 +584,50 @@ export class Linked {
           }
           break;
         }
+        case 'inputs':
+        case 'align':
+        case 'swap':
+        case 'join':
+        case 'detach':
+        case 'split':
+        case 'search':
+        case 'division':
+        case 'chooseSecond': {
+          const group = slot.pair,
+            session = this.session;
+          if (!session.enabled) break;
+          if (data.type === 'inputs') {
+            session.setInputs(slot, (data.text ?? '').split(','));
+            break;
+          }
+          if (data.type === 'chooseSecond') {
+            const t = group?.second ?? (!group ? session.secondary : undefined);
+            if (t && data.text) void session.choose(t, data.text);
+            break;
+          }
+          if (!group) break;
+          if (data.type === 'align' || data.type === 'search') {
+            const t =
+              group.first.id === data.text
+                ? group.first
+                : group.second?.id === data.text
+                  ? group.second
+                  : null;
+            if (t) {
+              if (data.type === 'search') session.openSearch(t.id);
+              else void session.align(t);
+            }
+          }
+          if (data.type === 'division' && Number.isFinite(Number(data.text))) {
+            group.division = Math.max(0.3, Math.min(0.7, Number(data.text)));
+            session.changed();
+          }
+          if (data.type === 'split' && !group.second) session.openSearch('', group.first.id);
+          if (data.type === 'detach' && group.second) session.detach(group.second.id);
+          if (data.type === 'swap') session.swap(slot);
+          if (data.type === 'join') session.join(slot);
+          break;
+        }
         case 'attempt':
           if (typeof data.text === 'string') this.selectAttempt(id, data.text);
           break;
@@ -460,11 +650,25 @@ export class Linked {
           this.p.toggle();
           break;
         case 'step':
-          if (data.value === 1 || data.value === -1) this.p.step(data.value, slot.attempt);
+          if (data.value === 1 || data.value === -1) {
+            if (slot.pair) {
+              const t = slot.pair.first;
+              this.p.pause();
+              this.p.seek(stepTime(t.replay, this.p.time + t.shift, data.value) - t.shift);
+            } else this.p.step(data.value, slot.attempt);
+          }
           break;
         case 'event':
           if (data.value !== 1 && data.value !== -1) break;
-          if (slot.attempt === 'b' && this.p.secondary) {
+          if (slot.pair) {
+            const t = slot.pair.first;
+            const event = adjacentIssue(
+              reviewIssues(analysisFor(t.map, t.replay)),
+              this.p.time + t.shift,
+              data.value,
+            );
+            if (event) this.p.seek(event.time - t.shift);
+          } else if (slot.attempt === 'b' && this.p.secondary) {
             const event = adjacentIssue(this.p.secondMarkers, this.p.time, data.value);
             if (event) this.p.seek(event.time);
           } else this.p.moveEvent(data.value);
@@ -488,7 +692,8 @@ export class Linked {
               this.close(x.id);
             }
         }, 3000);
-      await this.change(id, source);
+      if (!pair) await this.change(id, source);
+      return slot;
     } catch (error) {
       if (this.slots.includes(slot)) this.close(id);
       throw error;
@@ -503,7 +708,7 @@ export class Linked {
         problem,
       });
   }
-  private async resolveSkin(source: string) {
+  async resolveSkin(source: string) {
     if (source === 'main') return undefined;
     if (source === 'reference' && this.p.reference) return this.p.reference;
     if (source.startsWith('builtin:')) {
@@ -522,6 +727,7 @@ export class Linked {
         .then((files) => profileTask('Skin decode', () => parseSkin(files, this.p.audio.audio)))
         .then((skin) => {
           skin.client = installed.source;
+          skin.installed = installed;
           return skin;
         })
         .finally(() => this.loading.delete(source));
@@ -540,6 +746,10 @@ export class Linked {
       if (!this.slots.includes(slot) || request !== slot.request) return;
       slot.source = source;
       slot.skin = skin;
+      if (slot.pair) {
+        slot.pair.first.skin = skin;
+        slot.pair.first.source = source;
+      }
       this.slots = [...this.slots];
       this.sync(true);
       slot.busy = false;

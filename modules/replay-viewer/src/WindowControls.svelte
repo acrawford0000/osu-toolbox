@@ -81,6 +81,21 @@
     {/if}
   </Layout>
   {#if expanded && !detached}
+    {#if links.session.enabled && links.p.map}
+      <Layout kind="row">
+        <Button size="sm" variant="outline" onclick={() => (links.p.page = 'windows')}>
+          <Icon name="Monitor" />Manage windows
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={links.full || links.session.busy}
+          onclick={() => links.session.openSearch('', 'window')}
+        >
+          <Icon name="Plus" />Add another replay
+        </Button>
+      </Layout>
+    {/if}
     <WindowMixer
       links={controls}
       send={(a) => void run(() => mix(links, a))}

@@ -29,6 +29,7 @@
   let unavailable = $state(0);
   let pending = $state(true);
   let error = $state('');
+  let input = $state<HTMLInputElement | null>(null);
   let size = $derived(filters.size);
   let matches = $derived(
     list.filter((s) => filters.matches([s.name, s.author].join(' '), s.source)),
@@ -48,6 +49,7 @@
     }
   }
   onMount(() => {
+    input?.focus();
     void load();
   });
 </script>
@@ -56,6 +58,7 @@
   <Layout kind="search">
     <SearchField
       label="Search skins"
+      bind:ref={input}
       placeholder="Skin name or author…"
       quick
       bind:value={

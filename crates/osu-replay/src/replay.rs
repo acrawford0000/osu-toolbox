@@ -134,7 +134,11 @@ pub fn decode_with_cancel(bytes: &[u8], cancelled: impl Fn() -> bool) -> Result<
             extension(&bytes)
         })
         .transpose()?;
-    let rate = clock_rate(header.mods, lazer.as_ref())?;
+    let rate = fixed_rate(
+        header.mods,
+        lazer.as_ref().and_then(|json| json.get("mods")),
+    )?
+    .unwrap_or(1.0);
     let legacy_id = (parts.legacy_id > 0).then(|| parts.legacy_id.to_string());
     let online_id = lazer
         .as_ref()
@@ -261,22 +265,39 @@ fn extension(bytes: &[u8]) -> Result<Value, Error> {
     Ok(json)
 }
 
-fn clock_rate(bits: u32, lazer: Option<&Value>) -> Result<f64, Error> {
+/// Resolve a recording's fixed clock multiplier without decoding frames.
+///
+/// Pass the lazer mod array when known. Variable-speed mods return `None`.
+///
+/// # Examples
+/// ```
+/// # fn main() -> Result<(), osu_replay::Error> {
+/// let mods = serde_json::json!([{"acronym":"DT","settings":{"speed_change":1.2}}]);
+/// assert_eq!(osu_replay::fixed_rate(64, Some(&mods))?, Some(1.2));
+/// assert_eq!(osu_replay::fixed_rate(64, None)?, Some(1.5));
+/// # Ok(()) }
+/// ```
+///
+/// # Errors
+/// Returns [`Error::Extension`] for malformed settings or duplicate fixed rates,
+/// and [`Error::Limit`] for an oversized mod list.
+pub fn fixed_rate(bits: u32, mods: Option<&Value>) -> Result<Option<f64>, Error> {
     // A recorded lazer list replaces all legacy mods, including when empty.
-    let Some(mods) = lazer.and_then(|json| json.get("mods")) else {
-        return Ok(if bits & ((1 << 6) | (1 << 9)) != 0 {
+    let Some(mods) = mods else {
+        return Ok(Some(if bits & ((1 << 6) | (1 << 9)) != 0 {
             1.5
         } else if bits & (1 << 8) != 0 {
             0.75
         } else {
             1.0
-        });
+        }));
     };
     let mods = mods.as_array().ok_or(Error::Extension)?;
     if mods.len() > 64 {
         return Err(Error::Limit);
     }
     let mut rate = None;
+    let mut variable = false;
     for item in mods {
         let acronym = item
             .get("acronym")
@@ -293,6 +314,10 @@ fn clock_rate(bits: u32, lazer: Option<&Value>) -> Result<f64, Error> {
         let default = match acronym {
             "DT" | "NC" => 1.5,
             "HT" | "DC" => 0.75,
+            "WU" | "WD" | "AS" => {
+                variable = true;
+                continue;
+            }
             _ => continue,
         };
         let speed = match item.get("settings").and_then(|s| s.get("speed_change")) {
@@ -303,5 +328,5 @@ fn clock_rate(bits: u32, lazer: Option<&Value>) -> Result<f64, Error> {
             return Err(Error::Extension);
         }
     }
-    Ok(rate.unwrap_or(1.0))
+    Ok((!variable).then_some(rate.unwrap_or(1.0)))
 }
