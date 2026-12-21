@@ -12,6 +12,8 @@ The transfer preserves plays, game-provided aliases, stable/lazer links, cached 
 
 ## Storage contract
 
+For local Windows testing against an already imported library, run `pnpm build:desktop` and open `target/release/osu-toolbox.exe`. All optimized builds with the registered bundle IDs share the same production data regardless of the folder containing the executable. Debug executables, including Tauri builds made with `--debug`, deliberately use an isolated profile. If the installation list looks empty, check which executable is running before adding folders or starting a scan. A release build will not transfer edits made in a debug session.
+
 [The shared path resolver](../crates/toolbox-storage/src/lib.rs) maps the three known bundle IDs to a sibling of [Tauri’s app-specific data directory](https://v2.tauri.app/reference/javascript/api/namespacepath/#applocaldatadir). The existing directory name avoids moving the folder registry or catalog. On Windows the release root is `%LOCALAPPDATA%\dev.acrawford.osu-toolbox.folders`. Development builds use `dev.acrawford.osu-toolbox.development`. Unregistered identifiers stay isolated.
 
 | Data                                                  | Owner                                                        |

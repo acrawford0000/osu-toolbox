@@ -28,6 +28,8 @@ On every Rust plan, change or resumption read [BACKEND.md](BACKEND.md) and run `
 
 ## Every program, in both hosts
 
+- For a Windows build the user will run with their imported library, use `pnpm build:desktop` and deliver `target/release/osu-toolbox.exe` in a clearly named release folder. Debug builds read a separate development profile. Label them explicitly when needed for debugging. Never copy either profile over the other. See [shared data locations](docs/shared-score-storage.md#storage-contract).
+
 - Use **app** in user-facing copy. Every desktop app uses the same AppShell with an app name, rail, optional footer and settings. The shell owns the order, with Settings and theme at the bottom. Set `backToToolbox="#tools"` for an embedded app. Omit it for standalone. Retain the session, focus and shared player through launcher navigation. Test both paths.
 - Reuse [the shared osu! connection](docs/shared-api.md) for every online feature. Keep local work available offline. Never add per-program credentials, token IPC or an API secret to a database, web storage, log or fixture.
 
