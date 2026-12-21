@@ -4,8 +4,10 @@ import {
   catchObjects,
   caught,
   catchWidth,
+  judgeCatch,
 } from '../modules/replay-viewer/src/catch.ts';
 import { playfield } from '../modules/replay-viewer/src/playfield.ts';
+import { review } from '../modules/replay-viewer/src/review.ts';
 import type { Beatmap, HitObject, Replay } from '../modules/replay-viewer/src/model.ts';
 
 function object(time: number, x: number, extra?: Partial<HitObject>): HitObject {
@@ -54,6 +56,27 @@ const replay: Replay = {
   combo: 0,
   frames: [],
 };
+
+test('review keeps separate Catch grades on a converted map and excludes bonus from accuracy', () => {
+  const map = beatmap(
+    [object(100, 250), object(200, 20), object(300, 100, { kind: 'spinner', end: 600 })],
+    0,
+  );
+  const run: Replay = {
+    ...replay,
+    mods: 128,
+    frames: [
+      [0, 250, 0, 0],
+      [700, 250, 0, 0],
+    ],
+  };
+  const a = review(map, run);
+  expect(a.available).toBe(true);
+  expect(a.events.filter((e) => e.counts).map((e) => e.catchResult)).toEqual(['great', 'miss']);
+  expect(a.events.some((e) => !e.counts && e.combo === 'keep')).toBe(true);
+  expect(a.misses.map((f) => f.time)).toEqual([200]);
+  expect(review(map, { ...run, mods: 0, mode: 3 }).available).toBe(false);
+});
 
 test('reversed juice streams use reverse tick times and the legacy tail subdivision', () => {
   const map = beatmap(
@@ -148,4 +171,71 @@ test('Hard Rock offsets nearby fruit ahead of Mirror and rejects unrelated conve
   const mirrored = catchObjects(map, { ...hard, mods: hard.mods | (1 << 30) })!;
   expect(mirrored.map(({ x }) => x)).toEqual(objects.map(({ x }) => 512 - x));
   expect(catchObjects({ ...map, mode: 3 }, replay)).toBeNull();
+});
+
+test('Catch keeps distinct fruit, droplet, tiny and bonus judgements and flags ambiguous export edges', () => {
+  const map = beatmap([object(100, 242.5)]);
+  const attempt: Replay = {
+    ...replay,
+    frames: [
+      [90, 190, 0, 0],
+      [110, 210, 0, 0],
+    ],
+  };
+  const field = playfield(map, attempt);
+  const fruit = catchObjects(map, attempt)![0]!;
+  expect(judgeCatch(fruit, attempt, field)).toEqual({ result: 'great', uncertain: true });
+  expect(judgeCatch({ ...fruit, x: 243 }, attempt, field)).toEqual({
+    result: 'miss',
+    uncertain: true,
+  });
+  expect(judgeCatch({ ...fruit, kind: 'droplet', x: 230 }, attempt, field)).toEqual({
+    result: 'large_tick_hit',
+    uncertain: false,
+  });
+  expect(judgeCatch({ ...fruit, kind: 'droplet', x: 250 }, attempt, field)).toEqual({
+    result: 'large_tick_miss',
+    uncertain: false,
+  });
+  expect(judgeCatch({ ...fruit, kind: 'tiny', x: 215 }, attempt, field)?.result).toBe(
+    'small_tick_hit',
+  );
+  expect(judgeCatch({ ...fruit, kind: 'tiny', x: 260 }, attempt, field)?.result).toBe(
+    'small_tick_miss',
+  );
+  expect(judgeCatch({ ...fruit, kind: 'banana', x: 210 }, attempt, field)?.result).toBe(
+    'large_bonus',
+  );
+  expect(judgeCatch({ ...fruit, kind: 'banana', x: 270 }, attempt, field)?.result).toBe(
+    'banana_miss',
+  );
+  expect(judgeCatch({ ...fruit, time: 130 }, attempt, field)).toBeNull();
+});
+
+test('Difficulty Adjust offsets fruit without shrinking the catcher and Rotten Fruits reverses judgement', () => {
+  const map = beatmap([object(100, 100), object(300, 105), object(325, 460)]);
+  const spicy: Replay = {
+    ...replay,
+    lazer: { mods: [{ acronym: 'DA', settings: { hard_rock_offsets: true } }] },
+  };
+  expect(catchWidth(playfield(map, spicy))).toBeCloseTo(85.4);
+  expect(catchObjects(map, spicy)?.map(({ x }) => x)).toEqual([100, 110, 460]);
+
+  const rotten: Replay = {
+    ...spicy,
+    lazer: { mods: [{ acronym: 'RF' }] },
+    frames: [
+      [0, 100, 0, 0],
+      [400, 100, 0, 0],
+    ],
+  };
+  const fruit = catchObjects(map, rotten)!;
+  const field = playfield(map, rotten);
+  expect(fruit.every((piece) => !piece.hyperDash)).toBe(true);
+  expect(caught(fruit[0]!, rotten, field)).toBe(true);
+  expect(fruit.map((piece) => judgeCatch(piece, rotten, field)?.result)).toEqual([
+    'miss',
+    'miss',
+    'great',
+  ]);
 });

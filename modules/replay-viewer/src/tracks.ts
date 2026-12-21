@@ -225,7 +225,9 @@ export function mania(s: Scene) {
   keys(s, line + 7, left, laneWidth, geometry);
   ctx.restore();
   const results = skinJudgements(s);
-  const last = results[before(results, s.time) - 1];
+  // A stable ScoreV1 hold has a single grade at the tail. The press and
+  // any body breaks can change combo without flashing a second judgement.
+  const last = results[results[before(results, s.time) - 1]?.lastGrade ?? -1];
   if (last && s.time - last.time < 280) {
     const age = s.time - last.time;
     const key = ['0', '50', '100', '300', '200', '300g'][last.result]!;

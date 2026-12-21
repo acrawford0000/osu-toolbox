@@ -1,5 +1,5 @@
 import { pitchFollowsRate, rateAt, playbackStart } from '../modules/replay-viewer/src/clock.ts';
-import { grade, windows } from '../modules/replay-viewer/src/windows.ts';
+import { grade, points, windows } from '../modules/replay-viewer/src/windows.ts';
 import { analysisFor } from '../modules/replay-viewer/src/review.ts';
 import { expect, test } from '@playwright/test';
 import { autoReplay } from '../modules/replay-viewer/src/auto.ts';
@@ -10,7 +10,7 @@ import { playfield, chart } from '../modules/replay-viewer/src/playfield.ts';
 import { at } from '../modules/replay-viewer/src/brush.ts';
 import { drumClip, drumPresses, drumSampleNames } from '../modules/replay-viewer/src/drum.ts';
 import { readLazer, readLegacy } from '../modules/replay-viewer/src/skin-layout.ts';
-import { recordedHealth } from '../modules/replay-viewer/src/skin-hud.ts';
+import { recordedHealth, skinJudgements } from '../modules/replay-viewer/src/skin-hud.ts';
 import {
   effectiveReplay,
   keys,
@@ -784,6 +784,7 @@ test('stable mania lanes held beyond the late window finish without inventing a 
   replay.frames = [
     [0, 0, 0, 0],
     [990, 1, 0, 0],
+    [1621, 1, 0, 0],
     [1850, 0, 0, 0],
   ];
   const held = review(map, replay);
@@ -800,4 +801,136 @@ test('stable mania lanes held beyond the late window finish without inventing a 
       ],
     }).tails[0],
   ).toBeUndefined();
+});
+
+test('mania reproduces every grade from input without consulting recorded counts', () => {
+  const { map, replay, note } = single(3);
+  const offsets = [-130, -110, -80, -25, -60, 2];
+  map.objects = offsets.map((_, i) => ({ ...note, time: 1000 + 500 * i, end: 1000 + 500 * i }));
+  replay.frames = [[0, 0, 0, 0]];
+  for (const [i, delta] of offsets.entries()) {
+    const t = map.objects[i]!.time + delta;
+    replay.frames.push([t, 1, 0, 0], [t + 40, 0, 0, 0]);
+  }
+  replay.frames.push([4000, 0, 0, 0]);
+  replay.hits = { misses: 6, n50: 0, n100: 0, n300: 0, nGeki: 0, nKatu: 0 };
+  expect(review(map, replay).events.map((e) => e.result)).toEqual([0, 1, 2, 3, 4, 5]);
+  expect(points(3, 3, true)).toBeCloseTo(300 / 305);
+  expect(points(3, 3)).toBe(1);
+});
+
+test('mania uses lane-local input priority, preserving simultaneous chord notes', () => {
+  const { map, replay, note } = single(3);
+  map.objects = [
+    note,
+    { ...note, time: 1050, end: 1050 },
+    { ...note, x: 162, time: 1050, end: 1050 },
+  ];
+  replay.frames = [
+    [0, 0, 0, 0],
+    [1060, 3, 0, 0],
+    [2000, 0, 0, 0],
+  ];
+  expect(review(map, replay).heads.map((h) => h?.result)).toEqual([4, 0, 5]);
+  const modern = review(map, { ...replay, version: 30_000_016 });
+  expect(modern.heads.map((h) => h?.result)).toEqual([0, 5, 5]);
+  expect(modern.heads[0]?.time).toBe(1060);
+  replay.frames = [
+    [0, 0, 0, 0],
+    [910, 1, 0, 0],
+    [930, 0, 0, 0],
+    [970, 1, 0, 0],
+    [990, 0, 0, 0],
+    [1050, 3, 0, 0],
+    [1200, 0, 0, 0],
+  ];
+  expect(review(map, replay).heads.map((h) => h?.result)).toEqual([2, 5, 5]);
+});
+
+test('lazer early release inside the miss window is final, even if a later regrip is clean', () => {
+  const { map, replay, note } = single(3);
+  map.objects = [{ ...note, kind: 'hold', end: 2000 }];
+  replay.version = 30_000_016;
+  replay.frames = [
+    [0, 0, 0, 0],
+    [1000, 1, 0, 0],
+    [1795, 0, 0, 0],
+    [1850, 1, 0, 0],
+    [2000, 0, 0, 0],
+    [2300, 0, 0, 0],
+  ];
+  expect(review(map, replay).tails[0]).toMatchObject({ result: 0, time: 1795 });
+  replay.frames = [
+    [0, 0, 0, 0],
+    [860, 1, 0, 0],
+    [2000, 0, 0, 0],
+    [2300, 0, 0, 0],
+  ];
+  const sparse = review(map, replay);
+  expect(sparse.heads[0]?.result).toBe(0);
+  expect(sparse.tails[0]).toMatchObject({ result: 1, time: 2000 });
+});
+
+test('stable hold grades appear once, handle regrips and wait for the actual overhold update', () => {
+  const { map, replay, note } = single(3);
+  map.objects = [{ ...note, kind: 'hold', end: 1500 }];
+  replay.frames = [
+    [0, 0, 0, 0],
+    [980, 1, 0, 0],
+    [990, 0, 0, 0],
+    [1000, 1, 0, 0],
+    [1500, 0, 0, 0],
+    [2000, 0, 0, 0],
+  ];
+  const a = review(map, replay);
+  expect(a.breaks).toHaveLength(1);
+  expect(a.events.filter((x) => x.counts).map((x) => x.result)).toEqual([4]);
+  const hud = skinJudgements({ map, replay } as Parameters<typeof skinJudgements>[0]);
+  expect(hud.map((x) => x.lastGrade)).toEqual([-1, -1, 2]);
+  expect(hud.at(-1)?.counts).toEqual([0, 0, 0, 0, 1, 0]);
+  replay.frames = [
+    [0, 0, 0, 0],
+    [980, 1, 0, 0],
+    [1600, 1, 0, 0],
+  ];
+  expect(review(map, replay).tails[0]).toBeUndefined();
+  replay.frames.push([1628, 1, 0, 0], [1800, 0, 0, 0]);
+  expect(review(map, replay).tails[0]).toMatchObject({ time: 1628, result: 2, error: null });
+  expect(review(map, { ...replay, mods: 1 << 29 }).tails[0]?.result).toBe(0);
+});
+
+test('mania and taiko use the recorded lazer build for rounding and preserve OD9 MAX', () => {
+  const { map, replay } = single(3);
+  map.od = 9;
+  replay.version = 30_000_016;
+  expect(windows(playfield(map, replay), replay).perfect).toBe(15.5);
+  map.od = 8;
+  replay.lazer = { client_version: '2025.607.1-lazer' };
+  expect(windows(playfield(map, replay), replay).perfect).toBeCloseTo(16.1);
+  map.mode = replay.mode = 1;
+  map.od = 5;
+  expect(windows(playfield(map, replay), replay).great).toBe(35);
+  replay.lazer.client_version = '2025.702.0-tachyon';
+  expect(windows(playfield(map, replay), replay).great).toBe(34.5);
+  replay.lazer.client_version = '2025.710.0-lazer';
+  expect(windows(playfield(map, replay), replay).great).toBe(34.5);
+});
+
+test('a lazer regrip can reach the next hold after a missed head', () => {
+  const { map, replay, note } = single(3);
+  replay.version = 30_000_016;
+  map.objects = [
+    { ...note, kind: 'hold', end: 1079 },
+    { ...note, kind: 'hold', time: 1158, end: 1237 },
+  ];
+  replay.frames = [
+    [0, 0, 0, 0],
+    [1132, 1, 0, 0],
+    [1237, 0, 0, 0],
+    [1600, 0, 0, 0],
+  ];
+  const a = review(map, replay);
+  expect(a.heads.map((e) => e?.result)).toEqual([0, 3]);
+  expect(a.tails.map((e) => e?.result)).toEqual([0, 5]);
+  expect(a.tails[0]?.time).toBe(1132);
 });

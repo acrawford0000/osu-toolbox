@@ -1,5 +1,5 @@
 import { at } from './brush.ts';
-import { sample, type Beatmap, type HitObject, type Replay } from './model.ts';
+import { frameIndex, sample, type Beatmap, type HitObject, type Replay } from './model.ts';
 import { clamp, playfield, type Playfield } from './playfield.ts';
 
 export type CatchObject = {
@@ -24,7 +24,60 @@ export function catchWidth(field: Playfield) {
 export function caught(object: CatchObject, replay: Replay, field: Playfield) {
   const frame = sample(replay, object.time);
   if (!frame) return false;
-  return Math.abs(clamp(frame[1], 0, width) - object.x) <= catchWidth(field) / 2;
+  const x = clamp(frame[1], 0, width);
+  const half = catchWidth(field) / 2;
+  return x >= object.x - half && x <= object.x + half;
+}
+
+const catchResults = {
+  fruit: ['miss', 'great'],
+  droplet: ['large_tick_miss', 'large_tick_hit'],
+  tiny: ['small_tick_miss', 'small_tick_hit'],
+  banana: ['banana_miss', 'large_bonus'],
+} as const;
+
+export type CatchResult = (typeof catchResults)[CatchObject['kind']][number];
+
+export function avoidsFruit(replay: Replay) {
+  return !!replay.lazer?.mods?.some((mod) => mod.acronym === 'RF');
+}
+
+/** Reconstruct the object's result from recorded X without changing it to fit a saved count. */
+export function judgeCatch(
+  object: CatchObject,
+  replay: Replay,
+  field: Playfield,
+): { result: CatchResult; uncertain: boolean } | null {
+  const frame = sample(replay, object.time);
+  if (!frame) return null;
+  const x = clamp(frame[1], 0, width);
+  const half = catchWidth(field) / 2;
+  const left = object.x - half;
+  const right = object.x + half;
+  const onPlate = x >= left && x <= right;
+  const success = avoidsFruit(replay) ? !onPlate : onPlate;
+  const result = catchResults[object.kind][success ? 1 : 0];
+
+  // Lazer's LegacyScoreEncoder rounds sample times to the nearest ms. If
+  // the exported timing precision alone can put the catcher on either side
+  // of the boundary, preserve the estimate and expose that uncertainty.
+  if (replay.version < 30_000_000) return { result, uncertain: false };
+  const earliest = object.time - 0.5;
+  const latest = object.time + 0.5;
+  const before = clamp(sample(replay, earliest)?.[1] ?? x, 0, width);
+  const after = clamp(sample(replay, latest)?.[1] ?? x, 0, width);
+  let min = Math.min(before, x, after);
+  let max = Math.max(before, x, after);
+  const start = frameIndex(replay.frames, earliest);
+  const end = frameIndex(replay.frames, latest);
+  if (end - start > 8) return { result, uncertain: true };
+  for (let i = start + 1; i <= end; i++) {
+    const position = clamp(replay.frames[i]![1], 0, width);
+    min = Math.min(min, position);
+    max = Math.max(max, position);
+  }
+  const uncertain = onPlate ? min < left || max > right : min <= right && max >= left;
+  return { result, uncertain };
 }
 
 // osu! uses LegacyRandom (FastRandom), seeded once per beatmap. See
@@ -129,7 +182,7 @@ function shower(o: HitObject, random: PositionRandom, add: Add) {
   return true;
 }
 
-function generate(map: Beatmap, field: Playfield, hard: boolean) {
+function generate(map: Beatmap, field: Playfield, hard: boolean, rotten: boolean) {
   const result: CatchObject[] = [];
   const random = new PositionRandom();
   let previousX = 0;
@@ -177,6 +230,7 @@ function generate(map: Beatmap, field: Playfield, hard: boolean) {
   }
   // Nested objects and subsequent top-level objects can overlap.
   result.sort((a, b) => a.time - b.time);
+  if (rotten) return result;
   const half = catchWidth(field) / (2 * allowance);
   let direction = 0;
   let excess = half;
@@ -202,13 +256,20 @@ const cached = new WeakMap<Beatmap, Map<string, readonly CatchObject[] | null>>(
 export function catchObjects(map: Beatmap, replay: Replay): readonly CatchObject[] | null {
   if (replay.mode !== 2 || (map.mode !== 0 && map.mode !== 2)) return null;
   const field = playfield(map, replay);
-  const hard = !!(replay.mods & 16 || replay.lazer?.mods?.some((mod) => mod.acronym === 'HR'));
-  const key = [field.radius, field.flipX, hard].join('/');
+  const hard = !!(
+    replay.mods & 16 ||
+    replay.lazer?.mods?.some(
+      (mod) =>
+        mod.acronym === 'HR' || (mod.acronym === 'DA' && mod.settings?.hard_rock_offsets === true),
+    )
+  );
+  const rotten = avoidsFruit(replay);
+  const key = [field.radius, field.flipX, hard, rotten].join('/');
   let variants = cached.get(map);
   if (!variants) cached.set(map, (variants = new Map()));
   if (!variants.has(key)) {
     if (variants.size >= 3) variants.delete(variants.keys().next().value!);
-    variants.set(key, generate(map, field, hard));
+    variants.set(key, generate(map, field, hard, rotten));
   }
   return variants.get(key) ?? null;
 }

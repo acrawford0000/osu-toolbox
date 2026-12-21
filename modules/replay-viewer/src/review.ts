@@ -6,10 +6,10 @@ import {
   type Frame,
   type HitObject,
 } from './model.ts';
-import { catchObjects, caught } from './catch.ts';
-import { grade, holdGrade, windows, classicSlider, classic, type Grade } from './windows.ts';
-import { rateAt } from './clock.ts';
-import { playfield, clamp } from './playfield.ts';
+import { catchObjects, judgeCatch, type CatchResult } from './catch.ts';
+import { grade, windows, classicSlider, classic, type Grade } from './windows.ts';
+import { judgeMania } from './mania-judgements.ts';
+import { playfield, clamp, type Playfield } from './playfield.ts';
 import { at } from './brush.ts';
 export const modes = ['osu!standard', 'osu!taiko', 'osu!catch', 'osu!mania'];
 const legacy = [
@@ -142,6 +142,8 @@ export type Outcome = {
   counts: boolean;
   bonus?: number;
   sliderEnd?: boolean;
+  catchResult?: CatchResult;
+  uncertain?: boolean;
 };
 type Press = { index: number; pressed: number };
 
@@ -152,14 +154,12 @@ function headInputs(r: Replay) {
     const mask = frame[3];
     // K1 and M1 both trigger the left action. Keep the original physical
     // key histories for inspection, even on a transfer with no new action.
-    const state =
-      r.mode === 0
-        ? (mask & 5 ? 1 : 0) | (mask & 10 ? 2 : 0)
-        : r.mode === 3
-          ? frame[1] | 0
-          : mask & 15;
+    const state = r.mode === 0 ? (mask & 5 ? 1 : 0) | (mask & 10 ? 2 : 0) : mask & 15;
     const pressed = state & ~previous;
-    if (pressed) presses.push({ index, pressed });
+    // A double tap can contain two distinct actions in one standard frame.
+    // Process each edge once so the second can reach the next object.
+    if (r.mode === 0 && pressed === 3) presses.push({ index, pressed: 1 }, { index, pressed: 2 });
+    else if (pressed) presses.push({ index, pressed });
     previous = state;
   }
   return presses;
@@ -171,6 +171,71 @@ function outcome(time: number, result: Grade, error: number | null = null): Outc
 
 const budget = 4_000_000;
 const maxEvents = 250_000;
+
+// Walk the recorded positions once per slider. The larger follow circle
+// applies only while tracking. After a release or an excursion the cursor
+// must enter the ball again, even if it is near the next tick.
+function sliderTracker(
+  r: Replay,
+  field: Playfield,
+  o: HitObject,
+  i: number,
+  head: Outcome,
+  press: Press | undefined,
+  firstFrame: number,
+) {
+  const stable = r.version < 30_000_000;
+  const duration = o.end - o.time;
+  let frame = firstFrame;
+  let tracking = false;
+  let lastCheck = o.time;
+  // A key already held before the head press cannot take over tracking
+  // until released. K1/M1 and K2/M2 each represent one logical action.
+  const action = press && (press.pressed & 1 ? 5 : 10);
+  const other = action === 5 ? 10 : 5;
+  let requireAction = !!(press && (r.frames[press.index - 1]?.[3] ?? 0) & other);
+
+  function update(cursor: Frame) {
+    const [time, x, y, keys] = cursor;
+    if (time >= head.time && !(keys & other)) requireAction = false;
+    if (stable && time < o.time) return;
+    const mask = time >= head.time && requireAction && action ? action : 15;
+    if (!(keys & mask)) {
+      tracking = false;
+      return;
+    }
+    const span = clamp((time - o.time) / duration) * o.spans;
+    const [px, py] = at(o, 1 - Math.abs((span % 2) - 1));
+    const justHit = !stable && head.result && time === head.time;
+    const radius = field.radius * (tracking || justHit ? 2.4 : 1);
+    tracking = Math.hypot(field.x(px, i) - x, field.y(py, i) - y) <= radius;
+  }
+
+  function advance(time: number) {
+    while (frame < r.frames.length && r.frames[frame]![0] <= time) update(r.frames[frame++]!);
+    if (r.frames[frame - 1]?.[0] !== time) {
+      const cursor = sample(r, time);
+      if (cursor) update(cursor);
+    }
+  }
+
+  advance(o.time);
+  return (time: number, tail: boolean) => {
+    // Stable tests once, exactly 36 ms early (or halfway for short sliders).
+    // Lazer can collect the tail throughout the last 36 ms, once the prior
+    // tick or repeat and the head have been judged.
+    const checkpoint = tail ? time - (stable ? Math.min(36, duration / 2) : 36) : time;
+    const due = stable ? Math.floor(checkpoint) : Math.max(head.time, checkpoint);
+    lastCheck = Math.max(lastCheck, due);
+    advance(lastCheck);
+    if (!stable && tail && !tracking) {
+      while (frame < r.frames.length && r.frames[frame]![0] <= time && !tracking)
+        update(r.frames[frame++]!);
+      if (!tracking && time > lastCheck) advance(time);
+    }
+    return tracking;
+  };
+}
 
 export function review(map: Beatmap, r: Replay) {
   const field = playfield(map, r),
@@ -198,9 +263,12 @@ export function review(map: Beatmap, r: Replay) {
   };
   if (
     !frames.length ||
-    r.mods & (128 | 8192 | 2097152) ||
-    map.mode !== r.mode ||
-    r.lazer?.mods?.some((m) => ['RD', 'TP', 'AP', 'RX', 'AS', 'RA'].includes(m.acronym))
+    r.mods & (8192 | 2097152) ||
+    (r.mode !== 2 && (r.mods & 128 || r.lazer?.mods?.some((m) => m.acronym === 'RX'))) ||
+    // Standard-to-Catch maps use the same nested fruit generator as native
+    // Catch. Taiko and mania conversions do not yet have equivalent objects.
+    (map.mode !== r.mode && !(map.mode === 0 && r.mode === 2)) ||
+    r.lazer?.mods?.some((m) => ['RD', 'TP', 'AP', 'AS', 'RA'].includes(m.acronym))
   )
     return unavailable;
   const findings: Finding[] = [],
@@ -213,15 +281,19 @@ export function review(map: Beatmap, r: Replay) {
     tails = new Array<Outcome | undefined>(map.objects.length);
   const mania = r.mode === 3,
     drum = r.mode === 1;
-  const presses = r.mode === 2 ? [] : headInputs(r);
+  const presses = r.mode < 2 ? headInputs(r) : [];
   const cl = r.lazer?.mods?.find((m) => m.acronym === 'CL');
   const lock = cl ? cl.settings?.classic_note_lock !== false : classic(r);
   const stableMania = mania && r.version < 30_000_000;
   const singleHold = stableMania && !(r.mods & (1 << 29));
   const legacySlider = classicSlider(r);
+  const stableOsu = r.mode === 0 && r.version < 30_000_000;
+  const stableV2 = stableOsu && !!(r.mods & (1 << 29));
+  const sliderPresses = new Map<number, Press>();
   const alwaysTail = cl ? cl.settings?.always_play_tail_sample !== false : classic(r);
   const w = windows(field, r);
-  const ramp = mania && r.lazer?.mods?.some((m) => m.acronym === 'WU' || m.acronym === 'WD');
+  const traces = mania ? judgeMania(map, r, field) : undefined;
+  if (mania && !traces) return unavailable;
   let work = 0,
     start = 0,
     total = 0,
@@ -246,12 +318,17 @@ export function review(map: Beatmap, r: Replay) {
     if (!objects || objects.length > maxEvents) return unavailable;
     for (const obj of objects) {
       if (obj.time > end) break;
-      if (obj.time < startTime || obj.kind === 'banana') continue;
-      const success = caught(obj, r, field);
+      const judgement = judgeCatch(obj, r, field);
+      if (!judgement) continue;
+      const success = !judgement.result.endsWith('miss');
       const small = obj.kind === 'tiny';
       const result = outcome(obj.time, success ? 3 : 0);
-      if (small) result.combo = 'keep';
+      result.catchResult = judgement.result;
+      if (judgement.uncertain) result.uncertain = true;
+      if (small || obj.kind === 'banana') result.combo = 'keep';
+      if (obj.kind === 'banana') result.counts = false;
       events.push(result);
+      if (obj.kind === 'banana') continue;
       // Tiny droplets affect accuracy but never count as combo misses.
       if (!small)
         record(
@@ -270,18 +347,19 @@ export function review(map: Beatmap, r: Replay) {
   // Match standard clicks chronologically. A later target in lazer can
   // force an earlier head to miss. Classic keeps the earlier note locked.
   if (r.mode === 0) {
+    // Stable evaluates input before expiring the previous note. An edge
+    // exactly on the exclusive 50 boundary can miss, but cannot skip it.
+    // A short stable slider stops accepting presses when the slider ends.
+    const expired = (o: HitObject, time: number) =>
+      time > o.time + (stableOsu ? Math.ceil(w.meh) : w.meh) ||
+      (stableOsu && o.kind === 'slider' && time > o.end);
     let first = 0;
-    for (const { index } of presses) {
-      const [time, px, py] = frames[index]!;
+    for (const press of presses) {
+      const [time, px, py] = frames[press.index]!;
       while (first < map.objects.length) {
         const o = map.objects[first]!;
         if (lock && o.end > o.time && time < o.end) break;
-        if (
-          o.kind === 'spinner' ||
-          heads[first] ||
-          time > o.time + w.meh ||
-          o.time < startTime - w.meh
-        )
+        if (o.kind === 'spinner' || heads[first] || expired(o, time) || o.time < startTime - w.meh)
           first++;
         else break;
       }
@@ -290,7 +368,7 @@ export function review(map: Beatmap, r: Replay) {
         if (++work > budget) return unavailable;
         const o = map.objects[i]!;
         if (o.time - time > w.miss) break;
-        if (o.kind === 'spinner' || heads[i] || time > o.time + w.meh) {
+        if (o.kind === 'spinner' || heads[i] || expired(o, time)) {
           if (lock && o.end > o.time && time < o.end) blocking = o;
           continue;
         }
@@ -312,6 +390,7 @@ export function review(map: Beatmap, r: Replay) {
               heads[j] = outcome(time, 0);
           }
         heads[i] = outcome(time, result, result ? delta : null);
+        if (result && o.kind === 'slider') sliderPresses.set(i, press);
         break;
       }
     }
@@ -320,9 +399,9 @@ export function review(map: Beatmap, r: Replay) {
     for (const [i, o] of map.objects.entries()) {
       if (o.time > end) break;
       if (events.length > maxEvents) return unavailable;
-      const window = ramp ? windows(field, r, rateAt(map, r, o.time)) : w;
-      const late = stableMania ? window.ok : window.meh;
-      if (o.time < startTime - late) continue;
+      const trace = traces?.[i];
+      const late = w.meh;
+      if (mania ? !trace : o.time < startTime - late) continue;
       if (o.kind === 'spinner') {
         if (r.mode !== 0 || o.end > end) continue;
         let previous: number | undefined,
@@ -363,40 +442,31 @@ export function review(map: Beatmap, r: Replay) {
         continue;
       }
       if (drum && o.kind === 'slider') continue;
-      const lane = 1 << field.lane(o.x);
-      let head = heads[i],
-        hitIndex = -1;
-      if (mania || drum) {
-        while (
-          start < presses.length &&
-          frames[presses[start]!.index]![0] < o.time - (ramp ? 1100 : window.miss)
-        )
+      let head = trace ? outcome(trace.head.time, trace.head.result, trace.head.error) : heads[i];
+      if (drum) {
+        while (start < presses.length && frames[presses[start]!.index]![0] < o.time - w.miss)
           start++;
-        const expected = mania ? lane : o.sound & 10 ? 10 : 5;
+        const expected = o.sound & 10 ? 10 : 5;
         for (let j = start; j < presses.length; j++) {
           const step = presses[j]!;
           const t = frames[step.index]![0];
           const delta = t - o.time;
           if (delta > late) break;
           if (++work > budget) return unavailable;
-          if (!step.pressed || delta < -window.miss || (mania && !(step.pressed & expected)))
-            continue;
-          const result = step.pressed & expected ? grade(window, delta) : 0;
-          if (drum) {
-            // Strong hits use both hands. A second edge at the same
-            // timestamp cannot also be spent on the next note.
-            for (let k = j; k < presses.length && frames[presses[k]!.index]![0] === t; k++) {
-              if (++work > budget) return unavailable;
-              presses[k]!.pressed = 0;
-            }
-          } else step.pressed &= ~lane;
+          if (!step.pressed) continue;
+          const result = step.pressed & expected ? grade(w, delta) : 0;
+          // Strong hits use both hands. Don't spend a second simultaneous strike twice.
+          for (let k = j; k < presses.length && frames[presses[k]!.index]![0] === t; k++) {
+            if (++work > budget) return unavailable;
+            presses[k]!.pressed = 0;
+          }
           head = outcome(t, result, result ? delta : null);
-          hitIndex = step.index;
           break;
         }
       }
       if (!head) {
-        const expired = o.time + late;
+        const expired =
+          stableOsu && o.kind === 'slider' ? Math.min(o.end, o.time + late) : o.time + late;
         // A recording cut off while a note is still playable proves no miss.
         if (expired > end) continue;
         head = outcome(expired, 0);
@@ -414,7 +484,7 @@ export function review(map: Beatmap, r: Replay) {
                 ? 'Note'
                 : 'Hit circle';
       const f = { time: o.time, label, error: head.error, miss: !head.result, sound: o.sound };
-      // In ScoreV1 a missed head can be recovered for partial credit.
+      // A missed classic slider head can be recovered for partial credit.
       // Wait for the tail before labelling the slider as a full miss.
       const partial =
         r.mode === 0 && o.kind === 'slider' && legacySlider && !head.result && o.end > o.time;
@@ -429,6 +499,10 @@ export function review(map: Beatmap, r: Replay) {
         const duration = (o.end - o.time) / o.spans;
         const parts = o.spans * (o.ticks.length + 1);
         if (parts + events.length > maxEvents) return unavailable;
+        const firstFrame = frameIndex(frames, Math.ceil(Math.min(o.time, head.time)) - 1) + 1;
+        work += frameIndex(frames, Math.max(o.end, head.time)) + 1 - firstFrame;
+        if (work > budget) return unavailable;
+        const trackedAt = sliderTracker(r, field, o, i, head, sliderPresses.get(i), firstFrame);
         let collected = Number(!!head.result),
           lost = false;
         head.counts = !legacySlider;
@@ -442,19 +516,7 @@ export function review(map: Beatmap, r: Replay) {
             const p = turn ? (reverse ? 0 : 1) : o.ticks[reverse ? o.ticks.length - j - 1 : j]!;
             const t = turn && tail ? o.end : o.time + duration * (span + (reverse ? 1 - p : p));
             if (t > end) break;
-            const check = (atTime: number, position: number) => {
-              const cursor = sample(r, atTime);
-              if (!cursor || !(cursor[3] & 15)) return false;
-              const [x, y] = at(o, position);
-              return (
-                Math.hypot(field.x(x, i) - cursor[1], field.y(y, i) - cursor[2]) <=
-                field.radius * 2.4
-              );
-            };
-            const grace = Math.min(36, (o.end - o.time) / 2, duration);
-            const tracked =
-              check(t, p) ||
-              (tail && check(t - grace, reverse ? grace / duration : 1 - grace / duration));
+            const tracked = trackedAt(t, tail);
             if (tracked) collected++;
             if (!tracked && !tail && head.result && t >= head.time && !lost) {
               broken(t, 'Slider break');
@@ -477,6 +539,9 @@ export function review(map: Beatmap, r: Replay) {
                       : collected * 2 >= parts + 1
                         ? 2
                         : 1;
+                if (stableV2 && part.result && head.result < part.result)
+                  part.result = head.result || 1;
+                if (r.version >= 30_000_000) part.combo = part.result ? 'add' : 'break';
                 if (partial) {
                   if (collected) broken(o.time, 'Slider break');
                   else record({ ...f, label: 'Slider' }, head.time);
@@ -484,7 +549,7 @@ export function review(map: Beatmap, r: Replay) {
               }
             }
             events.push(part);
-            if (tracked || (tail && alwaysTail))
+            if (tracked || (tail && alwaysTail && (r.version >= 30_000_000 || collected)))
               sounds.push({
                 time: t,
                 label: turn ? 'Slider edge' : 'Slider tick',
@@ -496,52 +561,14 @@ export function review(map: Beatmap, r: Replay) {
           }
         }
       } else if (mania && o.kind === 'hold' && o.end > o.time) {
-        const tailWindow = ramp ? windows(field, r, rateAt(map, r, o.end)) : window;
-        const lenience = singleHold ? 1 : 1.5;
-        const limit = tailWindow.meh * lenience;
-        const expiry = o.end + (stableMania ? tailWindow.ok : tailWindow.meh) * lenience;
         if (singleHold) head.counts = false;
-        let down = !!head.result,
-          lost = false,
-          tail: Outcome | undefined;
-        let j = hitIndex < 0 ? Math.max(0, frameIndex(frames, o.time)) : hitIndex + 1;
-        for (; j < frames.length; j++) {
-          const frame = frames[j]!;
-          if (frame[0] > expiry) break;
-          if (++work > budget) return unavailable;
-          const pressed = !!(frame[1] & lane);
-          if (!pressed && down) {
-            const delta = frame[0] - o.end;
-            if (delta >= -limit) {
-              const result =
-                lost || head.error === null
-                  ? 1
-                  : singleHold
-                    ? holdGrade(window, head.error, delta)
-                    : grade(tailWindow, delta / lenience);
-              tail = outcome(frame[0], result, delta);
-              break;
-            }
-            if (!lost && head.result) {
-              broken(frame[0], 'Hold break');
-              events.push({ ...outcome(frame[0], 0), counts: false });
-            }
-            lost = true;
-          }
-          down = pressed;
+        const lost = trace?.breakTime !== undefined;
+        if (trace?.breakTime !== undefined && head.result) {
+          broken(trace.breakTime, 'Hold break');
+          events.push({ ...outcome(trace.breakTime, 0), counts: false });
         }
-        if (!tail && expiry <= end) {
-          // In stable ScoreV1 a lane held through the entire release window
-          // still scores. It has no release edge to plot in the timing meter.
-          const held = singleHold && down && head.error !== null;
-          const result = held
-            ? lost
-              ? 1
-              : holdGrade(window, head.error!, Math.floor(tailWindow.ok))
-            : 0;
-          tail = outcome(expiry, result);
-        }
-        if (tail) {
+        if (trace?.tail) {
+          const tail = outcome(trace.tail.time, trace.tail.result, trace.tail.error);
           tails[i] = tail;
           events.push(tail);
           if (pendingHold) {

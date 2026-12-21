@@ -21,6 +21,7 @@ export type SkinArea = { x: number; y: number; width: number; height: number; un
 
 type Judgement = {
   time: number;
+  lastGrade: number;
   error: number | null;
   result: number;
   combo: number;
@@ -70,14 +71,19 @@ export function skinJudgements(s: Scene) {
     successes = 0;
   const counts = [0, 0, 0, 0, 0, 0];
   const multiplier = scoreMultiplier(s.map, s.replay);
-  let score = 0;
+  let score = 0,
+    lastGrade = -1;
   const results = events.map(
-    ({ time, error, result, counts: scored, combo: change, bonus, sliderEnd }) => {
+    (
+      { time, error, result, counts: scored, combo: change, bonus, sliderEnd, catchResult },
+      index,
+    ) => {
       const previous = combo;
       score += bonus ?? 0;
       if (change === 'add') combo++;
       else if (change === 'break') combo = 0;
       if (scored) {
+        lastGrade = index;
         if (multiplier !== undefined) {
           const base = points(s.replay.mode, result) * 300;
           score += Math.round(
@@ -85,8 +91,9 @@ export function skinJudgements(s: Scene) {
           );
         }
         judged++;
-        value += points(s.replay.mode, result);
-        counts[result] = counts[result]! + 1;
+        value += points(s.replay.mode, result, s.replay.version >= 30_000_000);
+        // Tiny misses reduce accuracy without adding a combo miss.
+        if (catchResult !== 'small_tick_miss') counts[result] = counts[result]! + 1;
       }
       if (error !== null) {
         sum += error;
@@ -95,6 +102,7 @@ export function skinJudgements(s: Scene) {
       }
       return {
         time,
+        lastGrade,
         error,
         result,
         combo,
@@ -292,9 +300,12 @@ function timingMeter(s: Scene, d: Drawable, results: Judgement[], index: number)
     const step = 7 + finite(d.settings.judgement_spacing, 2, 32);
     const x = -7 * d.origin[0] + 3.5,
       y = -(7 + (count - 1) * step) * d.origin[1] + 3.5;
-    for (let i = 0; i < count; i++) {
-      const f = results[index - count + i];
-      if (!f) continue;
+    let next = index;
+    for (let i = count - 1; i >= 0; i--) {
+      const gradeIndex = results[next - 1]?.lastGrade ?? -1;
+      if (gradeIndex < 0) break;
+      const f = results[gradeIndex]!;
+      next = gradeIndex;
       if (d.settings.judgement_shape === 1)
         rect(ctx, x - 3.5, y + i * step - 3.5, 7, 7, 0, colors[f.result]!);
       else {
@@ -514,10 +525,11 @@ function judgementCounter(s: Scene, d: Drawable, current?: Judgement) {
   const replay = s.replay;
   const finished = !replay.auto && s.time >= (replay.frames.at(-1)?.[0] ?? 0);
   const hit = finished ? replay.hits : undefined;
-  const totals =
-    hit && replay.mode !== 2
-      ? [hit.misses, hit.n50, hit.n100, hit.n300, hit.nKatu, hit.nGeki]
-      : undefined;
+  const totals = !hit
+    ? undefined
+    : replay.mode === 2
+      ? [hit.misses, 0, 0, hit.n300 + hit.n100 + hit.n50]
+      : [hit.misses, hit.n50, hit.n100, hit.n300, hit.nKatu, hit.nGeki];
   const mania = s.replay.mode === 3;
   const labels = mania
     ? ['Miss', 'Meh', 'OK', 'Great', 'Good', 'Perfect']

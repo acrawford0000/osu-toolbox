@@ -16,22 +16,38 @@ export function classic(replay: Replay) {
   return replay.version < 30_000_000 || !!replay.lazer?.mods?.some((m) => m.acronym === 'CL');
 }
 
+// ppy/osu#33882 first shipped on tachyon 2025.702 and lazer 2025.710.
+// The replay format number spans both sets of windows. The earliest format
+// predates the client_version field and used the original fractional ranges.
+export function legacyLazerWindows(replay: Replay) {
+  if (replay.version < 30_000_000) return false;
+  const build = replay.lazer?.client_version;
+  if (typeof build !== 'string') return replay.version === 30_000_000;
+  const match = /^(\d{4})\.(\d{3,4})\.\d+(?:-([\w-]+))?$/.exec(build);
+  if (!match) return false;
+  const cutoff = match[3] === 'tachyon' ? 702 : 710;
+  return Number(match[1]) * 10000 + Number(match[2]) < 20250000 + cutoff;
+}
+
 export function classicSlider(replay: Replay) {
   const cl = replay.lazer?.mods?.find((m) => m.acronym === 'CL');
-  return cl
-    ? cl.settings?.no_slider_head_accuracy !== false
-    : classic(replay) && !(replay.mods & (1 << 29));
+  // Both stable scoring systems judge the complete slider at its tail.
+  // ScoreV2 additionally caps that judgement using the head timing.
+  return cl ? cl.settings?.no_slider_head_accuracy !== false : classic(replay);
 }
 
 // All deltas are map milliseconds. Mania compensates for rate, whereas
 // osu! and taiko use the same map-time windows at different playback rates.
 export function windows(field: Playfield, replay: Replay, rate = replay.rate): Windows {
   const { od } = field;
+  const fractional = legacyLazerWindows(replay);
   if (replay.mode === 3) {
     const scale = rate * (replay.mods & 16 ? 1 / 1.4 : replay.mods & 2 ? 1.4 : 1);
-    const mania = (n: number) => Math.floor(n * scale) + 0.5;
-    const legacy = classic(replay) && !(replay.mods & (1 << 29));
-    const perfect = legacy ? 16 : od <= 5 ? 22.4 - 0.6 * od : 19.4 - 1.1 * (od - 5);
+    const mania = (n: number) => (fractional ? n * scale : Math.floor(n * scale) + 0.5);
+    const legacy = !fractional && classic(replay) && !(replay.mods & (1 << 29));
+    // Preserve the client's interpolation order. At OD9, subtracting
+    // 1.1 * 4 from 19.4 would round just below the 15 ms boundary.
+    const perfect = legacy ? 16 : 19.4 + ((od - 5) / 5) * (od <= 5 ? -3 : 13.9 - 19.4);
     return {
       perfect: mania(perfect),
       great: mania(64 - 3 * od),
@@ -41,9 +57,9 @@ export function windows(field: Playfield, replay: Replay, rate = replay.rate): W
       miss: mania(188 - 3 * od),
     };
   }
-  const base = (n: number) => Math.floor(n) - 0.5;
+  const base = (n: number) => (fractional ? n : Math.floor(n) - 0.5);
   if (replay.mode === 1) {
-    const { great, ok } = taikoWindows(od);
+    const { great, ok } = taikoWindows(od, fractional);
     return {
       perfect: -1,
       great,
@@ -88,8 +104,9 @@ export function holdGrade(w: Windows, head: number, release: number): Grade {
   return 1;
 }
 
-export function points(mode: number, result: Grade) {
+export function points(mode: number, result: Grade, modern = false) {
   if (mode === 2) return result ? 1 : 0;
   if (mode === 1) return result === 3 ? 1 : result === 2 ? 0.5 : 0;
+  if (mode === 3 && modern) return [0, 50, 100, 300, 200, 305][result]! / 305;
   return [0, 50, 100, 300, 200, 300][result]! / 300;
 }

@@ -6,7 +6,7 @@ import { mania, taiko, fruit, catchLine, drawCatchObject, taikoArea } from './tr
 import { recordedHealth, skinLayer } from './skin-hud.ts';
 import { animated, skinImage } from './skin.ts';
 import { importedSprite, isArgon } from './standard-art.ts';
-import { catchIndex, catchObjects, catchWidth, caught } from './catch.ts';
+import { avoidsFruit, catchIndex, catchObjects, catchWidth, caught } from './catch.ts';
 import { timingAt } from './drum.ts';
 
 function flashlight(s: Scene, w: number, h: number) {
@@ -219,10 +219,11 @@ function drawCatcher(
     const last = catchIndex(objects, time, true);
     // Missed bananas do not change animation state. Recent fruit use their
     // recorded offset on the plate, so a backwards seek draws the same pile.
+    const rotten = avoidsFruit(replay);
     let placed = 0;
     for (let i = last - 1; i >= Math.max(0, last - 24); --i) {
       const object = objects[i]!;
-      const hit = caught(object, replay, field);
+      const hit = caught(object, replay, field) !== rotten;
       if (changedAt === undefined && (hit || object.kind !== 'banana')) {
         changedAt = object.time;
         state = hit ? (timingAt(map, object.time)?.kiai ? 'kiai' : 'idle') : 'fail';
@@ -230,6 +231,7 @@ function drawCatcher(
       if (!hit && (object.kind === 'fruit' || object.kind === 'droplet')) break;
       if (
         hit &&
+        !rotten &&
         (object.kind === 'fruit' || object.kind === 'banana') &&
         time - object.time < 650 &&
         placed < 5

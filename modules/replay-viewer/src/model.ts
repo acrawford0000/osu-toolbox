@@ -15,7 +15,10 @@ export type Replay = {
   version: number;
   frames: Frame[];
   lifeGraph?: [time: number, health: number][];
-  lazer?: { mods?: { acronym: string; settings?: Record<string, unknown> }[] } | null;
+  lazer?: {
+    client_version?: string;
+    mods?: { acronym: string; settings?: Record<string, unknown> }[];
+  } | null;
 };
 export type HitObject = {
   time: number;

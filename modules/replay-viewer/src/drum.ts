@@ -58,9 +58,10 @@ export function bankName(bank?: number) {
   return bank === 2 ? 'soft' : bank === 3 ? 'drum' : 'normal';
 }
 
-export function taikoWindows(od: number) {
-  const great = Math.floor(50 - 3 * od) - 0.5;
-  const ok = Math.floor(od <= 5 ? 120 - 8 * od : 110 - 6 * od) - 0.5;
+export function taikoWindows(od: number, fractional = false) {
+  const limit = (n: number) => (fractional ? n : Math.floor(n) - 0.5);
+  const great = limit(50 - 3 * od);
+  const ok = limit(od <= 5 ? 120 - 8 * od : 110 - 6 * od);
   return { great, ok };
 }
 
