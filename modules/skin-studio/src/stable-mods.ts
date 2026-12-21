@@ -65,11 +65,11 @@ const rowGap = 0.125;
 const columnX = (column: number) => 0.5 + columnGap * column;
 const rowY = (row: number) => 0.2875 + rowGap * row;
 const buttons = [
-  { action: 'reset', y: 512 / 768, label: '1. Reset All Mods', tint: '#e63400' },
-  { action: 'close', y: 592 / 768, label: '2. Close', tint: '#696969' },
+  { action: 'reset', y: 509 / 768, label: '1. Reset All Mods', tint: '#e63400' },
+  { action: 'close', y: 589 / 768, label: '2. Close', tint: '#696969' },
 ];
-const buttonWidth = 728 / 768;
-const buttonHeight = 58 / 768;
+const buttonWidth = 736 / 768;
+const buttonHeight = 64 / 768;
 
 function hoveredSlot(x: number, y: number, aspect: number, mode: number) {
   const u = unitWidth(aspect);
@@ -224,7 +224,7 @@ export function drawStableMods(
   const over = hover && hoveredSlot(hover[0], hover[1], aspect, mode);
   const overAction = hover && hitMod(hover[0], hover[1], aspect, mode, active);
   ctx.save();
-  ctx.fillStyle = 'rgba(0,0,0,0.93)';
+  ctx.fillStyle = 'rgba(0,0,0,0.94)';
   ctx.fillRect(0, 0, w, h);
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
@@ -233,12 +233,17 @@ export function drawStableMods(
   ctx.font = font(32, 300);
   ctx.fillStyle = '#fff';
   ctx.fillText(
-    'Mods change how a beatmap plays. Some affect your score during ranked play.',
+    'Mods change how a beatmap plays and can affect your score.',
     0.01 * u,
     0.028 * h,
     w - 0.02 * u,
   );
-  ctx.fillText('Others are just for fun.', 0.01 * u, 0.078 * h, w - 0.02 * u);
+  ctx.fillText(
+    'Try a different challenge or use a mod just for fun.',
+    0.01 * u,
+    0.078 * h,
+    w - 0.02 * u,
+  );
   ctx.textAlign = 'center';
   const value = multiplier(mode, active);
   ctx.font = font(40, 300);
@@ -250,7 +255,7 @@ export function drawStableMods(
     const y = rowY(row) * h;
     ctx.textAlign = 'left';
     ctx.fillStyle = colors[row]!;
-    ctx.font = font(32);
+    ctx.font = font(32, 350);
     ctx.fillText(labels[row]!, 0.05 * u, y, 0.395 * u);
     ctx.textAlign = 'center';
     slots.forEach((slot, col) => {
@@ -271,17 +276,18 @@ export function drawStableMods(
         const height = image.naturalHeight * scale;
         ctx.drawImage(image, -width / 2, -height / 2, width, height);
       } else {
-        const tint = ['#368346', '#a43b50', '#3269a0'][row]!;
+        const scoreVersion = mod.key === 'scorev2';
+        const tint = scoreVersion ? '#363636' : ['#368346', '#a43b50', '#3269a0'][row]!;
         ctx.fillStyle = tint;
         ctx.beginPath();
-        ctx.roundRect(-32 * size, -32 * size, 64 * size, 64 * size, 10 * size);
+        ctx.roundRect(-32 * size, -32 * size, 64 * size, 64 * size, (scoreVersion ? 3 : 10) * size);
         ctx.fill();
         ctx.strokeStyle = selected ? '#fff' : '#ffffff55';
         ctx.lineWidth = (selected ? 3 : 1) * size;
         ctx.stroke();
         ctx.fillStyle = '#fff';
-        ctx.font = font(27, 650);
-        ctx.fillText(mod.short, 0, 0, 58 * size);
+        ctx.font = scoreVersion ? font(13, 500) : font(27, 650);
+        ctx.fillText(scoreVersion ? 'Score V2' : mod.short, 0, 0, 58 * size);
       }
       ctx.restore();
       if (hovered) {

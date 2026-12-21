@@ -355,7 +355,7 @@
 <Modal
   bind:open={options}
   title="Viewer options"
-  description={'Active mods · ' + modText(replay) + ' · Map rate ' + replay.rate + '×'}
+  description={'Active mods · ' + modText(replay) + ' · Map rate ' + p.mapRate + '×'}
 >
   <Layout>
     <Layout kind="row">

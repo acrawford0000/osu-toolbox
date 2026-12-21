@@ -1,7 +1,9 @@
 import { arc, fill, light, rect, sprite, stroke, type Context, type Scene } from './brush.ts';
-import { before, taikoWindows, timingAt } from './drum.ts';
+import { before, timingAt } from './drum.ts';
 import { clamp } from './playfield.ts';
-import { review } from './review.ts';
+import { analysisFor } from './review.ts';
+import { points, windows } from './windows.ts';
+import { rateAt } from './clock.ts';
 import { animated, skinImage } from './skin.ts';
 import {
   beatmapText,
@@ -26,8 +28,30 @@ type Judgement = {
   sum: number;
   squares: number;
   successes: number;
-  counts: readonly [number, number, number, number];
+  counts: readonly number[];
+  judged: number;
+  legacyScore?: number;
 };
+// Stable ScoreV1 uses the original difficulty before mods. The native map
+// projection doesn't include drain breaks, so live scores remain estimates.
+function scoreMultiplier(map: Beatmap, replay: Replay) {
+  if (replay.mode !== 0 || replay.version >= 30_000_000 || replay.mods & (1 << 29) || replay.auto)
+    return;
+  const duration = Math.max(1, (map.objects.at(-1)?.end ?? 0) - (map.objects[0]?.time ?? 0));
+  const density = Math.min(16, (map.objects.length * 8000) / duration);
+  const difficulty = Math.round((((map.hp ?? 5) + map.cs + map.od + density) * 5) / 38);
+  const mods = replay.mods;
+  let factor = 1;
+  if (mods & 1) factor *= 0.5;
+  if (mods & 2) factor *= 0.5;
+  if (mods & 8) factor *= 1.06;
+  if (mods & 16) factor *= 1.06;
+  if (mods & (64 | 512)) factor *= 1.12;
+  if (mods & 256) factor *= 0.3;
+  if (mods & 1024) factor *= 1.12;
+  if (mods & 4096) factor *= 0.9;
+  return (difficulty * factor) / 25;
+}
 const byMap = new WeakMap<Beatmap, WeakMap<Replay, Judgement[]>>();
 export function skinJudgements(s: Scene) {
   let cache = byMap.get(s.map);
@@ -37,51 +61,53 @@ export function skinJudgements(s: Scene) {
   }
   const cached = cache.get(s.replay);
   if (cached) return cached;
-  const findings = review(s.map, s.replay)
-    .findings.filter((f) => f.miss || f.error !== null)
-    .map((f) => ({ ...f, time: f.time + (f.error ?? 0) }))
-    .sort((a, b) => a.time - b.time);
+  const { events } = analysisFor(s.map, s.replay);
   let combo = 0,
     value = 0,
+    judged = 0,
     sum = 0,
     squares = 0,
     successes = 0;
-  const counts: [number, number, number, number] = [0, 0, 0, 0];
-  const results = findings.map((f) => {
-    const taiko = s.replay.mode === 1;
-    const { great, ok } = taikoWindows(s.field.od);
-    const threshold = taiko ? great : 80 - 6 * s.field.od;
-    const absolute = Math.abs(f.error ?? 0);
-    const result =
-      f.error === null
-        ? 0
-        : absolute <= threshold
-          ? 3
-          : absolute <= (taiko ? ok : 2.4 * threshold)
-            ? 2
-            : taiko
-              ? 0
-              : 1;
-    combo = result ? combo + 1 : 0;
-    value += taiko && result === 2 ? 1.5 : result;
-    if (f.error !== null) {
-      sum += f.error;
-      squares += f.error ** 2;
-      successes++;
-    }
-    counts[result]++;
-    return {
-      time: f.time,
-      error: f.error,
-      result,
-      combo,
-      value,
-      sum,
-      squares,
-      successes,
-      counts: [...counts] as typeof counts,
-    };
-  });
+  const counts = [0, 0, 0, 0, 0, 0];
+  const multiplier = scoreMultiplier(s.map, s.replay);
+  let score = 0;
+  const results = events.map(
+    ({ time, error, result, counts: scored, combo: change, bonus, sliderEnd }) => {
+      const previous = combo;
+      score += bonus ?? 0;
+      if (change === 'add') combo++;
+      else if (change === 'break') combo = 0;
+      if (scored) {
+        if (multiplier !== undefined) {
+          const base = points(s.replay.mode, result) * 300;
+          score += Math.round(
+            base * (1 + Math.max(0, (sliderEnd ? combo : previous) - 1) * multiplier),
+          );
+        }
+        judged++;
+        value += points(s.replay.mode, result);
+        counts[result] = counts[result]! + 1;
+      }
+      if (error !== null) {
+        sum += error;
+        squares += error ** 2;
+        successes++;
+      }
+      return {
+        time,
+        error,
+        result,
+        combo,
+        value,
+        judged,
+        sum,
+        squares,
+        successes,
+        legacyScore: multiplier === undefined ? undefined : score,
+        counts: [...counts],
+      };
+    },
+  );
   cache.set(s.replay, results);
   return results;
 }
@@ -157,7 +183,7 @@ function progress(s: Scene, d: Drawable, end: number, regionWidth: number) {
   const t = intro ? 0 : clamp((s.time - first) / Math.max(1, end - first));
   if (d.name === 'LegacySongProgress') {
     const r = 15.5;
-    const x = r * (1 - 2 * d.origin[0]),
+    const x = r * (1 - 2 * d.origin[0]) - (s.skin.client === 'stable' ? 12 : 0),
       y = r * (1 - 2 * d.origin[1]);
     const start = s.replay.frames[0]?.[0] ?? 0;
     const portion = intro ? 1 - clamp((s.time - start) / Math.max(1, first - start)) : t;
@@ -261,7 +287,7 @@ function tempoIcon(ctx: Context, late: boolean) {
 function timingMeter(s: Scene, d: Drawable, results: Judgement[], index: number) {
   const { ctx } = s;
   const count = Math.floor(clamp(finite(d.settings.judgement_count, 9), 1, 32));
-  const colors = ['#ee334e', '#ffc64b', '#a7ca20', '#5bceff'];
+  const colors = ['#ee334e', '#ffc64b', '#a7ca20', '#5bceff', '#72dfa5', '#fff4ae'];
   if (d.name === 'ColourHitErrorMeter') {
     const step = 7 + finite(d.settings.judgement_spacing, 2, 32);
     const x = -7 * d.origin[0] + 3.5,
@@ -280,21 +306,33 @@ function timingMeter(s: Scene, d: Drawable, results: Judgement[], index: number)
   }
   // The native meter is vertical in local space. Skin editor rotation can
   // turn it into a horizontal bar, and its labels stay upright.
-  const width = d.width ?? 14;
-  const height = d.height ?? 200;
+  const stable =
+    d.name === 'LegacyBarHitErrorMeter' && s.skin.client === 'stable' && s.replay.mode === 0;
+  const width = stable ? 38 : (d.width ?? 14);
+  const height = stable ? 352 : (d.height ?? 200);
   const x = -width * d.origin[0],
     y = -height * d.origin[1];
   const midX = x + width / 2;
   const midY = y + height / 2;
-  const taiko = s.replay.mode === 1;
-  const windows = taiko ? taikoWindows(s.field.od) : null;
-  const limit = windows?.ok ?? Math.max(25, 120 - 8 * s.field.od);
-  if (d.settings.colour_bar_visibility !== false) {
+  const ranges = windows(s.field, s.replay, rateAt(s.map, s.replay, s.time));
+  const limit = ranges.meh;
+  if (stable) {
+    for (const [range, color] of [
+      [ranges.meh, '#f4c24f'],
+      [ranges.ok, '#82e428'],
+      [ranges.great, '#52c9fb'],
+    ] as const) {
+      const len = (height * range) / limit;
+      rect(ctx, midX - 5, midY - len / 2, 10, len, 0, color);
+    }
+  } else if (d.settings.colour_bar_visibility !== false) {
     rect(ctx, midX - 1, y, 2, height, 1, '#88a723ae');
-    const ratio = windows ? windows.great / windows.ok : 0.42;
+    const ratio = ranges.great / limit;
     rect(ctx, midX - 1, y + (height * (1 - ratio)) / 2, 2, height * ratio, 1, '#42bbef');
   }
-  if (d.settings.centre_marker_style === 2) {
+  if (stable) {
+    rect(ctx, midX - 11, midY - 0.6, 22, 1.2, 0, light);
+  } else if (d.settings.centre_marker_style === 2) {
     rect(ctx, x, midY - 0.5, width, 1, 0, light);
   } else if (d.settings.centre_marker_style !== 0) {
     arc(ctx, midX, midY, 3.6);
@@ -326,7 +364,7 @@ function timingMeter(s: Scene, d: Drawable, results: Judgement[], index: number)
     ctx.lineTo(x - 5, py + 3.5);
     stroke(ctx, light, 1.7);
   }
-  if (d.settings.label_style !== 0) {
+  if (!stable && d.settings.label_style !== 0) {
     for (const [i, label] of ['Early', 'Late'].entries()) {
       ctx.save();
       ctx.translate(midX, i ? y + height + 10 : y - 10);
@@ -471,10 +509,28 @@ function keyCounter(s: Scene, d: Drawable) {
 function judgementCounter(s: Scene, d: Drawable, current?: Judgement) {
   const { ctx } = s;
   const missOnly = d.settings.mode === 3;
-  const labels = s.replay.mode === 1 ? ['Miss', '', 'OK', 'Great'] : ['Miss', 'Meh', 'OK', 'Great'];
-  const counts = [3, 2, 1, 0].filter(
+  // The terminal counters come from the file. Never distribute the
+  // difference across individual judgements to manufacture a matching run.
+  const replay = s.replay;
+  const finished = !replay.auto && s.time >= (replay.frames.at(-1)?.[0] ?? 0);
+  const hit = finished ? replay.hits : undefined;
+  const totals =
+    hit && replay.mode !== 2
+      ? [hit.misses, hit.n50, hit.n100, hit.n300, hit.nKatu, hit.nGeki]
+      : undefined;
+  const mania = s.replay.mode === 3;
+  const labels = mania
+    ? ['Miss', 'Meh', 'OK', 'Great', 'Good', 'Perfect']
+    : s.replay.mode === 1
+      ? ['Miss', '', 'OK', 'Great']
+      : s.replay.mode === 2
+        ? ['Miss', '', '', 'Caught']
+        : ['Miss', 'Meh', 'OK', 'Great'];
+  const counts = (mania ? [5, 3, 4, 2, 1, 0] : [3, 2, 1, 0]).filter(
     (i) =>
-      labels[i] && (!missOnly || i === 0) && (d.settings.show_max_judgement !== false || i !== 3),
+      labels[i] &&
+      (!missOnly || i === 0) &&
+      (d.settings.show_max_judgement !== false || i !== (mania ? 5 : 3)),
   );
   const vertical = d.settings.flow_direction === 1;
   const gap = 16;
@@ -483,7 +539,7 @@ function judgementCounter(s: Scene, d: Drawable, current?: Judgement) {
   const h = hasLabel ? 44 : 24;
   const left = -d.origin[0] * (vertical ? w : (w + gap) * counts.length - gap);
   const top = -d.origin[1] * (vertical ? (h + gap) * counts.length - gap : h);
-  const colours = ['#ee334e', '#ffc64b', '#a7ca20', '#5bceff'];
+  const colours = ['#ee334e', '#ffc64b', '#a7ca20', '#5bceff', '#72dfa5', '#fff4ae'];
   counts.forEach((result, index) => {
     ctx.save();
     ctx.translate(
@@ -495,7 +551,13 @@ function judgementCounter(s: Scene, d: Drawable, current?: Judgement) {
       paintText(s, { ...text, settings: { text_colour: colours[result]! } }, labels[result]!, 15);
       ctx.translate(0, 19);
     }
-    paintText(s, text, current ? '≈' + current.counts[result]! : '0', 21);
+    const reported = totals?.[result] ?? (finished && result === 0 ? replay.misses : undefined);
+    paintText(
+      s,
+      text,
+      reported !== undefined ? String(reported) : current ? '≈' + current.counts[result]! : '0',
+      21,
+    );
     ctx.restore();
   });
 }
@@ -504,7 +566,11 @@ function local(s: Scene, d: Drawable, results: Judgement[], end: number, area: S
   const { ctx, replay, map, skin } = s;
   const index = before(results, s.time);
   const current = results[index - 1];
-  const estimated = current ? current.value / (3 * index) : undefined;
+  const estimated = current?.judged
+    ? current.value / current.judged
+    : current?.combo
+      ? 1
+      : undefined;
   const accuracy =
     s.time >= (replay.frames.at(-1)?.[0] ?? 0) && replay.accuracy !== null
       ? replay.accuracy
@@ -513,7 +579,9 @@ function local(s: Scene, d: Drawable, results: Judgement[], end: number, area: S
         : s.time < (map.objects[0]?.time ?? 0)
           ? 100
           : undefined;
-  const bpm = Math.round((60_000 * replay.rate) / (timingAt(map, s.time)?.beatLength ?? 1000));
+  const bpm = Math.round(
+    (60_000 * rateAt(map, replay, s.time)) / (timingAt(map, s.time)?.beatLength ?? 1000),
+  );
   const name = d.name;
   if (name === 'SkinnableSprite') {
     const img = skinImage(skin, string(d.settings.sprite_name, 1024));
@@ -657,7 +725,8 @@ function local(s: Scene, d: Drawable, results: Judgement[], end: number, area: S
         : done
           ? replay.score
           : current
-            ? Math.round((replay.score * current.value) / Math.max(1, results.at(-1)!.value))
+            ? (current.legacyScore ??
+              Math.round((replay.score * current.value) / Math.max(1, results.at(-1)!.value)))
             : 0;
     const value = String(score).padStart(replay.version >= 30_000_000 ? 6 : 8, '0');
     if (name === 'LegacyScoreCounter') {

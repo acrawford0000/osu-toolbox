@@ -1,4 +1,6 @@
 import { frameIndex, type HitObject, type Replay } from './model.ts';
+import { analysisFor, type Outcome } from './review.ts';
+import { classicSlider } from './windows.ts';
 import { clamp, tail } from './playfield.ts';
 import { animated, skinImage } from './skin.ts';
 import { argonBall, argonCircle, importedSprite, importedTrack, isArgon } from './standard-art.ts';
@@ -17,7 +19,7 @@ import {
   type Scene,
 } from './brush.ts';
 
-function head(s: Scene, o: HitObject, i: number, color: string, alpha: number) {
+function head(s: Scene, o: HitObject, i: number, color: string, alpha: number, burst = 0) {
   if (alpha <= 0) return;
   const { ctx, field, skin } = s;
   const { images } = skin;
@@ -29,12 +31,23 @@ function head(s: Scene, o: HitObject, i: number, color: string, alpha: number) {
   const argon = isArgon(skin);
   ctx.save();
   ctx.globalAlpha = alpha;
+  if (burst > 0) {
+    const grow = 1 + 0.4 * (1 - (1 - burst) ** 2);
+    ctx.translate(x, y);
+    ctx.scale(grow, grow);
+    ctx.translate(-x, -y);
+  }
   const prefix = slider && images.sliderstartcircle ? 'sliderstartcircle' : 'hitcircle';
   if (!importedSprite(s, prefix, x, y, scale, 256, { tint: color })) {
     if (argon) argonCircle(ctx, x, y, r, color, slider);
     else orb(s, x, y, r, color);
   }
   const overlay = () => importedSprite(s, prefix + 'overlay', x, y, scale, 256);
+  if (burst > 0) {
+    overlay();
+    ctx.restore();
+    return;
+  }
   const above = skin.legacy?.overlayAboveNumber !== false;
   if (!above) overlay();
   const label = String(s.data.number[i]!);
@@ -382,13 +395,43 @@ function spinner(s: Scene, o: HitObject, color: string, alpha: number) {
   ctx.restore();
 }
 
+function judgement(s: Scene, o: HitObject, i: number, event: Outcome, atTail: boolean) {
+  const age = s.time - event.time;
+  if (age < 0 || age >= 500) return;
+  const [a, b] = o.kind === 'spinner' ? [256, 192] : atTail ? tail(o) : [o.x, o.y];
+  const x = s.field.x(a, i),
+    y = s.field.y(b, i);
+  const label = ['0', '50', '100', '300'][event.result]!;
+  const image = animated(s.skin, 'hit' + label, age, false);
+  if (!image && event.result === 3) return;
+  const { ctx } = s;
+  ctx.save();
+  ctx.globalAlpha = clamp((500 - age) / 180);
+  const scale = 1 + 0.22 * (1 - clamp(age / 110)) ** 2;
+  const top = y + (event.result ? 0 : 22 * (age / 500) ** 2);
+  if (image)
+    importedSprite(s, 'hit' + label, x, top, (s.field.radius / 64) * scale, 384, { image });
+  else
+    text(
+      ctx,
+      event.result ? label : '×',
+      x,
+      top,
+      s.field.radius * (event.result ? 0.76 : 1.2) * scale,
+      ['#ff5274', '#fdd778', '#9cdc82'][event.result]!,
+    );
+  ctx.restore();
+}
+
 export function standard(s: Scene) {
   const { ctx, data, map, time, field, hidden, skin } = s;
   const { preempt, radius } = field;
   const imported = !!skin.legacy || isArgon(skin);
   const fadeInTime = 400 * Math.min(1, preempt / 450);
   const decay = imported ? 240 : 175;
-  const visible = data.visible(time - decay, time + preempt);
+  const { heads, tails } = analysisFor(map, s.replay);
+  const classic = classicSlider(s.replay);
+  const visible = data.visible(time - 700, time + preempt);
   for (const i of visible) {
     const o = map.objects[i]!;
     const until = o.time - time;
@@ -400,22 +443,33 @@ export function standard(s: Scene) {
     const alpha = fadeIn * fadeOut;
     const color = comboColor(s, i);
     if (o.kind === 'spinner') {
-      spinner(s, o, color, alpha);
+      if (alpha > 0) spinner(s, o, color, alpha);
       continue;
     }
     if (!hidden) follow(s, o, i, alpha * clamp(1 + until / decay));
-    if (o.kind === 'slider') {
+    if (o.kind === 'slider' && alpha > 0) {
       const body = hidden ? clamp((o.end - time) / (o.end - o.time + preempt * 0.6)) : 1;
       slider(s, o, i, color, alpha * body);
     }
-    const headOpacity = hidden ? clamp((until / preempt - 0.3) / 0.3) : clamp(1 + until / decay);
-    head(s, o, i, color, fadeIn * headOpacity);
+    const result = heads[i];
+    const elapsed = result ? time - result.time : -until;
+    const burst = result?.result && elapsed >= 0 ? clamp(elapsed / decay) : 0;
+    const headOpacity = hidden
+      ? clamp((until / preempt - 0.3) / 0.3)
+      : clamp(1 - elapsed / (result?.result === 0 ? 75 : decay));
+    head(s, o, i, color, fadeIn * headOpacity, burst);
   }
 
   // Approach circles draw over subsequent notes, even in tight stacks.
   for (const i of visible) {
     const o = map.objects[i]!;
-    if ((hidden && i !== 0) || o.kind === 'spinner' || o.time < time) continue;
+    if (
+      (hidden && i !== 0) ||
+      o.kind === 'spinner' ||
+      o.time < time ||
+      (heads[i]?.time ?? Infinity) <= time
+    )
+      continue;
     const remaining = (o.time - time) / preempt;
     const x = field.x(o.x, i),
       y = field.y(o.y, i),
@@ -429,4 +483,10 @@ export function standard(s: Scene) {
     }
   }
   ctx.globalAlpha = 1;
+  for (const i of visible) {
+    const o = map.objects[i]!;
+    const atTail = o.kind === 'slider' && classic;
+    const event = atTail ? tails[i] : heads[i];
+    if (event) judgement(s, o, i, event, atTail);
+  }
 }

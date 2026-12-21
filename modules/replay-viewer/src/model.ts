@@ -8,6 +8,7 @@ export type Replay = {
   rate: number;
   accuracy: number | null;
   misses: number;
+  hits?: { misses: number; n50: number; n100: number; n300: number; nKatu: number; nGeki: number };
   combo: number;
   score: number;
   date: string;

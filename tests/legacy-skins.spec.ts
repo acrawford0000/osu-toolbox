@@ -101,7 +101,7 @@ test('standard skins preserve sprite dimensions, slider layers and cursor state'
         },
         replay: {
           hash: '',
-          version: 0,
+          version: 20250101,
           mode: 0,
           date: '',
           player: '',
@@ -128,11 +128,17 @@ test('standard skins preserve sprite dimensions, slider layers and cursor state'
         cursorSize: 1,
       };
       paint(canvas, view);
-      const headSkin = sample(171, 148);
-      const border = sample(255, 175);
-      const interior = sample(255, 148);
-      const cursor = sample(486, 353);
-      const cursorOutside = sample(465, 350);
+      // At 640x480 the stable storyboard alignment moves field and cursor
+      // down 8 px. Replaying a lazer recording keeps the field centred.
+      const headSkin = sample(171, 156);
+      const border = sample(255, 183);
+      const interior = sample(255, 156);
+      const cursor = sample(486, 361);
+      const cursorOutside = sample(465, 358);
+      const lazer = { ...view, replay: { ...view.replay, version: 30000001 } };
+      paint(canvas, lazer);
+      const centredBorder = sample(255, 175);
+      const centredCursor = sample(486, 353);
       const pro = await parseSkin(
         {
           'skininfo.json': btoa(JSON.stringify({ Name: 'Pro', InstantiationInfo: 'ArgonProSkin' })),
@@ -145,10 +151,10 @@ test('standard skins preserve sprite dimensions, slider layers and cursor state'
         },
         audio,
       );
-      paint(canvas, { ...view, skin: pro });
+      paint(canvas, { ...lazer, skin: pro });
       const proInterior = sample(255, 148);
       const argonRing = Array.from({ length: 70 }, (_, i) => sample(113 + i, 148));
-      paint(canvas, { ...view, skin: { ...argon, colors: pro.colors } });
+      paint(canvas, { ...lazer, skin: { ...argon, colors: pro.colors } });
       const argonInterior = sample(255, 148);
       return {
         spriteSample,
@@ -156,6 +162,8 @@ test('standard skins preserve sprite dimensions, slider layers and cursor state'
         headSkin,
         interior,
         border,
+        centredBorder,
+        centredCursor,
         cursor,
         cursorOutside,
         proInterior,
@@ -169,6 +177,8 @@ test('standard skins preserve sprite dimensions, slider layers and cursor state'
   expect(result.spriteSample).toEqual([120, 88, 16, 255]);
   expect(result.cropSample).toEqual([0, 0, 0, 0]);
   expect(result.headSkin).toEqual([24, 160, 68, 255]);
+  expect(result.centredBorder).toEqual(result.border);
+  expect(result.centredCursor).toEqual(result.cursor);
   expect(result.border).toEqual([231, 231, 231, 255]);
   expect(result.interior[3]).toBeGreaterThanOrEqual(178);
   expect(result.interior[3]).toBeLessThanOrEqual(179);

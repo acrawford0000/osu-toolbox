@@ -1,5 +1,6 @@
 import type { Beatmap, Frame, HitObject, Replay } from './model.ts';
 import { playfield } from './playfield.ts';
+import { catchObjects } from './catch.ts';
 import { at } from './brush.ts';
 
 // Bound sustained motion independently of duration (the decoder accepts six
@@ -64,11 +65,26 @@ export function autoReplay(map: Beatmap, hash: string, attempt?: Replay): Replay
     return replay;
   }
 
+  if (replay.mode === 2) {
+    const drops = catchObjects(map, replay);
+    if (!drops) throw Error('This beatmap has too many catch objects for Auto.');
+    frames.push([Math.min(0, (drops[0]?.time ?? 0) - 1), 256, 192, 0]);
+    for (const obj of drops) {
+      const previous = frames.at(-1)!;
+      if (previous[0] === obj.time) continue;
+      const dash = Math.abs(previous[1] - obj.x) > (obj.time - previous[0]) * 0.5;
+      previous[3] = dash ? 1 : 0;
+      frames.push([obj.time, obj.x, 192, 0]);
+    }
+    const last = frames.at(-1)!;
+    frames.push([Math.max(end, last[0]) + 800, last[1], 192, 0]);
+    return replay;
+  }
+
   const span = (o: HitObject, i: number) =>
     Math.max(0, Math.min(o.end, objects[i + 1]?.time ?? Infinity) - o.time);
   const duration = objects.reduce((n, o, i) => n + span(o, i), 0);
   const interval = Math.max(replay.mode === 1 ? 65 : 10, duration / motionBudget);
-  const catchMode = replay.mode === 2;
   frames.push([Math.min(0, objects[0]!.time - 1), 256, 192, 0]);
   let hand = 0;
 
@@ -94,21 +110,18 @@ export function autoReplay(map: Beatmap, hash: string, attempt?: Replay): Replay
     const held = i % 2 ? 10 : 5;
     const prev = frames[frames.length - 1]!;
     const travel = Math.min(400, start - prev[0]);
-    const dash = catchMode && Math.abs(prev[1] - o.x) > travel * 0.5;
     if (start > prev[0]) {
-      frames.push([start - travel, prev[1], prev[2], dash ? 1 : 0]);
-      if (!catchMode) {
-        // Ease into the target. Frame interpolation handles short jumps.
-        const x = o.kind === 'spinner' ? 326 : field.x(o.x, i);
-        const y = o.kind === 'spinner' ? 192 : field.y(o.y, i);
-        if (travel > 50)
-          frames.push([
-            start - travel / 2,
-            prev[1] + 0.75 * (x - prev[1]),
-            prev[2] + 0.75 * (y - prev[2]),
-            0,
-          ]);
-      }
+      frames.push([start - travel, prev[1], prev[2], 0]);
+      // Ease into the target. Frame interpolation handles short jumps.
+      const x = o.kind === 'spinner' ? 326 : field.x(o.x, i);
+      const y = o.kind === 'spinner' ? 192 : field.y(o.y, i);
+      if (travel > 50)
+        frames.push([
+          start - travel / 2,
+          prev[1] + 0.75 * (x - prev[1]),
+          prev[2] + 0.75 * (y - prev[2]),
+          0,
+        ]);
     }
     const count = Math.ceil(length / interval);
     for (let j = 0; j <= count; j++) {
@@ -123,7 +136,7 @@ export function autoReplay(map: Beatmap, hash: string, attempt?: Replay): Replay
         x = 256 + 70 * Math.cos(angle);
         y = 192 + 70 * Math.sin(angle);
       }
-      frames.push([start + elapsed, field.x(x, i), field.y(y, i), catchMode ? 0 : held]);
+      frames.push([start + elapsed, field.x(x, i), field.y(y, i), held]);
     }
     const last = frames[frames.length - 1]!;
     const release = Math.min(last[0] + (length ? 1 : 50), start + (next - start) * 0.45);

@@ -32,12 +32,9 @@ function geometry(aspect: number) {
 const controlsBar = ['mode', 'mods', 'random', 'options'];
 const buttonNames = ['Mode', 'Mods', 'Random', 'Options'];
 const optionNames = ['Manage collections', 'Delete beatmap…', 'Edit beatmap', 'Cancel'];
-const row = (i: number): Rect => [
-  0.492 + Math.min(0.115, 0.012 * i * i),
-  0.457 + i * 0.109,
-  0.53,
-  0.107,
-];
+const songListTop = 0.152;
+const songListBottom = 0.884;
+const row = (i: number): Rect => [0.552 + 0.003 * i * i, 0.402 + i * 0.121, 0.53, 0.116];
 function songIndex(active: number, distance: number) {
   return (active + distance + examples.length) % examples.length;
 }
@@ -189,8 +186,8 @@ class Preview {
     name: string,
     x: number,
     y: number,
-    origin: 'bottom' | 'center' | 'top' = 'bottom',
-    fillWidth = false,
+    origin: 'bottom' | 'center' | 'left-center' | 'top' = 'bottom',
+    resize?: 'stretch' | 'extendRight',
   ) {
     const frames = this.skin.animations?.[name];
     const i = frames?.length
@@ -202,12 +199,27 @@ class Preview {
     if (!image?.naturalWidth || !image.naturalHeight) return false;
     const density = this.skin.density?.[frames?.length ? name + '-' + i : name] ?? 1;
     const unit = Math.min(this.w / 1024, this.h / 768) / density;
-    const w = fillWidth ? this.w : image.naturalWidth * unit;
+    const w = resize === 'stretch' ? this.w : image.naturalWidth * unit;
     const h = image.naturalHeight * unit;
+    if (resize === 'extendRight' && w < this.w) {
+      // The right edge extends across wide displays without resizing the header layout.
+      this.ctx.drawImage(
+        image,
+        image.naturalWidth - 1,
+        0,
+        1,
+        image.naturalHeight,
+        w,
+        0,
+        this.w - w,
+        h,
+      );
+    }
     this.ctx.drawImage(
       image,
       this.w * x - (origin === 'center' ? w / 2 : 0),
-      this.h * y - (origin === 'center' ? h / 2 : origin === 'bottom' ? h : 0),
+      this.h * y -
+        (origin === 'center' || origin === 'left-center' ? h / 2 : origin === 'bottom' ? h : 0),
       w,
       h,
     );
@@ -424,7 +436,7 @@ export class SongScene {
       this.open(now);
       return 'select-expand';
     }
-    if (y > 0.183 && y < 0.884) {
+    if (y > songListTop && y < songListBottom) {
       for (let i = -3; i <= 3; i++)
         if (contains(row(i), x, y)) {
           if (i === 0) {
@@ -559,6 +571,7 @@ export class SongScene {
   }
   private songs(p: Preview) {
     const { ctx, w, h } = p;
+    const { width: gridWidth } = geometry(this.aspect);
     const players = ['You', 'Nori', 'Kai', 'Rin', 'Sky'];
     for (let i = 0; i < players.length; i++) {
       const y = 0.252 + i * 0.104;
@@ -598,17 +611,29 @@ export class SongScene {
     }
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, 0.178 * h, w, h * 0.708);
+    ctx.rect(0, songListTop * h, w, (songListBottom - songListTop) * h);
     ctx.clip();
     for (let i = -3; i <= 3; i++) {
       const index = songIndex(this.selectedSong, i),
         song = examples[index]!;
       const [x, y, rw, rh] = row(i),
         current = i === 0;
-      const color = current ? '#fff' : i === -1 ? '#e9769b' : '#5360a4';
-      const custom = p.image('menu-button-background', [x, y, rw, rh], 'cover', current ? 1 : 0.74);
-      if (!custom) p.rect([x, y, rw, rh], color, current ? '#fff' : '#ffffff8c', 0.007);
       const thumb = Math.min(0.094, 0.148 / this.aspect);
+      const left = x + thumb + 0.01;
+      const card: Rect = [x + thumb, y, rw, rh];
+      // Stable's thumbnail starts nine SD pixels into the button texture.
+      // Retain transparent padding and HD density around the supplied tile.
+      ctx.save();
+      ctx.globalAlpha *= current ? 1 : 0.6;
+      const custom = p.native(
+        'menu-button-background',
+        x - 9 / gridWidth,
+        y + rh / 2,
+        'left-center',
+      );
+      ctx.restore();
+      if (!custom)
+        p.rect(card, current ? '#e6e8f2' : '#292e56a8', current ? '#fff' : '#ffffff70', 0.006);
       const palette = [
         '#cd859d',
         '#719bb7',
@@ -619,25 +644,31 @@ export class SongScene {
         '#cdd387',
         '#4b948a',
       ];
-      p.rect([x + 0.007, y + 0.004, thumb, rh - 0.008], palette[index]!, undefined, 0.002);
+      p.rect([x, y + 0.002, thumb, rh - 0.004], palette[index]!, undefined, 0.002);
       ctx.save();
       ctx.beginPath();
-      ctx.rect((x + 0.007) * w, (y + 0.004) * h, thumb * w, (rh - 0.008) * h);
+      ctx.rect(x * w, (y + 0.002) * h, thumb * w, (rh - 0.004) * h);
       ctx.clip();
       p.circle(x + thumb * 0.48, y + 0.079, 0.035, '#35225173');
       p.circle(x + thumb * 0.8, y + 0.039, 0.013, '#fff2c2cb');
       ctx.restore();
-      const left = x + thumb + 0.015;
       const ink = current
         ? (p.skin.legacy?.songSelectActiveText ?? (custom ? '#fff' : '#222637'))
         : (p.skin.legacy?.songSelectInactiveText ?? '#fff');
-      p.text(song.title, left, y + 0.021, 0.019, ink, 590, 0.27);
-      p.text(song.artist + '  //  ' + song.diff, left, y + 0.052, 0.0134, ink, 540, 0.27);
-      for (let k = 0; k < (current ? 6 : 3 + (index % 4)); k++) {
-        const sx = left + k * 0.014;
-        if (!p.image('star', [sx, y + 0.07, 0.013, 0.025]))
-          p.text('★', sx, y + 0.082, 0.013, current ? '#e3a940' : '#fdde83');
+      ctx.save();
+      ctx.globalAlpha *= current ? 1 : 0.62;
+      p.text(song.title, left, y + 0.023, 0.017, ink, 500, 0.27);
+      p.text(song.artist + '  //  Nori', left, y + 0.046, 0.012, ink, 500, 0.27);
+      ctx.globalAlpha = 1;
+      p.text(song.diff, left, y + 0.069, 0.012, ink, 670, 0.27);
+      const filled = 3 + (index % 4);
+      for (let k = 0; k < 10; k++) {
+        const sx = left + k * 0.0227;
+        const solid = k < filled;
+        if (!p.image('star', [sx, y + 0.082, 0.017, 0.013], 'contain', solid ? 1 : 0.22))
+          p.rect([sx, y + 0.09, 0.011, 0.006], solid ? '#efecdd' : '#ffffff25', undefined, 0);
       }
+      ctx.restore();
     }
     ctx.restore();
 
@@ -664,35 +695,24 @@ export class SongScene {
     const { w } = p;
     const logo = 'mode-' + modeIDs[this.displayedMode];
     const over = (bounds: Rect) => !!this.hover && contains(bounds, this.hover[0], this.hover[1]);
-    if (!p.native('songselect-top', 0, 0, 'top')) {
-      p.rect([0, 0, 1, 0.137], '#10101be8', undefined, 0);
-      p.rect([0, 0.134, 1, 0.003], '#ffffff49', undefined, 0);
-    }
+    const topArt = p.native('songselect-top', 0, 0, 'top', 'extendRight');
     const artwork = this.fullMenuArt(p.skin);
-    if (!artwork && !p.skin.images['songselect-top']) {
-      p.text(modes[this.displayedMode]!, 0.353, 0.109, 0.012, '#d4d2ed', 550, 0.096);
-      for (const [i, label] of ['Group', 'Sort'].entries()) {
-        const x = 0.53 + i * 0.238;
-        p.text(label, x, 0.029, 0.0125, '#fff', 500, 0.064);
-        p.rect([x + 0.061, 0.009, 0.153, 0.045], '#0d0b16d9', '#ffffff57', 0.003);
-        p.text(i ? 'By Artist' : 'No Grouping', x + 0.067, 0.031, 0.013, '#fff', 500, 0.123);
-        p.text('▾', x + 0.195, 0.031, 0.012);
-      }
+    if (!artwork && !topArt) {
+      const { ctx, h } = p;
+      ctx.beginPath();
+      ctx.moveTo(0, 0.192 * h);
+      ctx.lineTo(0.264 * w, 0.192 * h);
+      ctx.quadraticCurveTo(0.3 * w, 0.105 * h, 0.396 * w, 0.105 * h);
+      ctx.lineTo(w, 0.105 * h);
+      ctx.strokeStyle = '#7789bc';
+      ctx.lineWidth = 0.004 * h;
+      ctx.stroke();
+      ctx.lineTo(w, 0);
+      ctx.lineTo(0, 0);
+      ctx.closePath();
+      ctx.fillStyle = '#0c0e18';
+      ctx.fill();
     }
-    if (!artwork && (!p.skin.images['songselect-top'] || p.skin.images['selection-tab']))
-      for (const [i, label] of [
-        'Recently Played',
-        'Collections',
-        'Unplayed',
-        'Ranked',
-        'All',
-      ].entries()) {
-        const x = 0.486 + i * 0.103,
-          area: Rect = [x, 0.075, 0.103, 0.06];
-        if (!p.image('selection-tab', area, 'contain', i === 4 ? 1 : 0.75))
-          p.rect(area, i === 4 ? '#ea6494' : '#ffffff20', undefined, 0.004);
-        p.center(label, x + 0.051, 0.105, 0.012, '#fff', 0.09, 560);
-      }
     if (!p.skin.images['songselect-bottom'])
       p.rect([0, 0.884, 1, 0.116], '#15111fe8', undefined, 0);
     // Preview the pulse first. Oversized skin artwork can mask or decorate
@@ -706,7 +726,7 @@ export class SongScene {
     p.circle(cx, cy, radius * 0.91, '#ec68a2');
     p.circle(cx - 0.018, cy - 0.027, radius * 0.53, '#ffc1df40');
     p.center('osu!', cx - 0.003, cy, 0.041 * pulse, '#fff', 0.097, 820);
-    p.native('songselect-bottom', 0, 1, 'bottom', true);
+    p.native('songselect-bottom', 0, 1, 'bottom', 'stretch');
     const avatar = Math.min(0.1, 0.098 / this.aspect);
     const cardX = Math.max(0.458, 560 / g.width),
       cardW = Math.min(0.849 - cardX, 322 / g.width);
@@ -768,9 +788,12 @@ export class SongScene {
       }
     });
     const modeX = 270 / g.width;
-    if (!p.native(logo + '-small', modeX, 0.926, 'center') && !p.skin.images['selection-mode'])
+    if (!p.native(logo + '-small', modeX, 0.926, 'center')) {
       p.circle(modeX, 0.926, 0.009, '#fff', 0.002);
+      p.center(String(this.displayedMode + 1), modeX, 0.926, 0.011, '#fff', 0.016, 600);
+    }
     // The map, sorting and ranking values are live text above the menu art.
+    p.text(modes[this.displayedMode]!, 0.006, 0.023, 0.012, '#9bd5f5', 720, 0.016);
     p.text(
       active.artist + ' - ' + active.title + ' [' + active.diff + ']',
       0.027,
@@ -792,22 +815,36 @@ export class SongScene {
     );
     p.text('Circles: 495   Sliders: 330   Spinners: 1', 0.003, 0.087, 0.0105, '#eeeafd', 480, 0.33);
     p.text('CS:4  AR:9  OD:8  HP:6   ★ 5.62', 0.003, 0.107, 0.0088, '#eeeafd', 520, 0.32);
-    if (artwork && !p.skin.images['songselect-top']) {
-      for (const [i, label] of ['No Grouping', 'By Artist'].entries()) {
-        const x = 0.65 + i * 0.199;
-        p.rect([x, 0.037, 0.143, 0.032], '#10101aa8', '#ffffff65', 0.003);
-        p.text(label, x + 0.004, 0.052, 0.012, 'white', 510, 0.111);
-        p.text('▾', x + 0.127, 0.052, 0.012);
-      }
+    for (const [i, label] of ['No Grouping', 'By Title'].entries()) {
+      const x = 0.651 + i * 0.197;
+      p.text(
+        i ? 'Sort' : 'Group',
+        x - (i ? 0.043 : 0.063),
+        0.053,
+        0.019,
+        i ? '#b2c993' : '#91afce',
+        400,
+        i ? 0.04 : 0.064,
+      );
+      p.rect([x, 0.037, 0.14, 0.03], '#10101ae8', '#ffffff65', 0.003);
+      p.text(label, x + 0.003, 0.052, 0.013, '#fff', 500, 0.122);
+      p.text('⌄', x + 0.122, 0.049, 0.018, '#fff', 600, 0.015);
     }
-    const rankY = artwork ? 0.152 : 0.19;
+    const labels = ['Collections', 'Recently Played', 'By Artist', 'By Difficulty', 'No Grouping'];
+    for (const [i, label] of labels.entries()) {
+      const x = 0.539 + i * 0.0896;
+      const area: Rect = [x, 0.069, 0.0896, 0.03];
+      if (!p.image('selection-tab', area, 'cover', i === 4 ? 1 : 0.77) && !artwork)
+        p.rect(area, i === 4 ? '#6e6e7b' : '#482538', '#ffffff35', 0.001);
+      p.center(label, x + 0.0448, 0.086, 0.01, '#fff', 0.085, 560);
+    }
+    const rankY = 0.1515;
     p.rect([0.005, rankY, 0.226, 0.032], '#14121dcc', '#ffffff52', 0.003);
     p.text('Local Ranking', 0.009, rankY + 0.016, 0.013, tones.text, 510, 0.195);
-    p.text('▾', 0.216, rankY + 0.016, 0.013);
-    const searchY = artwork ? 0.107 : 0.137;
-    p.rect([0.577, searchY, 0.423, 0.048], '#0b0916db', undefined, 0);
-    p.text('Search:', 0.704, searchY + 0.021, 0.014, '#d0fc5c', 600);
-    p.text('Type to search!', 0.757, searchY + 0.021, 0.014);
+    p.text('⌄', 0.212, rankY + 0.011, 0.018, '#fff', 600, 0.017);
+    p.rect([0.643, 0.108, 0.357, 0.043], '#0b09167a', undefined, 0);
+    p.text('Search:', 0.744, 0.127, 0.014, '#d0fc5c', 650);
+    p.text('Type to search!', 0.794, 0.127, 0.014, '#fff', 600);
     if (this.hover) {
       const index = g.buttons.findIndex(over);
       if (index >= 0) {

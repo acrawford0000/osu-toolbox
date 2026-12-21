@@ -1,0 +1,95 @@
+import type { Replay } from './model.ts';
+import type { Playfield } from './playfield.ts';
+import { taikoWindows } from './drum.ts';
+
+export type Grade = 0 | 1 | 2 | 3 | 4 | 5;
+export type Windows = {
+  perfect: number;
+  great: number;
+  good: number;
+  ok: number;
+  meh: number;
+  miss: number;
+};
+
+export function classic(replay: Replay) {
+  return replay.version < 30_000_000 || !!replay.lazer?.mods?.some((m) => m.acronym === 'CL');
+}
+
+export function classicSlider(replay: Replay) {
+  const cl = replay.lazer?.mods?.find((m) => m.acronym === 'CL');
+  return cl
+    ? cl.settings?.no_slider_head_accuracy !== false
+    : classic(replay) && !(replay.mods & (1 << 29));
+}
+
+// All deltas are map milliseconds. Mania compensates for rate, whereas
+// osu! and taiko use the same map-time windows at different playback rates.
+export function windows(field: Playfield, replay: Replay, rate = replay.rate): Windows {
+  const { od } = field;
+  if (replay.mode === 3) {
+    const scale = rate * (replay.mods & 16 ? 1 / 1.4 : replay.mods & 2 ? 1.4 : 1);
+    const mania = (n: number) => Math.floor(n * scale) + 0.5;
+    const legacy = classic(replay) && !(replay.mods & (1 << 29));
+    const perfect = legacy ? 16 : od <= 5 ? 22.4 - 0.6 * od : 19.4 - 1.1 * (od - 5);
+    return {
+      perfect: mania(perfect),
+      great: mania(64 - 3 * od),
+      good: mania(97 - 3 * od),
+      ok: mania(127 - 3 * od),
+      meh: mania(151 - 3 * od),
+      miss: mania(188 - 3 * od),
+    };
+  }
+  const base = (n: number) => Math.floor(n) - 0.5;
+  if (replay.mode === 1) {
+    const { great, ok } = taikoWindows(od);
+    return {
+      perfect: -1,
+      great,
+      good: -1,
+      ok,
+      meh: ok,
+      miss: base(od <= 5 ? 135 - 8 * od : 120 - 5 * od),
+    };
+  }
+  return {
+    perfect: -1,
+    great: base(80 - 6 * od),
+    good: -1,
+    ok: base(140 - 8 * od),
+    meh: base(200 - 10 * od),
+    miss: 400,
+  };
+}
+
+export function grade(w: Windows, delta: number): Grade {
+  const ms = Math.abs(delta);
+  if (ms <= w.perfect) return 5;
+  if (ms <= w.great) return 3;
+  if (ms <= w.good) return 4;
+  if (ms <= w.ok) return 2;
+  return ms <= w.meh ? 1 : 0;
+}
+
+// Stable ScoreV1 judges the LN once using both absolute errors. ScoreV2
+// and lazer instead have a separate judgement on each end of the hold.
+export function holdGrade(w: Windows, head: number, release: number): Grade {
+  const start = Math.abs(head),
+    sum = start + Math.abs(release);
+  for (const [result, limit] of [
+    [5, Math.floor(w.perfect) * 1.2],
+    [3, Math.floor(w.great) * 1.1],
+    [4, Math.floor(w.good)],
+    [2, Math.floor(w.ok)],
+  ] as const) {
+    if (start <= limit && sum <= 2 * limit) return result;
+  }
+  return 1;
+}
+
+export function points(mode: number, result: Grade) {
+  if (mode === 2) return result ? 1 : 0;
+  if (mode === 1) return result === 3 ? 1 : result === 2 ? 0.5 : 0;
+  return [0, 50, 100, 300, 200, 300][result]! / 300;
+}

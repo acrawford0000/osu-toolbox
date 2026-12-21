@@ -1,3 +1,6 @@
+import { pitchFollowsRate, rateAt, playbackStart } from '../modules/replay-viewer/src/clock.ts';
+import { grade, windows } from '../modules/replay-viewer/src/windows.ts';
+import { analysisFor } from '../modules/replay-viewer/src/review.ts';
 import { expect, test } from '@playwright/test';
 import { autoReplay } from '../modules/replay-viewer/src/auto.ts';
 import { sample } from '../modules/replay-viewer/src/model.ts';
@@ -100,7 +103,7 @@ test('playfield geometry, held objects and changing scroll velocities are seekab
   const { map, replay } = fixture(0);
   expect(at(map.objects[0]!, 0.75)).toEqual([200, 170]);
   const field = playfield(map, replay);
-  expect(field.radius).toBeCloseTo(32);
+  expect(field.radius).toBeCloseTo(32 * 1.00041);
   expect(field.x(340, 1)).toBeLessThan(field.x(340, 2));
   expect(playfield(map, { ...replay, mods: 16 }).y(40)).toBe(344);
   const mirror = { ...replay, mode: 3, mods: 1 << 30 };
@@ -170,8 +173,13 @@ test('mania holds check releases on the matching lane without double-counting mi
   expect(review(map, replay).breaks).toEqual([]);
   replay.frames.splice(1, 1);
   const missed = review(map, replay);
-  expect(missed.misses.map((f) => f.label)).toEqual(['Hold head']);
-  expect(missed.breaks).toEqual([]);
+  // Stable can recover a missed head by holding the tail, for a single Meh.
+  expect(missed.misses).toHaveLength(0);
+  expect(missed.breaks.map((f) => f.label)).toEqual(['Hold break']);
+  expect(missed.tails[0]?.result).toBe(1);
+  expect(review(map, { ...replay, version: 30_000_000 }).misses.map((f) => f.label)).toEqual([
+    'Hold head',
+  ]);
 });
 
 test('standard input evidence preserves stable identity and labels lazer actions honestly', () => {
@@ -457,7 +465,9 @@ test('Auto remains deterministic when seeking and follows each native ruleset', 
       expect(sample(replay, 1450)![3] & 10).toBeTruthy();
     } else {
       expect(turn[1]).toBeCloseTo(200);
-      expect(turn[2]).toBeCloseTo(220);
+      // Catch has a horizontal catcher. Only standard follows the Y axis of the curve.
+      if (mode === 0) expect(turn[2]).toBeCloseTo(220);
+      else expect(turn[2]).toBe(sample(replay, 250)?.[2]);
       expect(sample(replay, 1350)?.[1]).toBeCloseTo(100);
     }
     expect(review(map, replay).misses).toEqual([]);
@@ -514,4 +524,280 @@ test('Converted mania derives stage keys from the map and key mods, including mi
   const auto = autoReplay(map, replay.hash, replay);
   expect(auto.mode).toBe(3);
   expect(labels(auto, map)).toHaveLength(6);
+});
+
+function single(mode: number) {
+  const { map, replay } = fixture(mode);
+  const note = { ...map.objects[1]!, time: 1000, end: 1000, x: 32, y: 100, sound: 0 };
+  map.objects = [note];
+  map.od = 10;
+  replay.frames = [
+    [0, 0, 0, 0],
+    [1000, mode === 3 ? 1 : 32, 100, 1],
+    [2000, 0, 0, 0],
+  ];
+  return { map, replay, note };
+}
+
+test('standard windows, physical buttons and client-specific notelock respect the first input', () => {
+  const { map, replay, note } = single(0);
+  const w = windows(playfield(map, replay), replay);
+  expect([19, 20, 59, 60, 99, 100].map((t) => grade(w, t))).toEqual([3, 2, 2, 1, 1, 0]);
+  const modern = { ...replay, version: 30_000_001 };
+  const click = (t: number) =>
+    review(map, {
+      ...replay,
+      frames: [
+        [0, 0, 0, 0],
+        [t, 32, 100, 5],
+        [2000, 0, 0, 0],
+      ],
+    });
+  expect(click(600).heads[0]?.time).toBe(1099.5);
+  expect(click(601).heads[0]?.time).toBe(601);
+  expect(click(902).heads[0]?.result).toBe(1);
+  const held = review(map, {
+    ...replay,
+    frames: [
+      [0, 0, 0, 1],
+      [1000, 32, 100, 5],
+      [1400, 0, 0, 0],
+    ],
+  });
+  expect(held.misses).toHaveLength(1);
+  const stopped = review(map, {
+    ...replay,
+    frames: [
+      [0, 0, 0, 0],
+      [1050, 0, 0, 0],
+    ],
+  });
+  expect(stopped.misses).toHaveLength(0);
+  const two = {
+    ...map,
+    objects: [
+      {
+        ...note,
+        kind: 'slider' as const,
+        end: 1400,
+        path: [
+          [32, 100],
+          [80, 100],
+        ] as [number, number][],
+      },
+      { ...note, time: 1500, end: 1500, x: 208 },
+    ],
+  };
+  two.od = 5;
+  const frames: Replay['frames'] = [
+    [0, 0, 0, 0],
+    [1000, 32, 100, 1],
+    [1380, 208, 100, 3],
+    [2000, 0, 0, 0],
+  ];
+  expect(review(two, { ...replay, frames }).heads[1]?.result).toBe(0);
+  expect(review(two, { ...modern, frames }).heads[1]?.result).toBe(1);
+});
+
+test('classic grades the whole slider while lazer judges the timed head and tracked checkpoints', () => {
+  const { map, replay, note } = single(0);
+  map.objects = [
+    {
+      ...note,
+      kind: 'slider',
+      ticks: [0.5],
+      path: [
+        [32, 100],
+        [132, 100],
+      ],
+      end: 1500,
+    },
+  ];
+  replay.frames = [
+    [0, 0, 0, 0],
+    [1040, 32, 100, 1],
+    [1250, 82, 100, 1],
+    [1470, 132, 100, 1],
+    [1500, 132, 100, 0],
+    [1600, 0, 0, 0],
+  ];
+  const old = analysisFor(map, replay);
+  expect(analysisFor(map, replay)).toBe(old);
+  expect(old.events.filter((x) => x.counts).map((x) => x.result)).toEqual([3]);
+  expect(old.sounds.map((x) => x.time)).toEqual([1040, 1250, 1500]);
+  const lazer = { ...replay, version: 30_000_010 };
+  expect(
+    analysisFor(map, lazer)
+      .events.filter((x) => x.counts)
+      .map((x) => x.result),
+  ).toEqual([2]);
+  const cl = review(map, { ...lazer, lazer: { mods: [{ acronym: 'CL' }] } });
+  expect(cl.tails[0]?.result).toBe(3);
+  expect(
+    review(map, {
+      ...lazer,
+      lazer: { mods: [{ acronym: 'CL', settings: { no_slider_head_accuracy: false } }] },
+    }).heads[0]?.counts,
+  ).toBe(true);
+  const cut = review(map, { ...replay, frames: replay.frames.slice(0, 3) });
+  expect(cut.tails[0]).toBeUndefined();
+  expect(cut.sounds).toHaveLength(2);
+});
+
+test('taiko judges colour, high-OD Ok and same-frame drum strikes without borrowing a second hand', () => {
+  const { map, replay, note } = single(1);
+  replay.frames[1]![0] = 1045;
+  expect(review(map, replay).heads[0]?.result).toBe(2);
+  replay.frames = [
+    [0, 0, 0, 0],
+    [985, 0, 0, 2],
+    [1005, 0, 0, 1],
+    [1500, 0, 0, 0],
+  ];
+  expect(review(map, replay).heads[0]).toMatchObject({ time: 985, result: 0 });
+  map.objects = [
+    { ...note, sound: 4 },
+    { ...note, time: 1030, end: 1030 },
+  ];
+  replay.frames = [
+    [0, 0, 0, 0],
+    [1000, 0, 0, 1],
+    [1000, 0, 0, 5],
+    [1500, 0, 0, 0],
+  ];
+  expect(review(map, replay).hits).toHaveLength(1);
+});
+
+test('mania scales each window by chart rate and distinguishes stable long notes from lazer tails', () => {
+  const { map, replay, note } = single(3);
+  replay.rate = 1.5;
+  replay.frames[1]![0] = 820;
+  expect(review(map, replay).heads[0]?.result).toBe(1);
+  replay.frames[1]![0] = 1180;
+  expect(review(map, replay).heads[0]?.result).toBe(0);
+  expect(review(map, { ...replay, version: 30_000_010 }).heads[0]?.result).toBe(1);
+  replay.rate = 0.75;
+  replay.frames[1]![0] = 1120;
+  expect(review(map, replay).misses).toHaveLength(1);
+  replay.rate = 1;
+  replay.mods = 16;
+  const w = windows(playfield(map, replay), replay);
+  expect(w.meh).toBe(86.5);
+  replay.mods = 0;
+  map.objects = [{ ...note, kind: 'hold', end: 1500 }];
+  replay.frames = [
+    [0, 0, 0, 0],
+    [1010, 1, 0, 0],
+    [1528, 0, 0, 0],
+    [2000, 0, 0, 0],
+  ];
+  expect(
+    review(map, replay)
+      .events.filter((x) => x.counts)
+      .map((x) => x.result),
+  ).toEqual([5]);
+  expect(
+    review(map, { ...replay, version: 30_000_001 })
+      .events.filter((x) => x.counts)
+      .map((x) => x.result),
+  ).toEqual([5, 3]);
+  expect(review(map, { ...replay, frames: replay.frames.slice(0, 2) }).tails[0]).toBeUndefined();
+});
+
+test('recorded intro skip, tempo ramps and pitch policy survive seeks and explicit empty mod lists', () => {
+  const { map, replay, note } = single(0);
+  replay.frames[0]![0] = 450;
+  expect(playbackStart(map, replay)).toBe(450);
+  expect(playbackStart(map, { ...replay, auto: true })).toBe(0);
+  map.objects = [note, { ...note, time: 5000, end: 5000 }];
+  const ramp = { ...replay, lazer: { mods: [{ acronym: 'WU' }] } };
+  expect([0, 1000, 2500, 4000, 6000, 2500].map((t) => rateAt(map, ramp, t))).toEqual([
+    1, 1, 1.25, 1.5, 1.5, 1.25,
+  ]);
+  expect(pitchFollowsRate(ramp)).toBe(true);
+  const down = {
+    ...replay,
+    lazer: {
+      mods: [
+        { acronym: 'WD', settings: { initial_rate: 1.5, final_rate: 0.5, adjust_pitch: false } },
+      ],
+    },
+  };
+  expect(rateAt(map, down, 2500)).toBe(1);
+  expect(pitchFollowsRate(down)).toBe(false);
+  expect(pitchFollowsRate({ ...replay, mods: 512 | 64 })).toBe(true);
+  expect(pitchFollowsRate({ ...replay, mods: 64 })).toBe(false);
+  expect(pitchFollowsRate({ ...replay, mods: 512, lazer: { mods: [] } })).toBe(false);
+  expect(
+    pitchFollowsRate({
+      ...replay,
+      lazer: { mods: [{ acronym: 'HT', settings: { adjust_pitch: true } }] },
+    }),
+  ).toBe(true);
+});
+
+test('replay input changes circle visibility and seek restores the rendered hit state', async ({
+  page,
+}) => {
+  await page.addScriptTag({
+    content: await browserBundle('modules/replay-viewer/src/paint.ts', 'ReplayRenderer'),
+  });
+  const result = await page.evaluate((view) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 480;
+    const ctx = canvas.getContext('2d')!;
+    const { paint } = Reflect.get(
+      window,
+      'ReplayRenderer',
+    ) as typeof import('../modules/replay-viewer/src/paint.ts');
+    const map = {
+      ...view.map,
+      objects: [{ ...view.map.objects[1]!, time: 1000, end: 1000, x: 200, y: 200 }],
+    };
+    function frame(press: number, time: number) {
+      const replay = {
+        ...view.replay,
+        frames: [
+          [0, 200, 200, 0],
+          [press, 200, 200, 1],
+          [press + 20, 200, 200, 0],
+          [2000, 200, 200, 0],
+        ] as Replay['frames'],
+      };
+      paint(ctx, { ...view, map, replay, time, second: null, trails: false });
+      return canvas.toDataURL();
+    }
+    const hit = frame(950, 1050),
+      late = frame(1090, 1050),
+      miss = frame(1600, 1050);
+    const pending = late === miss;
+    const resolved = frame(1090, 1190) !== frame(1600, 1190);
+    return { pending, resolved, changed: hit !== late, restored: hit === frame(950, 1050) };
+  }, fixture(0));
+  expect(result).toEqual({ pending: true, resolved: true, changed: true, restored: true });
+});
+
+test('stable mania lanes held beyond the late window finish without inventing a release edge', () => {
+  const { map, replay, note } = single(3);
+  map.objects = [{ ...note, kind: 'hold', end: 1500 }];
+  replay.frames = [
+    [0, 0, 0, 0],
+    [990, 1, 0, 0],
+    [1850, 0, 0, 0],
+  ];
+  const held = review(map, replay);
+  expect(held.misses).toHaveLength(0);
+  expect(held.tails[0]).toMatchObject({ error: null, result: 4 });
+  expect(review(map, { ...replay, version: 30_000_001 }).tails[0]?.result).toBe(0);
+  expect(
+    review(map, {
+      ...replay,
+      frames: [
+        [0, 0, 0, 0],
+        [990, 1, 0, 0],
+        [1530, 1, 0, 0],
+      ],
+    }).tails[0],
+  ).toBeUndefined();
 });

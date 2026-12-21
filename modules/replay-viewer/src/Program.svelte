@@ -310,7 +310,7 @@
           p.replay.mods & 8 && !p.showHidden ? 'HD visuals off' : '',
           p.replay.mods & 1024 && !p.showFlashlight ? 'FL visuals off' : '',
           p.replay.mode !== p.map.mode ? 'Converted map · approximate objects' : '',
-          p.replay.lazer?.mods?.some((m) => ['WU', 'WD', 'AS'].includes(m.acronym))
+          p.replay.lazer?.mods?.some((m) => m.acronym === 'AS')
             ? 'Variable speed · fixed-rate preview'
             : '',
           p.replay.mods & 2097152 ? 'Random · original object positions' : '',

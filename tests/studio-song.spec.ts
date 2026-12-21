@@ -31,8 +31,8 @@ function canvas(width: number, height: number) {
 
 test('a sample map opens the interactive visual settings for exactly 2.5 seconds', () => {
   const view = new SongScene();
-  expect(view.click(0.63, 0.6, 65)).toBe('select-difficulty');
-  expect(view.click(0.63, 0.5, 100)).toBe('select-expand');
+  expect(view.click(0.63, 0.55, 65)).toBe('select-difficulty');
+  expect(view.click(0.63, 0.46, 100)).toBe('select-expand');
   expect(view.selectedSong).toBe(1);
   expect(view.phase(100)).toBe('loading');
   expect(view.click(0.23, 0.31, 300)).toBe('check-off');
@@ -139,6 +139,38 @@ test('native text colors stay distinct, including mixed case skin.ini keys', () 
   expect(parsed.songSelectInactiveText).toBe('#c8c8c8');
 });
 
+test('the skin tile includes the thumbnail inset in the shared song list', () => {
+  const { ctx, calls } = canvas(1920, 1080);
+  const art = { naturalWidth: 1448, naturalHeight: 254 } as HTMLImageElement;
+  new SongScene().draw(
+    ctx,
+    {
+      ...skin,
+      images: { 'menu-button-background': art },
+      density: { 'menu-button-background': 2 },
+    },
+    0,
+    0,
+  );
+  const active = calls.filter((c) => c.method === 'drawImage' && c.args[0] === art)[3];
+  expect(active?.args.slice(1)).toEqual([
+    expect.closeTo(0.552 * 1920 - 9 * (1080 / 768), 6),
+    expect.closeTo(0.46 * 1080 - (127 / 2) * (1080 / 768), 6),
+    724 * (1080 / 768),
+    127 * (1080 / 768),
+  ]);
+});
+
+test('the skin header extends its right edge without stretching its main art', () => {
+  const { ctx, calls } = canvas(1600, 768);
+  const top = { naturalWidth: 1024, naturalHeight: 120 } as HTMLImageElement;
+  new SongScene().draw(ctx, { ...skin, images: { 'songselect-top': top } }, 0, 0);
+  expect(calls.filter((c) => c.method === 'drawImage').map((c) => c.args)).toEqual([
+    [top, 1023, 0, 1, 120, 1024, 0, 576, 120],
+    [top, 0, 0, 1024, 120],
+  ]);
+});
+
 test('full-height mode art stays behind dynamic song and dropdown text at both densities', () => {
   for (const density of [1, 2]) {
     const { ctx, calls } = canvas(1920, 1080);
@@ -157,15 +189,15 @@ test('full-height mode art stays behind dynamic song and dropdown text at both d
     for (const text of [
       'Paper Skies [Beyond]',
       'No Grouping',
-      'By Artist',
+      'By Title',
       'Local Ranking',
       'Type to search!',
     ]) {
       const labels = calls.filter(
         (c) => c.method === 'fillText' && String(c.args[0]).includes(text),
       );
-      expect(labels).toHaveLength(1);
-      expect(calls.indexOf(labels[0]!)).toBeGreaterThan(layer);
+      expect(labels).toHaveLength(text === 'No Grouping' ? 2 : 1);
+      for (const label of labels) expect(calls.indexOf(label)).toBeGreaterThan(layer);
     }
   }
 });

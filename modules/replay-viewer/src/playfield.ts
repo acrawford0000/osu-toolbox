@@ -80,8 +80,14 @@ export function playfield(map: Beatmap, replay: Replay) {
   };
   const cs = difficulty('circle_size', map.cs, 1.3);
   const ar = difficulty('approach_rate', map.ar);
-  const od = difficulty('overall_difficulty', map.od);
-  const radius = 54.4 - 4.48 * cs;
+  // Mania EZ/HR scale hit windows directly. DA still replaces the base OD.
+  const od =
+    mode === 3 && typeof da?.overall_difficulty !== 'number'
+      ? clamp(map.od, 0, 10)
+      : difficulty('overall_difficulty', map.od);
+  // LegacyRulesetExtensions.CalculateScaleFromCircleSize compensates for
+  // historical gamefield rounding in standard only. Edge hits depend on it.
+  const radius = (54.4 - 4.48 * cs) * (mode === 0 ? 1.00041 : 1);
   const preempt = 1200 + (5 - ar) * (ar > 5 ? 150 : 120);
   const mirror = getMod('MR');
   const reflection = mirror?.settings?.reflection;

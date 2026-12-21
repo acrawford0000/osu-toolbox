@@ -1,11 +1,13 @@
-import { frameIndex, sample, type PaintView } from './model.ts';
+import { frameIndex, sample, type PaintView, type Replay } from './model.ts';
 import { playfield, chart, clamp } from './playfield.ts';
 import { arc, fill, ink, light, rect, sprite, stroke, text, type Scene } from './brush.ts';
 import { standard } from './standard.ts';
-import { mania, taiko, fruit, catchLine, taikoArea } from './tracks.ts';
+import { mania, taiko, fruit, catchLine, drawCatchObject, taikoArea } from './tracks.ts';
 import { recordedHealth, skinLayer } from './skin-hud.ts';
 import { animated, skinImage } from './skin.ts';
 import { importedSprite, isArgon } from './standard-art.ts';
+import { catchIndex, catchObjects, catchWidth, caught } from './catch.ts';
+import { timingAt } from './drum.ts';
 
 function flashlight(s: Scene, w: number, h: number) {
   const { ctx, frames, replay } = s;
@@ -199,8 +201,71 @@ function marker(s: Scene, player: Player, x: number, y: number, r: number) {
   }
 }
 
+function drawCatcher(
+  s: Scene,
+  replay: Replay,
+  player: Player,
+  x: number,
+  y: number,
+  dash: boolean,
+) {
+  const { ctx, map, time, skin, colors } = s;
+  const field = player ? playfield(map, replay) : s.field;
+  const width = catchWidth(field);
+  const objects = catchObjects(map, replay);
+  let state = 'idle';
+  let changedAt: number | undefined;
+  if (objects) {
+    const last = catchIndex(objects, time, true);
+    // Missed bananas do not change animation state. Recent fruit use their
+    // recorded offset on the plate, so a backwards seek draws the same pile.
+    let placed = 0;
+    for (let i = last - 1; i >= Math.max(0, last - 24); --i) {
+      const object = objects[i]!;
+      const hit = caught(object, replay, field);
+      if (changedAt === undefined && (hit || object.kind !== 'banana')) {
+        changedAt = object.time;
+        state = hit ? (timingAt(map, object.time)?.kiai ? 'kiai' : 'idle') : 'fail';
+      }
+      if (!hit && (object.kind === 'fruit' || object.kind === 'droplet')) break;
+      if (
+        hit &&
+        (object.kind === 'fruit' || object.kind === 'banana') &&
+        time - object.time < 650 &&
+        placed < 5
+      ) {
+        const position = clamp(sample(replay, object.time)![1], 0, 512);
+        drawCatchObject(s, object, x + object.x - position, y - 10 - 6 * placed++, 0.5);
+      }
+    }
+  }
+  const elapsed = time - (changedAt ?? 0);
+  let drawn = false;
+  for (const name of ['fruit-catcher-' + state, 'fruit-catcher-idle', 'fruit-ryuuta']) {
+    const art = animated(skin, name, elapsed);
+    if (!art?.naturalWidth) continue;
+    const density = skin.density?.[name] ?? skin.density?.[name + '-0'] ?? 1;
+    const factor = (0.35 * field.radius) / (32 * density);
+    const w = art.naturalWidth * factor;
+    const h = art.naturalHeight * factor;
+    const before = sample(replay, time - 25)?.[1] ?? x;
+    ctx.save();
+    ctx.translate(x, y);
+    if (before > x) ctx.scale(-1, 1);
+    sprite(ctx, art, 0, h / 2 - 16 * factor, w, h);
+    ctx.restore();
+    drawn = true;
+    break;
+  }
+  if (!drawn || s.second) {
+    rect(ctx, x - width / 2, y - 3, width, 7, 4, colors[player]);
+    stroke(ctx, dash ? light : ink, dash ? 2.3 : 1.4);
+  }
+  return width / 2;
+}
+
 function cursors(s: Scene) {
-  const { ctx, frames, colors, replay, skin } = s;
+  const { ctx, frames, colors, replay } = s;
   const catcher = replay.mode === 2;
   if (s.trails) {
     trail(s, 1);
@@ -211,26 +276,17 @@ function cursors(s: Scene) {
   for (const p of [1, 0] as const) {
     const f = frames[p];
     if (!f) continue;
-    const x = f[1],
-      y = catcher ? catchLine + 5 + p * 15 : f[2];
+    const x = catcher ? clamp(f[1], 0, 512) : f[1],
+      y = catcher ? catchLine + p * 15 : f[2];
     const pressed = catcher ? f[3] === 1 : !!(f[3] & 15);
     const r = (pressed ? 10.25 : 8.8) * s.cursorSize * (catcher ? 0.72 : 1);
-    if (catcher) {
-      const width = s.field.radius * 3.6;
-      const catcherImage =
-        animated(skin, pressed ? 'fruit-catcher-kiai' : 'fruit-catcher-idle', s.time) ??
-        animated(skin, 'fruit-catcher-idle', s.time);
-      sprite(ctx, catcherImage, x, y + 13, width, 37);
-      rect(ctx, x - width / 2, y - 4, width, 9, 4, colors[p]);
-      stroke(ctx, pressed ? light : ink, 1.7);
-      if (pressed) text(ctx, 'DASH', x, y + (p ? 21 : -21), 9);
-    }
-    marker(s, p, x, y, r);
+    const half = catcher ? drawCatcher(s, p ? s.second! : replay, p, x, y, pressed) : 0;
+    if (!catcher) marker(s, p, x, y, r);
     if (s.second) {
       // Keep both tags outside the pair as the paths cross.
       const other = frames[p ? 0 : 1];
       const side = other && other[1] !== x ? Math.sign(x - other[1]) : p ? 1 : -1;
-      const tx = clamp(x + side * (catcher ? s.field.radius * 1.8 + 15 : 1.65 * r + 6), -37, 549);
+      const tx = clamp(x + side * (catcher ? half + 15 : 1.65 * r + 6), -37, 549);
       const ty = clamp(y + (catcher ? 0 : (p ? 1 : -1) * (1.45 * r + 5)), -26, 410);
       rect(ctx, tx - 9, ty - 9, 18, 18, 5, ink);
       stroke(ctx, colors[p], 1.5);
@@ -340,6 +396,12 @@ function fieldFrame(
     height: height / scale,
     unit: height / scale / 768,
   };
+  // The original storyboard-aligned standard field sits 8 game units lower.
+  // Offset the map, cursor and playfield overlays together. The HUD stays screen-anchored.
+  const shift =
+    replay.mode === 0 && (replay.auto ? view.skin.client === 'stable' : replay.version < 30_000_000)
+      ? 8
+      : 0;
   const scene: Scene = {
     ...view,
     ctx,
@@ -364,6 +426,7 @@ function fieldFrame(
   ctx.lineJoin = 'round';
   ctx.globalAlpha = 1;
 
+  ctx.translate(0, shift);
   switch (replay.mode) {
     case 1:
       taiko(scene, drumStrip);
@@ -379,6 +442,7 @@ function fieldFrame(
   }
   if (field.flashlight && view.showFlashlight) flashlight(scene, width / scale, height / scale);
   if (replay.mode === 0 || replay.mode === 2) cursors(scene);
+  ctx.translate(0, -shift);
   const layout = view.skin.lazer;
   if (layout && time <= replay.frames.at(-1)![0]) {
     const hud = layout.hud[replay.mode];
@@ -388,7 +452,7 @@ function fieldFrame(
       const area =
         replay.mode === 1
           ? taikoArea(viewport)
-          : { x: 0, y: 0, width: 512, height: 384, unit: viewport.unit };
+          : { x: 0, y: shift, width: 512, height: 384, unit: viewport.unit };
       skinLayer(scene, overlays, area);
     }
   }

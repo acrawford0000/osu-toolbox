@@ -1,6 +1,7 @@
 import { playback } from '@osu-toolbox/ui';
 import { ReplayFilters } from './library.svelte';
 import { autoReplay } from './auto';
+import { pitchFollowsRate, playbackStart, rateAt } from './clock';
 import { Soundtrack } from './audio';
 import { builtins, parseSkin, saveSkin, type SavedSkin } from './skin';
 import {
@@ -8,7 +9,7 @@ import {
   compatible,
   effectiveReplay,
   nearby,
-  review,
+  analysisFor,
   stepTime,
   stamp,
 } from './review';
@@ -100,7 +101,9 @@ export class Player {
   });
   playing = $state(false);
   rate = $state('1');
-  speed = $derived(Math.min(4, Math.max(0.0625, (this.replay?.rate ?? 1) * Number(this.rate))));
+  mapRate = $derived(this.replay && this.map ? rateAt(this.map, this.replay, this.time) : 1);
+  private shiftPitch = $derived(this.replay ? pitchFollowsRate(this.replay) : false);
+  speed = $derived(Math.min(4, Math.max(0.0625, this.mapRate * Number(this.rate))));
   a = $state<number>();
   b = $state<number>();
   loop = $state(false);
@@ -173,12 +176,8 @@ export class Player {
   skinId = $state('0');
   skin = $derived(this.skins[Number(this.skinId)] ?? builtins[0]!);
   skinBusy = $state(false);
-  private reviews = new WeakMap<Replay, ReturnType<typeof review>>();
   private analyze(source: Replay | null) {
-    if (!this.map || !source) return null;
-    let result = this.reviews.get(source);
-    if (!result) this.reviews.set(source, (result = review(this.map, source)));
-    return result;
+    return this.map && source ? analysisFor(this.map, source) : null;
   }
   analysis = $derived(this.analyze(this.replay));
   private otherAnalysis = $derived(this.analyze(this.secondary));
@@ -404,7 +403,7 @@ export class Player {
         this.division = 0.5;
       }
       this.map = same ? (oldMap ?? beatmap) : beatmap;
-      this.time = keep ? Math.min(this.time, this.end) : 0;
+      this.time = keep ? Math.min(this.time, this.end) : playbackStart(this.map, replay);
       if (!keep || this.end < (this.b ?? 0)) this.clearLoop();
       if (!switchAttempt) this.view = 'study';
       this.page = 'viewer';
@@ -439,6 +438,7 @@ export class Player {
         if (map.mode !== 0 && map.mode !== this.replay.mode)
           throw Error('The map does not support this replay’s game mode.');
         this.map = map;
+        this.time = playbackStart(map, this.replay);
         void this.fetchMedia();
       }
     } catch (e) {
@@ -508,7 +508,7 @@ export class Player {
   }
   private sync(force = false) {
     const id = this.mediaId;
-    void this.audio.sync(this.time, this.speed, this.playing, force).catch((e) => {
+    void this.audio.sync(this.time, this.speed, this.playing, force, this.shiftPitch).catch((e) => {
       if (this.playing && id === this.mediaId && e?.name !== 'AbortError') {
         this.silent = true;
         this.audio.available = false;
@@ -530,7 +530,7 @@ export class Player {
         const until = Math.min(next, source.frames.at(-1)![0]);
         if (until <= this.time) continue;
         this.audio.hits(
-          (voice.second ? this.otherAnalysis : this.analysis)?.hits ?? [],
+          (voice.second ? this.otherAnalysis : this.analysis)?.sounds ?? [],
           this.time,
           until,
           voice.skin,
@@ -558,7 +558,7 @@ export class Player {
       (this.time < this.a || this.time >= (this.b ?? this.end))
     )
       this.time = this.a;
-    else if (this.time >= this.end) this.time = 0;
+    else if (this.time >= this.end) this.time = playbackStart(this.map, this.replay);
     void this.audio.audio.resume().catch(() => {});
     this.audio.volumes(this.volume, this.music);
     this.playing = true;

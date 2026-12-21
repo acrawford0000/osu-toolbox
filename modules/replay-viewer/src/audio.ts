@@ -49,7 +49,7 @@ export class Soundtrack {
     if (this.gain) this.gain.gain.value = master;
     if (this.track) this.track.volume = music;
   }
-  async sync(time: number, rate: number, playing: boolean, force = false) {
+  async sync(time: number, rate: number, playing: boolean, force = false, shiftPitch = false) {
     const track = this.track;
     if (playing && this.audio.state === 'suspended') void this.audio.resume().catch(() => {});
     if (!track || !this.available) return;
@@ -58,6 +58,7 @@ export class Soundtrack {
       if (!track.paused) track.pause();
       return;
     }
+    if (track.preservesPitch === shiftPitch) track.preservesPitch = !shiftPitch;
     if (track.playbackRate !== rate) track.playbackRate = rate;
     if (force || Math.abs(track.currentTime - desired) > 0.075) track.currentTime = desired;
     if (track.paused) await track.play();
@@ -128,8 +129,16 @@ export class Soundtrack {
     }
     let i = nearby(hits, from);
     for (; i < hits.length && hits[i]!.time <= to && this.sounds.size < 24; i++) {
-      const { sound, time } = hits[i]!;
-      const bank = bankName(timingAt(map, time)?.bank);
+      const { sound, time, sample, error } = hits[i]!;
+      // Select samples at object time even when the press is early or late.
+      const timing = timingAt(map, time - (error ?? 0));
+      const bank = bankName(timing?.bank);
+      const level = volume * ((timing?.volume ?? 100) / 100);
+      if (sample === 'tick') {
+        const tick = skin.sounds[bank + '-slidertick'] ?? skin.sounds['normal-slidertick'];
+        if (tick) this.hit(bus, tick, level, 0);
+        continue;
+      }
       const additions = ['whistle', 'finish', 'clap'].filter((_, bit) => sound & (2 << bit));
       const layers =
         skin.legacy?.layeredSounds === false && additions.length
@@ -139,7 +148,8 @@ export class Soundtrack {
         if (this.sounds.size >= 24) break;
         const name = '-hit' + layer;
         const clip = skin.sounds[bank + name] ?? skin.sounds['normal' + name];
-        if (clip || layer === layers[0]) this.hit(bus, clip, volume, sound & 10 ? 1160 : 760);
+        if (clip || (!sample && layer === layers[0]))
+          this.hit(bus, clip, level, sound & 10 ? 1160 : 760);
       }
     }
   }

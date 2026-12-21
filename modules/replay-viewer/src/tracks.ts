@@ -1,9 +1,9 @@
 import {
   arc,
-  at,
   comboColor,
   fill,
   ink,
+  legacySprite,
   light,
   orb,
   rect,
@@ -12,11 +12,13 @@ import {
   text,
   type Scene,
 } from './brush.ts';
+import { analysisFor } from './review.ts';
 import { clamp } from './playfield.ts';
 import { animated, skinImage } from './skin.ts';
 import { before, drumPresses, timingAt } from './drum.ts';
 import { skinJudgements, type SkinArea } from './skin-hud.ts';
 import { cssColor } from './skin-layout.ts';
+import { catchIndex, catchObjects, caught, type CatchObject } from './catch.ts';
 
 // Scroll both ends of a note through the same cumulative distance curve.
 function track(s: Scene, unitsPerMs: number, length: number) {
@@ -145,6 +147,7 @@ export function mania(s: Scene) {
     ctx.translate(0, 384);
     ctx.scale(1, -1);
   }
+  const { heads, tails } = analysisFor(map, s.replay);
   const { distance, visible } = track(s, 0.39, 365);
   const stage = animated(skin, 'mania-stage-middle', s.time);
   if (!sprite(ctx, stage, left + width / 2, line / 2, width, line))
@@ -184,8 +187,15 @@ export function mania(s: Scene) {
     const hold = o.end > o.time;
     const head = line - distance(o.time),
       end = Math.max(-32, line - distance(o.end));
-    const y = hold ? Math.min(line, head) : head;
+    const state = heads[i],
+      tail = tails[i];
+    const judged = state && state.time <= s.time;
+    if (!hold && judged && state.result) continue;
+    if (hold && tail?.result && tail.time <= s.time) continue;
+    const held = hold && judged && state.result && !!((frames[0]?.[1] ?? 0) & (1 << lane));
+    const y = held ? line : head;
     ctx.globalAlpha = clamp(1 + (o.end - s.time) / 120);
+    if (hold && judged && !held) ctx.globalAlpha *= 0.46;
     if (s.hidden) ctx.globalAlpha *= clamp((line - end - 36) / 108);
     if (hold && y > end) {
       if (!sprite(ctx, maniaImage(s, 'note', lane, 'l'), x + w / 2, (end + y) / 2, w, y - end)) {
@@ -214,6 +224,30 @@ export function mania(s: Scene) {
   ctx.restore();
   keys(s, line + 7, left, laneWidth, geometry);
   ctx.restore();
+  const results = skinJudgements(s);
+  const last = results[before(results, s.time) - 1];
+  if (last && s.time - last.time < 280) {
+    const age = s.time - last.time;
+    const key = ['0', '50', '100', '300', '200', '300g'][last.result]!;
+    const img = animated(skin, 'mania-hit' + key, age, false);
+    const judge = clamp(Number(settings?.get('scoreposition') ?? 160) * 0.8, 10, 370);
+    const y = Number.isFinite(judge) ? judge : 128;
+    ctx.save();
+    ctx.globalAlpha = clamp((280 - age) / 110);
+    const size = Math.min(width * 0.72, 124) * (1 + 0.15 * clamp(1 - age / 80));
+    if (!sprite(ctx, img, left + width / 2, y, size)) {
+      const label = ['MISS', '50', '100', '300', '200', 'MAX'][last.result]!;
+      text(
+        ctx,
+        label,
+        left + width / 2,
+        y,
+        Math.min(24, size / 4),
+        last.result ? light : '#ff6383',
+      );
+    }
+    ctx.restore();
+  }
 }
 
 export function taiko(s: Scene, extended = false) {
@@ -237,8 +271,10 @@ export function taiko(s: Scene, extended = false) {
   stroke(ctx, light, 2);
   arc(ctx, target, y, 26);
   stroke(ctx, '#ffffff68', 1.5);
+  const { heads } = analysisFor(map, s.replay);
   for (const i of visible) {
     const o = map.objects[i]!;
+    if ((heads[i]?.time ?? Infinity) <= time) continue;
     const long = o.kind === 'slider' || o.kind === 'spinner';
     const big = !!(o.sound & 4),
       rim = !!(o.sound & 10),
@@ -270,6 +306,21 @@ export function taiko(s: Scene, extended = false) {
     }
   }
   ctx.restore();
+  const results = skinJudgements(s);
+  const last = results[before(results, time) - 1];
+  if (last && time - last.time < 220) {
+    ctx.save();
+    ctx.globalAlpha = clamp(1 - (time - last.time) / 220);
+    text(
+      ctx,
+      last.result === 3 ? 'Great' : last.result ? 'OK' : 'Miss',
+      target,
+      y - 67,
+      16,
+      last.result ? light : '#ff6383',
+    );
+    ctx.restore();
+  }
   keys(s, 254, 88, 84);
 }
 
@@ -412,8 +463,10 @@ function skinnedTaiko(s: Scene) {
     sprite(ctx, hit, target, y, 150 * unit);
     ctx.globalAlpha = 1;
   }
+  const { heads } = analysisFor(map, s.replay);
   for (const i of visible) {
     const object = map.objects[i]!;
+    if ((heads[i]?.time ?? Infinity) <= time) continue;
     const long = object.kind === 'slider' || object.kind === 'spinner';
     const strong = !!(object.sound & 4);
     const rim = !!(object.sound & 10);
@@ -464,83 +517,67 @@ function skinnedTaiko(s: Scene) {
 }
 
 export const catchLine = 332;
+const catchFruit = ['pear', 'grapes', 'apple', 'orange'];
+const catchSizes = { fruit: 1.1, droplet: 0.25, tiny: 0.125, banana: 0.6 };
+
+export function drawCatchObject(s: Scene, object: CatchObject, x: number, y: number, size = 1) {
+  const { ctx, field, skin } = s;
+  const color = object.kind === 'banana' ? '#ffda68' : comboColor(s, object.index);
+  const radius = size * field.radius * catchSizes[object.kind];
+  const name =
+    'fruit-' +
+    (object.kind === 'fruit'
+      ? catchFruit[object.index % catchFruit.length]
+      : object.kind === 'banana'
+        ? 'bananas'
+        : 'drop');
+  const fruitTexture = skinImage(skin, name);
+  const textureScale =
+    size *
+    (field.radius / 64) *
+    (object.kind === 'droplet' ? 0.8 : object.kind === 'tiny' ? 0.4 : 1);
+  if (object.hyperDash && size === 1) {
+    const edge = fruitTexture ? (Math.min(160, fruitTexture.width) * textureScale) / 2 : radius;
+    arc(ctx, x, y, edge + 2);
+    stroke(ctx, '#fc5f78', 3);
+  }
+  function drawTexture(key: string, tint?: string) {
+    return legacySprite(
+      ctx,
+      skin.images[key],
+      skin.density?.[key] ?? 1,
+      x,
+      y,
+      textureScale,
+      160,
+      160,
+      tint,
+    );
+  }
+  if (!drawTexture(name, color)) {
+    if (object.kind === 'tiny') {
+      arc(ctx, x, y, radius);
+      fill(ctx, light);
+    } else orb(s, x, y, radius, color);
+  }
+  drawTexture(name + '-overlay');
+}
+
 export function fruit(s: Scene) {
-  const { ctx, field, skin, map, time, data } = s;
-  const from = time - 120,
-    to = time + field.preempt;
-  const r = field.radius * 0.61;
+  const { ctx, field, map, time, replay } = s;
   rect(ctx, -8, catchLine, 528, 2, 1, '#ffffff47');
-  let budget = 1024;
-  for (const i of data.visible(from, to)) {
-    const o = map.objects[i]!;
-    const color = comboColor(s, i);
-    function drop(t: number, p: number, scale: number) {
-      if (t < from || t > to || --budget < 0) return;
-      const x = field.x(at(o, p)[0]);
-      const remaining = (t - time) / field.preempt;
-      const y = catchLine - remaining * catchLine;
-      ctx.globalAlpha = clamp(1 + (t - time) / 120) * clamp((1 - remaining) * 7);
-      if (s.hidden) ctx.globalAlpha *= clamp((remaining - 0.12) * 4);
-      const radius = scale * r;
-      const name = 'fruit-' + (scale < 1 ? 'drop' : ['pear', 'grapes', 'apple', 'orange'][i % 4]);
-      if (!sprite(ctx, skin.images[name], x, y, 2 * radius, 2 * radius, color)) {
-        if (scale < 1) {
-          arc(ctx, x, y, radius);
-          fill(ctx, scale < 0.25 ? light : color);
-          stroke(ctx, light, 1);
-        } else {
-          orb(s, x, y, radius, color);
-          ctx.beginPath();
-          ctx.ellipse(
-            x + radius * 0.29,
-            y - radius,
-            radius * 0.45,
-            radius * 0.2,
-            -0.56,
-            0,
-            Math.PI * 2,
-          );
-          fill(ctx, '#a8e892');
-        }
-      }
-      sprite(ctx, skin.images[name + '-overlay'], x, y, 2 * radius);
-    }
-    if (o.kind === 'spinner') {
-      // A shower is a time interval. The map doesn't supply exact banana positions.
-      ctx.globalAlpha = clamp(1 + (o.end - time) / 120);
-      const y = clamp(catchLine - ((o.time - time) * catchLine) / field.preempt, 0, catchLine - 25);
-      rect(ctx, 18, y - 11, 476, 22, 11, '#151b32db');
-      const p = clamp((time - o.time) / Math.max(1, o.end - o.time));
-      rect(ctx, 18, y - 11, 476 * (1 - p), 3, 1.5, '#ffdb70');
-      text(ctx, 'Banana shower', 256, y, 12);
-      sprite(ctx, skin.images['fruit-bananas'], 193, y, 17);
-      continue;
-    }
-    drop(o.time, 0, 1);
-    if (o.kind !== 'slider' || o.end <= o.time || o.spans < 1) continue;
-    const duration = (o.end - o.time) / o.spans;
-    const start = Math.max(0, Math.floor((from - o.time) / duration) - 1);
-    for (let span = start; span < o.spans && budget > 0; span++) {
-      const base = o.time + span * duration;
-      if (base > to) break;
-      const position = (u: number) => (span % 2 ? 1 - u : u);
-      let prev = 0;
-      for (let k = 0; k <= o.ticks.length && budget > 0; k++) {
-        const u = o.ticks[k] ?? 1;
-        const divisions = 2 ** Math.ceil(Math.log2(Math.max(1, ((u - prev) * duration) / 100)));
-        const step = (u - prev) / divisions;
-        if (step > 0) {
-          const first = Math.max(1, Math.ceil(((from - base) / duration - prev) / step));
-          for (let j = first; j < divisions && budget > 0; j++) {
-            const t = base + (prev + j * step) * duration;
-            if (t > to) break;
-            drop(t, position(prev + j * step), 0.15);
-          }
-        }
-        drop(base + u * duration, position(u), u === 1 ? 1 : 0.43);
-        prev = u;
-      }
-    }
+  const objects = catchObjects(map, replay);
+  if (!objects) return;
+  const from = catchIndex(objects, time - 250);
+  const end = Math.min(from + 1024, catchIndex(objects, time + field.preempt));
+  for (let i = end - 1; i >= from; --i) {
+    const object = objects[i]!;
+    if (object.time <= time && caught(object, replay, field)) continue;
+    const remaining = (object.time - time) / field.preempt;
+    const y = catchLine - remaining * 384;
+    ctx.globalAlpha = clamp(1 + (object.time - time) / 250);
+    if (s.hidden) ctx.globalAlpha *= clamp((remaining - 0.44) / 0.16);
+    drawCatchObject(s, object, object.x, y);
   }
   ctx.globalAlpha = 1;
 }
