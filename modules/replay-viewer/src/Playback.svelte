@@ -1,6 +1,7 @@
 <script lang="ts">
   import { observeSurface } from './render-size';
   import RenderQuality from './RenderQuality.svelte';
+  import PlayerFlag from './PlayerFlag.svelte';
   import {
     Button,
     Icon,
@@ -207,7 +208,10 @@
         if (!e.repeat) p.toggleAuto();
         break;
       case 'KeyM':
-        p.miss(e.shiftKey ? -1 : 1);
+        p.moveEvent(e.shiftKey ? -1 : 1, true);
+        break;
+      case 'KeyE':
+        p.moveEvent(e.shiftKey ? -1 : 1);
         break;
       case 'KeyB':
         p.bookmark('');
@@ -288,8 +292,14 @@
   {/snippet}
   {#snippet controls()}
     <Layout kind="row">
-      <Button variant="ghost" size="sm" disabled={!p.markers.length} onclick={() => p.miss(-1)}>
-        <Icon name="SkipBack" />Prev miss
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={!p.markers.length}
+        onclick={() => p.moveEvent(-1)}
+        title="Previous miss or break (Shift + E)"
+      >
+        <Icon name="SkipBack" />Prev event
       </Button>
       <Button
         variant="ghost"
@@ -312,8 +322,14 @@
       >
         <Icon name="StepForward" />
       </Button>
-      <Button variant="ghost" size="sm" disabled={!p.markers.length} onclick={() => p.miss(1)}>
-        Next miss<Icon name="SkipForward" />
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={!p.markers.length}
+        onclick={() => p.moveEvent(1)}
+        title="Next miss or break (E)"
+      >
+        Next event<Icon name="SkipForward" />
       </Button>
       <Text size="small">{stamp(p.time)} / {stamp(p.end, false)}</Text>
     </Layout>
@@ -405,6 +421,7 @@
         {/if}
       </Layout>
     </Layout>
+    <PlayerFlag {viewer} {replay} second={p.visibleSecond} />
     {#if replay.mode === 0 || replay.mode === 2 || p.layout === 'compare'}
       <Layout kind="compact">
         <Layout kind="between">
@@ -521,7 +538,8 @@
     </Layout>
     <Note>
       Space to play or pause · ← / → to seek · Shift to seek five seconds · V for Auto · M for next
-      miss · B to bookmark · [ and ] to set a loop · L to toggle it
+      miss · E for next miss or break (Shift to go back) · B to bookmark · [ and ] to set a loop · L
+      to toggle it
     </Note>
   </Layout>
 </Modal>

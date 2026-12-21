@@ -3,6 +3,8 @@ export type Replay = {
   auto?: boolean;
   hash: string;
   player: string;
+  playerId?: number;
+  playerIdInferred?: boolean;
   mode: number;
   mods: number;
   rate: number;
@@ -129,6 +131,9 @@ export type Attempt = {
   mods: number;
   modsDisplay: string;
   accuracy: number | null;
+  pp: number | null;
+  stars: number | null;
+  rawScore: number;
   combo: number;
   n300: number;
   n100: number;
@@ -178,7 +183,11 @@ export type MapChoice = {
   difficulty: string;
   installations: string[];
 };
+export type FlagTarget = 'preview' | { account: number } | { recording: string };
+export type FlagAction = 'read' | 'refresh' | { set: string | null } | { link: number | null };
+export type FlagRecord = { cached: string | null; manual: string | null; linked?: number | null };
 export type Viewer = {
+  playerFlag?: (target: FlagTarget, action: FlagAction) => Promise<FlagRecord>;
   closePopout?: (id: string, session: string) => Promise<void>;
   popout?: (id: string, session: string) => Promise<void>;
   maps: (filters: Search) => Promise<{ items: MapChoice[]; total: number }>;

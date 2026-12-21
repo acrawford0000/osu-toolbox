@@ -14,6 +14,8 @@ cargo tree --locked --workspace -d
 
 ## Decision rule
 
+For replay details, reuse `Profile::search_scoped_replays` for the current score projection and `Profile::replay_player` for account evidence. Never infer identity from an alias alone. Use `score_engine::player_flag` with the shared app directory for local flag reads, overrides, links and explicit public refresh. See the [replay guide](docs/replay-viewer.md#player-flags).
+
 1. Reuse an existing API. If it lacks a behavior, extend its owner and test all affected consumers. Keep client-specific differences behind adapters. Search tests and the exact input type even when names differ.
 2. If a gap remains, check the pinned upstream [Score Explorer source](https://github.com/acrawford0000/osu-score-explorer/tree/d4c00c27cd1f25ef6381ce60372a4c1c0f4d4a8c/src-tauri/src), then search GitHub, crates.io and docs.rs for an existing implementation. Follow the canonical repository, inspect the selected release, maintenance, tests, open data-loss or performance issues, license, notices, MSRV, platform support, enabled features and [RustSec advisories](https://rustsec.org/). Verify that the published artifact matches the code reviewed. Respect any user research limits.
 3. Test the smallest non-writing example against known-good, empty, malformed, truncated and oversized synthetic inputs. Measure release-mode time and peak memory on identical inputs. Record the API, version or revision, evidence, alternatives and gap in the issue or PR. Prefer a maintained dependency with a thin typed adapter. Write a new parser only after documenting why available options fail.

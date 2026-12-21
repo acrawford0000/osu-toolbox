@@ -16,7 +16,7 @@
     children,
   }: {
     compact?: boolean;
-    spacedMetrics?: boolean;
+    spacedMetrics?: boolean | 'wide';
     src?: string;
     heading: string;
     byline?: string;
@@ -36,8 +36,12 @@
     class={[
       'grid min-w-0 items-center gap-x-3 gap-y-2.5',
       compact
-        ? 'grid-cols-1 px-3.5 py-3.5 @min-[34rem]:grid-cols-[minmax(0,1fr)_auto] @min-[60rem]:grid-cols-[minmax(0,1fr)_auto_auto]'
+        ? 'grid-cols-1 px-3.5 py-3.5 @min-[34rem]:grid-cols-[minmax(0,1fr)_auto]'
         : 'grid-cols-[minmax(0,1fr)_auto] p-2.5',
+      compact &&
+        (spacedMetrics === 'wide'
+          ? '@min-[72rem]:grid-cols-[minmax(0,1fr)_auto_auto]'
+          : '@min-[60rem]:grid-cols-[minmax(0,1fr)_auto_auto]'),
       !compact &&
         metrics &&
         '@min-[40rem]:grid-cols-[minmax(0,1fr)_auto_auto] @min-[44rem]:gap-x-5',
@@ -46,7 +50,10 @@
     <div
       class={[
         'relative flex min-w-0 items-center gap-3',
-        compact && 'col-span-full @min-[60rem]:col-span-1',
+        compact &&
+          (spacedMetrics === 'wide'
+            ? 'col-span-full @min-[72rem]:col-span-1'
+            : 'col-span-full @min-[60rem]:col-span-1'),
         !compact && metrics && 'col-span-full @min-[40rem]:col-span-1',
       ]}
     >

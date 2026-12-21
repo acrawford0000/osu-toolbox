@@ -1,6 +1,7 @@
 //! Query the committed score history before checking recording availability.
 use super::{
-    ReadBudget, ReplayAttempt, files_for_score, loose, media_stamp, metadata, playback_records,
+    ReadBudget, ReplayAttempt, ReplayPlayer, files_for_score, loose, media_stamp, metadata,
+    playback_records,
 };
 use crate::{Error, Profile, collections::sql, sources};
 use rusqlite::{Connection, functions::FunctionFlags, params};
@@ -270,20 +271,16 @@ impl Profile {
                     .filter(|s| kind.is_none_or(|k| s.kind == k))
                     .any(|s| stale_source(&db, s));
         let mut rows = Vec::with_capacity(PAGE);
+        let lazer = crate::calculators::selected(&db) == "lazer";
         let mut export_count = 0;
         let mut seen = HashSet::new();
-        for row in exports
-            .rows
-            .iter()
-            .filter(|e| {
-                filter.matches(e)
-                    && members
-                        .as_ref()
-                        .is_none_or(|m| contains(m, &e.attempt.hash))
-                    && seen.insert((&e.attempt.source, e.identity))
-            })
-            .map(|e| &e.attempt)
-        {
+        for export in exports.rows.iter().filter(|e| {
+            filter.matches(e)
+                && members
+                    .as_ref()
+                    .is_none_or(|m| contains(m, &e.attempt.hash))
+                && seen.insert((&e.attempt.source, e.identity))
+        }) {
             if export_count >= offset {
                 if rows.len() == PAGE {
                     return Ok(ReplaySearchPage {
@@ -294,7 +291,14 @@ impl Profile {
                         revision,
                     });
                 }
-                rows.push(row.clone());
+                let mut row = export.attempt.clone();
+                if let Some(mut play) = exported_play(&db, &row)? {
+                    crate::calculators::project_play(&db, &mut play, lazer)?;
+                    row.pp = play.pp;
+                    row.stars = play.stars;
+                    row.accuracy = play.accuracy.or(row.accuracy);
+                }
+                rows.push(row);
             }
             export_count += 1;
         }
@@ -310,6 +314,7 @@ impl Profile {
         let next = search_history(
             &db,
             &sources,
+            lazer,
             filter,
             members,
             offset.saturating_sub(export_count),
@@ -396,9 +401,249 @@ fn stale_source(db: &Connection, source: &sources::GameSource) -> bool {
     })
 }
 
+/// Export IDs identify files. Attribute stats only to a single matching play,
+/// keeping its recording ID, client and file availability independent.
+fn exported_play(
+    db: &Connection,
+    replay: &ReplayAttempt,
+) -> Result<Option<crate::library::Score>, Error> {
+    Ok(matching_play(db, ReplayIdentity::from(replay), false)?.canonical)
+}
+
+struct ReplayIdentity<'a> {
+    hash: &'a str,
+    mode: u8,
+    player: &'a str,
+    date: &'a str,
+    mods: u32,
+    raw_score: u64,
+    combo: u32,
+    hits: osu_scores::Hits,
+}
+
+impl<'a> From<&'a ReplayAttempt> for ReplayIdentity<'a> {
+    fn from(replay: &'a ReplayAttempt) -> Self {
+        Self {
+            hash: &replay.hash,
+            mode: replay.mode,
+            player: &replay.player,
+            date: &replay.date,
+            mods: replay.mods,
+            raw_score: replay.raw_score.into(),
+            combo: replay.combo,
+            hits: osu_scores::Hits {
+                n300: replay.n300,
+                n100: replay.n100,
+                n50: replay.n50,
+                n_geki: replay.n_geki,
+                n_katu: replay.n_katu,
+                misses: replay.misses,
+            },
+        }
+    }
+}
+
+impl<'a> From<&'a osu_replay::Replay> for ReplayIdentity<'a> {
+    fn from(replay: &'a osu_replay::Replay) -> Self {
+        Self {
+            hash: &replay.hash,
+            mode: replay.mode,
+            player: &replay.player,
+            date: &replay.date,
+            mods: replay.mods,
+            raw_score: replay.score,
+            combo: replay.combo,
+            hits: replay.hits,
+        }
+    }
+}
+
+#[derive(Default)]
+struct MatchingPlay {
+    canonical: Option<crate::library::Score>,
+    confirmed_account: AccountEvidence,
+    inferred_account: AccountEvidence,
+}
+
+#[derive(Default)]
+enum AccountEvidence {
+    #[default]
+    Absent,
+    Match(u64),
+    Conflict,
+}
+
+impl AccountEvidence {
+    fn add(&mut self, id: u64) {
+        match *self {
+            Self::Absent => *self = Self::Match(id),
+            Self::Match(previous) if id != previous => *self = Self::Conflict,
+            _ => {}
+        }
+    }
+}
+
+fn matching_play(
+    db: &Connection,
+    replay: ReplayIdentity<'_>,
+    include_account: bool,
+) -> Result<MatchingPlay, Error> {
+    use chrono::{DateTime, TimeDelta};
+    const LIMIT: u32 = 32;
+    let Ok(time) = DateTime::parse_from_rfc3339(replay.date) else {
+        return Ok(MatchingPlay::default());
+    };
+    // Both importers store UTC, with either Z or +00:00 and varying precision.
+    // Use the existing date index, including both sides of a second boundary.
+    let prefix = |seconds| {
+        time.checked_add_signed(TimeDelta::seconds(seconds))
+            .map(|t| t.format("%Y-%m-%dT%H:%M:%S").to_string())
+    };
+    let (Some(start), Some(end)) = (prefix(-1), prefix(2)) else {
+        return Ok(MatchingPlay::default());
+    };
+    let mut query = db
+        .prepare_cached(
+            "SELECT s.id,s.data,link.canonical_id FROM scores s
+         LEFT JOIN score_links link ON link.alias_id=s.id
+         WHERE json_extract(s.data,'$.date')>=?1 AND json_extract(s.data,'$.date')<?2
+         LIMIT ?3",
+        )
+        .map_err(sql)?;
+    let mut candidates = query.query(params![start, end, LIMIT + 1]).map_err(sql)?;
+    let mut canonical_id = None;
+    let mut multiple_groups = false;
+    let mut matched = MatchingPlay::default();
+    for i in 0..=LIMIT {
+        let Some(row) = candidates.next().map_err(sql)? else {
+            break;
+        };
+        if i == LIMIT {
+            return Ok(MatchingPlay::default());
+        }
+        let data: String = row.get(1).map_err(sql)?;
+        let Ok(mut play) = serde_json::from_str::<crate::library::Score>(&data) else {
+            return Ok(MatchingPlay::default());
+        };
+        if play.map_hash.len() == 64 {
+            Profile::project_revisions(db, std::slice::from_mut(&mut play))?;
+        }
+        if !replay.hash.eq_ignore_ascii_case(&play.map_hash)
+            || replay.mode != play.mode
+            || replay.player.is_empty()
+            || replay.player != play.player
+            || replay.mods != play.mods
+            || replay.raw_score != u64::from(play.raw_score)
+            || replay.combo != play.combo
+            || replay.hits.n300 != play.n300
+            || replay.hits.n100 != play.n100
+            || replay.hits.n50 != play.n50
+            || replay.hits.misses != play.misses
+            || (play.mode == 3 && replay.hits.n_geki != play.n_geki)
+            || (matches!(play.mode, 2 | 3) && replay.hits.n_katu != play.n_katu)
+            || !DateTime::parse_from_rfc3339(&play.date)
+                .is_ok_and(|date| date.timestamp_millis().abs_diff(time.timestamp_millis()) <= 1)
+        {
+            continue;
+        }
+        let id: String = row.get(0).map_err(sql)?;
+        let linked: Option<String> = row.get(2).map_err(sql)?;
+        if play.id != id {
+            return Ok(MatchingPlay::default());
+        }
+        let target = linked.as_deref().unwrap_or(&id);
+        multiple_groups |= canonical_id.as_deref().is_some_and(|prior| prior != target);
+        if canonical_id.is_none() {
+            canonical_id = Some(target.to_owned());
+        }
+        if include_account && let Some(account) = recorded_account(db, &play, time) {
+            if account.inferred {
+                matched.inferred_account.add(account.id);
+            } else {
+                matched.confirmed_account.add(account.id);
+            }
+        }
+        // A dangling or mismatched alias cannot supply stats for its target.
+        if linked.is_none() {
+            matched.canonical = Some(play);
+        }
+    }
+    if multiple_groups {
+        matched.canonical = None;
+    }
+    Ok(matched)
+}
+
+fn recorded_account(
+    db: &Connection,
+    play: &crate::library::Score,
+    time: chrono::DateTime<chrono::FixedOffset>,
+) -> Option<ReplayPlayer> {
+    let id = play
+        .player_id
+        .filter(|id| (2..=i32::MAX as u64).contains(id))?;
+    let inferred = !play.gameplay_lazer && play.solo_online_id.is_none();
+    if inferred {
+        // Older lazer imports could have assigned the current owner of a
+        // username. Honor evidence that the account did not exist then.
+        let joined = metadata(db, &format!("player_profile:{id}"))
+            .and_then(|json| serde_json::from_str::<crate::player_profiles::Profile>(&json).ok())
+            .filter(|profile| profile.id == id)
+            .and_then(|profile| chrono::DateTime::parse_from_rfc3339(&profile.joined).ok());
+        if joined.is_some_and(|joined| time < joined) {
+            return None;
+        }
+    }
+    Some(ReplayPlayer { id, inferred })
+}
+
+impl Profile {
+    /// Identify the player of a decoded recording from its lazer details or
+    /// the exact matching play in an existing shared history. This never looks
+    /// up a username, consults manual grouping or writes the score library.
+    ///
+    /// # Errors
+    /// Returns an error if the shared history exists but cannot be read safely.
+    pub fn replay_player(
+        shared: &Path,
+        replay: &osu_replay::Replay,
+    ) -> Result<Option<ReplayPlayer>, Error> {
+        let recorded = replay.recorded_player_id().map(|id| ReplayPlayer {
+            id,
+            inferred: false,
+        });
+        let Some(mut reader) = Self::suite_reader(shared)? else {
+            return Ok(recorded);
+        };
+        let db = reader.transaction().map_err(sql)?;
+        let matched = matching_play(&db, replay.into(), true)?;
+        // The replay's own account and the exact independently identified play
+        // are stronger evidence than a legacy Realm username association.
+        let confirmed = match matched.confirmed_account {
+            AccountEvidence::Conflict => return Ok(None),
+            AccountEvidence::Match(id) if recorded.is_some_and(|file| file.id != id) => {
+                return Ok(None);
+            }
+            AccountEvidence::Match(id) => Some(ReplayPlayer {
+                id,
+                inferred: false,
+            }),
+            AccountEvidence::Absent => None,
+        };
+        if recorded.is_some() || matched.canonical.is_none() {
+            return Ok(recorded);
+        }
+        Ok(confirmed.or(match matched.inferred_account {
+            AccountEvidence::Match(id) => Some(ReplayPlayer { id, inferred: true }),
+            AccountEvidence::Conflict | AccountEvidence::Absent => None,
+        }))
+    }
+}
+
 fn search_history(
     db: &Connection,
     sources: &[sources::GameSource],
+    lazer: bool,
     filter: Filter<'_>,
     members: Option<Vec<u8>>,
     offset: usize,
@@ -503,7 +748,7 @@ fn search_history(
             &mut budget,
             &mut probe_bytes,
         )? {
-            let mut entry = ReplayAttempt::from(records.swap_remove(0));
+            let mut entry = ReplayAttempt::from_score(db, records.swap_remove(0), lazer)?;
             entry.source = source;
             output.push(entry);
         } else if budget.exhausted() || probe_bytes == 0 {

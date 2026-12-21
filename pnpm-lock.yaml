@@ -285,6 +285,9 @@ importers:
       '@tauri-apps/api':
         specifier: 2.13.0
         version: 2.13.0
+      country-flag-icons:
+        specifier: 1.6.20
+        version: 1.6.20
       svelte:
         specifier: 'catalog:'
         version: 5.61.0
@@ -796,6 +799,9 @@ packages:
   commander@14.0.3:
     resolution: {integrity: sha512-H+y0Jo/T1RZ9qPP4Eh1pkcQcLRglraJaSLoyOtHxu6AapkjWVCy2Sit1QQ4x3Dng8qDlSsZEet7g5Pq06MvTgw==}
     engines: {node: '>=20'}
+
+  country-flag-icons@1.6.20:
+    resolution: {integrity: sha512-py8JiEKzjhYw6HPJ0L7SxLgCYim36UPRTZX43/kqGueUCZLSvnrqAiwW8HtQibur7mdkFQUkjOgdK+o/9FBtaw==}
 
   dequal@2.0.3:
     resolution: {integrity: sha512-0je+qPKHEMohvfRTCEo3CrPG6cAzAYgmzKyxRiYSSDkS6eGJdyVJm7WaYA5ECaAD9wLB2T4EEeymA5aFVcYXCA==}
@@ -1407,6 +1413,8 @@ snapshots:
   cn@0.3.3: {}
 
   commander@14.0.3: {}
+
+  country-flag-icons@1.6.20: {}
 
   dequal@2.0.3: {}
 

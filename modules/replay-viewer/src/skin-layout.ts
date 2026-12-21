@@ -113,6 +113,7 @@ const knownDrawables = new Set([
   'BeatmapAttributeText',
   'PlayerName',
   'PlayerAvatar',
+  'PlayerFlag',
   'LegacyHealthDisplay',
   'DefaultHealthDisplay',
   'ArgonHealthDisplay',

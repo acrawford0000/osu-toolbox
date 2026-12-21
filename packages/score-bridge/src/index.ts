@@ -140,6 +140,9 @@ import { listen } from '@tauri-apps/api/event';
 // Search data and parsers stay shared, even when both players are open.
 function replayBridge(studio: boolean): Viewer {
   return {
+    playerFlag: isTauri()
+      ? (target, action) => invoke('viewer_player_flag', { target, action })
+      : undefined,
     closePopout: async (id, session) => {
       if (isTauri()) return invoke<void>('close_preview_window', { id, session });
     },

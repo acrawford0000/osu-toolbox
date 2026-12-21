@@ -122,6 +122,8 @@ Use `ConnectionGraph` for a selected item and its strongest relationships. Give 
 
 ## Replay and media controls
 
+For compact `MediaRow` results with multiple score columns, use `spacedMetrics="wide"` to stack statistics under the media description when available width is tight. Use the default spacing for simple media lists. Replay markers have separate rows for misses and breaks. Keep the event labels and seek targets available in both timeline sizes.
+
 Use `ReplayWorkspace` for an interactive canvas paired with a persistent time range, markers, transport actions and optional inspection or comparison panes. Event selection remains independent of the playhead. The module supplies frames, seek policy, labels and domain actions. Use `MediaControl` for volume, size and color controls with an accessible name and visible value. Use `compactColor` for small player swatches without desktop sampling. Keep the fuller sampler for skin assets. Use `editable` for percentage sliders that also accept a typed value. In compact timelines keep the same seek range, miss actions and keyboard behavior. Group compared inputs by channel with A above B and grow the timeline to fit all rows. See Playback and timeline controls in the Patterns showcase.
 
 ### Asset editing

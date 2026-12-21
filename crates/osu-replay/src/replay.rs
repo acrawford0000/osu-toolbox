@@ -52,6 +52,42 @@ pub struct Replay {
     pub frames: Vec<(f64, f32, f32, u32)>,
 }
 
+impl Replay {
+    /// Numeric account recorded in lazer's replay details, when present.
+    /// Legacy replays and guest accounts may not identify an account.
+    pub fn recorded_player_id(&self) -> Option<u64> {
+        self.lazer.as_ref().and_then(recorded_player_id)
+    }
+}
+
+fn recorded_player_id(details: &Value) -> Option<u64> {
+    // LegacyReplaySoloScoreInfo stores a signed 32-bit user_id. Its online_id
+    // identifies the score and must never be substituted for the player.
+    let id = details.get("user_id")?.as_u64()?;
+    (2..=i32::MAX as u64).contains(&id).then_some(id)
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_valid_lazer_user_id_identifies_the_player() {
+    use serde_json::json;
+    assert_eq!(
+        recorded_player_id(&json!({"user_id": 42, "online_id": 99})),
+        Some(42)
+    );
+    assert_eq!(recorded_player_id(&json!({"online_id": 99})), None);
+    for invalid in [
+        json!(-1),
+        json!(0),
+        json!(1),
+        json!("42"),
+        json!(42.5),
+        json!(2_147_483_648_u64),
+    ] {
+        assert_eq!(recorded_player_id(&json!({"user_id": invalid})), None);
+    }
+}
+
 /// Decode the score and both compressed sections of one replay.
 ///
 /// # Examples

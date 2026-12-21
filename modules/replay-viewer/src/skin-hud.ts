@@ -5,6 +5,7 @@ import { analysisFor } from './review.ts';
 import { points, windows } from './windows.ts';
 import { rateAt } from './clock.ts';
 import { animated, skinImage } from './skin.ts';
+import { drawFlag } from './flags.ts';
 import {
   beatmapText,
   assetName,
@@ -643,6 +644,10 @@ function local(
       name === 'PlayerName' ? replay.player : string(d.settings.text),
       player ? 30 : 26,
     );
+  } else if (name === 'PlayerFlag') {
+    const width = d.width ?? 40;
+    const height = d.height ?? width / 1.4;
+    drawFlag(ctx, replay, -d.origin[0] * width, -d.origin[1] * height, width, height);
   } else if (name === 'PlayerAvatar') {
     const size = d.width ?? 48;
     const radius = clamp(finite(d.settings.corner_radius, 0.25), 0, 0.5) * size;

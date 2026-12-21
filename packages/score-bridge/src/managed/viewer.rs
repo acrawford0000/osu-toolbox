@@ -15,7 +15,7 @@ use super::{
 };
 use maps::Located;
 use osu_replay::{Beatmap, Replay};
-use score_engine::{Profile, ReplayAttempt, ReplayDownloadError};
+use score_engine::{Profile, ReplayAttempt, ReplayDownloadError, ReplayPlayer};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -182,8 +182,19 @@ pub enum MediaKind {
 
 #[derive(Serialize)]
 struct Playback {
-    replay: Replay,
+    replay: PlaybackReplay,
     beatmap: Option<Beatmap>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PlaybackReplay {
+    #[serde(flatten)]
+    recording: Replay,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    player_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    player_id_inferred: Option<bool>,
 }
 
 // Build the JSON response on the blocking worker and stop serializing at the
@@ -386,6 +397,18 @@ fn playback(
     let cancelled = || state.viewer.stale(generation);
     let replay = osu_replay::decode_with_cancel(&bytes, cancelled).map_err(decode_error)?;
     drop(bytes);
+    if cancelled() {
+        return Err(CANCELLED);
+    }
+    let player = home
+        .map(|home| Profile::replay_player(&shared_home(home), &replay))
+        .and_then(Result::ok)
+        .unwrap_or_else(|| {
+            replay.recorded_player_id().map(|id| ReplayPlayer {
+                id,
+                inferred: false,
+            })
+        });
     // Selected files work without a profile. A stale grant, inaccessible
     // catalog or missing installation leaves Locate beatmap available.
     let located = state.viewer.located(&replay.hash)?;
@@ -401,7 +424,14 @@ fn playback(
     if cancelled() {
         return Err(CANCELLED);
     }
-    let response = json(&Playback { replay, beatmap })?;
+    let response = json(&Playback {
+        replay: PlaybackReplay {
+            recording: replay,
+            player_id: player.map(|player| player.id),
+            player_id_inferred: player.filter(|player| player.inferred).map(|_| true),
+        },
+        beatmap,
+    })?;
     if cancelled() {
         return Err(CANCELLED);
     }
@@ -887,6 +917,42 @@ mod tests {
         data.extend(frames);
         data.extend(0_u64.to_le_bytes());
         data
+    }
+
+    #[test]
+    fn playback_serializes_optional_account_with_the_recording()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let hash = "0123456789abcdef0123456789abcdef";
+        let replay = osu_replay::decode(&recording(hash))?;
+        for (player_id, player_id_inferred) in
+            [(Some(42), Some(true)), (Some(42), None), (None, None)]
+        {
+            let response = json(&Playback {
+                replay: PlaybackReplay {
+                    recording: replay.clone(),
+                    player_id,
+                    player_id_inferred,
+                },
+                beatmap: None,
+            })?;
+            let value: serde_json::Value = response.body()?.deserialize()?;
+            assert_eq!(value["replay"]["hash"], hash);
+            assert!(value["replay"]["frames"][1].is_array());
+            assert_eq!(
+                value["replay"]
+                    .get("playerId")
+                    .and_then(serde_json::Value::as_u64),
+                player_id
+            );
+            assert_eq!(
+                value["replay"]
+                    .get("playerIdInferred")
+                    .and_then(serde_json::Value::as_bool),
+                player_id_inferred
+            );
+            assert!(value.get("playerId").is_none());
+        }
+        Ok(())
     }
 
     #[test]

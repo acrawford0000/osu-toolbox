@@ -25,6 +25,7 @@ async function open(
   await page.addInitScript(
     ({ replay, beatmap, missingMap, score, audio, local, mode, shortFirst }) => {
       beatmap.mode = replay.mode = mode;
+      Object.assign(replay, { playerId: 42 });
       // Two consecutive misses should share one clickable target in the compact bar.
       if (mode === 1) replay.frames = replay.frames.filter(([time]) => time !== 38625);
       let opened = 0,
@@ -33,6 +34,8 @@ async function open(
       const second = {
         ...replay,
         player: 'Kira',
+        playerId: 43,
+        playerIdInferred: true,
         lazer: null,
         mods: 64,
         rate: 1.5,
@@ -74,6 +77,23 @@ async function open(
           ) {
             calls.push(command + (args.kind ? '/' + args.kind : ''));
             switch (command) {
+              case 'viewer_player_flag': {
+                const { target, action } = args as {
+                  target: unknown;
+                  action: 'refresh' | 'read' | { set: string | null } | { link: number | null };
+                };
+                const key = 'test-flag-' + JSON.stringify(target);
+                const data = JSON.parse(localStorage.getItem(key) ?? '{}');
+                if (action === 'refresh') {
+                  if (data.cached) throw Error('Offline. Saved country unchanged.');
+                  data.cached = 'GB';
+                } else if (action !== 'read') {
+                  if ('set' in action) data.manual = action.set;
+                  else data.linked = action.link;
+                }
+                if (action !== 'read') localStorage.setItem(key, JSON.stringify(data));
+                return data;
+              }
               case 'plugin:event|listen':
                 if (args.event === 'viewer-drop') {
                   Reflect.set(window, 'dropFile', (payload: unknown) =>
@@ -179,7 +199,29 @@ async function open(
                   difficulty: beatmap.version,
                   modsDisplay: 'DT',
                   source: 'lazer',
+                  rawScore: 679355,
+                  accuracy: 97.43965,
+                  pp: 300.27188,
+                  stars: 6.923,
                 };
+                if (args.query === 'stats') {
+                  return {
+                    rows: [
+                      { ...row, filename: 'matched.osr' },
+                      { ...row, id: 'zero', pp: 0, accuracy: 0, rawScore: 0 },
+                      {
+                        ...row,
+                        id: 'unmatched',
+                        filename: 'loose.osr',
+                        pp: null,
+                        stars: null,
+                        accuracy: null,
+                      },
+                    ],
+                    next: null,
+                    unavailable: false,
+                  };
+                }
                 if (args.filters?.mapset) {
                   if (args.hash || args.filters.mapset !== replay.hash || args.mode !== replay.mode)
                     throw Error('Wrong mapset scope');
@@ -261,6 +303,14 @@ async function open(
               case 'close_preview_window':
                 return;
               case 'viewer_media':
+                if (args.kind === 'background') {
+                  return Uint8Array.from(
+                    atob(
+                      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nm9sAAAAASUVORK5CYII=',
+                    ),
+                    (c) => c.charCodeAt(0),
+                  ).buffer;
+                }
                 if (audio && args.kind === 'audio') {
                   const pcm = new Uint8Array(8044);
                   const v = new DataView(pcm.buffer);
@@ -369,6 +419,76 @@ async function open(
 }
 
 for (const host of ['toolbox', 'standalone'] as const) {
+  test(
+    host + ' · player flag survives offline reopening and keeps overrides separate',
+    async ({ page }) => {
+      await open(page, host);
+      await button(page, 'Viewer options').click();
+      const select = page.getByLabel('Flag country');
+      await button(page, 'Get flag from osu!').click();
+      await expect(select.locator('option:checked')).toContainText('United Kingdom');
+      await select.selectOption('JP');
+      await expect(select).toHaveValue('JP');
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => JSON.parse(localStorage.getItem('test-flag-{"account":42}') ?? '{}').manual,
+          ),
+        )
+        .toBe('JP');
+      await page.reload();
+      await button(page, 'Open replay').click();
+      await button(page, 'Viewer options').click();
+      await expect(select).toHaveValue('JP');
+      await button(page, 'Refresh from osu!').click();
+      await expect(page.getByText('Offline. Saved country unchanged.')).toBeVisible();
+      await expect(select).toHaveValue('JP');
+      await select.selectOption('');
+      await expect(select.locator('option:checked')).toContainText('United Kingdom');
+    },
+  );
+  test(
+    host + ' · replay cards distinguish unavailable stats, reuse covers and preserve zero',
+    async ({ page }) => {
+      await open(page, host);
+      await button(page, 'Search replays').click();
+      const search = page.getByRole('searchbox', { name: 'Search replays' });
+      const results = page.getByRole('region', { name: 'Search results' });
+      await expect(results.locator('article img')).toHaveCount(1);
+      const backgrounds = async () =>
+        (await recordedCalls(page)).filter((c) => c === 'viewer_media/background').length;
+      const before = await backgrounds();
+      await search.fill('stats');
+      const cards = results.getByRole('article');
+      await expect(cards).toHaveCount(3);
+      await expect(results.locator('article img')).toHaveCount(3);
+      expect(await backgrounds()).toBe(before + 1);
+      const sources = await results
+        .locator('article img')
+        .evaluateAll((images) => images.map((img) => img.getAttribute('src')));
+      expect(new Set(sources).size).toBe(1);
+      for (const text of ['Exported file', '300.3 pp', '97.44%', '6.92', '679,355'])
+        await expect(cards.nth(0)).toContainText(text);
+      for (const text of ['Score history', '0.0 pp', '0.00%'])
+        await expect(cards.nth(1)).toContainText(text);
+      await expect(cards.nth(2)).toContainText('PP unavailable');
+      await expect(cards.nth(2)).not.toContainText('0.0 pp');
+      await expect(cards.nth(2)).not.toContainText('★');
+      await search.fill('none');
+      await expect(cards).toHaveCount(0);
+      await expect
+        .poll(() =>
+          page.evaluate(async (url) => {
+            try {
+              return (await fetch(url!)).ok;
+            } catch {
+              return false;
+            }
+          }, sources[0]),
+        )
+        .toBe(false);
+    },
+  );
   test(
     host + ' · add replay B from search and compare a different difficulty on one clock',
     async ({ page }) => {
@@ -529,10 +649,10 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await page.getByLabel('Game client').selectOption('lazer');
       await page.getByLabel('Mode', { exact: true }).selectOption('0');
       await page.getByLabel('Recordings', { exact: true }).selectOption('history');
-      await expect(page.getByText('Kinu – Past A', { exact: true })).toBeVisible();
+      await expect(page.getByText('Past A – Kinu', { exact: true })).toBeVisible();
       await expect(page.getByText(/Some recordings may be missing/)).toBeVisible();
       await button(page, 'Next').click();
-      await expect(page.getByText('Kinu – Past B', { exact: true })).toBeVisible();
+      await expect(page.getByText('Past B – Kinu', { exact: true })).toBeVisible();
       await button(page, 'Previous').click();
       await page.getByRole('button', { name: /Watch Kinu – Past A/ }).click();
       await expect(page.getByText(/Played by Kira/)).toBeVisible();
@@ -617,17 +737,32 @@ for (const host of ['toolbox', 'standalone'] as const) {
     );
     await expect(inspector).toBeVisible();
     await position.fill('84375');
-    await expect(inspector.getByText('Miss 2 of 3')).toBeVisible();
-    await expect(inspector.getByText(/375 ms ahead/)).toBeVisible();
+    await expect(inspector.getByText('Slider break', { exact: true })).toBeVisible();
+    await expect(inspector.getByText(/225 ms ahead/)).toBeVisible();
+    await expect(inspector.getByRole('button', { name: /Miss 2 ·/ })).toBeVisible();
+    await expect(inspector.getByRole('button', { name: 'All' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     await expect(inspector.getByRole('button', { name: 'K1' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
     await expect(inspector.getByText('X 181 · Y 206', { exact: true })).toBeVisible();
     await snapshot(page, host, 'A');
+    const issueMarker = page
+      .getByRole('region', { name: 'Replay timeline' })
+      .getByRole('button', { name: /^Estimated slider break/ });
+    await expect(issueMarker).toBeVisible();
+    await button(page, 'Collapse timeline').click();
+    await issueMarker.click();
+    await expect(position).toHaveValue('84600');
+    await button(page, 'Expand timeline').click();
+    await position.fill('84375');
     await button(page, 'Breaks').click();
     await expect(inspector.getByText(/Slider break · 01:24.600/)).toBeVisible();
     await button(page, 'Misses').click();
+    await expect(inspector.getByText('Miss 2 of 3')).toBeVisible();
     await button(page, 'Close inspector').click();
     await expect(inspector).toHaveCount(0);
     await expect(position).toHaveValue('84375');
@@ -638,9 +773,9 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await expect(position).toHaveValue('84375');
     await button(page, 'Inspector').click();
     await button(page, 'Jump to event').click();
-    await expect(position).toHaveValue('84750');
+    await expect(position).toHaveValue('84600');
     await button(page, 'Loop section').click();
-    await expect(position).toHaveValue('83250');
+    await expect(position).toHaveValue('83100');
     await expect(button(page, 'Loop on')).toHaveAttribute('aria-pressed', 'true');
     await position.fill('84375');
     await button(page, 'Compare').click();
@@ -880,7 +1015,7 @@ test('a completed export index resets the page and manual refresh runs once', as
   await page.getByRole('searchbox', { name: 'Search replays' }).fill('inventory');
   await expect(page.getByText(/Finding exported files/)).toBeVisible();
   await button(page, 'Next').click();
-  await expect(page.getByText('Kinu – Signed export')).toBeVisible();
+  await expect(page.getByText('Signed export – Kinu')).toBeVisible();
   await expect(page.getByText(/Finding exported files/)).toHaveCount(0);
   await button(page, 'Refresh').click();
   await expect
@@ -1018,6 +1153,8 @@ for (const [mode, grades] of [
         .locator('option[value=saved]');
       await expect(option).toContainText(grades[0]!);
       await expect(option).toContainText('Highest combo 512×');
+      await expect(option).toContainText('300.3 pp');
+      await expect(option).toContainText('97.44%');
     },
   );
 }
@@ -1129,6 +1266,22 @@ for (const [mode, name] of ['standard', 'taiko', 'catch', 'mania'].entries()) {
     },
   );
 }
+test('A linked replay can seek to the same slider break as the main timeline', async ({ page }) => {
+  await open(page, 'toolbox');
+  await button(page, 'Linked windows (0)').click();
+  const popup = page.waitForEvent('popup');
+  await button(page, 'Pop out replay').click();
+  const child = await popup;
+  const events = child.getByRole('region', { name: 'Replay events' });
+  await events.getByRole('button', { name: 'Slider break · 01:24.600' }).click();
+  await expect(seek(page)).toHaveValue('84600');
+  await expect(events.getByRole('button', { name: 'Slider break · 01:24.600' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await child.close();
+});
+
 test('Two linked replay windows follow their own slots through swap, hide and removal', async ({
   page,
 }) => {

@@ -6,7 +6,7 @@ mod queue;
 #[cfg(test)]
 #[path = "calculators_tests.rs"]
 mod tests;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::de::DeserializeSeed;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -34,8 +34,11 @@ pub(crate) struct Cached {
     status: String,
 }
 fn input(s: &Score, extra: Option<&str>) -> Result<String, String> {
+    input_for_revision(s, &s.map_hash, extra)
+}
+fn input_for_revision(s: &Score, map_hash: &str, extra: Option<&str>) -> Result<String, String> {
     osu_scores::CalculationInput {
-        map_hash: &s.map_hash,
+        map_hash,
         mode: s.mode.try_into().map_err(str::to_string)?,
         mods: s.mods,
         mods_json: &s.mods_json,
@@ -93,6 +96,48 @@ fn apply_result<const BROWSER: bool>(s: &mut Score, cached: Option<&Cached>) {
             .unwrap_or_else(|| "Lazer calculation pending; exact installed map required".into());
     }
 }
+fn matching_cache(row: &rusqlite::Row<'_>, current: &str) -> Option<Cached> {
+    let key = row.get_ref("input_key").ok()?.as_str().ok()?;
+    if key != current {
+        return None;
+    }
+    serde_json::from_str(row.get_ref("result_data").ok()?.as_str().ok()?).ok()
+}
+
+/// Indexed counterpart to the library projection for small pages of visible plays.
+/// Playback resolves a store SHA into an MD5, but the calculation key must retain
+/// the original hash and native mod settings used at import.
+pub(crate) fn project_play(
+    db: &Connection,
+    score: &mut Score,
+    lazer: bool,
+) -> Result<(), crate::Error> {
+    if !lazer {
+        score.discard_stale_calculation();
+        return Ok(());
+    }
+    let mut query = db
+        .prepare_cached(
+            "SELECT json_extract(s.data,'$.mapHash'),r.input_key,r.data AS result_data,m.data
+         FROM calculator_results r JOIN scores s ON s.id=r.score_id
+         LEFT JOIN metadata m ON m.key='lazer-input:' || r.score_id
+         WHERE r.score_id=?1 AND r.engine=?2",
+        )
+        .map_err(crate::collections::sql)?;
+    let value = query
+        .query_row(params![score.id, ENGINE], |row| {
+            let revision: String = row.get(0)?;
+            let native: Option<String> = row.get(3)?;
+            Ok(input_for_revision(score, &revision, native.as_deref())
+                .ok()
+                .and_then(|key| matching_cache(row, &key)))
+        })
+        .optional()
+        .map_err(crate::collections::sql)?;
+    apply_result::<true>(score, value.flatten().as_ref());
+    Ok(())
+}
+
 /// Stream results in storage order to avoid random disk reads. The in-memory
 /// scores are already sorted and unique, so a binary search replaces a second
 /// index of every cached PP result and its custom mod inputs.
@@ -106,7 +151,7 @@ pub(crate) fn project_in_id_order<const BROWSER: bool>(
     debug_assert!(scores.is_sorted_by(|a, b| a.id < b.id));
     let mut q = c
         .prepare(
-            "SELECT r.score_id,r.input_key,r.data,m.data
+            "SELECT r.score_id,r.input_key,r.data AS result_data,m.data
          FROM calculator_results AS r NOT INDEXED
          LEFT JOIN metadata AS m ON m.key = 'lazer-input:' || r.score_id
          WHERE r.engine=?1",
@@ -121,12 +166,7 @@ pub(crate) fn project_in_id_order<const BROWSER: bool>(
         };
         let native: Option<String> = row.get(3).map_err(|e| e.to_string())?;
         let current = input(&scores[i], native.as_deref())?;
-        if row.get::<_, String>(1).ok().as_ref() == Some(&current)
-            && let Some(cached) = row
-                .get::<_, String>(2)
-                .ok()
-                .and_then(|json| serde_json::from_str(&json).ok())
-        {
+        if let Some(cached) = matching_cache(row, &current) {
             apply_result::<BROWSER>(&mut scores[i], Some(&cached));
             applied[i] = true;
         }

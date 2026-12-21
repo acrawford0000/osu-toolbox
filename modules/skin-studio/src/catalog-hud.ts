@@ -5,7 +5,7 @@ const reference = 'https://github.com/ppy/osu/blob/88a1332373e7a2896d0495dd98c40
 // Add action to drawables with a representative gameplay rendering.
 const supported = new Set(
   `
-  BoxElement SkinnableSprite TextElement BeatmapAttributeText PlayerName PlayerAvatar
+  BoxElement SkinnableSprite TextElement BeatmapAttributeText PlayerName PlayerAvatar PlayerFlag
   ArgonAccuracyCounter DefaultAccuracyCounter LegacyAccuracyCounter ArgonScoreCounter
   DefaultScoreCounter LegacyScoreCounter DefaultRankDisplay LegacyRankDisplay
   ArgonComboCounter DefaultComboCounter LegacyDefaultComboCounter

@@ -121,7 +121,8 @@
     function draw(now: number) {
       if (!ctx) return;
       song.draw(ctx, look, currentMode, now, isLazer);
-      if (isLazer && song.phase(now, true) !== 'loading') drawSceneLayers(ctx, editorLayers);
+      if (isLazer && song.phase(now, true) !== 'loading')
+        drawSceneLayers(ctx, editorLayers, replay);
       raf = requestAnimationFrame(draw);
     }
     draw(performance.now());

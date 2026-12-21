@@ -21,7 +21,7 @@
         [
           'PlayerFlag',
           'Country flag',
-          'Place the player flag beside the name in lazer. Offline replays may lack country data.',
+          'Place the flag beside the player name. Open Player flag in the workspace to look up the account or choose a country for this preview. The exported layer follows the player in lazer.',
         ],
         [
           'DefaultKeyCounterDisplay',

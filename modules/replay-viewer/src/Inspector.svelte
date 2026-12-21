@@ -21,17 +21,43 @@
     openSecond,
     compareLink,
   }: { p: Player; viewer: Viewer; openSecond: () => void; compareLink: () => void } = $props();
-  let filter = $state<'misses' | 'breaks' | 'all'>('misses');
+  let filter = $state<'all' | 'misses' | 'breaks' | 'hits'>('all');
   const quickPicks = new ReplayFilters();
-  let active = $derived(p.active);
-  let at = $derived(p.markers[active]);
-  let findings = $derived(
-    (filter === 'all'
-      ? p.analysis?.findings
-      : filter === 'breaks'
-        ? p.analysis?.breaks
-        : p.analysis?.misses) ?? [],
+  const issues = $derived(p.markers.map((event, index) => ({ ...event, index })));
+  const hits = $derived(
+    (p.analysis?.findings ?? [])
+      .filter((event) => !event.miss && event.error !== null)
+      .map((event, index) => ({
+        time: event.time,
+        kind: 'hit' as const,
+        name: event.label,
+        detail: Math.round(event.error!) + ' ms',
+        index,
+      })),
   );
+  const findings = $derived<Array<(typeof issues)[number] | (typeof hits)[number]>>(
+    filter === 'all'
+      ? issues
+      : filter === 'hits'
+        ? hits
+        : issues.filter((event) =>
+            filter === 'misses' ? event.kind === 'miss' : event.kind === 'break',
+          ),
+  );
+  const active = $derived(
+    (filter === 'hits' ? undefined : findings.find((event) => event.index === p.active)) ??
+      findings[Math.min(nearby(findings, p.time - 0.001), findings.length - 1)],
+  );
+  function jump(row: (typeof findings)[number]) {
+    if (row.kind === 'hit') p.seek(row.time);
+    else p.jump(row.index);
+  }
+  const filters = [
+    { id: 'all', label: 'All' },
+    { id: 'misses', label: 'Misses' },
+    { id: 'breaks', label: 'Breaks' },
+    { id: 'hits', label: 'Hits' },
+  ] as const;
   let first = $derived(Math.max(0, Math.min(findings.length - 8, nearby(findings, p.time) - 3)));
 </script>
 
@@ -270,22 +296,24 @@
         </Button>
       {/each}
     {:else}
-      {#if at !== undefined}
+      {#if active}
         <Layout kind="tight">
           <Layout kind="between">
-            <Text size="headline" tone="negative">
-              Miss {active + 1} of {p.markers.length}
-            </Text><strong>{stamp(at)}</strong>
+            <Text size="headline" tone={active.kind === 'miss' ? 'negative' : undefined}>
+              {active.name}{active.kind === 'miss' ? ' of ' + p.analysis?.misses.length : ''}
+            </Text><strong>{stamp(active.time)}</strong>
           </Layout>
           <Note>
-            Estimated · {Math.round(Math.abs(at - p.time))} ms {at >= p.time ? 'ahead' : 'ago'} · {p
-              .analysis?.misses[active]?.label}
+            Estimated · {Math.round(Math.abs(active.time - p.time)) +
+              (active.time >= p.time ? ' ms ahead' : ' ms ago')}{active.detail
+              ? ' · ' + active.detail
+              : ''}
           </Note>
           <Layout kind="row">
-            <Button size="sm" variant="secondary" onclick={() => p.jump(active)}>
+            <Button size="sm" variant="secondary" onclick={() => active && jump(active)}>
               <Icon name="Crosshair" />Jump to event
             </Button>
-            <Button size="sm" variant="ghost" onclick={() => p.section(at!)}>
+            <Button size="sm" variant="ghost" onclick={() => active && p.section(active.time)}>
               <Icon name="Repeat2" />Loop section
             </Button>
           </Layout>
@@ -293,7 +321,9 @@
       {:else}
         <Note>
           {p.analysis?.available
-            ? 'No estimated misses on supported objects.'
+            ? 'No estimated ' +
+              (filter === 'all' ? 'misses or breaks' : filter) +
+              ' on supported objects.'
             : 'Event estimates unavailable for this map or mod combination.'} Recorded misses · {p
             .replay.misses}
         </Note>
@@ -301,54 +331,34 @@
       {@render inputs(p.replay, '')}
       <Layout kind="between">
         <strong>Events</strong><Layout kind="group">
-          <Button
-            size="sm"
-            variant={filter !== 'misses' ? 'ghost' : 'secondary'}
-            aria-pressed={filter === 'misses'}
-            onclick={() => (filter = 'misses')}
-          >
-            Misses
-          </Button>
-          {#if p.analysis?.breaks.length}
+          {#each filters as option (option.id)}
             <Button
               size="sm"
-              variant={filter === 'breaks' ? 'secondary' : 'ghost'}
-              aria-pressed={filter === 'breaks'}
-              onclick={() => (filter = 'breaks')}
+              variant={filter === option.id ? 'secondary' : 'ghost'}
+              aria-pressed={filter === option.id}
+              onclick={() => (filter = option.id)}
             >
-              Breaks
+              {option.label}
             </Button>
-          {/if}
-          <Button
-            size="sm"
-            variant={filter === 'all' ? 'secondary' : 'ghost'}
-            aria-pressed={filter === 'all'}
-            onclick={() => (filter = 'all')}
-          >
-            All
-          </Button>
+          {/each}
         </Layout>
       </Layout>
       <div>
-        {#each findings.slice(first, first + 8) as row, i (first + i)}
-          <Button
-            variant="row"
-            aria-pressed={row.time === at}
-            onclick={() => (filter !== 'misses' ? p.seek(row.time) : p.jump(first + i))}
-          >
-            <Icon name={row.error === null ? 'X' : 'Check'} />{row.miss
-              ? 'Miss ' + (filter !== 'misses' ? '' : first + i + 1)
-              : row.error === null
-                ? row.label
-                : row.label + ' · ' + Math.round(row.error) + ' ms'} · {stamp(row.time)}
+        {#each findings.slice(first, first + 8) as row (row.kind + row.index)}
+          <Button variant="row" aria-pressed={row === active} onclick={() => jump(row)}>
+            <Icon
+              name={row.kind === 'miss' ? 'X' : row.kind === 'break' ? 'TriangleAlert' : 'Check'}
+            />
+            {row.name}{row.kind === 'hit' ? ' · ' + row.detail : ''} · {stamp(row.time)}
           </Button>
         {/each}
       </div>
       <Note>
         Estimates use recorded inputs and map objects. Slider and hold breaks are separate from
-        misses. Recorded misses · {p.replay.misses}{p.analysis?.ur != null
-          ? ' · Estimated UR ' + p.analysis.ur.toFixed(1)
-          : ''}
+        misses. Recorded misses · {p.replay.misses}{p.analysis?.available &&
+        p.analysis.misses.length !== p.replay.misses
+          ? ' · Estimated misses located · ' + p.analysis.misses.length
+          : ''}{p.analysis?.ur != null ? ' · Estimated UR ' + p.analysis.ur.toFixed(1) : ''}
       </Note>
     {/if}
   {/if}

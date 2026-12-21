@@ -1,8 +1,13 @@
 <script lang="ts">
-  import { observeSurface, RenderQuality } from '@osu-toolbox/module-replay-viewer/studio';
+  import {
+    observeSurface,
+    RenderQuality,
+    PlayerFlag,
+  } from '@osu-toolbox/module-replay-viewer/studio';
   import { untrack } from 'svelte';
   import {
     PreviewFrame,
+    Modal,
     Layout,
     Button,
     Icon,
@@ -63,6 +68,7 @@
   let editor = $derived(s.view === 'edit' && !s.layoutReview);
   let comparison = $derived(s.view === 'compare' || s.view === 'wipe');
   let stable = $derived(s.draft!.client === 'stable');
+  let flagOpen = $state(false);
   let properties = $state(true);
   let snap = $state<Snap>('off');
   let grade = $derived(s.grade);
@@ -165,7 +171,7 @@
     if (songSelect) {
       song.draw(ctx, skin, s.mode, performance.now(), !isStable);
       if (!isStable && song.phase(performance.now(), true) !== 'loading')
-        drawSceneLayers(ctx, overlay);
+        drawSceneLayers(ctx, overlay, p.replay);
       return;
     }
     if (!p.map || !p.replay) return;
@@ -178,7 +184,7 @@
         grade,
         isStable || !!(skin.lazer && ['classic', 'retro'].includes(skin.lazer.base)),
       );
-      if (!isStable) drawSceneLayers(ctx, overlay);
+      if (!isStable) drawSceneLayers(ctx, overlay, p.replay);
       return;
     }
     paint(ctx, {
@@ -306,6 +312,18 @@
     />
   {/if}
   {#if !stable}
+    <Button size="sm" variant="outline" disabled={!p.replay} onclick={() => (flagOpen = true)}>
+      Player flag
+    </Button>
+    {#if p.replay}
+      <Modal
+        title="Preview player"
+        description="Choose the country flag for this preview."
+        bind:open={flagOpen}
+      >
+        <Layout kind="inset"><PlayerFlag viewer={s.viewer} replay={p.replay} /></Layout>
+      </Modal>
+    {/if}
     {#key [s.scene, s.mode, s.draft!.id].join('/')}<LayoutPresets {s} />{/key}
   {/if}
   <Layout kind="actions">

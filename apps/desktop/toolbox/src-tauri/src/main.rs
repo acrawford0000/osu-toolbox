@@ -18,6 +18,7 @@ fn main() -> tauri::Result<()> {
                 score_bridge::managed::preview::studio_sample_color,
                 score_bridge::managed::viewer::viewer_open,
                 score_bridge::managed::viewer::viewer_search,
+                score_bridge::managed::viewer_player_flag,
                 score_bridge::managed::viewer::viewer_beatmap,
                 score_bridge::managed::viewer::viewer_drop_active,
                 score_bridge::managed::viewer::viewer_discard,

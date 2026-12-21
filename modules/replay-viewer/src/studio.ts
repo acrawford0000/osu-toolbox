@@ -14,3 +14,4 @@ export { Linked } from './linked.svelte';
 export { default as WindowControls } from './WindowControls.svelte';
 export { default as RenderQuality } from './RenderQuality.svelte';
 export { observeSurface } from './render-size';
+export { default as PlayerFlag } from './PlayerFlag.svelte';

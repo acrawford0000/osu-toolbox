@@ -35,25 +35,29 @@ fn now() -> u64 {
         .unwrap_or_default()
         .as_secs()
 }
+fn public_users(html: &str, id: u64) -> impl Iterator<Item = serde_json::Value> + '_ {
+    html.split("data-initial-data=\"")
+        .skip(1)
+        .filter_map(move |tail| {
+            let encoded = tail.split_once('"')?.0;
+            let decoded = encoded
+                .replace("&quot;", "\"")
+                .replace("&#039;", "'")
+                .replace("&#39;", "'")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&amp;", "&");
+            let mut data = serde_json::from_str::<serde_json::Value>(&decoded).ok()?;
+            let user = if let Some(user) = data.get_mut("user") {
+                user.take()
+            } else {
+                data
+            };
+            (user["id"].as_u64() == Some(id)).then_some(user)
+        })
+}
 pub fn parse(html: &str, id: u64) -> Result<Profile, String> {
-    for tail in html.split("data-initial-data=\"").skip(1) {
-        let Some(encoded) = tail.split('"').next() else {
-            continue;
-        };
-        let decoded = encoded
-            .replace("&quot;", "\"")
-            .replace("&#039;", "'")
-            .replace("&#39;", "'")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&amp;", "&");
-        let Ok(data) = serde_json::from_str::<serde_json::Value>(&decoded) else {
-            continue;
-        };
-        let user = data.get("user").unwrap_or(&data);
-        if user["id"].as_u64() != Some(id) {
-            continue;
-        }
+    for user in public_users(html, id) {
         let Some(name) = user["username"].as_str() else {
             continue;
         };
@@ -109,6 +113,12 @@ fn fetch(c: &Connection, client: &reqwest::blocking::Client, id: u64) -> Result<
         params![attempt, now().to_string()],
     )
     .map_err(|e| e.to_string())?;
+    let profile = parse(&public_page(client, id)?, id)?;
+    store(c, &profile)?;
+    Ok(profile)
+}
+
+fn public_page(client: &reqwest::blocking::Client, id: u64) -> Result<String, String> {
     static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
     {
         let mut last = LAST.lock().map_err(|e| e.to_string())?;
@@ -130,9 +140,38 @@ fn fetch(c: &Connection, client: &reqwest::blocking::Client, id: u64) -> Result<
     if bytes.len() > 2 * 1024 * 1024 {
         return Err("Public profile response exceeded the size limit".into());
     }
-    let profile = parse(&String::from_utf8(bytes).map_err(|e| e.to_string())?, id)?;
-    store(c, &profile)?;
-    Ok(profile)
+    String::from_utf8(bytes).map_err(|e| e.to_string())
+}
+
+fn country(html: &str, id: u64) -> Option<String> {
+    public_users(html, id).find_map(|user| {
+        let code = user["country_code"].as_str()?;
+        (code.len() == 2 && code.bytes().all(|b| b.is_ascii_uppercase()) && code != "XX")
+            .then(|| code.to_owned())
+    })
+}
+
+pub(super) fn lookup_country(id: u32) -> Option<String> {
+    let client = reqwest::blocking::Client::builder()
+        .user_agent(concat!("osu-toolbox/", env!("CARGO_PKG_VERSION")))
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(12))
+        .build()
+        .ok()?;
+    let id = u64::from(id);
+    country(&public_page(&client, id).ok()?, id)
+}
+
+#[cfg(test)]
+#[test]
+fn flag_accepts_only_the_requested_account_without_requiring_alias_history() {
+    let page = r#"<div data-initial-data="{&quot;user&quot;:{&quot;id&quot;:42,&quot;country_code&quot;:&quot;AU&quot;}}"></div>"#;
+    assert_eq!(country(page, 42).as_deref(), Some("AU"));
+    assert_eq!(country(page, 43), None);
+    for code in ["XX", "GBR", "0A", "", "us"] {
+        assert_eq!(country(&page.replace("AU", code), 42), None);
+    }
 }
 #[derive(Serialize)]
 pub struct Identity {

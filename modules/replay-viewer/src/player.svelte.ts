@@ -5,11 +5,13 @@ import { pitchFollowsRate, playbackStart, rateAt } from './clock';
 import { Soundtrack } from './audio';
 import { builtins, parseSkin, saveSkin, type SavedSkin } from './skin';
 import {
+  adjacentIssue,
   fixedGeometry,
   compatible,
   effectiveReplay,
   nearby,
   analysisFor,
+  reviewIssues,
   stepTime,
   stamp,
 } from './review';
@@ -213,24 +215,25 @@ export class Player {
       : this.analyze(this.secondary),
   );
   marker = $state(-1);
-  markers = $derived(this.analysis?.misses.map((m) => m.time) ?? []);
+  markers = $derived(reviewIssues(this.analysis));
+  secondMarkers = $derived(reviewIssues(this.otherAnalysis));
   active = $derived(
     this.marker >= 0
       ? this.marker
-      : Math.min(nearby(this.analysis?.misses ?? [], this.time - 0.001), this.markers.length - 1),
+      : Math.min(nearby(this.markers, this.time - 0.001), this.markers.length - 1),
   );
   summary = $derived(
     this.replay?.auto
       ? 'Auto preview · Generated inputs'
       : this.analysis?.available
-        ? this.markers.length +
-          (this.markers.length === 1 ? ' estimated miss' : ' estimated misses') +
+        ? this.analysis.misses.length +
+          (this.analysis.misses.length === 1 ? ' estimated miss' : ' estimated misses') +
           (this.analysis.breaks.length
             ? ' · ' +
               this.analysis.breaks.length +
               (this.analysis.breaks.length === 1 ? ' estimated break' : ' estimated breaks')
             : '')
-        : 'Miss estimates unavailable',
+        : 'Event estimates unavailable',
   );
   marks = $state<Mark[]>([]);
   problem = $state('');
@@ -673,6 +676,7 @@ export class Player {
   }
   seek(t: number) {
     if (!Number.isFinite(t)) return;
+    this.marker = -1;
     this.time = Math.max(0, Math.min(this.end, t));
     this.last = performance.now();
     if (this.loop && (this.time < (this.a ?? 0) || this.time > (this.b ?? this.end)))
@@ -698,20 +702,24 @@ export class Player {
         : this.replay;
     this.seek(stepTime(source, this.time, dir));
   }
-  jump(index: number, lead = 0) {
-    const t = this.markers[index];
-    if (t === undefined) return;
+  jump(index: number) {
+    const event = this.markers[index];
+    if (!event) return;
+    this.seek(event.time);
     this.marker = index;
-    this.seek(t - lead);
   }
-  miss(direction: number) {
-    const count = this.markers.length;
-    if (!count) return;
-    const i =
-      direction > 0
-        ? nearby(this.analysis!.misses, this.time + 1)
-        : nearby(this.analysis!.misses, this.time - 1) - 1;
-    this.jump((i + count) % count);
+  moveEvent(direction: number, missesOnly = false) {
+    const events = missesOnly
+      ? this.markers.filter((issue) => issue.kind === 'miss')
+      : this.markers;
+    const selected = this.markers[this.marker];
+    const current =
+      selected && Math.abs(this.time - selected.time) < 0.001 ? events.indexOf(selected) : -1;
+    const event =
+      current >= 0
+        ? events[(current + direction + events.length) % events.length]
+        : adjacentIssue(events, this.time, direction);
+    if (event) this.jump(this.markers.indexOf(event));
   }
   toggleLoop() {
     if (this.a === undefined || this.b === undefined || this.a >= this.b) {

@@ -6,16 +6,18 @@
   "exports": {
     ".": "./src/Program.svelte",
     "./skin-layout": "./src/skin-layout.ts",
+    "./flags": "./src/flags.ts",
     "./skin-sounds": "./src/skin-sounds.ts",
     "./preview": "./src/Replica.svelte",
     "./studio": "./src/studio.ts",
     "./desktop": "./src/model.ts"
   },
   "dependencies": {
-    "@tauri-apps/api": "2.13.0",
+    "@osu-toolbox/api-bridge": "workspace:*",
     "@osu-toolbox/score-queries": "workspace:*",
     "@osu-toolbox/ui": "workspace:*",
-    "svelte": "catalog:",
-    "@osu-toolbox/api-bridge": "workspace:*"
+    "@tauri-apps/api": "2.13.0",
+    "country-flag-icons": "1.6.20",
+    "svelte": "catalog:"
   }
 }

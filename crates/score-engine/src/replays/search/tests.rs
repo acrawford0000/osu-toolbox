@@ -63,6 +63,10 @@ impl Fixture {
 #[test]
 fn replay_results_report_saved_judgements_and_highest_combo_for_all_rulesets() {
     let fixture = Fixture::new();
+    fixture
+        .db
+        .execute("UPDATE metadata SET data='rosu' WHERE key='calculator'", [])
+        .unwrap();
     let stable = fixture.install("stable");
     let lazer = fixture.install("lazer");
     fs::create_dir_all(stable.join("Data/r")).unwrap();
@@ -87,6 +91,9 @@ fn replay_results_report_saved_judgements_and_highest_combo_for_all_rulesets() {
         play.misses = misses;
         play.combo = 93 + u32::from(mode);
         play.max_combo = Some(600); // A difficulty limit is not the achieved max.
+        play.calculation_version = library::ENGINE.into();
+        play.pp = Some(f64::from(mode) * 50.0);
+        play.stars = Some(4.2);
         fixture.add(&play);
         let bytes = replay_bytes(&play, 20_170_101);
         fs::write(
@@ -122,6 +129,10 @@ fn replay_results_report_saved_judgements_and_highest_combo_for_all_rulesets() {
     assert_eq!(history.len(), 4);
     assert_eq!(exports.len(), 8);
     for attempt in history.into_iter().chain(exports) {
+        assert_eq!(attempt.pp, Some(f64::from(attempt.mode) * 50.0));
+        assert_eq!(attempt.stars, Some(4.2));
+        assert_eq!(attempt.raw_score, 12345);
+        assert_eq!(attempt.accuracy, Some(99.0));
         let expected = match attempt.mode {
             0 => [102, 5, 3, 12, 4, 1, 93],
             1 => [83, 9, 0, 0, 0, 4, 94],
@@ -134,6 +145,195 @@ fn replay_results_report_saved_judgements_and_highest_combo_for_all_rulesets() {
             .map(|key| row[key].as_u64().unwrap());
         assert_eq!(actual, expected);
     }
+}
+
+#[test]
+fn export_stats_follow_one_canonical_play_and_refresh_without_reindexing() {
+    let fixture = Fixture::new();
+    let folder = fixture.install("lazer").join("exports");
+    fs::create_dir(&folder).unwrap();
+    let mut play = score("lazer");
+    play.date = "2026-02-20T01:55:59.492694300Z".into();
+    // The first lazer header has no legacy accuracy or required extension.
+    fs::write(folder.join("export.osr"), replay_bytes(&play, 30_000_000)).unwrap();
+    let read = || {
+        let start = std::time::Instant::now();
+        loop {
+            let mut page = fixture
+                .profile
+                .search_replays("", None, None, None, Some("exports"), 0)
+                .unwrap();
+            if !page.indexing {
+                assert_eq!(page.rows.len(), 1);
+                return page.rows.pop().unwrap();
+            }
+            assert!(start.elapsed().as_secs() < 5);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    let empty = read();
+    assert!(empty.pp.is_none() && empty.accuracy.is_none());
+    play.date = "2026-02-20T01:55:59.492+00:00".into();
+    play.pp = Some(321.0);
+    play.calculation_version = crate::lazer::ENGINE.into();
+    fixture.add(&play);
+    // A pending selected calculator must never fall back to the base value.
+    let pending = read();
+    assert_eq!(pending.accuracy, play.accuracy);
+    assert_eq!(pending.pp, None);
+    fixture
+        .db
+        .execute("UPDATE metadata SET data='rosu' WHERE key='calculator'", [])
+        .unwrap();
+    assert_eq!(read().pp, play.pp);
+
+    let mut alias = play.clone();
+    alias.id = "stable:copy".into();
+    alias.source = "stable".into();
+    alias.pp = Some(10.0);
+    fixture.add(&alias);
+    let ambiguous = read();
+    assert!(ambiguous.pp.is_none() && ambiguous.accuracy.is_none());
+    fixture
+        .db
+        .execute(
+            "INSERT INTO score_links VALUES(?1, ?2)",
+            params![alias.id, play.id],
+        )
+        .unwrap();
+    let linked = read();
+    assert_eq!(linked.id, empty.id);
+    assert_eq!(linked.pp, play.pp);
+    for changed in ["mods", "combo", "rawScore", "n100"] {
+        let mut wrong = linked.clone();
+        match changed {
+            "mods" => wrong.mods = 8,
+            "combo" => wrong.combo += 1,
+            "rawScore" => wrong.raw_score += 1,
+            _ => wrong.n100 += 1,
+        }
+        assert!(exported_play(&fixture.db, &wrong).unwrap().is_none());
+    }
+    let mut different = linked.clone();
+    different.player = "Different player".into();
+    assert!(exported_play(&fixture.db, &different).unwrap().is_none());
+    different = linked;
+    different.date = "2026-02-20T01:55:59.495Z".into();
+    assert!(exported_play(&fixture.db, &different).unwrap().is_none());
+    assert!(
+        fixture
+            .profile
+            .open_replay_result(&empty.id, Some("lazer"))
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
+fn replay_player_uses_recorded_identity_and_never_promotes_manual_aliases() {
+    let confirmed = |id| {
+        Some(ReplayPlayer {
+            id,
+            inferred: false,
+        })
+    };
+    let inferred = |id| Some(ReplayPlayer { id, inferred: true });
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("shared");
+    let mut play = score("stable");
+    let mut replay = osu_replay::decode(&replay_bytes(&play, 20_170_101)).unwrap();
+    assert_eq!(Profile::replay_player(&home, &replay).unwrap(), None);
+    assert!(!home.exists());
+    replay.lazer = Some(serde_json::json!({"user_id": 40}));
+    assert_eq!(
+        Profile::replay_player(&home, &replay).unwrap(),
+        confirmed(40)
+    );
+    assert!(!home.exists());
+    replay.lazer = None;
+
+    let suite = Profile::open_suite(&home, &[]).unwrap();
+    let db = library::db(suite.database()).unwrap();
+    crate::players::save(
+        &db,
+        crate::players::Account {
+            id: 30,
+            name: "New display name".into(),
+            aliases: vec![play.player.clone()],
+        },
+    )
+    .unwrap();
+    let save = |play: &Score| {
+        db.execute(
+            "INSERT OR REPLACE INTO scores(id,data) VALUES(?1,?2)",
+            params![play.id, serde_json::to_string(play).unwrap()],
+        )
+        .unwrap();
+    };
+    play.player_id = Some(1);
+    save(&play);
+    let mut repurposed_name = play.clone();
+    repurposed_name.id = "lazer:other".into();
+    repurposed_name.date = "2024-01-01T00:00:00Z".into();
+    repurposed_name.player_id = Some(50);
+    save(&repurposed_name);
+    assert_eq!(Profile::replay_player(&home, &replay).unwrap(), None);
+
+    let mut linked = play.clone();
+    linked.id = "lazer:exact".into();
+    linked.source = "lazer".into();
+    linked.player_id = Some(40);
+    save(&linked);
+    // A duplicate alone does not establish a unique canonical match.
+    assert_eq!(Profile::replay_player(&home, &replay).unwrap(), None);
+    db.execute(
+        "INSERT INTO score_links VALUES(?1,?2)",
+        params![linked.id, play.id],
+    )
+    .unwrap();
+    assert_eq!(
+        Profile::replay_player(&home, &replay).unwrap(),
+        inferred(40)
+    );
+    replay.lazer = Some(serde_json::json!({"user_id": 43}));
+    assert_eq!(
+        Profile::replay_player(&home, &replay).unwrap(),
+        confirmed(43)
+    );
+    replay.lazer = Some(serde_json::json!({"user_id": 40}));
+    assert_eq!(
+        Profile::replay_player(&home, &replay).unwrap(),
+        confirmed(40)
+    );
+    play.player_id = Some(50);
+    save(&play);
+    replay.lazer = None;
+    assert_eq!(Profile::replay_player(&home, &replay).unwrap(), None);
+    crate::player_profiles::store(
+        &db,
+        &crate::player_profiles::Profile {
+            id: 50,
+            name: play.player,
+            aliases: vec![],
+            joined: "2024-02-01T00:00:00Z".into(),
+            fetched: 0,
+        },
+    )
+    .unwrap();
+    // A cached account creation date after the replay disqualifies a weak ID.
+    assert_eq!(
+        Profile::replay_player(&home, &replay).unwrap(),
+        inferred(40)
+    );
+
+    linked.solo_online_id = Some("9600".into());
+    save(&linked);
+    assert_eq!(
+        Profile::replay_player(&home, &replay).unwrap(),
+        confirmed(40)
+    );
+    replay.lazer = Some(serde_json::json!({"user_id": 43}));
+    assert_eq!(Profile::replay_player(&home, &replay).unwrap(), None);
 }
 
 #[test]

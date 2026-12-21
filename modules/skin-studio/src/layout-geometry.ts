@@ -1,4 +1,5 @@
-import type { Skin } from '@osu-toolbox/module-replay-viewer/desktop';
+import type { Skin, Replay } from '@osu-toolbox/module-replay-viewer/desktop';
+import { drawFlag } from '@osu-toolbox/module-replay-viewer/flags';
 import { maps, examples } from './song-data';
 import { beatmapText, skinFont } from '@osu-toolbox/module-replay-viewer/skin-layout';
 import { anchorPoint, type Layer, type LayoutScene } from './layout';
@@ -165,10 +166,12 @@ export function scenePlacements(
     }
     const innerWidth =
       layer.width ??
+      (layer.name === 'PlayerFlag' ? 40 : undefined) ??
       texture?.width ??
       (containers.has(layer.id) ? frame.width / frame.unit : measured);
     const innerHeight =
       layer.height ??
+      (layer.name === 'PlayerFlag' ? innerWidth / 1.4 : undefined) ??
       (texture
         ? (texture.height * innerWidth) / texture.width
         : containers.has(layer.id)
@@ -297,7 +300,11 @@ export function resizePatch(item: Placement, x: number, y: number): Partial<Laye
   return { scaleX: layer.scaleX * factor, scaleY: layer.scaleY * factor };
 }
 
-export function drawSceneLayers(ctx: CanvasRenderingContext2D, placements: Placement[]) {
+export function drawSceneLayers(
+  ctx: CanvasRenderingContext2D,
+  placements: Placement[],
+  replay?: Replay | null,
+) {
   const unit = ctx.canvas.height / logicalHeight;
   ctx.save();
   ctx.setTransform(unit, 0, 0, unit, 0, 0);
@@ -313,7 +320,9 @@ export function drawSceneLayers(ctx: CanvasRenderingContext2D, placements: Place
     ctx.save();
     ctx.transform(...matrix);
     ctx.globalAlpha = layer.opacity;
-    if (image && layer.name === 'SkinnableSprite')
+    if (layer.name === 'PlayerFlag' && replay)
+      drawFlag(ctx, replay, area.x, area.y, area.width, area.height);
+    else if (image && layer.name === 'SkinnableSprite')
       ctx.drawImage(image, area.x, area.y, area.width, area.height);
     else if (!image && layer.name === 'SkinnableSprite' && layer.image) {
       ctx.fillStyle = '#fff';

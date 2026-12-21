@@ -51,6 +51,26 @@ pub struct Managed {
 
 use toolbox_storage::{prior_homes, shared_home};
 
+/// Read a saved flag, edit its display choice or explicitly refresh by account ID.
+///
+/// # Errors
+/// Rejects preview-window requests, invalid identities and storage or network failures.
+#[tauri::command]
+pub async fn viewer_player_flag(
+    window: Window,
+    target: score_engine::FlagTarget,
+    action: score_engine::FlagAction,
+) -> Reply<score_engine::PlayerFlag> {
+    if window.label() != "main" {
+        return Err("Set player flags from the main window.");
+    }
+    blocking(window, move |_, window| {
+        let home = shared_home(&window.path().app_local_data_dir().map_err(|_| STORAGE)?);
+        score_engine::player_flag(&home, target, action)
+    })
+    .await
+}
+
 impl Managed {
     fn open(&self, home: &Path) -> Reply<Arc<Profile>> {
         let profile = {

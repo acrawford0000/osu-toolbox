@@ -510,6 +510,14 @@ test('annotated examples support pointer and keyboard selection, adding one real
   await button(page, 'Undo').click();
   await button(page, 'Examples').click();
   await expect(button(page, '5 · Tempo')).toHaveAttribute('aria-pressed', 'true');
+  await button(page, '2 · Country flag').click();
+  await button(page, 'Add to Recording').click();
+  await expect(button(page, 'Undo')).toBeEnabled();
+  await button(page, 'Player flag').click();
+  await expect(page.getByLabel('Flag country')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await button(page, 'Undo').click();
+  await button(page, 'Examples').click();
   await button(page, 'Song select reading list').click();
   await button(page, '3 · Caption').click();
   await button(page, 'Add to Recording').click();

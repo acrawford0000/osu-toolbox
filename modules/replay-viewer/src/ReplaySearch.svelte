@@ -11,11 +11,12 @@
     LibrarySearch,
     Select,
   } from '@osu-toolbox/ui';
-  import { hitCounts } from '@osu-toolbox/score-queries';
+  import { formatMetric, hitCounts } from '@osu-toolbox/score-queries';
   import type { Viewer, SearchPage, Attempt } from './model';
   import { message, type Player } from './player.svelte';
   import { modes } from './review';
-  import { ReplayFilters } from './library.svelte';
+  import { ReplayCovers, ReplayFilters } from './library.svelte';
+  const covers = new ReplayCovers();
   let {
     viewer,
     p,
@@ -159,8 +160,11 @@
   }
   function summary(row: Attempt) {
     return [
+      ...(row.pp != null ? [formatMetric(row.pp, 1, ' pp')] : []),
+      ...(row.accuracy != null ? [formatMetric(row.accuracy, 2, '%')] : []),
       ...results(row).map(({ grade, count }) => (count ?? '–') + '× ' + grade),
       'Highest combo ' + row.combo + '×',
+      ...(row.rawScore != null ? ['Score ' + row.rawScore.toLocaleString()] : []),
     ].join(' · ');
   }
 </script>
@@ -345,44 +349,47 @@
             {#each result.maps as map (map.revision)}
               {@const title = [map.artist, map.title].filter(Boolean).join(' – ') || 'Untitled'}
               {@const label = title + ' [' + map.difficulty + ']'}
-              <MediaRow
-                compact
-                heading={title}
-                tag={map.difficulty || undefined}
-                byline={map.mapper ? 'Mapped by ' + map.mapper : 'Unknown mapper'}
-              >
-                {#snippet metrics()}
-                  <Note>
-                    {[...new Set(map.installations.map((i) => 'osu!' + i.split('-')[0]))].join(
-                      ' · ',
-                    )}{map.mode != null ? ' · ' + modes[map.mode] : ''}
-                  </Note>
-                {/snippet}
-                {#snippet actions()}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    data-watch={'list-' + map.revision}
-                    aria-label={'Find recordings for ' + label}
-                    onclick={() => filters.recordings(map)}
-                  >
-                    Recordings
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    data-watch={map.revision}
-                    disabled={p.pending}
-                    aria-label={'Watch Auto ' + label}
-                    onclick={() => {
-                      filters.remember(map.revision);
-                      void p.preview(map.revision);
-                    }}
-                  >
-                    <Icon name="CirclePlay" />Watch Auto
-                  </Button>
-                {/snippet}
-              </MediaRow>
+              <div {@attach covers.observe(viewer, map.revision)}>
+                <MediaRow
+                  compact
+                  src={covers.images[map.revision]}
+                  heading={title}
+                  tag={map.difficulty || undefined}
+                  byline={map.mapper ? 'Mapped by ' + map.mapper : 'Unknown mapper'}
+                >
+                  {#snippet metrics()}
+                    <Note>
+                      {[...new Set(map.installations.map((i) => 'osu!' + i.split('-')[0]))].join(
+                        ' · ',
+                      )}{map.mode != null ? ' · ' + modes[map.mode] : ''}
+                    </Note>
+                  {/snippet}
+                  {#snippet actions()}
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      data-watch={'list-' + map.revision}
+                      aria-label={'Find recordings for ' + label}
+                      onclick={() => filters.recordings(map)}
+                    >
+                      Recordings
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      data-watch={map.revision}
+                      disabled={p.pending}
+                      aria-label={'Watch Auto ' + label}
+                      onclick={() => {
+                        filters.remember(map.revision);
+                        void p.preview(map.revision);
+                      }}
+                    >
+                      <Icon name="CirclePlay" />Watch Auto
+                    </Button>
+                  {/snippet}
+                </MediaRow>
+              </div>
             {:else}
               <Note live>
                 {filters.query || filters.collection || filters.mode || filters.source
@@ -413,80 +420,126 @@
                 [row.artist, row.title].filter(Boolean).join(' – ') ||
                 row.filename ||
                 'Local replay'}
-              <MediaRow
-                compact
-                heading={title}
-                tag={row.difficulty || undefined}
-                byline={caption(row) +
-                  ' · osu!' +
-                  row.source +
-                  ' · ' +
-                  modes[row.mode] +
-                  (row.filename ? ' · Export' : '')}
-              >
-                {#snippet metrics()}
+              <div {@attach covers.observe(viewer, row.hash)}>
+                <MediaRow
+                  compact
+                  spacedMetrics="wide"
+                  src={covers.images[row.hash]}
+                  heading={row.title && row.artist ? row.title + ' – ' + row.artist : title}
+                  tag={row.difficulty || undefined}
+                  byline={caption(row)}
+                >
                   <Layout kind="row">
-                    {#each results(row) as stat (stat.grade)}
-                      <Text
-                        size="small"
-                        tone={stat.grade === 'Miss' && stat.count ? 'negative' : undefined}
-                      >
-                        <strong>{stat.count ?? '–'}×</strong>
-                        {stat.grade}
+                    {#if row.stars != null}
+                      <Text size="tiny" tone="accent" title="Star rating with this play’s mods">
+                        ★ {formatMetric(row.stars, 2, '')}
                       </Text>
-                    {/each}
-                    <Text size="small">Highest combo <strong>{row.combo}×</strong></Text>
-                  </Layout>
-                {/snippet}
-                {#snippet actions()}
-                  {#if compare}
-                    {#if !broaden}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={p.pending}
-                        aria-label={'Watch as A · ' + caption(row)}
-                        onclick={() => p.load(() => viewer.open(row.id, row.source), false, keep)}
-                      >
-                        Watch as A
-                      </Button>
                     {/if}
-                    <Button
-                      size="sm"
-                      disabled={p.pending}
-                      aria-label={'Use as B · ' + row.difficulty + ' · ' + caption(row)}
-                      onclick={() => pick(row)}
-                    >
-                      Use as B
-                    </Button>
-                  {:else}
-                    {#if allowCompare && p.replay && p.map && p.replay.mode === row.mode && p.replay.hash.toLowerCase() === row.hash.toLowerCase()}
+                    <Text size="tiny" tone="muted" title={row.filename ?? undefined}>
+                      osu!{row.source} · {modes[row.mode]} · {row.filename
+                        ? 'Exported file'
+                        : 'Score history'}
+                    </Text>
+                  </Layout>
+                  {#snippet metrics()}
+                    <Layout kind="tight">
+                      <Layout kind="row">
+                        {#if row.rawScore != null}
+                          <Text size="small">
+                            <Text size="small" tone="muted">Score</Text>
+                            <strong>{row.rawScore.toLocaleString()}</strong>
+                          </Text>
+                        {/if}
+                        <Text size="small">
+                          <Text size="small" tone="muted">Highest combo</Text>
+                          <strong>{row.combo}×</strong>
+                        </Text>
+                      </Layout>
+                      <Layout kind="row">
+                        {#each results(row) as stat (stat.grade)}
+                          {@const miss = stat.grade === 'Miss' && stat.count}
+                          <Text size="small" tone={miss ? 'negative' : undefined}>
+                            <strong>{stat.count ?? '–'}×</strong>
+                            <Text size="tiny" tone={miss ? 'negative' : 'muted'}>{stat.grade}</Text>
+                          </Text>
+                        {/each}
+                      </Layout>
+                    </Layout>
+                    <Layout kind="tight">
+                      <Text size="tiny" tone="muted">Accuracy</Text>
+                      <Text
+                        size={row.accuracy == null ? 'small' : 'large'}
+                        tone={row.accuracy == null ? 'muted' : undefined}
+                        title={row.accuracy == null
+                          ? 'Accuracy unavailable for this recording'
+                          : undefined}
+                      >
+                        {row.accuracy == null ? 'Unavailable' : formatMetric(row.accuracy, 2, '%')}
+                      </Text>
+                    </Layout>
+                    <Layout kind="tight">
+                      <Text size="tiny" tone="muted">Performance</Text>
+                      <Text
+                        size={row.pp == null ? 'small' : 'large'}
+                        tone={row.pp == null ? 'muted' : 'accent'}
+                        title={row.pp == null
+                          ? 'PP unavailable. No matching score with a current calculation.'
+                          : 'Play PP from the selected Score Explorer calculator'}
+                      >
+                        {row.pp == null ? 'PP unavailable' : formatMetric(row.pp, 1, ' pp')}
+                      </Text>
+                    </Layout>
+                  {/snippet}
+                  {#snippet actions()}
+                    {#if compare}
+                      {#if !broaden}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={p.pending}
+                          aria-label={'Watch as A · ' + caption(row)}
+                          onclick={() => p.load(() => viewer.open(row.id, row.source), false, keep)}
+                        >
+                          Watch as A
+                        </Button>
+                      {/if}
                       <Button
                         size="sm"
-                        variant="ghost"
                         disabled={p.pending}
-                        aria-label={'Use as B · ' + caption(row)}
+                        aria-label={'Use as B · ' + row.difficulty + ' · ' + caption(row)}
                         onclick={() => pick(row)}
                       >
                         Use as B
                       </Button>
+                    {:else}
+                      {#if allowCompare && p.replay && p.map && p.replay.mode === row.mode && p.replay.hash.toLowerCase() === row.hash.toLowerCase()}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={p.pending}
+                          aria-label={'Use as B · ' + caption(row)}
+                          onclick={() => pick(row)}
+                        >
+                          Use as B
+                        </Button>
+                      {/if}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        aria-label={'Watch ' + title + ' ' + caption(row)}
+                        disabled={p.pending}
+                        data-watch={row.id}
+                        onclick={() => {
+                          filters.remember(row.id);
+                          void p.load(() => viewer.open(row.id, row.source));
+                        }}
+                      >
+                        <Icon name="CirclePlay" />Watch
+                      </Button>
                     {/if}
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      aria-label={'Watch ' + title + ' ' + caption(row)}
-                      disabled={p.pending}
-                      data-watch={row.id}
-                      onclick={() => {
-                        filters.remember(row.id);
-                        void p.load(() => viewer.open(row.id, row.source));
-                      }}
-                    >
-                      <Icon name="CirclePlay" />Watch
-                    </Button>
-                  {/if}
-                {/snippet}
-              </MediaRow>
+                  {/snippet}
+                </MediaRow>
+              </div>
             {/each}
           </Layout>
         {/if}

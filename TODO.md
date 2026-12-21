@@ -86,6 +86,7 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [ ] **Collection Manager** — Reuse the stable and lazer readers and shared beatmap lookup. Preview edits, back up before writes and test restore.
 - [x] **Map and play details** — Use the shared beatmap panel in expanded details. Show no-mod SS PP in Beatmap Explorer and open the selected local or verified online replay from Score Explorer and Score Map in Toolbox.
 - [x] **Replay Viewer** — Open a replay against its matching beatmap, scrub and compare two attempts. See [viewer coverage](docs/replay-viewer.md).
+- [x] Show exact matching score details and map backgrounds in replay search. Support saved account flags in Replay Viewer and Skin Studio. Include slider and hold breaks in timeline, inspector and linked-window navigation.
 - [x] Search imported stable and lazer recordings and exported files, confirm replay and skin drops, discover installed skins and render native gameplay layouts.
 - [x] [Replay accuracy](docs/replay-viewer.md#replay-simulation-and-client-differences) — share estimated outcomes, distinguish classic and modern timing, reconstruct nested Catch objects, and compare gameplay against live stable frames.
 - [x] [Replay judgement counts](docs/replay-viewer.md#verifying-every-judgement) — compare full grade distributions on local recordings, track mania inputs by column, use historical lazer timing, and handle standard-to-Catch conversions.

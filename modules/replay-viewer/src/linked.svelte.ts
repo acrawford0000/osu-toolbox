@@ -1,4 +1,5 @@
 import type { Player } from './player.svelte';
+import { flagCode, identity, updateFlag } from './flags';
 import type { ComparisonView, Skin, Viewer, Beatmap, Replay, InstalledSkin } from './model';
 import { builtins, parseSkin } from './skin';
 import { message } from './player.svelte';
@@ -21,9 +22,12 @@ export type Payload =
       replay: Replay;
       second: Replay | null;
       background: string;
+      issues: import('./review').ReplayIssue[];
     }
   | {
       type: 'tick';
+      flag: string;
+      secondFlag: string;
       scene?: string;
       comparisonView: ComparisonView;
       division: number;
@@ -155,6 +159,14 @@ export class Linked {
     readonly viewer: Viewer,
   ) {
     $effect(() => {
+      const players = [p.replay, p.secondary];
+      untrack(() => {
+        for (const replay of players) {
+          if (replay) void updateFlag(viewer, identity(replay), 'read').catch(() => {});
+        }
+      });
+    });
+    $effect(() => {
       const choices = this.choices;
       untrack(() => {
         for (const slot of this.slots)
@@ -199,6 +211,8 @@ export class Linked {
         p.secondMap,
         p.reference,
         p.replay,
+        flagCode(p.replay),
+        flagCode(p.secondary),
         p.time,
         p.speed,
         p.playing,
@@ -259,6 +273,7 @@ export class Linked {
           replay,
           second,
           background: p.background,
+          issues: this.scene ? [] : soloB ? p.secondMarkers : p.markers,
         });
         slot.sentReplay = replay;
         slot.sentMap = map;
@@ -287,6 +302,8 @@ export class Linked {
       slot.rate = rate;
       send({
         type: 'tick',
+        flag: flagCode(replay),
+        secondFlag: flagCode(second),
         scene: this.scene,
         grade: this.grade,
         mods: this.mods,

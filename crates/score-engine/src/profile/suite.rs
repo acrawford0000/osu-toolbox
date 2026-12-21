@@ -251,6 +251,18 @@ pub(super) fn version(db: &Connection) -> Result<i64, Error> {
 }
 
 impl Profile {
+    // Passive consumers may inspect an existing suite history without
+    // creating, adopting or acquiring a writer on it.
+    pub(crate) fn suite_reader(shared: &Path) -> Result<Option<Connection>, Error> {
+        existing(shared, SUITE_OWNER)?
+            .map(|path| {
+                let db = Self::reader_at(&path)?;
+                validate(&db, SCHEMA)?;
+                Ok(db)
+            })
+            .transpose()
+    }
+
     /// Look for earlier Toolbox histories without initializing an empty store.
     /// # Errors
     /// Rejects unknown formats, busy private profiles and linked files.

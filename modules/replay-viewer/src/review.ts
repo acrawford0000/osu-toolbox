@@ -152,6 +152,41 @@ export type Finding = {
   sampleTime?: number;
 };
 
+export type ReplayIssue = {
+  time: number;
+  kind: 'miss' | 'break';
+  name: string;
+  detail: string;
+};
+
+export function reviewIssues(result: ReturnType<typeof review> | null): ReplayIssue[] {
+  if (!result) return [];
+  return [
+    ...result.misses.map((event, index): ReplayIssue => ({
+      time: event.time,
+      kind: 'miss',
+      name: 'Miss ' + (index + 1),
+      detail: event.label,
+    })),
+    ...result.breaks.map((event): ReplayIssue => ({
+      time: event.time,
+      kind: 'break',
+      name: event.label,
+      detail: '',
+    })),
+  ].sort((a, b) => a.time - b.time);
+}
+
+export function adjacentIssue<T extends { time: number }>(
+  events: T[],
+  time: number,
+  direction: number,
+) {
+  if (!events.length) return undefined;
+  const index = direction > 0 ? nearby(events, time + 0.001) : nearby(events, time - 0.001) - 1;
+  return events[(index + events.length) % events.length];
+}
+
 // One immutable head state per map object, even for a chord or a stack.
 // The inspector points at the map time. Drawing, the HUD and audio use
 // the actual input time, or the time that a missed note expired.

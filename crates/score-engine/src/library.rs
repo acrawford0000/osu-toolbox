@@ -70,6 +70,22 @@ pub struct Score {
     #[serde(default)]
     pub solo_online_id: Option<String>,
 }
+
+impl Score {
+    pub(crate) fn discard_stale_calculation(&mut self) {
+        if !matches!(
+            self.calculation_version.as_str(),
+            ENGINE | crate::lazer::ENGINE
+        ) {
+            self.pp = None;
+            self.fc_pp = None;
+            self.stars = None;
+            self.max_combo = None;
+            self.status = "Older calculation version; rescan to rebuild".into();
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Library {
@@ -225,15 +241,8 @@ pub(super) fn project_library<const BROWSER: bool>(c: &Connection) -> Result<Lib
         // unrelated names. Normalize old caches too, without recalculating PP.
         score.player_id = score.player_id.filter(|id| *id > 1);
         score.has_artwork |= artwork_ids.contains(&score.id);
-        if score.calculation_version != ENGINE
-            && score.calculation_version != crate::lazer::ENGINE
-            && score.pp.is_some()
-        {
-            score.pp = None;
-            score.fc_pp = None;
-            score.stars = None;
-            score.max_combo = None;
-            score.status = "Older calculation version; rescan to rebuild".into();
+        if score.pp.is_some() {
+            score.discard_stale_calculation();
         }
         if BROWSER {
             // Replay operations retrieve the original record by score ID.

@@ -10,6 +10,7 @@
     color: string;
     segments: { start: number; end: number }[];
   };
+  type Marker = { time: number; kind: 'miss' | 'break'; name: string };
   let {
     canvas = $bindable(),
     side,
@@ -51,7 +52,7 @@
     playing?: boolean;
     position?: number;
     duration?: number;
-    markers?: number[];
+    markers?: Marker[];
     selected?: number;
     density?: number[];
     format: (t: number, precise?: boolean) => string;
@@ -84,18 +85,20 @@
   });
   const slots = $derived(Array.from(new Map(lanes.map((l) => [l.slot, l.color]))));
   let railWidth = $state(0);
-  let lastJump = $state.raw<{ index: number; markers: number[] }>();
-  // Misses are in chronological order. Group nearby targets so an X never
-  // covers another. Keep the group stationary while stepping through it.
+  let lastJump = $state.raw<{ index: number; markers: Marker[] }>();
+  const hasBreaks = $derived(markers.some((marker) => marker.kind === 'break'));
+  // Group nearby targets within each row so a break remains visible even when
+  // a miss happened at the same time.
   const visible = $derived.by(() => {
-    const result: { first: number; last: number }[] = [];
+    const rows: Record<Marker['kind'], number[][]> = { miss: [], break: [] };
     const spacing = Math.max(22 / Math.max(1, railWidth), 1 / 80) * duration;
-    for (let i = 0; i < markers.length; i++) {
-      const group = result.at(-1);
-      if (group && markers[i]! - markers[group.first]! < spacing) group.last = i;
-      else result.push({ first: i, last: i });
-    }
-    return result;
+    markers.forEach((marker, index) => {
+      const row = rows[marker.kind];
+      const group = row.at(-1);
+      if (group && marker.time - markers[group[0]!]!.time < spacing) group.push(index);
+      else row.push([index]);
+    });
+    return [...rows.break, ...rows.miss];
   });
   let plot = $derived.by(() => {
     const max = Math.max(1, ...density);
@@ -165,9 +168,11 @@
         <div class={skinHud ? 'flex justify-end mt-auto' : 'flex items-end justify-between'}>
           {#if !skinHud}<div class="hud">{format(position)}</div>{/if}
           {#if !skinHud && (mode === 'theater' || full) && markers[selected] !== undefined}
-            {@const distance = Math.round(markers[selected]! - position)}
+            {@const marker = markers[selected]!}
+            {@const distance = Math.round(marker.time - position)}
             <div class="hud text-center">
-              Estimated miss {distance >= 0 ? 'in ' + distance + ' ms' : -distance + ' ms ago'}
+              Estimated {marker.name.toLowerCase()}
+              {distance >= 0 ? 'in ' + distance + ' ms' : -distance + ' ms ago'}
             </div>
           {/if}
           <div class="hud pointer-events-auto">
@@ -215,7 +220,7 @@
       <div class="min-w-0 flex-1">
         <div
           bind:clientWidth={railWidth}
-          class={['relative seek-wrapper', { marked: visible.length > 0 }]}
+          class={['relative seek-wrapper', { marked: visible.length > 0, breaks: hasBreaks }]}
         >
           {#if compact}
             <div class="rail">
@@ -275,29 +280,40 @@
               }
             }}
           />
-          {#each visible as { first, last } (first)}
-            {@const current = selected >= first && selected <= last}
+          {#each visible as group (group[0])}
+            {@const first = group[0]!}
+            {@const active = group.indexOf(selected)}
+            {@const current = active >= 0}
             {@const next =
               current &&
-              selected < last &&
+              active < group.length - 1 &&
               lastJump?.markers === markers &&
               lastJump.index === selected
-                ? selected + 1
+                ? group[active + 1]!
                 : first}
+            {@const marker = markers[next]!}
+            {@const isBreak = marker.kind === 'break'}
             {@const hint =
-              'Estimated miss ' +
-              (next + 1) +
+              'Estimated ' +
+              marker.name.toLowerCase() +
               ' at ' +
-              format(markers[next]!) +
-              (last > first ? ' · Click to cycle through ' + (last - first + 1) + ' misses' : '')}
+              format(marker.time) +
+              (group.length > 1
+                ? ' · Click to cycle through ' + group.length + (isBreak ? ' breaks' : ' misses')
+                : '')}
             <Button
               variant="secondary"
               size="icon-sm"
               class={[
-                'absolute bottom-0 size-4.5 -translate-x-1/2 border border-destructive rounded-sm bg-card text-destructive aria-pressed:bg-destructive aria-pressed:text-background',
-                !compact && 'translate-y-1/3',
+                'absolute size-4.5 -translate-x-1/2 border rounded-sm bg-card aria-pressed:text-background',
+                isBreak
+                  ? 'top-0 border-warning text-warning aria-pressed:bg-warning'
+                  : [
+                      'bottom-0 border-destructive text-destructive aria-pressed:bg-destructive',
+                      !compact && 'translate-y-1/3',
+                    ],
               ]}
-              style={'left:' + (markers[first]! / duration) * 100 + '%'}
+              style={'left:' + (markers[first]!.time / duration) * 100 + '%'}
               aria-pressed={current}
               tabindex={current ? 0 : -1}
               aria-label={hint}
@@ -308,10 +324,13 @@
                 jump(index);
               }}
             >
-              <Icon name="X" size={14} />
-              {#if last > first}<span
+              <Icon name={isBreak ? 'TriangleAlert' : 'X'} size={14} />
+              {#if group.length > 1}<span
                   aria-hidden="true"
-                  class="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-destructive ring-1 ring-card"
+                  class={[
+                    'absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-1 ring-card',
+                    isBreak ? 'bg-warning' : 'bg-destructive',
+                  ]}
                 ></span>{/if}
             </Button>
           {/each}
@@ -511,6 +530,10 @@
   .compact .seek-wrapper.marked {
     height: 2.5rem;
     --rail-center: 0.7rem;
+  }
+  .compact .seek-wrapper.breaks {
+    height: 3.25rem;
+    --rail-center: 50%;
   }
   .rail {
     position: absolute;

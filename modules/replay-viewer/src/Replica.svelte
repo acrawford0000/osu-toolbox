@@ -1,5 +1,6 @@
 <script lang="ts">
   import { observeSurface } from './render-size';
+  import { applyReplicaFlag } from './flags';
   import { onMount, type Snippet } from 'svelte';
   import {
     Layout,
@@ -13,7 +14,7 @@
   import { paint } from './paint';
   import { channelName, type Payload } from './linked.svelte';
   import type { Skin, Beatmap, Replay } from './model';
-  import { stamp } from './review';
+  import { adjacentIssue, nearby, stamp } from './review';
   let {
     stage,
   }: {
@@ -85,6 +86,17 @@
   let channel: BroadcastChannel;
   let version = 0;
   const quality = $derived(tick?.quality ?? 1);
+  const issues = $derived(map?.issues ?? []);
+  const firstIssue = $derived(
+    Math.max(0, Math.min(issues.length - 6, nearby(issues, tick?.time ?? 0) - 2)),
+  );
+  function seekTo(time: number) {
+    channel.postMessage({ session, type: 'seek', value: time });
+  }
+  function seekEvent(direction: number) {
+    const event = adjacentIssue(issues, tick?.time ?? 0, direction);
+    if (event) seekTo(event.time);
+  }
   const skinTitle = $derived(
     selection && !['main', 'reference'].includes(selection.source)
       ? choices.find((item) => item.value === selection?.source)?.label
@@ -106,7 +118,13 @@
       if (data.type === 'choices') choices = data.choices;
       if (data.type === 'selection') selection = data;
       if (data.type === 'roster') roster = data;
-      if (data.type === 'tick') tick = data;
+      if (data.type === 'tick') {
+        if (map) {
+          applyReplicaFlag(map.replay, data.flag);
+          applyReplicaFlag(map.second, data.secondFlag);
+        }
+        tick = data;
+      }
       if (data.type === 'map') map = data;
       if (data.type === 'skin') {
         const generation = ++version;
@@ -283,10 +301,7 @@
     <Layout kind="duo">
       <MediaControl
         label={'Seek · ' + stamp(tick.time)}
-        bind:value={
-          () => tick!.time / tick!.end,
-          (v) => channel.postMessage({ session, type: 'seek', value: Number(v) * tick!.end })
-        }
+        bind:value={() => tick!.time / tick!.end, (v) => seekTo(Number(v) * tick!.end)}
         step={0.0001}
       />
       <MediaControl
@@ -297,5 +312,30 @@
         }
       />
     </Layout>
+    {#if !tick.scene && issues.length}
+      <section aria-label="Replay events">
+        <Layout kind="tight">
+          <Layout kind="between">
+            <strong>Replay events</strong>
+            <Layout kind="row">
+              <Button size="sm" variant="ghost" onclick={() => seekEvent(-1)}>Prev event</Button>
+              <Button size="sm" variant="ghost" onclick={() => seekEvent(1)}>Next event</Button>
+            </Layout>
+          </Layout>
+          <Layout kind="row">
+            {#each issues.slice(firstIssue, firstIssue + 6) as event, i (firstIssue + i)}
+              <Button
+                size="sm"
+                variant="outline"
+                aria-pressed={Math.abs(event.time - tick.time) < 0.001}
+                onclick={() => seekTo(event.time)}
+              >
+                {event.name} · {stamp(event.time)}
+              </Button>
+            {/each}
+          </Layout>
+        </Layout>
+      </section>
+    {/if}
   {:else}<Note live>{problem || 'Linking to replay…'}</Note>{/if}
 </Layout>

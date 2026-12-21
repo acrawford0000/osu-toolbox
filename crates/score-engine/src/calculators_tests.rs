@@ -4,6 +4,56 @@ use crate::{
     library,
 };
 #[test]
+fn single_play_projection_uses_original_store_hash_and_rejects_stale_inputs() {
+    let home = tempfile::tempdir().unwrap();
+    let db = library::db(&home.path().join("library.sqlite")).unwrap();
+    let mut play = crate::replays::tests::score("lazer");
+    let md5 = play.map_hash.clone();
+    play.map_hash = "ab".repeat(32);
+    let native = r#"{"sliderTicks":3}"#;
+    db.execute(
+        "INSERT INTO metadata VALUES(?1, ?2)",
+        params![format!("lazer-input:{}", play.id), native],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO scores(id,data) VALUES(?1,?2)",
+        params![play.id, serde_json::to_string(&play).unwrap()],
+    )
+    .unwrap();
+    let result = Cached {
+        result: Some(ResultData {
+            pp: 300.25,
+            stars: 6.92,
+            max_combo: 200,
+            fc: false,
+            fc_pp: 427.0,
+        }),
+        status: "Ready".into(),
+    };
+    db.execute(
+        "INSERT INTO calculator_results VALUES(?1,?2,?3,?4)",
+        params![
+            play.id,
+            ENGINE,
+            input(&play, Some(native)).unwrap(),
+            serde_json::to_string(&result).unwrap()
+        ],
+    )
+    .unwrap();
+    play.map_hash = md5;
+    project_play(&db, &mut play, true).unwrap();
+    assert_eq!((play.pp, play.stars), (Some(300.25), Some(6.92)));
+    play.combo -= 1;
+    project_play(&db, &mut play, true).unwrap();
+    assert_eq!((play.pp, play.stars), (None, None));
+    play.pp = Some(20.0);
+    play.calculation_version = "obsolete".into();
+    project_play(&db, &mut play, false).unwrap();
+    assert_eq!(play.pp, None);
+}
+
+#[test]
 fn calculator_switch_preserves_original_results_and_rejects_stale_inputs() {
     let (root, songs, path) = fixture("calculators");
     let mut c = library::db(&path).unwrap();

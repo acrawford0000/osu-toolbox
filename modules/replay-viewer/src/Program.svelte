@@ -174,6 +174,14 @@
 {/snippet}
 {#snippet attempts()}
   <Panel title="Find a replay or beatmap" icon="Search">
+    {#snippet action()}
+      <Layout kind="row">
+        <LabelValue size="small" tone="muted" truncate title={skinName}>
+          {simple ? 'Simplified · ' : ''}{skinName}
+        </LabelValue>
+        {@render skinPicker()}
+      </Layout>
+    {/snippet}
     <ReplaySearch {p} {viewer} {filters} allowCompare />
   </Panel>
 {/snippet}
@@ -397,24 +405,16 @@
     {:else}
       <PageHeader
         title="Replay Viewer"
-        description="Watch a play, revisit a miss or compare two attempts on one playfield."
-      />
-      <Panel title="Open your replay" icon="Clapperboard">
-        <Layout kind="line">
-          <Icon name="Palette" /><LabelValue size="small">
-            {simple ? 'Simplified · ' : ''}{skinName}
-          </LabelValue>
-        </Layout>
-        <Note>
-          Drop a replay (.osr), a skin (.osk) or a skin folder here, or search your installations
-          below. Toolbox looks for the exact beatmap in your shared library.
-        </Note>
-        <Layout kind="row">
-          {@render openFile(true)}<Button variant="outline" onclick={() => online()}>
-            <Icon name="ExternalLink" />Open score link
-          </Button>{@render skinPicker()}
-        </Layout>
-      </Panel>
+        description="Search your saved plays or drop a replay (.osr), skin (.osk) or skin folder here."
+      >
+        {#snippet actions()}
+          <Layout kind="row">
+            {@render openFile(true)}<Button variant="outline" onclick={() => online()}>
+              <Icon name="ExternalLink" />Open score link
+            </Button>
+          </Layout>
+        {/snippet}
+      </PageHeader>
       {@render attempts()}
     {/if}
     <DropPrompt

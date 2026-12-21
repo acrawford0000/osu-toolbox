@@ -129,7 +129,10 @@
         seek={(n) => (demoTime = n)}
         scrub={() => {}}
         jump={() => (demoTime = 7)}
-        markers={[7]}
+        markers={[
+          { time: 4, kind: 'break', name: 'Slider break' },
+          { time: 7, kind: 'miss', name: 'Miss 1' },
+        ]}
       >
         {#snippet controls()}<Button onclick={() => (demoTime = 0)}>Restart</Button>{/snippet}
       </ReplayWorkspace>

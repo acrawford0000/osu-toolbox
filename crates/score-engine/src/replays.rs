@@ -64,6 +64,12 @@ pub struct ReplayAttempt {
     pub mods_display: String,
     /// Recorded accuracy percentage, when available.
     pub accuracy: Option<f64>,
+    /// Cached play PP from the selected Score Explorer calculator, if verified.
+    pub pp: Option<f64>,
+    /// Modded difficulty from the same calculation as the play PP.
+    pub stars: Option<f64>,
+    /// Score as recorded in the history entry or replay header.
+    pub raw_score: u32,
     /// Recorded highest combo.
     pub combo: u32,
     /// Recorded 300-equivalent count, interpreted by ruleset.
@@ -80,9 +86,20 @@ pub struct ReplayAttempt {
     pub misses: u32,
 }
 
-impl From<Score> for ReplayAttempt {
-    fn from(score: Score) -> Self {
-        Self {
+/// An account identified by a recording or its matching score history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReplayPlayer {
+    /// The numeric osu! account ID.
+    pub id: u64,
+    /// Legacy imports may have filled in an account by username. Confirm
+    /// before treating this ID as the player's identity in other recordings.
+    pub inferred: bool,
+}
+
+impl ReplayAttempt {
+    fn from_score(db: &Connection, mut score: Score, lazer: bool) -> Result<Self, crate::Error> {
+        crate::calculators::project_play(db, &mut score, lazer)?;
+        Ok(Self {
             id: score.id,
             source: score.source,
             filename: None,
@@ -100,6 +117,9 @@ impl From<Score> for ReplayAttempt {
                 score.mods_display
             },
             accuracy: score.accuracy,
+            pp: score.pp,
+            stars: score.stars,
+            raw_score: score.raw_score,
             combo: score.combo,
             n300: score.n300,
             n100: score.n100,
@@ -107,7 +127,7 @@ impl From<Score> for ReplayAttempt {
             n_geki: score.n_geki,
             n_katu: score.n_katu,
             misses: score.misses,
-        }
+        })
     }
 }
 
@@ -170,6 +190,7 @@ impl crate::Profile {
             ))
             .map_err(sql)?;
         let mut result = Vec::with_capacity(24);
+        let lazer = crate::calculators::selected(&db) == "lazer";
         let mut budget = ReadBudget::default();
         for id in statement
             .query_map([hash], |row| row.get::<_, String>(0))
@@ -180,7 +201,7 @@ impl crate::Profile {
             if local_bytes(&db, &id, &rows, &mut budget)?.is_some()
                 && let Some(score) = rows.into_iter().next()
             {
-                result.push(score.into());
+                result.push(ReplayAttempt::from_score(&db, score, lazer)?);
             }
             if result.len() == 24 || budget.exhausted() {
                 break;

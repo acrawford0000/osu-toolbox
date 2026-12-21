@@ -346,6 +346,9 @@ fn read_export(
                 accuracy: (header.version < 30_000_000)
                     .then(|| header.hits.stable_accuracy(header.mode))
                     .flatten(),
+                pp: None,
+                stars: None,
+                raw_score: header.score,
                 combo: header.combo.into(),
                 n300: header.hits.n300,
                 n100: header.hits.n100,
