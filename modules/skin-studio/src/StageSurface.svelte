@@ -125,8 +125,7 @@
     function draw(now: number) {
       if (!ctx) return;
       song.draw(ctx, look, currentMode, now, isLazer);
-      if (isLazer && song.phase(now, true) !== 'loading')
-        drawSceneLayers(ctx, editorLayers, song.sampleTitle, rank);
+      if (isLazer && song.phase(now, true) !== 'loading') drawSceneLayers(ctx, editorLayers);
       raf = requestAnimationFrame(draw);
     }
     draw(performance.now());

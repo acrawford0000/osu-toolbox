@@ -3,6 +3,7 @@
   import ReplaySearch from './ReplaySearch.svelte';
   import type { Player } from './player.svelte';
   import type { Viewer, Replay } from './model';
+  import { recordedHealth } from './skin-hud';
   import { sample } from './model';
   import { stamp, keys, labels, nearby, modText } from './review';
   let {
@@ -36,7 +37,26 @@
         {stamp(p.time)}
       </Text>
     </Layout>
+    {@const lastInput = r.frames.at(-1)![0]}
+    {@const tail = r.lifeGraph?.at(-1)}
+    {#if !r.auto && tail && tail[0] > lastInput && p.time >= lastInput}
+      <Note>
+        Final HP sample · {Math.round(tail[1] * 100)}% at {stamp(tail[0])}, {Math.round(
+          tail[0] - lastInput,
+        )} ms after inputs ended
+      </Note>
+    {/if}
     {#if f}
+      {#if !r.auto}
+        {@const hp = recordedHealth(r, p.time)}
+        <Note>
+          {hp === undefined
+            ? r.lifeGraph?.length
+              ? 'Waiting for HP sample'
+              : 'HP unavailable'
+            : Math.round(hp * 100) + '% HP · recorded'}
+        </Note>
+      {/if}
       <Layout kind="row">
         {#each labels(r, p.map!) as key, i (key)}
           <Button
@@ -94,9 +114,47 @@
             {p.hideSecond ? 'Show B' : 'Hide B'}
           </Button>
           <Button size="sm" variant="secondary" onclick={() => p.swap()}>Swap A/B</Button>
-          <Button size="sm" variant="ghost" onclick={() => (p.secondary = null)}>Remove B</Button>
+          <Button size="sm" variant="ghost" onclick={() => p.removeSecond()}>Remove B</Button>
         </Layout>
-        <Note>One map clock · Audio and estimates follow A.</Note>
+        <Layout kind="row">
+          {#each ['overlay', 'split'] as view (view)}
+            <Button
+              size="sm"
+              variant={p.comparisonView === view ? 'default' : 'secondary'}
+              aria-pressed={p.comparisonView === view}
+              onclick={() => (p.comparisonView = view === 'split' ? 'split' : 'overlay')}
+            >
+              {view === 'split' ? 'Split view' : 'Overlay'}
+            </Button>
+          {/each}
+          {#if p.canSwitchB}
+            <Button
+              size="sm"
+              variant="outline"
+              aria-pressed={!!p.secondary.auto}
+              disabled={p.pending || !p.autoAvailable}
+              onclick={() => p.toggleAuto(true)}
+            >
+              {p.secondary.auto ? 'Restore B' : 'Auto for B'}
+            </Button>
+          {/if}
+        </Layout>
+        {#if p.comparisonView === 'split' && !p.hideSecond}
+          <Layout kind="row">
+            <MediaControl
+              label={p.replay.mode === 1 ? 'Lane divider' : 'View divider'}
+              min={0.3}
+              max={0.7}
+              bind:value={p.division}
+            />
+            <Button size="sm" variant="ghost" onclick={() => (p.division = 0.5)}>Center</Button>
+          </Layout>
+        {/if}
+        <Note>
+          One map clock · {p.comparisonView === 'split'
+            ? 'Each view has its own HUD.'
+            : 'HUD follows A.'} Main audio and estimates follow A.
+        </Note>
         <Layout kind="grid">
           {@render inputs(p.replay, 'A · ')}
           {@render inputs(p.secondary, 'B · ')}
@@ -105,7 +163,7 @@
           Open another .osr for this exact difficulty or choose a saved attempt below.
         </Note>{/if}
     </Layout>
-    {#if !p.replay.auto && p.map?.mode === p.replay.mode}
+    {#if !p.replay.auto && p.autoAvailable && !p.secondary}
       <Button
         size="sm"
         variant="outline"

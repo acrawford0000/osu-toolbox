@@ -9,6 +9,48 @@ export const nativeWeights = {
   900: 'Black',
 } as const;
 
+// Numeric order follows osu.Game.Skinning.Components.BeatmapAttribute.
+// Both gameplay and song selection consume the same native template fields.
+export const attributeLabels = [
+  'Circle Size',
+  'HP Drain',
+  'Accuracy',
+  'Approach Rate',
+  'Star Rating',
+  'Title',
+  'Artist',
+  'Difficulty',
+  'Creator',
+  'Length',
+  'Ranked Status',
+  'BPM',
+  'Source',
+  'Max PP',
+] as const;
+const attributeKeys = [
+  'CircleSize',
+  'HPDrain',
+  'Accuracy',
+  'ApproachRate',
+  'StarRating',
+  'Title',
+  'Artist',
+  'DifficultyName',
+  'Creator',
+  'Length',
+  'RankedStatus',
+  'BPM',
+  'Source',
+  'MaxPP',
+];
+export function beatmapText(attribute: number, template: string, values: readonly string[]) {
+  return template.slice(0, 1024).replace(/\{(\w+)\}/g, (token, name: string) => {
+    if (name === 'Label') return attributeLabels[attribute] ?? '';
+    const index = name === 'Value' ? attribute : attributeKeys.indexOf(name);
+    return index < 0 ? token : (values[index] ?? '—');
+  });
+}
+
 export function skinFont(face: number, weight: number, size: number): string {
   const family =
     [

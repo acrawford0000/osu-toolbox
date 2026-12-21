@@ -62,6 +62,12 @@ export function modText(r: Replay) {
       .join(' ') || 'NM'
   );
 }
+export function fixedGeometry(r: Replay) {
+  return !(
+    r.mods & (2097152 | 8388608) ||
+    r.lazer?.mods?.some((m) => ['RD', 'TP', 'WU', 'WD', 'AS', 'RA'].includes(m.acronym))
+  );
+}
 export function compatible(map: Beatmap, a: Replay, b: Replay) {
   if (a.hash.toLowerCase() !== b.hash.toLowerCase())
     return 'Choose a replay of the same difficulty and map revision.';
@@ -73,11 +79,8 @@ export function compatible(map: Beatmap, a: Replay, b: Replay) {
     x.flipY !== y.flipY ||
     (a.mode === 3 && x.columns !== y.columns) ||
     (((a.mods ^ b.mods) & 0x1f0f8000) !== 0 && a.mode === 3) ||
-    [a, b].some(
-      (r) =>
-        r.mods & 2097152 ||
-        r.lazer?.mods?.some((m) => ['RD', 'TP', 'WU', 'WD', 'AS', 'RA'].includes(m.acronym)),
-    )
+    !fixedGeometry(a) ||
+    !fixedGeometry(b)
   )
     return 'These mods change the playfield or clock. Choose attempts with matching geometry and fixed rates.';
   return '';

@@ -547,12 +547,18 @@ export class SongScene {
     }
     p.rect([0, 0, 1, 1], this.dimBackground ? '#07081b47' : '#0d132416', undefined, 0);
   }
+  private fullMenuArt(skin: Skin) {
+    // Stable skins sometimes draw the complete menu using a bottom-aligned
+    // mode button or a centered mode icon. Account for SD and HD textures.
+    const height = (name: string) =>
+      (skin.images[name]?.naturalHeight ?? 0) / (skin.density?.[name] ?? 1);
+    return (
+      height('selection-mode') >= 665 ||
+      height('mode-' + modeIDs[this.displayedMode] + '-small') >= 1200
+    );
+  }
   private songs(p: Preview) {
     const { ctx, w, h } = p;
-    // Stable keeps local ranking on the left, separate from the map carousel.
-    p.rect([0.008, 0.19, 0.256, 0.051], '#15121cda', undefined, 0.003);
-    p.text('Local Ranking', 0.018, 0.215, 0.015, tones.text, 510, 0.21);
-    p.text('▾', 0.241, 0.214, 0.015);
     const players = ['You', 'Nori', 'Kai', 'Rin', 'Sky'];
     for (let i = 0; i < players.length; i++) {
       const y = 0.252 + i * 0.104;
@@ -634,10 +640,6 @@ export class SongScene {
       }
     }
     ctx.restore();
-    p.rect([0.466, 0.137, 0.534, 0.059], '#0b0916ef', undefined, 0);
-    p.text('Search:', 0.475, 0.161, 0.017, '#ffe366', 600);
-    p.text('Type to search!', 0.56, 0.161, 0.016);
-    p.text('Press F5 to refresh the beatmap list', 0.475, 0.187, 0.0095, '#d2ccd9');
 
     if (this.selectedMods.size) {
       let n = 0;
@@ -666,29 +668,8 @@ export class SongScene {
       p.rect([0, 0, 1, 0.137], '#10101be8', undefined, 0);
       p.rect([0, 0.134, 1, 0.003], '#ffffff49', undefined, 0);
     }
-    // Header art can bake in the full group/sort strip. Don't stamp a
-    // second stock strip over a custom one. The live map fields stay visible.
-    p.text(
-      active.artist + ' - ' + active.title + ' [' + active.diff + ']',
-      0.009,
-      0.024,
-      0.021,
-      'white',
-      620,
-      0.46,
-    );
-    p.text('Mapped by Nori', 0.01, 0.058, 0.0138, '#fff', 530);
-    p.text(
-      'Length: 03:16   BPM: ' + active.bpm + '   Objects: 826',
-      0.01,
-      0.084,
-      0.0126,
-      '#eeeafd',
-      480,
-      0.344,
-    );
-    p.text('CS:4  AR:9  OD:8  HP:6   ★ 5.62', 0.01, 0.109, 0.0124, '#ffcc67', 520, 0.334);
-    if (!p.skin.images['songselect-top']) {
+    const artwork = this.fullMenuArt(p.skin);
+    if (!artwork && !p.skin.images['songselect-top']) {
       p.text(modes[this.displayedMode]!, 0.353, 0.109, 0.012, '#d4d2ed', 550, 0.096);
       for (const [i, label] of ['Group', 'Sort'].entries()) {
         const x = 0.53 + i * 0.238;
@@ -698,7 +679,7 @@ export class SongScene {
         p.text('▾', x + 0.195, 0.031, 0.012);
       }
     }
-    if (!p.skin.images['songselect-top'] || p.skin.images['selection-tab'])
+    if (!artwork && (!p.skin.images['songselect-top'] || p.skin.images['selection-tab']))
       for (const [i, label] of [
         'Recently Played',
         'Collections',
@@ -787,8 +768,46 @@ export class SongScene {
       }
     });
     const modeX = 270 / g.width;
-    if (!p.native(logo + '-small', modeX, 0.921, 'center') && !p.skin.images['selection-mode'])
-      p.circle(modeX, 0.921, 0.009, '#fff', 0.002);
+    if (!p.native(logo + '-small', modeX, 0.926, 'center') && !p.skin.images['selection-mode'])
+      p.circle(modeX, 0.926, 0.009, '#fff', 0.002);
+    // The map, sorting and ranking values are live text above the menu art.
+    p.text(
+      active.artist + ' - ' + active.title + ' [' + active.diff + ']',
+      0.027,
+      0.017,
+      0.018,
+      '#fff',
+      500,
+      0.503,
+    );
+    p.text('Mapped by Nori', 0.028, 0.039, 0.012, '#fff', 550, 0.28);
+    p.text(
+      'Length: 03:16   BPM: ' + active.bpm + '   Objects: 826',
+      0.003,
+      0.063,
+      0.0115,
+      '#fff',
+      600,
+      0.34,
+    );
+    p.text('Circles: 495   Sliders: 330   Spinners: 1', 0.003, 0.087, 0.0105, '#eeeafd', 480, 0.33);
+    p.text('CS:4  AR:9  OD:8  HP:6   ★ 5.62', 0.003, 0.107, 0.0088, '#eeeafd', 520, 0.32);
+    if (artwork && !p.skin.images['songselect-top']) {
+      for (const [i, label] of ['No Grouping', 'By Artist'].entries()) {
+        const x = 0.65 + i * 0.199;
+        p.rect([x, 0.037, 0.143, 0.032], '#10101aa8', '#ffffff65', 0.003);
+        p.text(label, x + 0.004, 0.052, 0.012, 'white', 510, 0.111);
+        p.text('▾', x + 0.127, 0.052, 0.012);
+      }
+    }
+    const rankY = artwork ? 0.152 : 0.19;
+    p.rect([0.005, rankY, 0.226, 0.032], '#14121dcc', '#ffffff52', 0.003);
+    p.text('Local Ranking', 0.009, rankY + 0.016, 0.013, tones.text, 510, 0.195);
+    p.text('▾', 0.216, rankY + 0.016, 0.013);
+    const searchY = artwork ? 0.107 : 0.137;
+    p.rect([0.577, searchY, 0.423, 0.048], '#0b0916db', undefined, 0);
+    p.text('Search:', 0.704, searchY + 0.021, 0.014, '#d0fc5c', 600);
+    p.text('Type to search!', 0.757, searchY + 0.021, 0.014);
     if (this.hover) {
       const index = g.buttons.findIndex(over);
       if (index >= 0) {

@@ -43,6 +43,8 @@ export type Layer = {
   opacity: number;
   color: string;
   text: string;
+  attribute?: number;
+  template?: string;
   font: number;
   textWeight: number;
   typography: boolean;
@@ -256,6 +258,15 @@ export function layers(files: SkinAssets, mode: number, scene: LayoutScene = 'hu
         opacity: clamp(settings.opacity, 1, 0.01, 1),
         color: colorValue(settings.text_colour ?? settings.accent_colour),
         text: string(settings.text),
+        ...(name === 'BeatmapAttributeText'
+          ? {
+              attribute: Math.trunc(clamp(settings.attribute, 4, 0, 13)),
+              template:
+                typeof settings.template === 'string'
+                  ? settings.template.slice(0, 1024)
+                  : '{Label}: {Value}',
+            }
+          : {}),
         font: clamp(settings.font, 1, 0, 3),
         textWeight: clamp(settings.text_weight, 400, 300, 900),
         typography: fontAdjustable.has(name),
@@ -348,6 +359,11 @@ function applyPatch(raw: Json, patch: Partial<Layer>): Json {
     settings.opacity = clamp(patch.opacity, 1, 0.01, 1);
   const colorName = Object.hasOwn(colorSettings, name) ? colorSettings[name] : undefined;
   if (patch.color !== undefined && colorName) settings[colorName] = colorValue(patch.color);
+  if (name === 'BeatmapAttributeText') {
+    if (patch.attribute !== undefined)
+      settings.attribute = Math.trunc(clamp(patch.attribute, 4, 0, 13));
+    if (patch.template !== undefined) settings.template = patch.template.slice(0, 1024);
+  }
   if (patch.text !== undefined && name === 'TextElement') settings.text = patch.text.slice(0, 1024);
   if (fontAdjustable.has(name)) {
     if (patch.font !== undefined) settings.font = Math.round(clamp(patch.font, 1, 0, 3));

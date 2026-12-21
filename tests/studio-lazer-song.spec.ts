@@ -34,20 +34,21 @@ function canvas() {
 
 test('lazer carousel moves its neighbors and keeps covered rows out of hit testing', () => {
   const hit = (x: number, y: number, i = 0) => hitLazerSong(x / 1920, y / 1080, i);
-  expect(hit(1400, 388)).toBe(examples.length - 1);
+  expect(hit(1400, 388)).toBe(examples.length - 2);
+  expect(hit(1400, 480)).toBe(examples.length - 1);
   expect(hit(1400, 717)).toBe(1);
   expect(hit(1400, 717, examples.length - 1)).toBe(0);
   expect(hit(1400, 832, 1)).toBe(3);
-  expect(hit(1300, 516)).toBe('open');
+  expect(hit(1300, 546)).toBe('open');
   expect(hit(1300, 612)).toBe('open');
-  expect(hit(1800, 943)).toBe('open');
-  expect(hitLazerSong(1796 / 1920, 880 / 1080, 0, 4 / 3)).toBe(2);
+  expect(hit(1811, 943)).toBe('open');
+  expect(hitLazerSong(1796 / 1920, 880 / 1080, 0, 4 / 3)).toBe(3);
   expect(hitLazerSong(1660 / 1920, 1019 / 1080, 0, 21 / 9)).toBeUndefined();
   expect(hit(200, 1020)).toBe('back');
-  expect(hit(802, 1020)).toBe(1);
-  expect(hit(1400, 262)).toBeUndefined();
+  expect(hit(680, 1020)).toBe(1);
+  expect(hit(1400, 215)).toBeUndefined();
   expect(hit(1400, 1010)).toBeUndefined();
-  expect(hit(592, 1020)).toBeUndefined();
+  expect(hit(519, 1020)).toBeUndefined();
   expect(hit(990, 620)).toBeUndefined();
 });
 
@@ -80,9 +81,9 @@ test('the shared song scene routes lazer input without entering the legacy drawe
   expect(scene.click(0.74, 0.67, 10, true)).toBe('select-difficulty');
   expect(scene.sampleTitle).toBe(examples[1]!.title);
   expect(scene.phase(10, true)).toBe('songs');
-  expect(scene.click(0.31, 0.94, 20, true)).toBeUndefined();
+  expect(scene.click(0.266, 0.94, 20, true)).toBeUndefined();
   expect(scene.phase(20, true)).toBe('songs');
-  expect(scene.click(0.735, 0.58, 30, true)).toBe('select-expand');
+  expect(scene.click(0.735, 0.6, 30, true)).toBe('select-expand');
   text.length = 0;
   scene.draw(ctx, skin, 2, 40, true);
   expect(text).toContain('Input settings');

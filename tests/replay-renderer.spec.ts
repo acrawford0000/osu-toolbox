@@ -103,7 +103,9 @@ test('playfield geometry, held objects and changing scroll velocities are seekab
   expect(field.radius).toBeCloseTo(32);
   expect(field.x(340, 1)).toBeLessThan(field.x(340, 2));
   expect(playfield(map, { ...replay, mods: 16 }).y(40)).toBe(344);
-  expect(playfield(map, { ...replay, mode: 3, mods: 1 << 30 }).lane(0)).toBe(4);
+  const mirror = { ...replay, mode: 3, mods: 1 << 30 };
+  expect(playfield({ ...map, mode: 3 }, mirror).lane(0)).toBe(4);
+  expect(playfield(map, mirror).lane(0)).toBe(6);
   const { scroll, visible } = chart(map);
   expect(scroll(1125)).toBe(1125);
   expect(scroll(1205)).toBe(1275);
@@ -469,4 +471,47 @@ test('Auto handles long spinners with bounded samples and releases on the tail',
   expect(auto.frames.length).toBeLessThan(97000);
   expect(sample(auto, 10000)![3]).not.toBe(0);
   expect(auto.frames.at(-1)![3]).toBe(0);
+});
+
+test('Live Auto generates against the recorded mod geometry, never its score or HP', () => {
+  for (const mode of [0, 1, 2, 3]) {
+    const { map, replay } = fixture(mode);
+    const source = {
+      ...replay,
+      rate: 1.5,
+      mods: 64 | 16 | 0x40000000,
+      lifeGraph: [[0, 0.75] as [number, number]],
+      score: 300,
+    };
+    const auto = autoReplay(map, source.hash, source);
+    expect([auto.rate, auto.mode, auto.score, auto.lifeGraph, auto.accuracy]).toEqual([
+      1.5,
+      mode,
+      0,
+      undefined,
+      null,
+    ]);
+    const f = sample(auto, 1450)!;
+    const field = playfield(map, source);
+    if (mode === 0 || mode === 2) expect(f[1]).toBeCloseTo(field.x(340, 1));
+    if (mode === 0) expect(f[2]).toBeCloseTo(field.y(250, 1));
+    if (mode === 3) expect(f[1]).toBe(1 << field.lane(340));
+    expect(source.frames[0]).toEqual([0, 90, 100, 0]);
+  }
+});
+test('Converted mania derives stage keys from the map and key mods, including midpoint rounding', () => {
+  const { map, replay } = fixture(3);
+  map.mode = 0;
+  map.cs = 3.5;
+  map.od = 5;
+  map.objects[0]!.kind = 'slider';
+  expect(labels(replay, map)).toHaveLength(6);
+  expect(labels({ ...replay, mods: 1 << 15 }, map)).toHaveLength(4);
+  expect(labels({ ...replay, mods: 1 << 24 }, map)).toHaveLength(9);
+  expect(labels({ ...replay, mods: (1 << 25) | (1 << 17) }, map)).toHaveLength(12);
+  expect(labels(replay, { ...map, od: 4.5 })).toHaveLength(5);
+  expect(labels(replay, { ...map, objects: map.objects.slice(1) })).toHaveLength(7);
+  const auto = autoReplay(map, replay.hash, replay);
+  expect(auto.mode).toBe(3);
+  expect(labels(auto, map)).toHaveLength(6);
 });

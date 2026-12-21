@@ -6,17 +6,27 @@ import { at } from './brush.ts';
 // hours). Short maps get smooth trajectories. Never allocate one frame per ms.
 const motionBudget = 96_000;
 
-export function autoReplay(map: Beatmap, hash: string): Replay {
+// Generate in the same ruleset and map-time coordinate system as the recording.
+// Never inherit a score, life graph, player identity or recorded frames.
+export function autoReplay(map: Beatmap, hash: string, attempt?: Replay): Replay {
   if (!map.objects.length) throw Error('This beatmap contains no playable objects.');
   const frames: Frame[] = [];
   const replay: Replay = {
     auto: true,
     hash,
-    mode: map.mode,
+    mode: attempt?.mode ?? map.mode,
     player: 'Auto',
-    mods: 2048,
+    mods: ((attempt?.mods ?? 0) & ~(128 | 8192 | 4096)) | 2048,
+    lazer: attempt?.lazer?.mods
+      ? {
+          mods: [
+            ...attempt.lazer.mods.filter((m) => !['AT', 'RX', 'AP', 'SO'].includes(m.acronym)),
+            { acronym: 'AT' },
+          ],
+        }
+      : undefined,
     version: 0,
-    rate: 1,
+    rate: attempt?.rate ?? 1,
     date: '',
     score: 0,
     combo: 0,
@@ -27,7 +37,7 @@ export function autoReplay(map: Beatmap, hash: string): Replay {
   const field = playfield(map, replay);
   const objects = map.objects;
   const end = objects.reduce((last, o) => Math.max(last, o.end), 0);
-  if (map.mode === 3) {
+  if (replay.mode === 3) {
     // Accumulate simultaneous key transitions, including overlapping holds.
     // A repeated key releases before the next press, even at the same time.
     const changes: [number, number][] = [];
@@ -57,8 +67,8 @@ export function autoReplay(map: Beatmap, hash: string): Replay {
   const span = (o: HitObject, i: number) =>
     Math.max(0, Math.min(o.end, objects[i + 1]?.time ?? Infinity) - o.time);
   const duration = objects.reduce((n, o, i) => n + span(o, i), 0);
-  const interval = Math.max(map.mode === 1 ? 65 : 10, duration / motionBudget);
-  const catchMode = map.mode === 2;
+  const interval = Math.max(replay.mode === 1 ? 65 : 10, duration / motionBudget);
+  const catchMode = replay.mode === 2;
   frames.push([Math.min(0, objects[0]!.time - 1), 256, 192, 0]);
   let hand = 0;
 
@@ -66,7 +76,7 @@ export function autoReplay(map: Beatmap, hash: string): Replay {
     const start = o.time;
     const next = objects[i + 1]?.time ?? Infinity;
     const length = span(o, i);
-    if (map.mode === 1) {
+    if (replay.mode === 1) {
       // Alternate drum hands. Finish hits use both sides of the same colour.
       const drum = o.kind === 'slider' || o.kind === 'spinner';
       const count = drum ? Math.max(1, Math.ceil(length / interval)) : 1;

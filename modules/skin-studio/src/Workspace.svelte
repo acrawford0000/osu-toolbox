@@ -13,7 +13,11 @@
     Field,
   } from '@osu-toolbox/ui';
   import { paint, stamp, modes, type Skin } from '@osu-toolbox/module-replay-viewer/studio';
-  import { nativeTypefaces, nativeWeights } from '@osu-toolbox/module-replay-viewer/skin-layout';
+  import {
+    attributeLabels,
+    nativeTypefaces,
+    nativeWeights,
+  } from '@osu-toolbox/module-replay-viewer/skin-layout';
   import { anchors, layers, type LayoutScene } from './layout';
   import { readText, setText, patchIni, layerKey, matches } from './draft';
 
@@ -169,7 +173,7 @@
     if (songSelect) {
       song.draw(ctx, skin, s.mode, performance.now(), !isStable);
       if (!isStable && song.phase(performance.now(), true) !== 'loading')
-        drawSceneLayers(ctx, overlay, song.sampleTitle, grade);
+        drawSceneLayers(ctx, overlay);
       return;
     }
     if (!p.map || !p.replay) return;
@@ -182,7 +186,7 @@
         grade,
         isStable || !!(skin.lazer && ['classic', 'retro'].includes(skin.lazer.base)),
       );
-      if (!isStable) drawSceneLayers(ctx, overlay, p.map.title, grade);
+      if (!isStable) drawSceneLayers(ctx, overlay);
       return;
     }
     paint(ctx, {
@@ -748,6 +752,20 @@
               label="Text"
               bind:value={() => layer!.text, (v) => s.update({ text: v })}
             />{/if}
+          {#if layer.name === 'BeatmapAttributeText'}
+            <Select
+              label="Beatmap attribute"
+              options={attributeLabels.map((label, i) => ({ label, value: String(i) }))}
+              bind:value={
+                () => String(layer!.attribute ?? 4), (v) => s.update({ attribute: Number(v) })
+              }
+            />
+            <Field
+              label="Text template"
+              bind:value={() => layer!.template ?? '', (v) => s.update({ template: v })}
+            />
+            <Note>{'Use {Label} and {Value}, or a field such as {BPM} or {StarRating}.'}</Note>
+          {/if}
           {#if layer.typography}
             <Select
               label="Font"

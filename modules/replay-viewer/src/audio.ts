@@ -187,6 +187,9 @@ export class Soundtrack {
   }
   silence() {
     this.track?.pause();
+    this.stopHits();
+  }
+  stopHits() {
     for (const src of this.sounds) src.stop();
     this.sounds.clear();
     this.drumVoices.clear();

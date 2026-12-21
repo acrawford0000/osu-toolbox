@@ -22,26 +22,46 @@
   }
 </script>
 
-{#if links.viewer.popout}
+{#if links.viewer.popout || (!installed && links.p.canSwitch)}
   <Layout kind="row">
-    <Button
-      size="sm"
-      variant="outline"
-      aria-expanded={expanded}
-      onclick={() => {
-        expanded = !expanded;
-        if (expanded && !installed)
-          void run(async () => {
-            links.installed = (await links.viewer.installed()).skins;
-          });
-      }}
-    >
-      Linked windows ({links.slots.length})
-    </Button>
+    {#if !installed && links.p.canSwitch}
+      <Button
+        size="sm"
+        variant={links.p.replay?.auto ? 'secondary' : 'outline'}
+        aria-pressed={!!links.p.replay?.auto}
+        disabled={links.p.pending || !links.p.autoAvailable}
+        title="Switch inputs at this time (V)"
+        onclick={() => links.p.toggleAuto()}
+      >
+        {links.p.replay?.auto ? 'Return to replay' : 'Watch Auto'}
+      </Button>
+      {#if !links.p.autoAvailable}<Note>
+          Auto needs a playable map with a fixed clock and supported mods.
+        </Note>{/if}
+    {/if}
+    {#if links.viewer.popout}
+      <Button
+        size="sm"
+        variant="outline"
+        aria-expanded={expanded}
+        onclick={() => {
+          expanded = !expanded;
+          if (expanded && !installed)
+            void run(async () => {
+              links.installed = (await links.viewer.installed()).skins;
+            });
+        }}
+      >
+        Linked windows ({links.slots.length})
+      </Button>
+    {/if}
     {#if links.slots.length}<Note>One music track · Play and seek in any window</Note>{/if}
   </Layout>
   {#if expanded}
     <Layout kind="compact">
+      {#if links.attempts.length}
+        <Select label="New window replay" options={links.attempts} bind:value={links.target} />
+      {/if}
       <Layout kind="pair">
         <Select label="New window skin" options={choices} bind:value={links.destination} />
         <Button
@@ -83,6 +103,16 @@
       {/if}
       {#each links.slots as win (win.id)}
         <Layout kind="row">
+          {#if links.attempts.length}
+            <Select
+              label={'Window ' + win.id + ' replay'}
+              options={links.attempts}
+              bind:value={
+                () => links.slots.find((item) => item.id === win.id)?.attempt ?? 'follow',
+                (v) => links.selectAttempt(win.id, v)
+              }
+            />
+          {/if}
           <Select
             label={'Window ' + win.id + ' skin'}
             options={choices}

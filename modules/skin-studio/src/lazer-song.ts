@@ -1,36 +1,31 @@
 import type { Skin } from '@osu-toolbox/module-replay-viewer/desktop';
-import { examples } from './song-data';
+import { examples, maps } from './song-data';
 
 // SongSelect's native panels sit behind the full-screen SongSelect.json layer.
 // Coordinates are in a 1920 × 1080 reference frame. Use the same positions for
 // the carousel and hit testing so changing songs never leaves stale targets.
+// Default UI scale at 1920×1080. Bar heights are 40 and 50 logical units.
+const cardHeight = 86;
 const cards = [
-  { offset: -2, x: 1243, y: 219 },
-  { offset: -1, x: 1224, y: 341 },
-  { offset: 0, x: 1051, y: 469 },
-  { offset: 1, x: 1214, y: 674 },
-  { offset: 2, x: 1242, y: 797 },
-  { offset: 3, x: 1261, y: 920 },
+  { offset: -4, x: 1291, y: 181 },
+  { offset: -3, x: 1272, y: 268 },
+  { offset: -2, x: 1257, y: 354 },
+  { offset: -1, x: 1247, y: 440 },
+  { offset: 0, x: 1115, y: 537 },
+  { offset: 1, x: 1241, y: 694 },
+  { offset: 2, x: 1248, y: 781 },
+  { offset: 3, x: 1258, y: 867 },
+  { offset: 4, x: 1270, y: 954 },
 ];
-const difficulty = { x: 1080, y: 591, height: 74 };
+const difficulty = { x: 1132, y: 629, height: 57 };
 const wrap = (i: number) => (i + examples.length) % examples.length;
-const play = { x: 1796, y: 1019, radius: 155 };
+const play = { x: 1811, y: 1032, radius: 115 };
 const referenceAspect = 1920 / 1080;
 const ranked = '#b7fb75';
 const muted = '#c0d3dc';
 const ink = '#182025';
 const modes = ['◎', '◍', '∴', 'Ⅲ'];
 const players = ['Kite', 'Halcyon', 'Rin', 'August', 'Studio'];
-const maps = [
-  { sky: '#355494', horizon: '#f0a9b9', accent: '#ff905e', stars: '4.35', length: '02:38' },
-  { sky: '#2a275f', horizon: '#a2a1f0', accent: '#58e4dd', stars: '1.92', length: '03:16' },
-  { sky: '#154566', horizon: '#70dfbd', accent: '#ff5e90', stars: '5.12', length: '02:54' },
-  { sky: '#482f62', horizon: '#f4be72', accent: '#f6ef6d', stars: '3.14', length: '04:02' },
-  { sky: '#324c72', horizon: '#ffb97c', accent: '#ff5975', stars: '4.79', length: '02:57' },
-  { sky: '#2b3540', horizon: '#80bbc6', accent: '#c1f979', stars: '2.86', length: '03:29' },
-  { sky: '#2b1e4d', horizon: '#ed708f', accent: '#bf7ff2', stars: '5.86', length: '01:53' },
-  { sky: '#275e9b', horizon: '#e5f5bd', accent: '#ffb850', stars: '3.85', length: '02:43' },
-];
 // Multiple linked windows can repaint at display rate. Keep the static native
 // scene per canvas, separate from the pulse and user layers that change each frame.
 const scenes = new WeakMap<
@@ -55,11 +50,12 @@ export function hitLazerSong(
   const aspect = referenceAspect / canvasAspect;
   if (Math.hypot((x - play.x) / aspect, y - play.y) <= play.radius * Math.min(1, 1 / aspect))
     return 'open';
-  if (x <= 425 && y >= 979) return 'back';
-  if (x >= 707 && x <= 883 && y >= 975) return wrap(index + 1);
-  if (y < 283 || y >= 998) return;
+  if (x >= 32 - (y - 993) * 0.2 && x <= 370 - (y - 993) * 0.2 && y >= 993 && y <= 1063)
+    return 'back';
+  if (x >= 610 - (y - 989) * 0.2 && x <= 774 - (y - 989) * 0.2 && y >= 989) return wrap(index + 1);
+  if (y < 218 || y >= 1010) return;
   if (x >= difficulty.x && y >= difficulty.y && y < difficulty.y + difficulty.height) return 'open';
-  const card = cards.find((entry) => x >= entry.x && y >= entry.y && y < entry.y + 116);
+  const card = cards.find((entry) => x >= entry.x && y >= entry.y && y < entry.y + cardHeight);
   if (card) return card.offset ? wrap(index + card.offset) : 'open';
 }
 
@@ -121,7 +117,7 @@ export function drawLazerSong(
   ctx.fillStyle = '#fff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('Play', 0, 0);
+  ctx.fillText('osu!', 0, 0);
   ctx.restore();
 }
 
@@ -182,7 +178,7 @@ function paintMenu(ctx: CanvasRenderingContext2D, mode: number, index: number, l
     const theme = maps[i]!;
     ctx.save();
     ctx.beginPath();
-    ctx.roundRect(x, y, w, h, x ? 15 : 0);
+    ctx.roundRect(x, y, w, h, x > 0 ? 15 : 0);
     ctx.clip();
     const sky = ctx.createLinearGradient(0, y, 0, y + h);
     sky.addColorStop(0, theme.sky);
@@ -203,8 +199,8 @@ function paintMenu(ctx: CanvasRenderingContext2D, mode: number, index: number, l
       ctx.fill();
     }
     const shade = ctx.createLinearGradient(x, 0, x + w, 0);
-    shade.addColorStop(0, x ? '#080e19fa' : '#10172380');
-    shade.addColorStop(0.54, x ? '#090e1e6e' : '#10172311');
+    shade.addColorStop(0, x > 0 ? '#080e19fa' : '#10172380');
+    shade.addColorStop(0.54, x > 0 ? '#090e1e6e' : '#10172311');
     shade.addColorStop(1, '#14172b66');
     ctx.fillStyle = shade;
     ctx.fillRect(x, y, w, h);
@@ -212,49 +208,49 @@ function paintMenu(ctx: CanvasRenderingContext2D, mode: number, index: number, l
   }
   function badge(x: number, y: number, text: string, color: string, w: number, h: number) {
     panel(x, y, w, h, color, 0, h / 2);
-    label(text, x + w / 2, y + h / 2, 16, ink, 800, w - 10, true);
+    label(text, x + w / 2, y + h / 2, Math.min(16, h * 0.72), ink, 800, w - 10, true);
   }
   function toolbar() {
-    panel(0, 0, 1920, 70, '#191919', 0, 0);
-    label('⚙', 47, 35, 35, '#fff', 500, 46, true);
-    label('⌂', 145, 35, 41, '#fff', 500, 46, true);
-    panel(196, 0, 280, 70, '#ffffff08', 0, 0);
+    panel(0, 0, 1920, 56, '#191919', 0, 0);
+    label('⚙', 39, 28, 29, '#fff', 500, 35, true);
+    label('⌂', 118, 28, 35, '#fff', 500, 38, true);
+    panel(157, 0, 225, 56, '#ffffff08', 0, 0);
     modes.forEach((icon, i) => {
-      const x = 230 + 70 * i;
+      const x = 186 + 56 * i;
       const color = i === mode ? '#00ffc2' : '#fff';
-      disc(x, 33, 17, color);
-      disc(x, 33, 14, '#1d2023');
-      if (i === 0) disc(x, 33, 10, color);
-      else label(icon, x, 33, 22, color, 600, 22, true);
-      if (i === mode) panel(x - 16, 63, 32, 5, '#fff');
+      disc(x, 27, 14, color);
+      disc(x, 27, 11, '#1d2023');
+      if (i === 0) disc(x, 27, 8, color);
+      else label(icon, x, 27, 17, color, 600, 19, true);
+      if (i === mode) panel(x - 12, 51, 24, 3, '#fff');
     });
     ['◫', '‹/›', '▤', '♜', '♫', '◌', '⊕', '♪'].forEach((icon, i) =>
-      label(icon, 875 + 70 * i, 35, 29, '#fff', 500, 43, true),
+      label(icon, 1180 + 56 * i, 28, 23, '#fff', 500, 35, true),
     );
-    label('Studio', 1460, 35, 24, '#fff', 500, 82);
-    panel(1547, 8, 54, 54, map.sky, 0, 8);
-    label('S', 1574, 35, 28, '#fff', 750, 38, true);
-    label('◷  14:12:00', 1666, 30, 23, '#fff', 500, 172);
-    label('running 00:12:00', 1710, 50, 14, '#ff9dcc', 650, 136);
+    label('Studio', 1652, 28, 19, '#fff', 500, 62);
+    panel(1720, 6, 44, 44, map.sky, 0, 7);
+    label('S', 1742, 28, 22, '#fff', 700, 30, true);
+    label('◷', 1832, 28, 30, '#fff', 500, 34, true);
+    label('♧', 1892, 28, 26, '#fff', 500, 34, true);
   }
   function summary() {
-    panel(-30, 46, 995, 355, '#161f24cf', 0.2, 21);
-    badge(26, 90, 'RANKED', ranked, 90, 25);
-    label(song.title, 26, 153, 40, '#fff', 470);
-    label(song.artist, 26, 193, 23);
+    panel(-30, 36, 930, 272, '#161f24cf', 0.2, 18);
+    badge(20, 72, 'RANKED', ranked, 74, 20);
+    label(song.title, 20, 118, 30, '#fff', 470, 600);
+    label(song.artist, 20, 149, 17);
     label(
-      `▷  12,013       ♡  150       ◷  ${map.length}       ♫  ${song.bpm} BPM`,
-      26,
-      237,
-      22,
+      `▷  12,013       ♡  150       ◷  ${map.length}       ♫  ${song.bpm}`,
+      20,
+      182,
+      17,
       muted,
-      650,
-      760,
+      610,
+      605,
     );
-    panel(-20, 266, 938, 134, '#22282bdc', 0.2);
-    badge(28, 275, '★ ' + map.stars, map.accent, 86, 31);
-    label(song.diff, 124, 290, 21, map.accent, 650, 140);
-    label('mapped by Studio', 277, 290, 20, muted, 500);
+    panel(-20, 206, 854, 102, '#22282bdc', 0.2);
+    badge(21, 212, '★ ' + map.stars, map.accent, 67, 24);
+    label(song.diff, 94, 224, 16, map.accent, 650, 152);
+    label('mapped by Studio', 260, 224, 15, muted, 500);
     const objects = [
       ['Circles', 'Sliders', 'Spinners'],
       ['Hits', 'Drumrolls', 'Swells'],
@@ -262,8 +258,11 @@ function paintMenu(ctx: CanvasRenderingContext2D, mode: number, index: number, l
       ['Notes', 'Hold Notes'],
     ][mode]!;
     objects.forEach((title, i) => {
-      label(title, 26, 337 + i * 20, 15, muted, 600, 120);
-      label(['284', '132', '2'][i]!, 157, 337 + i * 20, 15);
+      const x = 20 + i * 91;
+      panel(x, 252, 81, 2, '#101012');
+      panel(x, 252, [65, 23, 0][i]!, 2, map.accent);
+      label(title, x, 267, 13, muted, 600, 86);
+      label(['284', '132', '2'][i]!, x, 285, 14);
     });
     const stats: [string, number, number][] = [];
     if (mode === 0 || mode === 2) stats.push(['Circle Size', 4, 10], ['Approach Rate', 8, 10]);
@@ -272,14 +271,16 @@ function paintMenu(ctx: CanvasRenderingContext2D, mode: number, index: number, l
     stats.push(['HP Drain', 5, 10]);
     if (mode === 1) stats.push(['Scroll Speed', 1, 4]);
     stats.forEach(([title, value, max], i) => {
-      const x = 308 + (4 - stats.length + i) * 145;
-      panel(x, 327, 132, 3, '#0a0a0a');
-      panel(x, 327, (value / max) * 132, 3, map.accent);
-      label(title, x, 347, 17, muted, 600, 134);
-      label(String(value), x, 372, 20, '#fff', 450);
+      const x = 373 + (4 - stats.length + i) * 110;
+      panel(x, 252, 99, 2, '#101012');
+      panel(x, 252, (99 * value) / max, 2, map.accent);
+      label(title, x, 267, 13, muted, 600, 104);
+      label(String(value), x, 285, 14, '#fff', 450);
     });
   }
   function leaderboard() {
+    ctx.save();
+    ctx.scale(0.905, 0.77);
     label('Details', 26, 435, 20, muted, 500, 85);
     label('Ranking', 128, 435, 20, '#fff', 650, 95);
     panel(127, 452, 82, 3, '#57ccff');
@@ -323,8 +324,13 @@ function paintMenu(ctx: CanvasRenderingContext2D, mode: number, index: number, l
       panel(x + 738, y, 55, 81, grade, 0.2);
       label(['SS', 'S', 'S', 'A', 'A'][i]!, x + 758, y + 41, 28, '#fff', 700, 41, true);
     });
+    ctx.restore();
   }
   function filters() {
+    ctx.save();
+    ctx.translate(1920, 0);
+    ctx.scale(0.92, 0.77);
+    ctx.translate(-1920, 0);
     panel(1029, 78, 900, 88, '#303639', 0.2);
     label('search...', 1033, 116, 27, '#9aa9af');
     label(examples.length + ' matches', 1033, 144, 15, '#ffce41', 720);
@@ -352,51 +358,52 @@ function paintMenu(ctx: CanvasRenderingContext2D, mode: number, index: number, l
       const w = [88, 104, 142][i]!;
       panel(x, 232, w, 48, '#394144', 0.2);
       label(title, x + w / 2 - 5, 258, 20, '#fff', 650, w - 20, true);
-      label(['Date Added', 'None', 'All beatmaps'][i]!, x + w + 12, 258, 20, '#fff', 480, 239 - w);
+      label(['Title', 'None', 'All beatmaps'][i]!, x + w + 12, 258, 20, '#fff', 480, 239 - w);
       label('⌄', x + 257, 252, 28);
     });
+    ctx.restore();
   }
   function carousel() {
     for (const { x, y, offset } of cards) {
       const i = wrap(index + offset);
       const sample = examples[i]!;
-      const left = offset ? x : x + 29;
+      const left = offset ? x : x + 23;
       if (!offset) {
-        panel(x, y - 2, 920, 120, '#fff');
-        label('›', x + 10, y + 58, 28, ink);
+        panel(x, y - 2, 920, cardHeight + 5, '#fff');
+        label('›', x + 9, y + 43, 23, ink);
       }
-      landscape(i, left, y, 1940 - left, 116);
-      label(sample.title, left + 24, y + 29, 27, '#fff', 780, 490);
-      label(sample.artist, left + 24, y + 59, 20);
-      badge(left + 24, y + 77, 'RANKED', ranked, 73, 21);
-      label(modes[mode]!, left + 115, y + 88, 25, '#fff', 500, 24);
-      panel(left + 140, y + 78, 11, 19, maps[i]!.accent);
+      landscape(i, left, y, 1940 - left, cardHeight);
+      label(sample.title, left + 18, y + 23, 21, '#fff', 740, 483);
+      label(sample.artist, left + 18, y + 45, 15);
+      badge(left + 18, y + 58, 'RANKED', ranked, 64, 16);
+      label(modes[mode]!, left + 90, y + 66, 18, '#fff', 500, 20);
+      panel(left + 107, y + 58, 8, 16, maps[i]!.accent);
     }
     const { x, y, height } = difficulty;
-    panel(x, y, 879, height, map.accent, 0, 18);
-    panel(x + 21, y + 2, 862, height - 4, '#253239bb');
-    label(modes[mode]!, x + 11, y + 38, 16, ink, 650, 16, true);
-    label(song.diff + '  mapped by Studio', x + 35, y + 23, 20);
-    badge(x + 35, y + 42, '★ ' + map.stars, map.accent, 73, 22);
-    label('★'.repeat(Math.round(+map.stars)), x + 118, y + 53, 15, map.accent);
-    panel(1901, 295 + (index * 565) / (examples.length - 1), 13, 112, '#ffffffc4');
+    panel(x, y, 879, height, map.accent, 0, 13);
+    panel(x + 17, y + 1, 862, height - 2, '#253239bb');
+    label(modes[mode]!, x + 10, y + 28, 13, ink, 650, 13, true);
+    label(song.diff + ' mapped by Studio', x + 27, y + 16, 16);
+    badge(x + 27, y + 30, '★ ' + map.stars, map.accent, 57, 17);
+    label('★'.repeat(Math.round(+map.stars)), x + 90, y + 39, 12, map.accent);
+    panel(1904, 376 + (index * 560) / (examples.length - 1), 12, 37, '#ffffffc4');
   }
   function footer() {
-    panel(0, 998, 1920, 82, '#222729', 0, 0);
-    panel(40, 979, 392, 81, '#dd329c', 0.2);
-    label('‹', 160, 1015, 53);
-    label('Back', 215, 1020, 21, '#fff', 480);
+    panel(0, 1010, 1920, 70, '#222729', 0, 0);
+    panel(32, 993, 338, 70, '#dd329c', 0.2);
+    label('‹', 137, 1025, 45);
+    label('Back', 186, 1028, 17, '#fff', 480);
     if (loading) return;
     ['Mods', 'Random', 'Options'].forEach((name, i) => {
-      const x = 509 + 201 * i;
+      const x = 435 + 175 * i;
       const color = [ranked, '#6ad0ff', '#9070ff'][i]!;
-      const background = ctx.createLinearGradient(0, 0, 0, 118);
+      const background = ctx.createLinearGradient(0, 989, 0, 1080);
       background.addColorStop(0, '#394246');
       background.addColorStop(1, ['#485945', '#405564', '#464962'][i]!);
-      panel(x, 975, 189, 122, background, 0.2);
-      label(['⇄', '⤨', '⚙'][i]!, x + 86, 1004, 30, color, 700, 54, true);
-      label(name, x + 81, 1047, 21, '#fff', 480, 172, true);
-      panel(x - 5, 1076, 159, 7, color);
+      panel(x, 989, 164, 110, background, 0.2);
+      label(['⇄', '⤨', '⚙'][i]!, x + 75, 1014, 25, color, 700, 49, true);
+      label(name, x + 70, 1050, 17, '#fff', 480, 149, true);
+      panel(x - 3, 1077, 139, 6, color);
     });
   }
   function loader() {
@@ -423,7 +430,10 @@ function paintMenu(ctx: CanvasRenderingContext2D, mode: number, index: number, l
       });
     });
   }
-  landscape(index, 0, 0, 1920, 1080);
+  ctx.save();
+  ctx.filter = 'blur(' + Math.max(3, ctx.canvas.height * 0.024) + 'px)';
+  landscape(index, -56, -56, 2032, 1192);
+  ctx.restore();
   if (loading) loader();
   else {
     summary();

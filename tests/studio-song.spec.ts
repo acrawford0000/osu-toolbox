@@ -138,3 +138,34 @@ test('native text colors stay distinct, including mixed case skin.ini keys', () 
   expect(parsed.songSelectActiveText).toBe('#bfc0ea');
   expect(parsed.songSelectInactiveText).toBe('#c8c8c8');
 });
+
+test('full-height mode art stays behind dynamic song and dropdown text at both densities', () => {
+  for (const density of [1, 2]) {
+    const { ctx, calls } = canvas(1920, 1080);
+    const icon = {
+      naturalWidth: 2200 * density,
+      naturalHeight: 1450 * density,
+    } as HTMLImageElement;
+    new SongScene().draw(
+      ctx,
+      { ...skin, images: { 'mode-osu-small': icon }, density: { 'mode-osu-small': density } },
+      0,
+      0,
+    );
+    const layer = calls.findIndex((c) => c.method === 'drawImage' && c.args[0] === icon);
+    expect(layer).toBeGreaterThan(-1);
+    for (const text of [
+      'Paper Skies [Beyond]',
+      'No Grouping',
+      'By Artist',
+      'Local Ranking',
+      'Type to search!',
+    ]) {
+      const labels = calls.filter(
+        (c) => c.method === 'fillText' && String(c.args[0]).includes(text),
+      );
+      expect(labels).toHaveLength(1);
+      expect(calls.indexOf(labels[0]!)).toBeGreaterThan(layer);
+    }
+  }
+});

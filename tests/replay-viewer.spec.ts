@@ -16,11 +16,14 @@ async function open(
   missingMap = false,
   scoreRoute: false | { local?: boolean } = false,
   audio = false,
+  mode = 0,
+  shortFirst = false,
 ) {
   await page.setViewportSize({ width: 1500, height: 960 });
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.addInitScript(
-    ({ replay, beatmap, missingMap, score, audio, local }) => {
+    ({ replay, beatmap, missingMap, score, audio, local, mode, shortFirst }) => {
+      beatmap.mode = replay.mode = mode;
       let opened = 0,
         located = 0;
       const calls: string[] = [];
@@ -33,6 +36,7 @@ async function open(
           .filter(([t]) => t <= 90000)
           .map(([t, x, y, k]) => [t, x + 45, 310 - y, k ? 10 : 0]),
       };
+      if (shortFirst) replay.frames = replay.frames.filter(([time]) => time <= 60000);
       let inventoryReady = false;
       const callbacks: ((e: unknown) => void)[] = [];
       Object.assign(window, {
@@ -48,6 +52,7 @@ async function open(
               filters?: Record<string, unknown>;
               event?: string;
               handler?: number;
+              session?: string;
               token?: number;
               kind?: string;
               hash?: string;
@@ -227,6 +232,11 @@ async function open(
                 return {
                   'skin.ini': btoa('[General]\nName: Cloud\n[Colours]\nCombo1: 55,211,117'),
                 };
+              case 'open_preview_window':
+                window.open('#preview-' + args.id + '-' + args.session, '_blank');
+                return;
+              case 'close_preview_window':
+                return;
               case 'viewer_media':
                 if (audio && args.kind === 'audio') {
                   const pcm = new Uint8Array(8044);
@@ -286,6 +296,8 @@ async function open(
     },
     {
       ...recording(),
+      mode,
+      shortFirst,
       missingMap,
       audio,
       local: !scoreRoute || scoreRoute.local !== false,
@@ -766,4 +778,118 @@ test('missing revision recovery, playback scrubbing and local preferences', asyn
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBeLessThanOrEqual(480);
+});
+
+for (const host of ['toolbox', 'standalone'] as const) {
+  test(
+    host + ' · live Auto is reversible, even across a failed recording end',
+    async ({ page }) => {
+      await open(page, host, false, false, true, 0, true);
+      const position = seek(page);
+      await position.fill('15000');
+      await button(page, 'Set A').click();
+      await position.fill('22000');
+      await button(page, 'Set B').click();
+      await button(page, 'Loop off').click();
+      await button(page, 'Watch Auto').click();
+      await expect(position).toHaveValue('15000');
+      await expect(button(page, 'Loop on')).toBeVisible();
+      await button(page, 'Return to replay').click();
+      await expect(position).toHaveValue('15000');
+      await button(page, 'Clear loop').click();
+      await button(page, 'Play').click();
+      await page.keyboard.press('v');
+      await expect(button(page, 'Return to replay')).toBeVisible();
+      await expect.poll(async () => Number(await position.inputValue())).toBeGreaterThan(15000);
+      await page.keyboard.press('v');
+      await expect(button(page, 'Watch Auto')).toBeVisible();
+      await button(page, 'Pause').click();
+      const end = await position.getAttribute('max');
+      await button(page, 'Watch Auto').click();
+      await position.fill('120000');
+      await button(page, 'Return to replay').click();
+      await expect(position).toHaveValue(end!);
+      await expect(button(page, 'Play')).toBeVisible();
+      await expect(page.getByText(/Playback paused at the last available frame/)).toBeVisible();
+      expect((await recordedCalls(page)).filter((x) => x === 'viewer_media/audio')).toHaveLength(1);
+    },
+  );
+}
+for (const [mode, name] of ['standard', 'taiko', 'catch', 'mania'].entries()) {
+  test(
+    name + ' · paired playfields, per-slot Auto and a longer second recording',
+    async ({ page }) => {
+      await open(page, 'toolbox', false, false, false, mode, true);
+      await button(page, 'Compare').click();
+      await button(page, 'Open second replay').click();
+      const split = mode === 1 || mode === 3;
+      await expect(button(page, split ? 'Split view' : 'Overlay')).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      await button(page, 'Split view').click();
+      const position = seek(page);
+      await position.fill('25000');
+      await page
+        .getByRole('slider', { name: mode === 1 ? 'Lane divider' : 'View divider' })
+        .fill('0.6');
+      await button(page, 'Auto for B').click();
+      await expect(page.getByText('B · Auto inputs')).toBeVisible();
+      await button(page, 'Watch Auto').click();
+      await button(page, 'Swap A/B').click();
+      await button(page, 'Restore B').click();
+      await expect(page.getByLabel(/^B · Nori/)).toBeVisible();
+      await button(page, 'Return to replay').click();
+      await expect(page.getByLabel(/^A · Kira/)).toBeVisible();
+      await expect(position).toHaveValue('25000');
+      await button(page, 'Swap A/B').click();
+      await position.fill('77000');
+      await expect(page.getByText('Replay ended', { exact: true })).toBeVisible();
+      await expect(position).toHaveValue('77000');
+      await button(page, 'Watch Auto').click();
+      await button(page, 'Return to replay').click();
+      await expect(position).toHaveValue('77000');
+      await button(page, 'Overlay').click();
+      await button(page, 'Remove B').click();
+      expect(Number(await position.inputValue())).toBeLessThanOrEqual(60000);
+      expect((await recordedCalls(page)).filter((x) => x === 'viewer_media/audio')).toHaveLength(1);
+    },
+  );
+}
+test('Two linked replay windows follow their own slots through swap, hide and removal', async ({
+  page,
+}) => {
+  await open(page, 'toolbox', false, false, false, 1);
+  await button(page, 'Compare').click();
+  await button(page, 'Open second replay').click();
+  await button(page, 'Linked windows (0)').click();
+  const pop = async (value: string) => {
+    await page.getByLabel('New window replay').selectOption(value);
+    const event = page.waitForEvent('popup');
+    await button(page, 'Pop out replay').click();
+    const child = await event;
+    await expect(child.getByLabel('Window replay')).toHaveValue(value);
+    return child;
+  };
+  const a = await pop('a'),
+    b = await pop('b');
+  await expect(a.getByText(/Nori · Recorded inputs/)).toBeVisible();
+  await expect(b.getByText(/Kira · Recorded inputs/)).toBeVisible();
+  await button(page, 'Hide B').click();
+  await expect(b.getByText(/Kira · Recorded inputs/)).toBeVisible();
+  await button(page, 'Swap A/B').click();
+  await expect(b.getByText(/Nori · Recorded inputs/)).toBeVisible();
+  await b.getByLabel('Window replay').selectOption('a');
+  await expect(page.getByLabel('Window 2 replay')).toHaveValue('a');
+  await expect(b.getByText(/Kira · Recorded inputs/)).toBeVisible();
+  await button(b, 'Play').click();
+  await expect(button(a, 'Pause')).toBeVisible();
+  await button(a, 'Pause').click();
+  await expect(button(b, 'Play')).toBeVisible();
+  await button(page, 'Remove B').click();
+  for (const child of [a, b]) {
+    await expect(child.getByLabel('Window replay')).toHaveCount(0);
+    await expect(child.getByText(/Kira · Recorded inputs/)).toBeVisible();
+    await child.close();
+  }
 });

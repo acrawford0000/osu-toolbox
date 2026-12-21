@@ -53,6 +53,12 @@ In **Linked windows**, leave the window skin on **Follow current skin**. **Sync 
 
 Click an alternative in the Element library to audition its replacement in following windows. **Show working copy** cancels the proposal. Only **Apply replacement** changes the working files. One Undo restores the previous slot. A popout with an explicitly selected independent skin stays on that skin. Changing scenes never switches the linked beatmap. The program owns skin decoding while a popout exists, reuses unchanged artwork and sends updated images separately from playback synchronization.
 
+### Calibrating the song screen
+
+At default scaling, lazer's song-select skin uses the screen stack between the [toolbar](https://github.com/ppy/osu/blob/master/osu.Game/Overlays/Toolbar/Toolbar.cs) and [footer](https://github.com/ppy/osu/blob/master/osu.Game/Screens/Footer/ScreenFooter.cs). The [game sets these insets](https://github.com/ppy/osu/blob/master/osu.Game/OsuGame.cs#L1608-L1618). Use a 768-unit logical height with 40 units above and 50 below. Scale offsets by the remaining height divided by 768. The placement, drag inversion, hit regions and linked windows must all use that same transform. A 1920 × 1080 reference puts the top around 56 px and footer around 1010 px. Test the actual scene with a top-center anchor and a different origin, then repeat at another aspect ratio.
+
+Select a [Beatmap Attribute Text](https://github.com/ppy/osu/blob/master/osu.Game/Skinning/Components/BeatmapAttributeText.cs) layer and choose the attribute and template. Fields such as `{Label}`, `{Value}`, `{MaxPP}` and `{StarRating}` follow the current example. The sample stats, Max PP, art, players and rankings are fictional. Game fonts, UI scale, seasonal decoration, account state and gallery contents can differ. Missing image references remain visible for diagnosis.
+
 ## Ownership and recovery
 
 - [Studio module](../modules/skin-studio/src) owns the session, catalog, mixer, layout serialization, audio editing and export review. It imports the [Replay Viewer public surface](../modules/replay-viewer/src/studio.ts) for the player, search, skin decoding and rendering. Never serialize the filtered render projection. [PreviewFrame](../packages/ui/src/components/PreviewFrame.svelte) owns ratio, drag handles and split geometry.

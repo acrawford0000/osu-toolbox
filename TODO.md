@@ -93,6 +93,8 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Studio working copies, confirmed saved versions and export. Audition replacements in linked preview windows, change skins and gains individually, sync stages, and keep the Replay Viewer transport independent. Share replay search and drop confirmation in both apps.
 - [x] Save a named lazer layout and preview it in another skin. Apply or undo as one edit. Limit linked previews to ten per host.
 - [ ] Skin Studio generation and themes — rasterize SVG to PNG, generate sets of matching elements, and save reusable themes. Keep white originals and per-element theme bindings in Studio, including circles, health bars and lazer text. Bake colors into game exports so themes remain editable without recoloring previous exports.
+- [x] Replay comparison across four modes, per-attempt Auto during playback, separate skin HUDs and independently selectable linked replay windows.
+- [ ] Validate converted beatmap patterns against each client and verify HUD typography at non-default UI scales.
 - [ ] Skin Studio release validation — import exported archives in both games, compare native control placement and behavior, and verify physical drops and overwrite confirmation across supported operating systems.
 - [ ] **Playstyle Analyzer** — Explore playstyle patterns across scores and beatmap types.
 - [ ] **Beatmap Auditor/Maintenance** — Inspect the installed library for missing files, duplicate copies and other maintenance needs.

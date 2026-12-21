@@ -32,18 +32,21 @@
   let map = $derived(p.map!);
   let lanes = $derived.by(() => {
     if (p.layout !== 'compare') return [];
-    return [replay, p.hideSecond ? null : p.secondary].flatMap((r, i) => {
+    const tracks = [replay, p.visibleSecond].flatMap((r, i) => {
       if (!r) return [];
       const names = labels(r, map);
       const rows = segments(r, p.time, names.length);
       return rows
         .map((segments, j) => ({
+          channel: j,
           label: (i ? 'B' : 'A') + ' · ' + names[j],
           color: p.colors[i]!,
           segments,
         }))
         .filter((_, j) => j < 2 || rows[j]!.length || r.mode !== 0);
     });
+    // Keep the matching pair adjacent even in a short, scrolling timeline.
+    return tracks.sort((a, b) => a.channel - b.channel);
   });
   let rateOptions = ['0.1', '0.25', '0.5', '0.75', '1', '1.25', '1.5', '1.75', '2'].map(
     (value) => ({ value, label: Number(value).toFixed(2) + '×' }),
@@ -72,7 +75,9 @@
     draw(canvas, {
       map,
       replay,
-      second: p.layout === 'compare' && !p.hideSecond ? p.secondary : null,
+      second: p.visibleSecond,
+      comparisonView: p.comparisonView,
+      division: p.division,
       time: p.time,
       colors: [p.colors[0], p.colors[1]],
       skin: p.skin,
@@ -182,6 +187,9 @@
       case 'End':
         p.seek(p.end);
         break;
+      case 'KeyV':
+        if (!e.repeat) p.toggleAuto();
+        break;
       case 'KeyM':
         p.miss(e.shiftKey ? -1 : 1);
         break;
@@ -215,7 +223,8 @@
   </Button>{/if}
 <ReplayWorkspace
   bind:canvas
-  skinHud={p.skin.lazer?.hudVisible[replay.mode] ?? false}
+  skinHud={!!p.skin.lazer?.hudVisible[replay.mode] ||
+    (!!p.visibleSecond && p.comparisonView === 'split')}
   background={p.background}
   dim={p.dim}
   mode={p.layout}
@@ -224,7 +233,7 @@
   duration={p.end}
   markers={p.markers}
   selected={p.active}
-  density={p.showWave && p.waveform ? p.waveform : p.analysis?.density}
+  density={p.showWave && p.waveform ? p.waveform : p.density}
   waveform={p.showWave}
   format={stamp}
   seek={(t) => p.seek(t)}
@@ -346,7 +355,7 @@
 <Modal
   bind:open={options}
   title="Viewer options"
-  description={'Recorded mods · ' + modText(replay) + ' · Map rate ' + replay.rate + '×'}
+  description={'Active mods · ' + modText(replay) + ' · Map rate ' + replay.rate + '×'}
 >
   <Layout>
     <Layout kind="row">
@@ -442,8 +451,9 @@
     </Layout>
     <Note>
       Space plays or pauses. Left and right seek one second or five with Shift. Comma and period
-      step through frames. M jumps to the next estimated miss, Shift + M to the previous. B
-      bookmarks. Brackets set A and B, L loops. Home and End jump to the boundaries.
+      step through frames. V switches between your replay and Auto. M jumps to the next estimated
+      miss, Shift + M to the previous. B bookmarks. Brackets set A and B, L loops. Home and End jump
+      to the boundaries.
     </Note>
   </Layout>
 </Modal>

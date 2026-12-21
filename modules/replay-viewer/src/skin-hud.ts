@@ -3,7 +3,15 @@ import { before, taikoWindows, timingAt } from './drum.ts';
 import { clamp } from './playfield.ts';
 import { review } from './review.ts';
 import { animated, skinImage } from './skin.ts';
-import { assetName, cssColor, finite, skinFont, string, type Drawable } from './skin-layout.ts';
+import {
+  beatmapText,
+  assetName,
+  cssColor,
+  finite,
+  skinFont,
+  string,
+  type Drawable,
+} from './skin-layout.ts';
 import type { Beatmap, Skin, Replay } from './model.ts';
 import { pressesPerSecond, skinInput } from './skin-input.ts';
 
@@ -601,63 +609,27 @@ function local(s: Scene, d: Drawable, results: Judgement[], end: number, area: S
         marker.height * scaleY,
       );
   } else if (name === 'BeatmapAttributeText') {
-    const attribute = finite(d.settings.attribute);
-    const values: Record<number, string> = {
-      0: String(map.cs),
-      1: map.hp === undefined ? '—' : String(Number(map.hp.toFixed(2))),
-      2: String(s.field.od),
-      3: String(map.ar),
-      5: map.title,
-      6: map.artist,
-      7: map.version,
-      8: map.creator,
-      9: clock(end / replay.rate),
-      10: '—',
-      11: String(bpm),
-      12: map.source ?? '—',
-    };
-    const fields: Record<string, string> = {
-      Label:
-        [
-          'CS',
-          'HP',
-          'OD',
-          'AR',
-          'Stars',
-          'Title',
-          'Artist',
-          'Difficulty',
-          'Creator',
-          'Length',
-          'Ranked status',
-          'BPM',
-          'Source',
-          'Max PP',
-        ][attribute] ?? '',
-      Value: values[attribute] ?? '—',
-      Artist: map.artist,
-      Title: map.title,
-      Creator: map.creator,
-      DifficultyName: map.version,
-      CircleSize: String(map.cs),
-      HPDrain: values[1]!,
-      Source: values[12]!,
-      Accuracy: String(s.field.od),
-      ApproachRate: String(map.ar),
-      BPM: String(bpm),
-      Length: clock(end / replay.rate),
-      MaxPP: '—',
-      StarRating: '—',
-    };
-    const template = string(d.settings.template) || '{Value}';
-    paintText(
-      s,
-      d,
-      template.replace(/\{(\w+)\}/g, (part, key: string) =>
-        Object.hasOwn(fields, key) ? fields[key]! : part,
-      ),
-      23,
+    const label = beatmapText(
+      finite(d.settings.attribute, 4),
+      string(d.settings.template) || '{Label}: {Value}',
+      [
+        String(map.cs),
+        map.hp === undefined ? '—' : String(Number(map.hp.toFixed(2))),
+        String(s.field.od),
+        String(map.ar),
+        '—',
+        map.title,
+        map.artist,
+        map.version,
+        map.creator,
+        clock(end / replay.rate),
+        '—',
+        String(bpm),
+        map.source ?? '—',
+        '—',
+      ],
     );
+    paintText(s, d, label, 32);
   } else if (name.endsWith('AccuracyCounter')) {
     // Lazer uses this setting for accuracy projections, not for the suffix.
     // Achievable min/max require the full scoring state during playback.

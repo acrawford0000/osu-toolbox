@@ -3,8 +3,26 @@ import { ReplayFilters } from './library.svelte';
 import { autoReplay } from './auto';
 import { Soundtrack } from './audio';
 import { builtins, parseSkin, saveSkin, type SavedSkin } from './skin';
-import { compatible, effectiveReplay, nearby, review, stepTime, stamp } from './review';
-import type { Beatmap, Replay, Viewer, Loaded, Skin, SkinFiles, InstalledSkin } from './model';
+import {
+  fixedGeometry,
+  compatible,
+  effectiveReplay,
+  nearby,
+  review,
+  stepTime,
+  stamp,
+} from './review';
+import type {
+  ComparisonView,
+  Beatmap,
+  Replay,
+  Viewer,
+  Loaded,
+  Skin,
+  SkinFiles,
+  InstalledSkin,
+} from './model';
+type Voice = { skin: Skin; gain: number; bus: string; second?: boolean };
 type Layout = 'study' | 'theater' | 'compare';
 export type Page = 'viewer' | 'recent' | 'skins' | 'bookmarks' | 'settings';
 type Mark = { time: number; label: string };
@@ -37,14 +55,49 @@ function level(key: string, fallback: number) {
 
 export class Player {
   page = $state<Page>('viewer');
-  layout = $state<Layout>('study');
+  private view = $state<Layout>('study');
+  get layout() {
+    return this.view;
+  }
+  set layout(value: Layout) {
+    const previous = this.end;
+    this.view = value;
+    this.reconcileDuration(previous);
+  }
   replay = $state.raw<Replay | null>(null);
   comparison = $state.raw(new ReplayFilters());
   map = $state.raw<Beatmap | null>(null);
   secondary = $state.raw<Replay | null>(null);
   hideSecond = $state(false);
   time = $state(0);
-  end = $derived(Math.max(1, this.replay?.frames.at(-1)?.[0] ?? 1));
+  private original = $state.raw<Replay | null>(null);
+  private otherOriginal = $state.raw<Replay | null>(null);
+  private generated = new WeakMap<Replay, Replay>();
+  canSwitch = $derived(!!this.replay && (!this.replay.auto || !!this.original));
+  canSwitchB = $derived(!!this.secondary && (!this.secondary.auto || !!this.otherOriginal));
+  autoAvailable = $derived(
+    !!this.map?.objects.length && !!this.replay && fixedGeometry(this.replay),
+  );
+  comparisonView = $state<ComparisonView>('overlay');
+  division = $state(0.5);
+  visibleSecond = $derived(this.view === 'compare' && !this.hideSecond ? this.secondary : null);
+  primaryEnd = $derived(Math.max(1, this.replay?.frames.at(-1)?.[0] ?? 1));
+  // A hidden B can still be playing in its own linked window.
+  end = $derived(
+    this.view === 'compare' && this.secondary
+      ? Math.max(this.primaryEnd, this.secondary.frames.at(-1)?.[0] ?? 0)
+      : this.primaryEnd,
+  );
+  density = $derived.by(() => {
+    if (this.primaryEnd === this.end || !this.map) return this.analysis?.density;
+    const bins = Array<number>(300).fill(0);
+    for (const object of this.map.objects) {
+      if (object.time > this.end) break;
+      const i = Math.max(0, Math.min(299, Math.floor((300 * object.time) / this.end)));
+      bins[i] = bins[i]! + 1;
+    }
+    return bins;
+  });
   playing = $state(false);
   rate = $state('1');
   speed = $derived(Math.min(4, Math.max(0.0625, (this.replay?.rate ?? 1) * Number(this.rate))));
@@ -109,7 +162,7 @@ export class Player {
     this.levels.hits = v;
     save(this.prefix + 'hits', v);
   }
-  mix = $state.raw<{ skin: Skin; gain: number; bus: string }[] | null>(null);
+  mix = $state.raw<Voice[] | null>(null);
   reference = $state.raw<Skin>();
   trails = $state(true);
   showHidden = $state(false);
@@ -120,7 +173,15 @@ export class Player {
   skinId = $state('0');
   skin = $derived(this.skins[Number(this.skinId)] ?? builtins[0]!);
   skinBusy = $state(false);
-  analysis = $derived(this.replay && this.map ? review(this.map, this.replay) : null);
+  private reviews = new WeakMap<Replay, ReturnType<typeof review>>();
+  private analyze(source: Replay | null) {
+    if (!this.map || !source) return null;
+    let result = this.reviews.get(source);
+    if (!result) this.reviews.set(source, (result = review(this.map, source)));
+    return result;
+  }
+  analysis = $derived(this.analyze(this.replay));
+  private otherAnalysis = $derived(this.analyze(this.secondary));
   marker = $state(-1);
   markers = $derived(this.analysis?.misses.map((m) => m.time) ?? []);
   active = $derived(
@@ -237,13 +298,68 @@ export class Player {
     this.pending = false;
     void this.viewer.cancel().catch(() => {});
   }
+  private autoFor(attempt: Replay) {
+    let result = this.generated.get(attempt);
+    if (!result) {
+      result = autoReplay(this.map!, attempt.hash, attempt);
+      this.generated.set(attempt, result);
+    }
+    return result;
+  }
+  // A view change never reloads the recording, skin, map or soundtrack.
+  toggleAuto(second = false) {
+    const active = second ? this.secondary : this.replay;
+    if (
+      !active ||
+      !this.autoAvailable ||
+      this.pending ||
+      !(second ? this.canSwitchB : this.canSwitch)
+    )
+      return;
+    const duration = this.end;
+    if (second) {
+      this.secondary = this.otherOriginal ?? this.autoFor(active);
+      this.otherOriginal = active.auto ? null : active;
+    } else {
+      this.replay = this.original ?? this.autoFor(active);
+      this.original = active.auto ? null : active;
+      this.marker = -1;
+    }
+    this.audio.stopHits();
+    this.reconcileDuration(duration);
+  }
+  removeSecond() {
+    const duration = this.end;
+    this.secondary = this.otherOriginal = null;
+    this.hideSecond = false;
+    this.audio.stopHits();
+    this.reconcileDuration(duration);
+  }
+  private reconcileDuration(previous: number) {
+    if (this.end === previous) return;
+    const waveform = this.showWave || this.readingWave;
+    this.resetWave();
+    if (waveform) void this.toggleWave();
+    if ((this.a ?? 0) > this.end || (this.b ?? 0) > this.end) this.clearLoop();
+    if (this.time >= this.end) {
+      this.pause();
+      this.time = this.end;
+      this.notice = 'Playback paused at the last available frame · ' + stamp(this.end);
+    }
+  }
   preview(hash: string, second = false) {
     return this.load(async () => {
       const beatmap =
         second && this.replay?.hash === hash && this.map
           ? this.map
           : await this.viewer.beatmap(hash);
-      return { beatmap, replay: autoReplay(beatmap, hash) };
+      return {
+        beatmap,
+        replay:
+          second && this.replay && this.map === beatmap
+            ? this.autoFor(this.replay)
+            : autoReplay(beatmap, hash),
+      };
     }, second);
   }
   async load(fetch: () => Promise<Loaded | null>, second = false, keep?: boolean) {
@@ -263,9 +379,13 @@ export class Player {
         const error = compatible(this.map, this.replay, replay);
         if (error) throw Error(error);
         if (second) {
+          const duration = this.end;
+          this.audio.stopHits();
           this.secondary = replay;
+          this.otherOriginal = null;
           this.hideSecond = false;
-          this.layout = 'compare';
+          this.view = 'compare';
+          this.reconcileDuration(duration);
           this.page = 'viewer';
           return;
         }
@@ -275,13 +395,18 @@ export class Player {
       const previousMode = this.replay?.mode;
       this.pause();
       if (!same || previousMode !== replay.mode) this.comparison = new ReplayFilters();
+      this.original = null;
       this.replay = replay;
       this.resetWave();
-      if (!switchAttempt) this.secondary = null;
+      if (!switchAttempt) {
+        this.secondary = this.otherOriginal = null;
+        this.comparisonView = replay.mode === 1 || replay.mode === 3 ? 'split' : 'overlay';
+        this.division = 0.5;
+      }
       this.map = same ? (oldMap ?? beatmap) : beatmap;
       this.time = keep ? Math.min(this.time, this.end) : 0;
       if (!keep || this.end < (this.b ?? 0)) this.clearLoop();
-      if (!switchAttempt) this.layout = 'study';
+      if (!switchAttempt) this.view = 'study';
       this.page = 'viewer';
       this.marker = -1;
       this.notice = '';
@@ -373,7 +498,7 @@ export class Player {
     if (!this.secondary || !this.replay) return;
     const a = this.replay;
     this.replay = this.secondary;
-    if (a.frames.at(-1)?.[0] !== this.replay.frames.at(-1)?.[0]) this.resetWave();
+    [this.original, this.otherOriginal] = [this.otherOriginal, this.original];
     this.secondary = a;
     this.colors = [this.colors[1], this.colors[0]];
     this.marker = -1;
@@ -399,18 +524,22 @@ export class Player {
     if (this.loop && this.a !== undefined && this.b !== undefined && next >= this.b) {
       this.seek(this.a + ((next - this.b) % (this.b - this.a)));
     } else {
-      for (const voice of this.mix ?? [{ skin: this.skin, gain: 1, bus: 'main' }])
-        if (voice.gain > 0)
-          this.audio.hits(
-            this.analysis?.hits ?? [],
-            this.time,
-            next,
-            voice.skin,
-            1,
-            replay,
-            map,
-            voice.bus,
-          );
+      for (const voice of this.mix ?? [{ skin: this.skin, gain: 1, bus: 'main' }]) {
+        const source = voice.second ? this.secondary : replay;
+        if (!source || voice.gain <= 0) continue;
+        const until = Math.min(next, source.frames.at(-1)![0]);
+        if (until <= this.time) continue;
+        this.audio.hits(
+          (voice.second ? this.otherAnalysis : this.analysis)?.hits ?? [],
+          this.time,
+          until,
+          voice.skin,
+          1,
+          source,
+          map,
+          voice.bus,
+        );
+      }
       this.time = Math.min(next, this.end);
       if (next >= this.end) {
         this.pause();
@@ -467,7 +596,11 @@ export class Player {
   step(dir: number) {
     if (!this.replay) return;
     this.pause();
-    this.seek(stepTime(this.replay, this.time, dir));
+    const source =
+      this.time >= this.primaryEnd && this.end > this.primaryEnd && this.secondary
+        ? this.secondary
+        : this.replay;
+    this.seek(stepTime(source, this.time, dir));
   }
   jump(index: number, lead = 0) {
     const t = this.markers[index];

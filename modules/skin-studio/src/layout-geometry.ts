@@ -1,5 +1,6 @@
 import type { Skin } from '@osu-toolbox/module-replay-viewer/desktop';
-import { skinFont } from '@osu-toolbox/module-replay-viewer/skin-layout';
+import { maps, examples } from './song-data';
+import { beatmapText, skinFont } from '@osu-toolbox/module-replay-viewer/skin-layout';
 import { anchorPoint, type Layer, type LayoutScene } from './layout';
 
 type Point = [number, number];
@@ -18,6 +19,9 @@ export type Placement = {
   bottomRight: Point;
   handle: Point;
   area: Area;
+  stage: Area;
+  text: string;
+  fontSize: number;
   image?: HTMLImageElement;
 };
 
@@ -48,6 +52,12 @@ function attached(parent: Matrix, [x, y]: Point, angle: number, [sx, sy]: Point)
 
 function stageArea(width: number, scene: LayoutScene, mode: number): Area {
   const viewport = { x: 0, y: 0, width, height: logicalHeight, unit: 1 };
+  // The song skin is attached to lazer's screen stack, below the 40-unit
+  // toolbar and above the 50-unit footer. Its own coordinate space is 768 high.
+  if (scene === 'song-select') {
+    const height = logicalHeight - 40 - 50;
+    return { ...viewport, y: 40, height, unit: height / logicalHeight };
+  }
   if (scene !== 'playfield') return viewport;
   if (mode === 1) {
     const aspect = width / logicalHeight;
@@ -81,7 +91,33 @@ function sprite(layer: Layer, skin: Skin) {
 }
 
 export function sceneText(layer: Layer, title: string, grade: string) {
-  if (layer.name === 'BeatmapAttributeText') return title;
+  if (layer.name === 'BeatmapAttributeText') {
+    const index = examples.findIndex((s) => s.title === title);
+    const example = examples[index],
+      info = maps[index];
+    return beatmapText(
+      layer.attribute ?? 4,
+      layer.template ?? '{Label}: {Value}',
+      example && info
+        ? [
+            '4',
+            '5',
+            '7',
+            '8',
+            info.stars,
+            example.title,
+            example.artist,
+            example.diff,
+            'Studio',
+            info.length,
+            'Ranked',
+            String(example.bpm),
+            '—',
+            info.pp,
+          ]
+        : ['—', '—', '—', '—', '—', title],
+    );
+  }
   if (layer.name === 'ScoreAttributeText') return grade;
   if (layer.name === 'PlayerName') return 'Studio';
   return layer.text;
@@ -116,11 +152,14 @@ export function scenePlacements(
     const [ox, oy] = anchorPoint(layer.origin);
     const texture = sprite(layer, skin);
     const text = sceneText(layer, title, grade);
-    const size = 26;
+    const size = layer.name === 'BeatmapAttributeText' || layer.name === 'PlayerName' ? 40 : 26;
+    // Native text sizes describe a line box. Use the same cap height for
+    // fallback measurement, the editor hit rectangle and the painted label.
+    const fontSize = size === 40 ? 32 : size;
     let measured = text ? Math.max(24, text.length * 12) : 132;
     if (text && ctx) {
       ctx.save();
-      ctx.font = skinFont(layer.font, layer.textWeight, size);
+      ctx.font = skinFont(layer.font, layer.textWeight, fontSize);
       measured = Math.max(24, ctx.measureText(text).width);
       ctx.restore();
     }
@@ -154,7 +193,10 @@ export function scenePlacements(
     ];
     results.set(layer.id, {
       layer,
-      parent: matrix,
+      parent: frame.unit === 1 ? matrix : [frame.unit, 0, 0, frame.unit, 0, 0],
+      stage: area,
+      text,
+      fontSize,
       matrix: transform,
       size: [innerWidth, innerHeight],
       anchor: pivot,
@@ -216,7 +258,15 @@ export function snapOffset(
     delta +
     (closeDelta(
       bounds(item, i),
-      [0, extent / 2, extent, ...peers.flatMap((p) => bounds(p, i))],
+      [
+        0,
+        extent / 2,
+        extent,
+        ...(i === 1
+          ? [item.stage.y, item.stage.y + item.stage.height, item.stage.y + item.stage.height / 2]
+          : []),
+        ...peers.flatMap((p) => bounds(p, i)),
+      ],
       delta,
     ) ?? 0);
   return [align(0, x, width), align(1, y, logicalHeight)];
@@ -247,29 +297,36 @@ export function resizePatch(item: Placement, x: number, y: number): Partial<Laye
   return { scaleX: layer.scaleX * factor, scaleY: layer.scaleY * factor };
 }
 
-export function drawSceneLayers(
-  ctx: CanvasRenderingContext2D,
-  placements: Placement[],
-  title: string,
-  grade: string,
-) {
+export function drawSceneLayers(ctx: CanvasRenderingContext2D, placements: Placement[]) {
   const unit = ctx.canvas.height / logicalHeight;
   ctx.save();
   ctx.setTransform(unit, 0, 0, unit, 0, 0);
+  const stage = placements[0]?.stage;
+  if (stage) {
+    ctx.beginPath();
+    ctx.rect(stage.x, stage.y, stage.width, stage.height);
+    ctx.clip();
+  }
   for (const item of placements) {
-    const { layer, matrix, area, image } = item;
+    const { layer, matrix, area, image, text, fontSize } = item;
     if (!layer.scaleX || !layer.scaleY) continue;
-    const text = sceneText(layer, title, grade);
     ctx.save();
     ctx.transform(...matrix);
     ctx.globalAlpha = layer.opacity;
     if (image && layer.name === 'SkinnableSprite')
       ctx.drawImage(image, area.x, area.y, area.width, area.height);
-    else if (layer.name === 'BoxElement' || layer.name === 'ArgonWedgePiece') {
+    else if (!image && layer.name === 'SkinnableSprite' && layer.image) {
+      ctx.fillStyle = '#fff';
+      ctx.font = skinFont(1, 700, 32);
+      ctx.textAlign = 'center';
+      ctx.fillText('?', area.x + area.width / 2, area.y);
+      ctx.font = skinFont(1, 400, 12);
+      ctx.fillText('Missing: ' + layer.image, area.x + area.width / 2, area.y + 18);
+    } else if (layer.name === 'BoxElement' || layer.name === 'ArgonWedgePiece') {
       ctx.fillStyle = layer.color;
       ctx.fillRect(area.x, area.y, area.width, area.height);
     } else if (text) {
-      ctx.font = skinFont(layer.font, layer.textWeight, 26);
+      ctx.font = skinFont(layer.font, layer.textWeight, fontSize);
       ctx.fillStyle = layer.color;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';

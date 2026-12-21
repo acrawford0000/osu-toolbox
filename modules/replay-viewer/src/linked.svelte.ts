@@ -1,5 +1,5 @@
 import type { Player } from './player.svelte';
-import type { Skin, Viewer, Beatmap, Replay, InstalledSkin } from './model';
+import type { ComparisonView, Skin, Viewer, Beatmap, Replay, InstalledSkin } from './model';
 import { builtins, parseSkin } from './skin';
 import { message } from './player.svelte';
 import { untrack } from 'svelte';
@@ -7,8 +7,10 @@ type Visual = Omit<Skin, 'images' | 'sounds' | 'animations'> & {
   images: Record<string, string>;
   animations: Record<string, string[]>;
 };
+type Attempt = 'follow' | 'a' | 'b';
 type Choice = { label: string; value: string };
 export type Payload =
+  | { type: 'roster'; attempt: Attempt; attempts: Choice[] }
   | { type: 'choices'; choices: Choice[] }
   | { type: 'selection'; source: string; busy: boolean; problem?: string }
   | { type: 'skin'; skin: Visual }
@@ -16,6 +18,8 @@ export type Payload =
   | {
       type: 'tick';
       scene?: string;
+      comparisonView: ComparisonView;
+      division: number;
       grade?: string;
       mods: string;
       time: number;
@@ -36,6 +40,7 @@ type Action = {
   text?: string;
   type:
     | 'choose'
+    | 'attempt'
     | 'stage'
     | 'grade'
     | 'mods'
@@ -82,6 +87,9 @@ type Slot = {
   channel: BroadcastChannel;
   alive: number;
   ready: boolean;
+  attempt: Attempt;
+  sentAttempt?: Attempt;
+  sentRoster?: Choice[];
   sentMap?: Beatmap;
   sentReplay?: Replay;
   sentSecond?: Replay | null;
@@ -98,6 +106,17 @@ export class Linked {
   full = $derived(capacity.used >= maximumPreviews);
   slots = $state.raw<Slot[]>([]);
   destination = $state('main');
+  target = $state('follow');
+  attempts = $derived.by<Choice[]>(() => {
+    const { replay, secondary } = this.p;
+    return replay && secondary
+      ? [
+          { value: 'follow', label: 'Follow viewer' },
+          { value: 'a', label: 'A · ' + replay.player },
+          { value: 'b', label: 'B · ' + secondary.player },
+        ]
+      : [];
+  });
   main = $state(1);
   other = $state(0);
   ratio = $state(16 / 9);
@@ -129,13 +148,14 @@ export class Linked {
     $effect(() => {
       const base = p.skin,
         reference = p.reference;
-      const mix = [
+      const mix: NonNullable<Player['mix']> = [
         { bus: 'main', skin: base, gain: !reference && !this.slots.length ? 1 : this.main },
       ];
       if (reference) mix.push({ bus: 'compare', skin: reference, gain: this.other });
       for (const slot of this.slots)
         mix.push({
           bus: slot.id,
+          second: slot.attempt === 'b' && !!p.secondary,
           skin:
             slot.source === 'reference' ? (reference ?? slot.skin ?? base) : (slot.skin ?? base),
           gain: slot.gain,
@@ -153,6 +173,8 @@ export class Linked {
         p.playing,
         p.secondary,
         p.layout,
+        p.comparisonView,
+        p.division,
         p.hideSecond,
         p.skin,
         p.background,
@@ -181,15 +203,23 @@ export class Linked {
     for (const slot of this.slots) {
       if (!slot.ready) continue;
       const send = (data: Payload) => slot.channel.postMessage(data);
-      const second = p.layout === 'compare' && !p.hideSecond ? p.secondary : null;
-      if (
-        slot.sentReplay !== p.replay ||
+      if (!p.secondary) slot.attempt = 'follow';
+      if (slot.sentRoster !== this.attempts || slot.sentAttempt !== slot.attempt) {
+        send({ type: 'roster', attempt: slot.attempt, attempts: this.attempts });
+        slot.sentRoster = this.attempts;
+        slot.sentAttempt = slot.attempt;
+      }
+      const soloB = slot.attempt === 'b' && !!p.secondary;
+      const replay = soloB ? p.secondary! : p.replay;
+      const second = slot.attempt === 'follow' ? p.visibleSecond : null;
+      const changed =
+        slot.sentReplay !== replay ||
         slot.sentMap !== p.map ||
         slot.sentSecond !== second ||
-        slot.sentBackground !== p.background
-      ) {
-        send({ type: 'map', map: p.map, replay: p.replay, second, background: p.background });
-        slot.sentReplay = p.replay;
+        slot.sentBackground !== p.background;
+      if (changed) {
+        send({ type: 'map', map: p.map, replay, second, background: p.background });
+        slot.sentReplay = replay;
         slot.sentMap = p.map;
         slot.sentSecond = second;
         slot.sentBackground = p.background;
@@ -203,6 +233,7 @@ export class Linked {
       const rate = p.playing ? p.speed : 0;
       if (
         !force &&
+        !changed &&
         rate &&
         slot.rate === rate &&
         slot.last &&
@@ -223,7 +254,9 @@ export class Linked {
         rate,
         end: p.end,
         ratio: this.ratio,
-        colors: [p.colors[0], p.colors[1]],
+        comparisonView: p.comparisonView,
+        division: p.division,
+        colors: soloB ? [p.colors[1], p.colors[0]] : [p.colors[0], p.colors[1]],
         cursorSize: p.cursorSize,
         trails: p.trails,
         showHidden: p.showHidden,
@@ -231,6 +264,15 @@ export class Linked {
         gain: slot.gain,
       });
     }
+  }
+  selectAttempt(id: string, value: string) {
+    const slot = this.slots.find((s) => s.id === id);
+    if (!slot || !this.p.secondary || (value !== 'a' && value !== 'b' && value !== 'follow'))
+      return;
+    slot.attempt = value;
+    this.slots = [...this.slots];
+    this.p.audio.stopHits();
+    this.sync(true);
   }
   volume(id: string, value: number) {
     const slot = this.slots.find((x) => x.id === id);
@@ -268,6 +310,8 @@ export class Linked {
     const slot: Slot = {
       id,
       token,
+      attempt:
+        this.p.secondary && (this.target === 'a' || this.target === 'b') ? this.target : 'follow',
       source,
       channel: new BroadcastChannel(channelName(id + '-' + token)),
       alive: Date.now(),
@@ -286,6 +330,7 @@ export class Linked {
           slot.ready = true;
           slot.channel.postMessage({ type: 'choices', choices: this.choices });
           this.selection(slot);
+          slot.sentRoster = undefined;
           slot.sentMap = undefined;
           slot.sentSkin = undefined;
           this.sync(true);
@@ -314,6 +359,9 @@ export class Linked {
           }
           break;
         }
+        case 'attempt':
+          if (typeof data.text === 'string') this.selectAttempt(id, data.text);
+          break;
         case 'choose':
           if (typeof data.text === 'string' && this.choices.some((c) => c.value === data.text)) {
             void this.change(slot.id, data.text).catch(() => {}); // change reports failures to the originating window.

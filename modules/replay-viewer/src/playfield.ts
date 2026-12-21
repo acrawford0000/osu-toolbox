@@ -41,7 +41,30 @@ function stacks(map: Beatmap, preempt: number) {
   return depth;
 }
 
-const stackCache = new WeakMap<Beatmap, { preempt: number; depth: Int32Array }>();
+// Two attempts may alternate between different ARs on every draw.
+const stackCache = new WeakMap<Beatmap, Map<number, Int32Array>>();
+// osu!mania's legacy converter chooses a stage from OD, CS and the share
+// of long objects. See ppy/osu ManiaBeatmapConverter.getColumnCount.
+// A .5 tie in the client's Math.Round goes to the even integer.
+const nearest = (n: number) => (n % 2 === 0.5 ? Math.floor(n) : Math.round(n));
+const convertedKeys = new WeakMap<Beatmap, number>();
+function convertedColumns(map: Beatmap) {
+  const cached = convertedKeys.get(map);
+  if (cached) return cached;
+  let long = 0;
+  for (const o of map.objects) if (o.kind === 'slider' || o.kind === 'spinner') long++;
+  const fraction = long / map.objects.length;
+  const od = nearest(map.od);
+  let columns = clamp(od + 1, 4, 7);
+  if (map.objects.length) {
+    if (fraction < 0.2) columns = 7;
+    else if (fraction < 0.3 || nearest(map.cs) >= 5) columns = od > 5 ? 7 : 6;
+    else if (fraction > 0.6) columns = od > 4 ? 5 : 4;
+  }
+  convertedKeys.set(map, columns);
+  return columns;
+}
+const keyMods = [26, 28, 27, 15, 16, 17, 18, 19, 24];
 
 /** Geometry shared by hit estimation and drawing. The playback clock is already in map time. */
 export function playfield(map: Beatmap, replay: Replay) {
@@ -70,13 +93,22 @@ export function playfield(map: Beatmap, replay: Replay) {
   const flipX = mirrored && (mode !== 0 || !['1', 'vertical'].includes(mirrorMode));
   const flipY =
     mode === 0 && (hard || (mirrored && ['1', '2', 'vertical', 'both'].includes(mirrorMode)));
-  const columns = clamp(Math.round(map.cs), 1, 18);
-  let cached = stackCache.get(map);
-  if (mode === 0 && cached?.preempt !== preempt) {
-    cached = { preempt, depth: stacks(map, preempt) };
-    stackCache.set(map, cached);
+  const keys = mode === 3 && map.mode !== 3 ? keyMods.findIndex((bit) => mods & (1 << bit)) + 1 : 0;
+  const columns =
+    mode === 3 && map.mode !== 3
+      ? (keys || convertedColumns(map)) * (mods & (1 << 25) ? 2 : 1)
+      : clamp(nearest(map.cs), 1, 18);
+  let depth: Int32Array | undefined;
+  if (mode === 0) {
+    let cached = stackCache.get(map);
+    if (!cached) stackCache.set(map, (cached = new Map()));
+    depth = cached.get(preempt);
+    if (!depth) {
+      depth = stacks(map, preempt);
+      if (cached.size >= 2) cached.delete(cached.keys().next().value!);
+      cached.set(preempt, depth);
+    }
   }
-  const depth = mode === 0 ? cached?.depth : undefined;
   const offset = (index?: number) =>
     index === undefined ? 0 : (depth?.[index] ?? 0) * radius * 0.1;
   return {

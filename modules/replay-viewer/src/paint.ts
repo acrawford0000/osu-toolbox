@@ -3,7 +3,7 @@ import { playfield, chart, clamp } from './playfield.ts';
 import { arc, fill, ink, light, rect, sprite, stroke, text, type Scene } from './brush.ts';
 import { standard } from './standard.ts';
 import { mania, taiko, fruit, catchLine, taikoArea } from './tracks.ts';
-import { skinLayer } from './skin-hud.ts';
+import { recordedHealth, skinLayer } from './skin-hud.ts';
 import { animated, skinImage } from './skin.ts';
 import { importedSprite, isArgon } from './standard-art.ts';
 
@@ -244,9 +244,95 @@ function cursors(s: Scene) {
 export function paint(ctx: CanvasRenderingContext2D, view: PaintView): void {
   const { width, height } = ctx.canvas;
   if (!width || !height) return;
+  if (view.comparisonView === 'split' && view.second) {
+    // Share the output canvas so a captured clip contains both playfields.
+    const stacked = view.replay.mode === 1;
+    const boundary = Math.round((stacked ? height : width) * clamp(view.division ?? 0.5, 0.3, 0.7));
+    const w = stacked ? width : boundary,
+      h = stacked ? boundary : height;
+    const unit = clamp(Math.min(width / 850, height / 475), 0.8, 3);
+    panel(ctx, { ...view, second: null }, 'A', 0, 0, w, h, unit);
+    panel(
+      ctx,
+      { ...view, replay: view.second, second: null, colors: [view.colors[1], view.colors[0]] },
+      'B',
+      stacked ? 0 : w,
+      stacked ? h : 0,
+      stacked ? width : width - w,
+      stacked ? height - h : height,
+      unit,
+    );
+    return;
+  }
+  fieldFrame(ctx, view, 0, 0, width, height);
+}
+
+function panel(
+  ctx: CanvasRenderingContext2D,
+  view: PaintView,
+  slot: 'A' | 'B',
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  unit: number,
+) {
+  const { replay, time } = view;
+  const ended = time > replay.frames.at(-1)![0];
+  const hp = recordedHealth(replay, time);
+  const status = ended
+    ? 'Replay ended'
+    : replay.auto
+      ? 'Generated'
+      : time < replay.frames[0]![0]
+        ? 'Waiting'
+        : hp === undefined
+          ? 'HP unavailable'
+          : Math.round(hp * 100) + '% HP';
+  const header = Math.min(Math.round(unit * 27), height);
+  ctx.save();
+  ctx.resetTransform();
+  ctx.beginPath();
+  ctx.rect(x, y, width, height);
+  ctx.clip();
+  ctx.clearRect(x, y, width, height);
+  ctx.fillStyle = '#0b0e18e8';
+  ctx.fillRect(x, y, width, header);
+  ctx.fillStyle = view.colors[0];
+  ctx.fillRect(x, y, 4 * unit, header);
+  ctx.font = '600 ' + 13 * unit + 'px system-ui, sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillText(slot + ' · ' + replay.player, x + 11 * unit, y + header / 2, width * 0.52);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = light;
+  ctx.fillText(status, x + width - 10 * unit, y + header / 2, width * 0.38);
+  ctx.restore();
+  if (height <= header || ended) return;
+  // Use matching geometry for both Taiko strips, even off centre. This keeps
+  // the two receptors aligned and gives equal time offsets equal distances.
+  const extent = replay.mode === 1 ? Math.min(height, ctx.canvas.height - height) : height;
+  const room = extent - header;
+  if (room <= 0) return;
+  const builtinDrum = replay.mode === 1 && !view.skin.legacy && !view.skin.lazer;
+  fieldFrame(ctx, view, x, y + header + (height - extent) / 2, width, room, builtinDrum);
+}
+
+function fieldFrame(
+  ctx: CanvasRenderingContext2D,
+  view: PaintView,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  drumStrip = false,
+) {
+  if (!width || !height) return;
   const { replay, second, map, time } = view;
   const field = playfield(map, replay);
-  const scale = Math.min(width / 640, height / 480);
+  const scale = drumStrip
+    ? Math.min(width / 560, height / 168)
+    : Math.min(width / 640, height / 480);
   const viewport = {
     x: 256 - width / (2 * scale),
     y: 192 - height / (2 * scale),
@@ -265,17 +351,22 @@ export function paint(ctx: CanvasRenderingContext2D, view: PaintView): void {
   };
   ctx.save();
   ctx.resetTransform();
-  ctx.clearRect(0, 0, width, height);
-  ctx.translate(width / 2, height / 2);
+  if (x || y || width !== ctx.canvas.width || height !== ctx.canvas.height) {
+    ctx.beginPath();
+    ctx.rect(x, y, width, height);
+    ctx.clip();
+  }
+  ctx.clearRect(x, y, width, height);
+  ctx.translate(x + width / 2, y + height / 2);
   ctx.scale(scale, scale);
-  ctx.translate(-256, -192);
+  ctx.translate(-256, drumStrip ? -204 : -192);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.globalAlpha = 1;
 
   switch (replay.mode) {
     case 1:
-      taiko(scene);
+      taiko(scene, drumStrip);
       break;
     case 2:
       fruit(scene);
@@ -289,7 +380,7 @@ export function paint(ctx: CanvasRenderingContext2D, view: PaintView): void {
   if (field.flashlight && view.showFlashlight) flashlight(scene, width / scale, height / scale);
   if (replay.mode === 0 || replay.mode === 2) cursors(scene);
   const layout = view.skin.lazer;
-  if (layout) {
+  if (layout && time <= replay.frames.at(-1)![0]) {
     const hud = layout.hud[replay.mode];
     const overlays = layout.overlays[replay.mode];
     if (hud?.length) skinLayer(scene, hud, viewport);

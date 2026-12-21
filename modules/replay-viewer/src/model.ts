@@ -71,7 +71,10 @@ export type Skin = {
   animations?: Record<string, HTMLImageElement[]>;
   warnings?: string[];
 };
+export type ComparisonView = 'overlay' | 'split';
 export type PaintView = {
+  comparisonView?: ComparisonView;
+  division?: number;
   previewHud?: boolean;
   replay: Replay;
   second: Replay | null;

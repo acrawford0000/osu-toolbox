@@ -9,6 +9,8 @@ import {
   snapOffset,
 } from '../modules/skin-studio/src/layout-geometry.ts';
 
+// SongSelect's 768-unit layout is fitted between the toolbar and footer.
+const unit = (768 - 40 - 50) / 768;
 const emptySkin: Skin = {
   name: 'Test',
   colors: [],
@@ -32,11 +34,11 @@ test('song select edits stay scene-local and use matching anchors at every previ
   const nodes = layers(skin, 0, scene);
   const wide = scenePlacements(nodes, 21 / 9, scene, 0, emptySkin)[0]!;
   const narrow = scenePlacements(nodes, 4 / 3, scene, 0, emptySkin)[0]!;
-  expect(wide.anchor).toEqual([1728, 728]);
-  expect(narrow.anchor).toEqual([960, 728]);
-  expect(wide.handle).toEqual([1568, 680]);
-  expect(movePatch(wide, 12, -8)).toEqual({ x: -52, y: -48 });
-  expect(resizePatch(wide, -24, -20)).toEqual({ width: 184, height: 68 });
+  expect(wide.anchor).toEqual([1792 - 64 * unit, 718 - 40 * unit]);
+  expect(narrow.anchor).toEqual([1024 - 64 * unit, 718 - 40 * unit]);
+  expect(wide.handle).toEqual([1792 - 224 * unit, 718 - 88 * unit]);
+  expect(movePatch(wide, 12 * unit, -8 * unit)).toEqual({ x: -52, y: -48 });
+  expect(resizePatch(wide, -24 * unit, -20 * unit)).toEqual({ width: 184, height: 68 });
 });
 
 test('nested layer transforms keep movement in parent space', () => {
@@ -71,10 +73,10 @@ test('nested layer transforms keep movement in parent space', () => {
   };
   const nodes = layers(skin, 0, 'song-select');
   const child = scenePlacements(nodes, 16 / 9, 'song-select', 0, emptySkin)[1]!;
-  expect(child.anchor[0]).toBeCloseTo(80);
-  expect(child.anchor[1]).toBeCloseTo(370);
-  expect(movePatch(child, -6, 20)).toEqual({ x: 20, y: 3 });
-  expect(resizePatch(child, -20, 32)).toEqual({ width: 96, height: 50 });
+  expect(child.anchor[0]).toBeCloseTo(80 * unit);
+  expect(child.anchor[1]).toBeCloseTo(40 + 370 * unit);
+  expect(movePatch(child, -6 * unit, 20 * unit)).toEqual({ x: 20, y: 3 });
+  expect(resizePatch(child, -20 * unit, 32 * unit)).toEqual({ width: 96, height: 50 });
 });
 
 test('alignment and grid snapping compute bounded logical movement', () => {
@@ -95,9 +97,55 @@ test('alignment and grid snapping compute bounded logical movement', () => {
   );
   const nodes = layers(skin, 0, 'song-select');
   const layout = scenePlacements(nodes, 4 / 3, 'song-select', 0, emptySkin);
-  expect(snapOffset(layout[0]!, layout, -40, -40, 4 / 3, 'align')).toEqual([-44, -44]);
+  expect(snapOffset(layout[0]!, layout, -40, -40, 4 / 3, 'align')).toEqual([
+    -44 * unit,
+    -44 * unit,
+  ]);
   const grid = snapOffset(layout[0]!, layout, 4, -4, 4 / 3, 'grid');
-  expect(grid[0]).toBeCloseTo(7.2);
-  expect(grid[1]).toBeCloseTo(-5.6);
+  expect(grid[0]).toBeCloseTo(51.2 - 44 * unit);
+  expect(grid[1]).toBeCloseTo(76.8 - 40 - 44 * unit);
   expect(snapOffset(layout[0]!, layout, 7, -2, 4 / 3, 'off')).toEqual([7, -2]);
+});
+
+test('real screen proportions, field templates and layer edits share one anchor model', () => {
+  const scene = 'song-select';
+  const skin = {
+    'SongSelect.json': encodeSkinText(
+      JSON.stringify({
+        Version: 1,
+        DrawableInfo: {
+          global: [
+            {
+              Type: 'osu.Game.Skinning.Components.BeatmapAttributeText, osu.Game',
+              Anchor: 17,
+              Origin: 9,
+              Position: { x: -196, y: 16 },
+              Scale: { x: 0.6, y: 0.6 },
+              Settings: { attribute: 4, template: '{Label}: {Value}' },
+            },
+          ],
+        },
+      }),
+    ),
+  };
+  const placement = (files: Record<string, string>, title = 'Paper Skies') =>
+    scenePlacements(layers(files, 0, scene), 16 / 9, scene, 0, emptySkin, undefined, title)[0]!;
+  const p = placement(skin);
+  expect(p.text).toBe('Star Rating: 4.35');
+  expect((p.anchor[0] * 1080) / 768).toBeCloseTo(716.7, 0);
+  expect((p.anchor[1] * 1080) / 768).toBeCloseTo(76.1, 0);
+  const moved = changeLayer(
+    skin,
+    0,
+    'global:0',
+    {
+      ...movePatch(p, 16 * unit, 4 * unit),
+      attribute: 13,
+      template: '{Label}: {Value} · {BPM} BPM',
+    },
+    scene,
+  );
+  expect(placement(moved).text).toBe('Max PP: 192 · 172 BPM');
+  expect(placement(moved, 'Moonlit Station').text).toBe('Max PP: 48 · 138 BPM');
+  expect(placement(moved).anchor[1]).toBeCloseTo(p.anchor[1] + 4 * unit);
 });

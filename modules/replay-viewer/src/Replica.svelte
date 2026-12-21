@@ -37,6 +37,7 @@
   let selected = $state('hud');
   let together = $state(true);
   let choices = $state.raw<Extract<Payload, { type: 'choices' }>['choices']>([]);
+  let roster = $state.raw<Extract<Payload, { type: 'roster' }>>();
   let selection = $state.raw<Extract<Payload, { type: 'selection' }>>();
   function send(type: string, text: string) {
     channel.postMessage({ session, type, text });
@@ -96,6 +97,7 @@
       }
       if (data.type === 'choices') choices = data.choices;
       if (data.type === 'selection') selection = data;
+      if (data.type === 'roster') roster = data;
       if (data.type === 'tick') tick = data;
       if (data.type === 'map') map = data;
       if (data.type === 'skin') {
@@ -182,7 +184,7 @@
         state.time +
           state.rate * Math.max(0, performance.timeOrigin + performance.now() - state.at),
       );
-      paint(ctx, { ...selection, ...state, skin: look, time, previewHud: true });
+      paint(ctx, { ...selection, ...state, skin: look, time, previewHud: !!state.scene });
       if (state.rate && time < state.end) raf = requestAnimationFrame(render);
     };
     render();
@@ -195,6 +197,14 @@
     <Layout kind="between">
       <strong>{map.map.title} · {skin?.name ?? 'Loading skin…'}</strong>
       <Layout kind="row">
+        {#if roster?.attempts.length}
+          <Select
+            label="Window replay"
+            compact
+            options={roster.attempts}
+            bind:value={() => roster!.attempt, (v) => send('attempt', v)}
+          />
+        {/if}
         {#if selection && choices.length}
           <Select
             label="Window skin"
@@ -227,6 +237,17 @@
         {tick.rate ? 'Pause' : 'Play'}
       </Button>
     </Layout>
+    {#if !tick.scene && !map.second}
+      <Note>
+        {map.replay.player} · {tick.time > map.replay.frames.at(-1)![0]
+          ? 'Replay ended'
+          : map.replay.auto
+            ? 'Generated inputs'
+            : map.replay.lifeGraph?.length
+              ? 'Recorded inputs'
+              : 'Recorded inputs · HP unavailable'}
+      </Note>
+    {/if}
     {#if selection?.problem}<Note live>{selection.problem}</Note>{/if}
     {#if tick.scene}<Note live>
         {skin?.proposed

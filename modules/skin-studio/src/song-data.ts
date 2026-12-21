@@ -8,3 +8,71 @@ export const examples = [
   { title: 'Daybreak', artist: 'Hina', diff: 'Extra', bpm: 175 },
   { title: 'Summer Breeze', artist: 'Ira', diff: 'Hard', bpm: 190 },
 ];
+
+// Fictional difficulty summaries used by the menu and native attribute templates.
+export const maps = [
+  {
+    sky: '#355494',
+    horizon: '#f0a9b9',
+    accent: '#ff905e',
+    stars: '4.35',
+    length: '02:38',
+    pp: '192',
+  },
+  {
+    sky: '#2a275f',
+    horizon: '#a2a1f0',
+    accent: '#58e4dd',
+    stars: '1.92',
+    length: '03:16',
+    pp: '48',
+  },
+  {
+    sky: '#154566',
+    horizon: '#70dfbd',
+    accent: '#ff5e90',
+    stars: '5.12',
+    length: '02:54',
+    pp: '254',
+  },
+  {
+    sky: '#482f62',
+    horizon: '#f4be72',
+    accent: '#f6ef6d',
+    stars: '3.14',
+    length: '04:02',
+    pp: '106',
+  },
+  {
+    sky: '#324c72',
+    horizon: '#ffb97c',
+    accent: '#ff5975',
+    stars: '4.79',
+    length: '02:57',
+    pp: '216',
+  },
+  {
+    sky: '#2b3540',
+    horizon: '#80bbc6',
+    accent: '#c1f979',
+    stars: '2.86',
+    length: '03:29',
+    pp: '84',
+  },
+  {
+    sky: '#2b1e4d',
+    horizon: '#ed708f',
+    accent: '#bf7ff2',
+    stars: '5.86',
+    length: '01:53',
+    pp: '342',
+  },
+  {
+    sky: '#275e9b',
+    horizon: '#e5f5bd',
+    accent: '#ffb850',
+    stars: '3.85',
+    length: '02:43',
+    pp: '451',
+  },
+];

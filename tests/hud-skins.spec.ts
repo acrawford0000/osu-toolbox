@@ -102,8 +102,14 @@ test('HUD input counts are deterministic for legacy and lazer standard, mania, t
     [0, 5, 0, 0],
     [2000, 8, 0, 0],
   ]);
-  expect(skinInput({ map, replay: mana, time: 2000 }).map(({ count }) => count)).toEqual([
-    1, 0, 1, 1,
+  expect(
+    skinInput({ map: { ...map, mode: 3 }, replay: mana, time: 2000 }).map(({ count }) => count),
+  ).toEqual([1, 0, 1, 1]);
+  // With a standard source map this is a conversion. Its key count is
+  // independent of CS, and the extra recorded keys must stay visible.
+  const converted = replay(3, [[0, 24, 0, 0]]);
+  expect(skinInput({ map, replay: converted, time: 0 }).map((k) => k.count)).toEqual([
+    0, 0, 0, 1, 1, 0,
   ]);
   const taiko = replay(1, [
     [0, 0, 0, 1 | 8],

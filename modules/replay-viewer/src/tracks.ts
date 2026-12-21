@@ -216,20 +216,22 @@ export function mania(s: Scene) {
   ctx.restore();
 }
 
-export function taiko(s: Scene) {
+export function taiko(s: Scene, extended = false) {
   if (s.skin.legacy || s.skin.lazer) {
     skinnedTaiko(s);
     return;
   }
   const { ctx, field, skin, map, time } = s;
+  const left = extended ? s.viewport.x + 12 : -12;
+  const width = extended ? s.viewport.width - 24 : 536;
   const y = 182,
-    target = 49;
-  const { distance, visible } = track(s, 0.36 * field.scrollRate, 560);
+    target = left + 61;
+  const { distance, visible } = track(s, 0.36 * field.scrollRate, width + 24);
   ctx.save();
-  rect(ctx, -12, y - 53, 536, 106, 20, '#0a1427dd');
+  rect(ctx, left, y - 53, width, 106, 20, '#0a1427dd');
   stroke(ctx, '#ffffff4a', 1.5);
   ctx.clip();
-  const pressed = s.frames.some((f) => f && f[3] & 15);
+  const pressed = (s.frames[0]?.[3] ?? 0) & 15;
   arc(ctx, target, y, 33);
   fill(ctx, pressed ? '#fff7c255' : '#ffffff13');
   stroke(ctx, light, 2);
@@ -249,7 +251,7 @@ export function taiko(s: Scene) {
     if (long && end > x) {
       rect(ctx, x, y - r * 0.64, end - x, r * 1.28, 7, color);
       stroke(ctx, light, 1.5);
-      for (let p = x + 34; p < Math.min(528, end - 5); p += 18) {
+      for (let p = x + 34; p < Math.min(left + width + 4, end - 5); p += 18) {
         arc(ctx, p, y, 2.1);
         fill(ctx, ink);
       }
