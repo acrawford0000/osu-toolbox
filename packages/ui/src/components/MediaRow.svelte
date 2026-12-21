@@ -8,6 +8,7 @@
     src,
     heading,
     byline,
+    status,
     tag,
     open,
     metrics,
@@ -16,10 +17,11 @@
     children,
   }: {
     compact?: boolean;
-    spacedMetrics?: boolean | 'wide';
+    spacedMetrics?: boolean | 'wide' | 'aligned';
     src?: string;
     heading: string;
     byline?: string;
+    status?: string;
     tag?: string;
     open?: { label: string; onclick: () => void };
     metrics?: Snippet;
@@ -27,6 +29,7 @@
     footer?: Snippet;
     children?: Snippet;
   } = $props();
+  const aligned = $derived(compact && spacedMetrics === 'aligned');
 </script>
 
 <article
@@ -35,10 +38,13 @@
   <div
     class={[
       'grid min-w-0 items-center gap-x-3 gap-y-2.5',
-      compact
-        ? 'grid-cols-1 px-3.5 py-3.5 @min-[34rem]:grid-cols-[minmax(0,1fr)_auto]'
-        : 'grid-cols-[minmax(0,1fr)_auto] p-2.5',
+      aligned
+        ? 'grid-cols-1 p-3.5 @min-[42rem]:grid-cols-[minmax(0,1fr)_auto] @min-[60rem]:grid-cols-[minmax(0,1fr)_23rem_auto]'
+        : compact
+          ? 'grid-cols-1 px-3.5 py-3.5 @min-[34rem]:grid-cols-[minmax(0,1fr)_auto]'
+          : 'grid-cols-[minmax(0,1fr)_auto] p-2.5',
       compact &&
+        !aligned &&
         (spacedMetrics === 'wide'
           ? '@min-[72rem]:grid-cols-[minmax(0,1fr)_auto_auto]'
           : '@min-[60rem]:grid-cols-[minmax(0,1fr)_auto_auto]'),
@@ -87,7 +93,15 @@
             </span>
           {/if}
         </div>
-        {#if byline}<span class="truncate text-muted-foreground" title={byline}>{byline}</span>{/if}
+        {#if byline || status}
+          <span
+            class="truncate text-muted-foreground"
+            title={status || byline}
+            aria-live={status !== undefined ? 'polite' : undefined}
+          >
+            {status || byline}
+          </span>
+        {/if}
         {@render children?.()}
       </div>
       {#if open}
@@ -103,16 +117,24 @@
     {#if metrics}
       <div
         class={[
-          'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 tabular-nums @min-[44rem]:gap-x-4',
-          spacedMetrics && '@min-[70rem]:[&>div]:pr-3',
-          compact && '@min-[70rem]:divide-x @min-[70rem]:[&>div]:min-w-[5.25rem]',
+          'min-w-0 gap-x-2 gap-y-1 tabular-nums @min-[44rem]:gap-x-4',
+          aligned ? 'grid auto-cols-fr grid-flow-col' : 'flex flex-wrap items-center',
+          spacedMetrics && !aligned && '@min-[70rem]:[&>div]:pr-3',
+          compact && !aligned && '@min-[70rem]:divide-x @min-[70rem]:[&>div]:min-w-[5.25rem]',
         ]}
       >
         {@render metrics()}
       </div>
     {/if}
     {#if actions}<div
-        class={['flex items-center justify-end', compact ? 'flex-wrap gap-2' : 'gap-1']}
+        class={[
+          'flex items-center justify-end',
+          aligned
+            ? 'gap-2 @max-[22rem]:flex-col @max-[22rem]:items-stretch'
+            : compact
+              ? 'flex-wrap gap-2'
+              : 'gap-1',
+        ]}
       >
         {@render actions()}
       </div>{/if}

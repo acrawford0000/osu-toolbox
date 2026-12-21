@@ -27,12 +27,17 @@
     inspect: () => void;
     returnFocus: () => HTMLElement | null;
   } = $props();
-  const current = $derived(map.current);
-  const tags = $derived(map.tags(map.selected));
+  const current = $derived(map.strip?.item);
+  const displayedIndex = $derived(map.strip?.index ?? -1);
+  const tags = $derived(map.tags(displayedIndex));
   const origin = $derived(
-    tags.length ? (map.snapshot?.estimated(map.selected) ? 'Estimated' : 'Community') : 'Gameplay',
+    tags.length
+      ? map.snapshot?.estimated(displayedIndex)
+        ? 'Estimated'
+        : 'Community'
+      : 'Gameplay',
   );
-  const count = $derived(map.set?.total ?? 1);
+  const count = $derived(map.strip?.total ?? 1);
   const heading = $derived(count === 1 ? '1 difficulty' : count.toLocaleString() + ' difficulties');
   const playing = $derived(playback.playing && current && playback.track?.id === current.revision);
   const contexts = $derived(
@@ -74,37 +79,40 @@
 
 {#snippet metric(label: string, value: string)}
   <Layout kind="tight">
-    <LabelValue size="tiny" tone="muted">{label}</LabelValue><strong>{value}</strong>
+    <LabelValue size="tiny" tone="muted" truncate title={label}>{label}</LabelValue>
+    <LabelValue truncate title={value}><strong>{value}</strong></LabelValue>
   </Layout>
 {/snippet}
 {#snippet audio()}
-  <Button onclick={() => map.play()} disabled={!current?.hasAudio}>
+  <Button onclick={() => map.play()} disabled={!map.current?.hasAudio}>
     <Icon name="Music" />{!current?.hasAudio ? 'No audio' : playing ? 'Pause audio' : 'Play audio'}
   </Button>
 {/snippet}
 {#if current}
   <MediaRow
-    spacedMetrics
+    spacedMetrics="aligned"
     compact
     heading={current.title}
     tag={current.difficulty}
     byline={current.artist + ' · Mapped by ' + current.mapper}
+    status={inspecting ? '' : map.audioError}
     src={cover}
-    open={{ label: 'Inspect ' + current.title + ' · ' + current.difficulty, onclick: inspect }}
+    open={map.current
+      ? { label: 'Inspect ' + current.title + ' · ' + current.difficulty, onclick: inspect }
+      : undefined}
   >
     {#snippet metrics()}
-      {@render metric('Mode', map.mode(map.selected))}
+      {@render metric('Mode', map.mode(displayedIndex))}
       {@render metric(origin + ' tag', tags[0] ? tagLabel(tags[0]) : 'Untagged')}
       {@render metric('Installed in', map.installs(current))}
     {/snippet}
     {#snippet actions()}
-      <Button variant="outline" aria-haspopup="dialog" onclick={inspect}>
+      <Button variant="outline" aria-haspopup="dialog" disabled={!map.current} onclick={inspect}>
         <Icon name="Layers" />{heading}
       </Button>
       {@render audio()}
     {/snippet}
   </MediaRow>
-  {#if !inspecting && map.audioError}<Note live>{map.audioError}</Note>{/if}
   <Modal
     title="Difficulty inspector"
     description="Choose another installed difficulty from this mapset."

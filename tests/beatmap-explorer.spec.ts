@@ -150,6 +150,11 @@ async function open(page: Page, host: keyof typeof routes, count = 64000) {
               case 'beatmap_set': {
                 const i = index(args.id),
                   indices = i < 5 ? [i, ...[0, 1, 2, 3, 4].filter((k) => k !== i)] : [i];
+                if (document.body.dataset.holdLookup) {
+                  await new Promise<void>((resolve) =>
+                    window.addEventListener('resolve-lookup', () => resolve(), { once: true }),
+                  );
+                }
                 return {
                   installation: args.installation || 'stable',
                   total: indices.length,
@@ -195,6 +200,46 @@ async function open(page: Page, host: keyof typeof routes, count = 64000) {
   if (host === 'toolbox') await page.getByRole('link', { name: 'Open Beatmap Explorer' }).click();
 }
 for (const host of ['toolbox', 'standalone'] as const) {
+  test(
+    host + ' · the beatmap canvas keeps its size throughout a delayed selection',
+    async ({ page }) => {
+      await open(page, host, 120);
+      const atlas = page.locator('canvas[aria-label="Beatmap atlas"]');
+      const audio = page.getByRole('article').getByRole('button', { name: 'Play audio' });
+      await expect(audio).toBeEnabled();
+      await page.evaluate(() => document.fonts.ready);
+      for (const width of [1500, 1042, 540]) {
+        await page.setViewportSize({ width, height: 1040 });
+        await atlas.focus();
+        const dimensions = () =>
+          atlas.evaluate((canvas: HTMLCanvasElement) => {
+            const { x, y, width, height } = canvas.getBoundingClientRect();
+            return [x, y, width, height, canvas.width, canvas.height];
+          });
+        await expect
+          .poll(async () => {
+            const [, , w, h, bw, bh] = await dimensions();
+            return Math.round(w!) === bw && Math.round(h!) === bh;
+          })
+          .toBe(true);
+        const before = await dimensions();
+        const prior = await page.getByRole('article').innerText();
+        await page.evaluate(() => (document.body.dataset.holdLookup = '1'));
+        await atlas.press('ArrowRight');
+        await expect(audio).toBeDisabled();
+        await expect(page.getByRole('article')).toHaveText(prior, { useInnerText: true });
+        await expect(page.getByRole('button', { name: /^Inspect / })).toHaveCount(0);
+        expect(await dimensions()).toEqual(before);
+        await page.evaluate(() => {
+          delete document.body.dataset.holdLookup;
+          window.dispatchEvent(new Event('resolve-lookup'));
+        });
+        await expect(audio).toBeEnabled();
+        await expect(page.getByRole('article')).not.toHaveText(prior, { useInnerText: true });
+        expect(await dimensions()).toEqual(before);
+      }
+    },
+  );
   test(
     host +
       ' · full installed atlas, inspector, linked list and keyboard navigation without score imports',

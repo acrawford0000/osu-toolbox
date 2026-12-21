@@ -12,6 +12,8 @@ The same-day correction keeps the approved full map, colors, controls and option
 
 On the same disposable copy of 63,869 revisions used below, the updated Windows layout produced 90 regions including estimates and 86 with community tags only. Three worker runs took 100.9, 99.5 and 100.6 ms with estimates and 101.7, 104.6 and 93.8 ms without. These times cover creation of the production layout worker through receipt of the transferred geometry in WebView2. They exclude the native database read and canvas painting. The measurements used a hidden development host to isolate the catalog. The [regression suite](../packages/score-queries/tests/beatmap-atlas.test.ts) compares different populations at the same size and checks deterministic placement and 250,000 distinct point positions.
 
+The marker moves immediately on selection. Keep the last complete card mounted until the matching sibling lookup resolves. The inspector and audio are unavailable for the previous selection during this interval. The aligned metric columns keep the canvas height independent of tag lengths, installation counts and action labels. Test both the CSS and backing dimensions during a delayed lookup.
+
 ## Browse without importing scores
 
 1. Choose **Open Beatmap Explorer** in Toolbox. Add any missing game folders in **Global Settings**. Choose **Refresh library** to index new folders or upgrade an old index with missing mode or mapset information. An existing index works offline. The app never starts a scan or an analysis on launch.

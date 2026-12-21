@@ -154,6 +154,12 @@ Keep the primary and comparison timelines separate. Check that a short recording
 
 In Toolbox, right-click an installed skin, use its overflow action, or press Shift+F10. **Edit in Skin Studio** passes the exact source and opaque ID to [Skin Studio](skin-studio.md). The active installed skin picker offers the same action. Returning preserves replay position. The editor opens a full working copy through the native import command. The filtered viewer cache cannot serve as an original. The Studio renderer enables illustrative Auto HUD data explicitly, while Replay Viewer continues to rely on recording evidence.
 
+### Choosing Auto and comparison sources
+
+With a recorded A, open **Compare → Compare with Auto** to generate B on the same difficulty. Starting with **Watch Auto** from the map search instead requires a compatible recording to fill B. Once a recorded B is loaded, **Auto for B** switches that slot to generated inputs on its own difficulty. There is no independent beatmap picker for B.
+
+Both attempts must use the same mode. **Entire mapset** broadens the difficulty search within that mode. **Linked windows** can show A, B or the current view with another skin. Each window follows the owning app’s clock. For two independent modes, pop out one app’s preview and open the other mode in the other app (Skin Studio or Replay Viewer). Mute one music track and control the clocks separately.
+
 ### Linked windows
 
 Open **New window skin** to search by name, author or client. Type several words in any order. Enter selects the first match and Escape keeps the old choice. **Pop out replay** opens the new preview. Existing window selectors and the picker inside each preview use the same search. Use [Performance](performance.md) to compare window draw rates and inspect a recorded session.

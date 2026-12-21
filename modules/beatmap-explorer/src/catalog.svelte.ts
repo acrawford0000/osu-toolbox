@@ -21,8 +21,11 @@ export class Catalog {
   matches = $state.raw(new Uint32Array(0) as Uint32Array);
   selected = $state(-1);
   revision = $state('');
-  current = $state.raw<MapInfo>();
+  // Keep the last complete strip mounted while the marker moves. Only a resolved
+  // lookup exposes a current item to the inspector and audio controls.
+  strip = $state.raw<{ item: MapInfo; index: number; total: number }>();
   set = $state.raw<SetPage>();
+  current = $derived(this.set ? this.strip?.item : undefined);
   setPage = $state(0);
   context = $state('');
   anchor = '';
@@ -65,7 +68,7 @@ export class Catalog {
     this.data = undefined;
     this.snapshot = undefined;
     this.set = undefined;
-    this.current = undefined;
+    this.strip = undefined;
     this.matches = new Uint32Array();
     this.rows = [];
     this.selected = -1;
@@ -108,7 +111,7 @@ export class Catalog {
       this.collections = collections;
       if (!sources.some((s) => s.id === this.filters.installation)) this.filters.installation = '';
       if (!collections.some((c) => c.id === this.filters.collection)) this.filters.collection = '';
-      this.current = undefined;
+      this.strip = undefined;
       this.set = undefined;
       this.selected = -1;
       this.data = undefined;
@@ -180,7 +183,7 @@ export class Catalog {
       this.loading = false;
       this.matches = new Uint32Array();
       this.rows = [];
-      this.current = undefined;
+      this.strip = undefined;
       this.selected = -1;
       return;
     }
@@ -206,7 +209,7 @@ export class Catalog {
       const selected = s.find(this.revision);
       if (!matches.length) {
         if (layoutChanged) this.camera = undefined;
-        this.current = undefined;
+        this.strip = undefined;
         this.set = undefined;
         this.selected = -1;
         this.rows = [];
@@ -256,10 +259,15 @@ export class Catalog {
   async select(i: number) {
     const s = this.snapshot;
     if (!s || i < 0 || i >= s.count) return;
+    if (
+      i === this.selected &&
+      this.current &&
+      (!this.filters.installation || this.filters.installation === this.context)
+    )
+      return;
     this.selected = i;
     this.revision = s.id(i);
     this.anchor = this.revision;
-    this.current = undefined;
     this.set = undefined;
     this.audioError = '';
     await this.inspect(this.filters.installation, 0);
@@ -275,10 +283,12 @@ export class Catalog {
         const first = result.items.find((item) => item.revision === this.anchor);
         if (first) this.choose(first);
       }
+      const item = this.current ?? result.items.find((m) => m.revision === this.revision);
+      if (!item) throw Error('The mapset changed. Reload the library.');
       this.context = result.installation || source;
       this.set = result;
       this.setPage = page;
-      this.current ??= result.items.find((m) => m.revision === this.revision);
+      this.strip = { item, index: this.selected, total: result.total };
     } catch (e) {
       if (id === this.lookup) this.fail(e);
     }
@@ -288,7 +298,7 @@ export class Catalog {
     if (i < 0 || !this.matches.includes(i)) return;
     this.revision = item.revision;
     this.selected = i;
-    this.current = item;
+    this.strip = { item, index: i, total: this.set?.total ?? 1 };
     this.audioError = '';
     if (this.data && this.camera && this.camera.zoom > 1)
       this.camera = { zoom: this.camera.zoom, x: this.data.x[i]!, y: this.data.y[i]! };
@@ -331,12 +341,13 @@ export class Catalog {
     try {
       if (playback.track?.id === item.revision) await playback.toggle();
       else if (
-        !(await playback.playSong({ id: item.revision, title: item.title, artist: item.artist }))
+        !(await playback.playSong({ id: item.revision, title: item.title, artist: item.artist })) &&
+        this.current === item
       )
         this.audioError =
           'This track is unavailable. Check the installation and refresh the library.';
     } catch (e) {
-      this.audioError = message(e);
+      if (this.current === item) this.audioError = message(e);
     }
   }
   async cancel() {
