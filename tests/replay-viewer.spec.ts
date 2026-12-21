@@ -1598,17 +1598,21 @@ test('a popout recovers a lost opening message without repeatedly loading the ma
   page,
 }) => {
   await open(page, 'toolbox');
-  await page.context().addInitScript(() => {
-    if (!location.hash.startsWith('#preview-')) return;
-    let greetings = 0;
-    const send = BroadcastChannel.prototype.postMessage;
-    BroadcastChannel.prototype.postMessage = function (data) {
-      if (data?.type === 'hello') {
-        document.documentElement.dataset.greetings = String(++greetings);
-        if (greetings === 1) return;
+  // Drop the first message on the receiving side. A popup may initially
+  // be about:blank before its #preview fragment becomes available.
+  await page.evaluate(() => {
+    window.BroadcastChannel = class extends BroadcastChannel {
+      constructor(name: string) {
+        super(name);
+        let greetings = 0;
+        this.addEventListener('message', (event) => {
+          if (event.data?.type === 'hello') {
+            document.documentElement.dataset.greetings = String(++greetings);
+            if (greetings === 1) event.stopImmediatePropagation();
+          }
+          if (event.data?.type === 'alive') document.documentElement.dataset.linked = 'yes';
+        });
       }
-      if (data?.type === 'alive') document.documentElement.dataset.linked = 'yes';
-      send.call(this, data);
     };
   });
   await button(page, 'Linked windows (0)').click();
@@ -1618,8 +1622,8 @@ test('a popout recovers a lost opening message without repeatedly loading the ma
   await expect(child.getByRole('slider', { name: 'Window hitsounds' })).toBeVisible({
     timeout: 9000,
   });
-  await expect(child.locator('html')).toHaveAttribute('data-linked', 'yes');
-  await expect(child.locator('html')).toHaveAttribute('data-greetings', '2');
+  await expect(page.locator('html')).toHaveAttribute('data-linked', 'yes');
+  await expect(page.locator('html')).toHaveAttribute('data-greetings', '2');
   await child.close();
 });
 
