@@ -14,6 +14,8 @@ const MAX_FIELD_BYTES: usize = 4096;
 pub struct Metadata {
     /// Lowercase MD5 of the exact file bytes for matching osu! revisions.
     pub hash: String,
+    /// Native ruleset, from standard (0) through mania (3). Omitted modes are standard.
+    pub mode: u8,
     /// Unicode title when available, otherwise the romanized title.
     pub title: String,
     /// Unicode artist when available, otherwise the romanized artist.
@@ -98,7 +100,7 @@ fn invalid() -> io::Error {
 /// # Errors
 ///
 /// Returns [ErrorKind::FileTooLarge] above [MAX_MAP_BYTES] or [ErrorKind::InvalidData]
-/// for invalid encoding, unsupported headers (versions outside 1–14), missing title
+/// for invalid encoding, unsupported headers (expected v1–14 or v128), missing title
 /// and artist, invalid mode, or relevant fields exceeding 4096 bytes.
 ///
 /// # Examples
@@ -106,6 +108,7 @@ fn invalid() -> io::Error {
 /// ```
 /// let map = osu_media::parse(b"osu file format v14\n[Metadata]\nTitle:Song\n")?;
 /// assert_eq!(map.hash, "fd504c8ed931e77a3dcfce8330f23a40");
+/// assert_eq!(map.mode, 0);
 /// # Ok::<_, std::io::Error>(())
 /// ```
 pub fn parse(bytes: &[u8]) -> io::Result<Metadata> {
@@ -120,11 +123,12 @@ pub fn parse(bytes: &[u8]) -> io::Result<Metadata> {
     let version = header
         .strip_prefix("osu file format v")
         .and_then(|v| v.split("//").next()?.trim().parse::<u8>().ok());
-    if !matches!(version, Some(1..=14)) || text.contains('\0') {
+    if !matches!(version, Some(1..=14 | 128)) || text.contains('\0') {
         return Err(invalid());
     }
 
     let mut section = "";
+    let mut mode = 0;
     let (mut title, mut title_unicode, mut artist, mut artist_unicode) = (None, None, None, None);
     let (mut mapper, mut difficulty, mut audio, mut image) = (None, None, None, None);
     for line in lines {
@@ -153,8 +157,12 @@ pub fn parse(bytes: &[u8]) -> io::Result<Metadata> {
             ("[Metadata]", "Creator") => &mut mapper,
             ("[Metadata]", "Version") => &mut difficulty,
             ("[General]", "AudioFilename") => &mut audio,
-            ("[General]", "Mode") if !matches!(value, "0" | "1" | "2" | "3") => {
-                return Err(invalid());
+            ("[General]", "Mode") => {
+                let [digit @ b'0'..=b'3'] = value.as_bytes() else {
+                    return Err(invalid());
+                };
+                mode = digit - b'0';
+                continue;
             }
             _ => continue,
         };
@@ -170,6 +178,7 @@ pub fn parse(bytes: &[u8]) -> io::Result<Metadata> {
     }
     Ok(Metadata {
         hash: format!("{:x}", md5::compute(bytes)),
+        mode,
         title: display_title.unwrap_or_default().into(),
         artist: display_artist.unwrap_or_default().into(),
         title_romanized: title.map(String::from),
@@ -194,6 +203,7 @@ mod tests {
             Video,0,\"night.mp4\"\r\n[HitObjects]\r\nTitle:ignored\r\n";
         let parsed = parse(fixture.as_bytes())?;
 
+        assert_eq!(parsed.mode, 3);
         assert_eq!(parsed.title, "曲");
         assert_eq!(parsed.title_romanized.as_deref(), Some("Song"));
         assert_eq!(parsed.artist, "Composer: Remix");
@@ -211,6 +221,19 @@ mod tests {
     }
 
     #[test]
+    fn lazer_format_is_recognized_by_header_even_in_a_stable_folder() -> io::Result<()> {
+        let data = b"osu file format v128\n[General]\nMode:3\nAudioFilename:audio.ogg\n\
+                     [Metadata]\nTitle:Edit\nArtist:Example\nVersion:Another\n\
+                     [HitObjects]\n163.25,128,1500.5,1,0\n";
+        let map = parse(data)?;
+        assert_eq!(map.mode, 3);
+        assert_eq!(map.difficulty, "Another");
+        assert_eq!(map.audio.as_deref(), Some(Path::new("audio.ogg")));
+        assert_eq!(map.hash, format!("{:x}", md5::compute(data)));
+        Ok(())
+    }
+
+    #[test]
     fn rejects_malformed_truncated_and_oversized_inputs() {
         for bytes in [
             b"".as_slice(),
@@ -220,6 +243,7 @@ mod tests {
             b"osu file format v14\n[Metadata]\nTitle:\xff",
             b"osu file format v14\n[Metadata]\nTitle:bad\0name",
             b"osu file format v14\n[General]\nMode:4\n[Metadata]\nTitle:invalid",
+            b"osu file format v14\n[General]\nMode:01\n[Metadata]\nTitle:invalid",
         ] {
             assert_eq!(
                 parse(bytes).expect_err("malformed fixture").kind(),

@@ -17,6 +17,12 @@ pub struct LocalMap {
     pub path: String,
     pub root: String,
     pub hash: String,
+    /// Absent on older cached revisions until they are read again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<u8>,
+    /// Active Realm set of this verified file in its own installation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lazer_set: Option<String>,
     pub title: String,
     pub artist: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -28,8 +34,8 @@ pub struct LocalMap {
     pub audio: Option<String>,
     pub background: Option<String>,
 }
-pub(crate) const FILE_INDEX_VERSION: &str = "maps-3";
-const MAX_MAPS: usize = 1_000_000;
+pub(crate) const FILE_INDEX_VERSION: &str = "maps-4";
+pub(crate) const MAX_MAPS: usize = 1_000_000;
 const MAX_ENTRIES: usize = 10_000_000;
 
 pub(crate) fn nonblank(value: &str) -> Option<&str> {
@@ -56,6 +62,8 @@ pub(crate) fn parse(root: &Path, file: &Path, bytes: &[u8]) -> Result<LocalMap, 
         path: file.to_str().ok_or("unsupported beatmap filename")?.into(),
         root: root.to_str().ok_or("unsupported beatmap folder")?.into(),
         hash: map.hash,
+        mode: Some(map.mode),
+        lazer_set: None,
         title: map.title,
         artist: map.artist,
         title_romanized: map.title_romanized,
@@ -481,7 +489,7 @@ fn check_revision<'a>(
     let mut map = parse(root, file, &bytes).map_err(|_| InvalidMap)?;
     let mut verified = None;
     if let Some(data) = &item.media {
-        let extra: serde_json::Value = serde_json::from_str(data).map_err(|_| InvalidMap)?;
+        let extra: crate::replays::MapMedia = serde_json::from_str(data).map_err(|_| InvalidMap)?;
         if let Some(key) = file
             .file_name()
             .and_then(|s| s.to_str())
@@ -491,15 +499,37 @@ fn check_revision<'a>(
                 return Err(InvalidMap);
             }
             verified = Some(key.to_ascii_lowercase());
+            map.lazer_set = extra.set_id;
         }
-        map.audio = extra["audio"].as_str().map(String::from);
-        map.background = extra["background"].as_str().map(String::from);
+        map.audio = extra.audio;
+        map.background = extra.background;
     }
+    // Re-reading an unchanged file solely for native mode and set metadata
+    // must not invalidate its scores. The catalog has its own versioned key.
+    let metadata_upgrade = !force
+        && item.prior.as_ref().is_some_and(|old| {
+            old.hash == map.hash
+                && old
+                    .stamp
+                    .strip_prefix("maps-3:")
+                    .and_then(|s| s.strip_prefix(&stamp))
+                    .and_then(|s| s.strip_prefix(':'))
+                    .is_some_and(|suffix| match &item.media {
+                        None => suffix.is_empty(),
+                        Some(_) => suffix
+                            .strip_prefix("revision-1:")
+                            .and_then(|s| serde_json::from_str::<crate::replays::MapMedia>(s).ok())
+                            .is_some_and(|prior| {
+                                prior.audio == map.audio && prior.background == map.background
+                            }),
+                    })
+        });
     Ok(Some(Revision {
         fingerprint,
         map,
         verified,
         old: item.prior.as_deref(),
+        metadata_upgrade,
     }))
 }
 
@@ -510,6 +540,7 @@ struct Revision<'a> {
     map: LocalMap,
     verified: Option<String>,
     old: Option<&'a Prior>,
+    metadata_upgrade: bool,
 }
 
 fn save_revisions(
@@ -535,6 +566,7 @@ fn save_revisions(
         map,
         verified,
         old,
+        metadata_upgrade,
     } in batch.drain(..)
     {
         if let Some(sha) = verified {
@@ -542,9 +574,11 @@ fn save_revisions(
                 .execute(params![sha, map.hash])
                 .map_err(|e| e.to_string())?;
         }
-        touched.insert(map.hash.clone());
-        if let Some(previous) = old {
-            touched.insert(previous.hash.clone());
+        if !metadata_upgrade {
+            touched.insert(map.hash.clone());
+            if let Some(previous) = old {
+                touched.insert(previous.hash.clone());
+            }
         }
         write
             .execute(params![
@@ -674,9 +708,9 @@ mod tests {
         fs::write(&path, content)?;
         let mut c = library::db(&root.join("cache.sqlite"))?;
         let first = refresh(&mut c, root, &songs, 0, false)?;
-        let legacy = format!("maps-3:{}:", library::stamp(&path)?);
+        let current = format!("maps-4:{}:", library::stamp(&path)?);
         let stored: String = c.query_row("SELECT stamp FROM beatmap_files", [], |r| r.get(0))?;
-        assert_eq!(stored, legacy);
+        assert_eq!(stored, current);
         let warm = refresh(&mut c, root, &songs, first.generation, false)?;
         assert_eq!(warm.generation, first.generation);
         assert!(warm.changed.is_empty());
@@ -812,7 +846,7 @@ mod tests {
         assert_eq!(
             stamp,
             format!(
-                "maps-3:{}:revision-1:{data}",
+                "maps-4:{}:revision-1:{data}",
                 library::stamp(&file).unwrap()
             )
         );

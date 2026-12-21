@@ -1,0 +1,233 @@
+import { arc, fill, legacySprite, stroke, type Context, type Scene } from './brush.ts';
+import type { HitObject, Skin } from './model.ts';
+import { animated } from './skin.ts';
+
+export function isArgon(skin: Skin) {
+  return skin.lazer?.base === 'argon' || skin.lazer?.base === 'argon-pro';
+}
+
+// Imported textures use the skin's per-file density. Animate from the replay
+// clock so scrubbing never changes frame selection.
+const dimensions = new WeakMap<Skin, WeakMap<HTMLImageElement, number>>();
+function density(skin: Skin, image: HTMLImageElement) {
+  let densities = dimensions.get(skin);
+  if (!densities) {
+    densities = new WeakMap();
+    for (const [key, sprite] of Object.entries(skin.images))
+      densities.set(sprite, skin.density?.[key] ?? 1);
+    dimensions.set(skin, densities);
+  }
+  return densities.get(image) ?? 1;
+}
+
+export function importedSprite(
+  s: Scene,
+  key: string,
+  x: number,
+  y: number,
+  scale: number,
+  maxSize: number,
+  options: {
+    tint?: string;
+    elapsed?: number;
+    maxHeight?: number;
+    image?: HTMLImageElement;
+    centred?: boolean;
+  } = {},
+) {
+  const image =
+    options.image ??
+    (options.elapsed === undefined ? s.skin.images[key] : animated(s.skin, key, options.elapsed));
+  return image
+    ? legacySprite(
+        s.ctx,
+        image,
+        density(s.skin, image),
+        x,
+        y,
+        scale,
+        maxSize,
+        options.maxHeight ?? maxSize,
+        options.tint,
+        options.centred,
+      )
+    : false;
+}
+
+function channel(color: string, transform: (v: number) => number) {
+  const value = Number.parseInt(color.slice(1, 7), 16);
+  return (
+    '#' +
+    [value >>> 16, (value >>> 8) & 255, value & 255]
+      .map((v) =>
+        Math.min(255, Math.max(0, Math.round(transform(v))))
+          .toString(16)
+          .padStart(2, '0'),
+      )
+      .join('')
+  );
+}
+
+function darken(color: string, amount: number) {
+  return channel(color, (v) => v / (1 + amount));
+}
+
+function gradient(ctx: Context, color: string, y: number, r: number, start: number, end: number) {
+  const g = ctx.createLinearGradient(0, y - r, 0, y + r);
+  g.addColorStop(0, darken(color, start));
+  g.addColorStop(1, darken(color, end));
+  return g;
+}
+
+// Pro uses the same procedural circle as Argon. Their track fill opacity
+// differs. Dimensions are ratios of the 128-unit native circle.
+const border = 2 / 58;
+const gradientBand = border * 2.5;
+const outerSize = 1 - border * 4;
+const innerSize = outerSize - gradientBand * 2;
+const fillSize = innerSize - gradientBand * 2;
+
+export function argonCircle(
+  ctx: Context,
+  x: number,
+  y: number,
+  r: number,
+  color: string,
+  slider: boolean,
+) {
+  const dark = darken(color, 4);
+  if (!slider) {
+    arc(ctx, x, y, r * (127 / 128));
+    fill(ctx, dark);
+  }
+  const rings = [
+    { size: outerSize, fill: gradient(ctx, color, y, r * outerSize, 0, 0.1) },
+    { size: innerSize, fill: gradient(ctx, color, y, r * innerSize, 0.5, 0.6) },
+    { size: fillSize, fill: dark },
+  ];
+  for (const ring of rings) {
+    arc(ctx, x, y, r * ring.size);
+    fill(ctx, ring.fill);
+  }
+  arc(ctx, x, y, r * (1 - border));
+  stroke(ctx, '#ffffff', r * border * 2);
+}
+
+export function argonBall(
+  ctx: Context,
+  x: number,
+  y: number,
+  r: number,
+  color: string,
+  angle: number,
+) {
+  const radius = r * outerSize;
+  arc(ctx, x, y, radius);
+  fill(ctx, gradient(ctx, color, y, radius, 0, 0.5));
+  arc(ctx, x, y, radius - r * gradientBand);
+  stroke(ctx, '#ffffff', r * gradientBand * 2);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.14, -r * 0.27);
+  ctx.lineTo(r * 0.12, 0);
+  ctx.lineTo(-r * 0.14, r * 0.27);
+  stroke(ctx, '#ffffff', r * 0.09);
+  ctx.restore();
+}
+
+type Track = {
+  key: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  layer: HTMLCanvasElement;
+};
+const tracks = new Map<HitObject, Track>();
+
+// Precompose the shadow, border and translucent track. Compositing each band
+// over the live playfield would leak opaque border colour through the fill.
+export function importedTrack(s: Scene, o: HitObject, i: number, accent: string) {
+  const r = s.field.radius;
+  const body = s.skin.legacy?.sliderTrack ?? accent;
+  const edge = s.skin.legacy?.sliderBorder ?? '#ffffff';
+  const base = s.skin.lazer?.base;
+  const argon = isArgon(s.skin);
+  const x = s.field.x(o.x, i);
+  const y = s.field.y(o.y, i);
+  const key = [r, x, y, +s.field.flipX, +s.field.flipY, accent, edge, body, base].join('/');
+  let cached = tracks.get(o);
+  if (cached?.key !== key) {
+    const points = o.path.map(([a, b]) => [s.field.x(a, i), s.field.y(b, i)] as const);
+    let left = x,
+      right = x,
+      top = y,
+      bottom = y;
+    for (const [a, b] of points) {
+      left = Math.min(left, a);
+      right = Math.max(right, a);
+      top = Math.min(top, b);
+      bottom = Math.max(bottom, b);
+    }
+    const pad = Math.ceil(r) + 2;
+    const canvas = document.createElement('canvas');
+    const width = Math.ceil(right - left) + 2 * pad;
+    const height = Math.ceil(bottom - top) + 2 * pad;
+    const resolution = Math.min(
+      2,
+      1536 / Math.max(width, height),
+      Math.sqrt(768_000 / (width * height)),
+    );
+    if (resolution < 0.25) return false;
+    canvas.width = Math.ceil(width * resolution);
+    canvas.height = Math.ceil(height * resolution);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return false;
+    const startX = left - pad,
+      startY = top - pad;
+    ctx.scale(canvas.width / width, canvas.height / height);
+    ctx.translate(-startX, -startY);
+    ctx.lineJoin = ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    if (!points.length) ctx.lineTo(x + 0.01, y);
+    for (const [a, b] of points) ctx.lineTo(a, b);
+    if (argon) {
+      stroke(ctx, accent, 2 * r * outerSize);
+      ctx.globalCompositeOperation = 'destination-out';
+      stroke(ctx, '#ffffff', 2 * r * innerSize);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = base === 'argon-pro' ? 0.92 : 0.98;
+      stroke(ctx, darken(body, 4), 2 * r * innerSize);
+    } else {
+      for (let level = 0; level < 5; level++)
+        stroke(ctx, '#00000010', 2 * r * (1 - level * (5 / 64 / 5)));
+      stroke(ctx, edge, 2 * r * (59 / 64));
+      ctx.globalCompositeOperation = 'destination-out';
+      stroke(ctx, '#ffffff', 2 * r * (1 - 0.1875));
+      ctx.globalCompositeOperation = 'source-over';
+      // Draw opaque overlapping colour bands, then apply one .7 opacity
+      // mask across the interior so the underlying beatmap remains visible.
+      for (let level = 0; level <= 12; level++) {
+        const t = (level / 12) ** 1.5;
+        stroke(
+          ctx,
+          channel(body, (v) => (v / 1.1) * (1 - t) + (v * 1.125 + 63.75) * t),
+          2 * r * (1 - 0.1875) * (1 - level / 13),
+        );
+      }
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.globalAlpha = 0.3;
+      stroke(ctx, '#ffffff', 2 * r * (1 - 0.1875));
+    }
+    cached = { key, x: startX, y: startY, width, height, layer: canvas };
+    // Cache a short run of geometry across animation frames and seeks.
+    tracks.delete(o);
+    if (tracks.size >= 12) tracks.delete(tracks.keys().next().value!);
+    tracks.set(o, cached);
+  }
+  s.ctx.drawImage(cached.layer, cached.x, cached.y, cached.width, cached.height);
+  return true;
+}

@@ -1,5 +1,9 @@
 # osu! Toolbox
 
+[Replay Viewer](docs/replay-viewer.md) plays stable and lazer replays locally. Choose **Open Replay Viewer** or **Watch replay** in a score’s details. Open **Compare** to load a second attempt on the same map. Both cursors follow one playhead, with separate colors and trails.
+
+[Beatmap Explorer](docs/beatmap-explorer.md) maps every indexed difficulty, including unplayed maps. Select **Open Beatmap Explorer**. If the index is empty or predates mode and set detection, choose **Refresh library** once. Select a circle and open the difficulty count to inspect its mapset. Search with **/** or switch to **List** for an exact match. **Analyze local maps** optionally estimates missing gameplay tags.
+
 [Mapset Verifier](docs/mapset-verifier.md) is available inside Toolbox. Select **Open Mapset Verifier → Try example** for a guided starting point, or check a saved stable or lazer mapset directly. Start with **Findings**, step through times in **Timeline**, or use the **Difficulty matrix** to compare checks across the entire set. This is an early implementation with [measured coverage](docs/mapset-verifier-parity.csv). Always review skipped checks and mapping intent yourself.
 
 [Score Explorer](docs/score-explorer.md) and [osu! Chart](docs/osu-chart.md) run inside Toolbox and as standalone Tauri apps. They share a Rust workspace, Svelte UI library, sidebar, music player and optional [osu! API connection](docs/shared-api.md). The internal showcase and app generator are for contributors.
@@ -21,7 +25,7 @@ Select **Open Score Explorer → Try sample** for fictional scores. For local da
 
 Select **Open osu! Chart → Try sample** to compare three fictional histories. For real players choose **Manage players**. You can optionally request a public osu!track update when adding a player. The default reads existing history.
 
-**Back to Toolbox** returns to the app list. Reopening either app in the same window keeps your place. Local browsing works offline. Open **Global Settings** to manage game folders, [app updates](docs/updates.md) and the optional osu! connection. Standalone Score Explorer and Toolbox use [one shared history](docs/shared-score-storage.md) in either installation order. On upgrade, choose which existing history to copy. Your originals stay in place.
+**Back to Toolbox** returns to the app list. Reopening an app in the same window keeps your place. Local browsing works offline. Open **Global Settings** to manage game folders, [app updates](docs/updates.md) and the optional osu! connection. Standalone Score Explorer and Toolbox use [one shared history](docs/shared-score-storage.md) in either installation order. On upgrade, choose which existing history to copy. Your originals stay in place.
 
 Run `pnpm score-explorer` or `pnpm chart` for an independent window. Run `pnpm showcase` for [the component showcase](http://127.0.0.1:1421). Use `pnpm dev` to preview that same shell in a browser at [port 1420](http://127.0.0.1:1420) while the desktop dev server is stopped.
 
@@ -36,6 +40,7 @@ Read [AGENTS.md](AGENTS.md), [the design system](DESIGN_SYSTEM.md) and [the prog
 | [apps/desktop/toolbox](apps/desktop/toolbox)                                                                                               | Desktop host and independent Tauri configuration                                 |
 | [apps/desktop/chart](apps/desktop/chart) and [modules/chart](modules/chart)                                                                | Independent chart host and shared player comparison feature                      |
 | [chart-bridge](packages/chart-bridge), [chart-engine](crates/chart-engine), [chart-data](crates/chart-data), [osu-track](crates/osu-track) | Comparison session, typed native operations, metric history and osu!track access |
+| [apps/desktop/beatmap-explorer](apps/desktop/beatmap-explorer) and [modules/beatmap-explorer](modules/beatmap-explorer)                    | Installed difficulty map and inspector in both desktop hosts                     |
 | [apps/desktop/score-explorer](apps/desktop/score-explorer)                                                                                 | Independent Score Explorer host                                                  |
 | [modules/score-explorer](modules/score-explorer)                                                                                           | Both windows render this feature                                                 |
 | [crates/osu-api](crates/osu-api) and [api-bridge](packages/api-bridge)                                                                     | Shared osu! client, OS credential storage and connection settings                |

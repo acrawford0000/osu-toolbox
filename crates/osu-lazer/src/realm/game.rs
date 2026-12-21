@@ -10,7 +10,11 @@ use crate::{
     Audio, Map, Media, Replay, Scores,
     export::{Budget, Item, MAX_MAPS, MAX_SCORES, hash},
 };
-use std::{collections::HashSet, fs::File, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    fs::File,
+    path::Path,
+};
 
 pub(super) const MAX_FILES: usize = 2_000_000;
 const MAX_VISITS: usize = 20_000_000;
@@ -60,6 +64,7 @@ struct Usage {
 
 pub(super) struct Assets {
     sets: Index<Vec<u64>>,
+    memberships: Index<Membership>,
     lookup: Lookup,
 }
 
@@ -74,6 +79,7 @@ impl Assets {
         maps: &Table,
         scores: &Table,
         remaining: &mut usize,
+        include_membership: bool,
     ) -> Result<Self, Error> {
         let sets = catalog.linked(r, maps, "BeatmapSet", false)?;
         let usages = catalog.linked(r, &sets, "Files", true)?;
@@ -81,6 +87,7 @@ impl Assets {
         let files = catalog.linked(r, &usages, "File", false)?;
         let mut result = Self {
             sets: Index::new(),
+            memberships: Index::new(),
             lookup: Lookup {
                 files: Index::new(),
                 usages: Index::new(),
@@ -114,12 +121,28 @@ impl Assets {
             }
             Ok(())
         })?;
+        let mut active = HashMap::new();
+        let track = include_membership && sets.has_field("DeletePending");
         sets.scan(r, MAX_MAPS, |p| {
             let lists = p.lists("Files")?;
+            let deleted = track.then(|| p.flag("DeletePending")).transpose()?;
+            let ids = (track && sets.has_field("ID"))
+                .then(|| p.ids())
+                .transpose()?;
             for (i, &key) in p.leaf.keys.iter().enumerate() {
                 let keys = p.file_keys(&lists, i)?;
                 let size = size_of_val(keys.as_slice());
                 result.sets.push(remaining, key, keys, size)?;
+                if let Some(deleted) = &deleted {
+                    let guid = ids.as_ref().map(|ids| uuid(&ids.data, i)).transpose()?;
+                    result.memberships.record(
+                        remaining,
+                        key,
+                        &mut active,
+                        deleted.flag(i)?,
+                        guid,
+                    )?;
+                }
             }
             Ok(())
         })?;
@@ -190,7 +213,7 @@ pub(super) struct Game<F> {
 }
 
 impl<F: FnMut() -> bool> Game<F> {
-    fn open(file: File, cancel: F) -> Result<Self, Error> {
+    fn open(file: File, cancel: F, include_membership: bool) -> Result<Self, Error> {
         let (mut reader, group) = Reader::open(file, cancel)?;
         reader.game_tables();
         let catalog = Catalog::read(&mut reader, &group)?;
@@ -210,7 +233,14 @@ impl<F: FnMut() -> bool> Game<F> {
         scores.check_target("BeatmapInfo", false, &maps)?;
         let metadata = catalog.linked(&mut reader, &maps, "Metadata", false)?;
         let mut remaining = MAX_INDEX;
-        let assets = Assets::load(&mut reader, &catalog, &maps, &scores, &mut remaining)?;
+        let assets = Assets::load(
+            &mut reader,
+            &catalog,
+            &maps,
+            &scores,
+            &mut remaining,
+            include_membership,
+        )?;
         Ok(Self {
             reader,
             schema,
@@ -229,12 +259,51 @@ pub(crate) fn scores(
     file: File,
     cancel: &mut impl FnMut() -> bool,
 ) -> Result<Scores, Error> {
-    score::read(root, Game::open(file, cancel)?)
+    score::read(root, Game::open(file, cancel, false)?)
 }
 
 struct Filenames {
     audio: Box<str>,
     background: Box<str>,
+}
+
+enum Membership {
+    Pending,
+    Unknown,
+    Active(Box<str>),
+}
+
+// A link is meaningful only inside this snapshot. Read the persistent GUID
+// from its actual target, independently of online IDs and score metadata.
+// Older schemas without the deletion flag cannot prove active membership.
+impl Index<Membership> {
+    fn record(
+        &mut self,
+        remaining: &mut usize,
+        key: u64,
+        active: &mut HashMap<String, usize>,
+        deleted: bool,
+        id: Option<String>,
+    ) -> Result<(), Error> {
+        if deleted {
+            return self.push(remaining, key, Membership::Pending, 0);
+        }
+        let Some(id) = id.filter(|id| id != "00000000-0000-0000-0000-000000000000") else {
+            return self.push(remaining, key, Membership::Unknown, 0);
+        };
+        // A duplicated GUID cannot safely identify either set.
+        if let Some(prior) = active.insert(id.clone(), self.0.len()) {
+            self.0[prior].1 = Membership::Unknown;
+            return self.push(remaining, key, Membership::Unknown, 0);
+        }
+        let size = 2 * id.len() + size_of::<(String, usize)>();
+        self.push(
+            remaining,
+            key,
+            Membership::Active(id.into_boxed_str()),
+            size,
+        )
+    }
 }
 
 pub(crate) fn media(
@@ -251,7 +320,7 @@ pub(crate) fn media(
         mut assets,
         mut remaining,
         ..
-    } = Game::open(file, cancel)?;
+    } = Game::open(file, cancel, true)?;
     let mut budget = Budget::new(root, schema);
     let mut media = Media {
         schema,
@@ -290,6 +359,16 @@ pub(crate) fn media(
                 continue;
             };
             let set = sets.link(i)?;
+            let membership = if assets.memberships.0.is_empty() {
+                None
+            } else {
+                assets.memberships.linked(set)?
+            };
+            let set_id = match membership {
+                Some(Membership::Active(id)) => Some(id.to_string()),
+                _ => None,
+            };
+            let delete_pending = matches!(membership, Some(Membership::Pending));
             let (audio, background) = if let Some(names) = names.linked(data.link(i)?)? {
                 (
                     assets.asset(p.r, set, &names.audio)?,
@@ -309,6 +388,8 @@ pub(crate) fn media(
                 path: path.to_owned(),
                 audio,
                 background,
+                set_id,
+                delete_pending,
             }))?;
         }
         Ok(())

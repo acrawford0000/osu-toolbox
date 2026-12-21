@@ -79,14 +79,27 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [ ] Benchmark an authorized large, closed game profile. Verify real lazer schema variants, duplicate installations, missing media and long shuffle sessions. Include Linux and macOS.
 - [ ] Evaluate Collection Manager `.osdb` import/export for sharing and recovery, preserving missing maps and original membership order.
 
+## Planned apps
+
+- [x] **Beatmap Explorer** — Browse installed difficulties on the full map with an on-demand inspector. Includes unplayed and untagged maps. [Design and Windows measurements](docs/beatmap-explorer.md).
+- [x] Show revision-specific map settings and lazer no-mod SS PP on demand in [difficulty details](docs/beatmap-catalog.md#using-it-from-another-app).
+- [ ] **Collection Manager** — Reuse the stable and lazer readers and shared beatmap lookup. Preview edits, back up before writes and test restore.
+- [x] **Map and play details** — Use the shared beatmap panel in expanded details. Show no-mod SS PP in Beatmap Explorer and open the selected local or verified online replay from Score Explorer and Score Map in Toolbox.
+- [x] **Replay Viewer** — Open a replay against its matching beatmap, scrub and compare two attempts. See [viewer coverage](docs/replay-viewer.md).
+- [x] Search imported stable and lazer recordings and exported files, confirm replay and skin drops, discover installed skins and render native gameplay layouts.
+- [ ] Replay precision — verify converted modes, historical judgements, catch banana patterns and matched-frame skin fidelity. Extend procedural base skins, remaining lazer widgets, live PP and avatar support.
+- [ ] **Skin Studio** — Preview and edit osu! skins.
+- [ ] **Playstyle Analyzer** — Explore playstyle patterns across scores and beatmap types.
+- [ ] **Beatmap Auditor/Maintenance** — Inspect the installed library for missing files, duplicate copies and other maintenance needs.
+- [ ] **Replay Manager** — Find and organize saved replays across installations.
+
 ## Additional programs and distribution
 
 - [x] Share [one optional osu! connection](docs/shared-api.md) across desktop programs and register its commands in the new-program template.
 - [ ] Test live authentication and credential rotation across two processes with a disposable account. Measure aggregate request pacing and coordinate quotas before enabling simultaneous bulk requests.
 - [x] Build independent Windows release executables for Toolbox, Score Explorer and osu! Chart.
 - [ ] Redesign the Toolbox launcher for a large program catalog. Review navigation, quick search, favorites and recent programs with three mockups before choosing a layout.
-- [ ] Use Collection Manager as a second consumer of the game readers. Reuse beatmap lookup and database adapters. Preview edits, back up before writes and test restore.
-- [ ] Consider a replay viewer, skin editor, beatmap explorer, practice tools and playstyle analysis as independent programs. Validate demand separately.
+- [ ] Consider practice tools as an independent app. Validate demand separately.
 - [ ] Add shared preferences and module management when real workflows require them. Preserve program-specific databases by default. Integrate features directly without launching separate executables.
 - [ ] Establish independent and full-suite release workflows. Test Windows and Linux package formats and macOS signing and notarization. Plan signed updates, rollback and opt-in channels.
 - [ ] Keep the original Go apps available while their approved migrations are verified.

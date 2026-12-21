@@ -1,0 +1,305 @@
+import { frameIndex, sample, type PaintView } from './model.ts';
+import { playfield, chart, clamp } from './playfield.ts';
+import { arc, fill, ink, light, rect, sprite, stroke, text, type Scene } from './brush.ts';
+import { standard } from './standard.ts';
+import { mania, taiko, fruit, catchLine, taikoArea } from './tracks.ts';
+import { skinLayer } from './skin-hud.ts';
+import { animated, skinImage } from './skin.ts';
+import { importedSprite, isArgon } from './standard-art.ts';
+
+function flashlight(s: Scene, w: number, h: number) {
+  const { ctx, frames, replay } = s;
+  const x = frames[0]?.[1] ?? 256,
+    y = replay.mode === 2 ? catchLine : (frames[0]?.[2] ?? 192);
+  const shade =
+    replay.mode === 3
+      ? ctx.createLinearGradient(0, 275, 0, 36)
+      : replay.mode === 1
+        ? ctx.createLinearGradient(88, 0, 325, 0)
+        : ctx.createRadialGradient(x, y, 70, x, y, replay.mode === 2 ? 280 : 169);
+  shade.addColorStop(0, 'transparent');
+  shade.addColorStop(1, '#02050c');
+  ctx.save();
+  if (replay.mode === 1) {
+    ctx.beginPath();
+    ctx.rect(-12, 129, 536, 106);
+    ctx.clip();
+  }
+  ctx.fillStyle = shade;
+  ctx.fillRect(256 - w / 2, 192 - h / 2, w, h);
+  ctx.restore();
+}
+
+type Player = 0 | 1;
+
+function singleCursorTrail(s: Scene) {
+  const { ctx, skin, replay, time } = s;
+  const image = skinImage(skin, 'cursortrail');
+  if (!image) return false;
+  const separated = !skin.images.cursormiddle;
+  const duration = separated ? 150 : 500;
+  const step = 1000 / 60;
+  const centred = !separated || skin.legacy?.cursorCentre !== false;
+  const scale = s.cursorSize / 1.6;
+  const rotation =
+    skin.legacy?.cursorTrailRotate !== false && skin.legacy?.cursorRotate !== false
+      ? (time / 10_000) * 2 * Math.PI
+      : 0;
+  const current = s.frames[0]!;
+  ctx.save();
+  if (!separated) ctx.globalCompositeOperation = 'lighter';
+  function stamp(x: number, y: number, at: number) {
+    ctx.save();
+    ctx.globalAlpha = clamp(1 - (time - at) / duration);
+    ctx.translate(x, y);
+    ctx.rotate(rotation);
+    importedSprite(s, 'cursortrail', 0, 0, scale, Infinity, { centred });
+    ctx.restore();
+  }
+  for (let t = Math.floor((time - duration) / step) * step; t < time; t += step) {
+    const a = sample(replay, t);
+    if (!a) continue;
+    if (separated) stamp(a[1], a[2], t);
+    else {
+      const b = sample(replay, Math.min(time, t + step));
+      if (!b) continue;
+      const interval = Math.max(1, (image.width * scale) / Math.max(1, s.cursorSize) / 2.5);
+      const span = Math.hypot(b[1] - a[1], b[2] - a[2]);
+      const count = Math.min(32, Math.ceil(span / interval));
+      for (let i = 0; i < count; i++) {
+        const f = i / count;
+        const x = a[1] + (b[1] - a[1]) * f,
+          y = a[2] + (b[2] - a[2]) * f;
+        if (Math.hypot(x - current[1], y - current[2]) >= interval) stamp(x, y, t);
+      }
+    }
+  }
+  ctx.restore();
+  return true;
+}
+
+// Fixed offsets in map time give a paused seek exactly the same trail as a
+// live frame. In particular no previous paint call can leak into an A–B loop.
+function trail(s: Scene, player: Player) {
+  const { ctx, frames, colors, time, skin } = s;
+  const replay = player ? s.second : s.replay;
+  if (!replay || !frames[player]) return;
+  if (!s.second && replay.mode === 0 && singleCursorTrail(s)) return;
+  const catcher = replay.mode === 2;
+  const argon = !s.second && replay.mode === 0 && isArgon(skin);
+  const y = catchLine + 5 + player * 15;
+  ctx.save();
+  let previous = sample(replay, time - 180);
+  for (let i = 18; i >= 1; i--) {
+    const a = previous,
+      b = sample(replay, time - 10 * (i - 1));
+    previous = b;
+    // A wider broken trail leaves the other visible even when paths coincide.
+    if (player && i % 3 === 0) continue;
+    if (!a || !b) continue;
+    const weight = (19 - i) / 18;
+    ctx.globalAlpha = argon ? weight ** 4 : 0.11 + weight * 0.64;
+    const width = (player ? 5.2 : 2.9) * (0.7 + weight * 0.55) * s.cursorSize;
+    ctx.beginPath();
+    ctx.moveTo(a[1], catcher ? y : a[2]);
+    ctx.lineTo(b[1], catcher ? y : b[2]);
+    stroke(ctx, argon ? '#f65d8a' : colors[player], argon ? width * 1.5 : width);
+    if (!catcher) sprite(ctx, animated(skin, 'cursortrail', time), a[1], a[2], 3 * width);
+  }
+  ctx.restore();
+}
+
+function cursorExpand(s: Scene) {
+  if (s.skin.legacy?.cursorExpand === false) return 1;
+  const { frames } = s.replay;
+  let i = frameIndex(frames, s.time);
+  if (i < 0) return 1;
+  const pressed = !!(frames[i]![3] & 15);
+  // Find the current press/release transition within the 100 ms animation.
+  const start = s.time - 100;
+  const min = Math.max(0, i - 512);
+  while (i > min && frames[i]![0] > start && !!(frames[i - 1]![3] & 15) === pressed) i--;
+  if (i === 0 && !pressed) return 1;
+  const t = clamp((s.time - frames[i]![0]) / 100);
+  return 1 + 0.3 * (pressed ? 1 - (1 - t) ** 2 : (1 - t) ** 2);
+}
+
+function marker(s: Scene, player: Player, x: number, y: number, r: number) {
+  const { ctx, skin, colors } = s;
+  const color = colors[player];
+  const cursor = animated(skin, 'cursor', s.time);
+  if (!s.second && !player && s.replay.mode === 0 && cursor) {
+    ctx.save();
+    ctx.translate(x, y);
+    if (skin.legacy?.cursorRotate !== false) ctx.rotate(((s.time % 10_000) / 10_000) * 2 * Math.PI);
+    const scale = s.cursorSize / 1.6;
+    const centred = skin.legacy?.cursorCentre !== false;
+    importedSprite(s, 'cursor', 0, 0, scale * cursorExpand(s), Infinity, {
+      image: cursor,
+      centred,
+    });
+    ctx.restore();
+    importedSprite(s, 'cursormiddle', x, y, scale, Infinity, { centred });
+    return;
+  }
+  if (!s.second && !player && s.replay.mode === 0 && isArgon(skin)) {
+    const outer = 8.8 * s.cursorSize * cursorExpand(s);
+    const rim = ctx.createLinearGradient(x, y - outer, x, y + outer);
+    rim.addColorStop(0, '#fc618f');
+    rim.addColorStop(1, '#bb1a41');
+    arc(ctx, x, y, outer);
+    fill(ctx, '#9e3d5a66');
+    arc(ctx, x, y, outer * 0.88);
+    stroke(ctx, rim, outer * 0.24);
+    arc(ctx, x, y, outer * 0.96);
+    stroke(ctx, '#ffffffcc', outer * 0.08);
+    arc(ctx, x, y, 1.76 * s.cursorSize);
+    fill(ctx, '#ffffff');
+    return;
+  }
+  if (!skin.flat) {
+    const glow = ctx.createRadialGradient(x, y, 0, x, y, r * 3.15);
+    glow.addColorStop(0, color);
+    glow.addColorStop(1, 'transparent');
+    arc(ctx, x, y, 3.15 * r);
+    ctx.globalAlpha = 0.62;
+    fill(ctx, glow);
+    ctx.globalAlpha = 1;
+  }
+  if (player) {
+    const d = r * 1.88;
+    ctx.beginPath();
+    ctx.moveTo(x, y - d);
+    ctx.lineTo(x + d, y);
+    ctx.lineTo(x, y + d);
+    ctx.lineTo(x - d, y);
+    ctx.closePath();
+    stroke(ctx, ink, 5);
+    stroke(ctx, light, 4);
+    stroke(ctx, color, 2.7);
+    arc(ctx, x, y, r * 0.47);
+    fill(ctx, color);
+    stroke(ctx, light, 1.1);
+  } else {
+    arc(ctx, x, y, r);
+    fill(ctx, color);
+    ctx.save();
+    ctx.translate(x, y);
+    if (skin.legacy?.cursorRotate) ctx.rotate(((s.time % 10_000) / 10_000) * 2 * Math.PI);
+    const custom = sprite(ctx, animated(skin, 'cursor', s.time), 0, 0, r * 2.5);
+    ctx.restore();
+    if (!custom) {
+      arc(ctx, x, y, r * 0.34);
+      fill(ctx, light);
+    }
+    sprite(ctx, skin.images.cursormiddle, x, y, r);
+    arc(ctx, x, y, r);
+    stroke(ctx, ink, 2.1);
+    stroke(ctx, light, 1.55);
+  }
+}
+
+function cursors(s: Scene) {
+  const { ctx, frames, colors, replay, skin } = s;
+  const catcher = replay.mode === 2;
+  if (s.trails) {
+    trail(s, 1);
+    trail(s, 0);
+  }
+  // Paint B's larger hollow diamond first. Both outlines are visible at
+  // exactly the same coordinate, including when A and B have the same color.
+  for (const p of [1, 0] as const) {
+    const f = frames[p];
+    if (!f) continue;
+    const x = f[1],
+      y = catcher ? catchLine + 5 + p * 15 : f[2];
+    const pressed = catcher ? f[3] === 1 : !!(f[3] & 15);
+    const r = (pressed ? 10.25 : 8.8) * s.cursorSize * (catcher ? 0.72 : 1);
+    if (catcher) {
+      const width = s.field.radius * 3.6;
+      const catcherImage =
+        animated(skin, pressed ? 'fruit-catcher-kiai' : 'fruit-catcher-idle', s.time) ??
+        animated(skin, 'fruit-catcher-idle', s.time);
+      sprite(ctx, catcherImage, x, y + 13, width, 37);
+      rect(ctx, x - width / 2, y - 4, width, 9, 4, colors[p]);
+      stroke(ctx, pressed ? light : ink, 1.7);
+      if (pressed) text(ctx, 'DASH', x, y + (p ? 21 : -21), 9);
+    }
+    marker(s, p, x, y, r);
+    if (s.second) {
+      // Keep both tags outside the pair as the paths cross.
+      const other = frames[p ? 0 : 1];
+      const side = other && other[1] !== x ? Math.sign(x - other[1]) : p ? 1 : -1;
+      const tx = clamp(x + side * (catcher ? s.field.radius * 1.8 + 15 : 1.65 * r + 6), -37, 549);
+      const ty = clamp(y + (catcher ? 0 : (p ? 1 : -1) * (1.45 * r + 5)), -26, 410);
+      rect(ctx, tx - 9, ty - 9, 18, 18, 5, ink);
+      stroke(ctx, colors[p], 1.5);
+      text(ctx, p ? 'B' : 'A', tx, ty + 0.3, 11.5);
+    }
+  }
+}
+
+/** Draw a complete transparent frame in the 512 × 384 coordinate system.
+ * Canvas dimensions are physical pixels. Leave the background and HUD to the host. */
+export function paint(ctx: CanvasRenderingContext2D, view: PaintView): void {
+  const { width, height } = ctx.canvas;
+  if (!width || !height) return;
+  const { replay, second, map, time } = view;
+  const field = playfield(map, replay);
+  const scale = Math.min(width / 640, height / 480);
+  const viewport = {
+    x: 256 - width / (2 * scale),
+    y: 192 - height / (2 * scale),
+    width: width / scale,
+    height: height / scale,
+    unit: height / scale / 768,
+  };
+  const scene: Scene = {
+    ...view,
+    ctx,
+    field,
+    data: chart(map),
+    hidden: view.showHidden && field.hidden,
+    frames: [sample(replay, time), second ? sample(second, time) : null],
+    viewport,
+  };
+  ctx.save();
+  ctx.resetTransform();
+  ctx.clearRect(0, 0, width, height);
+  ctx.translate(width / 2, height / 2);
+  ctx.scale(scale, scale);
+  ctx.translate(-256, -192);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.globalAlpha = 1;
+
+  switch (replay.mode) {
+    case 1:
+      taiko(scene);
+      break;
+    case 2:
+      fruit(scene);
+      break;
+    case 3:
+      mania(scene);
+      break;
+    default:
+      standard(scene);
+  }
+  if (field.flashlight && view.showFlashlight) flashlight(scene, width / scale, height / scale);
+  if (replay.mode === 0 || replay.mode === 2) cursors(scene);
+  const layout = view.skin.lazer;
+  if (layout) {
+    const hud = layout.hud[replay.mode];
+    const overlays = layout.overlays[replay.mode];
+    if (hud?.length) skinLayer(scene, hud, viewport);
+    if (overlays?.length) {
+      const area =
+        replay.mode === 1
+          ? taikoArea(viewport)
+          : { x: 0, y: 0, width: 512, height: 384, unit: viewport.unit };
+      skinLayer(scene, overlays, area);
+    }
+  }
+  ctx.restore();
+}

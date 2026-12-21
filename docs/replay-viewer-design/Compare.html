@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Replay Viewer · Compare layouts</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        background: #0f1014;
+        color: #f5f6fb;
+        margin: 0;
+        font:
+          15px/1.4 'Segoe UI',
+          sans-serif;
+      }
+      main {
+        margin: auto;
+        max-width: 1560px;
+        padding: 14px 22px;
+        display: grid;
+        gap: 10px;
+      }
+      header,
+      nav,
+      footer {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+      header,
+      footer {
+        justify-content: space-between;
+      }
+      h1 {
+        font-size: 19px;
+        letter-spacing: -0.025em;
+        margin: 0;
+      }
+      button {
+        font: inherit;
+        font-size: 14px;
+        font-weight: 600;
+        color: inherit;
+        background: #1a1b22;
+        border: 1px solid #303342;
+        border-radius: 9px;
+        padding: 8px 15px;
+        cursor: pointer;
+      }
+      button:hover {
+        border-color: #ed84ac;
+      }
+      button[aria-pressed='true'] {
+        color: #14131a;
+        background: #ed84ac;
+      }
+      button:focus-visible,
+      a:focus-visible {
+        outline: 3px solid #8bd9eb;
+        outline-offset: 2px;
+      }
+      #preview {
+        display: block;
+        width: 100%;
+        height: auto;
+        max-height: calc(100vh - 152px);
+        object-fit: contain;
+        object-position: center top;
+      }
+      a {
+        color: #ed84ac;
+      }
+      footer {
+        color: #b5b9c8;
+        font-size: 13px;
+      }
+      p {
+        margin: 0;
+      }
+      #frame {
+        display: block;
+        background: #101115;
+        border: 1px solid #353743;
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      @media (max-width: 980px) {
+        #preview {
+          max-height: none;
+        }
+        main {
+          padding: 10px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Replay Viewer · Layout options</h1>
+        <nav aria-label="Choose a preview">
+          <button type="button" aria-pressed="true">A · Event inspector</button
+          ><button type="button" aria-pressed="false">B · Theater</button
+          ><button type="button" aria-pressed="false">C · Attempts</button>
+        </nav>
+      </header>
+      <p id="details" aria-live="polite"></p>
+      <a id="frame" href="A.png" target="_blank" rel="noopener" title="Open full size"
+        ><img
+          id="preview"
+          src="A.png"
+          width="1500"
+          height="960"
+          alt="A. Replay with an event inspector"
+      /></a>
+      <footer>
+        <span
+          >Static mockups · Fictional play · 1500 × 960 · Use A, B, C or the arrow keys to switch.
+          Click the image for full size.</span
+        ><a href="Plan.md">Read the implementation plan</a>
+      </footer>
+    </main>
+    <script>
+      const labels = [
+        'Review a miss with the timeline, recorded inputs and selected event visible together. The inspector uses some of the playfield width.',
+        'Watch the largest playfield. Open Events or Inputs for a closer look while keeping the timeline in view.',
+        'Switch attempts at the same map time and inspect four seconds of key presses. This layout has the smallest playfield.',
+      ];
+      const buttons = [...document.querySelectorAll('nav button')],
+        keys = 'ABC',
+        view = document.getElementById('preview');
+      let current = 0;
+      function select(i) {
+        current = i;
+        buttons.forEach((b, n) => b.setAttribute('aria-pressed', i === n));
+        view.src = keys[i] + '.png';
+        view.alt = buttons[i].textContent + ' — ' + labels[i];
+        document.getElementById('frame').href = view.src;
+        document.getElementById('details').textContent = labels[i];
+      }
+      buttons.forEach((b, i) => (b.onclick = () => select(i)));
+      document.addEventListener('keydown', (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const i = keys.indexOf(e.key.toUpperCase());
+        if (i >= 0) select(i);
+        else if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+          e.preventDefault();
+          select((current + (e.key === 'ArrowRight' ? 1 : 2)) % 3);
+          buttons[current].focus();
+        }
+      });
+      select(0);
+    </script>
+  </body>
+</html>

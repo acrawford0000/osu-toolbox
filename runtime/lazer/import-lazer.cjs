@@ -131,6 +131,14 @@ function exportScoresOrMedia() {
     'BeatmapHash',
   ]);
   const maps = check('Beatmap', ['Hash']);
+  const setIds = new Map();
+  if (replayOnly && realm.schema.some((s) => s.name === 'BeatmapSet')) {
+    for (const set of check('BeatmapSet', [])) {
+      if (set.DeletePending !== false || !set.ID) continue;
+      const id = set.ID.toString();
+      if (id !== '00000000-0000-0000-0000-000000000000') setIds.set(id, !setIds.has(id));
+    }
+  }
   const bySha = new Map();
   for (let index = 0; index < maps.length; ++index) {
     const m = maps[index];
@@ -143,7 +151,17 @@ function exportScoresOrMedia() {
     }
     const audio = asset(m, m.Metadata?.AudioFile);
     if (audio) write({ audio: { hash: m.MD5Hash || hash, path: audio } });
-    write({ map: { path: hash, audio, background: asset(m, m.Metadata?.BackgroundFile) } });
+    const set = m.BeatmapSet;
+    const id = set?.ID?.toString();
+    write({
+      map: {
+        path: hash,
+        audio,
+        background: asset(m, m.Metadata?.BackgroundFile),
+        set_id: set?.DeletePending === false && setIds.get(id) ? id : null,
+        delete_pending: set?.DeletePending === true,
+      },
+    });
   }
   for (const s of scores) {
     if (s.DeletePending) continue;

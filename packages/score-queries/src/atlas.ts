@@ -1,3 +1,10 @@
+import {
+  continents,
+  linkTags,
+  orderByPopulation,
+  type Region,
+  type Block,
+} from './beatmap-regions.ts';
 import type { ScoreMapData } from './atlas-types.ts';
 import type { Score } from './model.ts';
 import { tagLabel, type PatternIndex } from './patterns.ts';
@@ -8,9 +15,9 @@ const width = 1100,
   cols = width / 2,
   rows = height / 2;
 
-// A fixed coastline keeps the silhouette recognizable between libraries. The
+// Score Map only. A fixed coastline keeps the silhouette recognizable between libraries. The
 // interior has no preset categories or example points. Its area is divided
-// according to the number of plays in this library, then subdivided by map.
+// according to the number of points in this library, then subdivided by map.
 const islands = [
   [341, 202, 91, 85],
   [415, 116, 74, 77],
@@ -94,7 +101,16 @@ function hilbert(x: number, y: number) {
   return key;
 }
 
-function coastline() {
+function insideScoreMap(a: number, b: number) {
+  for (const [cx, cy, w, h] of islands) {
+    if (Math.abs(a - cx) < w && ((a - cx) / w) ** 2 + ((b - cy) / h) ** 2 < 1) return true;
+  }
+  return false;
+}
+
+function coastline(blocks?: Block[]) {
+  const shores = blocks ? continents(blocks, width, height) : undefined;
+  const plots = shores?.map(() => [] as number[]);
   const next = random(4210773);
   const table = Float32Array.from({ length: 65536 }, () => next() * 2 - 1);
   const smooth = (t: number) => t * t * (3 - 2 * t);
@@ -126,23 +142,26 @@ function coastline() {
       y = Y(cell),
       a = x + warp(x, y),
       b = y + warp(1000 - y, x);
-    for (const [cx, cy, w, h] of islands) {
-      if (Math.abs(a - cx) < w && ((a - cx) / w) ** 2 + ((b - cy) / h) ** 2 < 1) {
-        u[cell] = a;
-        v[cell] = b;
-        order[cell] = hilbert(x >> 1, y >> 1);
-        cells.push(cell);
-        break;
-      }
-    }
+    if (shores && plots) {
+      let zone = 0;
+      while (zone < shores.length && !shores[zone]!.contains(a, b)) zone++;
+      if (zone === shores.length) continue;
+      plots[zone]!.push(cell);
+    } else if (!insideScoreMap(a, b)) continue;
+    u[cell] = a;
+    v[cell] = b;
+    order[cell] = hilbert(x >> 1, y >> 1);
+    cells.push(cell);
   }
   const points = Uint32Array.from(cells);
-  return { cells: points, u, v, order, coast: contour(points, new Uint8Array(rows * cols)) };
+  return { cells: points, plots, u, v, order, coast: contour(points, new Uint8Array(rows * cols)) };
 }
-let land: ReturnType<typeof coastline> | undefined;
+type Terrain = ReturnType<typeof coastline>;
+let scoreLand: Terrain | undefined;
 
 type Zone = { weight: number };
 function divide<T extends Zone>(
+  land: Terrain,
   cells: Uint32Array,
   zones: T[],
   visit: (zone: T, cells: Uint32Array) => void,
@@ -168,7 +187,7 @@ function divide<T extends Zone>(
     if (y < top) top = y;
     if (y > bottom) bottom = y;
   }
-  const axis = right - left > bottom - top ? land!.u : land!.v;
+  const axis = right - left > bottom - top ? land.u : land.v;
   const count = Math.max(
     pivot,
     Math.min(cells.length - zones.length + pivot, Math.round((cells.length * weight) / total)),
@@ -194,8 +213,8 @@ function divide<T extends Zone>(
     else if (count >= i) lo = i;
     else break;
   }
-  divide(cells.subarray(0, count), zones.slice(0, pivot), visit);
-  divide(cells.subarray(count), zones.slice(pivot), visit);
+  divide(land, cells.subarray(0, count), zones.slice(0, pivot), visit);
+  divide(land, cells.subarray(count), zones.slice(pivot), visit);
 }
 
 // Trace just exposed edges. Join successive edge midpoints so shorelines
@@ -241,34 +260,27 @@ function contour(cells: Uint32Array, owned: Uint8Array) {
   }
   return path;
 }
-type Region = { mode: string; tag: string; indices: number[]; weight: number };
-function regionsFor(
-  scores: readonly Score[],
-  patterns: PatternIndex | undefined,
-  estimated: boolean,
-) {
-  const tags = new Set<string>();
-  const regions = new Map<string, Region>();
-  scores.forEach((score, index) => {
-    const entry = patterns?.get(score);
-    const visible = entry && (estimated || entry.source === 'community') ? entry.tags : [];
-    for (const tag of visible) tags.add(tag);
-    const primary = visible[0] ?? '';
-    const mode = modes[score.mode] ?? 'Other';
-    const key = mode + '/' + primary;
-    let region = regions.get(key);
+function regionIndex() {
+  // Look up the original tag in its mode, avoiding a composite string per point.
+  const byMode = new Map<string, Map<string, Region>>();
+  const groups: Region[] = [];
+  function add(index: number, mode: string, tag: string) {
+    let regions = byMode.get(mode);
+    if (!regions) {
+      regions = new Map();
+      byMode.set(mode, regions);
+    }
+    let region = regions.get(tag);
     if (!region) {
-      region = { mode, tag: primary, indices: [], weight: 0 };
-      regions.set(key, region);
+      region = { mode, tag, indices: [], weight: 0 };
+      regions.set(tag, region);
+      groups.push(region);
     }
     region.indices.push(index);
     region.weight++;
-  });
-  const order = [modes[2], modes[1], modes[0], modes[3]];
-  const groups = Array.from(regions.values()).sort(
-    (a, b) => order.indexOf(a.mode) - order.indexOf(b.mode) || compare(a.tag, b.tag),
-  );
-  return { groups, tags: [...tags].sort() };
+    return region;
+  }
+  return { groups, add };
 }
 
 function compare(a: string, b: string) {
@@ -280,13 +292,60 @@ export function buildAtlas(
   patterns: PatternIndex | undefined,
   estimated: boolean,
 ): ScoreMapData {
-  const size = scores.length;
-  const { groups, tags } = regionsFor(scores, patterns, estimated);
-  const result: ScoreMapData = {
+  const { groups, add } = regionIndex();
+  const tags = new Set<string>();
+  scores.forEach((score, index) => {
+    const entry = patterns?.get(score);
+    const visible = entry && (estimated || entry.source === 'community') ? entry.tags : [];
+    for (const tag of visible) tags.add(tag);
+    add(index, modes[score.mode] ?? 'Other', visible[0] ?? '');
+  });
+  return layout(scores.length, groups, tags, {
     ids: scores.map((s) => s.id),
+    hashes: scores.map((s) => s.mapHash.toLowerCase() || s.id),
+    labelAt(index) {
+      const score = scores[index]!;
+      return score.title || score.titleRomanized || score.difficulty;
+    },
+  });
+}
+
+/** One point per revision, already in catalog order. Identities stay in the caller's buffer. */
+export function buildBeatmapAtlas(
+  size: number,
+  modeAt: (index: number) => number,
+  tagsAt: (index: number) => readonly string[],
+): ScoreMapData {
+  const { groups, add } = regionIndex();
+  const tags = new Set<string>();
+  for (let i = 0; i < size; i++) {
+    const labels = tagsAt(i);
+    for (const tag of labels) tags.add(tag);
+    const group = add(i, modes[modeAt(i)] ?? 'Unknown', labels[0] ?? '');
+    linkTags(group, labels);
+  }
+  return layout(size, groups, tags);
+}
+
+function layout(
+  size: number,
+  groups: Region[],
+  tags: Set<string>,
+  attempts?: { ids: string[]; hashes: string[]; labelAt: (index: number) => string },
+): ScoreMapData {
+  if (attempts) {
+    const modeOrder = [modes[2], modes[1], modes[0], modes[3]];
+    groups.sort(
+      (a, b) => modeOrder.indexOf(a.mode) - modeOrder.indexOf(b.mode) || compare(a.tag, b.tag),
+    );
+  } else {
+    groups.sort((a, b) => compare(a.mode, b.mode));
+  }
+  const result: ScoreMapData = {
+    ids: attempts?.ids ?? [],
     width,
     height,
-    tags,
+    tags: [...tags].sort(),
     x: new Float32Array(size),
     y: new Float32Array(size),
     group: new Uint16Array(size),
@@ -296,14 +355,11 @@ export function buildAtlas(
     landmarks: [],
   };
   if (!size) return result;
-  land ??= coastline();
-  const { cells, order } = land;
-  result.coast = land.coast;
   const owned = new Uint8Array(rows * cols);
   const next = random(5231);
-  const hashes = scores.map((s) => s.mapHash.toLowerCase() || s.id);
+  const hashes = attempts?.hashes;
   // Avoid splitting a mode solely because it straddles a median weight.
-  const blocks: { members: Region[]; weight: number }[] = [];
+  const blocks: Block[] = [];
   for (const group of groups) {
     const last = blocks.at(-1);
     if (last?.members[0]?.mode === group.mode) {
@@ -311,13 +367,18 @@ export function buildAtlas(
       last.weight += group.weight;
     } else blocks.push({ members: [group], weight: group.weight });
   }
-  divide(cells.slice(), blocks, (block, area) =>
-    divide(area, block.members, (group, part) => {
+  if (!attempts) orderByPopulation(blocks);
+  const land = attempts ? (scoreLand ??= coastline()) : coastline(blocks);
+  const { cells, order } = land;
+  result.coast = land.coast;
+  const populate = (block: Block, area: Uint32Array) =>
+    divide(land, area, block.members, (group, part) => {
       const region = result.regions.length;
       const { indices, mode, weight: count, tag } = group;
-      indices.sort(
-        (a, b) => compare(hashes[a]!, hashes[b]!) || compare(scores[a]!.id, scores[b]!.id),
-      );
+      if (hashes)
+        indices.sort(
+          (a, b) => compare(hashes[a]!, hashes[b]!) || compare(result.ids[a]!, result.ids[b]!),
+        );
       let sx = 0,
         sy = 0,
         left = width,
@@ -360,11 +421,11 @@ export function buildAtlas(
       const target = Math.max(1, Math.ceil(size / 32));
       for (let i = 0; i < count;) {
         let end = Math.min(count, i + target);
-        while (end < count && hashes[indices[end - 1]!] === hashes[indices[end]!]) end++;
+        while (hashes && end < count && hashes[indices[end - 1]!] === hashes[indices[end]!]) end++;
         zones.push({ start: i, weight: end - i });
         i = end;
       }
-      divide(part, zones, ({ start, weight }, local) => {
+      divide(land, part, zones, ({ start, weight }, local) => {
         const tone = (result.districts.length * 5 + 1) % 8;
         result.districts.push({ path: contour(local, owned), tone, region });
         local.sort((a, b) => order[a]! - order[b]!);
@@ -384,7 +445,7 @@ export function buildAtlas(
               row = Math.floor((k - i) / side);
             // Shift a revision together. Independent full-cell jitter could
             // put consecutive attempts almost exactly on top of each other.
-            const first = k === 0 || hashes[indices[start + k - 1]!] !== hashes[index];
+            const first = !hashes || k === 0 || hashes[indices[start + k - 1]!] !== hashes[index];
             if (first) {
               revisionX = next() * 0.7 + 0.07;
               revisionY = next() * 0.7 + 0.07;
@@ -393,18 +454,16 @@ export function buildAtlas(
             result.y[index] = Y(cell) - 1 + ((row + revisionY + next() * 0.16) * 2) / side;
             result.group[index] = region;
             result.tone[index] = tone;
-            if (first) {
-              const score = scores[index]!;
-              result.landmarks.push({
-                index,
-                label: score.title || score.titleRomanized || score.difficulty,
-              });
-            }
+            if (first && attempts) result.landmarks.push({ index, label: attempts.labelAt(index) });
           }
           i = end;
         }
       });
-    }),
-  );
+    });
+  if (land.plots) {
+    land.plots.forEach((plot, i) => populate(blocks[i]!, Uint32Array.from(plot)));
+  } else {
+    divide(land, cells.slice(), blocks, populate);
+  }
   return result;
 }

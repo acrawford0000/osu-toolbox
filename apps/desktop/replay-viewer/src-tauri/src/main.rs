@@ -1,0 +1,37 @@
+//! Desktop entry point for Replay Viewer.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+fn main() -> tauri::Result<()> {
+    api_bridge::updates::configure(tauri::Builder::default())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(score_bridge::managed::Managed::default())
+        .on_window_event(score_bridge::managed::viewer::on_window_event)
+        .invoke_handler(api_bridge::with_connection![
+            score_bridge::managed::viewer::viewer_open,
+            score_bridge::managed::viewer::viewer_search,
+            score_bridge::managed::viewer::viewer_discard,
+            score_bridge::managed::viewer::viewer_skin_drop,
+            score_bridge::managed::skins::viewer_installed_skins,
+            score_bridge::managed::skins::viewer_installed_skin,
+            score_bridge::managed::viewer::viewer_cancel,
+            score_bridge::managed::viewer::viewer_online,
+            score_bridge::managed::viewer::viewer_locate,
+            score_bridge::managed::viewer::viewer_attempts,
+            score_bridge::managed::viewer::viewer_media,
+            score_bridge::managed::viewer::viewer_waveform,
+            score_bridge::managed::viewer::viewer_drop,
+            score_bridge::managed::skins::viewer_skin,
+            score_bridge::managed::music_collections,
+            score_bridge::managed::music_members,
+            score_bridge::managed::music_songs,
+            score_bridge::managed::music_track,
+            score_bridge::managed::music_refresh,
+            score_bridge::managed::music_refresh_collections,
+            score_bridge::managed::score_sources,
+            score_bridge::managed::score_add_source,
+            score_bridge::managed::score_detect_sources,
+            score_bridge::managed::score_add_detected,
+            score_bridge::managed::score_remove_source,
+        ])
+        .run(tauri::generate_context!())
+}

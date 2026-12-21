@@ -13,7 +13,7 @@
 mod catalog;
 mod collections;
 pub use collections::{Collection, CollectionFile, collections, collections_bytes};
-mod input;
+use osu_replay::wire as input;
 mod score;
 
 pub use osu_db::{Listing, Replay, ScoreList};
@@ -24,7 +24,7 @@ pub const MAX_SCORES_BYTES: usize = 256 << 20;
 /// Maximum size of a complete `osu!.db` input, in bytes.
 pub const MAX_CATALOG_BYTES: usize = 512 << 20;
 /// Maximum size of a complete standalone replay, in bytes.
-pub const MAX_REPLAY_BYTES: usize = 64 << 20;
+pub use osu_replay::MAX_REPLAY_BYTES;
 
 /// A failure that does not disclose a local filename or score.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -77,6 +77,23 @@ pub fn catalog_bytes(bytes: &[u8]) -> Result<Listing, Error> {
 /// # Errors
 /// Rejects malformed, incomplete or oversized envelopes. Does not verify frame contents.
 pub fn replay(bytes: &[u8]) -> Result<Replay, Error> {
-    let checked = score::standalone(bytes)?;
+    let checked = osu_replay::wire::normalized_legacy(bytes)?;
     Replay::from_bytes(&checked).map_err(|_| Error::Invalid)
+}
+
+impl From<osu_replay::Error> for Error {
+    fn from(error: osu_replay::Error) -> Self {
+        match error {
+            osu_replay::Error::Limit => Self::Limit,
+            _ => Self::Invalid,
+        }
+    }
+}
+
+/// Borrow both compressed payloads before legacy normalization.
+///
+/// # Errors
+/// Rejects oversized and malformed envelopes, including incomplete lazer trailers.
+pub fn replay_sections(bytes: &[u8]) -> Result<osu_replay::Sections<'_>, Error> {
+    osu_replay::sections(bytes).map_err(Into::into)
 }

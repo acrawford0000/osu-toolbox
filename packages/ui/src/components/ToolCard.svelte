@@ -12,7 +12,7 @@
     title: string;
     description: string;
     icon: IconName;
-    illustration?: 'scores' | 'chart' | 'timing';
+    illustration?: 'scores' | 'chart' | 'timing' | 'atlas' | 'replay';
     actions: Snippet;
   } = $props();
 </script>
@@ -38,7 +38,29 @@
     fill="none"
     class="hidden w-[36%] max-w-md shrink-0 self-stretch text-primary @min-[26rem]:block"
   >
-    {#if illustration === 'chart'}
+    {#if illustration === 'replay'}
+      <g stroke="currentColor" stroke-linecap="round">
+        <path
+          d="M14 202 Q60 80 110 116 T270 94 Q324 23 392 86"
+          opacity=".55"
+          stroke-width="5"
+          stroke-dasharray="3 13"
+        />
+        <circle cx="187" cy="138" r="107" stroke-width="2" opacity=".28" />
+        <circle cx="187" cy="138" r="76" stroke-width="5" class="fill-card" />
+        <circle cx="187" cy="138" r="69" fill="currentColor" opacity=".1" />
+        <path
+          d="m168 102 56 36-56 36z"
+          stroke-linejoin="round"
+          stroke-width="7"
+          fill="currentColor"
+        />
+        <circle cx="327" cy="54" r="13" stroke-width="5" class="fill-card" />
+        <path d="M15 268H395" stroke-width="5" opacity=".2" />
+        <path d="M15 268H242" stroke-width="5" />
+        <circle cx="242" cy="268" r="11" fill="currentColor" />
+      </g>
+    {:else if illustration === 'chart'}
       <g stroke="currentColor" stroke-width="2">
         {#each [60, 120, 180, 240] as y (y)}<path d={'M12 ' + y + 'h388'} opacity=".16" />{/each}
         <path
@@ -65,6 +87,26 @@
           stroke="var(--chart-1)"
           stroke-width="5"
         />
+      </g>
+    {:else if illustration === 'atlas'}
+      <g stroke="currentColor" stroke-linejoin="round">
+        <path
+          d="M30 75 151 26 270 74 391 26V226L270 275 151 227 30 275Z"
+          stroke-width="4"
+          fill="currentColor"
+          fill-opacity=".05"
+        />
+        <path d="M151 26V227M270 74V275" opacity=".42" stroke-width="3" />
+        <path
+          d="M79 194C121 120 189 187 204 136S295 87 332 128"
+          stroke-width="4"
+          stroke-dasharray="6 9"
+          stroke-linecap="round"
+        />
+        {#each [[79, 194], [204, 136], [332, 128]] as point (point[0])}
+          <circle cx={point[0]} cy={point[1]} r="27" fill="var(--card)" stroke-width="3" />
+          <circle cx={point[0]} cy={point[1]} r="12" fill="currentColor" />
+        {/each}
       </g>
     {:else if illustration === 'timing'}
       <g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">

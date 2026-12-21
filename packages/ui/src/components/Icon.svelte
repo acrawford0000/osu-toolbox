@@ -1,5 +1,12 @@
 <script lang="ts" module>
   import {
+    StepBack,
+    StepForward,
+    Repeat2,
+    Volume2,
+    PanelRightClose,
+    PanelRightOpen,
+    Clapperboard,
     ArrowDown,
     ArrowLeft,
     ArrowRight,
@@ -88,6 +95,13 @@
     X,
   } from '@lucide/svelte';
   const icons = {
+    StepBack,
+    StepForward,
+    Repeat2,
+    Volume2,
+    PanelRightClose,
+    PanelRightOpen,
+    Clapperboard,
     ArrowDown,
     ArrowLeft,
     ArrowRight,

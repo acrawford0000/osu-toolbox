@@ -1,5 +1,7 @@
 # Mapset Verifier for osu! Toolbox
 
+**For maintainers** — Start with the [version baseline, code owners and upstream update procedure](mapset-verifier-maintenance.md). The check inventory targets 2.2.0. Two taiko timing rules use 2.3.0-beta.1 behavior.
+
 **Approved December 15, 2026.** Use [A · Findings](mapset-verifier-design/A.png) by default, [B · Timeline](mapset-verifier-design/B.png) to review a song in order and [C · Difficulty matrix](mapset-verifier-design/C.png) to compare the entire mapset. The difficulty matrix is especially useful for spotting the same check across a spread, including guest difficulties and different modes. All three share the same report and selection. Switching views must never start a new scan. The mockups use fictional data. See the verification inventory for release targets.
 
 ## Start with the mapper's task

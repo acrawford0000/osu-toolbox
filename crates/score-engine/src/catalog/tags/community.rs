@@ -1,11 +1,11 @@
 //! Bundled gameplay labels and optional newer local osu!lazer online snapshots.
 //! The game database is never attached to a writable connection.
-use super::{PatternSource, Revisions};
+use super::{PatternSource, Revisions, cache};
 use crate::{Error, library, sources};
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OpenFlags, config::DbConfig, limits::Limit};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::HashSet,
     path::Path,
     sync::LazyLock,
     time::{Duration, Instant},
@@ -48,12 +48,17 @@ pub(super) fn date(updated: i64) -> String {
         .max(DATE.to_owned())
 }
 
+pub(super) enum Scope<'a> {
+    Played(&'a mut Revisions),
+    Installed(&'a mut Connection),
+}
+
 // Replacements, unsupported schemas and incomplete snapshots leave the last
 // accepted labels intact. A newer snapshot can add or replace labels only for
 // its own exact checksums, never by online ID or song title.
 pub(super) fn refresh(
     files: &Connection,
-    revisions: &mut Revisions,
+    mut scope: Scope<'_>,
     mut cancel: impl FnMut() -> bool,
 ) -> Result<bool, Error> {
     let mut remaining = 4_u64 << 30;
@@ -71,7 +76,7 @@ pub(super) fn refresh(
         let mut cancelled = false;
         let next = snapshot(
             Path::new(&source.root),
-            revisions,
+            &scope,
             &mut remaining,
             deadline,
             &mut || {
@@ -82,16 +87,34 @@ pub(super) fn refresh(
         if cancelled {
             return Ok(true);
         }
-        if let Some((updated, matches)) = next {
-            for (hash, tags) in matches {
-                if let Some(record) = revisions.get_mut(&hash)
-                    && record
-                        .community
-                        .as_ref()
-                        .is_none_or(|(stamp, _)| *stamp < updated)
-                {
-                    record.community = Some((updated, tags.into_iter().collect()));
-                    record.changed = Some(PatternSource::Community);
+        if let Some((updated, mut matches)) = next {
+            matches.sort_unstable();
+            matches.dedup();
+            let labels = matches.chunk_by(|a, b| a.0 == b.0).map(|rows| {
+                let hash = format!("{:032x}", u128::from_be_bytes(rows[0].0));
+                let tags = rows.iter().filter_map(|(_, name)| *name);
+                (hash, tags)
+            });
+            match &mut scope {
+                Scope::Played(revisions) => {
+                    for (hash, tags) in labels {
+                        if let Some(record) = revisions.get_mut(&hash)
+                            && record
+                                .community
+                                .as_ref()
+                                .is_none_or(|(stamp, _)| *stamp < updated)
+                        {
+                            record.community = Some((updated, tags.map(str::to_owned).collect()));
+                            record.changed = Some(PatternSource::Community);
+                        }
+                    }
+                }
+                Scope::Installed(db) => {
+                    let rows =
+                        labels.map(|(hash, tags)| (hash, tags.collect::<Vec<_>>().join(",")));
+                    if cache::save_snapshot(db, updated, rows, &mut cancel)? {
+                        return Ok(true);
+                    }
                 }
             }
         }
@@ -99,7 +122,9 @@ pub(super) fn refresh(
     Ok(cancel())
 }
 
-type Snapshot = (i64, BTreeMap<String, BTreeSet<String>>);
+// Retain just the digest and an interned label until the complete snapshot is
+// verified. Even the one-million-row source limit fits in 32 MiB on 64-bit.
+type Snapshot = (i64, Vec<([u8; 16], Option<&'static str>)>);
 
 fn isolated(root: &Path) -> bool {
     ["-wal", "-shm", "-journal"].iter().all(|suffix| {
@@ -111,7 +136,7 @@ fn isolated(root: &Path) -> bool {
 
 fn snapshot(
     root: &Path,
-    revisions: &Revisions,
+    scope: &Scope<'_>,
     remaining: &mut u64,
     deadline: Instant,
     cancel: &mut impl FnMut() -> bool,
@@ -188,7 +213,18 @@ fn snapshot(
         )
         .ok()?;
     let mut rows = query.query([]).ok()?;
-    let mut matches = BTreeMap::<String, BTreeSet<String>>::new();
+    // Use the catalog index for membership without allocating a second library.
+    // Release this read transaction before applying the accepted snapshot.
+    let tx = match scope {
+        Scope::Installed(cache) => Some(cache.unchecked_transaction().ok()?),
+        Scope::Played(_) => None,
+    };
+    let mut lookup = tx
+        .as_ref()
+        .map(|tx| tx.prepare("SELECT 1 FROM catalog_revisions WHERE hash=?1"))
+        .transpose()
+        .ok()?;
+    let mut matches = Vec::new();
     let mut count = 0_usize;
     while let Some(row) = rows.next().ok()? {
         count += 1;
@@ -196,11 +232,16 @@ fn snapshot(
             return None;
         }
         let hash = row.get_ref(0).ok()?.as_str().ok()?;
-        if !revisions.contains_key(hash) {
+        let requested = match scope {
+            Scope::Played(revisions) => revisions.contains_key(hash),
+            Scope::Installed(_) => lookup.as_mut()?.exists([hash]).ok()?,
+        };
+        if !requested {
             continue;
         }
-        let tags = matches.entry(hash.to_owned()).or_default();
+        let digest = osu_source::revision_md5(hash)?;
         if row.get::<_, Option<i64>>(3).ok()?.is_none() {
+            matches.push((digest, None));
             continue;
         }
         // A dangling link or malformed label cannot confirm a deletion.
@@ -215,9 +256,11 @@ fn snapshot(
         {
             return None;
         }
-        if known(name) && (!name.starts_with("style/") || id >= 72) {
-            tags.insert(name.to_owned());
-        }
+        let tag = NAMES
+            .get(name)
+            .copied()
+            .filter(|name| !name.starts_with("style/") || id >= 72);
+        matches.push((digest, tag));
     }
     if !isolated(root)
         || !osu_media::pinned_directory(root)

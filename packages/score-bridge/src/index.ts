@@ -1,3 +1,4 @@
+import type { Explorer } from '@osu-toolbox/module-beatmap-explorer/desktop';
 import { sampleMusic, type MusicLibrary } from '@osu-toolbox/module-score-explorer/music';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import type { Verifier } from '@osu-toolbox/module-mapset-verifier/desktop';
@@ -11,8 +12,11 @@ async function bytes(command: string, args?: Record<string, unknown>) {
   return data instanceof ArrayBuffer ? data : Uint8Array.from(data).buffer;
 }
 
+const details: Desktop['details'] = (revision) => invoke('beatmap_details', { revision });
+
 export const library: Desktop | undefined = isTauri()
   ? {
+      details,
       patterns: (analyze, progress) => {
         const events = new Channel<[number, number]>();
         events.onmessage = ([processed, total]) => progress(processed, total);
@@ -87,6 +91,29 @@ export const beatmaps = library
     }
   : undefined;
 
+export const explorer: Explorer | undefined = library
+  ? {
+      sources: async () =>
+        (await library.sources()).map(({ id, kind, available }) => ({ id, kind, available })),
+      collections: () => music.collections(),
+      snapshot: () => bytes('beatmap_atlas'),
+      details,
+      matches: (token, query) => bytes('beatmap_matches', { token, query }),
+      rows: (token, ids) => invoke('beatmap_rows', { token, ids }),
+      siblings: (token, id, installation, offset) =>
+        invoke('beatmap_set', { token, id, installation, offset }),
+      cover: (id) => bytes('beatmap_cover', { id }),
+      refresh: () => invoke('beatmap_refresh'),
+      progress: () => invoke('beatmap_progress'),
+      analyze: (progress) => {
+        const events = new Channel<[number, number]>();
+        events.onmessage = ([done, total]) => progress(done, total);
+        return invoke('beatmap_analyze', { events });
+      },
+      cancel: () => invoke('beatmap_cancel'),
+    }
+  : undefined;
+
 export const verifier: Verifier | undefined = library
   ? {
       sources: () => library.sources(),
@@ -101,3 +128,34 @@ export const verifier: Verifier | undefined = library
       criterion: (id) => invoke('verifier_criterion', { id }),
     }
   : undefined;
+
+import type { DropOffer, Viewer } from '@osu-toolbox/module-replay-viewer/desktop';
+import { listen } from '@tauri-apps/api/event';
+
+export const viewer: Viewer = {
+  open: (scoreId, client) =>
+    invoke('viewer_open', { scoreId: scoreId ?? null, client: client ?? null }),
+  online: (link, scoreId) =>
+    invoke('viewer_online', { link: link ?? null, scoreId: scoreId ?? null }),
+  cancel: () => invoke('viewer_cancel'),
+  drop: (token) => invoke('viewer_drop', { token }),
+  listen: (callback) =>
+    isTauri()
+      ? listen<DropOffer>('viewer-drop', (e) => callback(e.payload))
+      : Promise.resolve(() => {}),
+  discard: (token) => invoke('viewer_discard', { token }),
+  skinDrop: (token) => invoke('viewer_skin_drop', { token }),
+  installed: () =>
+    isTauri() ? invoke('viewer_installed_skins') : Promise.resolve({ skins: [], unavailable: 0 }),
+  installedSkin: (id) => invoke('viewer_installed_skin', { id }),
+  search: (filters) =>
+    isTauri()
+      ? invoke('viewer_search', { filters })
+      : Promise.resolve({ rows: [], next: null, unavailable: false }),
+  skin: (folder) => invoke('viewer_skin', { folder }),
+  locate: (hash, mode) => invoke('viewer_locate', { hash, mode }),
+  media: (hash, kind) => bytes('viewer_media', { hash, kind }),
+  waveform: (hash, duration, offset) => invoke('viewer_waveform', { hash, duration, offset }),
+  attempts: (hash) =>
+    isTauri() ? invoke('viewer_attempts', { hash: hash ?? null }) : Promise.resolve([]),
+};

@@ -15,7 +15,9 @@
     RailItem,
   } from '@osu-toolbox/ui';
   import { chart } from '@osu-toolbox/chart-bridge';
-  import { library, music, verifier } from '@osu-toolbox/score-bridge';
+  import ReplayViewer from '@osu-toolbox/module-replay-viewer';
+  import { library, music, verifier, explorer, viewer } from '@osu-toolbox/score-bridge';
+  import BeatmapExplorer from '@osu-toolbox/module-beatmap-explorer';
   import MapsetVerifier from '@osu-toolbox/module-mapset-verifier';
   import Chart from '@osu-toolbox/module-chart';
   import ScoreExplorer from '@osu-toolbox/module-score-explorer';
@@ -25,9 +27,11 @@
   playback.configure(music);
   const titles = {
     '#tools': 'osu! Toolbox',
+    '#replay-viewer': 'Replay Viewer · osu! Toolbox',
     '#api': 'Global Settings · osu! Toolbox',
     '#score-explorer': 'Score Explorer · osu! Toolbox',
     '#chart': 'osu! Chart · osu! Toolbox',
+    '#beatmap-explorer': 'Beatmap Explorer · osu! Toolbox',
     '#mapset-verifier': 'Mapset Verifier · osu! Toolbox',
   };
   type Route = keyof typeof titles;
@@ -39,6 +43,11 @@
   const initial = currentRoute();
   if (initial !== location.hash) history.replaceState(null, '', initial);
   let hash = $state(initial);
+  let watch = $state<{ id: string; online?: boolean } | undefined>();
+  function watchReplay(id: string, online = false) {
+    watch = { id, online };
+    location.hash = '#replay-viewer';
+  }
   // Restore each program and the launcher after its content has mounted.
   history.scrollRestoration = 'manual';
   const positions: Partial<Record<Route, number>> = {};
@@ -120,11 +129,40 @@
               </Button>
             {/snippet}
           </ToolCard>
+          <ToolCard
+            title="Beatmap Explorer"
+            icon="Map"
+            illustration="atlas"
+            description="Explore every installed difficulty by mode and gameplay tag, including maps you haven’t played."
+          >
+            {#snippet actions()}
+              <Button href="#beatmap-explorer">
+                Open Beatmap Explorer<Icon name="ArrowRight" />
+              </Button>
+            {/snippet}
+          </ToolCard>
+          <ToolCard
+            title="Replay Viewer"
+            icon="CirclePlay"
+            illustration="replay"
+            description="Watch a replay, loop a tricky section or compare two attempts on the same beatmap."
+          >
+            {#snippet actions()}
+              <Button href="#replay-viewer">Open Replay Viewer<Icon name="ArrowRight" /></Button>
+            {/snippet}
+          </ToolCard>
         </Layout>
       {/if}
     </AppShell>
   {/if}
-  <ScoreExplorer {library} visible={hash === '#score-explorer'} backToToolbox="#tools" />
+  <ReplayViewer {viewer} {watch} visible={hash === '#replay-viewer'} backToToolbox="#tools" />
+  <ScoreExplorer
+    {watchReplay}
+    {library}
+    visible={hash === '#score-explorer'}
+    backToToolbox="#tools"
+  />
+  <BeatmapExplorer {explorer} visible={hash === '#beatmap-explorer'} backToToolbox="#tools" />
   <Chart {chart} visible={hash === '#chart'} backToToolbox="#tools" />
   <MapsetVerifier {verifier} visible={hash === '#mapset-verifier'} backToToolbox="#tools" />
 </UpdateHost>

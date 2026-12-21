@@ -255,6 +255,16 @@ fn map(mode: u8, id: usize) -> String {
     )
 }
 
+fn drum_map() -> String {
+    use std::fmt::Write;
+
+    let mut file = map(1, 9);
+    for i in 1..81 {
+        writeln!(file, "36,180,{},1,0,0:0:0:0:", 1000 + i * 125).unwrap();
+    }
+    file
+}
+
 #[test]
 fn nonstandard_community_requires_a_verified_native_mode_and_converts_are_excluded() -> Test {
     let dir = tempdir()?;
@@ -296,16 +306,11 @@ fn nonstandard_community_requires_a_verified_native_mode_and_converts_are_exclud
 
 #[test]
 fn taiko_estimates_reopen_offline_and_community_supersedes_the_entire_set() -> Test {
-    use std::fmt::Write;
-
     let root = tempdir()?;
     let stable = root.path().join("stable");
     let songs = stable.join("Songs");
     fs::create_dir_all(&songs)?;
-    let mut file = map(1, 9);
-    for i in 1..81 {
-        writeln!(file, "36,180,{},1,0,0:0:0:0:", 1000 + i * 125)?;
-    }
+    let file = drum_map();
     let hash = format!("{:x}", md5::compute(&file));
     let path = songs.join("drums.osu");
     fs::write(&path, &file)?;
@@ -460,5 +465,270 @@ fn cancellation_keeps_only_complete_batches_for_other_hosts_without_blocking_rea
     let resumed = peer.pattern_tags(|_, _| false)?;
     assert!(resumed.reused > 0 && resumed.reused < resumed.total);
     assert_eq!(resumed.abstained, 40);
+    Ok(())
+}
+
+type InstalledRow = (String, Option<u8>, Option<PatternSource>, Vec<String>);
+
+fn installed(db: &Connection) -> Result<Vec<InstalledRow>, Error> {
+    let mut rows = Vec::new();
+    visit_installed(db, |hash, mode, source, tags| {
+        rows.push((hash.to_owned(), mode, source, tags.to_vec()));
+        Ok(())
+    })?;
+    Ok(rows)
+}
+
+#[test]
+fn installed_stream_includes_unknown_modes_and_untagged_revisions_on_an_existing_snapshot() -> Test
+{
+    let mut db = Connection::open_in_memory()?;
+    let bundled = "000282d3c6b6ef1d740b418540e98b78";
+    let a = "a".repeat(32);
+    let b = "b".repeat(32);
+    let c = "c".repeat(32);
+    db.execute_batch("CREATE TABLE catalog_revisions(hash TEXT UNIQUE,title TEXT)")?;
+    db.execute(
+        "INSERT INTO catalog_revisions VALUES (?1,'z'),(?2,'a'),(?3,'a'),(?4,'a')",
+        params![bundled, c, b, a],
+    )?;
+    let tx = db.transaction()?;
+    let legacy = installed(&tx)?;
+    assert_eq!(legacy.len(), 4);
+    for (row, hash) in legacy.iter().zip([&a, &b, &c]) {
+        assert_eq!(row, &(hash.to_owned(), None, None, vec![]));
+    }
+    assert_eq!(legacy[3].0, bundled);
+    assert_eq!(legacy[3].1, None);
+    assert_eq!(legacy[3].2, Some(PatternSource::Community));
+    assert_eq!(legacy[3].3, ["streams/cutstreams", "tech/aim control"]);
+    assert!(!tx.table_exists(None, "pattern_estimates")?);
+    tx.commit()?;
+
+    cache::initialize(&db)?;
+    db.execute_batch("CREATE TABLE catalog_modes(hash TEXT PRIMARY KEY,mode INTEGER)")?;
+    db.execute(
+        "INSERT INTO catalog_modes VALUES(?1,3),(?2,7),(?3,1)",
+        params![a, b, c],
+    )?;
+    db.execute(
+        "INSERT INTO pattern_estimates VALUES
+            (?1,?5,2,'skillset/jumps'),(?2,'old',1,'style/mono-heavy'),
+            (?3,?5,1,'invalid'),(?4,?5,0,'skillset/jumps')",
+        params![a, b, c, bundled, osu_patterns::VERSION],
+    )?;
+    let rows = installed(&db)?;
+    assert_eq!(rows[0], (a, Some(3), None, vec![]));
+    assert_eq!(rows[1], (b, None, None, vec![]));
+    assert_eq!(rows[2], (c, Some(1), None, vec![]));
+    assert_eq!(rows[3].1, Some(0));
+    assert_eq!(rows[3].2, Some(PatternSource::Community));
+    assert_eq!(rows[3].3, legacy[3].3);
+    Ok(())
+}
+
+#[test]
+fn installed_analysis_without_scores_resumes_across_hosts_and_reuses_completed_batches() -> Test {
+    let root = tempdir()?;
+    let shared = root.path().join("shared");
+    let stable = root.path().join("stable");
+    let songs = stable.join("Songs");
+    fs::create_dir_all(&songs)?;
+    let first = Profile::open_shared(&root.path().join("first"), &shared)?;
+    let peer = Profile::open_shared(&root.path().join("peer"), &shared)?;
+    first.add(Installation::Stable(&stable, None))?;
+    assert!(first.analyze_beatmaps(|_, _| false).is_err());
+    for id in 0..257 {
+        fs::write(songs.join(format!("{id}.osu")), map(0, id))?;
+    }
+    let drums = drum_map();
+    let hash = format!("{:x}", md5::compute(&drums));
+    fs::write(songs.join("taiko.osu"), &drums)?;
+    fs::write(songs.join("another copy.osu"), &drums)?;
+    first.refresh_beatmaps()?;
+    assert_eq!(peer.play_count()?, 0);
+    peer.check_folders()?;
+    let snapshot = peer.read_published(false)?;
+    assert_eq!(installed(&snapshot)?.len(), 258);
+    assert!(first.analyze_beatmaps(|_, _| true)?);
+    let db = first.catalog_connection()?;
+    assert!(!db.table_exists(None, "pattern_estimates")?);
+    let count = || {
+        db.query_row("SELECT count(*) FROM pattern_estimates", [], |r| {
+            r.get::<_, u32>(0)
+        })
+    };
+    let generation = || sources::checked_value(&db, "beatmap_tag_generation");
+    let stopped = first.analyze_beatmaps(|done, total| {
+        assert_eq!(total, 258);
+        if done == 0 {
+            return false;
+        }
+        assert_eq!(done, 32);
+        assert_eq!(count().unwrap(), 32);
+        assert!(matches!(
+            peer.analyze_beatmaps(|_, _| false),
+            Err(Error::Busy)
+        ));
+        true
+    })?;
+    assert!(stopped);
+    assert!(generation()?.is_some());
+    let mut last = 0;
+    assert!(!peer.analyze_beatmaps(|done, total| {
+        assert!(last <= done && done <= total);
+        last = done;
+        false
+    })?);
+    assert_eq!(last, 258);
+    assert_eq!(count()?, 258);
+    assert_eq!(first.play_count()?, 0);
+    // The original reader remains on the old publication, including tag state.
+    assert!(installed(&snapshot)?.iter().all(|row| row.2.is_none()));
+    let result = installed(&peer.read_published(false)?)?;
+    let taiko = result
+        .iter()
+        .find(|row| row.0 == hash)
+        .ok_or("missing drum map")?;
+    assert_eq!(
+        (taiko.1, taiko.2),
+        (Some(1), Some(PatternSource::Estimated))
+    );
+    assert!(taiko.3.iter().any(|name| name == "style/mono-heavy"));
+    let before = generation()?;
+    assert!(!first.analyze_beatmaps(|_, _| false)?);
+    assert_eq!(generation()?, before);
+    score(
+        &Connection::open(first.database())?,
+        "played",
+        &hash,
+        1,
+        "stable",
+    )?;
+    let played = first.cached_pattern_tags()?;
+    assert_eq!((played.total, played.reused), (1, 1));
+    assert_eq!(played.items[0].tags, taiko.3);
+    first.remove(0)?;
+    assert!(peer.analyze_beatmaps(|_, _| false).is_err());
+    Ok(())
+}
+
+#[test]
+fn installed_community_updates_supersede_estimates_until_a_confirmed_withdrawal() -> Test {
+    let root = tempdir()?;
+    let game = root.path().join("lazer");
+    let hash = "a".repeat(32);
+    online(&game, &hash)?;
+    let host = Profile::open(root.path())?;
+    host.add(Installation::Lazer(&game))?;
+    let files = host.music_reader()?;
+    let mut db = host.catalog_connection()?;
+    cache::initialize(&db)?;
+    db.execute_batch("CREATE TABLE catalog_revisions(hash TEXT UNIQUE,title TEXT)")?;
+    db.execute("INSERT INTO catalog_revisions VALUES (?1,'title')", [&hash])?;
+    db.execute(
+        "INSERT INTO pattern_estimates VALUES (?1,?2,1,'style/mono-heavy')",
+        params![hash, osu_patterns::VERSION],
+    )?;
+    assert!(!community::refresh(
+        &files,
+        community::Scope::Installed(&mut db),
+        || false
+    )?);
+    let promoted = installed(&db)?;
+    assert_eq!(promoted[0].2, Some(PatternSource::Community));
+    assert_eq!(promoted[0].3, ["skillset/streams", "style/chordjack"]);
+    let generation = sources::checked_value(&db, "beatmap_tag_generation")?;
+    assert!(!community::refresh(
+        &files,
+        community::Scope::Installed(&mut db),
+        || false
+    )?);
+    assert_eq!(
+        sources::checked_value(&db, "beatmap_tag_generation")?,
+        generation
+    );
+    Connection::open(game.join("online.db"))?.execute_batch(
+        "UPDATE osu_beatmaps SET last_update='2026-12-16 00:00:00+00:00';
+         DELETE FROM beatmap_tags;",
+    )?;
+    assert!(!community::refresh(
+        &files,
+        community::Scope::Installed(&mut db),
+        || false
+    )?);
+    let withdrawn = installed(&db)?;
+    assert_eq!(withdrawn[0].2, Some(PatternSource::Estimated));
+    assert_eq!(withdrawn[0].3, ["style/mono-heavy"]);
+    assert_ne!(
+        sources::checked_value(&db, "beatmap_tag_generation")?,
+        generation
+    );
+    Ok(())
+}
+
+#[test]
+fn installed_analysis_shares_verified_modes_and_never_classifies_a_changed_file() -> Test {
+    let root = tempdir()?;
+    let game = root.path().join("stable");
+    let songs = game.join("Songs");
+    fs::create_dir_all(&songs)?;
+    let profile = Profile::open(root.path())?;
+    profile.add(Installation::Stable(&game, None))?;
+    let tagged = map(3, 1);
+    let hash = format!("{:x}", md5::compute(&tagged));
+    fs::write(songs.join("tagged.osu"), tagged)?;
+    fs::write(songs.join("changed.osu"), map(2, 2))?;
+    profile.refresh_beatmaps()?;
+    fs::remove_file(songs.join("tagged.osu"))?;
+    fs::write(songs.join("changed.osu"), drum_map())?;
+    let db = profile.catalog_connection()?;
+    cache::initialize(&db)?;
+    db.execute(
+        "INSERT INTO pattern_community VALUES(?1,?2,NULL,'style/chordjack')",
+        params![hash, community::UPDATED + 1],
+    )?;
+    assert!(!profile.analyze_beatmaps(|_, _| false)?);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM pattern_estimates", [], |r| r
+            .get::<_, u32>(0))?,
+        0
+    );
+    score(
+        &Connection::open(profile.database())?,
+        "mania",
+        &hash,
+        3,
+        "stable",
+    )?;
+    let report = profile.cached_pattern_tags()?;
+    assert_eq!(report.items.len(), 1);
+    assert_eq!(report.items[0].mode, 3);
+    assert_eq!(report.items[0].source, PatternSource::Community);
+    assert_eq!(report.items[0].tags, ["style/chordjack"]);
+    Ok(())
+}
+
+#[test]
+fn cancelled_community_snapshot_rolls_back_rows_and_generation_together() -> Test {
+    let mut db = Connection::open_in_memory()?;
+    cache::initialize(&db)?;
+    let rows = (0..1025).map(|i| (format!("{i:032x}"), "skillset/jumps".to_owned()));
+    let mut polls = 0;
+    assert!(cache::save_snapshot(
+        &mut db,
+        community::UPDATED + 1,
+        rows,
+        || {
+            polls += 1;
+            polls == 2
+        }
+    )?);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM pattern_community", [], |row| row
+            .get::<_, u32>(0))?,
+        0
+    );
+    assert_eq!(sources::checked_value(&db, "beatmap_tag_generation")?, None);
     Ok(())
 }

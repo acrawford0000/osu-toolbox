@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     Collection,
+    BeatmapStats,
     ComparisonPanel,
     ComparisonRow,
     SplitCollection,
@@ -171,4 +172,20 @@
       {:else}<Note>Save a suggestion to keep it here.</Note>{/if}
     {/snippet}
   </SplitCollection>
+</Panel>
+<Panel title="Difficulty details" icon="Layers">
+  <BeatmapStats
+    revision="example"
+    load={async () => ({
+      mode: 0,
+      cs: 4,
+      ar: 9.3,
+      hp: 6,
+      od: 8,
+      bpmMin: 142,
+      bpmMax: 180,
+      stars: 5.42,
+      ssPp: 244.7,
+    })}
+  />
 </Panel>

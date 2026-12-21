@@ -84,12 +84,14 @@ static partial class Fixtures
             w.Write(BinaryPrimitives.ReverseEndianness(~crc));
         }
 
-        w.Write(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
-        var header = new byte[13];
-        BinaryPrimitives.WriteInt32BigEndian(header, width);
-        BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), height);
-        header[8] = 8; // 8-bit grayscale, no interlacing.
-        Chunk("IHDR"u8, header);
+        w.Write(Convert.FromHexString("89504E470D0A1A0A"));
+        Chunk("IHDR"u8, Media(fields =>
+        {
+            fields.Write(BinaryPrimitives.ReverseEndianness(width));
+            fields.Write(BinaryPrimitives.ReverseEndianness(height));
+            fields.Write((byte)8);
+            fields.Write(0u); // Grayscale, standard compression and filtering, no interlace.
+        }));
         using var pixels = new MemoryStream();
         using (var zlib = new ZLibStream(pixels, CompressionLevel.Fastest, leaveOpen: true))
         {

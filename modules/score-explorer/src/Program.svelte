@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, untrack, setContext } from 'svelte';
   import {
     AppShell,
     playback,
@@ -25,13 +25,16 @@
   import Results from './Results.svelte';
   let {
     library,
+    watchReplay,
     visible = true,
     backToToolbox,
   }: {
     library?: Desktop;
+    watchReplay?: (id: string, online?: boolean) => void;
     visible?: boolean;
     backToToolbox?: string;
   } = $props();
+  setContext('score-replay-viewer', () => watchReplay);
   const session = new LibrarySession(
     untrack(() => library),
     () => visible,

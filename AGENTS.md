@@ -18,6 +18,10 @@ The main agent owns integration and delegates only bounded edits with explicit f
 3. Until selection, limit work to research, planning and isolated mockup artifacts. Do not run `pnpm new-program`, change product code or delegate implementation. If rendering fails, report the blocker and keep the decision open. On resumption, honor an existing explicit choice for the same scope. If none exists, present the options and wait.
 4. Record the user's choice, any agreed changes and a reference to the selected mockup under `docs/` before coding. Implement that direction. Have `visual_design_reviewer` compare the rendered result with the selected mockup in both hosts before delivery. Resolve material discrepancies and report any unverified views.
 
+## Leave an app guide for the next agent
+
+Maintain a linked `docs/<app-id>.md` for each app. Read it before changing behavior. Update it with material workflow, storage, calculation, compatibility or dependency changes. Follow the [app documentation checklist](docs/new-program.md#maintain-the-app-guide). Record the exact reference version and commit, evidence, deliberate deviations, remaining gaps and an update procedure for ports. Keep personal data and external source checkouts out of the repo.
+
 ## Find code before writing it
 
 On every Rust plan, change or resumption read [BACKEND.md](BACKEND.md) and run `pnpm capability <terms>`. Search names, synonyms, types, tests and callers. Reuse or extend an owner. When a gap remains and research is allowed, search GitHub and crates.io before designing a replacement. Document the API or gap and evaluation in the task. Consult `backend_reviewer` on every new program, backend migration or shared Rust API change. Require its independent Rust skill review after importing code, in addition to project review. Register real capabilities in Cargo metadata and update [TODO.md](TODO.md).

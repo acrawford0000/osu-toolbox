@@ -1,5 +1,5 @@
 //! Gameplay tags belong to the original difficulty. Score mods and conversions
-//! never create new tag records. Only the played revision set comes from history.
+//! never create new tag records. The installed catalog needs no score history.
 mod cache;
 mod community;
 #[cfg(test)]
@@ -7,8 +7,12 @@ mod tests;
 
 use crate::{Error, Profile, collections::sql, library, maps, scan, sources};
 use rayon::prelude::*;
+use rusqlite::Connection;
 use serde::Serialize;
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::PathBuf,
+};
 
 /// Origin of every tag in one [PatternTag].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -72,8 +76,11 @@ type Revisions = BTreeMap<String, Revision>;
 
 impl Revision {
     fn converted(&self) -> bool {
-        self.native
-            .is_some_and(|mode| self.played & (1 << mode) == 0)
+        // Installed maps have no play filter. Only score queries exclude conversions.
+        self.played != 0
+            && self
+                .native
+                .is_some_and(|mode| self.played & (1 << mode) == 0)
     }
 
     fn needs_file(&self) -> bool {
@@ -98,6 +105,24 @@ impl Revision {
             self.changed = Some(PatternSource::Estimated);
         }
     }
+}
+
+/// Visit every installed revision in title and hash order on the caller's snapshot.
+pub(super) fn visit_installed(
+    db: &Connection,
+    mut visit: impl FnMut(&str, Option<u8>, Option<PatternSource>, &[String]) -> Result<(), Error>,
+) -> Result<(), Error> {
+    cache::installed(db, None, |hash, record| {
+        match (record.community, record.estimate) {
+            (Some((_, tags)), _) if !tags.is_empty() => {
+                visit(hash, record.native, Some(PatternSource::Community), &tags)
+            }
+            (_, Some(tags)) if !tags.is_empty() => {
+                visit(hash, record.native, Some(PatternSource::Estimated), &tags)
+            }
+            _ => visit(hash, record.native, None, &[]),
+        }
+    })
 }
 
 // Mirror the worker's canonical scores and verified SHA projection. Avoid
@@ -269,7 +294,9 @@ impl Profile {
         cache::initialize(&cache)?;
         cache::load(Some(&cache), &mut revisions)?;
         let files = self.read_published(false)?;
-        if community::refresh(&files, &mut revisions, || progress(unresolved, total))? {
+        if community::refresh(&files, community::Scope::Played(&mut revisions), || {
+            progress(unresolved, total)
+        })? {
             report.cancelled = true;
             return Ok(report);
         }
@@ -277,15 +304,16 @@ impl Profile {
         // snapshot before the first batch so WAL checkpoints can still run.
         files.execute_batch("COMMIT").map_err(sql)?;
         self.check_folders()?;
-        cache::save(&mut cache, revisions.iter())?;
+        cache::save(
+            &mut cache,
+            revisions.iter().map(|(hash, entry)| (hash.as_str(), entry)),
+        )?;
 
         let mut pending: Vec<_> = revisions
             .iter_mut()
             .filter(|(_, entry)| entry.needs_file())
+            .map(|(hash, entry)| (hash.as_str(), entry))
             .collect();
-        for (_, entry) in &mut pending {
-            entry.changed = None;
-        }
         let mut done = total - pending.len();
         if progress(done, total) {
             report.cancelled = true;
@@ -311,46 +339,175 @@ impl Profile {
             return report.finish(revisions);
         }
         let control = scan::Controller::default();
-        let session = scan::Session::new(&control)?;
-        let mut remaining = 32_u64 << 30;
+        let mut analysis = Analysis::new(self, &control, indexes, cache)?;
+        if analysis.run(&mut pending, |n| {
+            done += n;
+            progress(done, total)
+        })? {
+            report.cancelled = true;
+            return Ok(report);
+        }
+        report.finish(revisions)
+    }
+
+    /// Analyze the published beatmap catalog without loading score history.
+    ///
+    /// Run on a blocking worker. The callback receives (processed, total) and
+    /// can return true to cancel. The result is true if cancelled. Completed
+    /// batches remain available to other apps and to [Self::pattern_tags].
+    ///
+    /// # Errors
+    /// Returns [Error::Busy] for a conflicting writer. Also reports an unpublished
+    /// or inaccessible catalog, changed folder grants and exceeded work limits.
+    ///
+    /// # Examples
+    /// ```
+    /// # fn example(profile: &score_engine::Profile) -> Result<(), score_engine::Error> {
+    /// let cancelled = profile.analyze_beatmaps(|_, _| false)?;
+    /// assert!(!cancelled);
+    /// # Ok(()) }
+    /// ```
+    pub fn analyze_beatmaps(
+        &self,
+        mut progress: impl FnMut(usize, usize) -> bool,
+    ) -> Result<bool, Error> {
+        self.check_folders()?;
+        let _job = self.writer()?;
+        let _publisher = self.catalog_writer()?;
+        self.check_folders()?;
+        let files = self.read_published(false)?;
+        if sources::checked_value(&files, "catalog_commit")?.is_none() {
+            return Err("Refresh the beatmap catalog before analyzing maps."
+                .to_owned()
+                .into());
+        }
+        let total = files
+            .query_row("SELECT count(*) FROM catalog_revisions", [], |row| {
+                row.get::<_, u32>(0)
+            })
+            .map_err(sql)? as usize;
+        if total > maps::MAX_MAPS {
+            return Err(Error::Unmanaged);
+        }
+        let cancelled = progress(0, total);
+        if cancelled || total == 0 {
+            return Ok(cancelled);
+        }
+        files.execute_batch("COMMIT").map_err(sql)?;
+        let mut cache = self.catalog_connection()?;
+        cache::initialize(&cache)?;
+        if community::refresh(&files, community::Scope::Installed(&mut cache), || {
+            progress(0, total)
+        })? {
+            return Ok(true);
+        }
+        let control = scan::Controller::default();
+        let indexes = vec![(maps::media_roots(&files)?, files)];
+        let mut analysis = Analysis::new(self, &control, indexes, cache)?;
+        let mut after = String::new();
+        let mut done = 0;
+        let mut page = Vec::with_capacity(256);
+        while done < total {
+            self.check_folders()?;
+            page.clear();
+            cache::installed(&analysis.cache, Some(&after), |hash, record| {
+                page.push((hash.to_owned(), record));
+                Ok(())
+            })?;
+            let (last, _) = page.last().ok_or(Error::Unmanaged)?;
+            after.clone_from(last);
+            cache::save(
+                &mut analysis.cache,
+                page.iter().map(|(hash, entry)| (hash.as_str(), entry)),
+            )?;
+            let count = page.len();
+            let mut pending: Vec<_> = page
+                .iter_mut()
+                .filter(|(_, entry)| entry.needs_file())
+                .map(|(hash, entry)| (hash.as_str(), entry))
+                .collect();
+            done += count - pending.len();
+            if progress(done, total)
+                || analysis.run(&mut pending, |n| {
+                    done += n;
+                    progress(done, total)
+                })?
+            {
+                return Ok(true);
+            }
+        }
+        self.check_folders()?;
+        Ok(false)
+    }
+}
+
+struct Analysis<'a> {
+    profile: &'a Profile,
+    indexes: Vec<(HashSet<PathBuf>, Connection)>,
+    cache: Connection,
+    session: scan::Session<'a>,
+    remaining: u64,
+}
+
+impl<'a> Analysis<'a> {
+    fn new(
+        profile: &'a Profile,
+        control: &'a scan::Controller,
+        indexes: Vec<(HashSet<PathBuf>, Connection)>,
+        cache: Connection,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            profile,
+            indexes,
+            cache,
+            session: scan::Session::new(control)?,
+            remaining: 32_u64 << 30,
+        })
+    }
+
+    fn run(
+        &mut self,
+        mut rest: &mut [(&str, &mut Revision)],
+        mut progress: impl FnMut(usize) -> bool,
+    ) -> Result<bool, Error> {
         // The connection stays on this thread. Bound in-flight map bytes to
         // 16 MiB plus one checked file, independent of revision count.
-        let mut rest = pending.as_mut_slice();
         while !rest.is_empty() {
-            self.check_folders()?;
+            self.profile.check_folders()?;
             let mut batch = Vec::with_capacity(32);
-            let start = done;
-            let before = remaining;
+            let mut n = 0;
+            let before = self.remaining;
             for (hash, entry) in rest.iter_mut().take(32) {
-                for (roots, db) in &indexes {
-                    if let Some(bytes) = super::read_md5(db, roots, hash, Some(&mut remaining))? {
+                entry.changed = None;
+                for (roots, db) in &self.indexes {
+                    if let Some(bytes) =
+                        super::read_md5(db, roots, hash, Some(&mut self.remaining))?
+                    {
                         batch.push((&mut **entry, bytes));
                         break;
                     }
                 }
-                done += 1;
-                if before - remaining >= 16 << 20 {
+                n += 1;
+                if before - self.remaining >= 16 << 20 {
                     break;
                 }
             }
-            session.pool.install(|| {
+            self.session.pool.install(|| {
                 batch
                     .into_par_iter()
                     .for_each(|(entry, bytes)| entry.classify(&bytes));
             });
-            self.check_folders()?;
-            let n = done - start;
+            self.profile.check_folders()?;
             let (finished, next) = rest.split_at_mut(n);
             cache::save(
-                &mut cache,
+                &mut self.cache,
                 finished.iter().map(|(key, entry)| (*key, &**entry)),
             )?;
             rest = next;
-            if progress(done, total) {
-                report.cancelled = true;
-                return Ok(report);
+            if progress(n) {
+                return Ok(true);
             }
         }
-        report.finish(revisions)
+        Ok(false)
     }
 }

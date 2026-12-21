@@ -211,6 +211,10 @@ pub(super) fn require(
 }
 
 impl Table {
+    pub(super) fn has_field(&self, name: &str) -> bool {
+        self.fields.contains_key(name)
+    }
+
     fn target(&self, name: &str, many: bool) -> Result<u64, Error> {
         let kind = if many { Type::Links } else { Type::Link };
         require(&self.fields, name, kind)?

@@ -3,6 +3,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
 mod audio;
+pub use audio::{MAX_TRACK_BYTES, is_track};
 pub mod catalog;
 mod collections;
 mod music;
@@ -16,12 +17,14 @@ mod links;
 mod maps;
 pub mod mapsets;
 mod online_replays;
+pub use online_replays::{ReplayDownloadError, replay_from_link};
 mod player_profiles;
 mod players;
 mod recovery;
 mod replay_actions;
 mod replays;
 mod scan;
+pub use scan::BeatmapRefresh;
 mod sources;
 
 mod discovery;
@@ -38,5 +41,5 @@ pub use sources::GameSource;
 mod services;
 pub use osu_scores::{Calculator, Client};
 pub use replay_actions::Destination;
-pub use replays::LocalReplays;
+pub use replays::{LocalReplays, ReplayAttempt, ReplaySearchPage};
 pub use services::{Recovery, Service};

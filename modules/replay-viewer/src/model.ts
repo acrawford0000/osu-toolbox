@@ -1,0 +1,159 @@
+export type Frame = [time: number, x: number, y: number, keys: number];
+export type Replay = {
+  hash: string;
+  player: string;
+  mode: number;
+  mods: number;
+  rate: number;
+  accuracy: number | null;
+  misses: number;
+  combo: number;
+  score: number;
+  date: string;
+  version: number;
+  frames: Frame[];
+  lifeGraph?: [time: number, health: number][];
+  lazer?: { mods?: { acronym: string; settings?: Record<string, unknown> }[] } | null;
+};
+export type HitObject = {
+  time: number;
+  end: number;
+  x: number;
+  y: number;
+  kind: 'circle' | 'slider' | 'spinner' | 'hold';
+  ticks: number[];
+  path: [number, number][];
+  spans: number;
+  sound: number;
+  combo: boolean;
+};
+export type Beatmap = {
+  offset: number;
+  stackLeniency: number;
+  timing?: {
+    time: number;
+    beatLength: number;
+    velocity: number;
+    bank?: number;
+    volume?: number;
+    meter?: number;
+    tempoStart?: number;
+    omitFirstBarLine?: boolean;
+    kiai?: boolean;
+  }[];
+  title: string;
+  artist: string;
+  version: string;
+  creator: string;
+  source?: string;
+  mode: number;
+  cs: number;
+  ar: number;
+  od: number;
+  hp?: number;
+  sliderMultiplier?: number;
+  objects: HitObject[];
+};
+export type Skin = {
+  name: string;
+  colors: string[];
+  images: Record<string, HTMLImageElement>;
+  sounds: Record<string, AudioBuffer>;
+  flat: boolean;
+  legacy?: import('./skin-layout.ts').LegacySkin;
+  lazer?: import('./skin-layout.ts').LazerSkin;
+  density?: Record<string, number>;
+  animations?: Record<string, HTMLImageElement[]>;
+  warnings?: string[];
+};
+export type PaintView = {
+  replay: Replay;
+  second: Replay | null;
+  map: Beatmap;
+  time: number;
+  skin: Skin;
+  colors: [string, string];
+  trails: boolean;
+  showHidden: boolean;
+  showFlashlight: boolean;
+  cursorSize: number;
+};
+export function frameIndex(frames: Frame[], time: number): number {
+  let lo = 0,
+    hi = frames.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (frames[mid]![0] <= time) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
+export function sample(replay: Replay, time: number): Frame | null {
+  const frames = replay.frames;
+  const i = frameIndex(frames, time);
+  if (i < 0 || time > frames[frames.length - 1]![0]) return null;
+  const [t, x, y, k] = frames[i]!;
+  const next = frames[i + 1];
+  if (!next || time === t || replay.mode === 3 || replay.mode === 1) return frames[i]!;
+  const p = (time - t) / (next[0] - t);
+  return [time, x + (next[1] - x) * p, y + (next[2] - y) * p, k];
+}
+export type Attempt = {
+  source: 'stable' | 'lazer';
+  filename: string | null;
+  id: string;
+  hash: string;
+  mode: number;
+  player: string;
+  date: string;
+  title: string;
+  artist: string;
+  difficulty: string;
+  mods: number;
+  modsDisplay: string;
+  accuracy: number | null;
+  combo: number;
+  misses: number;
+};
+export type Loaded = { replay: Replay; beatmap: Beatmap | null };
+export type SkinFiles = Record<string, string>;
+export type InstalledSkin = {
+  id: string;
+  name: string;
+  source: 'stable' | 'lazer';
+  author?: string;
+};
+export type DropOffer = { token: number; kind: 'replay' | 'skin' | 'folder'; name: string };
+export type Search = {
+  refresh?: boolean;
+  query: string;
+  origin: string | null;
+  kind: string | null;
+  mode: number | null;
+  hash: string | null;
+  offset: number;
+};
+export type SearchPage = {
+  rows: Attempt[];
+  next: number | null;
+  unavailable: boolean;
+  indexing?: boolean;
+  revision?: number | string;
+};
+export type Viewer = {
+  online: (link?: string, scoreId?: string) => Promise<Loaded>;
+  cancel: () => Promise<void>;
+  drop: (token: number) => Promise<Loaded | null>;
+  listen: (callback: (offer: DropOffer) => void) => Promise<() => void>;
+  discard: (token: number) => Promise<void>;
+  skinDrop: (token: number) => Promise<SkinFiles>;
+  installed: () => Promise<{ skins: InstalledSkin[]; unavailable: number }>;
+  installedSkin: (id: string) => Promise<SkinFiles>;
+  search: (search: Search) => Promise<SearchPage>;
+  skin: (folder: boolean) => Promise<SkinFiles | null>;
+  open: (scoreId?: string, client?: Attempt['source']) => Promise<Loaded | null>;
+  locate: (hash: string, mode: number) => Promise<Beatmap | null>;
+  media: (hash: string, kind: 'audio' | 'background') => Promise<ArrayBuffer>;
+  waveform: (hash: string, duration: number, offset: number) => Promise<number[]>;
+  attempts: (hash?: string) => Promise<Attempt[]>;
+};

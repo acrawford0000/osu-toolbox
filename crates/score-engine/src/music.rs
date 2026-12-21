@@ -195,37 +195,61 @@ impl Profile {
     /// # Errors
     /// Rejects a competing write, storage or scan failure.
     pub fn refresh_music(&self) -> Result<MusicReport, Error> {
+        self.refresh_beatmaps_with(&scan::BeatmapRefresh::default())
+    }
+
+    /// Refresh the shared beatmap catalog on a blocking worker without importing scores.
+    ///
+    /// Pass a new [handle](crate::BeatmapRefresh) for each attempt. Cancellation
+    /// leaves the last published snapshot readable by every host.
+    ///
+    /// # Errors
+    /// Returns [`Error::Busy`] for competing jobs or a reused handle, an
+    /// [`Error::Operation`] on cancellation, or a storage, grant or scan error.
+    pub fn refresh_beatmaps_with(&self, job: &scan::BeatmapRefresh) -> Result<MusicReport, Error> {
+        let ctl = job.start()?;
         self.edit_media(|| {
             let _publisher = self.catalog_writer()?;
+            ctl.checkpoint("Preparing beatmaps", 0, 0)?;
             self.seed_catalog()?;
-            self.index_music()
+            let (report, refresh) = self.index_music(ctl)?;
+            if refresh.incomplete {
+                return Err(Error::Operation(
+                    "Lazer media indexing did not finish. The previous catalog was preserved."
+                        .into(),
+                ));
+            }
+            job.begin_publish()?;
+            self.publish_catalog(false, &refresh)?;
+            Ok(report)
         })
     }
 
-    fn index_music(&self) -> Result<MusicReport, Error> {
+    fn index_music(
+        &self,
+        ctl: &scan::Controller,
+    ) -> Result<(MusicReport, crate::catalog::Refresh), Error> {
         let mut db = library::db(self.database())?;
         let sources = sources::list(&db)?;
-        let ctl = scan::Controller::default();
-        let session = scan::Session::new(&ctl)?;
+        let session = scan::Session::new(ctl)?;
         let mut warnings = 0;
         let mut refresh = crate::catalog::Refresh::default();
         for source in sources.iter().filter(|s| s.kind == "stable") {
+            ctl.checkpoint("Checking stable collections", 0, 0)?;
             if !source.available()
-                || collections::stable(&db, Path::new(&source.root), &ctl).is_err()
+                || collections::stable(&db, Path::new(&source.root), ctl).is_err()
             {
                 refresh.keep_collections.push(source.id());
                 warnings += 1;
             }
         }
-        if replays::refresh_lazer_with_control(self.database(), &ctl, &mut refresh).is_err() {
+        ctl.checkpoint("Checking lazer libraries", 0, 0)?;
+        if replays::refresh_lazer_with_control(self.database(), ctl, &mut refresh).is_err() {
             warnings += 1;
         }
-        let map_warnings = maps::index_files(&mut db, None, false, &session)?.len();
-        // Invalid individual files are skipped by the map index. A failed
-        // source refresh, however, must never retire a complete shared index.
-        self.publish_catalog(false, &refresh)?;
-        warnings += map_warnings;
-        Ok(MusicReport { warnings })
+        ctl.checkpoint("Finding beatmaps", 0, 0)?;
+        warnings += maps::index_files(&mut db, None, false, &session)?.len();
+        Ok((MusicReport { warnings }, refresh))
     }
 
     /// Query unique songs from disk. The same seed yields the same order across pages.

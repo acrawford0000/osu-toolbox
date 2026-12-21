@@ -165,7 +165,7 @@ pub(crate) fn db(path: &Path) -> Result<Connection, String> {
     crate::downloads::schema(&c)?;
     crate::calculators::schema(&c)?;
     c.execute_batch(
-        "CREATE INDEX IF NOT EXISTS scores_map_hash_lower ON scores(lower(json_extract(data,'$.mapHash')));",
+        "CREATE INDEX IF NOT EXISTS scores_map_hash_lower ON scores(lower(json_extract(data,'$.mapHash'))); CREATE INDEX IF NOT EXISTS scores_replay_date ON scores(json_extract(data,'$.date') COLLATE BINARY DESC,id);",
     )
     .map_err(|e| e.to_string())?;
     if crate::sources::value(&c, "multi_artwork").is_none() {

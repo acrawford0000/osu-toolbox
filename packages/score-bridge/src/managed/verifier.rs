@@ -166,7 +166,7 @@ fn artwork(files: &[Asset]) -> Option<String> {
     ))
 }
 
-fn image_type(data: &[u8]) -> Option<&'static str> {
+pub(super) fn image_type(data: &[u8]) -> Option<&'static str> {
     if data.len() > 3 * 1024 * 1024 {
         return None;
     }

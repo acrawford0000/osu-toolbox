@@ -10,6 +10,7 @@ use std::{
 mod parse;
 use parse::{Map, Object, Point, parse};
 mod general;
+pub use general::{valid_skin_sample, waveform};
 mod hitsounds;
 mod modes;
 #[cfg(test)]

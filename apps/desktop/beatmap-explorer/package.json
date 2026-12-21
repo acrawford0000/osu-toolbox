@@ -1,0 +1,22 @@
+{
+  "name": "@osu-toolbox/beatmap-explorer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 1424 --strictPort",
+    "build": "vite build",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@osu-toolbox/ui": "workspace:*",
+    "svelte": "catalog:",
+    "@osu-toolbox/module-beatmap-explorer": "workspace:*",
+    "@osu-toolbox/api-bridge": "workspace:*",
+    "@osu-toolbox/score-bridge": "workspace:*"
+  },
+  "devDependencies": {
+    "vite": "catalog:",
+    "@tauri-apps/cli": "2.13.1"
+  }
+}

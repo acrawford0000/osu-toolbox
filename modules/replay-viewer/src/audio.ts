@@ -1,0 +1,180 @@
+import type { Beatmap, Replay, Skin } from './model.ts';
+import { nearby, type Finding } from './review.ts';
+import { bankName, before, drumClip, drumPresses, drumSampleNames, timingAt } from './drum.ts';
+
+export class Soundtrack {
+  private track?: HTMLAudioElement;
+  private url?: string;
+  private output?: AudioContext;
+  private gain?: GainNode;
+  private songSource?: MediaElementAudioSourceNode;
+  private capture?: MediaStreamAudioDestinationNode;
+  private sounds = new Set<AudioScheduledSourceNode>();
+  private drumVoices = [new Set<AudioScheduledSourceNode>(), new Set<AudioScheduledSourceNode>()];
+  offset = 0;
+  available = false;
+  get audio() {
+    if (!this.output) {
+      this.output = new AudioContext();
+      this.gain = this.output.createGain();
+      this.gain.connect(this.output.destination);
+    }
+    return this.output;
+  }
+  record() {
+    this.capture = this.audio.createMediaStreamDestination();
+    this.gain?.connect(this.capture);
+    return this.capture.stream.getAudioTracks()[0];
+  }
+  stopRecording() {
+    if (this.capture) this.gain?.disconnect(this.capture);
+    this.capture = undefined;
+  }
+  attach(bytes: ArrayBuffer, offset: number, onfail: () => void) {
+    this.detach();
+    this.offset = offset;
+    this.url = URL.createObjectURL(new Blob([bytes]));
+    this.track = new Audio(this.url);
+    this.track.preload = 'auto';
+    this.track.onerror = () => {
+      this.available = false;
+      onfail();
+    };
+    this.track.preservesPitch = true;
+    this.songSource = this.audio.createMediaElementSource(this.track);
+    this.songSource.connect(this.gain!);
+    this.available = true;
+  }
+  volumes(master: number, music: number) {
+    if (this.gain) this.gain.gain.value = master;
+    if (this.track) this.track.volume = music;
+  }
+  async sync(time: number, rate: number, playing: boolean, force = false) {
+    const track = this.track;
+    if (playing && this.audio.state === 'suspended') void this.audio.resume().catch(() => {});
+    if (!track || !this.available) return;
+    const desired = (time + this.offset) / 1000;
+    if (!playing || desired < 0 || desired >= track.duration) {
+      if (!track.paused) track.pause();
+      return;
+    }
+    if (track.playbackRate !== rate) track.playbackRate = rate;
+    if (force || Math.abs(track.currentTime - desired) > 0.075) track.currentTime = desired;
+    if (track.paused) await track.play();
+  }
+  hits(
+    hits: Finding[],
+    from: number,
+    to: number,
+    skin: Skin,
+    volume: number,
+    replay: Replay,
+    map: Beatmap,
+  ) {
+    if (!volume || to - from > 160) return;
+    if (replay.mode === 1) {
+      const presses = drumPresses(replay);
+      let i = before(presses, from);
+      for (; i < presses.length && presses[i]!.time <= to && this.sounds.size < 24; i++) {
+        const press = presses[i]!;
+        const group = this.drumVoices[Number(press.rim)]!;
+        if (press.strong) {
+          for (const voice of group) voice.stop();
+          group.clear();
+        }
+        const timing = timingAt(map, press.time);
+        const bank = bankName(timing?.bank);
+        const clipVolume = volume * ((timing?.volume ?? 100) / 100);
+        for (const [layer, name] of drumSampleNames(press).entries()) {
+          const clip = drumClip(skin, bank, name);
+          this.hit(
+            clip,
+            clipVolume,
+            press.rim ? 1140 + 650 * layer : 150 + 105 * layer,
+            press.strong ? 0 : press.right ? 0.2 : -0.2,
+            group,
+          );
+        }
+      }
+      return;
+    }
+    let i = nearby(hits, from);
+    for (; i < hits.length && hits[i]!.time <= to && this.sounds.size < 24; i++) {
+      const { sound, time } = hits[i]!;
+      const bank = bankName(timingAt(map, time)?.bank);
+      const additions = ['whistle', 'finish', 'clap'].filter((_, bit) => sound & (2 << bit));
+      const layers =
+        skin.legacy?.layeredSounds === false && additions.length
+          ? additions
+          : ['normal', ...additions];
+      for (const layer of layers) {
+        if (this.sounds.size >= 24) break;
+        const name = '-hit' + layer;
+        const clip = skin.sounds[bank + name] ?? skin.sounds['normal' + name];
+        if (clip || layer === layers[0]) this.hit(clip, volume, sound & 10 ? 1160 : 760);
+      }
+    }
+  }
+  private hit(
+    clip: AudioBuffer | undefined,
+    volume: number,
+    frequency: number,
+    balance = 0,
+    group?: Set<AudioScheduledSourceNode>,
+  ) {
+    if (volume <= 0 || this.sounds.size >= 24) return;
+    const ctx = this.audio;
+    const gain = ctx.createGain();
+    const pan = balance ? ctx.createStereoPanner() : undefined;
+    if (pan) {
+      pan.pan.value = balance;
+      gain.connect(pan);
+      pan.connect(this.gain!);
+    } else gain.connect(this.gain!);
+    const src = clip ? ctx.createBufferSource() : ctx.createOscillator();
+    if ('buffer' in src) {
+      src.buffer = clip!;
+      gain.gain.value = volume;
+    } else {
+      src.frequency.value = frequency;
+      gain.gain.setValueAtTime(Math.max(0.002, volume * 0.25), ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.043);
+    }
+    src.connect(gain);
+    this.sounds.add(src);
+    group?.add(src);
+    src.onended = () => {
+      this.sounds.delete(src);
+      group?.delete(src);
+      src.disconnect();
+      gain.disconnect();
+      pan?.disconnect();
+    };
+    src.start();
+    if (!clip) src.stop(ctx.currentTime + 0.05);
+  }
+  silence() {
+    this.track?.pause();
+    for (const src of this.sounds) src.stop();
+    this.sounds.clear();
+    for (const group of this.drumVoices) group.clear();
+  }
+  detach() {
+    this.silence();
+    if (this.track) {
+      this.track.onerror = null;
+      this.track.removeAttribute('src');
+      this.track.load();
+    }
+    this.songSource?.disconnect();
+    this.songSource = undefined;
+    this.track = undefined;
+    if (this.url) URL.revokeObjectURL(this.url);
+    this.url = undefined;
+    this.available = false;
+  }
+  close() {
+    this.detach();
+    void this.output?.close();
+  }
+}

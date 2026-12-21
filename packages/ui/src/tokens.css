@@ -254,3 +254,9 @@
   --warning: #f7be62;
   --info: #7fbeff;
 }
+
+:root {
+  --replay-stage: #090d1f;
+  --replay-dim: #000;
+  --replay-text: #fafbff;
+}

@@ -1,0 +1,432 @@
+import { frameIndex, type HitObject, type Replay } from './model.ts';
+import { clamp, tail } from './playfield.ts';
+import { animated, skinImage } from './skin.ts';
+import { argonBall, argonCircle, importedSprite, importedTrack, isArgon } from './standard-art.ts';
+import {
+  arc,
+  at,
+  comboColor,
+  fill,
+  ink,
+  light,
+  orb,
+  pathLength,
+  sprite,
+  stroke,
+  text,
+  type Scene,
+} from './brush.ts';
+
+function head(s: Scene, o: HitObject, i: number, color: string, alpha: number) {
+  if (alpha <= 0) return;
+  const { ctx, field, skin } = s;
+  const { images } = skin;
+  const x = field.x(o.x, i),
+    y = field.y(o.y, i),
+    r = field.radius;
+  const slider = o.kind === 'slider';
+  const scale = r / 64;
+  const argon = isArgon(skin);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  const prefix = slider && images.sliderstartcircle ? 'sliderstartcircle' : 'hitcircle';
+  if (!importedSprite(s, prefix, x, y, scale, 256, { tint: color })) {
+    if (argon) argonCircle(ctx, x, y, r, color, slider);
+    else orb(s, x, y, r, color);
+  }
+  const overlay = () => importedSprite(s, prefix + 'overlay', x, y, scale, 256);
+  const above = skin.legacy?.overlayAboveNumber !== false;
+  if (!above) overlay();
+  const label = String(s.data.number[i]!);
+  const digits = [...label].map((n) =>
+    skinImage(skin, (skin.legacy?.hitCircleFont ?? 'default') + '-' + n),
+  );
+  if (digits.every((img) => img !== undefined)) {
+    const overlap = skin.legacy?.hitCircleOverlap ?? -2;
+    const maxGlyph = 256 / 0.8;
+    const units =
+      digits.reduce((sum, img) => sum + Math.min(maxGlyph, img.width), 0) -
+      (digits.length - 1) * overlap;
+    const factor = scale * 0.8;
+    let left = x - (units * factor) / 2;
+    for (const img of digits) {
+      const width = Math.min(maxGlyph, img.width);
+      importedSprite(s, '', left + (width * factor) / 2, y, factor, maxGlyph, { image: img.image });
+      left += (width - overlap) * factor;
+    }
+  } else {
+    const size = r * (argon ? 52 / 64 : Math.min(0.79, 2.1 / label.length));
+    text(ctx, label, x, y + size * 0.11, size, '#0c122791');
+    text(ctx, label, x, y + size * 0.04, size);
+  }
+  if (above) overlay();
+  ctx.restore();
+}
+
+function follow(s: Scene, o: HitObject, i: number, alpha: number) {
+  const prev = s.map.objects[i - 1];
+  if (!prev || s.data.number[i] === 1 || prev.kind === 'spinner' || o.kind === 'spinner') return;
+  const { ctx, field } = s;
+  const [a, b] = tail(prev);
+  const x = field.x(a, i - 1),
+    y = field.y(b, i - 1);
+  const dx = field.x(o.x, i) - x,
+    dy = field.y(o.y, i) - y;
+  const length = Math.hypot(dx, dy),
+    margin = field.radius * 1.25;
+  const n = Math.min(48, Math.floor((length - 2 * margin) / 12));
+  if (n < 1) return;
+  ctx.globalAlpha = alpha * 0.68;
+  for (let j = 1; j <= n; j++) {
+    const t = (margin + (j * (length - 2 * margin)) / (n + 1)) / length;
+    const px = x + t * dx,
+      py = y + t * dy;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(Math.atan2(dy, dx));
+    if (
+      !importedSprite(s, 'followpoint', 0, 0, field.radius / 64, 128, {
+        elapsed: s.time - prev.end,
+        maxHeight: 64,
+      })
+    ) {
+      if (isArgon(s.skin)) {
+        for (const offset of [-2, 1]) {
+          ctx.beginPath();
+          ctx.moveTo(offset - 1.4, -2.1);
+          ctx.lineTo(offset + 0.6, 0);
+          ctx.lineTo(offset - 1.4, 2.1);
+          stroke(ctx, offset < 0 ? '#333333' : '#fc618f', 1.2);
+        }
+      } else {
+        arc(ctx, 0, 0, 1.75);
+        fill(ctx, light);
+      }
+    }
+    ctx.restore();
+  }
+}
+
+function reverse(
+  s: Scene,
+  x: number,
+  y: number,
+  angle: number,
+  r: number,
+  color: string,
+  elapsed: number,
+) {
+  const { ctx } = s;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  const phase = (Math.max(0, elapsed) % 300) / 300;
+  const old = (s.skin.legacy?.version ?? Infinity) <= 1;
+  if (old) ctx.rotate(((1 - 2 * phase) * Math.PI) / 32);
+  if (
+    importedSprite(
+      s,
+      'reversearrow',
+      0,
+      0,
+      (r / 64) * (1 + 0.3 * (old ? 1 - phase : (1 - phase) ** 2)),
+      256,
+    )
+  ) {
+    ctx.restore();
+    return;
+  }
+  ctx.scale(r, r);
+  if (isArgon(s.skin)) {
+    const width = 40 / 64,
+      height = 20 / 64;
+    ctx.beginPath();
+    ctx.roundRect(-width / 2, -height / 2, width, height, height / 2);
+    fill(ctx, '#ffffff');
+    for (const offset of [-0.12, 0.015]) {
+      ctx.beginPath();
+      ctx.moveTo(offset - 0.025, -0.08);
+      ctx.lineTo(offset + 0.055, 0);
+      ctx.lineTo(offset - 0.025, 0.08);
+      stroke(ctx, '#151517', 0.04);
+    }
+    ctx.restore();
+    return;
+  }
+  arc(ctx, 0, 0, 0.91);
+  fill(ctx, '#142744');
+  stroke(ctx, color, 1.6 / r);
+  ctx.beginPath();
+  ctx.moveTo(-0.44, 0.21);
+  ctx.quadraticCurveTo(-0.44, -0.1, -0.21, -0.1);
+  ctx.lineTo(0.43, -0.1);
+  ctx.moveTo(0.17, -0.36);
+  ctx.lineTo(0.43, -0.1);
+  ctx.lineTo(0.17, 0.16);
+  stroke(ctx, light, 0.125);
+  ctx.restore();
+}
+
+function slider(s: Scene, o: HitObject, i: number, color: string, opacity: number) {
+  const { ctx, field, time, skin } = s;
+  const { images } = skin;
+  const r = field.radius;
+  const scale = r / 64;
+  const argon = isArgon(skin);
+  const x = (v: number) => field.x(v, i),
+    y = (v: number) => field.y(v, i);
+  const spans = Math.max(1, o.spans);
+  const phase = spans * clamp((time - o.time) / Math.max(1, o.end - o.time));
+  const span = Math.min(spans - 1, Math.floor(phase)),
+    back = span % 2 === 1;
+  const progress = back ? 1 - (phase - span) : phase - span;
+  const end = back ? 0 : 1;
+  const [tx, ty] = at(o, end);
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  if (!(images.hitcircle || argon) || !importedTrack(s, o, i, color)) {
+    ctx.beginPath();
+    ctx.moveTo(x(o.x), y(o.y));
+    for (const [a, b] of o.path) ctx.lineTo(x(a), y(b));
+    stroke(ctx, skin.legacy?.sliderBorder ?? light, 2 * r);
+    stroke(ctx, ink, r * 1.82);
+    ctx.globalAlpha *= skin.flat ? 0.42 : 0.23;
+    stroke(ctx, skin.legacy?.sliderTrack ?? color, r * 1.56);
+  }
+  ctx.globalAlpha = opacity;
+  if (time < o.end && (images.hitcircle || images.sliderendcircle)) {
+    const tail = images.sliderendcircle ? 'sliderendcircle' : 'hitcircle';
+    importedSprite(s, tail, x(tx), y(ty), scale, 256, { tint: color });
+    importedSprite(s, tail + 'overlay', x(tx), y(ty), scale, 256);
+  }
+  for (const tick of o.ticks) {
+    if (back ? tick > progress : tick < progress) continue;
+    const [a, b] = at(o, tick);
+    if (!importedSprite(s, 'sliderscorepoint', x(a), y(b), scale, 128)) {
+      if (argon) {
+        arc(ctx, x(a), y(b), 4.5 * scale);
+        fill(ctx, '#111111');
+        stroke(ctx, color, 3 * scale);
+      } else {
+        arc(ctx, x(a), y(b), r * 0.105);
+        fill(ctx, light);
+      }
+    }
+  }
+  if (span < spans - 1 && time < o.end) {
+    const [a, b] = at(o, back ? 0.05 : 0.95);
+    reverse(
+      s,
+      x(tx),
+      y(ty),
+      Math.atan2(y(b) - y(ty), x(a) - x(tx)),
+      r,
+      color,
+      time - o.time + field.preempt,
+    );
+  }
+  if (time >= o.time && time <= o.end) {
+    const [u, v] = at(o, progress);
+    const a = x(u),
+      b = y(v),
+      cursor = s.frames[0];
+    ctx.globalAlpha = 1;
+    // The ball marks map progress. The larger follow ring requires a recorded
+    // held key close to the ball and does not assert a judgement.
+    if (cursor && cursor[3] & 15 && Math.hypot(cursor[1] - a, cursor[2] - b) <= r * 2.4) {
+      if (!importedSprite(s, 'sliderfollowcircle', a, b, scale, 384, { elapsed: time - o.time })) {
+        arc(ctx, a, b, r * 2.4);
+        fill(ctx, '#d0f9ff21');
+        stroke(ctx, '#e4faffba', 1.7);
+      }
+    }
+    const [px, py] = at(
+      o,
+      progress > 0.999 ? Math.max(0, progress - 0.001) : Math.min(1, progress + 0.001),
+    );
+    const orientation = Math.atan2(y(py) - b, x(px) - a) + (progress > 0.999 ? Math.PI : 0);
+    const frames = skin.animations?.sliderb;
+    // Use the native velocity-based frame interval for balls with numbered frames.
+    const speed = (pathLength(o) * spans) / Math.max(1, o.end - o.time);
+    const delay = (Math.max(1, 0.15 / Math.max(1e-6, speed)) * 1000) / 60;
+    const ball = frames?.length
+      ? frames[Math.floor((time - o.time) / delay) % frames.length]
+      : (images.sliderb ?? images.sliderb0);
+    if (ball) {
+      importedSprite(s, 'sliderb-nd', a, b, scale, 384, { tint: '#050505' });
+      ctx.save();
+      ctx.translate(a, b);
+      ctx.rotate(orientation + (back ? Math.PI : 0));
+      if (back && (skin.legacy?.sliderBallFlip ?? true)) ctx.scale(-1, 1);
+      importedSprite(s, 'sliderb', 0, 0, scale, 384, {
+        image: ball,
+        tint: skin.legacy?.sliderBallTint ? color : skin.legacy?.sliderBall,
+      });
+      ctx.restore();
+      ctx.globalCompositeOperation = 'lighter';
+      importedSprite(s, 'sliderb-spec', a, b, scale, 384);
+    } else {
+      if (argon) argonBall(ctx, a, b, r, color, orientation + (back ? Math.PI : 0));
+      else {
+        orb(s, a, b, r * 0.84, color);
+        arc(ctx, a, b, r * 0.49);
+        stroke(ctx, light, r * 0.09);
+      }
+    }
+  }
+  ctx.restore();
+}
+
+type Rotation = { first: number; angles: Float32Array };
+const spinnerAngles = new WeakMap<Replay, WeakMap<HitObject, Rotation>>();
+
+function spinAngle(s: Scene, o: HitObject) {
+  let map = spinnerAngles.get(s.replay);
+  if (!map) {
+    map = new WeakMap();
+    spinnerAngles.set(s.replay, map);
+  }
+  let cached = map.get(o);
+  const { frames } = s.replay;
+  if (!cached) {
+    const first = Math.max(0, frameIndex(frames, o.time));
+    const last = Math.min(first + 32768, frameIndex(frames, o.end));
+    const angles = new Float32Array(Math.max(1, last - first + 1));
+    let previous: number | undefined;
+    let rotation = 0;
+    for (let i = first; i <= last; i++) {
+      const frame = frames[i]!;
+      const x = frame[1] - 256,
+        y = frame[2] - 192;
+      const angle = Math.atan2(y, x);
+      if (frame[3] & 15 && Math.hypot(x, y) > 4) {
+        if (previous !== undefined)
+          rotation += Math.atan2(Math.sin(angle - previous), Math.cos(angle - previous));
+        previous = angle;
+      } else previous = undefined;
+      angles[i - first] = rotation;
+    }
+    cached = { first, angles };
+    map.set(o, cached);
+  }
+  return cached.angles[
+    clamp(frameIndex(frames, s.time) - cached.first, 0, cached.angles.length - 1)
+  ]!;
+}
+
+function legacySpinner(s: Scene, o: HitObject, phase: number) {
+  const { ctx, skin } = s;
+  const background = skin.images['spinner-background'];
+  const top = skin.images['spinner-top'];
+  const disc = skin.images['spinner-circle'];
+  if (!background && !top && !disc) return false;
+  const angle = spinAngle(s, o);
+  // Layer order and texture scale follow lazer's old and new style spinners.
+  // The viewer has replay angles but no reconstructed spinner judgement.
+  const scale = 1 / 1.6;
+  const draw = (key: string, rotation = 0, multiplier = 1) => {
+    ctx.save();
+    ctx.rotate(rotation);
+    importedSprite(s, key, 0, 0, scale * multiplier, 1024);
+    ctx.restore();
+  };
+  if (background || !top) {
+    importedSprite(s, 'spinner-background', 0, 0, scale, 1024, { tint: '#646464' });
+    draw('spinner-circle', angle);
+  } else {
+    const middle = skin.images['spinner-middle2'];
+    const turn = angle * (middle ? 0.5 : 1);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha *= Math.min(0.35, Math.abs(angle) / (Math.PI * 50));
+    importedSprite(s, 'spinner-glow', 0, 0, scale, 1024, { tint: '#0397ff' });
+    ctx.restore();
+    draw('spinner-bottom', turn / 3);
+    draw('spinner-top', turn);
+    draw('spinner-middle2', angle);
+    draw('spinner-middle');
+  }
+  if (!s.hidden) draw('spinner-approachcircle', 0, 1.86 * (1 - phase));
+  return true;
+}
+
+function spinner(s: Scene, o: HitObject, color: string, alpha: number) {
+  const { ctx, skin, time } = s;
+  const cursor = s.frames[0];
+  const phase = clamp((time - o.time) / Math.max(1, o.end - o.time));
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(256, 192);
+  if (legacySpinner(s, o, phase)) {
+    ctx.restore();
+    return;
+  }
+  if (!sprite(ctx, skin.images['spinner-circle'], 0, 0, 276)) {
+    arc(ctx, 0, 0, 134);
+    fill(ctx, '#0b182d9c');
+    stroke(ctx, '#ffffff40', 4);
+  }
+  ctx.beginPath();
+  ctx.arc(0, 0, 134, -Math.PI / 2, Math.PI * (1.5 - 2 * phase));
+  stroke(ctx, color, 5);
+  if (!s.hidden) {
+    arc(ctx, 0, 0, 126 - 96 * phase);
+    stroke(ctx, '#ffffff91', 1.5);
+  }
+  text(ctx, 'SPIN', 0, 0, 17);
+  if (cursor) {
+    ctx.rotate(Math.atan2(cursor[2] - 192, cursor[1] - 256));
+    arc(ctx, 134, 0, 6);
+    fill(ctx, light);
+  }
+  ctx.restore();
+}
+
+export function standard(s: Scene) {
+  const { ctx, data, map, time, field, hidden, skin } = s;
+  const { preempt, radius } = field;
+  const imported = !!skin.legacy || isArgon(skin);
+  const fadeInTime = 400 * Math.min(1, preempt / 450);
+  const decay = imported ? 240 : 175;
+  const visible = data.visible(time - decay, time + preempt);
+  for (const i of visible) {
+    const o = map.objects[i]!;
+    const until = o.time - time;
+    const fadeIn = clamp(
+      (preempt - until) /
+        (hidden ? 0.4 * preempt : imported ? fadeInTime : Math.min(400, preempt * 0.85)),
+    );
+    const fadeOut = clamp(1 + (o.end - time) / decay);
+    const alpha = fadeIn * fadeOut;
+    const color = comboColor(s, i);
+    if (o.kind === 'spinner') {
+      spinner(s, o, color, alpha);
+      continue;
+    }
+    if (!hidden) follow(s, o, i, alpha * clamp(1 + until / decay));
+    if (o.kind === 'slider') {
+      const body = hidden ? clamp((o.end - time) / (o.end - o.time + preempt * 0.6)) : 1;
+      slider(s, o, i, color, alpha * body);
+    }
+    const headOpacity = hidden ? clamp((until / preempt - 0.3) / 0.3) : clamp(1 + until / decay);
+    head(s, o, i, color, fadeIn * headOpacity);
+  }
+
+  // Approach circles draw over subsequent notes, even in tight stacks.
+  for (const i of visible) {
+    const o = map.objects[i]!;
+    if ((hidden && i !== 0) || o.kind === 'spinner' || o.time < time) continue;
+    const remaining = (o.time - time) / preempt;
+    const x = field.x(o.x, i),
+      y = field.y(o.y, i),
+      r = radius * (1 + 3 * remaining);
+    ctx.globalAlpha = imported
+      ? 0.9 * clamp((time - (o.time - preempt)) / Math.min(preempt, fadeInTime * 2))
+      : 0.79 * clamp((1 - remaining) * 2);
+    if (!importedSprite(s, 'approachcircle', x, y, r / 64, 256, { tint: comboColor(s, i) })) {
+      arc(ctx, x, y, r);
+      stroke(ctx, comboColor(s, i), isArgon(skin) ? radius * 0.055 : 1.9);
+    }
+  }
+  ctx.globalAlpha = 1;
+}

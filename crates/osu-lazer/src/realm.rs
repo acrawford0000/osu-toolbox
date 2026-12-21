@@ -11,6 +11,7 @@ pub(crate) mod mapsets;
 mod node;
 mod schema;
 mod score;
+pub(crate) mod skins;
 mod strings;
 mod tree;
 use strings::Strings;

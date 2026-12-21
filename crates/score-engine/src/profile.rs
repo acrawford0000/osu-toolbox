@@ -189,6 +189,7 @@ pub struct Profile {
     pub(super) downloads: Arc<downloads::Controller>,
     pub(super) online: online_replays::Service,
     pub(super) exports: replay_actions::ReplayActions,
+    pub(super) replay_folders: Arc<Mutex<crate::replays::ReplayFolders>>,
     writer: Mutex<()>,
     // Keep a writable connection open until *after* all background work and
     // read-only projections finish. The last SQLite close must be able to
@@ -242,6 +243,7 @@ impl Profile {
             calculations: Arc::default(),
             online: Default::default(),
             exports: Default::default(),
+            replay_folders: Arc::default(),
             writer: Mutex::new(()),
             anchor: Mutex::new(db),
             private_lock: lock,

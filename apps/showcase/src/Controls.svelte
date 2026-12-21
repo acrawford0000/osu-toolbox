@@ -4,6 +4,7 @@
     Button,
     Dialog,
     Field,
+    SearchField,
     Icon,
     Layout,
     Note,
@@ -103,10 +104,9 @@
   </Layout>
 </Panel>
 <Panel title="Component index" icon="Table2">
-  <Field
+  <SearchField
     label="Filter components"
     bind:ref={search}
-    type="search"
     placeholder="Search by name, role or guidance"
     bind:value={query}
   />

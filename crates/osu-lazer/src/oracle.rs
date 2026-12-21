@@ -144,7 +144,14 @@ fn native_matches_reference() {
     if let Some(root) = env::var_os("OSU_TOOLBOX_LAZER_FIXTURE") {
         compare(Path::new(&root));
     } else {
-        for scenario in ["scores", "empty", "sha-only", "refresh-4"] {
+        for scenario in [
+            "scores",
+            "empty",
+            "sha-only",
+            "refresh-4",
+            "set-links",
+            "set-pending",
+        ] {
             compare(common::fixture(scenario).path());
         }
     }

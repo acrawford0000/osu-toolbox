@@ -123,9 +123,18 @@ impl<F: FnMut() -> bool> Columns<'_, F> {
     }
 
     pub(super) fn file_keys(&mut self, lists: &Node, i: usize) -> Result<Vec<u64>, Error> {
+        self.bounded_file_keys(lists, i, 100_000)
+    }
+
+    pub(super) fn bounded_file_keys(
+        &mut self,
+        lists: &Node,
+        i: usize,
+        max: usize,
+    ) -> Result<Vec<u64>, Error> {
         let list = self.r.list(lists.get(i)?, super::ListType::Links)?;
         let len = list.len()?;
-        if len > 100_000 {
+        if len > max {
             return Err(Error::Limit);
         }
         let mut keys = Vec::with_capacity(len);

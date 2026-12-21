@@ -3,6 +3,7 @@ export { Badge, type BadgeVariant } from './components/ui/badge';
 export * as Table from './components/ui/table';
 export { default as Dialog } from './components/Dialog.svelte';
 export { default as Field } from './components/Field.svelte';
+export { default as SearchField } from './components/SearchField.svelte';
 export { default as Icon, type IconName } from './components/Icon.svelte';
 export { default as AppShell, setShellNotice } from './components/AppShell.svelte';
 export { default as NavItem } from './components/NavItem.svelte';
@@ -18,6 +19,11 @@ export { default as Welcome } from './components/Welcome.svelte';
 export { default as Swatches } from './components/Swatches.svelte';
 export { default as Select } from './components/Select.svelte';
 export { default as Metrics } from './components/Metrics.svelte';
+export {
+  default as BeatmapStats,
+  type BeatmapDetails,
+  type ReadBeatmapDetails,
+} from './components/BeatmapStats.svelte';
 export { default as Brand } from './components/Brand.svelte';
 export { default as ToolCard } from './components/ToolCard.svelte';
 export { default as RangeField } from './components/RangeField.svelte';
@@ -46,3 +52,5 @@ export { default as ComparisonPanel } from './components/ComparisonPanel.svelte'
 export { default as ComparisonRow } from './components/ComparisonRow.svelte';
 export { default as SplitCollection } from './components/SplitCollection.svelte';
 export { default as MediaRow } from './components/MediaRow.svelte';
+export { default as MediaControl } from './components/MediaControl.svelte';
+export { default as ReplayWorkspace } from './components/ReplayWorkspace.svelte';

@@ -1,5 +1,7 @@
 # Compare synthetic mapsets against Mapset Verifier 2.2.0
 
+This directory contains Toolbox’s fixture generator, comparison driver and report script. Keep the upstream checkout, build products and generated reports outside the repo. The [maintenance guide](../../docs/mapset-verifier-maintenance.md) records version exceptions and the procedure for evaluating a newer release.
+
 This developer probe uses the [pinned C# checks](https://github.com/Naxesss/MapsetVerifier/tree/73662af6a97e44a1c68c808d063b69a670138a48) directly. It runs the linked checks assembly in a console process. It generates all inputs locally and accepts no map paths. The desktop apps never load the probe, the .NET runtime or the upstream source.
 
 Use a clean checkout of that revision, .NET 10, Node and the workspace Rust toolchain. In PowerShell 7.4 or newer, set `$env:VERIFIER_SOURCE` to the checkout, then run from the Toolbox repository. Building the reference needs the upstream NuGet packages. The comparisons themselves run offline.

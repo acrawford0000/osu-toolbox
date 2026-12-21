@@ -20,12 +20,21 @@ pub fn shared_home(home: &Path) -> PathBuf {
 
 fn root(home: &Path, development: bool) -> PathBuf {
     match home.file_name().and_then(|v| v.to_str()) {
-        Some(id) if SCORE_HOSTS.contains(&id) || id == "dev.acrawford.osu-toolbox.chart" => home
-            .with_file_name(if development {
+        Some(id)
+            if SCORE_HOSTS.contains(&id)
+                || matches!(
+                    id,
+                    "dev.acrawford.osu-toolbox.chart"
+                        | "dev.acrawford.osu-toolbox.beatmap-explorer"
+                        | "dev.acrawford.osu-toolbox.replay-viewer"
+                ) =>
+        {
+            home.with_file_name(if development {
                 "dev.acrawford.osu-toolbox.development"
             } else {
                 "dev.acrawford.osu-toolbox.folders"
-            }),
+            })
+        }
         _ => home.join("folders"),
     }
 }
@@ -69,6 +78,8 @@ mod tests {
             SCORE_HOSTS[0],
             SCORE_HOSTS[1],
             "dev.acrawford.osu-toolbox.chart",
+            "dev.acrawford.osu-toolbox.beatmap-explorer",
+            "dev.acrawford.osu-toolbox.replay-viewer",
         ] {
             assert_eq!(root(&home.join(id), false), suite);
             assert!(prior_homes(&root(&home.join(id), true)).is_empty());

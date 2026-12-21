@@ -5,7 +5,20 @@ use osu_media::{relative_asset, safe_file};
 use rusqlite::{Connection, OpenFlags, params};
 use std::path::{Path, PathBuf};
 
-const MAX_TRACK_BYTES: usize = 32 << 20;
+/// Maximum compressed track size accepted for native song playback.
+pub const MAX_TRACK_BYTES: usize = 32 << 20;
+
+/// Check a candidate song's size and file signature, including extensionless lazer media.
+#[must_use]
+pub fn is_track(bytes: &[u8]) -> bool {
+    bytes.len() <= MAX_TRACK_BYTES
+        && (bytes.starts_with(b"ID3")
+            || bytes.starts_with(b"OggS")
+            || bytes.starts_with(b"fLaC")
+            || matches!(bytes, [0xff, sync, ..] if sync & 0xe0 == 0xe0)
+            || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE"))
+            || bytes.get(4..12) == Some(b"ftypM4A "))
+}
 
 impl crate::Profile {
     /// Read a selected play's local track without disclosing its storage path.
@@ -49,13 +62,7 @@ impl crate::Profile {
         let bytes = osu_media::read_file(path, MAX_TRACK_BYTES)?;
         // Lazer stores files by hash without an extension. An untrusted map's
         // audio reference alone must not turn a file into a media response.
-        if bytes.starts_with(b"ID3")
-            || bytes.starts_with(b"OggS")
-            || bytes.starts_with(b"fLaC")
-            || matches!(bytes.as_slice(), [0xff, sync, ..] if sync & 0xe0 == 0xe0)
-            || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE"))
-            || bytes.get(4..12) == Some(b"ftypM4A ")
-        {
+        if is_track(&bytes) {
             Ok(Some(bytes))
         } else {
             Err(crate::Error::Operation("Unrecognized audio file".into()))

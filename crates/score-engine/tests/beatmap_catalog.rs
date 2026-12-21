@@ -17,6 +17,36 @@ fn song(root: &Path, difficulty: &str) -> Result<String, Box<dyn Error>> {
 }
 
 #[test]
+fn beatmap_details_requires_live_exact_bytes_even_after_a_cache_hit() -> Test {
+    let tmp = tempdir()?;
+    let root = tmp.path();
+    let stable = root.join("stable");
+    let songs = stable.join("Songs");
+    fs::create_dir_all(&songs)?;
+    let path = songs.join("Example.osu");
+    let map = b"osu file format v14\n\n[Metadata]\nTitle:Example\nVersion:Easy\n\n[Difficulty]\nCircleSize:3\n\n[TimingPoints]\n0,500,4,0,0,100,1,0\n\n[HitObjects]\n64,192,500,1,0\n320,192,875,1,0\n192,192,1250,1,0\n";
+    fs::write(&path, map)?;
+    let revision = format!("{:x}", md5::compute(map));
+    let shared = root.join("folders");
+    let first = Profile::open_shared(&root.join("first"), &shared)?;
+    let peer = Profile::open_shared(&root.join("second"), &shared)?;
+    first.add(Installation::Stable(&stable, None))?;
+    assert_eq!(first.refresh_beatmaps()?.warnings, 0);
+
+    let details = first.beatmap_details(&revision)?.ok_or("missing details")?;
+    assert_eq!(details.cs, 3.0);
+    assert_eq!(details.bpm_min, Some(120.0));
+    assert_eq!(peer.beatmap_details(&revision)?, Some(details));
+    assert!(details.ss_pp.is_some_and(|pp| pp > 0.0));
+    assert!(peer.beatmap_details("invalid revision").is_err());
+
+    fs::write(&path, [&map[..], b"\n// Different revision\n"].concat())?;
+    assert!(peer.beatmap_details(&revision)?.is_none());
+    assert_eq!(peer.play_count()?, 0);
+    Ok(())
+}
+
+#[test]
 fn shared_pages_and_audio_work_without_importing_another_hosts_scores() -> Test {
     let tmp = tempdir()?;
     let root = tmp.path();

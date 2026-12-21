@@ -1,0 +1,70 @@
+import type { Beatmap, Replay, Skin } from './model.ts';
+
+export type DrumPress = {
+  time: number;
+  rim: boolean;
+  right: boolean;
+  strong: boolean;
+  key: number;
+};
+
+const drumKeys = [1, 4, 2, 8] as const;
+// ppy/osu TaikoReplayFrame maps Left1, Left2, Right1 and Right2 to
+// left centre, right centre, left rim and right rim respectively.
+const presses = new WeakMap<Replay, DrumPress[]>();
+export function drumPresses(replay: Replay) {
+  const cached = presses.get(replay);
+  if (cached) return cached;
+  const result: DrumPress[] = [];
+  let previous = 0;
+  for (const [time, , , state] of replay.frames) {
+    const rising = state & ~previous;
+    previous = state;
+    for (const [key, mask] of drumKeys.entries()) {
+      if (!(rising & mask)) continue;
+      const rim = key > 1;
+      const right = key % 2 === 1;
+      const last = result.at(-1);
+      const strong = !!last && time - last.time <= 30 && rim === last.rim && right !== last.right;
+      result.push({ time, rim, right, strong, key });
+    }
+  }
+  presses.set(replay, result);
+  return result;
+}
+
+export function before<T extends { time: number }>(values: readonly T[], time: number) {
+  let lo = 0;
+  let hi = values.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (values[mid]!.time <= time) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+export function drumSampleNames(press: DrumPress) {
+  const base = press.rim ? 'hitclap' : 'hitnormal';
+  return press.strong ? [base, press.rim ? 'hitwhistle' : 'hitfinish'] : [base];
+}
+
+export function timingAt(map: Beatmap, time: number) {
+  const timing = map.timing ?? [];
+  return timing[Math.max(0, before(timing, time) - 1)];
+}
+
+export function bankName(bank?: number) {
+  return bank === 2 ? 'soft' : bank === 3 ? 'drum' : 'normal';
+}
+
+export function taikoWindows(od: number) {
+  const great = Math.floor(50 - 3 * od) - 0.5;
+  const ok = Math.floor(od <= 5 ? 120 - 8 * od : 110 - 6 * od) - 0.5;
+  return { great, ok };
+}
+
+export function drumClip(skin: Skin, bank: string, sample: string) {
+  const { sounds } = skin;
+  return sounds['taiko-' + bank + '-' + sample] ?? sounds['taiko-normal-' + sample];
+}

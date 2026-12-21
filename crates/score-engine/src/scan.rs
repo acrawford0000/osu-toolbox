@@ -10,7 +10,7 @@ use rayon::ThreadPool;
 use serde::{Deserialize, Serialize};
 use std::{
     path::Path,
-    sync::{Condvar, Mutex},
+    sync::{Condvar, Mutex, MutexGuard, PoisonError},
     time::Instant,
 };
 
@@ -25,6 +25,7 @@ pub enum Phase {
     Paused,
     Cancelling,
     Interrupted,
+    Publishing,
 }
 
 #[derive(Deserialize)]
@@ -35,7 +36,7 @@ pub enum Action {
     Cancel,
 }
 
-#[derive(Default, Clone, Serialize)]
+#[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
     pub phase: Phase,
@@ -47,12 +48,85 @@ pub struct Progress {
     pub workers: usize,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Controller {
     status: Mutex<Progress>,
     wake: Condvar,
     #[cfg(test)]
     cancel_at: Option<(&'static str, usize)>,
+}
+
+/// Progress and cancellation for one media refresh, independent of score imports.
+///
+/// Create a fresh handle for each [refresh](crate::Profile::refresh_beatmaps_with).
+/// A cancellation requested before the worker starts is honored too.
+///
+/// # Examples
+/// ```
+/// use score_engine::BeatmapRefresh;
+///
+/// let refresh = BeatmapRefresh::default();
+/// refresh.cancel();
+/// assert!(refresh.is_cancelled());
+/// ```
+#[derive(Debug, Default)]
+pub struct BeatmapRefresh(Controller);
+
+impl BeatmapRefresh {
+    fn status(&self) -> MutexGuard<'_, Progress> {
+        self.0.status.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Stop at the next checkpoint. Once publication begins it runs atomically.
+    pub fn cancel(&self) {
+        let mut status = self.status();
+        if matches!(status.phase, Phase::Idle | Phase::Running) {
+            status.phase = Phase::Cancelling;
+        }
+    }
+
+    /// Whether a cancellation request was accepted before publication.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.status().phase == Phase::Cancelling
+    }
+
+    /// Current stage, units processed and total units. Zero means the total is unknown.
+    #[must_use]
+    pub fn progress(&self) -> (String, usize, usize) {
+        let status = self.status();
+        (status.stage.clone(), status.processed, status.total)
+    }
+
+    pub(super) fn start(&self) -> Result<&Controller, crate::Error> {
+        let mut status = self.status();
+        match status.phase {
+            Phase::Idle => {
+                status.phase = Phase::Running;
+                status.stage = "Preparing beatmaps".into();
+                Ok(&self.0)
+            }
+            Phase::Cancelling => Err(crate::Error::Operation("import cancelled".into())),
+            Phase::Running | Phase::Paused | Phase::Interrupted | Phase::Publishing => {
+                Err(crate::Error::Busy)
+            }
+        }
+    }
+
+    pub(super) fn begin_publish(&self) -> Result<(), crate::Error> {
+        // Close cancellation under the same lock as the final check. Do not
+        // hold it during the SQLite transaction, so polling stays responsive.
+        let mut status = self.status();
+        if status.phase == Phase::Cancelling {
+            return Err(crate::Error::Operation("import cancelled".into()));
+        }
+        *status = Progress {
+            phase: Phase::Publishing,
+            stage: "Publishing beatmaps".into(),
+            ..Progress::default()
+        };
+        Ok(())
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -447,6 +521,80 @@ impl Controller {
 mod tests {
     use super::*;
     use std::{fs, sync::mpsc, thread, time::Duration};
+
+    #[test]
+    fn beatmap_refresh_cancellation_is_observed_until_publication_starts() {
+        let job = BeatmapRefresh::default();
+        let controller = job.start().unwrap();
+        controller
+            .checkpoint("Checking map revisions", 2, 5)
+            .unwrap();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                assert_eq!(job.progress(), ("Checking map revisions".into(), 2, 5));
+                job.cancel();
+            });
+        });
+        assert!(job.begin_publish().is_err());
+        assert!(job.is_cancelled());
+
+        let next = BeatmapRefresh::default();
+        next.start().unwrap();
+        next.begin_publish().unwrap();
+        next.cancel();
+        assert!(!next.is_cancelled());
+        assert_eq!(next.progress().0, "Publishing beatmaps");
+        assert!(matches!(next.start(), Err(crate::Error::Busy)));
+    }
+
+    #[test]
+    fn cancelled_media_refresh_preserves_the_published_catalog_and_allows_retry()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::{Installation, Profile, catalog::Query};
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let stable = root.join("game");
+        let songs = stable.join("Songs");
+        fs::create_dir_all(&songs)?;
+        let add = |title: &str| {
+            fs::write(
+                songs.join(format!("{title}.osu")),
+                format!("osu file format v14\n[Metadata]\nTitle:{title}\n"),
+            )
+        };
+        add("Original")?;
+        let shared = root.join("folders");
+        let host = Profile::open_shared(&root.join("host"), &shared)?;
+        let reader = Profile::open_shared(&root.join("reader"), &shared)?;
+        host.add(Installation::Stable(&stable, None))?;
+        host.refresh_music()?;
+        let query = Query::default();
+        assert_eq!(reader.beatmaps(&query)?.total, 1);
+        add("Second")?;
+
+        let queued = BeatmapRefresh::default();
+        queued.cancel();
+        assert!(host.refresh_beatmaps_with(&queued).is_err());
+        assert!(queued.is_cancelled());
+        assert_eq!(reader.beatmaps(&query)?.total, 1);
+
+        // Both maps have been staged by the time audio indexing completes.
+        let active = BeatmapRefresh(Controller {
+            cancel_at: Some(("Indexing music", 2)),
+            ..Controller::default()
+        });
+        assert!(host.refresh_beatmaps_with(&active).is_err());
+        assert!(active.is_cancelled());
+        assert_eq!(active.progress().1, 2);
+        assert_eq!(host.beatmaps(&query)?.total, 1);
+        assert_eq!(reader.beatmaps(&query)?.total, 1);
+
+        let retry = BeatmapRefresh::default();
+        assert_eq!(host.refresh_beatmaps_with(&retry)?.warnings, 0);
+        assert_eq!(reader.beatmaps(&query)?.total, 2);
+        assert_eq!(host.play_count()?, 0);
+        Ok(())
+    }
 
     #[test]
     fn pause_blocks_at_a_checkpoint_and_cancel_also_wakes_the_waiter() {

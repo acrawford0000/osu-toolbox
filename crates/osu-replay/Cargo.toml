@@ -1,0 +1,30 @@
+[package]
+name = "osu-replay"
+description = "Bounded osu! replay frames and beatmap geometry on one chart timeline"
+version = "0.1.0"
+license = "GPL-3.0-only"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.toolbox]
+layer = "portable"
+capabilities = { replay-decode = "osu_replay::decode", replay-beatmap = "osu_replay::beatmap", replay-envelope = "osu_replay::sections" }
+keywords = ["osr", "lzma", "frames", "stable", "lazer", "osu", "timing", "slider", "replays"]
+
+[features]
+default = ["playback"]
+playback = ["dep:chrono", "dep:lzma-rust2", "dep:osu-source", "dep:rosu-map", "dep:serde", "dep:serde_json", "osu-scores/serde"]
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
+lzma-rust2 = { version = "=0.26.1", default-features = false, features = ["std"], optional = true }
+osu-scores = { path = "../osu-scores" }
+osu-source = { path = "../osu-source", optional = true }
+rosu-map = { version = "=0.2.1", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+thiserror = "2"
+
+[lints]
+workspace = true

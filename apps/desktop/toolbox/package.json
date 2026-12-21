@@ -9,6 +9,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@osu-toolbox/module-replay-viewer": "workspace:*",
     "@osu-toolbox/module-mapset-verifier": "workspace:*",
     "@osu-toolbox/module-chart": "workspace:*",
     "@osu-toolbox/chart-bridge": "workspace:*",
@@ -16,7 +17,8 @@
     "@osu-toolbox/ui": "workspace:*",
     "svelte": "catalog:",
     "@osu-toolbox/module-score-explorer": "workspace:*",
-    "@osu-toolbox/score-bridge": "workspace:*"
+    "@osu-toolbox/score-bridge": "workspace:*",
+    "@osu-toolbox/module-beatmap-explorer": "workspace:*"
   },
   "devDependencies": {
     "vite": "catalog:",

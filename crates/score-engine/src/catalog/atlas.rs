@@ -1,0 +1,303 @@
+//! Compact installed-difficulty snapshots. Indices are valid only for their
+//! original publication and title/hash sort. Individual lookups always use MD5.
+use super::{Beatmap, query::lookup, tags};
+use crate::{Error, Profile, collections::sql, maps, sources};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::{collections::HashMap, path::Path};
+
+const LIMIT: usize = maps::MAX_MAPS;
+
+/// The shared text, installation and collection scope. Mode and tag filters
+/// are applied over the compact snapshot, including secondary tag matches.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AtlasFilter {
+    /// Space-separated words. All must match a display field or tag.
+    pub search: String,
+    /// Opaque folder grant.
+    pub installation: String,
+    /// Exact collection ID.
+    pub collection: String,
+}
+
+/// One page of directly related revisions in one verified local set.
+#[derive(Serialize)]
+pub struct DifficultySet {
+    /// Installation used for membership. Empty if membership is unknown.
+    pub installation: String,
+    /// Total number of distinct revisions in this set.
+    pub total: usize,
+    /// Up to 100 revisions. Includes the selected revision on the first page.
+    pub items: Vec<Beatmap>,
+}
+
+fn generation(db: &Connection) -> Result<Option<String>, Error> {
+    let Some(commit) = sources::checked_value(db, "catalog_commit")? else {
+        return Ok(None);
+    };
+    let mut state = md5::Context::new();
+    state.consume(commit.as_bytes());
+    state.consume(sources::checked_value(db, "beatmap_tag_generation")?.unwrap_or_default());
+    let mut q = db
+        .prepare("SELECT id,revision FROM game_collections ORDER BY id")
+        .map_err(sql)?;
+    let mut rows = q.query([]).map_err(sql)?;
+    while let Some(row) = rows.next().map_err(sql)? {
+        for idx in [0, 1] {
+            state.consume(
+                row.get_ref(idx)
+                    .map_err(sql)?
+                    .as_bytes()
+                    .map_err(|_| Error::Unmanaged)?,
+            );
+        }
+    }
+    Ok(Some(format!("{:x}", state.finalize())))
+}
+
+fn valid(hash: &str) -> Result<(), Error> {
+    osu_source::revision_md5(hash)
+        .ok_or(Error::Unmanaged)
+        .map(|_| ())
+}
+
+impl Profile {
+    fn atlas_reader(&self, token: &str) -> Result<Connection, Error> {
+        self.check_folders()?;
+        let db = self.read_published(false)?;
+        if generation(&db)?.as_deref() != Some(token) {
+            return Err(Error::Operation("Atlas snapshot expired".into()));
+        }
+        Ok(db)
+    }
+
+    /// Read the complete installed atlas without touching score records or game files.
+    /// Four little-endian bytes give the JSON header length (publication and tag
+    /// dictionary), followed by the header then 20-byte records in title/hash order.
+    /// Each record stores a 16-byte MD5, mode (255 unknown), provenance (0 none,
+    /// 1 community, 2 estimate) and a little-endian 16-bit tag-list index.
+    /// An empty response means the catalog has never been published.
+    ///
+    /// # Errors
+    /// Returns an error for invalid, oversized or inaccessible catalog data.
+    pub fn beatmap_atlas(&self) -> Result<Vec<u8>, Error> {
+        self.check_folders()?;
+        let db = self.read_published(false)?;
+        let Some(token) = generation(&db)? else {
+            return Ok(Vec::new());
+        };
+        let n = db
+            .query_row("SELECT COUNT(*) FROM catalog_revisions", [], |r| {
+                r.get::<_, u32>(0)
+            })
+            .map_err(sql)? as usize;
+        if n > LIMIT {
+            return Err(Error::Unmanaged);
+        }
+        let mut records = Vec::with_capacity(20 * n + 4096);
+        let mut names = HashMap::new();
+        let mut dict_bytes = 0;
+        tags::visit_installed(&db, |hash, mode, origin, labels| {
+            let key = osu_source::revision_md5(hash).ok_or(Error::Unmanaged)?;
+            let index = if let Some(&id) = names.get(labels) {
+                id
+            } else {
+                dict_bytes += labels.iter().map(|s| s.len() + 3).sum::<usize>();
+                if dict_bytes > 4 << 20 {
+                    return Err(Error::Unmanaged);
+                }
+                let id = u16::try_from(names.len()).map_err(|_| Error::Unmanaged)?;
+                names.insert(labels.to_vec(), id);
+                id
+            };
+            records.extend_from_slice(&key);
+            records.push(mode.unwrap_or(255));
+            records.push(match origin {
+                None => 0,
+                Some(tags::PatternSource::Community) => 1,
+                Some(tags::PatternSource::Estimated) => 2,
+            });
+            records.extend_from_slice(&index.to_le_bytes());
+            Ok(())
+        })?;
+        if records.len() != 20 * n {
+            return Err(Error::Unmanaged);
+        }
+        let mut tags = vec![Vec::new(); names.len()];
+        for (names, id) in names {
+            tags[usize::from(id)] = names;
+        }
+        let header = serde_json::to_vec(&serde_json::json!({"token":token,"tags":tags}))
+            .map_err(|_| Error::Unmanaged)?;
+        let size = u32::try_from(header.len()).map_err(|_| Error::Unmanaged)?;
+        // Reserve a single transport buffer and slide records once after the
+        // variable-size vocabulary is known.
+        records.resize(n * 20 + header.len() + 4, 0);
+        records.copy_within(..n * 20, 4 + header.len());
+        records[..4].copy_from_slice(&size.to_le_bytes());
+        records[4..4 + header.len()].copy_from_slice(&header);
+        self.check_folders()?;
+        Ok(records)
+    }
+
+    /// Return a word-match mask per revision in the same order as beatmap_atlas.
+    /// The high bit indicates installation and collection eligibility.
+    ///
+    /// # Errors
+    /// Rejects invalid or stale filters, changed catalogs and storage errors.
+    pub fn beatmap_matches(&self, token: &str, q: &AtlasFilter) -> Result<Vec<u8>, Error> {
+        if q.search.len() > 1024 || q.installation.len() > 128 || q.collection.len() > 32 {
+            return Err(Error::Unmanaged);
+        }
+        let terms: Vec<_> = q.search.split_whitespace().map(str::to_lowercase).collect();
+        if terms.len() > 31 {
+            return Err(Error::Unmanaged);
+        }
+        let db = self.atlas_reader(token)?;
+        let mut stmt=db.prepare("SELECT terms,
+          (?1='' OR EXISTS(SELECT 1 FROM catalog_members m WHERE m.installation=?1 AND m.title=r.title AND m.hash=r.hash))
+          AND (?2='' OR r.hash IN (SELECT lower(hex(hash)) FROM collection_entries WHERE list=?2))
+          FROM catalog_revisions r ORDER BY title,hash").map_err(sql)?;
+        let mut rows = stmt
+            .query(params![q.installation, q.collection])
+            .map_err(sql)?;
+        let mut result = Vec::new();
+        while let Some(row) = rows.next().map_err(sql)? {
+            if result.len() >= LIMIT * 4 {
+                return Err(Error::Unmanaged);
+            }
+            let mut mask = 0u32;
+            if row.get::<_, bool>(1).map_err(sql)? {
+                mask = 1 << 31;
+                let text = row
+                    .get_ref(0)
+                    .map_err(sql)?
+                    .as_str()
+                    .map_err(|_| Error::Unmanaged)?;
+                for (idx, term) in terms.iter().enumerate() {
+                    if text.contains(term) {
+                        mask |= 1 << idx;
+                    }
+                }
+            }
+            result.extend_from_slice(&mask.to_le_bytes());
+        }
+        Ok(result)
+    }
+
+    /// Resolve at most 100 visible records from the current publication.
+    ///
+    /// # Errors
+    /// Rejects invalid or expired revisions and oversized requests.
+    pub fn beatmap_rows(&self, token: &str, ids: &[String]) -> Result<Vec<Beatmap>, Error> {
+        if ids.len() > 100 {
+            return Err(Error::Unmanaged);
+        }
+        let db = self.atlas_reader(token)?;
+        ids.iter()
+            .map(|id| {
+                valid(id)?;
+                lookup(&db, id)?.ok_or(Error::Unmanaged)
+            })
+            .collect()
+    }
+
+    /// Resolve a verified set, preferring the installation being browsed.
+    /// Never union different folders merely because they share a difficulty.
+    ///
+    /// # Errors
+    /// Rejects expired snapshots, unrecognized revisions and invalid offsets.
+    pub fn difficulty_set(
+        &self,
+        token: &str,
+        hash: &str,
+        installation: &str,
+        offset: usize,
+    ) -> Result<DifficultySet, Error> {
+        valid(hash)?;
+        if installation.len() > 128 || offset > LIMIT {
+            return Err(Error::Unmanaged);
+        }
+        let db = self.atlas_reader(token)?;
+        let found:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='catalog_sets' AND type='table')",[],|r|r.get(0)).map_err(sql)?;
+        let context = if found
+            && sources::checked_value(&db, "catalog_commit")?
+                .is_some_and(|commit| commit.starts_with(super::PROJECTION))
+        {
+            db.query_row("SELECT installation,min(set_key) FROM catalog_sets WHERE hash=?1 AND (?2='' OR installation=?2)
+                GROUP BY installation HAVING COUNT(*)=1 ORDER BY installation LIMIT 1",
+                params![hash,installation],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional().map_err(sql)?
+        } else {
+            None
+        };
+        let Some((source, key)) = context else {
+            let item = lookup(&db, hash)?.ok_or(Error::Unmanaged)?;
+            return Ok(DifficultySet {
+                installation: String::new(),
+                total: 1,
+                items: if offset == 0 { vec![item] } else { Vec::new() },
+            });
+        };
+        let mut stmt = db
+            .prepare(
+                "SELECT hash,count(*) OVER() FROM catalog_sets WHERE installation=?1 AND set_key=?2
+            ORDER BY (hash=?3) DESC,hash LIMIT 100 OFFSET ?4",
+            )
+            .map_err(sql)?;
+        let mut rows = stmt
+            .query(params![
+                source,
+                key,
+                hash,
+                u32::try_from(offset).map_err(|_| Error::Unmanaged)?
+            ])
+            .map_err(sql)?;
+        let mut items = Vec::new();
+        let mut total = 0;
+        while let Some(row) = rows.next().map_err(sql)? {
+            total = row.get::<_, u32>(1).map_err(sql)? as usize;
+            let id = row
+                .get_ref(0)
+                .map_err(sql)?
+                .as_str()
+                .map_err(|_| Error::Unmanaged)?;
+            items.push(lookup(&db, id)?.ok_or(Error::Unmanaged)?);
+        }
+        if total == 0 {
+            return Err(Error::Unmanaged);
+        }
+        Ok(DifficultySet {
+            installation: source,
+            total,
+            items,
+        })
+    }
+
+    /// Read a bounded cover from an authorized copy of one installed map.
+    ///
+    /// # Errors
+    /// Returns an error for stale grants or a malformed revision.
+    pub fn beatmap_cover(&self, hash: &str) -> Result<Option<Vec<u8>>, Error> {
+        valid(hash)?;
+        self.check_folders()?;
+        let db = self.read_published(false)?;
+        if sources::checked_value(&db, "catalog_commit")?.is_none()
+            || !db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM catalog_revisions WHERE hash=?1)",
+                    [hash],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(sql)?
+        {
+            return Ok(None);
+        }
+        let roots = maps::media_roots(&db)?;
+        Ok(maps::find_cached(&db, hash, |map| {
+            let file =
+                maps::resolve_cached(&roots, Some(&map.root), Path::new(map.background.as_ref()?))?;
+            osu_media::read_file(&file, 3 << 20).ok()
+        })?)
+    }
+}

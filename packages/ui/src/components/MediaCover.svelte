@@ -50,7 +50,7 @@
     <span
       class="absolute inset-0 -z-20 grid place-items-center bg-linear-to-tr from-sidebar via-accent to-secondary text-primary"
     >
-      <Icon name="Music" size={size === 'thumb' ? 18 : 32} />
+      {#if size !== 'banner'}<Icon name="Music" size={size === 'thumb' ? 18 : 32} />{/if}
     </span>
   {/if}
   {#if size === 'preview'}
@@ -74,7 +74,12 @@
     </span>
   {:else if size === 'banner'}
     <span
-      class="absolute inset-0 -z-10 bg-linear-to-r from-media-shade/95 via-media-shade/25 to-media-shade/20"
+      class={[
+        'absolute inset-0 -z-10 bg-linear-to-r from-media-shade/95',
+        actions
+          ? 'via-media-shade/25 to-media-shade/20'
+          : 'via-media-shade/75 via-70% to-media-shade/40',
+      ]}
     ></span>
     <span class="flex flex-wrap justify-between gap-4 items-center">
       <span class="min-w-0 grid gap-1 drop-shadow-md">

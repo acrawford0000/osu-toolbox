@@ -2463,6 +2463,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
+name = "lzma-rust2"
+version = "0.26.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77b1ef24c57b441d91c7f70c72848ba55b1cf17838843d0a4ea75a9115284221"
+
+[[package]]
 name = "markup5ever"
 version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3106,6 +3112,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "osu-replay"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "lzma-rust2",
+ "osu-scores",
+ "osu-source",
+ "rosu-map",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "osu-scores"
 version = "0.1.0"
 dependencies = [
@@ -3124,6 +3144,7 @@ version = "0.1.0"
 dependencies = [
  "osu-db",
  "osu-media",
+ "osu-replay",
  "osu-source",
  "tempfile",
  "thiserror 2.0.21",
@@ -3143,11 +3164,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "osu-toolbox-beatmap-explorer"
+version = "0.1.0"
+dependencies = [
+ "api-bridge",
+ "score-bridge",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+]
+
+[[package]]
 name = "osu-toolbox-chart"
 version = "0.1.0"
 dependencies = [
  "api-bridge",
  "chart-bridge",
+ "score-bridge",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+]
+
+[[package]]
+name = "osu-toolbox-replay-viewer"
+version = "0.1.0"
+dependencies = [
+ "api-bridge",
  "score-bridge",
  "serde_json",
  "tauri",
@@ -3987,17 +4032,23 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "imagesize",
+ "memchr",
  "opener",
+ "osu-api",
+ "osu-lazer",
  "osu-media",
+ "osu-replay",
  "score-engine",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-plugin-dialog",
  "tempfile",
  "toolbox-storage",
  "verifier-core",
  "winreg",
+ "zip",
 ]
 
 [[package]]
@@ -4031,6 +4082,7 @@ dependencies = [
  "osu-lazer",
  "osu-media",
  "osu-patterns",
+ "osu-replay",
  "osu-scores",
  "osu-source",
  "osu-stable",

@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, getContext } from 'svelte';
   import {
+    BeatmapStats,
     Button,
     Icon,
     Layout,
@@ -42,6 +43,9 @@
     showAttempt: (score: Score) => void;
   } = $props();
 
+  const watchReplay = getContext<
+    (() => ((id: string, online?: boolean) => void) | undefined) | undefined
+  >('score-replay-viewer');
   let history = $derived(view.history);
   let ref = $derived(view.referenceScore);
   let labels = $derived([
@@ -173,6 +177,16 @@
         </Button>
       {/if}
       {#if view.desktop}
+        {#if watchReplay?.()}
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={view.busy || (!available && remote?.state !== 'available')}
+            onclick={() => watchReplay?.()?.(s.id, !available)}
+          >
+            <Icon name="CirclePlay" />View Replay
+          </Button>
+        {/if}
         {#if available || remote?.state === 'available'}
           <Button
             variant="secondary"
@@ -237,6 +251,21 @@
       { label: 'Combo', value: s.combo + '×', note: s.maxCombo ? s.maxCombo + '× max' : undefined },
     ]}
   />
+  {#if view.desktop}
+    <BeatmapStats
+      revision={s.mapHash}
+      load={view.desktop.details}
+      play={{
+        mods: scoreMods(s),
+        stars: s.stars,
+        calculator: s.calculationVersion?.startsWith('lazer-2026')
+          ? 'lazer'
+          : s.calculationVersion?.startsWith('rosu-pp')
+            ? 'rosu-pp'
+            : undefined,
+      }}
+    />
+  {/if}
   <Layout kind="tight">
     <Layout kind="split">
       <strong>{s.playerGroup?.label ?? s.player} · {comparisonModes[s.mode]} · {sources(s)}</strong>

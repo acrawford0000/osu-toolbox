@@ -77,7 +77,7 @@ fn revision(hash: &str) -> Result<String, Error> {
         .ok_or_else(|| Error::Operation("Expected a beatmap MD5".into()))
 }
 
-fn lookup(db: &Connection, hash: &str) -> Result<Option<Beatmap>, Error> {
+pub(super) fn lookup(db: &Connection, hash: &str) -> Result<Option<Beatmap>, Error> {
     let mut q = db
         .prepare_cached(
             "SELECT b.data,r.installation FROM beatmap_files b

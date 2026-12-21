@@ -271,7 +271,7 @@ fn songs(source: &GameSource) -> Result<PathBuf, Error> {
     osu_media::directory(&path).ok_or(Error::Installation)
 }
 
-fn key(installation: &str, path: &Path) -> String {
+pub(crate) fn key(installation: &str, path: &Path) -> String {
     let hash = Sha256::new()
         .chain_update(installation)
         .chain_update([0])

@@ -1,6 +1,8 @@
 <script lang="ts">
   import {
     AppShell,
+    MediaControl,
+    ReplayWorkspace,
     Brand,
     ToolCard,
     Select,
@@ -31,6 +33,8 @@
   let page = $derived(pages.find((p) => '#' + p.id === hash) ?? pages[0]);
   let retried = $state(false);
   let demo = $state('Library');
+  let demoTime = $state(4);
+  let demoVolume = $state(0.6);
 </script>
 
 <svelte:window
@@ -114,6 +118,22 @@
         />
       {/snippet}
     </Welcome>
+    <details>
+      <summary>Playback and timeline controls</summary>
+      <MediaControl label="Sample volume" bind:value={demoVolume} />
+      <ReplayWorkspace
+        position={demoTime}
+        duration={12}
+        bind:volume={demoVolume}
+        format={(v) => v.toFixed(1) + ' s'}
+        seek={(n) => (demoTime = n)}
+        scrub={() => {}}
+        jump={() => (demoTime = 7)}
+        markers={[7]}
+      >
+        {#snippet controls()}<Button onclick={() => (demoTime = 0)}>Restart</Button>{/snippet}
+      </ReplayWorkspace>
+    </details>
   {:else}
     <PageHeader
       title="Tokens"

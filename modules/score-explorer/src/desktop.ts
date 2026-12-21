@@ -1,6 +1,7 @@
 import type { Score as Play, PatternEntry as PatternTag } from '@osu-toolbox/score-queries';
 
 import type { Source } from '@osu-toolbox/api-bridge/folders';
+import type { ReadBeatmapDetails } from '@osu-toolbox/ui';
 export type HistoryChoice = { source: number; plays: number; token: string };
 export type HistoryStatus = { ready: boolean; choices: HistoryChoice[] };
 export type ScanMode = 'incremental' | 'force' | 'resume';
@@ -58,6 +59,7 @@ export interface PatternTags {
 }
 
 export interface Desktop {
+  details: ReadBeatmapDetails;
   patterns?(
     analyze: boolean,
     progress: (processed: number, total: number) => void,

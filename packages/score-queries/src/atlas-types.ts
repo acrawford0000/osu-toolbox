@@ -1,5 +1,6 @@
-/** Indexed in canonical score order. Coordinates remain fixed across filters. */
+/** Indexed in input order. Coordinates remain fixed across filters. */
 export type ScoreMapData = {
+  /** Empty for beatmaps, whose revisions and labels are resolved by index. */
   ids: string[];
   x: Float32Array;
   y: Float32Array;

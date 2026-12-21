@@ -1,11 +1,51 @@
-import { clamp, position, type Scene, type Frame } from './view';
+import { clamp, position, type Scene, type Frame } from './view.ts';
 
 type Ctx = CanvasRenderingContext2D;
 type Placement = { group: number | undefined; above: boolean };
 type Point = { x: number; y: number };
 const tones = 8;
+
+// Anchor neighborhoods in world space so panning doesn't move every label.
+// Score landmarks can be sparse. Pick among those when drawing, but among
+// all visible points when deciding which titles to request from a catalog.
+function visibleLabels(scene: Scene, view: Frame, namedOnly: boolean) {
+  const { data, labels, matches, visit } = scene;
+  const { w, h, left, top, scale, zoom } = view;
+  if ((zoom <= 2.5 && matches.length >= 40) || w < 88 || h < 54) return [];
+  const dx = 215 / scale,
+    dy = 143 / scale,
+    stride = Math.ceil(data.width / dx) + 1;
+  const candidates = new Map<number, { i: number; distance: number }>();
+  visit(-left / scale, -top / scale, (w - left) / scale, (h - top) / scale, (i) => {
+    if (namedOnly && !labels.has(i)) return;
+    const x = left + data.x[i]! * scale,
+      y = top + data.y[i]! * scale;
+    if (x < 44 || x > w - 44 || y < 36 || y > h - 18) return;
+    const u = data.x[i]! / dx,
+      v = data.y[i]! / dy;
+    const a = Math.floor(u),
+      b = Math.floor(v),
+      key = a + stride * b;
+    const distance = (u - a - 0.5) ** 2 + (v - b - 0.5) ** 2;
+    if (distance < (candidates.get(key)?.distance ?? Infinity))
+      candidates.set(key, { i, distance });
+  });
+  return Array.from(candidates.values(), ({ i }) => i);
+}
+
+export function labelCandidates(scene: Scene, view: Frame): number[] {
+  const visible = visibleLabels(scene, view, false);
+  const limit = 80;
+  if (visible.length <= limit) return visible;
+  // On a large display spread the request across the viewport.
+  return Array.from(
+    { length: limit },
+    (_, i) => visible[Math.floor((i * visible.length) / limit)]!,
+  );
+}
+
 export function painter(scene: Scene) {
-  const { data, counts, labels, matches, visit } = scene;
+  const { data, counts, matches, visit } = scene;
   const coast = data.coast ? new Path2D(data.coast) : undefined;
   const paths = data.districts.map((d) => new Path2D(d.path));
   const regions = data.regions
@@ -151,27 +191,9 @@ export function painter(scene: Scene) {
           w < 575 ? [0, -14, 14] : [0, -28, 28, -48, 48, -67],
         );
       }
-    if (zoom > 2.5 || matches.length < 40) {
-      // One candidate per neighborhood, anchored in world space so labels
-      // don't all jump whenever the viewport moves past a row of points.
-      const dx = 215 / scale,
-        dy = 143 / scale;
-      const candidates = new Map<string, { i: number; distance: number }>();
-      visit(-left / scale, -top / scale, (w - left) / scale, (h - top) / scale, (i) => {
-        if (!labels.has(i)) return;
-        const { x, y } = position(data, view, i);
-        if (x < 44 || x > w - 44 || y < 36 || y > h - 18) return;
-        const u = data.x[i]! / dx,
-          v = data.y[i]! / dy;
-        const a = Math.floor(u),
-          b = Math.floor(v),
-          key = a + ',' + b;
-        const distance = (u - a - 0.5) ** 2 + (v - b - 0.5) ** 2;
-        if (distance < (candidates.get(key)?.distance ?? Infinity))
-          candidates.set(key, { i, distance });
-      });
-      for (const { i } of candidates.values()) {
-        const full = labels.get(i)!;
+    if (scene.labels.size) {
+      for (const i of visibleLabels(scene, view, true)) {
+        const full = scene.labels.get(i)!;
         const label = full.length > 32 ? full.slice(0, 31) + '…' : full;
         if (shown.has(label)) continue;
         const { x, y } = position(data, view, i);
@@ -211,7 +233,11 @@ export function painter(scene: Scene) {
   // The overview is reused across pan and wheel events. At reading scale
   // the viewport index bounds actual drawing work to nearby points.
   let overview: HTMLCanvasElement | undefined;
-  return (
+  // Dense paths can retain substantial GPU scratch storage in WebView2.
+  // Prefer a software backing store for large atlases. Discard the overview
+  // when its filter changes instead of relying on a later GC cycle.
+  const options: CanvasRenderingContext2DSettings = { willReadFrequently: data.x.length >= 32000 };
+  const draw = (
     canvas: HTMLCanvasElement,
     view: Frame,
     point: Point | undefined,
@@ -222,7 +248,7 @@ export function painter(scene: Scene) {
     const { w, h, scale, left, top } = view;
     if (!w || !h) return;
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', options);
     if (!ctx) return;
     if (canvas.width !== Math.round(w * ratio)) canvas.width = Math.round(w * ratio);
     if (canvas.height !== Math.round(h * ratio)) canvas.height = Math.round(h * ratio);
@@ -234,7 +260,7 @@ export function painter(scene: Scene) {
         overview = document.createElement('canvas');
         overview.width = 2 * data.width;
         overview.height = 2 * data.height;
-        const off = overview.getContext('2d')!;
+        const off = overview.getContext('2d', options)!;
         layer(off, { w: overview.width, h: overview.height, left: 0, top: 0, scale: 2, zoom: 1 });
       }
       ctx.drawImage(overview, left, top, data.width * scale, data.height * scale);
@@ -242,4 +268,10 @@ export function painter(scene: Scene) {
     annotate(ctx, view, point, placement);
     if (accent) highlight(ctx, view, related, accent, point);
   };
+  return Object.assign(draw, {
+    dispose() {
+      if (overview) overview.width = 0;
+      overview = undefined;
+    },
+  });
 }

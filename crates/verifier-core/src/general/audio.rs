@@ -399,6 +399,68 @@ fn onset(peaks: &[[f32; 2]]) -> (usize, usize) {
     (delay, pure)
 }
 
+/// Validate a short custom hitsound with the same bounded decoder as mapset samples.
+/// This checks actual samples as well as metadata before handing data to a webview.
+pub fn valid_skin_sample(bytes: &[u8]) -> bool {
+    if bytes.len() > 512 * 1024 {
+        return false;
+    }
+    let asset = Asset {
+        size: bytes.len() as u64,
+        bytes: Some(Arc::from(bytes)),
+        ..Asset::default()
+    };
+    let mut budget = Budget {
+        remaining: 960_000,
+        packets: 4096,
+        cancelled: &|| false,
+    };
+    analyze(&asset, true, &mut budget).is_ok_and(|a| a.duration <= 5000. && a.peaks.len() <= 5000)
+}
+
+/// Return 300 absolute peaks in [0, 1] across the chart's duration in milliseconds.
+/// Chart time zero corresponds to `offset_ms` in the recording. Uncovered time is silent.
+/// Takes ownership of compressed audio and retains only one decoded packet at a time.
+/// Invalid or unsupported input, exhausted decoding budgets and cancellation return `None`.
+pub fn waveform(
+    bytes: Vec<u8>,
+    duration_ms: f64,
+    offset_ms: f64,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<Vec<f32>> {
+    if bytes.len() > 32 << 20
+        || !duration_ms.is_finite()
+        || duration_ms <= 0.
+        || !offset_ms.is_finite()
+        || cancelled()
+    {
+        return None;
+    }
+    let mut budget = Budget {
+        remaining: 128_000_000,
+        packets: 100_000,
+        cancelled,
+    };
+    let mut peaks = vec![0.; 300];
+    let mode = Decode::Waveform {
+        duration_ms,
+        offset_ms,
+        peaks: &mut peaks,
+    };
+    decode(bytes, mode, &mut budget).ok()?;
+    (!cancelled()).then_some(peaks)
+}
+
+enum Decode<'a> {
+    Track,
+    Sample,
+    Waveform {
+        duration_ms: f64,
+        offset_ms: f64,
+        peaks: &'a mut [f32],
+    },
+}
+
 fn analyze(file: &Asset, sample: bool, budget: &mut Budget<'_>) -> Result<Analysis, Failure> {
     let bytes = file
         .bytes
@@ -408,8 +470,21 @@ fn analyze(file: &Asset, sample: bool, budget: &mut Budget<'_>) -> Result<Analys
     if bytes.len() > 16 * 1024 * 1024 || budget.packets == 0 || sample && budget.remaining == 0 {
         return Err(Failure::Limit);
     }
-    let source =
-        MediaSourceStream::new(Box::new(Cursor::new(Arc::clone(bytes))), Default::default());
+    let mode = if sample {
+        Decode::Sample
+    } else {
+        Decode::Track
+    };
+    decode(Arc::clone(bytes), mode, budget)
+}
+
+fn decode(
+    bytes: impl AsRef<[u8]> + Send + Sync + 'static,
+    mut mode: Decode<'_>,
+    budget: &mut Budget<'_>,
+) -> Result<Analysis, Failure> {
+    let wave = bytes.as_ref().starts_with(b"RIFF") && bytes.as_ref().get(8..12) == Some(b"WAVE");
+    let source = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
     let metadata = MetadataOptions::default()
         .limit_tag_bytes(Limit::Maximum(65_536))
         .limit_visual_bytes(Limit::Maximum(0));
@@ -428,7 +503,7 @@ fn analyze(file: &Asset, sample: bool, budget: &mut Budget<'_>) -> Result<Analys
         CODEC_ID_MP3 => Codec::Mp3,
         CODEC_ID_VORBIS => Codec::Vorbis,
         CODEC_ID_FLAC => Codec::Flac,
-        _ if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") => Codec::Wave,
+        _ if wave => Codec::Wave,
         _ => Codec::Other,
     };
     let rate = params
@@ -453,7 +528,8 @@ fn analyze(file: &Asset, sample: bool, budget: &mut Budget<'_>) -> Result<Analys
     let mut encoded = 0_u64;
     let mut peaks: Vec<[f32; 2]> = Vec::new();
     let mut scratch = Vec::<f32>::new();
-    while let Some(packet) = reader.next_packet().map_err(|_| Failure::Invalid)? {
+    let metadata_only = matches!(mode, Decode::Track);
+    'packets: while let Some(packet) = reader.next_packet().map_err(|_| Failure::Invalid)? {
         if (budget.cancelled)() {
             return Err(Failure::Limit);
         }
@@ -469,8 +545,8 @@ fn analyze(file: &Asset, sample: bool, budget: &mut Budget<'_>) -> Result<Analys
             .ok_or(Failure::Limit)?;
         frames = frames.checked_add(packet.dur.get()).ok_or(Failure::Limit)?;
         // Validate a packet of the main track and use all packet durations and
-        // payload sizes for VBR. Only samples need complete waveform decoding.
-        if !sample && decoded > 0 {
+        // payload sizes for VBR when only checking the track's metadata.
+        if metadata_only && decoded > 0 {
             continue;
         }
         let buffer = decoder.decode(&packet).map_err(|_| Failure::Invalid)?;
@@ -481,13 +557,40 @@ fn analyze(file: &Asset, sample: bool, budget: &mut Budget<'_>) -> Result<Analys
         if count > 262_144 {
             return Err(Failure::Limit);
         }
-        if !sample {
+        if metadata_only {
             decoded += buffer.frames() as u64;
             continue;
         }
         budget.remaining = budget.remaining.checked_sub(count).ok_or(Failure::Limit)?;
         scratch.resize(count, 0.);
         buffer.copy_to_slice_interleaved::<f32, _>(&mut scratch);
+        if let Decode::Waveform {
+            duration_ms,
+            offset_ms,
+            peaks,
+        } = &mut mode
+        {
+            for frame in scratch.chunks_exact(channels) {
+                let time = decoded as f64 * 1000. / f64::from(rate) - *offset_ms;
+                decoded += 1;
+                if time >= *duration_ms {
+                    break 'packets;
+                }
+                if time < 0. {
+                    continue;
+                }
+                let bucket = (time * peaks.len() as f64 / *duration_ms) as usize;
+                if let Some(peak) = peaks.get_mut(bucket) {
+                    for &value in frame {
+                        if !value.is_finite() {
+                            return Err(Failure::Invalid);
+                        }
+                        *peak = peak.max(value.abs().min(1.));
+                    }
+                }
+            }
+            continue;
+        }
         for frame in scratch.chunks_exact(channels) {
             // The first frame of each bucket is floor(ms * sample_rate / 1000).
             let ms = ((decoded + 1) * 1000 - 1) / u64::from(rate);
@@ -510,9 +613,13 @@ fn analyze(file: &Asset, sample: bool, budget: &mut Budget<'_>) -> Result<Analys
     if decoded == 0 || encoded == 0 {
         return Err(Failure::Invalid);
     }
-    let frames = if sample { decoded } else { frames.max(decoded) };
+    let frames = if metadata_only {
+        frames.max(decoded)
+    } else {
+        decoded
+    };
     let duration = frames as f64 * 1000. / f64::from(rate);
-    if sample {
+    if matches!(mode, Decode::Sample) {
         peaks.truncate((frames * 1000 / u64::from(rate)) as usize);
     }
     Ok(Analysis {
@@ -523,4 +630,78 @@ fn analyze(file: &Asset, sample: bool, budget: &mut Budget<'_>) -> Result<Analys
         channels,
         peaks,
     })
+}
+
+#[cfg(test)]
+mod waveform_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    // Two stereo frames per millisecond, 16-bit little-endian PCM.
+    fn song() -> Vec<u8> {
+        let mut data = b"RIFF".to_vec();
+        let mut frames = [[0_i16; 2]; 606];
+        frames[0][0] = 8192;
+        frames[4][1] = -8192;
+        frames[5][0] = -16384;
+        frames[62][1] = i16::MIN;
+        frames[603][0] = 8192;
+        frames[604][1] = i16::MIN;
+        let len = frames.len() as u32 * 4;
+        data.extend((36 + len).to_le_bytes());
+        data.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+        data.extend(2000_u32.to_le_bytes());
+        data.extend(8000_u32.to_le_bytes());
+        data.extend(b"\x04\0\x10\0data");
+        data.extend(len.to_le_bytes());
+        data.extend(frames.into_iter().flatten().flat_map(i16::to_le_bytes));
+        data
+    }
+
+    #[test]
+    fn aligns_stereo_peaks_clips_the_chart_end_and_pads_uncovered_time() {
+        let mut expected = vec![0.; 300];
+        expected[0] = 0.5;
+        expected[29] = 1.;
+        expected[299] = 0.25;
+        assert_eq!(waveform(song(), 300., 2., &|| false), Some(expected));
+        let mut expected = vec![0.; 300];
+        expected[1] = 0.25;
+        expected[2] = 0.5;
+        expected[16] = 1.;
+        expected[151] = 0.25;
+        expected[152] = 1.;
+        assert_eq!(waveform(song(), 600., -2., &|| false), Some(expected));
+    }
+
+    #[test]
+    fn rejects_invalid_timing_corrupt_audio_and_interrupted_decoding() {
+        assert!(waveform(song(), 0., 0., &|| false).is_none());
+        assert!(waveform(song(), f64::INFINITY, 0., &|| false).is_none());
+        assert!(waveform(song(), 1., f64::NAN, &|| false).is_none());
+        assert!(waveform(b"RIFF....WAVE".to_vec(), 100., 0., &|| false).is_none());
+        let started = Cell::new(false);
+        assert!(waveform(song(), 300., 0., &|| started.replace(true)).is_none());
+        assert!(started.get());
+    }
+
+    #[test]
+    fn returns_no_partial_waveform_when_either_budget_runs_out() {
+        for (remaining, packets) in [(0, 100), (5000, 0)] {
+            let mut budget = Budget {
+                remaining,
+                packets,
+                cancelled: &|| false,
+            };
+            let mode = Decode::Waveform {
+                duration_ms: 300.,
+                offset_ms: 0.,
+                peaks: &mut [0.; 300],
+            };
+            assert!(matches!(
+                decode(song(), mode, &mut budget),
+                Err(Failure::Limit)
+            ));
+        }
+    }
 }

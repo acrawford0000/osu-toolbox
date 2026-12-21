@@ -1,8 +1,15 @@
 //! Shared native operations for the managed Score Explorer library.
-//! Each Tauri application owns one lazy profile. Only native dialogs and platform probes supply paths.
+//! Each Tauri application owns one lazy profile. Paths come from native selections and platform probes.
+mod archive;
+/// Shared score-independent atlas commands.
+pub mod atlas;
 mod discovery;
+/// User-selected skin assets for replay playback.
+pub mod skins;
 /// Score-independent verification of a selected stable or lazer mapset.
 pub mod verifier;
+/// Local and explicitly requested online replay playback.
+pub mod viewer;
 use score_engine::{
     Calculator, Client, Control, Error, FolderRegistry, Installation, LocalReplays, Profile,
     Report, Scan, Service,
@@ -30,11 +37,14 @@ const LOCAL_ONLY: &str = "Choose a local file or folder.";
 pub struct Managed {
     profile: Mutex<Option<Arc<Profile>>>,
     pattern_cancel: AtomicUsize,
+    atlas_cancel: AtomicUsize,
+    atlas_refresh: Mutex<Option<Arc<score_engine::BeatmapRefresh>>>,
     calculator_started: Mutex<bool>,
     media_session: Mutex<Option<(Arc<Profile>, tempfile::TempDir)>>,
     picker: Mutex<()>,
     media: Mutex<()>,
     replay_reader: Mutex<()>,
+    viewer: viewer::Session,
 }
 
 use toolbox_storage::{prior_homes, shared_home};

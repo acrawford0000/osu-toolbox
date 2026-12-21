@@ -54,6 +54,31 @@ importers:
         specifier: 'catalog:'
         version: 8.4.3(@types/node@26.6.12)(jiti@2.7.0)
 
+  apps/desktop/beatmap-explorer:
+    dependencies:
+      '@osu-toolbox/api-bridge':
+        specifier: workspace:*
+        version: link:../../../packages/api-bridge
+      '@osu-toolbox/module-beatmap-explorer':
+        specifier: workspace:*
+        version: link:../../../modules/beatmap-explorer
+      '@osu-toolbox/score-bridge':
+        specifier: workspace:*
+        version: link:../../../packages/score-bridge
+      '@osu-toolbox/ui':
+        specifier: workspace:*
+        version: link:../../../packages/ui
+      svelte:
+        specifier: 'catalog:'
+        version: 5.61.0
+    devDependencies:
+      '@tauri-apps/cli':
+        specifier: 2.13.1
+        version: 2.13.1
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.3(@types/node@26.6.12)(jiti@2.7.0)
+
   apps/desktop/chart:
     dependencies:
       '@osu-toolbox/api-bridge':
@@ -65,6 +90,31 @@ importers:
       '@osu-toolbox/module-chart':
         specifier: workspace:*
         version: link:../../../modules/chart
+      '@osu-toolbox/ui':
+        specifier: workspace:*
+        version: link:../../../packages/ui
+      svelte:
+        specifier: 'catalog:'
+        version: 5.61.0
+    devDependencies:
+      '@tauri-apps/cli':
+        specifier: 2.13.1
+        version: 2.13.1
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.3(@types/node@26.6.12)(jiti@2.7.0)
+
+  apps/desktop/replay-viewer:
+    dependencies:
+      '@osu-toolbox/api-bridge':
+        specifier: workspace:*
+        version: link:../../../packages/api-bridge
+      '@osu-toolbox/module-replay-viewer':
+        specifier: workspace:*
+        version: link:../../../modules/replay-viewer
+      '@osu-toolbox/score-bridge':
+        specifier: workspace:*
+        version: link:../../../packages/score-bridge
       '@osu-toolbox/ui':
         specifier: workspace:*
         version: link:../../../packages/ui
@@ -112,12 +162,18 @@ importers:
       '@osu-toolbox/chart-bridge':
         specifier: workspace:*
         version: link:../../../packages/chart-bridge
+      '@osu-toolbox/module-beatmap-explorer':
+        specifier: workspace:*
+        version: link:../../../modules/beatmap-explorer
       '@osu-toolbox/module-chart':
         specifier: workspace:*
         version: link:../../../modules/chart
       '@osu-toolbox/module-mapset-verifier':
         specifier: workspace:*
         version: link:../../../modules/mapset-verifier
+      '@osu-toolbox/module-replay-viewer':
+        specifier: workspace:*
+        version: link:../../../modules/replay-viewer
       '@osu-toolbox/module-score-explorer':
         specifier: workspace:*
         version: link:../../../modules/score-explorer
@@ -151,6 +207,21 @@ importers:
         specifier: 'catalog:'
         version: 8.4.3(@types/node@26.6.12)(jiti@2.7.0)
 
+  modules/beatmap-explorer:
+    dependencies:
+      '@osu-toolbox/api-bridge':
+        specifier: workspace:*
+        version: link:../../packages/api-bridge
+      '@osu-toolbox/score-queries':
+        specifier: workspace:*
+        version: link:../../packages/score-queries
+      '@osu-toolbox/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      svelte:
+        specifier: 'catalog:'
+        version: 5.61.0
+
   modules/chart:
     dependencies:
       '@osu-toolbox/api-bridge':
@@ -165,6 +236,18 @@ importers:
 
   modules/mapset-verifier:
     dependencies:
+      '@osu-toolbox/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      svelte:
+        specifier: 'catalog:'
+        version: 5.61.0
+
+  modules/replay-viewer:
+    dependencies:
+      '@osu-toolbox/api-bridge':
+        specifier: workspace:*
+        version: link:../../packages/api-bridge
       '@osu-toolbox/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -210,9 +293,15 @@ importers:
 
   packages/score-bridge:
     dependencies:
+      '@osu-toolbox/module-beatmap-explorer':
+        specifier: workspace:*
+        version: link:../../modules/beatmap-explorer
       '@osu-toolbox/module-mapset-verifier':
         specifier: workspace:*
         version: link:../../modules/mapset-verifier
+      '@osu-toolbox/module-replay-viewer':
+        specifier: workspace:*
+        version: link:../../modules/replay-viewer
       '@osu-toolbox/module-score-explorer':
         specifier: workspace:*
         version: link:../../modules/score-explorer

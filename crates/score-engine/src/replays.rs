@@ -1,6 +1,12 @@
+mod loose;
+mod search;
+
+pub(crate) use loose::ReplayFolders;
+pub use search::ReplaySearchPage;
+
 use crate::library::{self, Score};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::Write,
@@ -28,7 +34,146 @@ pub struct LocalReplays {
     pub warning: bool,
 }
 
+/// A verified local attempt without replay data or file paths.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplayAttempt {
+    /// Canonical Score Explorer ID for [crate::Profile::replay_bytes].
+    pub id: String,
+    /// Installation that holds the recording.
+    pub source: String,
+    /// Original basename for a loose export.
+    pub filename: Option<String>,
+    /// Exact beatmap revision.
+    pub hash: String,
+    /// Recorded ruleset.
+    pub mode: u8,
+    /// Display name at play time.
+    pub player: String,
+    /// Play timestamp in RFC 3339 format.
+    pub date: String,
+    /// Beatmap title.
+    pub title: String,
+    /// Song artist.
+    pub artist: String,
+    /// Difficulty name.
+    pub difficulty: String,
+    /// Legacy mod mask.
+    pub mods: u32,
+    /// Display names for recorded or legacy mods.
+    pub mods_display: String,
+    /// Recorded accuracy percentage, when available.
+    pub accuracy: Option<f64>,
+    /// Recorded highest combo.
+    pub combo: u32,
+    /// Recorded miss count.
+    pub misses: u32,
+}
+
+impl From<Score> for ReplayAttempt {
+    fn from(score: Score) -> Self {
+        Self {
+            id: score.id,
+            source: score.source,
+            filename: None,
+            hash: score.map_hash.to_ascii_lowercase(),
+            mode: score.mode,
+            player: score.player,
+            date: score.date,
+            title: score.title,
+            artist: score.artist,
+            difficulty: score.difficulty,
+            mods: score.mods,
+            mods_display: if score.mods_display.trim().is_empty() {
+                legacy_mod_text(score.mods)
+            } else {
+                score.mods_display
+            },
+            accuracy: score.accuracy,
+            combo: score.combo,
+            misses: score.misses,
+        }
+    }
+}
+
+fn legacy_mod_text(mods: u32) -> String {
+    rosu_mods::GameModsIntermode::from_bits(mods).to_string()
+}
+
 impl crate::Profile {
+    /// Read the same verified local recording used by export, without making a copy.
+    ///
+    /// # Errors
+    /// Returns a storage or permission error if the committed library cannot be read.
+    ///
+    /// # Examples
+    /// ```
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let dir = tempfile::tempdir()?;
+    /// let profile = score_engine::Profile::open(dir.path())?;
+    /// for play in profile.replay_attempts(None)? {
+    ///     let bytes = profile.replay_bytes(&play.id)?;
+    ///     // A replay file can have disappeared since listing the play.
+    /// }
+    /// # Ok(()) }
+    /// ```
+    pub fn replay_bytes(&self, id: &str) -> Result<Option<Vec<u8>>, crate::Error> {
+        self.check_folders()?;
+        let mut reader = self.music_reader()?;
+        let db = reader.transaction().map_err(crate::collections::sql)?;
+        let rows = playback_records(&db, id)?;
+        Ok(local_bytes(&db, id, &rows, &mut ReadBudget::default())?)
+    }
+
+    /// Verify at most 64 recent scores and return up to 24 playable attempts.
+    /// Passing an exact revision restricts the search before applying the limits.
+    /// All candidates and cached downloads share a 128 MiB read budget.
+    ///
+    /// # Errors
+    /// Rejects malformed checksums, changed grants and unreadable score histories.
+    pub fn replay_attempts(&self, hash: Option<&str>) -> Result<Vec<ReplayAttempt>, crate::Error> {
+        use crate::collections::sql;
+        if hash.is_some_and(|h| osu_source::revision_md5(h).is_none()) {
+            return Err(crate::Error::Operation("Invalid beatmap revision".into()));
+        }
+        self.check_folders()?;
+        let mut reader = self.music_reader()?;
+        let db = reader.transaction().map_err(sql)?;
+        // Keep the hash-specific branch usable with scores_map_hash_lower.
+        // A lazer import can identify a difficulty only by its store SHA.
+        let scope = if hash.is_some() {
+            "lower(json_extract(data,'$.mapHash')) IN (
+                SELECT lower(?1) UNION ALL SELECT sha FROM verified_revisions WHERE md5=lower(?1))"
+        } else {
+            "?1 IS NULL"
+        };
+        let mut statement = db
+            .prepare(&format!(
+                "SELECT id FROM scores WHERE {scope}
+             AND NOT EXISTS (SELECT 1 FROM score_links WHERE alias_id=scores.id)
+             ORDER BY json_extract(data,'$.date') DESC, id LIMIT 64"
+            ))
+            .map_err(sql)?;
+        let mut result = Vec::with_capacity(24);
+        let mut budget = ReadBudget::default();
+        for id in statement
+            .query_map([hash], |row| row.get::<_, String>(0))
+            .map_err(sql)?
+        {
+            let id = id.map_err(sql)?;
+            let rows = playback_records(&db, &id)?;
+            if local_bytes(&db, &id, &rows, &mut budget)?.is_some()
+                && let Some(score) = rows.into_iter().next()
+            {
+                result.push(score.into());
+            }
+            if result.len() == 24 || budget.exhausted() {
+                break;
+            }
+        }
+        Ok(result)
+    }
+
     /// Verify up to 100 local replays without reserving the writer or starting Realm.
     ///
     /// # Errors
@@ -121,7 +266,16 @@ pub(crate) fn refresh_lazer_with_control(
 fn media_stamp(root: &Path) -> Result<String, String> {
     let stamp = library::stamp(&root.join("client.realm"))?;
     // library::stamp already includes the canonical path. The picker spelling can vary.
-    Ok(format!("media-6:{stamp}"))
+    Ok(format!("media-7:{stamp}"))
+}
+
+/// Cached associations for a single lazer store file in one installation.
+#[derive(Deserialize, Serialize)]
+pub(crate) struct MapMedia {
+    pub audio: Option<String>,
+    pub background: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_id: Option<String>,
 }
 
 fn refresh_one(
@@ -206,16 +360,33 @@ fn refresh_one(
     tx.execute("DELETE FROM map_locations WHERE source_key=?1", [&install])
         .map_err(|e| e.to_string())?;
     {
+        // A store file can be linked from multiple difficulties. Keep it
+        // playable but never let the last conflicting row choose a set.
         let mut insert = tx
-            .prepare("INSERT OR REPLACE INTO map_locations(source_key,path,data) VALUES(?1,?2,?3)")
+            .prepare(
+                "INSERT INTO map_locations(source_key,path,data) VALUES(?1,?2,?3)
+                ON CONFLICT(source_key,path) DO UPDATE SET data=CASE
+                  WHEN data=excluded.data THEN data
+                  ELSE json_remove(excluded.data,'$.set_id') END",
+            )
             .map_err(|e| e.to_string())?;
         for map in export.maps {
             progress()?;
+            // Only installed locations are retired. Historical scores, audio
+            // and replay references above are independent of set deletion.
+            if map.delete_pending {
+                continue;
+            }
+            let data = MapMedia {
+                audio: map.audio,
+                background: map.background,
+                set_id: map.set_id,
+            };
             insert
                 .execute(params![
                     install,
                     map.path,
-                    serde_json::json!({"audio":map.audio,"background":map.background}).to_string()
+                    serde_json::to_string(&data).map_err(|e| e.to_string())?
                 ])
                 .map_err(|e| e.to_string())?;
         }
@@ -251,19 +422,55 @@ fn stable_filename(s: &Score) -> Option<String> {
     Some(format!("{}-{ticks}.osr", s.map_hash))
 }
 pub(crate) fn records(c: &Connection, id: &str) -> Result<Vec<Score>, String> {
-    let mut q = c.prepare("SELECT data FROM scores WHERE id=?1 OR id IN (SELECT alias_id FROM score_links WHERE canonical_id=?1) ORDER BY id DESC").map_err(|e|e.to_string())?;
-    q.query_map([id], |r| r.get::<_, String>(0))
+    record_group(c, id, -1)
+}
+
+fn record_group(c: &Connection, id: &str, aliases: i32) -> Result<Vec<Score>, String> {
+    let mut q = c
+        .prepare_cached(
+            "SELECT data FROM scores WHERE id=?1 OR id IN (
+        SELECT alias_id FROM score_links WHERE canonical_id=?1 LIMIT ?2)
+        ORDER BY id DESC",
+        )
+        .map_err(|e| e.to_string())?;
+    q.query_map(params![id, aliases], |r| r.get::<_, String>(0))
         .map_err(|e| e.to_string())?
         .map(|r| serde_json::from_str(&r.map_err(|e| e.to_string())?).map_err(|e| e.to_string()))
         .collect()
 }
+
+pub(crate) fn playback_records(c: &Connection, id: &str) -> Result<Vec<Score>, crate::Error> {
+    let mut rows = record_group(c, id, 64)?;
+    if rows.iter().any(|s| s.map_hash.len() == 64) {
+        crate::Profile::project_revisions(c, &mut rows)?;
+    }
+    // Never follow a stale alias to another revision or another game mode,
+    // including when looking up a previously downloaded recording.
+    let Some(index) = rows.iter().position(|s| s.id == id) else {
+        return Ok(Vec::new());
+    };
+    let primary = rows.swap_remove(index);
+    // A store SHA identifies a file, but has no direct comparison with the
+    // MD5 recorded in an .osr. Require the catalog's verified projection.
+    if primary.mode > 3 || osu_source::revision_md5(&primary.map_hash).is_none() {
+        return Ok(Vec::new());
+    }
+    rows.retain(|s| s.mode == primary.mode && s.map_hash.eq_ignore_ascii_case(&primary.map_hash));
+    rows.insert(0, primary);
+    Ok(rows)
+}
 fn candidates(c: &Connection, score: &Score) -> Vec<PathBuf> {
+    let sources = crate::sources::list(c).unwrap_or_default();
+    files_for_score(c, score, sources.iter().filter(|s| s.available()))
+}
+
+fn files_for_score<'a>(
+    c: &Connection,
+    score: &Score,
+    sources: impl Iterator<Item = &'a crate::sources::GameSource>,
+) -> Vec<PathBuf> {
     let mut files = Vec::new();
-    for source in crate::sources::list(c)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|s| s.kind == score.source && s.available())
-    {
+    for source in sources.filter(|s| s.kind == score.source) {
         if score.source == "stable" {
           if let Some(name) = stable_filename(score) {
             let base = Path::new(&source.root);
@@ -292,19 +499,50 @@ pub(crate) fn matching_hits(replay: &osu_db::Replay, s: &Score) -> bool {
         && (!matches!(s.mode, 2 | 3) || u32::from(replay.count_katsu) == s.n_katu)
 }
 
-fn verified(file: &Path, score: &Score) -> Result<Vec<u8>, String> {
-    let len = fs::metadata(file).map_err(|e| e.to_string())?.len();
-    if len > 64 * 1024 * 1024 {
-        return Err("Replay exceeds the supported 64 MB limit".into());
+pub(crate) struct ReadBudget {
+    bytes: usize,
+    checks: usize,
+}
+
+impl Default for ReadBudget {
+    fn default() -> Self {
+        Self {
+            bytes: 128 << 20,
+            checks: 256,
+        }
     }
-    let bytes =
-        osu_media::read_file(file, osu_stable::MAX_REPLAY_BYTES).map_err(|e| e.to_string())?;
+}
+
+impl ReadBudget {
+    pub(crate) fn exhausted(&self) -> bool {
+        self.bytes == 0 || self.checks == 0
+    }
+
+    pub(crate) fn read(&mut self, file: &Path) -> std::io::Result<Vec<u8>> {
+        use std::io::ErrorKind;
+        self.checks = self.checks.checked_sub(1).ok_or(ErrorKind::FileTooLarge)?;
+        let len = usize::try_from(osu_media::database_size(file)?)
+            .ok()
+            .filter(|n| *n <= osu_stable::MAX_REPLAY_BYTES)
+            .ok_or(ErrorKind::FileTooLarge)?;
+        // Charge before the read, including changed files and failed checks.
+        self.bytes = self.bytes.checked_sub(len).ok_or(ErrorKind::FileTooLarge)?;
+        osu_media::read_file(file, len)
+    }
+}
+
+fn verified(file: &Path, score: &Score, budget: &mut ReadBudget) -> Result<Vec<u8>, String> {
+    let bytes = budget.read(file).map_err(|e| e.to_string())?;
     let replay = osu_stable::replay(&bytes).map_err(|e| format!("Cannot read replay: {e}"))?;
     let date = chrono::DateTime::parse_from_rfc3339(&score.date).map_err(|e| e.to_string())?;
     if replay.mode as u8 != score.mode
         || !matching_hits(&replay, score)
         || (replay.timestamp.timestamp_millis() - date.timestamp_millis()).abs() > 1
-        || (score.map_hash.len() == 32 && replay.beatmap_hash.as_deref() != Some(&score.map_hash))
+        || (score.map_hash.len() == 32
+            && !replay
+                .beatmap_hash
+                .as_deref()
+                .is_some_and(|hash| hash.eq_ignore_ascii_case(&score.map_hash)))
         || (score.source == "stable"
             && (replay.player_name.as_deref() != Some(&score.player)
                 || replay.score != score.raw_score))
@@ -365,10 +603,29 @@ pub(crate) fn open_read_only(path: &Path) -> Result<Connection, String> {
 }
 
 fn has_local(c: &Connection, id: &str, rows: &[Score]) -> Result<bool, String> {
-    Ok(rows
-        .iter()
-        .any(|s| candidates(c, s).iter().any(|f| verified(f, s).is_ok()))
-        || crate::online_replays::saved_bytes(c, id, rows)?.is_some())
+    Ok(local_bytes(c, id, rows, &mut ReadBudget::default())?.is_some())
+}
+
+fn local_bytes(
+    c: &Connection,
+    id: &str,
+    rows: &[Score],
+    budget: &mut ReadBudget,
+) -> Result<Option<Vec<u8>>, String> {
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    for score in rows {
+        if budget.exhausted() {
+            return Ok(None);
+        }
+        for file in candidates(c, score) {
+            if let Ok(bytes) = verified(&file, score, budget) {
+                return Ok(Some(bytes));
+            }
+        }
+    }
+    crate::online_replays::saved_bytes(c, id, rows, budget)
 }
 
 fn check_local(
@@ -425,23 +682,9 @@ pub fn export_read_only(path: &Path, id: &str, directory: &Path) -> Result<PathB
 pub(crate) fn export_into(c: &Connection, id: &str, directory: &Path) -> Result<PathBuf, String> {
     destination(c, directory)?;
     let rows = records(c, id)?;
-    let mut found = None;
-    for score in &rows {
-        for file in candidates(c, score) {
-            if let Ok(bytes) = verified(&file, score) {
-                found = Some(bytes);
-                break;
-            }
-        }
-        if found.is_some() {
-            break;
-        }
-    }
-    let bytes = match found {
-        Some(bytes) => Some(bytes),
-        None => crate::online_replays::saved_bytes(c, id, &rows)?,
-    }
-    .ok_or("A matching local replay is no longer available. Check your game folders and rescan.")?;
+    let bytes = local_bytes(c, id, &rows, &mut ReadBudget::default())?.ok_or(
+        "A matching local replay is no longer available. Check your game folders and rescan.",
+    )?;
     save_into(c, directory, &rows, &bytes)
 }
 pub(crate) fn save_into(
@@ -510,7 +753,7 @@ pub(crate) mod tests {
             score: 12345,
             max_combo: 100,
             perfect_combo: true,
-            mods: osu_db::ModSet::from_bits(0),
+            mods: osu_db::ModSet::from_bits(score.mods),
             life_graph: None,
             timestamp: chrono::DateTime::parse_from_rfc3339(&score.date)
                 .unwrap()
@@ -536,12 +779,74 @@ pub(crate) mod tests {
         let path = dir.path().join("fixture.osr");
         let mut play = score("stable");
         fs::write(&path, replay_bytes(&play, 20170101)).unwrap();
-        assert!(verified(&path, &play).is_ok());
+        let mut budget = ReadBudget::default();
+        assert!(verified(&path, &play, &mut budget).is_ok());
         play.combo -= 1;
-        assert!(verified(&path, &play).is_err());
+        assert!(verified(&path, &play, &mut budget).is_err());
         play.combo += 1;
         play.n100 += 1;
-        assert!(verified(&path, &play).is_err());
+        assert!(verified(&path, &play, &mut budget).is_err());
+    }
+
+    #[test]
+    fn scanning_charges_invalid_files_before_trying_another_candidate() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("broken.osr");
+        fs::write(&file, b"partial").unwrap();
+        let mut budget = ReadBudget {
+            bytes: 7,
+            checks: 2,
+        };
+        assert!(verified(&file, &score("lazer"), &mut budget).is_err());
+        assert!(budget.exhausted());
+        assert!(budget.read(&file).is_err());
+    }
+
+    #[test]
+    fn attempts_resolve_verified_lazer_revisions_and_cached_aliases() {
+        let home = tempfile::tempdir().unwrap();
+        let profile = crate::Profile::open(home.path()).unwrap();
+        let c = library::db(profile.database()).unwrap();
+        crate::online_replays::schema(&c).unwrap();
+        let mut primary = score("lazer");
+        let alias = score("stable");
+        let bytes = replay_bytes(&primary, 20_170_101);
+        let file = home.path().join("cached.osr");
+        fs::write(&file, &bytes).unwrap();
+        primary.map_hash = "A".repeat(64);
+        for play in [&primary, &alias] {
+            c.execute(
+                "INSERT INTO scores(id,data) VALUES(?1,?2)",
+                params![play.id, serde_json::to_string(play).unwrap()],
+            )
+            .unwrap();
+        }
+        c.execute(
+            "INSERT INTO score_links VALUES(?1,?2)",
+            params![alias.id, primary.id],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO online_replay_exports VALUES(?1,?2)",
+            params![alias.id, file.to_str().unwrap()],
+        )
+        .unwrap();
+        assert!(
+            profile
+                .replay_attempts(Some(&alias.map_hash))
+                .unwrap()
+                .is_empty()
+        );
+        c.execute(
+            "INSERT INTO verified_revisions VALUES(?1,?2)",
+            params![primary.map_hash.to_lowercase(), alias.map_hash],
+        )
+        .unwrap();
+        let plays = profile.replay_attempts(Some(&alias.map_hash)).unwrap();
+        assert_eq!(plays.len(), 1);
+        assert_eq!(plays[0].hash, alias.map_hash);
+        assert_eq!(plays[0].id, primary.id);
+        assert_eq!(profile.replay_bytes(&primary.id).unwrap(), Some(bytes));
     }
 
     #[test]
@@ -579,10 +884,40 @@ pub(crate) mod tests {
         )
         .unwrap();
 
+        let sha = "a".repeat(64);
+        c.execute(
+            "UPDATE scores SET data=json_set(data,'$.mapHash',?1)",
+            [&sha],
+        )
+        .unwrap();
+        // Even an otherwise exact replay cannot be verified from its store SHA alone.
+        assert!(profile.replay_bytes(&play.id).unwrap().is_none());
+        c.execute(
+            "INSERT INTO verified_revisions VALUES(?1,?2)",
+            params![sha, play.map_hash],
+        )
+        .unwrap();
         let _writer = profile.writer().unwrap();
         c.execute_batch("BEGIN IMMEDIATE; DELETE FROM replay_locations;")
             .unwrap();
         let ids = [play.id];
+        let attempts = profile
+            .replay_attempts(Some(&play.map_hash.to_uppercase()))
+            .unwrap();
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0].id, ids[0]);
+        assert_eq!(attempts[0].hash, play.map_hash);
+        assert_eq!(
+            profile.replay_bytes(&ids[0]).unwrap().unwrap(),
+            fs::read(&file).unwrap()
+        );
+        assert!(profile.replay_attempts(Some("not a hash")).is_err());
+        assert!(
+            profile
+                .replay_attempts(Some("00000000000000000000000000000000"))
+                .unwrap()
+                .is_empty()
+        );
         let page = profile.local_replays(&ids).unwrap();
         assert_eq!(
             serde_json::to_value(page).unwrap(),
@@ -595,6 +930,9 @@ pub(crate) mod tests {
         assert!(stale.warning);
         assert_eq!(stale.available, ids);
         assert!(profile.local_replays(&vec![ids[0].clone(); 101]).is_err());
+        fs::remove_file(file).unwrap();
+        assert!(profile.replay_attempts(None).unwrap().is_empty());
+        assert!(profile.replay_bytes(&ids[0]).unwrap().is_none());
         c.execute_batch("ROLLBACK;").unwrap();
     }
 

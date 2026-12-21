@@ -7,6 +7,35 @@ use std::{
 mod common;
 use common::fixture;
 
+#[test]
+#[ignore = "requires the prepared Node and Realm runtime"]
+fn custom_skin_lists_and_resolves_its_own_files() {
+    let root = fixture("skins");
+    let root = root.path();
+    let rows = osu_lazer::skins(root, || false).expect("skin list");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "Custom skin");
+    assert_eq!(rows[0].author, "Fixture");
+    assert_eq!(rows[0].id, "01234567-89ab-4def-89ab-000000000001");
+    assert_eq!(
+        osu_lazer::skin_manifest(root, &rows[0].id, || false).expect("files"),
+        Some(vec![
+            osu_lazer::NamedFile {
+                name: "playfield.json".into(),
+                hash: Some("a".repeat(64))
+            },
+            osu_lazer::NamedFile {
+                name: "Overlay/Glow.png".into(),
+                hash: Some("b".repeat(64))
+            },
+        ]),
+    );
+    assert_eq!(
+        osu_lazer::skin_manifest(root, "01234567-89ab-4def-89ab-000000000003", || false),
+        Ok(None),
+    );
+}
+
 fn files(root: &Path) -> Vec<PathBuf> {
     let mut files: Vec<_> = root
         .read_dir()

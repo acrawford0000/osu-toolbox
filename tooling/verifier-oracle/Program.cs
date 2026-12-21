@@ -27,13 +27,28 @@ var checks = typeof(CheckConcurrentLines).Assembly.GetExportedTypes()
 if (checks.Length != 116 || checks.DistinctBy(c => c.GetType().Name).Count() != checks.Length)
     throw new InvalidDataException("Expected 116 distinct v2.2.0 checks.");
 
+// Keep a damaged fixture in the comparison without running checks on a partial set.
+static (BeatmapSet? Parsed, string? Failure) ReadFixture(DirectoryInfo directory)
+{
+    AudioFileCache.Clear();
+    try
+    {
+        return (new BeatmapSet(directory.FullName), null);
+    }
+    catch (Exception error)
+    {
+        return (null, error.GetType().Name);
+    }
+}
+
 var cases = Fixtures.Create();
 var results = new List<object>();
 var ran = new HashSet<string>();
 int failures = 0, invocations = 0;
 foreach (var (name, fixture) in cases)
 {
-    var folder = Directory.CreateDirectory(Path.Combine(root, name)).FullName;
+    var directory = Directory.CreateDirectory(Path.Combine(root, name));
+    var folder = directory.FullName;
     var files = new Dictionary<string, object>();
     foreach (var (file, body) in fixture)
     {
@@ -51,15 +66,10 @@ foreach (var (name, fixture) in cases)
             files[file] = body;
         }
     }
-    AudioFileCache.Clear();
-    BeatmapSet set;
-    try
+    var (set, parseError) = ReadFixture(directory);
+    if (set is null)
     {
-        set = new BeatmapSet(folder);
-    }
-    catch (Exception error)
-    {
-        results.Add(new { name, files, parseError = error.GetType().Name });
+        results.Add(new { name, files, parseError });
         continue;
     }
 

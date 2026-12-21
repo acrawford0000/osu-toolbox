@@ -192,3 +192,24 @@ fn import_52113() {
     assert_eq!(result.beatmaps.len(), 52_113);
     eprintln!("{} bytes parsed in {elapsed:?}", db.len());
 }
+
+#[test]
+fn viewer_borrows_both_lzma_sections_without_breaking_opaque_imports() -> Result<(), Error> {
+    let mut bytes = record(30_000_019, true, 0, 8);
+    let end = bytes.len();
+    bytes.extend(6_u32.to_le_bytes());
+    bytes.extend(b"opaque");
+    let parts = osu_stable::replay_sections(&bytes)?;
+    assert!(std::ptr::eq(
+        parts.frames,
+        &bytes[end - 8 - FRAMES.len()..end - 8]
+    ));
+    assert!(std::ptr::eq(
+        parts.lazer.expect("lazer block"),
+        &bytes[end + 4..]
+    ));
+    bytes.pop();
+    assert_eq!(osu_stable::replay_sections(&bytes), Err(Error::Invalid));
+    assert_eq!(replay(&bytes)?.online_score_id, 42);
+    Ok(())
+}

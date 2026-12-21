@@ -1,0 +1,449 @@
+<script lang="ts">
+  import {
+    Button,
+    Icon,
+    Layout,
+    Modal,
+    MediaControl,
+    Field,
+    Checkbox,
+    Select,
+    Note,
+    ReplayWorkspace,
+    LabelValue as Text,
+  } from '@osu-toolbox/ui';
+  import { onDestroy } from 'svelte';
+  import type { Player } from './player.svelte';
+  import type { Viewer, PaintView } from './model';
+  import { sample } from './model';
+  import { paint } from './paint';
+  import { stamp, labels, keys, segments, modText } from './review';
+  import Inspector from './Inspector.svelte';
+  let {
+    p,
+    viewer,
+    options = $bindable(false),
+    compareLink,
+  }: { p: Player; viewer: Viewer; options?: boolean; compareLink: () => void } = $props();
+  let canvas = $state<HTMLCanvasElement>();
+  let bookmark = $state('');
+  let target = $state('');
+  let replay = $derived(p.replay!);
+  let map = $derived(p.map!);
+  let lanes = $derived.by(() => {
+    if (p.layout !== 'compare') return [];
+    return [replay, p.hideSecond ? null : p.secondary].flatMap((r, i) => {
+      if (!r) return [];
+      const names = labels(r, map);
+      const rows = segments(r, p.time, names.length);
+      return rows
+        .map((segments, j) => ({
+          label: (i ? 'B' : 'A') + ' · ' + names[j],
+          color: p.colors[i]!,
+          segments,
+        }))
+        .filter((_, j) => j < 2 || rows[j]!.length || r.mode !== 0);
+    });
+  });
+  let rateOptions = ['0.1', '0.25', '0.5', '0.75', '1', '1.25', '1.5', '1.75', '2'].map(
+    (value) => ({ value, label: Number(value).toFixed(2) + '×' }),
+  );
+  let frame = $derived(sample(replay, p.time));
+  let mask = $derived(keys(frame, replay));
+  function draw(el: HTMLCanvasElement, v: PaintView) {
+    const ctx = el.getContext('2d');
+    if (ctx) paint(ctx, v);
+  }
+  let size = $state(0);
+  $effect(() => {
+    const el = canvas;
+    if (!el) return;
+    const observer = new ResizeObserver(() => {
+      const d = Math.min(2, window.devicePixelRatio);
+      el.width = Math.max(1, Math.round(el.clientWidth * d));
+      el.height = Math.max(1, Math.round(el.clientHeight * d));
+      size++;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
+  $effect(() => {
+    if (!canvas || !size || !replay || !map) return;
+    draw(canvas, {
+      map,
+      replay,
+      second: p.layout === 'compare' && !p.hideSecond ? p.secondary : null,
+      time: p.time,
+      colors: [p.colors[0], p.colors[1]],
+      skin: p.skin,
+      trails: p.trails,
+      showHidden: p.showHidden,
+      showFlashlight: p.showFlashlight,
+      cursorSize: p.cursorSize,
+    });
+  });
+  let recording = $state(false);
+  let recorder = $state.raw<MediaRecorder>();
+  let clipUrl = $state('');
+  function stop() {
+    if (recorder?.state === 'recording') recorder.stop();
+    recording = false;
+  }
+  function clip() {
+    if (!canvas || p.a === undefined || p.b === undefined || p.a >= p.b) return;
+    if (typeof MediaRecorder === 'undefined' || !canvas.captureStream) {
+      p.problem = 'Video recording is unavailable in this WebView.';
+      return;
+    }
+    try {
+      if (clipUrl) {
+        URL.revokeObjectURL(clipUrl);
+        clipUrl = '';
+      }
+      p.pause();
+      p.loop = false;
+      p.seek(p.a);
+      options = false;
+      const stream = canvas.captureStream(60);
+      const sound = p.audio.record();
+      if (sound) stream.addTrack(sound);
+      const rec = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      rec.ondataavailable = (e) => {
+        if (e.data.size) chunks.push(e.data);
+      };
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        p.audio.stopRecording();
+        if (chunks.length && recorder === rec)
+          clipUrl = URL.createObjectURL(new Blob(chunks, { type: rec.mimeType }));
+      };
+      recorder = rec;
+      rec.start();
+      recording = true;
+      p.play();
+    } catch {
+      p.problem = 'This device could not record video.';
+      p.audio.stopRecording();
+    }
+  }
+  $effect(() => {
+    if (recording && (!p.playing || p.time >= (p.b ?? p.end))) {
+      stop();
+      p.pause();
+    }
+  });
+  onDestroy(() => {
+    stop();
+    recorder = undefined;
+    if (clipUrl) URL.revokeObjectURL(clipUrl);
+  });
+  function go() {
+    const parts = target.trim().split(':').map(Number);
+    const t = parts.length === 2 ? parts[0]! * 60 + parts[1]! : parts[0]!;
+    if (target && parts.length <= 2 && Number.isFinite(t)) {
+      p.seek(t * 1000);
+      options = false;
+    }
+  }
+  function key(e: KeyboardEvent) {
+    if (
+      options ||
+      e.altKey ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.defaultPrevented ||
+      document.querySelector(
+        '[role="dialog"][data-state="open"],[role="alertdialog"][data-state="open"],dialog[open]',
+      ) ||
+      (e.target as HTMLElement)?.closest('input,select,textarea,[contenteditable]')
+    )
+      return;
+    if ((e.target as HTMLElement)?.closest('button,a') && e.code === 'Space') return;
+    switch (e.code) {
+      case 'Space':
+        p.toggle();
+        break;
+      case 'ArrowLeft':
+        p.seek(p.time - (e.shiftKey ? 5000 : 1000));
+        break;
+      case 'ArrowRight':
+        p.seek(p.time + (e.shiftKey ? 5000 : 1000));
+        break;
+      case 'Comma':
+        p.step(-1);
+        break;
+      case 'Period':
+        p.step(1);
+        break;
+      case 'Home':
+        p.seek(0);
+        break;
+      case 'End':
+        p.seek(p.end);
+        break;
+      case 'KeyM':
+        p.miss(e.shiftKey ? -1 : 1);
+        break;
+      case 'KeyB':
+        p.bookmark('');
+        break;
+      case 'BracketLeft':
+        p.a = p.time;
+        p.loop = false;
+        break;
+      case 'BracketRight':
+        p.b = p.time;
+        p.loop = false;
+        break;
+      case 'KeyL':
+        p.toggleLoop();
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+  }
+</script>
+
+<svelte:window onkeydown={key} />
+{#if clipUrl}<Button
+    href={clipUrl}
+    download={recorder?.mimeType.includes('mp4') ? 'Replay.mp4' : 'Replay.webm'}
+  >
+    Save recorded clip
+  </Button>{/if}
+<ReplayWorkspace
+  bind:canvas
+  skinHud={p.skin.lazer?.hudVisible[replay.mode] ?? false}
+  background={p.background}
+  dim={p.dim}
+  mode={p.layout}
+  playing={p.playing}
+  position={p.time}
+  duration={p.end}
+  markers={p.markers}
+  selected={p.active}
+  density={p.showWave && p.waveform ? p.waveform : p.analysis?.density}
+  waveform={p.showWave}
+  format={stamp}
+  seek={(t) => p.seek(t)}
+  scrub={(v) => p.scrub(v)}
+  jump={(i) => p.jump(i)}
+  bind:volume={p.volume}
+  loopStart={p.a}
+  loopEnd={p.b}
+  looping={p.loop}
+  {lanes}
+  summary={p.summary}
+>
+  {#snippet overlay()}
+    <Layout kind="row">
+      {#if p.layout !== 'study'}
+        {#each labels(replay, map) as key, i (key)}
+          <Button
+            size="sm"
+            variant={mask & (1 << i) ? 'default' : 'secondary'}
+            tabindex={-1}
+            aria-disabled="true"
+          >
+            {key}
+          </Button>
+        {/each}
+      {/if}
+      <Text tone="accent" size="large">
+        {replay.accuracy == null ? '' : replay.accuracy.toFixed(2) + '% final'}
+      </Text>
+    </Layout>
+  {/snippet}
+  {#snippet side()}
+    <Inspector {p} {viewer} {compareLink} openSecond={() => p.load(() => viewer.open(), true)} />
+  {/snippet}
+  {#snippet controls()}
+    <Layout kind="row">
+      <Button variant="ghost" size="sm" disabled={!p.markers.length} onclick={() => p.miss(-1)}>
+        <Icon name="SkipBack" />Prev miss
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label="Previous recorded frame"
+        title="Previous frame (,)"
+        onclick={() => p.step(-1)}
+      >
+        <Icon name="StepBack" />
+      </Button>
+      <Button onclick={() => p.toggle()}>
+        <Icon name={p.playing ? 'Pause' : 'Play'} />{p.playing ? 'Pause' : 'Play'}
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label="Next recorded frame"
+        title="Next frame (.)"
+        onclick={() => p.step(1)}
+      >
+        <Icon name="StepForward" />
+      </Button>
+      <Button variant="ghost" size="sm" disabled={!p.markers.length} onclick={() => p.miss(1)}>
+        Next miss<Icon name="SkipForward" />
+      </Button>
+      <Text size="small">{stamp(p.time)} / {stamp(p.end, false)}</Text>
+    </Layout>
+    <Layout kind="row">
+      {#if p.layout === 'theater'}<Button
+          variant="secondary"
+          size="sm"
+          onclick={() => (p.layout = 'study')}
+        >
+          <Icon name="PanelRightOpen" />Inspector
+        </Button>{/if}
+      <Button
+        variant="ghost"
+        size="sm"
+        onclick={() => {
+          p.a = p.time;
+          p.loop = false;
+          if (p.b !== undefined && p.b <= p.a) p.b = undefined;
+        }}
+      >
+        {p.a === undefined ? 'Set A' : 'A ' + stamp(p.a)}
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={p.time <= (p.a ?? 0)}
+        onclick={() => {
+          p.a ??= 0;
+          p.b = p.time;
+          p.loop = false;
+        }}
+      >
+        {p.b === undefined ? 'Set B' : 'B ' + stamp(p.b)}
+      </Button>
+      <Button
+        variant={p.loop ? 'default' : 'secondary'}
+        size="sm"
+        aria-pressed={p.loop}
+        disabled={p.b === undefined}
+        onclick={() => p.toggleLoop()}
+      >
+        <Icon name="Repeat2" />Loop {p.loop ? 'on' : 'off'}
+      </Button>
+      {#if p.a !== undefined}<Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Clear loop"
+          onclick={() => p.clearLoop()}
+        >
+          <Icon name="X" />
+        </Button>{/if}
+      <Select compact label="Playback speed" options={rateOptions} bind:value={p.rate} />
+      {#if recording}<Button variant="destructive" onclick={stop}>Stop recording</Button>{/if}
+    </Layout>
+  {/snippet}
+</ReplayWorkspace>
+<Modal
+  bind:open={options}
+  title="Viewer options"
+  description={'Recorded mods · ' + modText(replay) + ' · Map rate ' + replay.rate + '×'}
+>
+  <Layout>
+    <Layout kind="row">
+      <Button
+        variant="secondary"
+        onclick={() => {
+          p.seek(0);
+          options = false;
+        }}
+      >
+        Restart
+      </Button>
+      <Button
+        variant="secondary"
+        onclick={() => {
+          p.seek((map.objects[0]?.time ?? 0) - 1500);
+          options = false;
+        }}
+      >
+        Skip intro
+      </Button>
+      <Button
+        variant="secondary"
+        onclick={() => {
+          p.layout = 'theater';
+          options = false;
+        }}
+      >
+        Theater
+      </Button>
+      <Button
+        variant="secondary"
+        disabled={p.a === undefined ||
+          p.b === undefined ||
+          p.b <= p.a ||
+          p.b - p.a > 120000 ||
+          recording}
+        onclick={clip}
+      >
+        Record A–B clip
+      </Button>
+    </Layout>
+    <Note>
+      Set A and B up to two minutes apart to record the playfield and audio at the current speed.
+    </Note>
+    <Layout kind="between">
+      <Note>Timeline · {p.showWave ? 'Audio waveform' : 'Object density'}</Note>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={p.readingWave || p.silent}
+        onclick={() => {
+          options = false;
+          void p.toggleWave();
+        }}
+      >
+        {p.readingWave
+          ? 'Reading audio…'
+          : p.showWave
+            ? 'Show object density'
+            : 'Show audio waveform'}
+      </Button>
+    </Layout>
+    <Layout kind="field-action">
+      <Field label="Jump to time" placeholder="1:24.375" bind:value={target} /><Button onclick={go}>
+        Go
+      </Button>
+    </Layout>
+    <Layout kind="field-action">
+      <Field label="Bookmark note" placeholder="Tricky section" bind:value={bookmark} /><Button
+        onclick={() => {
+          p.bookmark(bookmark);
+          bookmark = '';
+          options = false;
+        }}
+      >
+        Bookmark
+      </Button>
+    </Layout>
+    <Layout kind="split">
+      <MediaControl label="Music" bind:value={p.music} />
+      <MediaControl label="Hitsounds" bind:value={p.effects} />
+      <MediaControl label="Background dim" bind:value={p.dim} />
+      <MediaControl label="Cursor size" min={0.4} max={2} bind:value={p.cursorSize} />
+      <MediaControl label="Cursor A" bind:value={p.colors[0]} />
+      <MediaControl label="Cursor B" bind:value={p.colors[1]} />
+    </Layout>
+    <Layout kind="row">
+      <Checkbox label="Cursor trails" bind:checked={p.trails} />
+      <Checkbox label="Apply Hidden visuals" bind:checked={p.showHidden} />
+      <Checkbox label="Apply Flashlight" bind:checked={p.showFlashlight} />
+      <Button size="sm" variant="ghost" onclick={() => p.resetColors()}>Reset colors</Button>
+    </Layout>
+    <Note>
+      Space plays or pauses. Left and right seek one second or five with Shift. Comma and period
+      step recorded frames. M jumps to the next estimated miss, Shift + M to the previous. B
+      bookmarks. Brackets set A and B, L loops. Home and End jump to the boundaries.
+    </Note>
+  </Layout>
+</Modal>

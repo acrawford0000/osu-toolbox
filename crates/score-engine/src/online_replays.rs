@@ -15,6 +15,48 @@ pub struct Service {
     pub(crate) api: osu_api::OsuApi,
     checks: Mutex<()>,
 }
+
+/// Safe failures from an explicit in-memory osu! replay request.
+#[derive(Debug, thiserror::Error)]
+pub enum ReplayDownloadError {
+    /// The saved play is missing or has no usable online ID.
+    #[error("This score has no online ID. Open a local replay instead.")]
+    NoId,
+    /// The official API reports a private or missing recording.
+    #[error("This score has no public replay available.")]
+    Missing,
+    /// The supplied URL is outside the supported official score namespaces.
+    #[error("Paste an https://osu.ppy.sh/scores/ link.")]
+    InvalidLink,
+    /// The downloaded bytes disagree with the selected play or public score.
+    #[error("The online recording does not match the selected score.")]
+    Mismatch,
+    /// Access, transport, or service failure from the shared connection.
+    #[error(transparent)]
+    Api(#[from] osu_api::Error),
+}
+
+/// Fetch an official score link in memory, without importing or exporting it.
+///
+/// # Errors
+/// Rejects unsupported URLs, unavailable recordings and mismatched score details.
+pub fn replay_from_link(link: &str) -> Result<Vec<u8>, ReplayDownloadError> {
+    Service::default().load_link(link)
+}
+
+impl crate::Profile {
+    /// Request a recording for an imported play, without writing to the library.
+    ///
+    /// # Errors
+    /// Rejects unknown plays, unavailable recordings and mismatched replay data.
+    pub fn online_replay_bytes(&self, id: &str) -> Result<Vec<u8>, ReplayDownloadError> {
+        let rows = self
+            .music_reader()
+            .and_then(|c| replays::playback_records(&c, id))
+            .map_err(|_| ReplayDownloadError::NoId)?;
+        self.online.for_play(&rows)
+    }
+}
 #[cfg(test)]
 impl Default for Service {
     fn default() -> Self {
@@ -136,6 +178,70 @@ fn remember_mismatch(c: &Connection, v: &Candidate<'_>) -> Result<(), String> {
     Ok(())
 }
 impl Service {
+    fn download(&self, key: &str) -> Result<Vec<u8>, ReplayDownloadError> {
+        let response = self.api.replay(key)?;
+        self.body(response)
+    }
+
+    fn body(&self, response: osu_api::ScoreResponse) -> Result<Vec<u8>, ReplayDownloadError> {
+        match response.status {
+            200..=299 => Ok(response.body),
+            404 => Err(ReplayDownloadError::Missing),
+            429 => Err(osu_api::Error::RateLimited(self.api.retry_after().unwrap_or(60)).into()),
+            status => Err(osu_api::Error::Http(status).into()),
+        }
+    }
+
+    fn load_link(&self, link: &str) -> Result<Vec<u8>, ReplayDownloadError> {
+        let key = link
+            .trim()
+            .strip_prefix("https://osu.ppy.sh/")
+            .ok_or(ReplayDownloadError::InvalidLink)?;
+        let key = key.strip_suffix('/').unwrap_or(key);
+        // OsuApi rejects all but the five score namespaces before contacting the server.
+        let response = self.api.score(key).map_err(|e| match e {
+            osu_api::Error::InvalidRequest => ReplayDownloadError::InvalidLink,
+            other => other.into(),
+        })?;
+        let value: serde_json::Value =
+            serde_json::from_slice(&self.body(response)?).map_err(|_| osu_api::Error::Response)?;
+        if value["has_replay"].as_bool() == Some(false) {
+            return Err(ReplayDownloadError::Missing);
+        }
+        let bytes = self.download(key)?;
+        let replay = osu_stable::replay(&bytes).map_err(|_| ReplayDownloadError::Mismatch)?;
+        if !matches_details(
+            &value,
+            key,
+            replay.mode as u8,
+            replay
+                .beatmap_hash
+                .as_deref()
+                .ok_or(ReplayDownloadError::Mismatch)?,
+            replay.timestamp.timestamp_millis(),
+        ) {
+            return Err(ReplayDownloadError::Mismatch);
+        }
+        Ok(bytes)
+    }
+
+    fn for_play(&self, rows: &[Score]) -> Result<Vec<u8>, ReplayDownloadError> {
+        let choices = candidates(rows);
+        if choices.is_empty() {
+            return Err(ReplayDownloadError::NoId);
+        }
+        let mut error = ReplayDownloadError::Missing;
+        for choice in choices.into_iter().take(4) {
+            match self.download(&choice.key) {
+                Ok(bytes) if verify(&bytes, rows).is_ok() => return Ok(bytes),
+                Ok(_) => error = ReplayDownloadError::Mismatch,
+                Err(ReplayDownloadError::Missing) => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(error)
+    }
+
     pub fn check(&self, path: &Path, id: &str) -> Result<Status, String> {
         let c = library::db(path)?;
         self.check_records(&c, id, &replays::records(&c, id)?)
@@ -253,21 +359,14 @@ impl Service {
             if cached_mismatch(c, &choice)? || cached(c, &choice) == Some(false) {
                 continue;
             }
-            let r = self
-                .api
-                .replay(&choice.key)
-                .map_err(|error| error.to_string())?;
-            if r.status == 404 {
-                remember(c, &choice, false)?;
-                continue;
-            }
-            if !(200..300).contains(&r.status) {
-                return Err(format!(
-                    "Replay download unavailable (HTTP {}). Reconnect or retry later.",
-                    r.status
-                ));
-            }
-            let bytes = r.body;
+            let bytes = match self.download(&choice.key) {
+                Ok(bytes) => bytes,
+                Err(ReplayDownloadError::Missing) => {
+                    remember(c, &choice, false)?;
+                    continue;
+                }
+                Err(error) => return Err(error.to_string()),
+            };
             verify(&bytes, &rows)?;
             let file = replays::save_into(source, directory, &rows, &bytes)?;
             c.execute(
@@ -283,26 +382,33 @@ impl Service {
 }
 fn metadata_matches(value: &serde_json::Value, candidate: &Candidate<'_>) -> bool {
     let s = candidate.score;
-    let id = if candidate.key.matches('/').count() == 1 {
+    chrono::DateTime::parse_from_rfc3339(&s.date).is_ok_and(|date| {
+        matches_details(
+            value,
+            &candidate.key,
+            s.mode,
+            &s.map_hash,
+            date.timestamp_millis(),
+        )
+    })
+}
+
+fn matches_details(value: &serde_json::Value, key: &str, mode: u8, hash: &str, time: i64) -> bool {
+    let id = if key.matches('/').count() == 1 {
         value["id"].as_u64()
     } else {
         value["legacy_score_id"].as_u64()
     };
-    let expected = candidate
-        .key
-        .rsplit('/')
-        .next()
-        .and_then(|v| v.parse::<u64>().ok());
+    let expected = key.rsplit('/').next().and_then(|v| v.parse::<u64>().ok());
     id == expected
-        && value["ruleset_id"].as_u64() == Some(u64::from(s.mode))
+        && value["ruleset_id"].as_u64() == Some(u64::from(mode))
         && value["beatmap"]["checksum"]
             .as_str()
-            .is_none_or(|hash| hash.eq_ignore_ascii_case(&s.map_hash))
+            .is_none_or(|checksum| checksum.eq_ignore_ascii_case(hash))
         && value["ended_at"]
             .as_str()
             .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
-            .zip(chrono::DateTime::parse_from_rfc3339(&s.date).ok())
-            .is_some_and(|(a, b)| (a.timestamp_millis() - b.timestamp_millis()).abs() <= 1000)
+            .is_some_and(|a| a.timestamp_millis().abs_diff(time) <= 1000)
 }
 fn verify(bytes: &[u8], rows: &[Score]) -> Result<(), String> {
     let replay =
@@ -332,14 +438,7 @@ pub(crate) fn saved_bytes(
     c: &Connection,
     id: &str,
     rows: &[Score],
-) -> Result<Option<Vec<u8>>, String> {
-    saved_bytes_for_records(c, id, rows)
-}
-
-fn saved_bytes_for_records(
-    c: &Connection,
-    id: &str,
-    rows: &[Score],
+    budget: &mut replays::ReadBudget,
 ) -> Result<Option<Vec<u8>>, String> {
     let exists = c.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='online_replay_exports')",
@@ -362,11 +461,12 @@ fn saved_bytes_for_records(
             .map_err(|e| e.to_string())?
             .flatten()
         {
+            if budget.exhausted() {
+                return Ok(None);
+            }
             let p = Path::new(&file);
             if p.is_absolute()
-                && std::fs::metadata(p)
-                    .is_ok_and(|m| m.is_file() && m.len() <= osu_stable::MAX_REPLAY_BYTES as u64)
-                && let Ok(bytes) = osu_media::read_file(p, osu_stable::MAX_REPLAY_BYTES)
+                && let Ok(bytes) = budget.read(p)
                 && verify(&bytes, rows).is_ok()
             {
                 return Ok(Some(bytes));
@@ -387,7 +487,7 @@ pub fn copy_cached_replay(
     let source = replays::open_read_only(path)?;
     let rows = replays::records(&source, id)?;
     let cache = replays::open_read_only(cache)?;
-    saved_bytes_for_records(&cache, id, &rows)?
+    saved_bytes(&cache, id, &rows, &mut replays::ReadBudget::default())?
         .map(|bytes| replays::save_into(&source, directory, &rows, &bytes))
         .transpose()
 }
@@ -397,7 +497,7 @@ pub fn has_cached_replay(path: &Path, cache: &Path, id: &str) -> Result<bool, St
     let source = replays::open_read_only(path)?;
     let rows = replays::records(&source, id)?;
     let cache = replays::open_read_only(cache)?;
-    Ok(saved_bytes_for_records(&cache, id, &rows)?.is_some())
+    Ok(saved_bytes(&cache, id, &rows, &mut replays::ReadBudget::default())?.is_some())
 }
 
 pub fn preferred_score_url(path: &Path, id: &str) -> Result<String, String> {

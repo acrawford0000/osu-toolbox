@@ -132,6 +132,12 @@ pub struct Map {
     pub audio: Option<String>,
     /// Background image path.
     pub background: Option<String>,
+    /// Local GUID of a linked, active set, when the snapshot can establish one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_id: Option<String>,
+    /// Whether the linked set is waiting for deletion. Historical media may still exist.
+    #[serde(default)]
+    pub delete_pending: bool,
 }
 
 pub(crate) fn hash(value: &str, length: usize) -> bool {

@@ -432,63 +432,71 @@ impl<F: FnMut() -> bool> Tables<F> {
     }
 
     fn files(&mut self, keys: &[u64]) -> Result<Vec<NamedFile>, Error> {
-        let usages = self
-            .catalog
-            .linked(&mut self.reader, &self.sets, "Files", true)?;
-        let files = self
-            .catalog
-            .linked(&mut self.reader, &usages, "File", false)?;
-        let wanted: HashSet<_> = keys.iter().copied().collect();
-        let mut by_key = HashMap::new();
-        let mut remaining = 8_usize << 20;
-        let mut hashes = HashMap::new();
-        usages.scan(&mut self.reader, MAX_FILES, |p| {
-            if !p.leaf.keys.iter().any(|k| wanted.contains(k)) {
-                return Ok(());
-            }
-            let names = p.text("Filename")?;
-            let links = p.link("File")?;
-            for (i, &key) in p.leaf.keys.iter().enumerate() {
-                if wanted.contains(&key) {
-                    let name = names.optional(i)?.unwrap_or_default();
-                    if name.len() > 4096 {
-                        return Err(Error::Limit);
-                    }
-                    remaining = remaining.checked_sub(name.len()).ok_or(Error::Limit)?;
-                    let file = links.link(i)?;
-                    if let Some(file) = file {
-                        hashes.insert(file, None);
-                    }
-                    by_key.insert(key, (name.to_owned(), file));
-                }
-            }
-            Ok(())
-        })?;
-        files.scan(&mut self.reader, MAX_FILES, |p| {
-            if !p.leaf.keys.iter().any(|k| hashes.contains_key(k)) {
-                return Ok(());
-            }
-            let digests = p.text("Hash")?;
-            for (i, key) in p.leaf.keys.iter().enumerate() {
-                if let Some(value) = hashes.get_mut(key) {
-                    *value = digests
-                        .optional(i)?
-                        .filter(|h| hash(h, 64))
-                        .map(str::to_owned);
-                }
-            }
-            Ok(())
-        })?;
-        keys.iter()
-            .map(|key| {
-                // An embedded usage has exactly one owner. Reusing the same
-                // link would make this join ambiguous.
-                let (name, file) = by_key.remove(key).ok_or(Error::Invalid)?;
-                let hash = file.and_then(|k| hashes.get(&k)?.clone());
-                Ok(NamedFile { name, hash })
-            })
-            .collect()
+        named_files(&mut self.reader, &self.catalog, &self.sets, keys)
     }
+}
+
+pub(super) fn named_files<F: FnMut() -> bool>(
+    reader: &mut Reader<F>,
+    catalog: &Catalog,
+    owner: &Table,
+    keys: &[u64],
+) -> Result<Vec<NamedFile>, Error> {
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let usages = catalog.linked(reader, owner, "Files", true)?;
+    let files = catalog.linked(reader, &usages, "File", false)?;
+    let wanted: HashSet<_> = keys.iter().copied().collect();
+    let mut by_key = HashMap::new();
+    let mut remaining = 8_usize << 20;
+    let mut hashes = HashMap::new();
+    usages.scan(reader, MAX_FILES, |p| {
+        if !p.leaf.keys.iter().any(|k| wanted.contains(k)) {
+            return Ok(());
+        }
+        let names = p.text("Filename")?;
+        let links = p.link("File")?;
+        for (i, &key) in p.leaf.keys.iter().enumerate() {
+            if wanted.contains(&key) {
+                let name = names.optional(i)?.unwrap_or_default();
+                if name.len() > 4096 {
+                    return Err(Error::Limit);
+                }
+                remaining = remaining.checked_sub(name.len()).ok_or(Error::Limit)?;
+                let file = links.link(i)?;
+                if let Some(file) = file {
+                    hashes.insert(file, None);
+                }
+                by_key.insert(key, (name.to_owned(), file));
+            }
+        }
+        Ok(())
+    })?;
+    files.scan(reader, MAX_FILES, |p| {
+        if !p.leaf.keys.iter().any(|k| hashes.contains_key(k)) {
+            return Ok(());
+        }
+        let digests = p.text("Hash")?;
+        for (i, key) in p.leaf.keys.iter().enumerate() {
+            if let Some(value) = hashes.get_mut(key) {
+                *value = digests
+                    .optional(i)?
+                    .filter(|h| hash(h, 64))
+                    .map(str::to_owned);
+            }
+        }
+        Ok(())
+    })?;
+    keys.iter()
+        .map(|key| {
+            // An embedded usage has exactly one owner. Reusing the same
+            // link would make this join ambiguous.
+            let (name, file) = by_key.remove(key).ok_or(Error::Invalid)?;
+            let hash = file.and_then(|k| hashes.get(&k)?.clone());
+            Ok(NamedFile { name, hash })
+        })
+        .collect()
 }
 
 /// List live saved sets without inspecting file blobs or the score table.

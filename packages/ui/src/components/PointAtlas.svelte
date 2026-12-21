@@ -13,10 +13,12 @@
     type AtlasData,
   } from './atlas/view';
   import { gestures } from './atlas/gesture';
-  import { painter } from './atlas/paint';
+  import { painter, labelCandidates } from './atlas/paint';
 
   let {
     label,
+    noun = 'play',
+    loadLabels,
     data,
     matches,
     selected = -1,
@@ -28,6 +30,8 @@
     onopen,
   }: {
     label: string;
+    noun?: string;
+    loadLabels?: (indices: number[]) => Promise<string[]>;
     data: AtlasData;
     matches: Uint32Array;
     selected?: number;
@@ -45,6 +49,10 @@
   let over = $state(-1);
   const model = $derived(scene(data, matches));
   const paint = $derived(painter(model));
+  $effect(() => {
+    const active = paint;
+    return () => active.dispose();
+  });
   const current = $derived(camera ?? fit(data));
   const view = $derived(frame(data, current, w, h));
   const marker = $derived(model.present[selected] ? position(data, view, selected) : undefined);
@@ -84,7 +92,38 @@
     return side > 0;
   });
 
+  // Zoom labels arrive after the camera settles. Preserve the spatial index,
+  // paths and overview canvas while replacing just the current annotations.
+  let annotations = $state(0);
+  $effect(() => {
+    const request = loadLabels;
+    if (!request) return;
+    const target = model,
+      viewport = view;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const ids = labelCandidates(target, viewport);
+      if (!ids.length) return;
+      try {
+        const labels = await request(ids);
+        if (cancelled) return;
+        target.labels.clear();
+        ids.forEach((i, j) => {
+          if (labels[j]) target.labels.set(i, labels[j]!);
+        });
+        annotations++;
+      } catch {
+        // Labels are optional. Explicit selection reports stale or unavailable data.
+      }
+    }, 120);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  });
+
   function render(canvas: HTMLCanvasElement) {
+    void annotations;
     const draw = paint,
       viewport = view,
       point = marker,
@@ -239,7 +278,7 @@
     <span
       class="pointer-events-none absolute bottom-3 left-3 rounded-md bg-(--atlas-water)/80 px-2 py-1.5 text-xs font-medium text-(--media-ink)/85"
     >
-      Drag to pan　·　Scroll to zoom　·　Select a play
+      Drag to pan　·　Scroll to zoom　·　Select a {noun}
     </span>
   {/if}
   <div class="absolute right-3 bottom-3 flex items-center rounded-lg border bg-field/95 shadow-lg">

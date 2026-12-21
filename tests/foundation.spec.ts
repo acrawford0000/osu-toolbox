@@ -108,11 +108,15 @@ test('shared fields, feedback, no results, reset and modal keyboard behavior', a
   await field.fill('12345678901234567');
   await expect(field).toHaveAccessibleDescription('Use 16 characters or fewer.');
   await expect(field).toHaveAttribute('aria-invalid', 'true');
-  const filter = page.getByLabel('Filter components');
+  const filter = page.getByRole('searchbox', { name: 'Filter components' });
   await filter.fill('nothing matches');
-  await page.getByRole('button', { name: 'Clear filter' }).click();
+  await page.getByRole('button', { name: 'Clear filter', exact: true }).click();
   await expect(filter).toBeFocused();
   await expect(page.getByRole('table').getByRole('row')).toHaveCount(6);
+  await filter.fill('Forms');
+  await page.getByRole('button', { name: 'Clear filter components', exact: true }).click();
+  await expect(filter).toBeFocused();
+  await expect(filter).toHaveValue('');
   await filter.fill('Forms');
   await expect(page.getByRole('table').getByRole('row')).toHaveCount(2);
   const trigger = page.getByRole('button', { name: 'Preview dialog' });

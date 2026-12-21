@@ -2,6 +2,8 @@
 
 Read-only adapter for the legacy binary formats used by [Score Explorer d4c00c2](https://github.com/acrawford0000/osu-score-explorer/tree/d4c00c27cd1f25ef6381ce60372a4c1c0f4d4a8c/src-tauri/src). Use `scores(&bytes)` for `scores.db`, `catalog(path)` or `catalog_bytes(&bytes)` for `osu!.db` and `replay(&bytes)` for a single `.osr`. Supply bytes from an explicitly selected source via `osu_media::read_file` with the corresponding `MAX_*_BYTES` limit. Resolve any paths in decoded metadata separately.
 
+Use `replay_sections(&bytes)` to borrow both compressed blocks before normalization. It checks the versioned extension length. The older `replay` entry point retains opaque extension handling. Both delegate to the shared binary reader in [osu-replay](../osu-replay), which provides separate bounded decompression through its playback feature.
+
 For `collection.db`, use `collections(path)` or `collections_bytes(&bytes)`. Each list keeps the order and duplicates of its valid MD5s. The one-byte null marker increments `Collection::empty_slots` and consumes the membership budget. An explicit empty string, malformed hash or incomplete list invalidates the snapshot.
 
 ## Format and dependency review

@@ -13,14 +13,20 @@ layer = "ipc"
 toolbox-storage = { path = "../../crates/toolbox-storage" }
 opener = "0.9"
 base64 = "0.22"
-imagesize = { version = "0.15", default-features = false, features = ["jpeg", "png"] }
+imagesize = { version = "0.15", default-features = false, features = ["jpeg", "png", "webp"] }
 verifier-core = { path = "../../crates/verifier-core" }
 osu-media = { path = "../../crates/osu-media" }
+osu-api = { path = "../../crates/osu-api" }
+osu-lazer = { path = "../../crates/osu-lazer" }
+osu-replay = { path = "../../crates/osu-replay" }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+memchr = "2"
 score-engine = { path = "../../crates/score-engine" }
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]

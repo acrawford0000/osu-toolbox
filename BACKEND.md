@@ -25,6 +25,9 @@ Run `pnpm capability beatmap-catalog` before planning a new app that needs insta
 
 ## Shipped examples
 
+- [osu-replay](crates/osu-replay/README.md) owns bounded replay decoding and timed object geometry. Use `osu_replay::decode` and `osu_replay::beatmap` for local bytes, and `Profile::replay_bytes` for a verified local score. Use `verifier_core::valid_skin_sample` and `verifier_core::waveform` for bounded audio decoding. The desktop picker and archive grants live in `score-bridge`. See [Replay Viewer](docs/replay-viewer.md).
+- Reuse `Profile::search_replays`, `refresh_replay_search` and `open_replay_result` for installed history and exported files. Match the selected client when opening a result. Reuse the [installed skin bridge](packages/score-bridge/src/managed/skins/installed.rs) for discovery and the [skin loader](packages/score-bridge/src/managed/skins.rs) for local, dropped and native lazer gameplay assets. Pass opaque IDs or one-use grants over IPC.
+
 - Search `pnpm capability score` or `pnpm capability accuracy`. [osu-scores](crates/osu-scores) owns numeric rulesets, hit counts and stable accuracy. A missing lazer accuracy stays unavailable.
 - [score-cache](crates/score-cache) is an isolated test and benchmarking adapter for closed score databases. It is excluded from the desktop apps. It does not parse osu! game databases. For raw formats, use the adapters below.
 - [osu-stable](crates/osu-stable) reads scores.db, osu!.db and .osr with checked input lengths and counts. [osu-lazer](crates/osu-lazer) reads scores, media, replays and collections directly from a verified, private Realm snapshot. Node is confined to [developer comparisons](runtime/lazer). These are independent of Score Explorer.

@@ -1,5 +1,17 @@
 # Add a program
 
+## Maintain the app guide
+
+Create `docs/<app-id>.md` when introducing an app. Link it from the repository README or an existing app index. Before modifying an existing app, read its guide. Refresh the relevant sections in the same change whenever the behavior, data model, shared services, compatibility or verification process changes. Backfill missing guides when doing substantial work on an older app.
+
+- Describe the user’s goal, supported hosts, main entry points, ordinary workflow, navigation, recovery and offline behavior.
+- Map the frontend, native commands and portable code to their owners. Include shared storage and cache keys, invalidation, permissions, resource limits and read/write boundaries where relevant.
+- For upstream-inspired work, record the release tag and immutable commit, the features compared, approved differences, intentionally excluded behavior, licensing and the procedure to evaluate a newer version. Separate source inspection from test evidence. Do not vendor a reference checkout or copy its app code into a test.
+- Link the approved design and shared components, existing tests, expected outcomes, acceptance cases, and a short list of important unverified conditions. Keep test data synthetic and reports free of personal information.
+- Give the next agent runnable checks, how to interpret failures, known limitations and links to relevant backlog items. Avoid duplicating shared architecture and styling rules.
+
+See the [Mapset Verifier app guide](mapset-verifier.md) and [version maintenance procedure](mapset-verifier-maintenance.md) for an example.
+
 ## 1. Describe the user task before writing code
 
 Record this brief with the issue or pull request.

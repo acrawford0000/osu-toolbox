@@ -2,6 +2,11 @@
 //! Private score scans may be interrupted between batches. Publish only complete
 //! snapshots here and use the private profile for recovery and score history.
 use crate::{Error, Profile, collections, maps, music, sources};
+mod atlas;
+mod details;
+mod identity;
+pub use atlas::{AtlasFilter, DifficultySet};
+pub use details::BeatmapDetails;
 mod query;
 mod tags;
 pub(crate) use query::read_md5;
@@ -14,6 +19,7 @@ use std::{
 pub use tags::{PatternSource, PatternTag, PatternTags};
 
 const FILE: &str = "beatmaps-v1.sqlite";
+const PROJECTION: &str = "identity-1:";
 
 /// Never let a missing optional collection file overwrite another host's
 /// committed lists. Failure to decode a live media store blocks publication.
@@ -239,17 +245,25 @@ impl Profile {
         // BEGIN IMMEDIATE would also lock the attached private score DB.
         tx.execute("UPDATE main.metadata SET data=data WHERE 0", [])
             .map_err(collections::sql)?;
-        let same = sources::list(&tx)? == folders
-            && sources::checked_value(&tx, "catalog_commit")?.is_some();
+        let commit = sources::checked_value(&tx, "catalog_commit")?;
+        let same = sources::list(&tx)? == folders && commit.is_some();
         if only_collections && !same {
             return Ok(());
         }
         if !only_collections {
             let identity = publication_key(&local)?;
-            if !same || sources::checked_value(&tx, "catalog_commit")?.as_deref() != Some(&identity)
-            {
+            let upgrade = commit
+                .as_ref()
+                .is_none_or(|key| !key.starts_with(PROJECTION))
+                || !tx
+                    .table_exists(None, "catalog_modes")
+                    .map_err(collections::sql)?
+                || !tx
+                    .table_exists(None, "catalog_sets")
+                    .map_err(collections::sql)?;
+            if !same || upgrade || commit.as_ref() != Some(&identity) {
                 let private = has_private_roots(&local)?;
-                if !same || private || !same_inventory(&tx)? {
+                if !same || upgrade || private || !same_inventory(&tx)? {
                     publish_maps(&tx, &folders)?;
                 }
                 if private {
@@ -300,7 +314,7 @@ fn publication_key(local: &Connection) -> Result<String, Error> {
     let generation = maps::generation(local);
     let music = sources::checked_value(local, "music_revision")?.unwrap_or_default();
     let epoch = sources::checked_value(local, "catalog_epoch")?.ok_or(Error::Unmanaged)?;
-    Ok(format!("{epoch}:{generation}:{music}"))
+    Ok(format!("{PROJECTION}{epoch}:{generation}:{music}"))
 }
 
 // Two independent imports have different generation counters. On a change
@@ -368,56 +382,10 @@ fn publish_maps(tx: &Connection, folders: &[crate::GameSource]) -> Result<(), Er
         INSERT INTO music_songs SELECT * FROM staging.music_songs
           WHERE asset IN (SELECT asset FROM music_maps) ORDER BY rowid;
         INSERT OR REPLACE INTO metadata SELECT * FROM staging.metadata WHERE key='music_revision';
-        DELETE FROM catalog_revisions;
     ",
     )
     .map_err(collections::sql)?;
-    let mut q = tx
-        .prepare("SELECT hash,data FROM beatmap_files ORDER BY hash,path")
-        .map_err(collections::sql)?;
-    let mut insert = tx
-        .prepare("INSERT INTO catalog_revisions VALUES(?1,?2,?3)")
-        .map_err(collections::sql)?;
-    let mut rows = q.query([]).map_err(collections::sql)?;
-    let mut prior = String::new();
-    while let Some(row) = rows.next().map_err(collections::sql)? {
-        let hash: String = row.get(0).map_err(collections::sql)?;
-        if hash == prior {
-            continue;
-        }
-        let map = decode(
-            row.get_ref(1)
-                .map_err(collections::sql)?
-                .as_bytes()
-                .map_err(|_| Error::Unmanaged)?,
-        )?;
-        let terms = format!(
-            "{} {} {} {} {} {} {}",
-            map.artist,
-            map.title,
-            map.difficulty,
-            map.mapper,
-            map.artist_romanized.as_deref().unwrap_or_default(),
-            map.title_romanized.as_deref().unwrap_or_default(),
-            hash
-        )
-        .to_lowercase();
-        insert
-            .execute(params![hash, terms, map.title.to_lowercase()])
-            .map_err(collections::sql)?;
-        prior = hash;
-    }
-    // Keep installation paging ordered without scanning per-file JSON or
-    // counting multiple local copies of one difficulty more than once.
-    tx.execute_batch(
-        "DELETE FROM catalog_members;
-         INSERT OR IGNORE INTO catalog_members
-         SELECT g.installation,r.title,r.hash FROM beatmap_files b
-         JOIN catalog_roots g ON g.root=b.root
-         JOIN catalog_revisions r ON r.hash=b.hash;",
-    )
-    .map_err(collections::sql)?;
-    Ok(())
+    identity::publish(tx)
 }
 
 fn decode(bytes: &[u8]) -> Result<maps::LocalMap, Error> {

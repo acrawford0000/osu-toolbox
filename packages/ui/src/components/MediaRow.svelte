@@ -4,6 +4,7 @@
   import MediaCover from './MediaCover.svelte';
   let {
     compact = false,
+    spacedMetrics = false,
     src,
     heading,
     byline,
@@ -15,6 +16,7 @@
     children,
   }: {
     compact?: boolean;
+    spacedMetrics?: boolean;
     src?: string;
     heading: string;
     byline?: string;
@@ -95,6 +97,7 @@
       <div
         class={[
           'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 tabular-nums @min-[44rem]:gap-x-4',
+          spacedMetrics && '@min-[70rem]:[&>div]:pr-3',
           compact && '@min-[70rem]:divide-x @min-[70rem]:[&>div]:min-w-[5.25rem]',
         ]}
       >

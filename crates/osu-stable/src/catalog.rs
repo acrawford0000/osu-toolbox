@@ -29,7 +29,7 @@ pub(super) fn check(bytes: &[u8]) -> Result<(), Error> {
         }
     }
     input.word()?; // user permissions
-    input.finish()
+    input.finish().map_err(Into::into)
 }
 
 fn beatmap(input: &mut Input<'_>, version: u32) -> Result<(), Error> {

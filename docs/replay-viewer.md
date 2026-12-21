@@ -1,0 +1,58 @@
+# Replay Viewer
+
+The user chose [A](replay-viewer-design/A.png) as the default, [B](replay-viewer-design/B.png) when the event inspector closes and [C](replay-viewer-design/C.png) for comparisons. They also requested two simultaneous cursors with independent colors. Use one map clock and an exact revision match. A second replay must never take over audio. Preserve the current replay and position on a comparison failure.
+
+The [design review and parser assessment](replay-viewer-design/Plan.md) records proposals and acceptance checks at selection time. The UI workflow review called for direct Watch replay access and a keyboard-accessible seek control independent of event selection. Component review identified the shared shell and media controls. Project and visual review led to a clear second replay picker in C. The feature review called for distinct identities even when both colors match and a clear separation between recorded inputs and estimated outcomes.
+
+## Watching a play
+
+- In Toolbox, open **Play details** from a result or a Score Map selection. Choose **View Replay** for a local recording. If a file is missing, use **Check online** to verify availability first. Mouse Back restores the play details and selection. Export and download are separate actions.
+- In either viewer, drop one `.osr`, use **Open replay**, choose a local play under **Search replays**, or paste an official osu! score link. Only the online option needs the shared osu! connection. Availability depends on the score and server access.
+- If the matching map is missing, choose its `.osu` or `.osz` using **Locate beatmap**. This reads the exact revision without installing or extracting the set. Missing music leaves visual playback available.
+- Select a skin next to the title or open **Skins** to search by name or author. Choose an installed skin, import an `.osk` or choose a skin folder. You can also drop a skin file or folder in the viewer and confirm **Apply skin**. The viewer remembers the most recent custom skin per mode locally. It keeps just one custom skin decoded at once.
+
+## Finding recordings
+
+The viewer and the **Search replays** sidebar entry share the search form. Press **/** to focus it. Search song or artist names, difficulties, players, mod abbreviations, dates or exported filenames. Filter by game client, recording type and mode. **Compare** searches the same sources, restricted to the loaded difficulty revision and mode. Opening a search result rechecks its source before decoding.
+
+- **Score history** uses the shared import. Scan in Score Explorer after adding folders in Global Settings or when stable `Data/r` or lazer's linked recordings are out of date. Search evaluates the whole history before paging through matching files. Each request can examine 256 candidates and show up to 24 results. Continue past missing recordings with **Next**.
+- **Exported files** checks the configured stable `Replays` and lazer `exports` folders independently, without a score import. The first inventory runs in the background. Refresh after exporting, renaming or replacing files. File counts, header reads and retained metadata are bounded. The viewer reports incomplete inventories.
+- **All recordings** groups exports first and imported scores second. While the first inventory runs, you can already use the score history. When new results change page boundaries, browsing returns to page one. The same play can exist as a separate exported file and a history entry.
+- A single dropped recording opens a confirmation naming the file and destination. **Cancel** and Escape revoke the offer. New offers replace older ones. They expire after a minute. Only the native process holds the path.
+
+## Skin coverage
+
+The [lazer skin model](https://github.com/ppy/osu/blob/master/osu.Game/Skinning/SkinInfo.cs) links installed skins to their hashed assets. The viewer discovers these from a private Realm snapshot and checks the content before use. Stable skin folders, installed lazer skins, archives and dropped folders use the same bounded asset checks. The viewer reads `skin.ini`, `skininfo.json`, `MainHUDComponents.json` and `Playfield.json`, including [ruleset-specific layouts](https://github.com/ppy/osu/blob/master/osu.Game/Skinning/SkinLayoutInfo.cs), nested sprites and common counters. When a skin supplies its own HUD, full screen gives it the full playfield. Move to the bottom or use Tab for controls. Escape returns to the workspace.
+
+A legacy skin with no saved HUD gets [lazer’s legacy defaults](https://github.com/ppy/osu/blob/master/osu.Game/Skinning/LegacySkin.cs). An explicitly empty layout stays empty. The loader reserves room for complete frame sequences before upgrading to high-resolution textures. It skips unused menu and skip-button animations, and can use the standard-density sequence if its high-resolution version would exceed the 32 megapixel decoded image budget. A single oversized optional image or sample triggers a warning. Archive limits and installed-file integrity checks still apply.
+
+The viewer supports numbered frame animations, high-resolution variants, common legacy prefixes, mania key layouts and taiko drum samples. For taiko it uses the [native note dimensions](https://github.com/ppy/osu/blob/master/osu.Game.Rulesets.Taiko/Objects/TaikoHitObject.cs) and [timing meter orientation](https://github.com/ppy/osu/blob/master/osu.Game/Screens/Play/HUD/HitErrorMeters/BarHitErrorMeter.cs). Avatar photos, live PP, online status, arbitrary custom drawables and exact procedural base skin effects are unavailable. The life bar starts full, then follows the recorded health graph if available. The PP counter shows zero during the intro and a dash once play begins. Current score and judgements are estimates. See **Skins** for fallback notices.
+
+## Reviewing and comparing
+
+Drag the timeline in either direction. A drag pauses hitsounds and resumes playback only if it was playing before. **Viewer options** includes an optional audio waveform, clock jump, music and hitsound levels, cursor trails, visibility overrides, dimming and a loop recorder. Object density is available immediately without decoding the song. The selected speed multiplies the recorded rate.
+
+| Shortcut        | Action                                                                                   |
+| --------------- | ---------------------------------------------------------------------------------------- |
+| Space           | Play or pause when focus is on the workspace                                             |
+| Left or right   | Seek a second, or five with Shift. On the time slider, seek 10 ms or a second with Shift |
+| Comma or period | Previous or next recorded timestamp                                                      |
+| Home or End     | First or final instant                                                                   |
+| M or Shift + M  | Next or previous estimated miss                                                          |
+| [ and ]         | Set loop boundaries                                                                      |
+| L               | Toggle the section loop                                                                  |
+| B               | Save a bookmark for this map and mode                                                    |
+
+Open **Compare** and choose a local file, score link or recorded attempt for B. Confirming a dropped replay in this layout replaces B after compatibility checks. The primary recording owns the audio, analysis and playback range. Both players use the same map time even with different playback rates. Color controls immediately update the overlays and input timeline. Standard uses A’s circle and B’s diamond with different trails. Catch uses two markers. Taiko and mania show mode-specific button or lane states. A player disappears outside their recorded interval. Swapping also swaps the chosen colors. Mismatched revisions, modes and incompatible geometry are rejected.
+
+## Accuracy and limits
+
+- Input frames and summary scores come from the recording. Cursor positions between frames are interpolated. Modern lazer standard replays expose logical left and right actions. The physical input device cannot reliably be recovered.
+- Judgements, timing spread and breaks are estimates. Checkpoints and hit windows are approximations. Complex conversions, random geometry, variable rates, some slider shapes, catch banana locations and differing scroll preferences can diverge from the original client. A standard map converted into another ruleset uses approximate objects. The UI reports limitations where detected. Treat the estimates as review aids.
+- Skin files stay local. The viewer limits file sizes, total expanded assets, pixels and decoded hitsounds. A skin archive must have assets at its root or a single unambiguous wrapper directory. Animated image containers and unsupported samples use fallbacks. Local selection grants and game data are read-only.
+- A–B recording is limited to two minutes of map time and requires the host’s MediaRecorder and canvas capture support. The recording covers the playfield canvas and viewer audio, excluding the interface and CSS background. The file format depends on the WebView.
+- The native bridge caps one replay at 64 MiB and its serialized response at 32 MiB. Recent attempts are a bounded sample of the shared history. A rejected or cancelled load keeps the last successfully loaded play. Cancellation discards late responses and an in-flight network request can still finish.
+
+## Verification
+
+See the [portable decoder tests and synthetic release measurements](../crates/osu-replay/README.md), [renderer tests](../tests/replay-renderer.spec.ts) and [two-host workflow tests](../tests/replay-viewer.spec.ts). Run `pnpm verify` for the project suite. The Playwright tests use synthetic IPC responses. Native commands and limits have separate Rust tests. Rerun native dialog, audio and replay checks on every target platform before release.

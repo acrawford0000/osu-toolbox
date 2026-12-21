@@ -6,16 +6,11 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-fn fixture() -> (PathBuf, PathBuf, PathBuf, Score) {
-    let root = std::env::temp_dir().join(format!(
-        "sx-online-replay-{}-{}",
-        std::process::id(),
-        now_nanos()
-    ));
-    fs::create_dir(&root).unwrap();
-    let output = root.join("exports");
+fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf, Score) {
+    let root = tempfile::tempdir().unwrap();
+    let output = root.path().join("exports");
     fs::create_dir(&output).unwrap();
-    let path = root.join("library.sqlite");
+    let path = root.path().join("library.sqlite");
     let mut s = replays::tests::score("stable");
     s.legacy_online_id = Some("7".into());
     let c = library::db(&path).unwrap();
@@ -25,12 +20,6 @@ fn fixture() -> (PathBuf, PathBuf, PathBuf, Score) {
     )
     .unwrap();
     (root, path, output, s)
-}
-fn now_nanos() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos()
 }
 type Reply = (String, u16, String, Vec<u8>);
 fn server(
@@ -109,6 +98,73 @@ fn details(s: &Score, available: bool) -> Vec<u8> {
 fn connect(service: &Service) {
     service.api.connect("123", "fixture-secret".into()).unwrap();
 }
+
+#[test]
+fn playback_reuses_authorized_download_checks_without_exporting_or_caching() {
+    let (_root, path, output, score) = fixture();
+    let expected = replays::tests::replay_bytes(&score, 20_170_101);
+    let mut wrong = score.clone();
+    wrong.map_hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into();
+    let (service, _, worker) = server(vec![
+        auth(),
+        (
+            "/api/v2/scores/900".into(),
+            200,
+            String::new(),
+            details(&score, true),
+        ),
+        (
+            "/api/v2/scores/900/download".into(),
+            200,
+            String::new(),
+            expected.clone(),
+        ),
+        (
+            "/api/v2/scores/osu/7/download".into(),
+            200,
+            String::new(),
+            expected.clone(),
+        ),
+        (
+            "/api/v2/scores/osu/7/download".into(),
+            200,
+            String::new(),
+            replays::tests::replay_bytes(&wrong, 20_170_101),
+        ),
+    ]);
+    connect(&service);
+    let before = fs::read(&path).unwrap();
+    assert_eq!(
+        service.load_link("https://osu.ppy.sh/scores/900").unwrap(),
+        expected
+    );
+    let rows = replays::records(&replays::open_read_only(&path).unwrap(), &score.id).unwrap();
+    assert_eq!(service.for_play(&rows).unwrap(), expected);
+    assert!(matches!(
+        service.for_play(&rows),
+        Err(ReplayDownloadError::Mismatch)
+    ));
+    worker.join().unwrap();
+    assert_eq!(fs::read_dir(output).unwrap().count(), 0);
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn invalid_replay_links_never_contact_a_remote_host() {
+    let service = Service::default();
+    for bad in [
+        "file:///song.osr",
+        "https://osu.ppy.sh.evil/scores/1",
+        "https://osu.ppy.sh/scores/0",
+        "https://osu.ppy.sh/scores/1/download",
+        "https://osu.ppy.sh/scores/mania/1?api_key=foo",
+    ] {
+        assert!(matches!(
+            service.load_link(bad),
+            Err(ReplayDownloadError::InvalidLink)
+        ));
+    }
+}
 #[test]
 fn namespace_ids_are_strict_and_all_four_legacy_rulesets_are_supported() {
     let mut s = replays::tests::score("stable");
@@ -151,7 +207,7 @@ fn availability_is_cached_and_no_online_id_does_not_make_a_request() {
     worker.join().unwrap();
     assert_eq!(seen.lock().unwrap().len(), 2);
     drop(c);
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 #[test]
 fn exports_verified_original_bytes_preserves_extensions_and_reuses_the_saved_copy() {
@@ -189,7 +245,7 @@ fn exports_verified_original_bytes_preserves_extensions_and_reuses_the_saved_cop
     );
     worker.join().unwrap();
     assert_eq!(seen.lock().unwrap().len(), 3);
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 #[test]
 fn rate_limits_and_temporary_errors_never_cache_replays_as_missing() {
@@ -223,7 +279,7 @@ fn rate_limits_and_temporary_errors_never_cache_replays_as_missing() {
         );
         drop(c);
         worker.join().unwrap();
-        fs::remove_dir_all(root).unwrap();
+        root.close().unwrap();
     }
 }
 
@@ -273,7 +329,7 @@ fn merged_stable_score_can_download_through_its_lazer_online_id_after_legacy_not
         bytes
     );
     worker.join().unwrap();
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 #[test]
 fn missing_replays_and_mismatches_are_cached_separately_across_restarts() {
@@ -325,7 +381,7 @@ fn missing_replays_and_mismatches_are_cached_separately_across_restarts() {
             assert_eq!(service.check(&path, &s.id).unwrap().state, "unavailable");
         }
         worker.join().unwrap();
-        fs::remove_dir_all(root).unwrap();
+        root.close().unwrap();
     }
 }
 #[test]
@@ -352,7 +408,7 @@ fn wrong_replay_and_html_downloads_are_rejected_without_writing_an_export() {
         assert!(service.export(&path, &s.id, &output).is_err());
         assert_eq!(fs::read_dir(&output).unwrap().count(), 0);
         worker.join().unwrap();
-        fs::remove_dir_all(root).unwrap();
+        root.close().unwrap();
     }
 }
 
@@ -390,7 +446,7 @@ fn mismatching_online_id_does_not_hide_a_valid_alternative() {
     );
     worker.join().unwrap();
     assert_eq!(seen.lock().unwrap().len(), 3);
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]
@@ -435,13 +491,14 @@ fn reconstructed_standard_replay_omits_bonus_counters_but_keeps_play_identity() 
         saved_bytes(
             &library::db(&path).unwrap(),
             &s.id,
-            std::slice::from_ref(&s)
+            std::slice::from_ref(&s),
+            &mut replays::ReadBudget::default()
         )
         .unwrap()
         .is_some()
     );
     worker.join().unwrap();
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 #[test]
 fn catch_and_mania_meaningful_auxiliary_judgments_still_must_match() {

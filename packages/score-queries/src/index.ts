@@ -1,4 +1,5 @@
 export { type CollectionFilter } from './collection.ts';
+export { buildBeatmapAtlas } from './atlas.ts';
 export type { ScoreMapData } from './atlas-types.ts';
 export type { ScoreMapFilters } from './mapQueries.ts';
 export { patternLabel, tagLabel, type PatternCount, type PatternEntry } from './patterns.ts';
