@@ -11,6 +11,7 @@ fn main() -> tauri::Result<()> {
         .invoke_handler(api_bridge::with_connection![
             score_bridge::managed::viewer::viewer_open,
             score_bridge::managed::viewer::viewer_search,
+            score_bridge::managed::viewer::viewer_beatmap,
             score_bridge::managed::viewer::viewer_discard,
             score_bridge::managed::viewer::viewer_skin_drop,
             score_bridge::managed::skins::viewer_installed_skins,

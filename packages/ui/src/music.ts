@@ -29,3 +29,14 @@ export interface MusicLibrary {
   refresh(): Promise<{ warnings: number }>;
   add(kind: 'stable' | 'lazer', customSongs: boolean): Promise<boolean>;
 }
+
+/** Stable disambiguation for same-name collections across installations. */
+export function collectionChoices(items: CollectionInfo[]): (CollectionInfo & { label: string })[] {
+  const seen: Record<string, number> = Object.create(null);
+  return items.map((item) => {
+    const text = (item.name.trim() || 'Untitled') + ' · ' + item.source;
+    const occurrence = 1 + (seen[text] ?? 0);
+    seen[text] = occurrence;
+    return { ...item, label: occurrence === 1 ? text : text + ' (' + occurrence + ')' };
+  });
+}

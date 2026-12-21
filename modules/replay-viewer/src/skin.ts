@@ -1,4 +1,4 @@
-import type { Skin, SkinFiles } from './model.ts';
+import type { Skin, SkinFiles, InstalledSkin } from './model.ts';
 import { assetName, object, readLazer, readLegacy, string } from './skin-layout.ts';
 
 export const builtins: Skin[] = [
@@ -205,7 +205,8 @@ export function skinImage(skin: Skin, name: string) {
   return { image, width: image.naturalWidth / density, height: image.naturalHeight / density };
 }
 
-export function saveSkin(files?: SkinFiles, mode?: number): Promise<SkinFiles | undefined> {
+export type SavedSkin = { files: SkinFiles; installed?: InstalledSkin };
+export function saveSkin(saved?: SavedSkin, mode?: number): Promise<SavedSkin | undefined> {
   const slot = mode === undefined ? 'current' : 'mode-' + mode;
   return new Promise((resolve, reject) => {
     const open = indexedDB.open('toolbox-replay-skin', 1);
@@ -213,12 +214,14 @@ export function saveSkin(files?: SkinFiles, mode?: number): Promise<SkinFiles | 
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
       const db = open.result;
-      const tx = db.transaction('skins', files ? 'readwrite' : 'readonly');
+      const tx = db.transaction('skins', saved ? 'readwrite' : 'readonly');
       const store = tx.objectStore('skins');
-      const request = files ? store.put(files, slot) : store.get(slot);
+      const request = saved ? store.put(saved, slot) : store.get(slot);
       tx.oncomplete = () => {
         db.close();
-        resolve(files ?? request.result);
+        // Older slots contain only a flat file-name -> base64 dictionary.
+        const entry = saved ?? request.result;
+        resolve(entry && typeof entry.files !== 'object' ? { files: entry } : entry);
       };
       tx.onabort = () => {
         db.close();

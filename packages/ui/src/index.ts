@@ -3,6 +3,8 @@ export { Badge, type BadgeVariant } from './components/ui/badge';
 export * as Table from './components/ui/table';
 export { default as Dialog } from './components/Dialog.svelte';
 export { default as Field } from './components/Field.svelte';
+export { collectionChoices } from './music';
+export { default as LibrarySearch } from './components/LibrarySearch.svelte';
 export { default as SearchField } from './components/SearchField.svelte';
 export { default as Icon, type IconName } from './components/Icon.svelte';
 export { default as AppShell, setShellNotice } from './components/AppShell.svelte';

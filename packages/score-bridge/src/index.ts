@@ -63,6 +63,9 @@ export const music: MusicLibrary = library
   : sampleMusic;
 
 export interface BeatmapQuery {
+  mode?: number | null;
+  kind?: string | null;
+  collection_revision?: string;
   search?: string;
   revision?: string;
   installation?: string;
@@ -72,6 +75,7 @@ export interface BeatmapQuery {
 }
 
 export interface Beatmap {
+  mode: number | null;
   revision: string;
   title: string;
   artist: string;
@@ -133,6 +137,21 @@ import type { DropOffer, Viewer } from '@osu-toolbox/module-replay-viewer/deskto
 import { listen } from '@tauri-apps/api/event';
 
 export const viewer: Viewer = {
+  collections: () => (library ? music.collections() : Promise.resolve([])),
+  refreshMaps: () => music.refresh(),
+  beatmap: (hash) => invoke('viewer_beatmap', { hash }),
+  maps: ({ query, kind, mode, collection, offset }) =>
+    beatmaps
+      ? beatmaps.search({
+          search: query,
+          kind,
+          mode,
+          collection: collection?.[0],
+          collection_revision: collection?.[1],
+          offset,
+          limit: 24,
+        })
+      : Promise.resolve({ total: 0, items: [] }),
   open: (scoreId, client) =>
     invoke('viewer_open', { scoreId: scoreId ?? null, client: client ?? null }),
   online: (link, scoreId) =>

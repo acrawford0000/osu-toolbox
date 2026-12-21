@@ -15,10 +15,16 @@ use std::{
 pub struct Query {
     /// Match terms in artist, title, mapper, difficulty or revision.
     pub search: String,
+    /// Restrict results to copies installed for stable or lazer.
+    pub kind: Option<String>,
+    /// Native ruleset, independent of converted scores.
+    pub mode: Option<u8>,
     /// Optional ID from [crate::GameSource::id].
     pub installation: String,
     /// Optional collection ID from [Profile::collections].
     pub collection: String,
+    /// Reject stale membership when paging through an existing selection.
+    pub collection_revision: Option<String>,
     /// Optional exact MD5, e.g. the revision of a particular score.
     pub revision: String,
     /// First result, zero based.
@@ -31,8 +37,11 @@ impl Default for Query {
     fn default() -> Self {
         Self {
             search: String::new(),
+            kind: None,
+            mode: None,
             installation: String::new(),
             collection: String::new(),
+            collection_revision: None,
             revision: String::new(),
             offset: 0,
             limit: 40,
@@ -46,6 +55,8 @@ impl Default for Query {
 pub struct Beatmap {
     /// Original difficulty MD5 for score, song and collection lookup.
     pub revision: String,
+    /// Native ruleset if known to this catalog.
+    pub mode: Option<u8>,
     /// Preferred artist.
     pub artist: String,
     /// Preferred song title.
@@ -97,6 +108,7 @@ pub(super) fn lookup(db: &Connection, hash: &str) -> Result<Option<Beatmap>, Err
         )?;
         let item = entry.get_or_insert_with(|| Beatmap {
             revision: hash.to_owned(),
+            mode: m.mode,
             artist: m.artist,
             title: m.title,
             difficulty: m.difficulty,
@@ -131,6 +143,8 @@ impl Profile {
     /// Indicates a missing initial scan, stale scope, invalid query or DB error.
     pub fn beatmaps(&self, q: &Query) -> Result<Page, Error> {
         if !(1..=100).contains(&q.limit)
+            || q.mode.is_some_and(|mode| mode > 3)
+            || !matches!(q.kind.as_deref(), None | Some("stable" | "lazer"))
             || q.offset > 1_000_000
             || q.search.len() > 1024
             || q.installation.len() > 128
@@ -164,6 +178,45 @@ impl Profile {
             }
             filter.push_str(" AND r.installation=?");
             args.push(q.installation.clone());
+        }
+        // SQLite otherwise drives the page from broad client/mode IN lists
+        // and does random lookups and a sort. Unary + keeps title/hash order
+        // available for those two predicates. Both operands are TEXT hashes.
+        // Keep exact-revision and collection lookups indexable.
+        if let Some(kind) = &q.kind {
+            // A revision may have copies in several roots. Keep one row per
+            // hash and constrain the same copy when an installation is set.
+            if q.installation.is_empty() {
+                filter.push_str(
+                    " AND +r.hash IN (SELECT hash FROM catalog_members WHERE installation GLOB ?)",
+                );
+            } else {
+                filter.push_str(" AND r.installation GLOB ?");
+            }
+            args.push(format!("{kind}-*"));
+        }
+        if let Some(mode) = q.mode {
+            if !db.table_exists(None, "catalog_modes").map_err(sql)? {
+                return Err("Refresh the beatmap catalog before filtering by mode."
+                    .to_owned()
+                    .into());
+            }
+            filter.push_str(" AND +r.hash IN (SELECT hash FROM catalog_modes WHERE mode=?)");
+            args.push(mode.to_string());
+        }
+        if let Some(expected) = &q.collection_revision {
+            let current: bool = db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM game_collections WHERE id=?1 AND revision=?2)",
+                    [revision(&q.collection)?, revision(expected)?],
+                    |row| row.get(0),
+                )
+                .map_err(sql)?;
+            if !current {
+                return Err("The selected collection changed. Refresh collections."
+                    .to_owned()
+                    .into());
+            }
         }
         if !q.collection.is_empty() {
             filter.push_str(

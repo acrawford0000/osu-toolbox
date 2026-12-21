@@ -669,6 +669,7 @@ function local(s: Scene, d: Drawable, results: Judgement[], end: number, area: S
       digits(s, d, skin.legacy?.scoreFont ?? 'score', value, 31);
     } else paintText(s, d, value, 19);
   } else if (name.endsWith('ScoreCounter')) {
+    if (replay.auto) return;
     // The final score is recorded. Intermediate progress estimates are labelled.
     const done = s.time >= (replay.frames.at(-1)?.[0] ?? 0);
     const estimate = !done && !!current;

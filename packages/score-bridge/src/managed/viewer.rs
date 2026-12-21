@@ -479,6 +479,41 @@ fn playback(
     Ok(response)
 }
 
+/// Load a single native difficulty for Auto without creating a score, a file
+/// grant or a history. The catalog reader verifies the live revision again.
+///
+/// # Errors
+/// Returns a safe message if the file changed, the map is invalid or a newer
+/// playback request superseded this one.
+#[tauri::command]
+pub async fn viewer_beatmap(window: Window, hash: Revision) -> Reply<Response> {
+    let generation = window.state::<Managed>().viewer.next();
+    blocking(window, move |state, window| {
+        let _read = state.replay_reader.lock().map_err(|_| STORAGE)?;
+        let cancelled = || state.viewer.stale(generation);
+        if cancelled() {
+            return Err(CANCELLED);
+        }
+        let home = window.path().app_local_data_dir().map_err(|_| STORAGE)?;
+        let bytes = state
+            .open_media(&home)?
+            .beatmap_bytes(&hash.0)
+            .map_err(safe_error(STORAGE))?
+            .ok_or("This beatmap changed or is missing. Refresh beatmaps and try again.")?;
+        let map = osu_replay::beatmap_with_cancel(&bytes, cancelled).map_err(decode_error)?;
+        drop(bytes);
+        if cancelled() {
+            return Err(CANCELLED);
+        }
+        let response = json(&map)?;
+        if cancelled() {
+            return Err(CANCELLED);
+        }
+        Ok(response)
+    })
+    .await
+}
+
 /// Open a local play, or ask for an .osr when no library ID is supplied.
 ///
 /// # Errors
@@ -651,6 +686,7 @@ pub struct ReplaySearch {
     mode: Option<u8>,
     hash: Option<Revision>,
     origin: Option<String>,
+    collection: Option<(Revision, Revision)>,
     offset: usize,
     refresh: Option<bool>,
 }
@@ -670,6 +706,7 @@ pub async fn viewer_search(
         mode,
         hash,
         origin,
+        collection,
         offset,
         refresh,
     } = filters;
@@ -699,11 +736,16 @@ pub async fn viewer_search(
                 .map_err(safe_error(STORAGE))?;
         }
         profile
-            .search_replays(
+            .search_scoped_replays(
                 &query,
                 kind.as_deref(),
                 mode,
-                hash.as_ref().map(|s| s.0.as_str()),
+                score_engine::ReplayScope {
+                    hash: hash.as_ref().map(|s| s.0.as_str()),
+                    collection: collection
+                        .as_ref()
+                        .map(|(id, revision)| (id.0.as_str(), revision.0.as_str())),
+                },
                 origin.as_deref(),
                 offset,
             )

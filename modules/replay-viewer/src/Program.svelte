@@ -44,6 +44,7 @@
   let link = $state('');
   let compareOnline = $state(false);
   const filters = new ReplayFilters();
+  const skinSearch = $state({ query: '', source: '', page: 0 });
   let initialized = false;
   let offer = $state.raw<(DropOffer & { second: boolean }) | null>(null);
   function dismissDrop() {
@@ -59,10 +60,19 @@
   }
   const restore = screenHistory({
     active: () => visible,
-    read: () => ({ page: p.page }),
-    restore: ({ page }: { page: Page }) => {
+    read: () => {
+      const screen: Page = p.page;
+      const searching = screen === 'recent' || (screen === 'viewer' && !p.replay);
+      const map = searching ? filters.detail?.map : undefined;
+      return { page: screen + (map ? '-recordings' : ''), screen, searching, map };
+    },
+    restore: ({ screen, searching, map }) => {
       dismissDrop();
-      p.page = page;
+      if (searching) {
+        if (map && filters.detail?.map.revision !== map.revision) filters.recordings(map);
+        if (!map) filters.detail = undefined;
+      }
+      p.page = searching && p.replay ? 'recent' : screen;
       options = false;
       linkOpen = false;
     },
@@ -114,7 +124,12 @@
   });
   $effect(() => p.audio.volumes(p.volume, p.music));
   $effect(() => save('colors', [p.colors[0], p.colors[1]]));
-  let skinChoices = $derived(p.skins.map((s, i) => ({ value: String(i), label: s.name })));
+  let skinChoices = $derived(
+    p.skins.map((s, i) => ({
+      value: String(i),
+      label: s.name + (s.installed ? ' · osu!' + s.installed.source : ''),
+    })),
+  );
   function open() {
     void p.load(() => viewer.open());
   }
@@ -176,7 +191,7 @@
   </Button>
 {/snippet}
 {#snippet attempts()}
-  <Panel title="Find a replay" icon="Search">
+  <Panel title="Find a replay or beatmap" icon="Search">
     <ReplaySearch {p} {viewer} {filters} />
   </Panel>
 {/snippet}
@@ -217,7 +232,7 @@
     {:else if p.page === 'recent'}
       <PageHeader
         title="Search replays"
-        description="Browse imported plays and exported .osr files from your game installations."
+        description="Watch your recordings or preview any installed beatmap with Auto."
         actions={back}
       />
       <Layout kind="row">
@@ -265,7 +280,7 @@
         </Note>
         {#each p.skin.warnings ?? [] as warning (warning)}<Note>{warning}</Note>{/each}
       </Panel>
-      <InstalledSkins {viewer} {p} />
+      <InstalledSkins {viewer} {p} filters={skinSearch} />
     {:else if p.page === 'bookmarks'}
       <PageHeader
         title="Bookmarks"
@@ -299,10 +314,14 @@
         title={p.map.title + ' [' + p.map.version + ']'}
         description={[
           p.map.artist,
-          'Played by ' + p.replay.player,
-          p.replay.version >= 30000000 ? 'osu!lazer' : 'osu!stable',
+          p.replay.auto ? 'Auto preview' : 'Played by ' + p.replay.player,
+          p.replay.auto
+            ? 'Generated inputs'
+            : p.replay.version >= 30000000
+              ? 'osu!lazer'
+              : 'osu!stable',
           modes[p.replay.mode],
-          modText(p.replay),
+          p.replay.auto ? '' : modText(p.replay),
           p.replay.mods & 8 && !p.showHidden ? 'HD visuals off' : '',
           p.replay.mods & 1024 && !p.showFlashlight ? 'FL visuals off' : '',
           p.replay.mode !== p.map.mode ? 'Converted map · approximate objects' : '',

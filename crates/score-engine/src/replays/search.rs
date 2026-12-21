@@ -36,6 +36,20 @@ pub struct ReplaySearchPage {
     pub revision: u32,
 }
 
+/// Optional revision constraints, intersected before page boundaries.
+#[derive(Default)]
+pub struct ReplayScope<'a> {
+    /// Exact replay beatmap MD5.
+    pub hash: Option<&'a str>,
+    /// Shared collection ID and its expected revision.
+    pub collection: Option<(&'a str, &'a str)>,
+}
+
+fn contains(members: &[u8], hash: &str) -> bool {
+    osu_source::revision_md5(hash)
+        .is_some_and(|id| members.as_chunks::<16>().0.binary_search(&id).is_ok())
+}
+
 struct Filter<'a> {
     query: Vec<String>,
     kind: Option<&'a str>,
@@ -144,7 +158,34 @@ impl Profile {
         origin: Option<&str>,
         offset: usize,
     ) -> Result<ReplaySearchPage, Error> {
-        let filter = Filter::new(query, kind, mode, hash)?;
+        self.search_scoped_replays(
+            query,
+            kind,
+            mode,
+            ReplayScope {
+                hash,
+                collection: None,
+            },
+            origin,
+            offset,
+        )
+    }
+
+    /// Search recordings in one published collection or exact map revision.
+    /// Both exported files and imported scores use the same packed membership.
+    ///
+    /// # Errors
+    /// As for [Self::search_replays], also rejects a changed collection.
+    pub fn search_scoped_replays(
+        &self,
+        query: &str,
+        kind: Option<&str>,
+        mode: Option<u8>,
+        scope: ReplayScope<'_>,
+        origin: Option<&str>,
+        offset: usize,
+    ) -> Result<ReplaySearchPage, Error> {
+        let filter = Filter::new(query, kind, mode, scope.hash)?;
         if origin.is_some_and(|s| !matches!(s, "history" | "exports")) {
             return Err(Error::Operation("Invalid replay search origin".into()));
         }
@@ -155,6 +196,10 @@ impl Profile {
         )
         .map_err(|_| offset_error())?;
         self.check_folders()?;
+        let members = scope
+            .collection
+            .map(|(id, version)| self.collection_members(id, version))
+            .transpose()?;
         let mut reader = self.music_reader()?;
         let db = reader.transaction().map_err(sql)?;
         let sources = sources::list(&db)?;
@@ -176,7 +221,13 @@ impl Profile {
         for row in exports
             .rows
             .iter()
-            .filter(|e| filter.matches(e) && seen.insert((&e.attempt.source, e.identity)))
+            .filter(|e| {
+                filter.matches(e)
+                    && members
+                        .as_ref()
+                        .is_none_or(|m| contains(m, &e.attempt.hash))
+                    && seen.insert((&e.attempt.source, e.identity))
+            })
             .map(|e| &e.attempt)
         {
             if export_count >= offset {
@@ -206,6 +257,7 @@ impl Profile {
             &db,
             &sources,
             filter,
+            members,
             offset.saturating_sub(export_count),
             &mut rows,
         )?
@@ -290,6 +342,7 @@ fn search_history(
     db: &Connection,
     sources: &[sources::GameSource],
     filter: Filter<'_>,
+    members: Option<Vec<u8>>,
     offset: usize,
     output: &mut Vec<ReplayAttempt>,
 ) -> Result<Option<usize>, Error> {
@@ -298,6 +351,25 @@ fn search_history(
             SELECT lower(?1) UNION ALL SELECT sha FROM verified_revisions WHERE md5=lower(?1))"
     } else {
         "?1 IS NULL"
+    };
+    let collection = if let Some(members) = members {
+        db.create_scalar_function(
+            "in_replay_collection",
+            1,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            move |ctx| {
+                Ok(ctx
+                    .get_raw(0)
+                    .as_str_or_null()?
+                    .is_some_and(|hash| contains(&members, hash)))
+            },
+        )
+        .map_err(sql)?;
+        "in_replay_collection(CASE length(json_extract(s.data,'$.mapHash'))
+          WHEN 64 THEN (SELECT md5 FROM verified_revisions WHERE sha=lower(json_extract(s.data,'$.mapHash')))
+          ELSE json_extract(s.data,'$.mapHash') END)"
+    } else {
+        "1"
     };
     let matches = if filter.query.is_empty() {
         "1"
@@ -331,7 +403,7 @@ fn search_history(
 
     let mut statements = db
         .prepare(&format!(
-            "SELECT s.id FROM scores s WHERE {scope}
+            "SELECT s.id FROM scores s WHERE {scope} AND {collection}
          AND (?2 IS NULL OR json_extract(s.data,'$.mode')=?2)
          AND (?3 IS NULL OR json_extract(s.data,'$.source')=?3 OR EXISTS (
              SELECT 1 FROM score_links a JOIN scores other ON other.id=a.alias_id

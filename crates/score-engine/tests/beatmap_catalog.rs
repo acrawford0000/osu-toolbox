@@ -81,6 +81,30 @@ fn shared_pages_and_audio_work_without_importing_another_hosts_scores() -> Test 
         .items
         .remove(0);
     assert_eq!(item.installations.len(), 2);
+    assert_eq!(item.mode, Some(0));
+    let mut scoped = Query {
+        search: "Painter".into(),
+        mode: Some(0),
+        kind: Some("stable".into()),
+        collection: peer.collections()?[0].id.clone(),
+        ..Query::default()
+    };
+    assert_eq!(peer.beatmaps(&scoped)?.total, 1);
+    scoped.collection_revision = Some(peer.collections()?[0].revision.clone());
+    assert_eq!(peer.beatmaps(&scoped)?.total, 1);
+    scoped.collection_revision = Some("0".repeat(32));
+    assert!(peer.beatmaps(&scoped).is_err());
+    scoped.collection_revision = None;
+    scoped.mode = Some(3);
+    assert_eq!(peer.beatmaps(&scoped)?.total, 0);
+    scoped.mode = Some(0);
+    scoped.kind = Some("lazer".into());
+    assert_eq!(peer.beatmaps(&scoped)?.total, 0);
+    scoped.kind = Some("*".into());
+    assert!(peer.beatmaps(&scoped).is_err());
+    scoped.kind = None;
+    scoped.mode = Some(4);
+    assert!(peer.beatmaps(&scoped).is_err());
     assert_eq!(
         peer.beatmaps(&Query {
             installation: first.sources()?[0].id(),

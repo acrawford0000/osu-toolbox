@@ -1,8 +1,10 @@
 import { playback } from '@osu-toolbox/ui';
+import { ReplayFilters } from './library.svelte';
+import { autoReplay } from './auto';
 import { Soundtrack } from './audio';
-import { builtins, parseSkin, saveSkin } from './skin';
+import { builtins, parseSkin, saveSkin, type SavedSkin } from './skin';
 import { compatible, effectiveReplay, nearby, review, stepTime, stamp } from './review';
-import type { Beatmap, Replay, Viewer, Loaded, Skin, SkinFiles } from './model';
+import type { Beatmap, Replay, Viewer, Loaded, Skin, SkinFiles, InstalledSkin } from './model';
 type Layout = 'study' | 'theater' | 'compare';
 export type Page = 'viewer' | 'recent' | 'skins' | 'bookmarks' | 'settings';
 type Mark = { time: number; label: string };
@@ -32,6 +34,7 @@ export class Player {
   page = $state<Page>('viewer');
   layout = $state<Layout>('study');
   replay = $state.raw<Replay | null>(null);
+  comparison = $state.raw(new ReplayFilters());
   map = $state.raw<Beatmap | null>(null);
   secondary = $state.raw<Replay | null>(null);
   hideSecond = $state(false);
@@ -97,15 +100,17 @@ export class Player {
       : Math.min(nearby(this.analysis?.misses ?? [], this.time - 0.001), this.markers.length - 1),
   );
   summary = $derived(
-    this.analysis?.available
-      ? this.markers.length +
+    this.replay?.auto
+      ? 'Auto preview · Generated inputs'
+      : this.analysis?.available
+        ? this.markers.length +
           (this.markers.length === 1 ? ' estimated miss' : ' estimated misses') +
           (this.analysis.breaks.length
             ? ' · ' +
               this.analysis.breaks.length +
               (this.analysis.breaks.length === 1 ? ' estimated break' : ' estimated breaks')
             : '')
-      : 'Miss estimates unavailable',
+        : 'Miss estimates unavailable',
   );
   marks = $state<Mark[]>([]);
   problem = $state('');
@@ -125,19 +130,20 @@ export class Player {
   }
   private skinGeneration = 0;
   private selectedBeforePlayback = false;
-  private pendingSkin?: SkinFiles;
+  private pendingSkin?: SavedSkin;
   async initSkins() {
     const generation = ++this.skinGeneration;
     const mode = this.replay?.mode;
     this.skins = builtins;
     this.preference();
     try {
-      const files =
+      const saved =
         (await saveSkin(undefined, mode)) ?? (mode !== undefined ? await saveSkin() : undefined);
-      if (files && this.skinGeneration === generation) {
-        const skin = await parseSkin(files, this.audio.audio);
+      if (saved && this.skinGeneration === generation) {
+        const skin = await parseSkin(saved.files, this.audio.audio);
+        skin.installed = saved.installed;
         if (this.skinGeneration !== generation) return;
-        if (mode === undefined) this.pendingSkin = files;
+        if (mode === undefined) this.pendingSkin = saved;
         this.skins = [...builtins, skin];
         if (!this.selectedBeforePlayback) this.preference();
       }
@@ -154,7 +160,7 @@ export class Player {
     this.skinId = id;
     save('skin.' + (this.replay?.mode ?? 'start'), id);
   }
-  async importSkin(load: () => Promise<SkinFiles | null>) {
+  async importSkin(load: () => Promise<SkinFiles | null>, installed?: InstalledSkin) {
     if (this.skinBusy) return;
     const generation = ++this.skinGeneration;
     this.skinBusy = true;
@@ -164,16 +170,19 @@ export class Player {
       if (files) {
         const skin = await parseSkin(files, this.audio.audio);
         if (this.skinGeneration !== generation) return;
-        if (!this.replay) this.pendingSkin = files;
+        skin.installed = installed;
+        const saved = { files, installed };
+        if (!this.replay) this.pendingSkin = saved;
         this.skins = [...builtins, skin];
         this.selectSkin(String(builtins.length));
         this.notice =
           'Applied ' +
           skin.name +
+          (installed ? ' · osu!' + installed.source : '') +
           '.' +
           (skin.warnings?.length ? ' Some elements use fallbacks. See Skins for details.' : '');
         try {
-          await saveSkin(files, this.replay?.mode);
+          await saveSkin(saved, this.replay?.mode);
         } catch {
           this.notice = 'This skin will be available for this session only.';
         }
@@ -191,6 +200,15 @@ export class Player {
     this.generation++;
     this.pending = false;
     void this.viewer.cancel().catch(() => {});
+  }
+  preview(hash: string, second = false) {
+    return this.load(async () => {
+      const beatmap =
+        second && this.replay?.hash === hash && this.map
+          ? this.map
+          : await this.viewer.beatmap(hash);
+      return { beatmap, replay: autoReplay(beatmap, hash) };
+    }, second);
   }
   async load(fetch: () => Promise<Loaded | null>, second = false, keep?: boolean) {
     const switchAttempt = keep !== undefined;
@@ -220,6 +238,7 @@ export class Player {
       const oldMap = this.map;
       const previousMode = this.replay?.mode;
       this.pause();
+      if (!same || previousMode !== replay.mode) this.comparison = new ReplayFilters();
       this.replay = replay;
       this.resetWave();
       if (!switchAttempt) this.secondary = null;

@@ -3,20 +3,22 @@
   import { Button, Icon, Layout, Note, Pager, Panel, SearchField, Select } from '@osu-toolbox/ui';
   import type { InstalledSkin, Viewer } from './model';
   import { message, type Player } from './player.svelte';
-  let { viewer, p }: { viewer: Viewer; p: Player } = $props();
+  let {
+    viewer,
+    p,
+    filters,
+  }: { viewer: Viewer; p: Player; filters: { query: string; source: string; page: number } } =
+    $props();
   let list = $state.raw<InstalledSkin[]>([]);
   let unavailable = $state(0);
   let pending = $state(true);
   let error = $state('');
-  let query = $state('');
-  let source = $state('');
-  let page = $state(0);
   const size = 16;
-  let words = $derived(query.trim().toLowerCase().split(/\s+/));
+  let words = $derived(filters.query.trim().toLowerCase().split(/\s+/));
   let matches = $derived(
     list.filter(
       (s) =>
-        (!source || s.source === source) &&
+        (!filters.source || s.source === filters.source) &&
         words.every((w) => [s.name, s.author].join(' ').toLowerCase().includes(w)),
     ),
   );
@@ -27,7 +29,7 @@
       const data = await viewer.installed();
       list = data.skins;
       unavailable = data.unavailable;
-      page = 0;
+      filters.page = Math.min(filters.page, Math.max(0, Math.ceil(matches.length / size) - 1));
     } catch (e) {
       error = message(e);
     } finally {
@@ -46,10 +48,10 @@
       placeholder="Skin name or author…"
       quick
       bind:value={
-        () => query,
+        () => filters.query,
         (v) => {
-          query = v;
-          page = 0;
+          filters.query = v;
+          filters.page = 0;
         }
       }
     />
@@ -62,10 +64,10 @@
           { label: 'osu!lazer', value: 'lazer' },
         ]}
         bind:value={
-          () => source,
+          () => filters.source,
           (v) => {
-            source = v;
-            page = 0;
+            filters.source = v;
+            filters.page = 0;
           }
         }
       />
@@ -83,11 +85,11 @@
         Some folders could not be read. Check your installations in Global Settings.
       </Note>{/if}
     <Layout kind="tight">
-      {#each matches.slice(page * size, (page + 1) * size) as skin (skin.id)}
+      {#each matches.slice(filters.page * size, (filters.page + 1) * size) as skin (skin.id)}
         <Button
           variant="row"
           disabled={p.skinBusy}
-          onclick={() => p.importSkin(() => viewer.installedSkin(skin.id))}
+          onclick={() => p.importSkin(() => viewer.installedSkin(skin.id), skin)}
         >
           <Icon name="Palette" />{skin.name}{skin.author ? ' · ' + skin.author : ''} · osu!{skin.source}
         </Button>
@@ -100,12 +102,12 @@
       {/each}
     </Layout>
     {#if matches.length}<Pager
-        {page}
+        page={filters.page}
         {size}
         total={matches.length}
         noun="skins"
         change={async (index) => {
-          page = index;
+          filters.page = index;
         }}
       />{/if}
   {/if}

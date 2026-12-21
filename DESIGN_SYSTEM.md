@@ -15,6 +15,8 @@ For a new program, UI migration or major redesign, follow the [three-mockup proc
 
 ## Collection workspaces
 
+Use `LibrarySearch` for collection-aware searches in music, beatmaps and recordings. Pass the shared collection list and bind the selected ID. The optional `controls` snippet adds client and mode between the search and collection. Keep collection revisions and paging in the caller. Use `collectionChoices` for the same duplicate-name labels in specialized controls.
+
 Use `SearchField` for one-line searches in libraries, pickers and comparison panes. It uses `Field` and adds a clear button that returns focus. Enable `quick` for the one active search destination that owns the slash shortcut. Keep the query on the left, filters on the right and pagination below results. Search timing, cancellation and filters belong to the app.
 
 Use the [Patterns preview](apps/showcase/src/Workspace.svelte) for interactive examples. A collection needs separate keyboard targets for selection and secondary actions, plus a persistent detail surface that can be removed without clearing the selection. The launcher card and generic panels keep their existing roles.

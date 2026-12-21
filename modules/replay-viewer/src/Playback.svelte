@@ -267,7 +267,7 @@
       <Button
         variant="ghost"
         size="icon-sm"
-        aria-label="Previous recorded frame"
+        aria-label={p.replay?.auto ? 'Previous Auto frame' : 'Previous recorded frame'}
         title="Previous frame (,)"
         onclick={() => p.step(-1)}
       >
@@ -279,7 +279,7 @@
       <Button
         variant="ghost"
         size="icon-sm"
-        aria-label="Next recorded frame"
+        aria-label={p.replay?.auto ? 'Next Auto frame' : 'Next recorded frame'}
         title="Next frame (.)"
         onclick={() => p.step(1)}
       >
@@ -442,7 +442,7 @@
     </Layout>
     <Note>
       Space plays or pauses. Left and right seek one second or five with Shift. Comma and period
-      step recorded frames. M jumps to the next estimated miss, Shift + M to the previous. B
+      step through frames. M jumps to the next estimated miss, Shift + M to the previous. B
       bookmarks. Brackets set A and B, L loops. Home and End jump to the boundaries.
     </Note>
   </Layout>

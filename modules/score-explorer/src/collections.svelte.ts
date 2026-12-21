@@ -1,18 +1,13 @@
 import type { CollectionFilter, ScoreClient } from '@osu-toolbox/score-queries';
-import { playback, type MusicLibrary, type CollectionInfo } from '@osu-toolbox/ui';
+import {
+  collectionChoices,
+  playback,
+  type MusicLibrary,
+  type CollectionInfo,
+} from '@osu-toolbox/ui';
 import { sampleMusic } from './music';
 
 type Choice = CollectionInfo & { label: string };
-
-function choices(items: CollectionInfo[]): Choice[] {
-  const seen: Record<string, number> = Object.create(null);
-  return items.map((item) => {
-    const text = (item.name.trim() || 'Untitled') + ' · ' + item.source;
-    const occurrence = 1 + (seen[text] ?? 0);
-    seen[text] = occurrence;
-    return { ...item, label: occurrence === 1 ? text : text + ' (' + occurrence + ')' };
-  });
-}
 
 // The score filter owns only the catalogue and one pending or installed
 // collection. Changing a filter must never alter the player's queue.
@@ -94,7 +89,7 @@ export class ScoreCollections {
     if (!source) return;
     try {
       const items = await source.collections();
-      if (job === this.listing && !this.outdated) this.items = choices(items);
+      if (job === this.listing && !this.outdated) this.items = collectionChoices(items);
     } catch {
       if (job === this.listing)
         this.problem = 'Could not load collections. Refresh the music library and try again.';

@@ -32,6 +32,25 @@ impl Fixture {
             .unwrap();
     }
 
+    fn collection(&self, md5: &str) -> (&'static str, &'static str) {
+        let list = "11111111111111111111111111111111";
+        let version = "22222222222222222222222222222222";
+        self.db
+            .execute(
+                "INSERT INTO game_collections VALUES(?1,'stable',0,'Winter',?2,1,'stable')",
+                params![list, version],
+            )
+            .unwrap();
+        self.db
+            .execute(
+                "INSERT INTO collection_entries VALUES(?1,0,?2)",
+                params![list, osu_source::revision_md5(md5).unwrap()],
+            )
+            .unwrap();
+
+        (list, version)
+    }
+
     fn install(&self, kind: &str) -> std::path::PathBuf {
         let path = self.root.path().join(kind);
         fs::create_dir_all(&path).unwrap();
@@ -49,6 +68,7 @@ fn text_filter_finds_older_recordings_and_excludes_incorrect_headers() {
     for i in 0..300 {
         let mut newer = score("stable");
         newer.id = format!("stable:{i:032x}");
+        newer.map_hash = format!("{i:032x}");
         newer.date = "2024-01-01T00:00:00Z".into();
         fixture.add(&newer);
     }
@@ -72,6 +92,29 @@ fn text_filter_finds_older_recordings_and_excludes_incorrect_headers() {
     assert_eq!(exact.rows.len(), 1);
     assert_eq!(exact.rows[0].id, old.id);
     assert_eq!(exact.next, None);
+    let (list, version) = fixture.collection(&old.map_hash);
+    let scoped = |rev| {
+        fixture.profile.search_scoped_replays(
+            "",
+            None,
+            None,
+            ReplayScope {
+                hash: None,
+                collection: Some((list, rev)),
+            },
+            Some("history"),
+            0,
+        )
+    };
+    assert!(scoped(list).is_err());
+    let matched = scoped(version).unwrap();
+    assert_eq!(matched.rows.len(), 1);
+    assert_eq!(matched.rows[0].id, old.id);
+    fixture
+        .db
+        .execute("UPDATE collection_entries SET hash=?1", [[0xff_u8; 16]])
+        .unwrap();
+    assert!(scoped(version).unwrap().rows.is_empty());
     let wrong_mode = fixture
         .profile
         .search_replays("winter", None, Some(1), None, None, 0)
@@ -227,6 +270,56 @@ fn linked_lazer_alias_is_searchable_by_hash_and_owns_the_fallback_file() {
 }
 
 #[test]
+fn collection_resolves_lazer_only_through_a_verified_revision() {
+    let fixture = Fixture::new();
+    let lazer = fixture.install("lazer");
+    super::super::table(&fixture.db).unwrap();
+    fs::create_dir_all(lazer.join("files")).unwrap();
+    let mut play = score("lazer");
+    let file = lazer.join("files/verified");
+    fs::write(&file, replay_bytes(&play, 20_170_101)).unwrap();
+    let md5 = std::mem::replace(&mut play.map_hash, "b".repeat(64));
+    fixture.add(&play);
+    fixture
+        .db
+        .execute(
+            "INSERT INTO replay_locations(id,source_key,path) VALUES(?1,?2,?3)",
+            params![
+                play.id,
+                sources::key("lazer", &lazer),
+                file.to_string_lossy()
+            ],
+        )
+        .unwrap();
+    let scope = fixture.collection(&md5);
+    let search = || {
+        fixture
+            .profile
+            .search_scoped_replays(
+                "",
+                Some("lazer"),
+                None,
+                ReplayScope {
+                    hash: None,
+                    collection: Some(scope),
+                },
+                Some("history"),
+                0,
+            )
+            .unwrap()
+    };
+    assert!(search().rows.is_empty());
+    fixture
+        .db
+        .execute(
+            "INSERT INTO verified_revisions(sha,md5) VALUES(?1,?2)",
+            params![play.map_hash, md5],
+        )
+        .unwrap();
+    assert_eq!(search().rows.len(), 1);
+}
+
+#[test]
 fn loose_exports_page_and_revalidate_paths() {
     let fixture = Fixture::new();
     let stable = fixture.install("stable");
@@ -284,6 +377,29 @@ fn loose_exports_page_and_revalidate_paths() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     };
     assert_eq!((page.rows.len(), page.next), (24, Some(24)));
+    let scope = fixture.collection(&play.map_hash);
+    let scoped = || {
+        fixture
+            .profile
+            .search_scoped_replays(
+                "",
+                Some("lazer"),
+                None,
+                ReplayScope {
+                    hash: None,
+                    collection: Some(scope),
+                },
+                Some("exports"),
+                0,
+            )
+            .unwrap()
+    };
+    assert_eq!(scoped().rows.len(), 1);
+    fixture
+        .db
+        .execute("UPDATE collection_entries SET hash=?1", [[0xff_u8; 16]])
+        .unwrap();
+    assert!(scoped().rows.is_empty());
     let last = fixture
         .profile
         .search_replays(

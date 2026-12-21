@@ -4,6 +4,7 @@
     Button,
     Dialog,
     Field,
+    LibrarySearch,
     SearchField,
     Icon,
     Layout,
@@ -142,4 +143,18 @@
         </Button>{/snippet}
     </StateView>
   {/if}
+</Panel>
+
+<Panel title="Library search" icon="Search">
+  <LibrarySearch
+    label="Search beatmaps"
+    placeholder="Title, artist or difficulty"
+    collections={[
+      { id: 'one', name: 'Practice', source: 'stable', revision: 'a', count: 12 },
+      { id: 'two', name: 'Practice', source: 'lazer', revision: 'b', count: 8 },
+    ]}
+  />
+  <Note>
+    Use a collection ID to filter results, even when two clients have the same collection name.
+  </Note>
 </Panel>

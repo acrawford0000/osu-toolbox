@@ -153,8 +153,39 @@ async function open(
               case 'update_preferences':
                 return { mode: 'manual', always: false, configured: true };
               case 'score_sources':
-              case 'music_collections':
                 return [];
+              case 'music_collections':
+                return [
+                  { id: 'list-a', revision: 'v1', name: 'Favourites', source: 'stable', count: 25 },
+                  { id: 'list-b', revision: 'v1', name: 'Favourites', source: 'lazer', count: 1 },
+                ];
+              case 'music_refresh':
+                return { warnings: 0 };
+              case 'beatmap_search': {
+                const query = args.query as unknown as Record<string, unknown>;
+                calls.push('maps:' + JSON.stringify(query));
+                if (query.collection && query.collection_revision !== 'v1')
+                  throw Error('Stale collection.');
+                const offset = Number(query.offset);
+                return {
+                  total: 25,
+                  items: Array.from({ length: offset ? 1 : 24 }, (_, index) => ({
+                    revision: (index + offset).toString(16).padStart(32, '0'),
+                    title: 'Orbits ' + (index + offset),
+                    artist: 'Kinu',
+                    mapper: 'Nori',
+                    mode: 0,
+                    difficulty: 'Beyond',
+                    installations: ['stable-one', 'lazer-two'],
+                  })),
+                };
+              }
+              case 'viewer_beatmap':
+                if (args.hash === '0'.repeat(32))
+                  throw Error(
+                    'This beatmap changed or is missing. Refresh beatmaps and try again.',
+                  );
+                return { ...beatmap, title: 'Orbits 24' };
               case 'score_storage':
                 return { ready: false, choices: [] };
               case 'score_snapshot':
@@ -198,6 +229,8 @@ async function open(
                 return { saved: false, enabled: false, connected: false, message: '' };
               case 'viewer_search': {
                 Object.assign(args, args.filters);
+                if (args.filters?.collection)
+                  calls.push('scope:' + JSON.stringify(args.filters.collection));
                 const row = {
                   ...second,
                   id: 'saved',
@@ -259,6 +292,7 @@ async function open(
                 return {
                   skins: [
                     { id: 'test', name: 'Cloud', source: 'lazer', author: 'Map editor' },
+                    { id: 'stable-cloud', name: 'Cloud', source: 'stable', author: 'Artist' },
                     { id: 'other', name: 'Summer', source: 'stable' },
                   ],
                   unavailable: 0,
@@ -388,6 +422,67 @@ async function recordedCalls(page: Page) {
 
 for (const host of ['toolbox', 'standalone'] as const) {
   test(
+    host + ' · browse all difficulties, watch Auto, return to an exact page and filter recordings',
+    async ({ page }) => {
+      await open(page, host);
+      await page.goto(routes[host]);
+      await page.reload();
+      await button(page, 'Search replays').click();
+      const show = page.getByRole('checkbox', { name: 'Show maps without replays' });
+      await show.click();
+      const search = page.getByRole('searchbox', { name: 'Search beatmaps' });
+      await search.fill('Orbits');
+      await page.getByLabel('Game client').selectOption('stable');
+      await page.getByLabel('Mode', { exact: true }).selectOption('0');
+      await page.getByLabel('Collection', { exact: true }).selectOption('list-a');
+      const row = (n: number) =>
+        page.getByRole('button', {
+          name: 'Watch Auto Kinu – Orbits ' + n + ' [Beyond]',
+          exact: true,
+        });
+      await row(0).click();
+      await expect(page.getByText(/This beatmap changed/)).toBeVisible();
+      await button(page, 'Dismiss').click();
+      await button(page, 'Refresh beatmaps').click();
+      await expect.poll(() => recordedCalls(page)).toContain('music_refresh');
+      await button(page, 'Next').click();
+      await expect(row(24)).toBeVisible();
+      const requests = (await recordedCalls(page)).filter((s) => s.startsWith('maps:'));
+      expect(JSON.parse(requests.at(-1)!.slice(5))).toMatchObject({
+        collection: 'list-a',
+        collection_revision: 'v1',
+        offset: 24,
+        search: 'Orbits',
+        mode: 0,
+        kind: 'stable',
+      });
+      await snapshot(page, host, 'beatmaps');
+      await row(24).click();
+      await expect(page.getByText(/Auto preview · Generated inputs/).first()).toBeVisible();
+      await expect(page.getByText('Auto inputs')).toBeVisible();
+      await seek(page).fill('84510');
+      await seek(page).fill('12400');
+      await expect(seek(page)).toHaveValue('12400');
+      await button(page, 'Next Auto frame').click();
+      await expect(seek(page)).not.toHaveValue('12400');
+      await snapshot(page, host, 'auto');
+      await button(page, 'Search replays').click();
+      await expect(search).toHaveValue('Orbits');
+      await expect(row(24)).toBeFocused();
+      await expect(show).toBeChecked();
+      await page.getByRole('button', { name: /Find recordings for Kinu – Orbits 24/ }).click();
+      await expect(page.getByText('No matching local replays.')).toBeVisible();
+      await button(page, 'Back to beatmaps').click();
+      await expect(row(24)).toBeVisible();
+      await show.click();
+      await expect.poll(() => recordedCalls(page)).toContain('scope:["list-a","v1"]');
+      await button(page, 'Reset filters').click();
+      await expect(page.getByRole('searchbox', { name: 'Search replays' })).toHaveValue('');
+      await expect(page.getByLabel('Collection', { exact: true })).toHaveValue('');
+    },
+  );
+
+  test(
     host + ' · full-history search filters, pages, and retains the selected source',
     async ({ page }) => {
       await open(page, host);
@@ -454,12 +549,23 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await expect(seek(page)).toHaveValue('14321');
       await button(page, 'Skins').click();
       const search = page.getByRole('searchbox', { name: 'Search skins' });
+      await expect(page.getByRole('button', { name: /Cloud · Artist · osu!stable/ })).toBeVisible();
       await search.fill('editor');
       await expect(page.getByRole('button', { name: /Summer · osu/ })).toHaveCount(0);
       await page.getByRole('button', { name: /Cloud · Map editor/ }).click();
       await expect(page.getByText(/Applied Cloud/)).toBeVisible();
+      await expect(page.getByLabel('Skin', { exact: true }).locator('option:checked')).toHaveText(
+        'Cloud · osu!lazer',
+      );
       await button(page, 'Back to viewer').click();
       await expect(seek(page)).toHaveValue('14321');
+      await button(page, 'Skins').click();
+      await expect(search).toHaveValue('editor');
+      await page.reload();
+      await button(page, 'Open replay').click();
+      await expect(page.getByLabel('Skin', { exact: true }).locator('option:checked')).toHaveText(
+        'Cloud · osu!lazer',
+      );
     },
   );
   test(host + ' · study, theater and two attempts share one playhead', async ({ page }) => {

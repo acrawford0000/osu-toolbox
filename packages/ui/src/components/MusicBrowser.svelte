@@ -11,7 +11,7 @@
   import type { CollectionInfo, MusicFolders, MusicLibrary, SongPage } from '../music';
   import { Button } from './ui/button';
   import Checkbox from './Checkbox.svelte';
-  import Field from './Field.svelte';
+  import LibrarySearch from './LibrarySearch.svelte';
   import Icon from './Icon.svelte';
   import Note from './Note.svelte';
   import Pager from './Pager.svelte';
@@ -23,13 +23,6 @@
   let collections = $state.raw<CollectionInfo[]>();
   let results = $state.raw<SongPage>();
   let selected = $derived(collections?.find((item) => item.id === filter.collection));
-  let options = $derived([
-    { label: 'All songs', value: '' },
-    ...(collections ?? []).map((item) => ({
-      value: item.id,
-      label: [item.name, item.source, item.count.toLocaleString()].filter(Boolean).join(' · '),
-    })),
-  ]);
   let loading = $state(true);
   let folders = $state.raw<MusicFolders>();
   let readingFolders = $state(false);
@@ -254,22 +247,16 @@
   {:else if message && !busy}
     <Note live>{message}</Note>
   {/if}
-  <div class="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
-    <Field
-      type="search"
-      label="Search songs"
-      placeholder="Title or artist"
-      bind:ref={search}
-      bind:value={() => filter.search, (value) => update(value, filter.collection, true)}
-      disabled={updating}
-    />
-    <Select
-      label="Collection"
-      {options}
-      bind:value={() => filter.collection, (value) => update(filter.search, value)}
-      disabled={updating}
-    />
-  </div>
+  <LibrarySearch
+    label="Search songs"
+    placeholder="Title or artist"
+    bind:ref={search}
+    bind:value={() => filter.search, (value) => update(value, filter.collection, true)}
+    collections={collections ?? []}
+    all="All songs"
+    bind:collection={() => filter.collection, (value) => update(filter.search, value)}
+    disabled={updating}
+  />
   {#if failure && (!busy || results?.total)}
     <div class="flex flex-wrap items-center gap-2">
       <span role="alert" class="text-destructive">{failure}</span>

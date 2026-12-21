@@ -1,23 +1,97 @@
-import type { Search } from './model';
+import type { CollectionInfo } from '@osu-toolbox/ui';
+import type { MapChoice, Search, SearchPage, Viewer } from './model';
 
+type Response = { key: string; result?: SearchPage; error?: string };
+
+// One bounded page per search context. No recordings, typed names or labels
+// are written to browser storage. Revalidate on every return to the screen.
 export class ReplayFilters {
   revision: string | number | undefined;
   query = $state('');
   source = $state('');
   origin = $state('');
   mode = $state('');
+  collection = $state('');
+  choices = $state.raw<CollectionInfo[]>();
+  issue = $state('');
+  maps = $state(false);
   pages = $state([0]);
   refresh = $state(0);
+  scanning = $state(false);
+  response = $state.raw<Response>();
+  detail = $state.raw<{ map: MapChoice; list: ReplayFilters }>();
+  anchor?: { id: string; scroll: number };
+  private listing = 0;
 
-  update(key: 'query' | 'source' | 'mode' | 'origin', value: string) {
-    this[key] = value;
+  remember(id: string) {
+    this.anchor = { id, scroll: window.scrollY };
+  }
+  recordings(map: MapChoice) {
+    const list = new ReplayFilters();
+    list.source = this.source;
+    this.remember('list-' + map.revision);
+    this.detail = { map, list };
+  }
+  reset() {
+    this.issue = '';
+    this.query = this.source = this.origin = this.mode = this.collection = '';
+    this.maps = false;
+    this.first();
+  }
+  first() {
+    this.anchor = undefined;
     this.pages = [0];
   }
-  request(hash?: string, mode?: number): Search {
+  update(key: 'query' | 'source' | 'mode' | 'origin' | 'collection', value: string) {
+    this[key] = value;
+    if (key === 'collection') this.issue = '';
+    this.first();
+  }
+  async collections(viewer: Viewer) {
+    const job = ++this.listing;
+    try {
+      const items = await viewer.collections();
+      if (job !== this.listing) return;
+      this.issue = '';
+      const selected = items.find((c) => c.id === this.collection);
+      if (this.collection && !selected) {
+        this.issue =
+          'The selected collection is no longer available. Choose another or reset the filters.';
+        this.first();
+      } else if (
+        selected &&
+        selected.revision !== this.choices?.find((c) => c.id === selected.id)?.revision
+      )
+        this.first();
+      this.choices = items;
+    } catch {
+      if (job === this.listing)
+        this.issue = 'Could not load collections. Check your folders and refresh.';
+    }
+  }
+  async scan(viewer: Viewer) {
+    if (this.scanning) return;
+    this.scanning = true;
+    this.issue = '';
+    try {
+      const report = await viewer.refreshMaps();
+      this.first();
+      await this.collections(viewer);
+      this.refresh++;
+      if (report.warnings) this.issue = 'Some files were unavailable during the beatmap refresh.';
+    } catch {
+      this.issue = 'Could not refresh beatmaps. Check your game folders in Global Settings.';
+    } finally {
+      this.scanning = false;
+    }
+  }
+  request(hash?: string, mode?: number, choices = this.choices): Search {
+    const selected = choices?.find((c) => c.id === this.collection);
     return {
       query: this.query.trim(),
       kind: this.source || null,
-      origin: this.origin || null,
+      origin: this.maps ? null : this.origin || null,
+      collection: selected ? [selected.id, selected.revision] : undefined,
       mode: mode ?? (this.mode ? Number(this.mode) : null),
       offset: this.pages.at(-1) ?? 0,
       hash: hash ?? null,

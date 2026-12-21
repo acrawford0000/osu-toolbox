@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test';
+import { autoReplay } from '../modules/replay-viewer/src/auto.ts';
+import { sample } from '../modules/replay-viewer/src/model.ts';
 import { build } from 'vite';
 import type { HitObject, PaintView, Replay } from '../modules/replay-viewer/src/model.ts';
 import { playfield, chart } from '../modules/replay-viewer/src/playfield.ts';
@@ -426,4 +428,45 @@ test('all modes reproduce the same pixels after a seek and respect each recordin
       trails: true,
     });
   }
+});
+
+test('Auto remains deterministic when seeking and follows each native ruleset', () => {
+  for (const mode of [0, 1, 2, 3]) {
+    const { map } = fixture(mode);
+    const first = map.objects[0]!;
+    if (mode === 3) map.objects.push({ ...first, x: 480, time: 250, end: 850 });
+    map.objects.sort((a, b) => a.time - b.time);
+    const replay = autoReplay(map, 'd'.repeat(32));
+    expect(replay.auto).toBe(true);
+    expect(replay.accuracy).toBeNull();
+    expect(replay.frames.every(([time], i) => time >= (replay.frames[i - 1]?.[0] ?? 0))).toBe(true);
+    const turn = sample(replay, 800)!;
+    sample(replay, 1600);
+    sample(replay, 0);
+    expect(sample(replay, 800)).toEqual(turn);
+    if (mode === 3) {
+      expect(turn[1]).toBe(17);
+      expect(sample(replay, 900)?.[1]).toBe(1);
+      expect(sample(replay, 1400)?.[1]).toBe(0);
+    } else if (mode === 1) {
+      expect(replay.frames.filter(([time, , , key]) => time < 1350 && key).length).toBeGreaterThan(
+        8,
+      );
+      expect(sample(replay, 1450)![3] & 10).toBeTruthy();
+    } else {
+      expect(turn[1]).toBeCloseTo(200);
+      expect(turn[2]).toBeCloseTo(220);
+      expect(sample(replay, 1350)?.[1]).toBeCloseTo(100);
+    }
+    expect(review(map, replay).misses).toEqual([]);
+    expect(review(map, replay).breaks).toEqual([]);
+  }
+});
+test('Auto handles long spinners with bounded samples and releases on the tail', () => {
+  const { map } = fixture(0);
+  map.objects = [{ ...map.objects[0]!, kind: 'spinner', end: 21600000 }];
+  const auto = autoReplay(map, 'e'.repeat(32));
+  expect(auto.frames.length).toBeLessThan(97000);
+  expect(sample(auto, 10000)![3]).not.toBe(0);
+  expect(auto.frames.at(-1)![3]).toBe(0);
 });

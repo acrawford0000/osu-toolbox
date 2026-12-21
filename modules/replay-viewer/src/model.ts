@@ -1,5 +1,6 @@
 export type Frame = [time: number, x: number, y: number, keys: number];
 export type Replay = {
+  auto?: boolean;
   hash: string;
   player: string;
   mode: number;
@@ -55,6 +56,7 @@ export type Beatmap = {
   objects: HitObject[];
 };
 export type Skin = {
+  installed?: InstalledSkin;
   name: string;
   colors: string[];
   images: Record<string, HTMLImageElement>;
@@ -126,6 +128,7 @@ export type InstalledSkin = {
 export type DropOffer = { token: number; kind: 'replay' | 'skin' | 'folder'; name: string };
 export type Search = {
   refresh?: boolean;
+  collection?: [id: string, revision: string];
   query: string;
   origin: string | null;
   kind: string | null;
@@ -134,13 +137,28 @@ export type Search = {
   offset: number;
 };
 export type SearchPage = {
+  maps?: MapChoice[];
+  total?: number;
   rows: Attempt[];
   next: number | null;
   unavailable: boolean;
   indexing?: boolean;
   revision?: number | string;
 };
+export type MapChoice = {
+  revision: string;
+  mode: number | null;
+  title: string;
+  artist: string;
+  mapper: string;
+  difficulty: string;
+  installations: string[];
+};
 export type Viewer = {
+  maps: (filters: Search) => Promise<{ items: MapChoice[]; total: number }>;
+  beatmap: (hash: string) => Promise<Beatmap>;
+  collections: () => Promise<import('@osu-toolbox/ui').CollectionInfo[]>;
+  refreshMaps: () => Promise<{ warnings: number }>;
   online: (link?: string, scoreId?: string) => Promise<Loaded>;
   cancel: () => Promise<void>;
   drop: (token: number) => Promise<Loaded | null>;
