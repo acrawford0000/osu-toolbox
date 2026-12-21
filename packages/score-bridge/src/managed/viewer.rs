@@ -1,9 +1,13 @@
 //! Replay Viewer IPC for both desktop hosts. The webview never supplies a path.
 //!
 //! Register [on_window_event] on the host builder. A native drop emits
-//! `viewer-drop` with a typed, path-free offer. Confirm the intended action
+//! `viewer-drop` or `studio-drop` with a typed, path-free offer. Confirm the intended action
 //! within one minute. A newer drop replaces it and it can be consumed only once.
+pub(super) mod drops;
 mod maps;
+
+use drops::Drops;
+pub use drops::*;
 
 use super::{
     LOCAL_ONLY, Managed, PICKER_BUSY, Reply, STORAGE, ScoreId, archive, blocking, safe_error,
@@ -20,9 +24,8 @@ use std::{
         Mutex,
         atomic::{AtomicUsize, Ordering},
     },
-    time::{Duration, Instant},
 };
-use tauri::{DragDropEvent, Emitter, Manager, Window, WindowEvent, ipc::Response};
+use tauri::{Manager, Window, ipc::Response};
 use tauri_plugin_dialog::DialogExt;
 
 const CANCELLED: &str = "Replay loading was cancelled.";
@@ -32,27 +35,66 @@ const MODE_ERROR: &str = "This beatmap belongs to a different game mode than the
 const MAX_JSON: usize = 32 << 20;
 
 #[derive(Default)]
-pub(super) struct Session {
+struct Requests {
     generation: AtomicUsize,
-    drops: Mutex<Drops>,
-    drop_generation: AtomicUsize,
     online: Mutex<()>,
-    attempts: Mutex<()>,
     search_generation: AtomicUsize,
     waveform: Mutex<()>,
+}
+
+// Studio and Replay Viewer can both remain mounted in the Toolbox window.
+// Capture the owner at invocation, before a navigation can change the active app.
+#[derive(Clone, Copy)]
+struct Generation {
+    studio: bool,
+    sequence: usize,
+}
+
+#[derive(Default)]
+pub(super) struct Session {
+    viewer: Requests,
+    studio: Requests,
+    drops: Mutex<Drops>,
+    attempts: Mutex<()>,
     // Retain just the native grants for the two most recently located revisions.
     maps: Mutex<Vec<Located>>,
 }
 
 impl Session {
-    fn next(&self) -> usize {
-        self.generation
-            .fetch_add(1, Ordering::Relaxed)
-            .wrapping_add(1)
+    fn requests(&self, studio: bool) -> &Requests {
+        if studio { &self.studio } else { &self.viewer }
     }
 
-    fn stale(&self, generation: usize) -> bool {
-        self.generation.load(Ordering::Relaxed) != generation
+    fn next(&self, studio: bool) -> Generation {
+        let sequence = self
+            .requests(studio)
+            .generation
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1);
+        Generation { studio, sequence }
+    }
+
+    fn current(&self, studio: bool) -> Generation {
+        let sequence = self.requests(studio).generation.load(Ordering::Relaxed);
+        Generation { studio, sequence }
+    }
+
+    fn stale(&self, generation: Generation) -> bool {
+        self.current(generation.studio).sequence != generation.sequence
+    }
+
+    fn begin_open(&self, source: &Source, studio: bool) -> Reply<(Generation, Option<PathBuf>)> {
+        // A revoked, expired or wrong-app grant must not cancel an existing load.
+        let dropped = match source {
+            Source::Dropped(token) => Some(
+                self.drops
+                    .lock()
+                    .map_err(|_| STORAGE)?
+                    .replay_for(*token, studio)?,
+            ),
+            _ => None,
+        };
+        Ok((self.next(studio), dropped))
     }
 
     fn located(&self, hash: &str) -> Reply<Option<Located>> {
@@ -60,7 +102,7 @@ impl Session {
         Ok(maps.iter().find(|m| m.hash == hash).cloned())
     }
 
-    fn locate(&self, generation: usize, path: &Path, hash: &str, mode: u8) -> Reply<Response> {
+    fn locate(&self, generation: Generation, path: &Path, hash: &str, mode: u8) -> Reply<Response> {
         let cancelled = || self.stale(generation);
         if cancelled() {
             return Err(CANCELLED);
@@ -79,129 +121,6 @@ impl Session {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum DropKind {
-    Replay,
-    Skin,
-    Folder,
-}
-
-#[derive(Clone, Serialize)]
-struct Offer {
-    token: u32,
-    name: String,
-    kind: DropKind,
-}
-
-#[derive(Default)]
-struct Drops {
-    token: u32,
-    pending: Option<(Instant, DropKind, PathBuf)>,
-}
-
-impl Drops {
-    #[cfg(test)]
-    fn offer(&mut self, paths: &[PathBuf]) -> Option<Offer> {
-        let [path] = paths else { return None };
-        self.register(path, Self::classify(path)?)
-    }
-
-    fn classify(path: &Path) -> Option<DropKind> {
-        if !path.is_absolute() {
-            return None;
-        }
-        let kind = if path.is_dir() {
-            DropKind::Folder
-        } else if extension(path, "osr") {
-            DropKind::Replay
-        } else if extension(path, "osk") {
-            DropKind::Skin
-        } else {
-            return None;
-        };
-        Some(kind)
-    }
-
-    fn register(&mut self, path: &Path, kind: DropKind) -> Option<Offer> {
-        let name = path.file_name()?.to_string_lossy().into_owned();
-        self.token = self.token.wrapping_add(1);
-        self.pending = Some((Instant::now(), kind, path.to_owned()));
-        Some(Offer {
-            token: self.token,
-            name,
-            kind,
-        })
-    }
-
-    fn discard(&mut self, token: u32) {
-        if self.token == token {
-            self.pending = None;
-        }
-    }
-
-    fn take(&mut self, token: u32, skin: bool) -> Reply<(DropKind, PathBuf)> {
-        const STALE: &str = "This drop expired. Drop the file again to continue.";
-        if token != self.token {
-            return Err(STALE);
-        }
-        let (when, kind, path) = self.pending.take().ok_or(STALE)?;
-        if when.elapsed() >= Duration::from_secs(60) || skin == (kind == DropKind::Replay) {
-            return Err(STALE);
-        }
-        Ok((kind, path))
-    }
-}
-
-/// Offer one replay, skin archive or skin folder in the main window.
-pub fn on_window_event(window: &Window, event: &WindowEvent) {
-    if window.label() != "main" {
-        return;
-    }
-    if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event
-        && let [path] = paths.as_slice()
-        && let Some(state) = window.try_state::<Managed>()
-    {
-        let generation = state
-            .viewer
-            .drop_generation
-            .fetch_add(1, Ordering::Relaxed)
-            .wrapping_add(1);
-        let window = window.clone();
-        let path = path.clone();
-        // Metadata lookup can touch a sleeping drive. Keep it off the event
-        // thread and outside the token lock, and discard late completions.
-        tauri::async_runtime::spawn_blocking(move || {
-            let Some(kind) = Drops::classify(&path) else {
-                return;
-            };
-            if let Some(state) = window.try_state::<Managed>()
-                && let Ok(mut drops) = state.viewer.drops.lock()
-                && state.viewer.drop_generation.load(Ordering::Relaxed) == generation
-                && let Some(offer) = drops.register(&path, kind)
-                && window.emit("viewer-drop", offer).is_err()
-            {
-                drops.pending = None;
-            }
-        });
-    }
-}
-
-/// Revoke an offer on escape, cancel or navigation. Never revoke a newer drop.
-///
-/// # Errors
-/// Reports unavailable session state.
-#[tauri::command]
-pub fn viewer_discard(state: tauri::State<'_, Managed>, token: u32) -> Reply<()> {
-    state
-        .viewer
-        .drops
-        .lock()
-        .map_err(|_| STORAGE)?
-        .discard(token);
-    Ok(())
-}
-
 /// Apply the same file and asset checks as the native skin picker.
 ///
 /// # Errors
@@ -212,15 +131,26 @@ pub async fn viewer_skin_drop(
     token: u32,
 ) -> Reply<std::collections::BTreeMap<String, String>> {
     blocking(window, move |state, _| {
-        let (kind, path) = state
+        let (path, folder) = state
             .viewer
             .drops
             .lock()
             .map_err(|_| STORAGE)?
-            .take(token, true)?;
-        super::skins::load(&path, kind == DropKind::Folder)
+            .skin(token)?;
+        dropped_skin(&path, folder)
     })
     .await
+}
+
+fn dropped_skin(path: &Path, folder: bool) -> Reply<std::collections::BTreeMap<String, String>> {
+    if folder {
+        // A grant refers to the original root. Do not resolve a replacement
+        // alias as though the user had selected a fresh directory.
+        super::skins::load_folder(path)
+    } else {
+        drops::check_parent(path)?;
+        super::skins::load(path, false)
+    }
 }
 
 /// An exact revision, normalized once before catalog or session access.
@@ -389,26 +319,21 @@ enum Source {
     Link(String),
 }
 
-async fn open(window: Window, source: Source) -> Reply<Response> {
-    let generation = window.state::<Managed>().viewer.next();
+async fn open(window: Window, source: Source, studio: Option<bool>) -> Reply<Response> {
+    let (generation, dropped) = window
+        .state::<Managed>()
+        .viewer
+        .begin_open(&source, studio.unwrap_or_default())?;
     blocking(window, move |state, window| {
         let path = match &source {
             Source::Picker => select(state, window, "Open replay", &["osr"])?,
-            Source::Dropped(token) => Some(
-                state
-                    .viewer
-                    .drops
-                    .lock()
-                    .map_err(|_| STORAGE)?
-                    .take(*token, false)?
-                    .1,
-            ),
-            _ => None,
+            _ => dropped,
         };
         // A slow network request must never prevent opening a local recording.
         let _read = if matches!(source, Source::Link(_) | Source::Online(_)) {
             state
                 .viewer
+                .requests(generation.studio)
                 .online
                 .try_lock()
                 .map_err(|_| "An online replay request is still in progress.")?
@@ -431,6 +356,9 @@ async fn open(window: Window, source: Source) -> Reply<Response> {
                 .ok_or(MISSING)?,
             Source::Picker | Source::Dropped(_) => {
                 let Some(path) = path else { return json(&()) };
+                if matches!(source, Source::Dropped(_)) {
+                    drops::check_parent(&path)?;
+                }
                 file_bytes(&path)?
             }
         };
@@ -450,7 +378,7 @@ fn map_for_replay(bytes: &[u8], mode: u8, cancelled: impl Fn() -> bool) -> Reply
 
 fn playback(
     state: &Managed,
-    generation: usize,
+    generation: Generation,
     home: Option<&Path>,
     bytes: Vec<u8>,
 ) -> Reply<Response> {
@@ -486,8 +414,15 @@ fn playback(
 /// Returns a safe message if the file changed, the map is invalid or a newer
 /// playback request superseded this one.
 #[tauri::command]
-pub async fn viewer_beatmap(window: Window, hash: Revision) -> Reply<Response> {
-    let generation = window.state::<Managed>().viewer.next();
+pub async fn viewer_beatmap(
+    window: Window,
+    hash: Revision,
+    studio: Option<bool>,
+) -> Reply<Response> {
+    let generation = window
+        .state::<Managed>()
+        .viewer
+        .next(studio.unwrap_or_default());
     blocking(window, move |state, window| {
         let _read = state.replay_reader.lock().map_err(|_| STORAGE)?;
         let cancelled = || state.viewer.stale(generation);
@@ -523,6 +458,7 @@ pub async fn viewer_open(
     window: Window,
     score_id: Option<RecordingId>,
     client: Option<String>,
+    studio: Option<bool>,
 ) -> Reply<Response> {
     if !matches!(client.as_deref(), None | Some("stable" | "lazer")) {
         return Err("Invalid replay client.");
@@ -530,6 +466,7 @@ pub async fn viewer_open(
     open(
         window,
         score_id.map_or(Source::Picker, |id| Source::Library(id, client)),
+        studio,
     )
     .await
 }
@@ -539,8 +476,8 @@ pub async fn viewer_open(
 /// # Errors
 /// Fails like [viewer_open] for unreadable or invalid files.
 #[tauri::command]
-pub async fn viewer_drop(window: Window, token: u32) -> Reply<Response> {
-    open(window, Source::Dropped(token)).await
+pub async fn viewer_drop(window: Window, token: u32, studio: Option<bool>) -> Reply<Response> {
+    open(window, Source::Dropped(token), studio).await
 }
 
 /// Fetch an online recording only in response to a separate explicit request.
@@ -552,18 +489,19 @@ pub async fn viewer_online(
     window: Window,
     link: Option<String>,
     score_id: Option<ScoreId>,
+    studio: Option<bool>,
 ) -> Reply<Response> {
     match (link, score_id) {
-        (Some(link), None) if link.len() <= 128 => open(window, Source::Link(link)).await,
-        (None, Some(id)) => open(window, Source::Online(id)).await,
+        (Some(link), None) if link.len() <= 128 => open(window, Source::Link(link), studio).await,
+        (None, Some(id)) => open(window, Source::Online(id), studio).await,
         _ => Err("Choose one score or paste one official score link."),
     }
 }
 
 /// Stop decoding inputs or beatmap objects for a superseded load.
 #[tauri::command]
-pub fn viewer_cancel(state: tauri::State<'_, Managed>) {
-    state.viewer.next();
+pub fn viewer_cancel(state: tauri::State<'_, Managed>, studio: Option<bool>) {
+    state.viewer.next(studio.unwrap_or_default());
 }
 
 /// Locate a matching loose difficulty or a member of an .osz without installing it.
@@ -571,11 +509,19 @@ pub fn viewer_cancel(state: tauri::State<'_, Managed>) {
 /// # Errors
 /// Rejects a wrong revision, unsafe archive, cancelled work or malformed difficulty.
 #[tauri::command]
-pub async fn viewer_locate(window: Window, hash: Revision, mode: u8) -> Reply<Response> {
+pub async fn viewer_locate(
+    window: Window,
+    hash: Revision,
+    mode: u8,
+    studio: Option<bool>,
+) -> Reply<Response> {
     if mode > 3 {
         return Err(MODE_ERROR);
     }
-    let generation = window.state::<Managed>().viewer.next();
+    let generation = window
+        .state::<Managed>()
+        .viewer
+        .next(studio.unwrap_or_default());
     blocking(window, move |state, window| {
         let Some(path) = select(state, window, "Locate beatmap", &["osu", "osz"])? else {
             return json(&());
@@ -639,16 +585,17 @@ pub async fn viewer_waveform(
     hash: Revision,
     duration: f64,
     offset: f64,
+    studio: Option<bool>,
 ) -> Reply<Vec<f32>> {
     let generation = window
         .state::<Managed>()
         .viewer
-        .generation
-        .load(Ordering::Relaxed);
+        .current(studio.unwrap_or_default());
     blocking(window, move |state, window| {
         let cancelled = || state.viewer.stale(generation);
         let _single = state
             .viewer
+            .requests(generation.studio)
             .waveform
             .try_lock()
             .map_err(|_| "A waveform is already loading.")?;
@@ -699,6 +646,7 @@ pub struct ReplaySearch {
 pub async fn viewer_search(
     window: Window,
     filters: ReplaySearch,
+    studio: Option<bool>,
 ) -> Reply<score_engine::ReplaySearchPage> {
     let ReplaySearch {
         query,
@@ -717,15 +665,23 @@ pub async fn viewer_search(
     {
         return Err("Choose a game mode and client, and limit the search to 256 bytes.");
     }
+    let studio = studio.unwrap_or_default();
     let generation = window
         .state::<Managed>()
         .viewer
+        .requests(studio)
         .search_generation
         .fetch_add(1, Ordering::Relaxed)
         .wrapping_add(1);
     blocking(window, move |state, window| {
         let _read = state.viewer.attempts.lock().map_err(|_| STORAGE)?;
-        if state.viewer.search_generation.load(Ordering::Relaxed) != generation {
+        if state
+            .viewer
+            .requests(studio)
+            .search_generation
+            .load(Ordering::Relaxed)
+            != generation
+        {
             return Err("Search replaced.");
         }
         let home = window.path().app_local_data_dir().map_err(|_| STORAGE)?;
@@ -788,41 +744,46 @@ mod tests {
     use tauri::ipc::IpcResponse;
 
     #[test]
-    fn drops_are_local_single_use_and_superseded_by_newer_drops()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn a_new_load_only_supersedes_its_own_app_and_waveform() -> Reply<()> {
+        let state = Managed::default();
+        let session = &state.viewer;
+        let (studio, _) = session.begin_open(&Source::Picker, true)?;
+        let studio_waveform = session.current(true);
+        let (viewer, _) = session.begin_open(&Source::Picker, false)?;
+        let viewer_waveform = session.current(false);
+        let hash = "0123456789abcdef0123456789abcdef";
+        playback(&state, studio, None, recording(hash))?;
+        session.next(true);
+        assert!(session.stale(studio_waveform));
+        assert!(!session.stale(viewer_waveform));
+        assert!(matches!(
+            playback(&state, studio, None, recording(hash)),
+            Err(CANCELLED)
+        ));
+        playback(&state, viewer, None, recording(hash))?;
+        let (next_studio, _) = session.begin_open(&Source::Picker, true)?;
+        session.next(false);
+        assert!(session.stale(viewer));
+        assert!(!session.stale(next_studio));
+        Ok(())
+    }
+
+    #[test]
+    fn stale_drop_cannot_cancel_an_in_flight_load() {
+        let session = Session::default();
+        let viewer = session.next(false);
+        let studio = session.next(true);
+        for owner in [false, true] {
+            assert!(session.begin_open(&Source::Dropped(12), owner).is_err());
+            assert!(!session.stale(viewer));
+            assert!(!session.stale(studio));
+        }
+    }
+
+    #[test]
+    fn oversized_replay_is_rejected() -> Result<(), Box<dyn std::error::Error>> {
         let root = tempfile::tempdir()?;
         let path = root.path().join("replay.OSR");
-        let mut drops = Drops::default();
-        assert!(drops.offer(&[PathBuf::from("untrusted.osr")]).is_none());
-        assert!(drops.offer(&[root.path().join("song.osu")]).is_none());
-        let first = drops
-            .offer(std::slice::from_ref(&path))
-            .ok_or("missing drop")?;
-        let next = drops
-            .offer(std::slice::from_ref(&path))
-            .ok_or("missing drop")?;
-        assert_eq!(first.name, "replay.OSR");
-        drops.discard(first.token);
-        assert!(drops.take(first.token, false).is_err());
-        assert_eq!(
-            drops.take(next.token, false)?,
-            (DropKind::Replay, path.clone())
-        );
-        assert!(drops.take(next.token, false).is_err());
-        let skin = drops
-            .offer(&[root.path().join("custom.OSK")])
-            .ok_or("skin")?;
-        assert!(drops.take(skin.token, false).is_err());
-        let folder = drops.offer(&[root.path().to_owned()]).ok_or("folder")?;
-        assert_eq!(drops.take(folder.token, true)?.0, DropKind::Folder);
-        let cancelled = drops.offer(std::slice::from_ref(&path)).ok_or("cancel")?;
-        drops.discard(cancelled.token);
-        assert!(drops.take(cancelled.token, false).is_err());
-        let expired = drops.offer(std::slice::from_ref(&path)).ok_or("expired")?;
-        drops.pending.as_mut().ok_or("pending")?.0 -= Duration::from_secs(61);
-        assert!(drops.take(expired.token, false).is_err());
-        let replay = drops.offer(std::slice::from_ref(&path)).ok_or("replay")?;
-        assert!(drops.take(replay.token, true).is_err());
         fs::File::create(&path)?.set_len(osu_replay::MAX_REPLAY_BYTES as u64 + 1)?;
         assert_eq!(file_bytes(&path), Err("This replay exceeds 64 MiB."));
         Ok(())
@@ -866,13 +827,13 @@ mod tests {
         let state = Managed::default();
         let session = &state.viewer;
         assert!(matches!(
-            session.locate(session.next(), &path, &hash, 0),
+            session.locate(session.next(false), &path, &hash, 0),
             Err(MODE_ERROR)
         ));
         assert!(session.located(&hash)?.is_none());
-        session.locate(session.next(), &path, &hash, 1)?;
+        session.locate(session.next(false), &path, &hash, 1)?;
         assert!(matches!(
-            playback(&state, session.next(), None, recording(&hash)),
+            playback(&state, session.next(false), None, recording(&hash)),
             Err(MODE_ERROR)
         ));
         let standard = b"osu file format v14\n[HitObjects]\n120,200,350,1,0";
@@ -890,7 +851,7 @@ mod tests {
         fs::write(&path, recording(&hash))?;
         let state = Managed::default();
         let session = &state.viewer;
-        let generation = session.next();
+        let generation = session.next(false);
         let response = playback(&state, generation, None, file_bytes(&path)?)?;
         let value: serde_json::Value = response.body()?.deserialize()?;
         assert!(value["beatmap"].is_null());
@@ -902,13 +863,17 @@ mod tests {
         let wrong = root.path().join("other.osu");
         fs::write(&matching, chart)?;
         fs::write(&wrong, b"osu file format v14\n[Metadata]\nTitle:Different")?;
-        session.locate(session.next(), &matching, &hash, 0)?;
-        assert!(session.locate(session.next(), &wrong, &hash, 0).is_err());
+        session.locate(session.next(false), &matching, &hash, 0)?;
+        assert!(
+            session
+                .locate(session.next(false), &wrong, &hash, 0)
+                .is_err()
+        );
         assert!(matches!(
             playback(&state, generation, None, file_bytes(&path)?),
             Err(CANCELLED)
         ));
-        let response = playback(&state, session.next(), None, file_bytes(&path)?)?;
+        let response = playback(&state, session.next(false), None, file_bytes(&path)?)?;
         let value: serde_json::Value = response.body()?.deserialize()?;
         assert_eq!(value["beatmap"]["title"], "Sample");
         assert_eq!(value["beatmap"]["objects"][0]["time"], 350.0);

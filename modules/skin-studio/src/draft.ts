@@ -10,7 +10,12 @@ export type Reference = {
   installed?: InstalledSkin;
   signature: string;
 };
-export type Draft = Reference & { files: Files; wrapper: string; hudKeys?: Record<string, string> };
+export type Draft = Reference & {
+  files: Files;
+  wrapper: string;
+  disabled?: Files;
+  hudKeys?: Record<string, string>;
+};
 export type Favorite = Reference & { asset: string };
 export function readText(files: Files, name = 'skin.ini') {
   const path = skinPath(files, name);

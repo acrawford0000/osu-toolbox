@@ -34,6 +34,14 @@ fn custom_skin_lists_and_resolves_its_own_files() {
         osu_lazer::skin_manifest(root, "01234567-89ab-4def-89ab-000000000003", || false),
         Ok(None),
     );
+    let selected = [
+        "01234567-89ab-4def-89ab-000000000003",
+        rows[0].id.as_str(),
+        "01234567-89ab-4def-89ab-000000000002",
+    ];
+    let batch = osu_lazer::skin_manifests(root, &selected, || false).expect("batch");
+    assert_eq!(batch.len(), 1);
+    assert_eq!(batch[&rows[0].id][1].name, "Overlay/Glow.png");
 }
 
 fn files(root: &Path) -> Vec<PathBuf> {

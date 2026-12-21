@@ -136,6 +136,163 @@ test('a competing writer cannot replace the current revision, and a new window c
   expect(resumed.previous).toEqual(resumed.current.files);
 });
 
+test('explicit saves retain inactive assets and reject stale save and restore confirmations', async ({
+  page,
+}) => {
+  await open(page);
+  const result = await page.evaluate(async () => {
+    const s = Reflect.get(window, 'StudioStorage') as Storage;
+    const draft = {
+      id: 'night',
+      name: 'Night',
+      client: 'lazer' as const,
+      signature: 'import',
+      wrapper: 'Night/',
+      files: { 'cursor.png': 'AQID' },
+      disabled: { 'cursor-1.png': 'BAUG' },
+      hudKeys: { score: 'stable-id' },
+    };
+    const index = await s.indexFiles(s.workingFiles(draft));
+    await s.save(draft, index, 0);
+    await s.saveEdits(draft.id, 1, undefined);
+    for (const [i, bytes] of ['BwgJ', 'CgsM'].entries()) {
+      const files = { 'cursor.png': bytes };
+      await s.save(
+        { ...draft, files, name: 'Day', disabled: undefined },
+        await s.indexFiles(files),
+        i + 1,
+      );
+    }
+    const saved = await s.load(draft.id, 'saved');
+    const summary = (await s.list())[0];
+    const staleHead = await s.saveEdits(draft.id, 2, 1).then(
+      () => false,
+      () => true,
+    );
+    await s.saveEdits(draft.id, 3, 1);
+    const staleSave = await s.saveEdits(draft.id, 3, 1).then(
+      () => false,
+      () => true,
+    );
+    const staleRestore = await s
+      .save(saved.draft, saved.index, saved.revision, saved.savedRevision)
+      .then(
+        () => false,
+        () => true,
+      );
+    return {
+      saved: saved.draft,
+      summary,
+      staleHead,
+      staleSave,
+      staleRestore,
+      after: (await s.load(draft.id, 'saved')).draft.files,
+      prior: (await s.load(draft.id, true)).draft.files,
+    };
+  });
+  expect(result.saved).toMatchObject({
+    name: 'Night',
+    wrapper: 'Night/',
+    files: { 'cursor.png': 'AQID' },
+    disabled: { 'cursor-1.png': 'BAUG' },
+    hudKeys: { score: 'stable-id' },
+  });
+  expect(result.summary).toMatchObject({
+    name: 'Day',
+    revision: 3,
+    saved: { name: 'Night', revision: 1 },
+  });
+  expect(result.staleHead && result.staleSave && result.staleRestore).toBe(true);
+  expect(result.after).toEqual({ 'cursor.png': 'CgsM' });
+  expect(result.prior).toEqual({ 'cursor.png': 'BwgJ' });
+});
+
+test('named layout presets deduplicate art, protect concurrent edits and reclaim only orphaned files', async ({
+  page,
+}) => {
+  await open(page);
+  const result = await page.evaluate(async () => {
+    const s = Reflect.get(window, 'StudioStorage') as Storage;
+    const count = async () => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('toolbox-skin-studio', 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      return new Promise<number>((resolve, reject) => {
+        const request = db.transaction('assets').objectStore('assets').count();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      }).finally(() => db.close());
+    };
+    const files = { 'MainHUDComponents.json': 'AQID', 'flag.png': 'BAUG' };
+    await s.upload({ 'flag.png': files['flag.png'] });
+    const attempts = await Promise.allSettled([
+      s.storeLayout(' Evening ', 2, 'hud', files),
+      s.storeLayout('evening', 2, 'hud', files),
+    ]);
+    const first = (await s.listLayouts())[0]!;
+    const shared = await count();
+    const edited = { ...files, 'MainHUDComponents.json': 'BwgJ' };
+    await s.storeLayout('Evening', 2, 'hud', edited, first);
+    const current = (await s.listLayouts())[0]!;
+    const overwritten = await count();
+    const stale = await Promise.allSettled([
+      s.readStoredLayout(first),
+      s.removeLayout(first),
+      s.storeLayout('Evening', 2, 'hud', files, first),
+    ]);
+    const actual = await s.readStoredLayout(current);
+    await s.removeLayout(current);
+    const remaining = await count();
+    await s.storeLayout('Evening', 2, 'hud', files);
+    const replacement = (await s.listLayouts())[0]!;
+    await s.storeLayout('Evening', 3, 'hud', files);
+    await s.storeLayout('Evening', 3, 'results', { 'Results.json': 'CgsM' });
+    const reserved = await Promise.allSettled([
+      s.removeLayout(first),
+      s.storeLayout('Evening', 0, 'results', { 'Results.json': 'DQ4P' }),
+      s.storeLayout('   ', 0, 'hud', files),
+      s.removeLayout({ ...replacement, id: (await s.uploads())[0]!.id }),
+      s.load(replacement.id),
+    ]);
+    return {
+      attempts: attempts.map((a) => a.status),
+      shared,
+      overwritten,
+      remaining,
+      stale: stale.map((a) => a.status),
+      reserved: reserved.map((a) => a.status),
+      first,
+      current,
+      actual,
+      replacement,
+      layouts: await s.listLayouts(),
+      drafts: await s.list(),
+      uploads: await s.uploads(),
+    };
+  });
+  expect(result.attempts.sort()).toEqual(['fulfilled', 'rejected']);
+  expect(result.stale).toEqual(['rejected', 'rejected', 'rejected']);
+  expect(result.reserved).toEqual(Array(5).fill('rejected'));
+  expect(result.shared).toBe(2);
+  expect(result.overwritten).toBe(2);
+  expect(result.remaining).toBe(1);
+  expect(result.actual).toEqual({ 'MainHUDComponents.json': 'BwgJ', 'flag.png': 'BAUG' });
+  expect(result.current).toMatchObject({
+    id: result.first.id,
+    name: 'Evening',
+    mode: 2,
+    scene: 'hud',
+    revision: 2,
+  });
+  expect(result.replacement.id).not.toBe(result.first.id);
+  expect(result.layouts).toHaveLength(3);
+  expect(result.layouts.find((item) => item.scene === 'results')?.mode).toBe(0);
+  expect(result.drafts).toEqual([]);
+  expect(result.uploads).toHaveLength(1);
+});
+
 test('an interrupted manifest save rolls back its asset writes and preserves the last good draft', async ({
   page,
 }) => {

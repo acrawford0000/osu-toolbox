@@ -13,9 +13,9 @@ use std::{
 };
 use tauri::Window;
 
-const STALE: &str = "This installed skin is no longer available. Refresh the skin list.";
+pub(super) const STALE: &str = "This installed skin is no longer available. Refresh the skin list.";
 const BUSY: &str = "The viewer is already reading your installed skins.";
-const UNREADABLE: &str = "Could not read installed osu!lazer skins. Close osu!lazer or wait for it to finish saving, then refresh.";
+pub(super) const UNREADABLE: &str = "Could not read installed osu!lazer skins. Close osu!lazer or wait for it to finish saving, then refresh.";
 const MAX_CHOICES: usize = 4096;
 const READ_TIME: Duration = Duration::from_secs(30);
 static READING: Mutex<()> = Mutex::new(());
@@ -212,12 +212,12 @@ fn load_lazer(root: &Path, manifest: Vec<osu_lazer::NamedFile>) -> Reply<Files> 
     })
 }
 
-struct StableSkin {
-    path: PathBuf,
-    folder: bool,
+pub(super) struct StableSkin {
+    pub(super) path: PathBuf,
+    pub(super) folder: bool,
 }
 
-fn stable(root: &Path) -> Reply<Vec<StableSkin>> {
+pub(super) fn stable(root: &Path) -> Reply<Vec<StableSkin>> {
     let base = root.join("Skins");
     let metadata = match base.symlink_metadata() {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -250,7 +250,7 @@ fn stable(root: &Path) -> Reply<Vec<StableSkin>> {
     Ok(skins)
 }
 
-fn stable_key(path: &Path) -> String {
+pub(super) fn stable_key(path: &Path) -> String {
     // The hashed name is always compared against fresh directory entries.
     // Non-Unicode names round-trip without exposing their underlying bytes.
     let name = path.file_name().unwrap_or_default();

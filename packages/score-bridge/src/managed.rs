@@ -4,6 +4,8 @@ mod archive;
 /// Shared score-independent atlas commands.
 pub mod atlas;
 mod discovery;
+/// Native presentation windows and user-initiated color sampling.
+pub mod preview;
 /// User-selected skin assets for replay playback.
 pub mod skins;
 /// Score-independent verification of a selected stable or lazer mapset.

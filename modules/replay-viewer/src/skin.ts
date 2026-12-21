@@ -201,6 +201,10 @@ export async function parseSkin(
     base && base in baseColors ? baseColors[base as keyof typeof baseColors] : undefined;
   const skin: Skin = {
     name,
+    client: validMetadata ? 'lazer' : 'stable',
+    sceneFiles: Object.fromEntries(
+      entries.filter(([file]) => /^(songselect|results|skininfo)\.json$/i.test(file)),
+    ),
     images,
     sounds,
     colors: colors.length ? colors : (fallback ?? builtins[0]!.colors),

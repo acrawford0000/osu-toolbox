@@ -28,7 +28,7 @@ The viewer and the **Search replays** sidebar entry share the search form. Press
 - **Score history** uses the shared import. Scan in Score Explorer after adding folders in Global Settings or when stable `Data/r` or lazer's linked recordings are out of date. Search evaluates the whole history before paging through matching files. Each request can examine 256 candidates and show up to 24 results. Continue past missing recordings with **Next**.
 - **Exported files** checks the configured stable `Replays` and lazer `exports` folders independently, without a score import. The first inventory runs in the background. Refresh after exporting, renaming or replacing files. File counts, header reads and retained metadata are bounded. The viewer reports incomplete inventories.
 - **All recordings** groups exports first and imported scores second. While the first inventory runs, you can already use the score history. When new results change page boundaries, browsing returns to page one. The same play can exist as a separate exported file and a history entry.
-- A single dropped recording opens a confirmation naming the file and destination. **Cancel** and Escape revoke the offer. New offers replace older ones. They expire after a minute. Only the native process holds the path.
+- The same [drop prompt](../modules/replay-viewer/src/DropPrompt.svelte) handles Studio and Replay Viewer in the main window. A single dropped recording opens a confirmation naming the file and destination. **Cancel** and Escape revoke the offer. New offers replace older ones. They expire after a minute. Only the native process holds the path.
 
 ## Skin coverage
 
@@ -67,6 +67,18 @@ Open **Compare** and choose a local file, score link or recorded attempt for B. 
 
 See the [portable decoder tests and synthetic release measurements](../crates/osu-replay/README.md), [renderer tests](../tests/replay-renderer.spec.ts) and [two-host workflow tests](../tests/replay-viewer.spec.ts). Run `pnpm verify` for the project suite. The Playwright tests use synthetic IPC responses. Native commands and limits have separate Rust tests. Rerun native dialog, audio and replay checks on every target platform before release.
 
+## Failed recordings
+
+Replay playback stops and silences music at the primary recording's final input frame. The map and health graph can both extend past that frame. The viewer keeps the last cursor and key state for inspection and ignores later hit objects when estimating misses. Health uses the most recent recorded sample at the current playback time. The viewer cannot infer an exact failure time from that sample. Some exports omit health entirely. The empty track after the first object can then mean unavailable health. The same limitations apply in mania.
+
+Keep the primary and comparison timelines separate. Check that a short recording stops cleanly, a longer comparison stays available at reachable times, and missing health is never counted as a confirmed failure. The two app sessions use separate native load and search generations. A cancel in one app cannot interrupt a pending replay in the other.
+
 ## Skin Studio
 
 In Toolbox, right-click an installed skin, use its overflow action, or press Shift+F10. **Edit in Skin Studio** passes the exact source and opaque ID to [Skin Studio](skin-studio.md). The active installed skin picker offers the same action. Returning preserves replay position. The editor opens a full working copy through the native import command. The filtered viewer cache cannot serve as an original. The Studio renderer enables illustrative Auto HUD data explicitly, while Replay Viewer continues to rely on recording evidence.
+
+### Linked windows
+
+Open **Linked windows** in Replay Viewer or Skin Studio. Pick a skin and **Pop out replay**. The main window owns one song, the transport, and hit sample gains. Each app persists its own master, music and hitsound levels. The main mixer and the child’s **Window skin** and **Window hitsounds** controls address the same window. Each new window starts with its hitsounds muted. Use the per-window slider or Solo, or turn all hitsounds on. Choosing the current skin follows changes, while choosing an installed skin keeps that window independent. A linked preview can play, pause and seek after returning to Toolbox. Studio and Replay Viewer have separate sessions. Playing, seeking, changing a skin, closing a popout or adjusting volume in one app leaves the other's transport and mix alone. The global music player continues to take priority when started.
+
+One host can have up to ten simultaneous previews across both apps. The shared bridge reserves capacity and enforces the same limit on native creation. Closing a preview releases its slot. Each child receives a unique session token in its channel, native label and close request. The number is only a display label and can be reused independently in each app. Available memory and OS resources limit practical window count. The native handler rejects custom commands from children. Each origin-local BroadcastChannel exchanges a session handshake, changes to map and visual data, and clock updates. Children extrapolate the shared playback time between updates. Windows never receive decoded hit audio. A child draws gameplay and is view-only for editing. Edit in Studio. Each webview still allocates its own decoded visible skin and replay. Test close, rapid reopen, seeking, loops, device scaling, and suspend/resume on each OS.

@@ -1,6 +1,6 @@
 //! Base attributes and no-mod SS estimates for an inspected local revision.
 use crate::{Error, Profile};
-use lazer_pp::{Beatmap, Difficulty, any::DifficultyAttributes};
+use lazer_pp::{Beatmap, Difficulty, any::DifficultyAttributes, model::hit_object::HitObjectKind};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{collections::VecDeque, sync::Mutex};
@@ -28,6 +28,8 @@ pub struct BeatmapDetails {
     pub bpm_min: Option<f64>,
     /// Highest tempo from uninherited timing points.
     pub bpm_max: Option<f64>,
+    /// Native no-mod span from the first object head through the last object end, in milliseconds.
+    pub length_ms: Option<f64>,
     /// No-mod lazer star rating, if calculable.
     pub stars: Option<f64>,
     /// Estimated lazer PP at full combo and 100% accuracy with no mods.
@@ -101,6 +103,7 @@ fn inspect(bytes: &[u8]) -> Option<BeatmapDetails> {
         hp: map.hp,
         bpm_min,
         bpm_max,
+        length_ms: playable_length(&map, bytes),
         stars: None,
         ss_pp: None,
     };
@@ -116,6 +119,43 @@ fn inspect(bytes: &[u8]) -> Option<BeatmapDetails> {
         details.ss_pp = pp.is_finite().then_some(pp);
     }
     Some(details)
+}
+
+fn playable_length(map: &Beatmap, bytes: &[u8]) -> Option<f64> {
+    // The PP parser already supplies exact hold and spinner durations. For
+    // maps with sliders, use the shared geometry reader's repeat, tempo and SV
+    // handling instead of implementing their tails a second time.
+    if map.hit_objects.iter().any(|object| object.is_slider()) {
+        let decoded = osu_replay::beatmap(bytes).ok()?;
+        return span(
+            decoded
+                .objects
+                .iter()
+                .map(|object| (object.time, object.end)),
+        );
+    }
+    span(map.hit_objects.iter().map(|object| {
+        let duration = match &object.kind {
+            HitObjectKind::Spinner(spinner) => spinner.duration,
+            HitObjectKind::Hold(hold) => hold.duration,
+            HitObjectKind::Circle | HitObjectKind::Slider(_) => 0.0,
+        };
+        (object.start_time, object.start_time + duration)
+    }))
+}
+
+fn span(objects: impl IntoIterator<Item = (f64, f64)>) -> Option<f64> {
+    let mut first = f64::INFINITY;
+    let mut last = f64::NEG_INFINITY;
+    for (head, tail) in objects {
+        if !head.is_finite() || !tail.is_finite() || tail < head {
+            return None;
+        }
+        first = first.min(head);
+        last = last.max(tail);
+    }
+    let duration = last - first;
+    duration.is_finite().then_some(duration)
 }
 
 fn perfect(attrs: DifficultyAttributes) -> f64 {
@@ -168,9 +208,32 @@ mod tests {
     fn omits_projections_for_maps_without_objects_or_timing() {
         let empty = inspect(b"osu file format v14\n\n[Difficulty]\nCircleSize:4\n").unwrap();
         assert_eq!(
-            (empty.bpm_min, empty.bpm_max, empty.stars, empty.ss_pp),
-            (None, None, None, None)
+            (
+                empty.bpm_min,
+                empty.bpm_max,
+                empty.stars,
+                empty.ss_pp,
+                empty.length_ms
+            ),
+            (None, None, None, None, None)
         );
+    }
+
+    #[test]
+    fn playable_length_follows_repeating_slider_beyond_later_tap() {
+        let bytes = b"osu file format v14\n\n[Difficulty]\nSliderMultiplier:1\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,0,0,100,1,0\n900,-50,4,0,0,100,0,0\n\n[HitObjects]\n64,192,500,1,0\n64,192,1000,2,0,L|384:192,3,320\n320,96,1600,1,0\n";
+        let length = inspect(bytes).unwrap().length_ms.unwrap();
+        assert!((length - 2900.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn playable_length_includes_earlier_hold_and_spinner_ends() {
+        let mania = b"osu file format v14\n\n[General]\nMode:3\n\n[Difficulty]\nCircleSize:4\n\n[TimingPoints]\n0,500,4,0,0,100,1,0\n\n[HitObjects]\n64,192,600,1,0\n192,192,750,128,0,2200:0:0:0:0:\n320,96,1000,1,0\n";
+        assert_eq!(inspect(mania).unwrap().length_ms, Some(1600.0));
+        let standard = b"osu file format v14\n\n[TimingPoints]\n0,500,4,0,0,100,1,0\n\n[HitObjects]\n64,192,500,1,0\n256,192,600,8,0,1800\n320,96,1100,1,0\n";
+        assert_eq!(inspect(standard).unwrap().length_ms, Some(1300.0));
+        assert_eq!(span([(900.0, 900.0)]), Some(0.0));
+        assert_eq!(span([(900.0, f64::NAN)]), None);
     }
 
     #[test]

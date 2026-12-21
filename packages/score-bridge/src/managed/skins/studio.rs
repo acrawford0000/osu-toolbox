@@ -1,11 +1,11 @@
 //! Lossless skin copy and export for Studio. Preview normalization is separate.
 
 use super::{Files, assets, installed, is_archive};
+use crate::managed::viewer::drops::{SkinInput, check_parent, studio_input};
 use crate::managed::{
     LOCAL_ONLY, PICKER_BUSY, Reply, STORAGE, archive, blocking, folders, safe_error,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -13,29 +13,29 @@ use std::{
     io::{ErrorKind, Seek, Write},
     path::{Path, PathBuf},
     sync::Mutex,
-    time::{Duration, Instant, SystemTime},
+    time::SystemTime,
 };
-use tauri::{DragDropEvent, Emitter, Manager, Window, WindowEvent};
+use tauri::{Manager, Window};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
-const BAD: &str =
+pub(super) const BAD: &str =
     "Could not read all skin files. Check that the skin is available and contains no links.";
 const UNSAFE: &str =
     "Use portable relative file names. This skin contains an unsafe or conflicting file name.";
-const LARGE: &str = "This skin exceeds 64 MiB, 4,096 files or the individual file limit.";
+pub(super) const LARGE: &str =
+    "This skin exceeds 64 MiB, 4,096 files or the individual file limit.";
 const OUTPUT: &str =
     "Could not export the skin. Choose a writable destination outside your game folders.";
-const STALE: &str = "This drop expired. Drop the assets again.";
 
 const MAX: usize = 64 << 20;
-const MAX_ARCHIVE: u64 = 128 << 20;
+pub(super) const MAX_ARCHIVE: u64 = 128 << 20;
 const MEMBER: usize = 16 << 20;
 const ENTRIES: usize = assets::ENTRIES;
-const MAX_SELECTION: usize = 128;
+pub(in crate::managed) const MAX_SELECTION: usize = 128;
 const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "wav", "mp3", "ogg"];
 static READING: Mutex<()> = Mutex::new(());
 
-fn asset_name(name: &str) -> Reply<String> {
+pub(super) fn asset_name(name: &str) -> Reply<String> {
     if name.len() > 1024 || name.chars().any(char::is_control) {
         return Err(UNSAFE);
     }
@@ -71,12 +71,12 @@ fn asset_name(name: &str) -> Reply<String> {
 }
 
 #[derive(Default)]
-struct Names {
+pub(super) struct Names {
     nodes: BTreeMap<String, (String, bool)>,
 }
 
 impl Names {
-    fn file(&mut self, raw: &str) -> Reply<String> {
+    pub(super) fn file(&mut self, raw: &str) -> Reply<String> {
         let name = asset_name(raw)?;
         for (index, _) in name.match_indices('/') {
             let parent = &name[..index];
@@ -101,14 +101,18 @@ impl Names {
 }
 
 #[derive(Default)]
-struct Bundle {
+pub(super) struct Bundle {
     names: Names,
-    files: Files,
+    pub(super) files: Files,
     used: usize,
 }
 
 impl Bundle {
-    fn push(&mut self, raw: &str, read: impl FnOnce(usize) -> Reply<Vec<u8>>) -> Reply<()> {
+    pub(super) fn push(
+        &mut self,
+        raw: &str,
+        read: impl FnOnce(usize) -> Reply<Vec<u8>>,
+    ) -> Reply<()> {
         if self.files.len() == ENTRIES {
             return Err(LARGE);
         }
@@ -128,7 +132,7 @@ impl Bundle {
     }
 }
 
-fn read_file(path: &Path, limit: usize) -> Reply<Vec<u8>> {
+pub(super) fn read_file(path: &Path, limit: usize) -> Reply<Vec<u8>> {
     osu_media::read_file(path, limit).map_err(|error| {
         if error.kind() == ErrorKind::FileTooLarge {
             LARGE
@@ -140,6 +144,16 @@ fn read_file(path: &Path, limit: usize) -> Reply<Vec<u8>> {
 
 pub(super) fn load_folder(root: &Path) -> Reply<Files> {
     let mut bundle = Bundle::default();
+    walk_folder(root, |name, path| {
+        bundle.push(name, |limit| read_file(path, limit))
+    })?;
+    bundle.finish()
+}
+
+pub(super) fn walk_folder(
+    root: &Path,
+    mut visit: impl FnMut(&str, &Path) -> Reply<()>,
+) -> Reply<()> {
     let mut stack = vec![(root.to_path_buf(), String::new())];
     let mut visited = 0;
     while let Some((directory, prefix)) = stack.pop() {
@@ -159,13 +173,13 @@ pub(super) fn load_folder(root: &Path) -> Reply<Files> {
                 stack.push((file.path(), format!("{name}/")));
             } else if kind.is_file() {
                 let path = osu_media::safe_file(root, &file.path()).ok_or(BAD)?;
-                bundle.push(&name, |limit| read_file(&path, limit))?;
+                visit(&name, &path)?;
             } else {
                 return Err(BAD);
             }
         }
     }
-    bundle.finish()
+    Ok(())
 }
 
 fn load_archive(path: &Path) -> Reply<Files> {
@@ -213,15 +227,17 @@ pub(super) fn load_lazer(root: &Path, manifest: Vec<osu_lazer::NamedFile>) -> Re
     for file in manifest {
         let hash = file.hash.ok_or(BAD)?;
         let path = osu_lazer::store_file(root, &hash).ok_or(BAD)?;
-        bundle.push(&file.name, |limit| {
-            let bytes = read_file(&path, limit)?;
-            if !hash.eq_ignore_ascii_case(&format!("{:x}", Sha256::digest(&bytes))) {
-                return Err("An installed skin asset has changed or is damaged.");
-            }
-            Ok(bytes)
-        })?;
+        bundle.push(&file.name, |limit| read_verified(&path, &hash, limit))?;
     }
     bundle.finish()
+}
+
+pub(super) fn read_verified(path: &Path, hash: &str, limit: usize) -> Reply<Vec<u8>> {
+    let bytes = read_file(path, limit)?;
+    if !hash.eq_ignore_ascii_case(&format!("{:x}", Sha256::digest(&bytes))) {
+        return Err("An installed skin asset has changed or is damaged.");
+    }
+    Ok(bytes)
 }
 
 /// Copy original files from an installed skin or a native .osk or folder selection.
@@ -265,13 +281,16 @@ fn extension(path: &Path) -> Option<String> {
     EXTENSIONS.contains(&ext.as_str()).then_some(ext)
 }
 
-fn loose(paths: Vec<PathBuf>) -> Reply<Files> {
+fn loose(paths: Vec<PathBuf>, dropped: bool) -> Reply<Files> {
     let _reading = READING.try_lock().map_err(|_| PICKER_BUSY)?;
     if paths.is_empty() || paths.len() > MAX_SELECTION {
         return Err("Select up to 128 images or sounds at a time.");
     }
     let mut bundle = Bundle::default();
     for path in paths {
+        if dropped {
+            check_parent(&path)?;
+        }
         let ext = extension(&path).ok_or("Choose still images or WAV, OGG and MP3 sounds.")?;
         let name = path
             .file_name()
@@ -327,114 +346,65 @@ pub async fn studio_assets(window: Window) -> Reply<Option<Files>> {
             .into_iter()
             .map(|path| path.into_path().map_err(|_| LOCAL_ONLY))
             .collect::<Reply<Vec<_>>>()
-            .and_then(loose)
+            .and_then(|paths| loose(paths, false))
             .map(Some)
     })
     .await
 }
 
-#[derive(Default)]
-struct Drops {
-    active: bool,
-    token: u32,
-    pending: Option<(Instant, Vec<PathBuf>)>,
-}
-
-#[derive(Clone, Serialize)]
-struct Offer {
-    token: u32,
-    names: Vec<String>,
-}
-
-static DROPS: Mutex<Drops> = Mutex::new(Drops {
-    active: false,
-    token: 0,
-    pending: None,
-});
-
-impl Drops {
-    fn offer(&mut self, paths: &[PathBuf]) -> Option<Offer> {
-        if !self.active {
-            return None;
-        }
-        self.pending = None;
-        if paths.len() > MAX_SELECTION || paths.is_empty() {
-            return None;
-        }
-        let names = paths
-            .iter()
-            .map(|path| {
-                extension(path)?;
-                asset_name(path.file_name()?.to_str()?).ok()
-            })
-            .collect::<Option<Vec<_>>>()?;
-        self.token = self.token.wrapping_add(1);
-        self.pending = Some((Instant::now(), paths.to_vec()));
-        Some(Offer {
-            token: self.token,
-            names,
+pub(in crate::managed) fn asset_drop_names(paths: &[PathBuf]) -> Option<Vec<String>> {
+    let mut names = Names::default();
+    paths
+        .iter()
+        .map(|path| {
+            extension(path)?;
+            if path.is_dir() {
+                return None;
+            }
+            names.file(path.file_name()?.to_str()?).ok()
         })
-    }
-
-    fn take(&mut self, token: u32) -> Reply<Vec<PathBuf>> {
-        if !self.active || self.token != token {
-            return Err(STALE);
-        }
-        let (created, paths) = self.pending.take().ok_or(STALE)?;
-        if created.elapsed() >= Duration::from_secs(60) {
-            Err(STALE)
-        } else {
-            Ok(paths)
-        }
-    }
+        .collect()
 }
 
-/// Enable or revoke native asset drop offers for the active Studio screen.
-///
-/// # Errors
-/// Reports an unavailable native session.
-#[tauri::command]
-pub fn studio_drop_active(window: Window, active: bool) -> Reply<()> {
-    if window.label() != "main" {
-        return Err(STALE);
+// A skin folder is a lossless import, including unrelated files alongside
+// skin assets. Avoid copying arbitrary dropped directories into a working copy.
+fn dropped_folder(path: &Path) -> Reply<Files> {
+    if !osu_media::pinned_directory(path) {
+        return Err(BAD);
     }
-    let mut drops = DROPS.lock().map_err(|_| STALE)?;
-    drops.active = active;
-    drops.pending = None;
-    Ok(())
-}
-
-/// Collect a bounded asset selection from the active Studio window.
-pub fn on_studio_window_event(window: &Window, event: &WindowEvent) {
-    if window.label() != "main" {
-        return;
-    }
-    if let WindowEvent::Destroyed = event
-        && let Ok(mut drops) = DROPS.lock()
-    {
-        drops.active = false;
-        drops.pending = None;
-        return;
-    }
-    if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
-        let offer = DROPS.lock().ok().and_then(|mut drops| drops.offer(paths));
-        if let Some(offer) = offer {
-            let _emitted = window.emit("studio-drop", offer);
+    for entry in fs::read_dir(path).map_err(|_| BAD)?.take(ENTRIES) {
+        let entry = entry.map_err(|_| BAD)?;
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if (assets::config(&name).is_some() || assets::gameplay(&name).is_some())
+            && entry.file_type().map_err(|_| BAD)?.is_file()
+        {
+            return load_folder(path);
         }
     }
+    Err(
+        "Drop a folder containing skin.ini, skininfo.json or gameplay assets. For other skins, use Open folder.",
+    )
 }
 
-/// Consume the latest native asset drop. The response carries no paths.
+/// Consume a confirmed Studio skin or loose file selection without exposing paths.
 ///
 /// # Errors
 /// Rejects expired grants, unsupported assets and unreadable files.
 #[tauri::command]
 pub async fn studio_drop(window: Window, token: u32) -> Reply<Files> {
-    if window.label() != "main" {
-        return Err(STALE);
-    }
-    let paths = DROPS.lock().map_err(|_| STALE)?.take(token)?;
-    blocking(window, move |_, _| loose(paths)).await
+    blocking(window, move |state, _| match studio_input(state, token)? {
+        SkinInput::Assets(paths) => loose(paths, true),
+        SkinInput::Archive(path) => {
+            let _reading = READING.try_lock().map_err(|_| PICKER_BUSY)?;
+            check_parent(&path)?;
+            load(&path, false)
+        }
+        SkinInput::Folder(path) => {
+            let _reading = READING.try_lock().map_err(|_| PICKER_BUSY)?;
+            dropped_folder(&path)
+        }
+    })
+    .await
 }
 
 fn encode_archive(writer: impl Write + Seek, files: &Files) -> Reply<()> {
@@ -638,6 +608,21 @@ mod tests {
     }
 
     #[test]
+    fn dropped_folder_requires_a_skin_and_retains_unknown_members()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = tempfile::tempdir()?;
+        let path = osu_media::selected_directory(temp.path())?;
+        fs::write(path.join("notes.txt"), "example")?;
+        assert!(dropped_folder(&path).is_err());
+        fs::write(path.join("Skin.INI"), "[General]\nName: Example")?;
+        assert_eq!(
+            dropped_folder(&path)?["notes.txt"],
+            STANDARD.encode("example")
+        );
+        Ok(())
+    }
+
+    #[test]
     fn lossless_folder_to_zip_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
         let tmp = tempfile::tempdir()?;
         let skin = tmp.path().join("input");
@@ -769,21 +754,5 @@ mod tests {
                 Err(UNSAFE)
             );
         }
-    }
-
-    #[test]
-    fn rejects_stale_and_reused_drop_grants() -> Reply<()> {
-        let mut drops = Drops::default();
-        let path = PathBuf::from("allowed.png");
-        let paths = [path.clone()];
-        assert!(drops.offer(&paths).is_none());
-        drops.active = true;
-        assert!(drops.offer(&[PathBuf::from("animation.gif")]).is_none());
-        let first = drops.offer(&paths).ok_or(STALE)?;
-        let second = drops.offer(&paths).ok_or(STALE)?;
-        assert!(drops.take(first.token).is_err());
-        assert_eq!(drops.take(second.token)?, vec![path]);
-        assert!(drops.take(second.token).is_err());
-        Ok(())
     }
 }

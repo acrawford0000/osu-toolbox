@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/Program.svelte",
     "./skin-layout": "./src/skin-layout.ts",
+    "./preview": "./src/Replica.svelte",
     "./studio": "./src/studio.ts",
     "./desktop": "./src/model.ts"
   },

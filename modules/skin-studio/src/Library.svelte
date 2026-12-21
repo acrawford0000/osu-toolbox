@@ -1,5 +1,15 @@
 <script lang="ts">
-  import { Button, Icon, Panel, Select, SearchField, Layout, Note, Pager } from '@osu-toolbox/ui';
+  import {
+    Button,
+    Dialog,
+    Icon,
+    Panel,
+    Select,
+    SearchField,
+    Layout,
+    Note,
+    Pager,
+  } from '@osu-toolbox/ui';
   import type { Studio } from './studio.svelte';
   import { defaultMark } from './preview';
   import { indexFiles, fingerprint } from './storage';
@@ -20,7 +30,9 @@
   let rows = $derived(
     s.installed.filter((item) => match(item.name + ' ' + (item.author ?? ''), item.source)),
   );
-  let drafts = $derived(s.summaries.filter((item) => match(item.name, item.client)));
+  let drafts = $derived(
+    s.summaries.filter((item) => match(item.name + ' ' + (item.saved?.name ?? ''), item.client)),
+  );
   let favorites = $derived(
     s.favorites.filter((item) => match(item.name + ' ' + item.asset, item.client)),
   );
@@ -32,9 +44,9 @@
       (f.asset.startsWith('hud:') || !donor) &&
       (!f.installed || f.installed.id === draft.installed?.id)
     )
-      await s.resume(draft.id, false, donor);
+      await s.resume(draft.id, donor);
     else if (f.installed && s.linked(f)) await s.open(f.installed, donor);
-    else if (draft) await s.resume(draft.id, false, donor);
+    else if (draft) await s.resume(draft.id, donor);
     else if (s.donor?.id === f.id) {
       if (!donor) await s.adoptDonor();
     } else throw Error('Refresh installations or reopen the original skin.');
@@ -214,13 +226,33 @@
           {@render favorite(d)}<strong>{d.name}</strong><Note>
             osu!{d.client} · {new Date(d.modified).toLocaleString()}
           </Note>
+          {#if d.saved}
+            <Note>Saved “{d.saved.name}” · {new Date(d.saved.modified).toLocaleString()}</Note>
+          {/if}
         </Layout>
         <Layout kind="row">
+          {#if d.saved}
+            <Dialog
+              trigger="Restore saved edits"
+              title="Restore saved edits?"
+              description={'Replace the working copy of “' +
+                d.name +
+                '” with “' +
+                d.saved.name +
+                '” saved on ' +
+                new Date(d.saved.modified).toLocaleString() +
+                '? You can recover the current version until the next edit.'}
+              confirm="Restore saved version"
+              destructive
+              disabled={s.busy}
+              onconfirm={() => s.run(() => s.restoreVersion(d, 'saved'))}
+            />
+          {/if}
           {#if d.backup}<Button
               size="sm"
               variant="ghost"
               disabled={s.busy}
-              onclick={() => s.run(() => s.resume(d.id, true))}
+              onclick={() => s.run(() => s.restoreVersion(d, 'previous'))}
             >
               Restore previous revision
             </Button>{/if}
@@ -228,7 +260,7 @@
               size="sm"
               variant="secondary"
               disabled={s.busy}
-              onclick={() => s.run(() => s.resume(d.id, false, true))}
+              onclick={() => s.run(() => s.resume(d.id, true))}
             >
               Use as donor
             </Button>{/if}
@@ -244,8 +276,8 @@
       </Layout>
     {:else}
       <Note>
-        Start a skin or edit a copy from your installations. Changes save automatically on this
-        device. Original folders stay untouched.
+        Start a new skin or open a copy. Studio keeps a working copy for recovery. Use Save edits to
+        keep a version you can restore later. Original folders stay untouched.
       </Note>
     {/each}
   </Panel>

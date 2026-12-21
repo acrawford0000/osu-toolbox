@@ -127,3 +127,7 @@ Use `ReplayWorkspace` for an interactive canvas paired with a persistent time ra
 ### Asset editing
 
 Use `ContextAction` for an additional right-click or Shift+F10 action on a control. Provide the same destination in the library. Use `AssetTile` for image, sample, or HUD choices with a name and source detail. `TextEditor` edits plain configuration text. `PreviewFrame` constrains canvases to an explicit ratio and shares normalized positioning, keyboard nudges and optional comparison split controls. Draw presentation data from the app renderer. Keep controls and layout in the UI package. Use `Layout` with editor, compact, strip, scroll, tiles, small-grid and duo variants.
+
+### Asset editing and linked previews
+
+Use the `Layout` mixer for the current slot and alternatives. At narrow widths the controls stack. `AssetTile` accepts compact rows, source details, grouped frame URLs and a rate. Set play only when the motion preference permits it. Expose keyboard and visible equivalents for context actions. Keep a source's client visible in comparisons. For color commits use `MediaControl` with `commitColor` and the host sampler where available. Desktop sampling always starts from a user gesture. The OS controls any magnification and cancellation. Use the same `PreviewFrame` ratio in edit, presentation, comparison and linked windows.

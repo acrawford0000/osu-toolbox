@@ -1,6 +1,8 @@
-import { shifted, identities } from './hud-identity';
+import { grades } from './results';
+import { shifted, identities, replacementIdentities } from './hud-identity';
 import {
   Player,
+  Linked,
   ReplayFilters,
   message,
   type Viewer,
@@ -30,12 +32,23 @@ import {
   type Reference,
 } from './draft';
 import type { Files, StudioBridge } from './desktop';
-import { list, load, save, indexFiles, fingerprint, type Summary } from './storage';
+import {
+  upload,
+  uploads,
+  workingFiles,
+  list,
+  load,
+  save,
+  saveEdits,
+  indexFiles,
+  fingerprint,
+  type Summary,
+} from './storage';
 import { mark, restore, defaultMark, type Bookmark } from './preview';
 import { inspect, type Entry, type Issue } from './catalog';
 import { audition } from './audio';
 export type Page =
-  'library' | 'workspace' | 'elements' | 'sounds' | 'ini' | 'favorites' | 'settings';
+  'library' | 'workspace' | 'elements' | 'sounds' | 'ini' | 'favorites' | 'settings' | 'examples';
 function read<T>(key: string, fallback: T): T {
   try {
     return JSON.parse(localStorage.getItem('studio.' + key) ?? 'null') ?? fallback;
@@ -45,12 +58,34 @@ function read<T>(key: string, fallback: T): T {
 }
 export class Studio {
   readonly p: Player;
+  readonly links: Linked;
   readonly filters = new ReplayFilters();
   readonly viewer: Viewer;
   readonly bridge?: StudioBridge;
   page = $state<Page>('library');
   view = $state('edit');
   scene = $state<LayoutScene>('hud');
+  modsOpen = $state(false);
+  grade = $state<import('./results').Grade>('A');
+  preparing = $state(false);
+  proposal = $state.raw<{ base: Draft; files: Files; label: string }>();
+  layoutDialogOpen = $state(false);
+  layoutProposal = $state.raw<{
+    base: Draft;
+    files: Files;
+    label: string;
+    mode: number;
+    scene: LayoutScene;
+  }>();
+  layoutReview = $derived.by(() =>
+    this.layoutProposal?.base === this.draft &&
+    this.layoutProposal?.mode === this.mode &&
+    this.layoutProposal?.scene === this.scene &&
+    this.page === 'workspace'
+      ? this.layoutProposal
+      : undefined,
+  );
+  previewError = $state('');
   ratio = $state('16:9');
   split = $state(0.5);
   grid = $state(false);
@@ -65,13 +100,74 @@ export class Studio {
   get mode() {
     return this.p.replay?.mode ?? 0;
   }
+  motion = $state(
+    read('motion', matchMedia('(prefers-reduced-motion: reduce)').matches ? 'off' : 'visible'),
+  );
   showAllModes = $state(false);
+  sourceIndex = $state.raw<Awaited<ReturnType<StudioBridge['catalog']>>>([]);
+  shelf = $state.raw<Awaited<ReturnType<typeof uploads>>>([]);
+  uploadStars = $state.raw<string[]>(read('uploadStars', []));
+  order = $state.raw<string[]>(read('order', []));
+  indexing = $state(false);
+  skipped = $state(0);
+  private indexed?: InstalledSkin[];
+  releaseIndex() {
+    this.indexed = undefined;
+  }
+  async indexSources() {
+    if (this.indexing) return;
+    this.shelf = await uploads();
+    if (!this.bridge || this.indexed === this.installed || this.indexing) return;
+    this.indexing = true;
+    const skins = this.installed;
+    this.sourceIndex = [];
+    this.skipped = 0;
+    try {
+      for (let i = 0; i < skins.length && this.installed === skins; i += 32) {
+        const ids = skins.slice(i, i + 32).map((k) => k.id);
+        try {
+          const rows = await this.bridge.catalog(ids);
+          if (rows?.length) this.sourceIndex = [...this.sourceIndex, ...rows];
+          this.skipped += ids.length - (rows?.length ?? 0);
+        } catch {
+          this.skipped += ids.length;
+        }
+      }
+      this.indexed = skins;
+    } finally {
+      this.indexing = false;
+    }
+  }
+  async keep(files: Files | null) {
+    if (!files) return;
+    const picked = Object.fromEntries(media(files).map((k) => [k, files[k]!]));
+    if (!Object.keys(picked).length) throw Error('Choose images or sounds.');
+    await upload(picked);
+    this.shelf = await uploads();
+    this.notice = 'Saved to Toolbox uploads. Select a slot and apply a replacement to use it.';
+  }
+  async starInstalled(skin: InstalledSkin, asset: string) {
+    const current = this.favorites.find((f) => f.installed?.id === skin.id && f.asset === asset);
+    if (current) {
+      this.star(current, asset);
+      return;
+    }
+    const raw = await this.bridge?.open(skin.id);
+    if (!raw) throw Error('Skin unavailable.');
+    const signature = await fingerprint(await indexFiles(unwrap(raw).files));
+    this.star(
+      { id: crypto.randomUUID(), installed: skin, signature, client: skin.source, name: skin.name },
+      asset,
+    );
+  }
   source = $state('draft');
   query = $state('');
   selected = $state('');
   layerId = $state('');
   stack = $derived(
-    this.draft?.client === 'lazer' ? layers(this.draft.files, this.mode, this.scene) : [],
+    this.draft?.client === 'lazer'
+      ? layers(this.layoutReview?.files ?? this.draft.files, this.mode, this.scene)
+      : [],
   );
   layer = $derived(this.stack.find((l) => l.id === this.layerId) ?? this.stack[0]);
   issueList = $state.raw<Issue[]>();
@@ -93,6 +189,18 @@ export class Studio {
     this.viewer = viewer;
     this.bridge = bridge;
     this.p = new Player(viewer, false);
+    this.links = new Linked(this.p, viewer);
+    this.links.onStage = (scene) => {
+      if (scene !== 'hud' && scene !== 'song-select' && scene !== 'mods' && scene !== 'results')
+        return;
+      this.modsOpen = scene === 'mods';
+      this.scene = scene === 'mods' ? 'song-select' : scene;
+      this.layerId = '';
+    };
+    this.links.onGrade = (value) => {
+      const grade = grades.find((g) => g.value === value);
+      if (grade) this.grade = grade.value;
+    };
     this.filters.maps = true;
   }
   write(key: string, value: unknown) {
@@ -156,23 +264,45 @@ export class Studio {
     this.unavailable = result.unavailable;
   }
   async flush() {
-    await this.queue;
+    let pending;
+    do {
+      pending = this.queue;
+      await pending;
+    } while (pending !== this.queue);
     if (this.saveError) throw Error(this.saveError);
   }
+  async reviewSave() {
+    await this.flush();
+    this.summaries = await list();
+    const current = this.summaries.find((item) => item.id === this.draft?.id);
+    if (!current || current.revision !== this.revision)
+      throw Error('This skin changed in another window. Duplicate your edits before reopening it.');
+    return current;
+  }
+  async saveEdits(reviewed: Summary) {
+    await this.flush();
+    if (reviewed.id !== this.draft?.id || reviewed.revision !== this.revision)
+      throw Error('The working copy changed. Review it before saving again.');
+    await saveEdits(reviewed.id, reviewed.revision, reviewed.saved?.revision);
+    this.summaries = await list();
+    this.notice = 'Saved “' + reviewed.name + '” in Skin Studio.';
+  }
   persist() {
+    this.notice = '';
     this.saving = true;
     const draft = this.draft!;
     this.queue = this.queue.then(async () => {
       if (this.draft !== draft) return;
       try {
-        const index = await indexFiles(draft.files, this.prior);
+        const files = workingFiles(draft);
+        const index = await indexFiles(files, this.prior);
         this.revision = await save(draft, index, this.revision);
-        this.prior = { files: draft.files, index };
+        this.prior = { files, index };
         this.summaries = await list();
         this.write('active', draft.id);
         this.saveError = '';
       } catch (error) {
-        this.saveError = 'Could not save changes. ' + message(error);
+        this.saveError = 'Could not update the recovery copy. ' + message(error);
       } finally {
         if (this.draft === draft) this.saving = false;
       }
@@ -180,6 +310,8 @@ export class Studio {
   }
   private activate(draft: Draft, version = 0, index?: Files) {
     this.stop();
+    this.proposal = undefined;
+    this.layoutProposal = undefined;
     this.draft = draft;
     this.past = [];
     this.future = [];
@@ -190,39 +322,67 @@ export class Studio {
     this.showAllModes = false;
     this.selected = '';
     this.query = '';
+    this.modsOpen = false;
+    this.links.mods = '';
     this.scene = 'hud';
     this.view = 'edit';
     this.issueList = undefined;
     this.page = 'workspace';
     this.choosingComparison = false;
-    this.prior = index ? { files: draft.files, index } : undefined;
+    this.prior = index ? { files: workingFiles(draft), index } : undefined;
   }
-  async resume(id: string, backup = false, donor = false) {
+  // A rejected revision check or failed transaction must leave the source,
+  // including its Undo history, available for duplication or export.
+  private async commitCopy(draft: Draft, index: Files, revision: number, restoringSave?: number) {
+    const source = this.draft;
+    const next = await save(draft, index, revision, restoringSave);
+    this.summaries = await list();
+    if (this.draft !== source) {
+      this.notice = 'The copy was updated in the library. Your newer edits are still open.';
+      return;
+    }
+    this.write('active', draft.id);
+    this.activate(draft, next, index);
+  }
+  async restoreVersion(target: Summary, version: 'saved' | 'previous') {
     await this.flush();
-    const { draft, index, revision } = await load(id, backup);
+    const saved = version === 'saved';
+    const { draft, index, revision, savedRevision } = await load(target.id, saved ? 'saved' : true);
+    if (revision !== target.revision || (saved && savedRevision !== target.saved?.revision))
+      throw Error('This skin changed in another window. Refresh the library and try again.');
+    await this.commitCopy(draft, index, revision, saved ? savedRevision : undefined);
+  }
+  async resume(id: string, donor = false) {
+    await this.flush();
+    const { draft, index, revision } = await load(id);
     if (donor) {
       this.setDonor(draft);
       return;
     }
+    this.write('active', draft.id);
     this.activate(draft, revision, index);
-    if (backup) this.persist();
-    else this.write('active', draft.id);
   }
   async create(name: string, client: Client, copy = false) {
     const clean = this.validName(name);
     const files = copy ? rename(this.draft!.files, clean) : newLazer(clean);
     if (client === 'stable' && !copy) delete files['skininfo.json'];
-    const signature = await fingerprint(await indexFiles(files));
+    const index = await indexFiles(files);
+    const signature = await fingerprint(index);
     if (!copy || !this.saveError) await this.flush();
-    this.activate({
+    const draft = {
       files,
       id: crypto.randomUUID(),
       signature,
       client,
       name: clean,
       wrapper: copy ? this.draft!.wrapper : '',
-    });
-    this.persist();
+      disabled: copy ? this.draft!.disabled : undefined,
+      hudKeys: copy ? this.draft!.hudKeys : undefined,
+    };
+    const manifest = draft.disabled
+      ? await indexFiles(workingFiles(draft), { files, index })
+      : index;
+    await this.commitCopy(draft, manifest, 0);
   }
   validName(name: string) {
     const clean = name.trim();
@@ -235,22 +395,25 @@ export class Studio {
   async overwrite(target: Summary) {
     await this.flush();
     const current = this.draft!;
+    if (target.id === current.id || target.client !== current.client)
+      throw Error('Choose a different working copy for the same game client.');
     const files = rename(current.files, target.name);
-    this.activate(
-      { ...current, id: target.id, installed: undefined, name: target.name, files },
-      target.revision,
-    );
-    this.persist();
+    const draft = { ...current, id: target.id, installed: undefined, name: target.name, files };
+    const index = await indexFiles(workingFiles(draft), this.prior);
+    await this.commitCopy(draft, index, target.revision);
   }
   async open(skin?: InstalledSkin, donor = false, folder = false, client?: Client) {
     if (!this.bridge) throw Error('Open the desktop app to import a skin.');
     const raw = await this.bridge.open(skin?.id ?? null, folder);
-    if (!raw) return;
+    if (raw) await this.openFiles(raw, client, skin, donor);
+  }
+  async openFiles(raw: Files, client?: Client, skin?: InstalledSkin, donor = false) {
     const { files, wrapper } = unwrap(raw);
     const source =
       skin?.source ?? (readText(files, 'skininfo.json') ? 'lazer' : (client ?? 'stable'));
     const name = skin?.name || title(files) || 'Imported skin';
-    const signature = await fingerprint(await indexFiles(files));
+    const index = await indexFiles(files);
+    const signature = await fingerprint(index);
     const incoming: Draft = {
       id: crypto.randomUUID(),
       files,
@@ -287,8 +450,7 @@ export class Studio {
       return;
     }
     await this.flush();
-    this.activate(incoming);
-    this.persist();
+    await this.commitCopy(incoming, index, 0);
   }
   async adoptDonor() {
     await this.flush();
@@ -311,15 +473,27 @@ export class Studio {
       this.notice = 'Preview the donor files and choose what to copy.';
     } else this.notice = 'Reference loaded. Create or open the destination skin.';
   }
-  edit(files: Files, name?: string, combine = false, move?: Parameters<typeof shifted>[1]) {
+  edit(
+    files: Files,
+    name?: string,
+    combine = false,
+    move?: Parameters<typeof shifted>[1],
+    disabled: Files | undefined = this.draft?.disabled,
+  ) {
     const d = this.draft!;
+    const replaceHud = this.layoutReview?.files === files && this.scene === 'hud';
     if (!combine) this.past = [...this.past.slice(-29), d];
     this.future = [];
     this.issueList = undefined;
+    this.proposal = undefined;
+    this.layoutProposal = undefined;
     this.draft = {
       ...d,
       files,
-      hudKeys: identities(d, files, this.mode, move),
+      disabled,
+      hudKeys: replaceHud
+        ? replacementIdentities(d, files, this.mode)
+        : identities(d, files, this.mode, move),
       name: name ?? d.name,
     };
     this.persist();
@@ -335,11 +509,14 @@ export class Studio {
       this.future = [...this.future, this.draft!];
       this.past = stack.slice(0, -1);
     }
+    this.proposal = undefined;
+    this.layoutProposal = undefined;
     this.draft = next;
     this.issueList = undefined;
     this.persist();
   }
   update(patch: Parameters<typeof changeLayer>[3], id = this.layer?.id) {
+    if (this.layoutReview) return;
     if (!id || this.draft?.client !== 'lazer') return;
     try {
       const files = changeLayer(this.draft.files, this.mode, id, patch, this.scene);
@@ -354,13 +531,21 @@ export class Studio {
   }
   add(entry?: Entry, image?: string) {
     if (this.draft?.client !== 'lazer') return;
-    const scope = entry?.modes.length
-      ? (['osu', 'taiko', 'fruits', 'mania'][this.mode] as LayoutScope)
-      : undefined;
-    this.scene = 'hud';
+    const scene =
+      entry?.scene === 'song-select' || entry?.scene === 'results'
+        ? entry.scene
+        : entry?.scene === 'gameplay' && this.scene !== 'playfield'
+          ? 'hud'
+          : this.scene;
+    const scope =
+      scene === 'playfield' || (scene === 'hud' && entry?.modes.length)
+        ? (['osu', 'taiko', 'fruits', 'mania'][this.mode] as LayoutScope)
+        : undefined;
+    this.scene = scene;
     this.edit(
       addLayer(this.draft.files, this.mode, entry?.id ?? 'SkinnableSprite', entry?.type, image, {
         scope,
+        scene,
       }),
     );
     this.layerId = this.stack.filter((l) => l.scope === (scope ?? 'global')).at(-1)?.id ?? '';
@@ -375,16 +560,24 @@ export class Studio {
       if (old) delete next[old];
       next[name] = files[name]!;
       if (images && d.client === 'lazer' && isImage(name))
-        next = addLayer(next, this.mode, 'SkinnableSprite', undefined, name);
+        next = addLayer(next, this.mode, 'SkinnableSprite', undefined, name, this.scene);
     }
     this.edit(next);
     this.selected = media(files)[0] ?? '';
     this.source = 'draft';
     if (images) {
-      this.scene = 'hud';
       this.page = 'workspace';
       this.view = 'edit';
-      this.layerId = this.stack.filter((l) => l.scope === 'global').at(-1)?.id ?? '';
+      this.layerId =
+        this.stack
+          .filter(
+            (l) =>
+              l.scope ===
+              (this.scene === 'playfield'
+                ? ['osu', 'taiko', 'fruits', 'mania'][this.mode]
+                : 'global'),
+          )
+          .at(-1)?.id ?? '';
     }
   }
   async check() {
@@ -462,6 +655,48 @@ export class Studio {
   stop() {
     this.audition?.abort();
     this.audition = undefined;
+  }
+  async referenceSound(stem: string) {
+    this.stop();
+    if (this.donor?.name.toLowerCase() === 'default') {
+      const sample = media(this.donor.files).find(
+        (key) => key.toLowerCase().replace(/\.(wav|ogg|mp3)$/, '') === stem,
+      );
+      if (sample) return this.listen(this.donor.files[sample]!);
+    }
+    const installed = this.installed.find(
+      (s) => s.name.toLowerCase() === 'default' && s.source === this.draft?.client,
+    );
+    const sample = this.sourceIndex
+      .find((s) => s.id === installed?.id)
+      ?.files.find((f) => f.name.toLowerCase().replace(/\.(wav|ogg|mp3)$/, '') === stem);
+    if (sample && installed && this.bridge) {
+      const files = await this.bridge.members(installed.id, [sample.name]);
+      if (files[sample.name]) return this.listen(files[sample.name]!);
+    }
+    this.notice = 'Synthesized reference · Original sample unavailable.';
+    const ctx = this.p.audio.audio;
+    await ctx.resume();
+    const osc = ctx.createOscillator(),
+      gain = ctx.createGain();
+    osc.type = stem.includes('clap') ? 'triangle' : 'sine';
+    osc.frequency.value = stem.includes('whistle')
+      ? 1160
+      : stem.includes('drum')
+        ? 150
+        : stem.includes('finish')
+          ? 520
+          : 760;
+    gain.gain.setValueAtTime(0.12, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.1);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.11);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
   }
   async listen(data: string, gain = 1, normalize = false) {
     this.stop();

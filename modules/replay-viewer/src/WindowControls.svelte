@@ -1,0 +1,120 @@
+<script lang="ts">
+  import { Layout, Button, MediaControl, Select, Note } from '@osu-toolbox/ui';
+  import type { Linked } from './linked.svelte';
+  import type { InstalledSkin } from './model';
+  import { message } from './player.svelte';
+  let { links, installed }: { links: Linked; installed?: InstalledSkin[] } = $props();
+  let expanded = $state(false);
+  let busy = $state(false);
+  const choices = $derived(links.choices);
+  $effect(() => {
+    if (installed) links.installed = installed;
+  });
+  async function run(action: () => Promise<void>) {
+    busy = true;
+    try {
+      await action();
+    } catch (e) {
+      links.p.problem = message(e);
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+{#if links.viewer.popout}
+  <Layout kind="row">
+    <Button
+      size="sm"
+      variant="outline"
+      aria-expanded={expanded}
+      onclick={() => {
+        expanded = !expanded;
+        if (expanded && !installed)
+          void run(async () => {
+            links.installed = (await links.viewer.installed()).skins;
+          });
+      }}
+    >
+      Linked windows ({links.slots.length})
+    </Button>
+    {#if links.slots.length}<Note>One music track · Play and seek in any window</Note>{/if}
+  </Layout>
+  {#if expanded}
+    <Layout kind="compact">
+      <Layout kind="pair">
+        <Select label="New window skin" options={choices} bind:value={links.destination} />
+        <Button
+          disabled={busy || links.full || !links.p.map}
+          onclick={() => run(() => links.open(links.destination))}
+        >
+          Pop out replay
+        </Button>
+      </Layout>
+      {#if links.full}<Note live>
+          All 10 previews are open. Close one in Skin Studio or Replay Viewer to open another.
+        </Note>{/if}
+      {#if links.slots.length || links.p.reference}
+        <Layout kind="row">
+          <Button
+            size="sm"
+            variant="outline"
+            onclick={() => {
+              links.main = 1;
+              links.other = 0;
+              for (const x of links.slots) links.volume(x.id, 0);
+            }}
+          >
+            Main only
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onclick={() => {
+              links.main = 1;
+              links.other = 1;
+              for (const x of links.slots) links.volume(x.id, 1);
+            }}
+          >
+            All hitsounds
+          </Button>
+        </Layout>
+        <MediaControl label="Main window hitsounds" bind:value={links.main} />
+      {/if}
+      {#each links.slots as win (win.id)}
+        <Layout kind="row">
+          <Select
+            label={'Window ' + win.id + ' skin'}
+            options={choices}
+            disabled={busy}
+            bind:value={
+              () => links.slots.find((item) => item.id === win.id)?.source ?? 'main',
+              (v) => void run(() => links.change(win.id, v))
+            }
+          />
+          <MediaControl
+            label={'Window ' + win.id + ' hitsounds'}
+            bind:value={
+              () => links.slots.find((item) => item.id === win.id)?.gain ?? 0,
+              (v) => links.volume(win.id, Number(v))
+            }
+          />
+          <Button
+            size="sm"
+            variant="outline"
+            onclick={() => {
+              links.main = 0;
+              links.other = 0;
+              for (const x of links.slots) links.volume(x.id, x.id === win.id ? 1 : 0);
+            }}
+          >
+            Solo {win.id}
+          </Button>
+          <Button size="sm" variant="ghost" onclick={() => links.close(win.id)}>
+            Close window {win.id}
+          </Button>
+        </Layout>
+      {/each}
+    </Layout>
+  {/if}
+{/if}

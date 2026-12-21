@@ -140,6 +140,11 @@ export function mania(s: Scene) {
   const { ctx, field, skin, map, frames, colors } = s;
   const { columns } = field;
   const { settings, geometry, left, width, laneWidth, line } = maniaGeometry(s);
+  ctx.save();
+  if (settings?.get('upsidedown') === '1') {
+    ctx.translate(0, 384);
+    ctx.scale(1, -1);
+  }
   const { distance, visible } = track(s, 0.39, 365);
   const stage = animated(skin, 'mania-stage-middle', s.time);
   if (!sprite(ctx, stage, left + width / 2, line / 2, width, line))
@@ -208,6 +213,7 @@ export function mania(s: Scene) {
   }
   ctx.restore();
   keys(s, line + 7, left, laneWidth, geometry);
+  ctx.restore();
 }
 
 export function taiko(s: Scene) {

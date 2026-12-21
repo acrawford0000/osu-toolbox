@@ -3,7 +3,7 @@ import { before, taikoWindows, timingAt } from './drum.ts';
 import { clamp } from './playfield.ts';
 import { review } from './review.ts';
 import { animated, skinImage } from './skin.ts';
-import { assetName, cssColor, finite, string, type Drawable } from './skin-layout.ts';
+import { assetName, cssColor, finite, skinFont, string, type Drawable } from './skin-layout.ts';
 import type { Beatmap, Skin, Replay } from './model.ts';
 import { pressesPerSecond, skinInput } from './skin-input.ts';
 
@@ -81,11 +81,8 @@ export function skinJudgements(s: Scene) {
 function paintText(s: Scene, d: Drawable, input: string, size: number, width?: number) {
   const { ctx } = s;
   const text = input.slice(0, 256);
-  const font = d.settings.font;
-  const family =
-    font === 1 ? 'sans-serif' : font === 2 ? '"Trebuchet MS", sans-serif' : 'system-ui';
-  const weight = Math.max(300, finite(d.settings.text_weight, 600, 900));
-  ctx.font = weight + ' ' + size + 'px ' + family;
+  const weight = Math.max(300, finite(d.settings.text_weight, 400, 900));
+  ctx.font = skinFont(finite(d.settings.font, 1), weight, size);
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.fillStyle = cssColor(d.settings.text_colour) ?? light;

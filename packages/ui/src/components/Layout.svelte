@@ -5,7 +5,9 @@
     children,
   }: {
     kind?:
+      | 'mixer'
       | 'editor'
+      | 'editor-wide'
       | 'strip'
       | 'tiles'
       | 'scroll'
@@ -46,8 +48,12 @@
 <div
   class={[
     'min-w-0',
+    kind === 'mixer' &&
+      'grid grid-cols-1 min-[1100px]:grid-cols-[minmax(20rem,1fr)_minmax(0,2fr)] gap-3 items-start',
     kind === 'editor' &&
       'grid grid-cols-1 min-[1240px]:grid-cols-[minmax(11rem,0.75fr)_minmax(26rem,3.6fr)_minmax(13rem,1fr)] gap-3 items-start max-[1239px]:[&>:nth-child(2)]:row-start-1',
+    kind === 'editor-wide' &&
+      'grid grid-cols-1 min-[1240px]:grid-cols-[minmax(11rem,0.75fr)_minmax(0,4.6fr)] gap-3 items-start max-[1239px]:[&>:nth-child(2)]:row-start-1',
     kind === 'strip' && 'flex flex-wrap gap-2 rounded-xl bg-card border items-center px-3 py-2',
     kind === 'tiles' && 'grid gap-2 grid-cols-[repeat(auto-fill,minmax(min(9rem,100%),1fr))]',
     kind === 'scroll' &&

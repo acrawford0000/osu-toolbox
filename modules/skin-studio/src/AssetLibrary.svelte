@@ -14,7 +14,10 @@
   } from '@osu-toolbox/ui';
   import { layers, copyLayer, type Layer } from './layout';
   import { layerKey } from './draft';
-  import { animationFrame } from './catalog-assets';
+  import { display, groupSlots, keyOf, slot } from './mixer';
+  import { animationFps } from './animation';
+  import Alternatives from './Alternatives.svelte';
+  import ArtworkEditor from './ArtworkEditor.svelte';
   import { catalog, family, type Entry } from './catalog';
   import { isImage, imageUrl, isSound, media, matches, merge } from './draft';
   import { processAudio } from './audio';
@@ -33,7 +36,32 @@
   let donor = $derived(!!s.donor && s.source === 'donor');
   let current = $derived(donor ? s.donor! : s.draft!);
   let files = $derived(media(current.files));
-  let size = 18;
+  let size = 8;
+  let inspect = $state(false);
+  let kind = $state('');
+  let sort = $state('default');
+  let stars = $state(true);
+  let stagedOrder = $state.raw<string[]>([]);
+  let groupsBySlot = $derived(groupSlots(files));
+  let fps = $derived(animationFps(current.files));
+  function favorite(r: Row) {
+    return s.favorites.some(
+      (f) => matches(f, current) && (r.file ? keyOf(f.asset) === keyOf(r.file) : f.asset === r.id),
+    );
+  }
+  function orderKey(r: Row) {
+    return r.file ? keyOf(r.file) : r.entry ? r.entry.kind + ':' + r.entry.id.toLowerCase() : r.id;
+  }
+  function rank(r: Row) {
+    const n = s.order.indexOf(orderKey(r));
+    return n === -1 ? Infinity : n;
+  }
+  function details(file: string) {
+    return display(current.files, groupsBySlot.get(keyOf(file))!, fps);
+  }
+  function addOrder() {
+    if (row && !stagedOrder.includes(orderKey(row))) stagedOrder = [...stagedOrder, orderKey(row)];
+  }
   let scope = $derived(s.showAllModes ? 'all' : 'mode');
   let groups = $derived([
     ...new Set(
@@ -46,12 +74,13 @@
     const result: Row[] = [];
     for (const entry of catalog) entries.set(entry.id.toLowerCase(), entry);
     const present = new Set<string>();
-    for (const file of files) {
-      const id = family(file);
-      present.add(id);
+    for (const names of groupsBySlot.values()) {
+      const file = names[0]!;
+      const id = slot(file);
+      present.add(keyOf(file));
       const entry =
         entries.get(id) ?? entries.get(file.replace(/(?:@2x)?\.[^.]+$/i, '').toLowerCase());
-      result.push({ id: file, file, entry, label: file });
+      result.push({ id: file, file, entry, label: names.length > 1 ? (entry?.label ?? id) : file });
     }
     if (current.client === 'lazer' && !sounds) {
       for (const l of layers(current.files, s.mode)) {
@@ -65,48 +94,69 @@
     }
     if (!donor)
       for (const entry of catalog) {
-        if (present.has(family(entry.id)) && entry.kind !== 'hud') continue;
+        if (present.has(entry.kind + ':' + entry.id.toLowerCase()) && entry.kind !== 'hud')
+          continue;
         result.push({ id: 'catalog:' + entry.id, label: entry.label, entry });
       }
     const words = s.query.toLowerCase().trim().split(/\s+/);
-    return result.filter(({ file, label, entry, layer, id }) => {
-      if (sounds && !(file ? isSound(file) : entry?.kind === 'sound')) return false;
-      if (entry?.client === 'lazer' && current.client === 'stable') return false;
-      if (group === 'layout' ? !layer : group && group !== entry?.group) return false;
-      if (scope === 'mode' && entry?.modes.length && !entry.modes.includes(s.mode)) return false;
-      if (
-        (status === 'present' && !file && !layer) ||
-        (status === 'missing' && (file || layer || entry?.kind === 'hud')) ||
-        (status === 'stars' &&
-          !s.favorites.some(
-            (f) => f.asset === (file ?? (layer ? id : undefined)) && matches(f, current),
-          ))
-      )
-        return false;
-      return words.every((w) =>
-        [label, id, entry?.id, entry?.label, entry?.group].join(' ').toLowerCase().includes(w),
+    return result
+      .filter(({ file, label, entry, layer, id }) => {
+        const type = file ? (isSound(file) ? 'sound' : 'image') : (entry?.kind ?? 'hud');
+        if (
+          kind &&
+          kind !== type &&
+          kind !== entry?.scene &&
+          !(kind === 'ui' && !entry?.modes.length && entry?.scene !== 'gameplay')
+        )
+          return false;
+        if (sounds && !(file ? isSound(file) : entry?.kind === 'sound')) return false;
+        if (entry?.client === 'lazer' && current.client === 'stable') return false;
+        if (group === 'layout' ? !layer : group && group !== entry?.group) return false;
+        if (scope === 'mode' && entry?.modes.length && !entry.modes.includes(s.mode)) return false;
+        if (
+          (status === 'present' && !file && !layer) ||
+          (status === 'missing' && (file || layer || entry?.kind === 'hud')) ||
+          (status === 'stars' &&
+            !s.favorites.some(
+              (f) => f.asset === (file ?? (layer ? id : undefined)) && matches(f, current),
+            ))
+        )
+          return false;
+        return words.every((w) =>
+          [label, id, entry?.id, entry?.label, entry?.group].join(' ').toLowerCase().includes(w),
+        );
+      })
+      .sort(
+        (a, b) =>
+          (s.query
+            ? Number((b.entry?.id ?? b.label).toLowerCase() === s.query.trim().toLowerCase()) -
+              Number((a.entry?.id ?? a.label).toLowerCase() === s.query.trim().toLowerCase())
+            : 0) ||
+          (stars ? Number(favorite(b)) - Number(favorite(a)) : 0) ||
+          (sort === 'custom'
+            ? rank(a) - rank(b)
+            : sort === 'name'
+              ? a.label.localeCompare(b.label)
+              : sort === 'group'
+                ? (a.entry?.group ?? '').localeCompare(b.entry?.group ?? '')
+                : 0),
       );
-    });
   });
   let index = $derived(Math.min(page, Math.max(0, Math.ceil(rows.length / size) - 1)));
-  let row = $derived(rows.find((item) => item.id === s.selected) ?? rows[index * size]);
+  let row = $derived(
+    rows.find(
+      (item) => item.id === s.selected || (item.file && keyOf(item.file) === keyOf(s.selected)),
+    ) ?? rows[index * size],
+  );
   let file = $derived(row?.file);
   let alternate = $state(false);
-  let frame = $state(0);
-  let frames = $derived.by(() => {
-    if (!file || !animationFrame(file)) return [];
-    const hd = /@2x\./i.test(file);
-    return files.filter(
-      (f) => animationFrame(f)?.group === family(file!) && hd === /@2x\./i.test(f),
-    );
-  });
-  let animate = $state(false);
-  let artwork = $derived(animate && frames.length ? frames[frame % frames.length]! : file);
-  $effect(() => {
-    if (!animate || frames.length < 2) return;
-    const timer = setInterval(() => (frame = (frame + 1) % frames.length), 1000 / 30);
-    return () => clearInterval(timer);
-  });
+  let slotKey = $derived(
+    file
+      ? keyOf(file)
+      : row?.entry && row.entry.kind !== 'hud'
+        ? row.entry.kind + ':' + row.entry.id.toLowerCase()
+        : '',
+  );
   let starred = $derived(s.favorites.some((f) => matches(f, current) && f.asset === file));
   let toCopy = $derived(chosen.length ? chosen : file ? [file] : []);
   let bundle = $derived(
@@ -119,6 +169,8 @@
     status = '';
     page = 0;
     chosen = [];
+    kind = '';
+    inspect = false;
   }
   async function volume() {
     if (!file || !isSound(file) || donor) return;
@@ -161,7 +213,9 @@
     >
       Donor · {s.donor.name}
     </Button>{/if}
-  <Button size="sm" variant="outline" onclick={() => (s.page = 'library')}>Choose donor</Button>
+  <Button size="sm" variant="outline" onclick={() => (s.page = 'library')}>
+    Choose donor for bulk copy
+  </Button>
   <Layout kind="actions">
     <Select
       compact
@@ -191,9 +245,23 @@
     </Button>
   </Layout>
 </Layout>
-<Layout kind="inspector">
-  <Layout>
-    <Layout kind="search">
+<Layout kind="mixer">
+  <Panel compact title={current.name + ' elements'}>
+    <Layout kind="row">
+      <Select
+        compact
+        label="Sort elements"
+        bind:value={sort}
+        options={[
+          { label: 'Skin order', value: 'default' },
+          { label: 'Name', value: 'name' },
+          { label: 'Group', value: 'group' },
+          { label: 'My order', value: 'custom' },
+        ]}
+      />
+      <Checkbox label="Favorites first" bind:checked={stars} />
+    </Layout>
+    <Layout kind="tight">
       <SearchField
         label="Search elements"
         placeholder="Filename, element or group…"
@@ -201,11 +269,12 @@
           () => s.query,
           (v) => {
             s.query = v;
+            s.selected = '';
             page = 0;
           }
         }
       />
-      <Layout kind="field-action">
+      <Layout kind="small-grid">
         <Select
           label="Group"
           bind:value={
@@ -241,28 +310,79 @@
         />
       </Layout>
     </Layout>
+    <Layout kind="small-grid">
+      {#if !sounds}<Select
+          compact
+          label="Element type"
+          bind:value={
+            () => kind,
+            (v) => {
+              kind = v;
+              page = 0;
+            }
+          }
+          options={[
+            { label: 'All types', value: '' },
+            { label: 'Artwork', value: 'image' },
+            { label: 'Sounds', value: 'sound' },
+            { label: 'Interface', value: 'ui' },
+            { label: 'Song select', value: 'song-select' },
+            { label: 'Gameplay', value: 'gameplay' },
+            { label: 'Results', value: 'results' },
+            { label: 'Lazer layers', value: 'hud' },
+          ]}
+        />{/if}
+      <Select
+        compact
+        label="Animation playback"
+        bind:value={
+          () => s.motion,
+          (v) => {
+            s.motion = v;
+            s.write('motion', v);
+          }
+        }
+        options={[
+          { label: 'Play visible', value: 'visible' },
+          { label: 'Selected only', value: 'selected' },
+          { label: 'Motion off', value: 'off' },
+        ]}
+      />
+    </Layout>
     <Note>
-      {current.name} · osu!{current.client} · {rows.filter((r) => r.file).length} matching files. Missing
-      overrides use the game’s defaults.
+      {current.name} · osu!{current.client} · {rows.length} matching slots. Missing overrides use the
+      game’s defaults.
     </Note>
-    <Layout kind="tiles">
+    <Layout kind="tight">
       {#each rows.slice(index * size, (index + 1) * size) as r (r.id)}
+        {@const art = r.file ? details(r.file) : undefined}
         <AssetTile
+          compact
           label={r.label}
-          src={r.file && isImage(r.file) ? imageUrl(r.file, current.files[r.file]!) : undefined}
+          src={art?.src}
+          frames={art?.frames}
+          fps={art?.fps}
+          play={s.motion === 'visible' || (s.motion === 'selected' && row === r)}
+          info={current.name + ' · ' + r.label + ' · ' + (art?.info ?? 'Game default')}
+          oninspect={r.file && isImage(r.file) && !donor
+            ? () => {
+                s.selected = r.id;
+                inspect = true;
+              }
+            : undefined}
           kind={r.layer ? 'hud' : r.file && isSound(r.file) ? 'sound' : r.entry?.kind}
           detail={r.layer
             ? 'HUD · ' + r.layer.scope
             : r.file
-              ? (chosen.includes(r.file) ? 'Selected · ' : '') + (r.entry?.group ?? 'Custom file')
+              ? (chosen.includes(r.file) ? 'Selected · ' : '') +
+                (art?.info ?? r.entry?.group ?? 'Custom file')
               : r.entry?.kind === 'hud'
                 ? 'Lazer component'
                 : 'Fallback'}
           active={r.id === row?.id}
           onclick={() => {
             s.stop();
-            animate = false;
-            frame = 0;
+            inspect = false;
             s.selected = r.id;
           }}
         />
@@ -283,10 +403,72 @@
           s.selected = '';
         }}
       />{/if}
-  </Layout>
+    {#if !donor && row}
+      <Layout kind="row">
+        <Button size="sm" variant="ghost" onclick={addOrder}>Add to order</Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!stagedOrder.length}
+          onclick={() => {
+            s.write('order', stagedOrder);
+            s.order = stagedOrder;
+            sort = 'custom';
+            stars = false;
+            page = 0;
+            stagedOrder = [];
+          }}
+        >
+          Save order ({stagedOrder.length})
+        </Button>
+        {#if stagedOrder.length}<Button
+            size="sm"
+            variant="ghost"
+            onclick={() => (stagedOrder = stagedOrder.slice(0, -1))}
+          >
+            Undo last
+          </Button>{/if}
+      </Layout>
+      {#if stagedOrder.length}<Note>
+          {stagedOrder.map((k) => k.split(':').at(-1)).join(' → ')}
+        </Note>{/if}
+    {/if}
+    {#if !donor && file && isImage(file)}
+      {@const art = details(file)}
+      <AssetTile
+        label={art.count ? (row?.label ?? slot(file)) : file}
+        {alternate}
+        src={art.src}
+        frames={art.frames}
+        fps={art.fps}
+        play={s.motion !== 'off'}
+        detail={art.info}
+        onclick={() => (alternate = !alternate)}
+      />
+    {/if}
+  </Panel>
   <Panel compact title={row?.label ?? 'File preview'} icon={sounds ? 'Volume2' : 'Layers'}>
     {#if row}
       {#if row.entry}<Note>{row.entry.description} · {row.entry.id}</Note>{/if}
+      {#if slotKey.startsWith('sound:')}
+        <Layout kind="row">
+          <Button variant="outline" onclick={() => s.run(() => s.referenceSound(slotKey.slice(6)))}>
+            Preview default sound
+          </Button>
+          <Note>
+            {s.donor?.name.toLowerCase() === 'default'
+              ? 'Uses the Default donor when available.'
+              : 'Load a Default donor for original audio. Otherwise plays a synthesized reference.'}
+          </Note>
+        </Layout>
+      {/if}
+      {#if !donor && slotKey}
+        {#key slotKey}<Alternatives
+            {s}
+            target={slotKey}
+            original={groupsBySlot.get(slotKey) ?? []}
+          />{/key}
+      {/if}
       {#if row.layer}
         {@const l = row.layer}
         {@const favorite = s.favorites.some((f) => f.asset === row?.id && matches(f, current))}
@@ -324,21 +506,23 @@
         {/if}
       {:else if file}
         {#if isImage(file)}
-          <AssetTile
-            label={file}
-            large
-            {alternate}
-            src={imageUrl(artwork!, current.files[artwork!]!)}
-            detail={(donor ? 'Donor' : 'Draft') + ' · Click to switch backdrop'}
-            onclick={() => (alternate = !alternate)}
-          />
-          {#if frames.length > 1}<Button
-              size="sm"
-              variant="secondary"
-              onclick={() => (animate = !animate)}
-            >
-              {animate ? 'Pause animation' : 'Preview ' + frames.length + ' frames'}
-            </Button>{/if}
+          {#if donor}{@const art = details(file)}<AssetTile
+              label={art.count ? (row?.label ?? slot(file)) : file}
+              large
+              {alternate}
+              src={art.src}
+              frames={art.frames}
+              fps={art.fps}
+              play={s.motion !== 'off'}
+              detail={art.info + ' · Click to switch backdrop'}
+              onclick={() => (alternate = !alternate)}
+            />{/if}
+          {#if !donor}
+            <Button variant="outline" aria-expanded={inspect} onclick={() => (inspect = !inspect)}>
+              {inspect ? 'Close image tools' : 'Resize & edit frames'}
+            </Button>
+            {#if inspect}{#key file}<ArtworkEditor {s} {file} />{/key}{/if}
+          {/if}
         {:else if isSound(file)}
           <Layout kind="row">
             <Button onclick={() => s.listen(current.files[file!]!, gain, normalize)}>
@@ -397,7 +581,7 @@
             variant="destructive"
             onclick={() => {
               const next = { ...current.files };
-              delete next[file!];
+              for (const key of groupsBySlot.get(keyOf(file!)) ?? []) delete next[key];
               s.edit(next);
               s.selected = '';
             }}
@@ -411,11 +595,7 @@
         {:else}<Note>
             Reference only for this preview mode. Existing native settings are preserved.
           </Note>{/if}
-      {:else}<Note>
-          Choose a donor or add a file named {row.entry?.id}{row.entry?.kind === 'sound'
-            ? '.wav'
-            : '.png'} to override this element.
-        </Note>{/if}
+      {:else}<Note>Preview only until you apply a replacement.</Note>{/if}
     {/if}
   </Panel>
 </Layout>

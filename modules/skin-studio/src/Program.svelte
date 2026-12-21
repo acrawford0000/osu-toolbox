@@ -20,15 +20,21 @@
   import GlobalSettings from '@osu-toolbox/api-bridge/global';
   import {
     ReplaySearch,
+    DropPrompt,
+    parseSkin,
     message,
     type Viewer,
     type InstalledSkin,
   } from '@osu-toolbox/module-replay-viewer/studio';
   import type { StudioBridge } from './desktop';
+  import type { Summary } from './storage';
   import { Studio, type Page } from './studio.svelte';
   import { readText, rename, setText, matches, isImage } from './draft';
+  import { previewLayout } from './layout';
   import Library from './Library.svelte';
   import AssetLibrary from './AssetLibrary.svelte';
+  import SkinControls from './SkinControls.svelte';
+  import Examples from './Examples.svelte';
   import Workspace from './Workspace.svelte';
   let {
     visible = true,
@@ -53,12 +59,12 @@
     overwrite: 'Overwrite working copy',
   };
   let task = $state<Task>();
+  let reviewed = $state.raw<Summary>();
+  let destinations = $state.raw<Summary[]>([]);
   let name = $state('');
   let target = $state('');
   let link: InstalledSkin | undefined;
   let started = false;
-  let activeId = $derived(s.draft?.id);
-  let incoming = $state.raw<{ token: number; names: string[] }>();
   let showSearch = $derived(p.page === 'recent');
   let choices = $derived(
     s.summaries.filter((d) => d.id !== s.draft?.id && d.client === s.draft?.client),
@@ -70,6 +76,7 @@
     sounds: 'Sounds',
     ini: 'skin.ini',
     favorites: 'Favorites',
+    examples: 'Examples',
     settings: 'Global Settings',
   };
   const sections = [
@@ -79,14 +86,16 @@
     ['sounds', 'Volume2'],
     ['ini', 'TextCursorInput'],
     ['favorites', 'Star'],
+    ['examples', 'LayoutGrid'],
   ] as const;
-  let library = $derived(['library', 'favorites', 'settings'].includes(s.page));
+  let library = $derived(['library', 'favorites', 'settings', 'examples'].includes(s.page));
   let favorite = $derived(s.draft && s.favorites.some((f) => !f.asset && matches(f, s.draft!)));
   const restoreHistory = screenHistory({
     active: () => visible && s.ready,
     read: () => ({ page: showSearch ? 'search' : s.page, screen: s.page, search: showSearch }),
     restore: ({ screen, search }) => {
       task = undefined;
+      reviewed = undefined;
       s.issueList = undefined;
       s.page = screen;
       p.page = search ? 'recent' : 'viewer';
@@ -115,46 +124,142 @@
       } else if (ready && skin && link !== skin) {
         link = skin;
         task = undefined;
+        reviewed = undefined;
         p.page = 'viewer';
         void s.run(() => s.open(skin));
       }
     });
   });
-  $effect(() => {
-    if (!visible || !studio || !activeId) return;
+  function dropReplay(token: number) {
+    void s.run(async () => {
+      await p.load(async () => {
+        const recording = await viewer.drop(token);
+        if (!recording) throw Error('Could not load this replay. Drop the file again.');
+        return recording;
+      });
+      if (!p.replay || p.problem || p.pending) return;
+      s.modsOpen = false;
+      s.scene = 'hud';
+      go(s.draft ? 'workspace' : 'library');
+      if (!s.draft) s.notice = 'Replay loaded. Open or create a skin to preview it.';
+    });
+  }
+  function dropSkin(token: number, client: 'stable' | 'lazer') {
+    if (!studio) return;
     const bridge = studio;
-    let done = false;
-    let unsubscribe: (() => void) | undefined;
-    void bridge
-      .listen((token, names) => {
-        if (!done) incoming = { token, names };
-      })
-      .then((fn) => {
-        if (done) {
-          fn();
-          return;
-        }
-        unsubscribe = fn;
-        return bridge.active(true);
-      })
-      .catch((e) => (s.problem = message(e)));
-    return () => {
-      done = true;
-      unsubscribe?.();
-      incoming = undefined;
-      void bridge.active(false).catch(() => {});
-    };
-  });
+    void s.run(async () => {
+      await s.openFiles(await bridge.drop(token), client);
+      p.page = 'viewer';
+    });
+  }
+  function dropAssets(token: number, action: 'add' | 'upload' | 'import') {
+    if (!studio) return;
+    const bridge = studio;
+    void s.run(async () => {
+      const files = await bridge.drop(token);
+      if (action === 'upload') await s.keep(files);
+      else s.assets(files, action === 'add');
+    });
+  }
   $effect(() => {
-    if (!visible || s.page !== 'workspace' || showSearch || playback.playing)
+    if (
+      ((!visible || s.page !== 'workspace' || showSearch) && !s.links.slots.length) ||
+      playback.playing
+    )
       untrack(() => p.pause());
     if (!visible) untrack(() => s.stop());
+  });
+  // Decode at the session boundary. The editor is unmounted while browsing
+  // the library, but every linked stage still needs the current projection.
+  const linked = $derived(s.links.slots.length > 0);
+  const rendering = $derived(linked || (visible && s.page === 'workspace' && !showSearch));
+  $effect(() => {
+    s.links.scene = s.scene === 'song-select' && s.modsOpen ? 'mods' : s.scene;
+    s.links.grade = s.grade;
+    const [width, height] = s.ratio.split(':').map(Number);
+    s.links.ratio = width! / height!;
+  });
+  $effect(() => {
+    if (!rendering || !s.draft) return;
+    const d = s.draft,
+      mode = s.mode;
+    const candidate =
+      s.layoutReview ??
+      (linked && visible && (s.page === 'elements' || s.page === 'sounds') && s.proposal?.base === d
+        ? s.proposal
+        : undefined);
+    const files = candidate?.files ?? d.files;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      s.preparing = true;
+      try {
+        const projected = d.client === 'lazer' ? previewLayout(files, mode) : files;
+        const skin = await parseSkin(projected, p.audio.audio, s.previewCache);
+        if (cancelled) return;
+        skin.client = d.client;
+        skin.proposed = candidate?.label;
+        p.skins = [skin];
+        s.previewCache = { skin, files: projected };
+        s.previewError = '';
+      } catch (error) {
+        if (!cancelled) s.previewError = message(error);
+      } finally {
+        if (!cancelled) s.preparing = false;
+      }
+    }, 65);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      s.preparing = false;
+    };
+  });
+  const compare = $derived(s.view === 'compare' || s.view === 'wipe');
+  $effect(() => {
+    if (
+      !rendering ||
+      !s.donor ||
+      (!compare && !s.links.slots.some((x) => x.source === 'reference'))
+    )
+      return;
+    const donor = s.donor;
+    let cancelled = false;
+    const files = donor.client === 'lazer' ? previewLayout(donor.files, s.mode) : donor.files;
+    void parseSkin(files, p.audio.audio)
+      .then((skin) => {
+        if (cancelled) return;
+        skin.client = donor.client;
+        p.reference = skin;
+      })
+      .catch((error) => {
+        if (!cancelled) s.problem = message(error);
+      });
+    return () => {
+      cancelled = true;
+      p.reference = undefined;
+    };
+  });
+  $effect(() => p.audio.volumes(p.volume, p.music));
+  $effect(() => {
+    if (visible) {
+      untrack(() => p.resumeMedia());
+      return;
+    }
+    if (s.links.slots.length) return;
+    const idle = setTimeout(() => {
+      s.previewCache = undefined;
+      p.skins = [];
+      p.suspendMedia();
+      s.sourceIndex = [];
+      s.releaseIndex();
+    }, 25000);
+    return () => clearTimeout(idle);
   });
   onDestroy(() => {
     s.stop();
     p.destroy();
   });
   function manage(t: Task) {
+    if (t === 'overwrite') destinations = choices;
     name = t === 'new' ? '' : (s.draft?.name ?? '') + (t === 'copy' ? ' copy' : '');
     target =
       t === 'overwrite' ? (choices[0]?.id ?? '') : t === 'new' ? '' : (s.draft?.client ?? '');
@@ -171,22 +276,37 @@
         const clean = s.validName(name);
         s.edit(rename(s.draft!.files, clean), clean);
       } else if (t === 'overwrite') {
-        const destination = choices.find((d) => d.id === target);
+        const destination = destinations.find((d) => d.id === target);
         if (!destination) throw Error('Select the working copy to replace.');
         await s.overwrite(destination);
       }
       task = undefined;
     });
   }
+  function reviewSave() {
+    void s.run(async () => {
+      reviewed = await s.reviewSave();
+    });
+  }
   function shortcut(e: KeyboardEvent) {
+    if (!visible || !s.ready || !s.draft || showSearch || library || e.defaultPrevented) return;
+    const save = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's';
+    if (save) e.preventDefault();
+    if (s.layoutReview && save) return;
     if (
-      !visible ||
-      !s.ready ||
-      !s.draft ||
       task ||
+      reviewed ||
       s.issueList ||
       s.busy ||
-      showSearch ||
+      (e.target instanceof Element && e.target.closest('[role="dialog"]'))
+    )
+      return;
+    if (save) {
+      if (e.target instanceof HTMLInputElement) e.target.blur();
+      reviewSave();
+      return;
+    }
+    if (
       e.target instanceof HTMLInputElement ||
       e.target instanceof HTMLTextAreaElement ||
       e.target instanceof HTMLSelectElement
@@ -230,7 +350,7 @@
 {#snippet rail()}
   <RailGroup label="Skin Studio">
     {#each sections as item (item[0])}
-      {#if s.draft || item[0] === 'library' || item[0] === 'favorites'}<RailItem
+      {#if s.draft || item[0] === 'library' || item[0] === 'favorites' || item[0] === 'examples'}<RailItem
           icon={item[1]}
           current={s.page === item[0]}
           onclick={() => go(item[0])}
@@ -259,7 +379,7 @@
       {#if s.problem || p.problem || s.saveError}
         <Layout kind="strip">
           <Icon name="TriangleAlert" /><Note live>{s.problem || p.problem || s.saveError}</Note>
-          {#if s.saveError}<Button onclick={() => s.persist()}>Retry save</Button>{:else}<Button
+          {#if s.saveError}<Button onclick={() => s.persist()}>Retry recovery</Button>{:else}<Button
               variant="ghost"
               onclick={() => {
                 s.problem = '';
@@ -270,6 +390,9 @@
             </Button>{/if}
         </Layout>
       {/if}
+      {#if linked && s.page !== 'workspace' && s.previewError}<Note live>
+          {s.previewError}
+        </Note>{/if}
       {#if s.notice}<Note live>{s.notice}</Note>{/if}
       {#if showSearch}
         <PageHeader title="Preview map or replay" />
@@ -285,7 +408,11 @@
               d.client +
               (d.installed?.author ? ' · ' + d.installed.author : '') +
               ' · ' +
-              (s.saving ? 'Saving…' : s.saveError ? 'Unsaved changes' : 'Working copy saved')
+              (s.saving
+                ? 'Updating recovery…'
+                : s.saveError
+                  ? 'Unsaved changes'
+                  : 'Working copy saved for recovery')
             : undefined}
         >
           {#snippet actions()}
@@ -338,7 +465,18 @@
                 <Button variant="outline" onclick={() => go('library')}>
                   <Icon name="Palette" />Switch skin
                 </Button>
-                <Button disabled={s.busy} onclick={() => s.run(() => s.check())}>
+                <Button
+                  disabled={s.busy || !!s.layoutReview}
+                  title="Save in Studio (Ctrl+S)"
+                  onclick={reviewSave}
+                >
+                  Save edits
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={s.busy || !!s.layoutReview}
+                  onclick={() => s.run(() => s.check())}
+                >
                   <Icon name="Download" />Export skin
                 </Button>
               </Layout>
@@ -346,14 +484,16 @@
           {/snippet}
         </PageHeader>
         {#if s.page === 'settings'}<GlobalSettings />
+        {:else if s.page === 'examples'}<Examples {s} />
         {:else if library}<Library {s} {manage} />
         {:else if d}
           {#if s.page === 'workspace'}<Workspace {s} />
           {:else if s.page === 'ini'}
+            <SkinControls {s} expanded />
             <Panel title="Configuration" icon="TextCursorInput">
               <Note>
-                Edits save to the working copy. Undo to recover an earlier edit. Use Rename to
-                update both the skin name and lazer metadata.
+                Studio keeps a recovery copy as you type. Choose Save edits to keep a version you
+                can restore. Use Rename to update both the skin name and lazer metadata.
               </Note>
               {#if ini === null}<Note>
                   Unable to decode this file safely. The original is preserved.
@@ -370,6 +510,55 @@
       {/if}
     {/if}
   </AppShell>
+  <Modal
+    title={reviewed?.saved ? 'Overwrite saved edits?' : 'Save edits in Skin Studio?'}
+    description="Save the current working copy in this app."
+    bind:open={
+      () => !!reviewed,
+      (open) => {
+        if (!open) reviewed = undefined;
+      }
+    }
+  >
+    {#if reviewed}
+      {@const copy = reviewed}
+      <Layout kind="inset">
+        {#if copy.saved}
+          <Note>
+            Overwrite “{copy.saved.name}” saved on {new Date(copy.saved.modified).toLocaleString()}
+            with the current edits to “{copy.name}” (osu!{copy.client})? This replaces the saved
+            version. To keep both, cancel and choose Duplicate under Manage skin.
+          </Note>
+        {:else}
+          <Note>
+            Save “{copy.name}” (osu!{copy.client}) on this device. You can restore this version from
+            the skin library even after making more edits.
+          </Note>
+        {/if}
+        <Note>
+          Installed skins and imported files stay unchanged. Use Export skin to create a separate
+          .osk archive.
+        </Note>
+        {#if s.problem}<Note live>{s.problem}</Note>{/if}
+        <Layout kind="actions">
+          <Button variant="ghost" disabled={s.busy} onclick={() => (reviewed = undefined)}>
+            Cancel
+          </Button>
+          <Button
+            variant={copy.saved ? 'destructive' : 'default'}
+            disabled={s.busy}
+            onclick={() =>
+              s.run(async () => {
+                await s.saveEdits(copy);
+                reviewed = undefined;
+              })}
+          >
+            {copy.saved ? 'Confirm overwrite' : 'Save in Studio'}
+          </Button>
+        </Layout>
+      </Layout>
+    {/if}
+  </Modal>
   <Modal
     title={task ? tasks[task] : 'Manage skin'}
     description="Changes affect Studio working copies only."
@@ -395,15 +584,15 @@
       {#if task === 'overwrite'}
         <Select
           label="Working copy to replace"
-          options={choices.map((item) => ({
+          options={destinations.map((item) => ({
             label: item.name + ' · ' + new Date(item.modified).toLocaleString(),
             value: item.id,
           }))}
           bind:value={target}
         />
         <Note>
-          Replace its contents with {s.draft?.name}. You can restore the previous revision from the
-          skin library until the next edit.
+          Replace its working files with {s.draft?.name}. Saved edits stay intact. You can restore
+          the previous revision from the skin library until the next edit.
         </Note>
       {:else}<Field label="Skin name" bind:value={name} placeholder="Name your skin" />
         <Note>
@@ -433,7 +622,7 @@
   </Modal>
   <Modal
     title="Export checks"
-    description="Resolve blocking issues before saving your archive."
+    description="Resolve blocking issues before exporting your archive."
     bind:open={
       () => s.issueList !== undefined,
       (v) => {
@@ -465,53 +654,60 @@
         </Layout>
       {:else}<Note>No problems found in the supported checks.</Note>{/each}
       <Note>
-        Choose a destination outside your game folders. Existing archives require confirmation.
+        Export the current working copy as a complete .osk skin. Your saved edits in Studio stay
+        unchanged. Choose a destination outside your game folders. Existing archives require
+        confirmation.
       </Note>
       {#if s.problem}<Note live>{s.problem}</Note>{/if}
       <Button
         disabled={s.busy || s.issueList?.some((item) => item.fatal)}
         onclick={() => s.run(() => s.export())}
       >
-        Save .osk
+        Export .osk
       </Button>
     </Layout>
   </Modal>
-  <Modal
-    title="Add files to draft?"
-    description="Confirm the files dropped here."
-    bind:open={
-      () => !!incoming,
-      (v) => {
-        if (!v) incoming = undefined;
-      }
-    }
+  <DropPrompt
+    {viewer}
+    {p}
+    studio={{
+      busy: !s.ready || s.busy,
+      dialogOpen: !!task || !!s.issueList || !!reviewed || s.layoutDialogOpen,
+      draft: s.draft?.name,
+      replay: dropReplay,
+      skin: dropSkin,
+    }}
   >
-    <Layout kind="inset">
-      <Note>{incoming?.names.join(' · ')}</Note><Note>
-        Files with matching names will be replaced. Undo restores them. For animation, use numbered
-        PNG frames.
-      </Note>
-      {#if incoming?.names.some(isImage) && s.draft?.client === 'lazer'}<Button
-          onclick={() =>
-            s.run(async () => {
-              const files = await studio!.drop(incoming!.token);
-              incoming = undefined;
-              s.assets(files, true);
-            })}
-        >
-          Add images to HUD
-        </Button>{/if}
+    {#snippet assets(names, accept, busy)}
+      {#if s.draft}
+        <Note>
+          Files with matching names will be replaced. Undo restores them. For animation, use
+          numbered PNG frames.
+        </Note>
+        {#if names.some(isImage) && s.draft.client === 'lazer'}
+          <Button disabled={busy} onclick={() => accept((token) => dropAssets(token, 'add'))}>
+            Add images to {s.scene === 'hud' ? 'HUD' : s.scene}
+          </Button>
+        {/if}
+      {:else}
+        <Note>Open or create a skin to use these files from Toolbox uploads.</Note>
+      {/if}
       <Button
-        variant="outline"
-        onclick={() =>
-          s.run(async () => {
-            const files = await studio!.drop(incoming!.token);
-            incoming = undefined;
-            s.assets(files, false);
-          })}
+        disabled={busy}
+        variant="secondary"
+        onclick={() => accept((token) => dropAssets(token, 'upload'))}
       >
-        Import files only
+        Save to Toolbox uploads
       </Button>
-    </Layout>
-  </Modal>
+      {#if s.draft}
+        <Button
+          disabled={busy}
+          variant="outline"
+          onclick={() => accept((token) => dropAssets(token, 'import'))}
+        >
+          Import files only
+        </Button>
+      {/if}
+    {/snippet}
+  </DropPrompt>
 {/if}

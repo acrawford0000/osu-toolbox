@@ -6,10 +6,15 @@
     secondary = $bindable(),
     split = $bindable(),
     grid = false,
+    detached = false,
     points = [],
     select,
+    inspect,
     move,
+    resize,
+    adjust,
     hit,
+    hover,
     background,
   }: {
     label: string;
@@ -18,40 +23,75 @@
     secondary?: HTMLCanvasElement;
     split?: number;
     grid?: boolean;
+    detached?: boolean;
     background?: string;
     points?: {
       id: string;
       name: string;
       x: number;
       y: number;
+      width?: number;
+      height?: number;
+      handleX?: number;
+      handleY?: number;
       selected: boolean;
       movable: boolean;
     }[];
     select?: (id: string) => void;
+    inspect?: (id: string) => void;
     move?: (id: string, x: number, y: number) => void;
+    resize?: (id: string, x: number, y: number) => void;
+    adjust?: (id: string, x: number, y: number) => [number, number];
     hit?: (x: number, y: number) => void;
+    hover?: (point?: [number, number]) => void;
   } = $props();
   let frame = $state<HTMLDivElement>();
-  let drag = $state<{ id: string; x: number; y: number; dx: number; dy: number }>();
-  function start(e: PointerEvent, id: string, movable: boolean) {
+  const gridTexture =
+    'linear-gradient(to right, var(--foreground) 1px, transparent 1px), linear-gradient(to bottom, var(--foreground) 1px, transparent 1px)';
+  let drag = $state<{
+    id: string;
+    x: number;
+    y: number;
+    dx: number;
+    dy: number;
+    sizing: boolean;
+  }>();
+  function start(e: PointerEvent, id: string, movable: boolean, sizing = false) {
+    if (e.button !== 0) return;
     select?.(id);
     if (!movable) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    drag = { id, x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
+    drag = { id, x: e.clientX, y: e.clientY, dx: 0, dy: 0, sizing };
+  }
+  function motion(e: PointerEvent) {
+    if (!drag || !frame) return;
+    const height = frame.clientHeight;
+    const x = e.clientX - drag.x,
+      y = e.clientY - drag.y;
+    if (drag.sizing || !adjust || !height || (!x && !y)) [drag.dx, drag.dy] = [x, y];
+    else {
+      const [nextX, nextY] = adjust(drag.id, x / height, y / height);
+      [drag.dx, drag.dy] = [nextX * height, nextY * height];
+    }
   }
   function finish() {
     if (!drag || !frame) return;
-    const { dx, dy, id } = drag;
-    if (dx || dy) move?.(id, dx / frame.clientHeight, dy / frame.clientHeight);
+    const { dx, dy, id, sizing } = drag;
+    const height = frame.clientHeight;
     drag = undefined;
+    if ((dx || dy) && height) (sizing ? resize : move)?.(id, dx / height, dy / height);
   }
 </script>
 
 <div
   bind:this={frame}
-  class="relative mx-auto isolate w-full overflow-hidden rounded-md border bg-muted bg-center bg-cover"
+  class="relative mx-auto isolate w-full overflow-hidden rounded-md ring-1 ring-inset ring-border bg-muted bg-center bg-cover"
   style:aspect-ratio={ratio}
-  style:max-width={'calc(max(13rem, 100dvh - 30rem) * ' + ratio + ')'}
+  style:max-width={'calc(max(13rem, 100dvh - ' +
+    (detached ? '14rem' : '30rem') +
+    ') * ' +
+    ratio +
+    ')'}
   style:background-image={background
     ? 'linear-gradient(var(--replay-stage) 0 0), url("' + background + '")'
     : 'radial-gradient(ellipse at 55% 125%,color-mix(in srgb,var(--primary) 32%,var(--replay-stage)),var(--replay-stage) 78%)'}
@@ -71,6 +111,12 @@
   {#if hit}<button
       type="button"
       aria-label="Interact with preview"
+      onpointermove={(e) => {
+        if (!hover) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        hover([(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]);
+      }}
+      onpointerleave={() => hover?.()}
       class="absolute inset-0 cursor-pointer"
       onclick={(e) => {
         const r = e.currentTarget.getBoundingClientRect();
@@ -81,7 +127,7 @@
       aria-hidden="true"
       class="pointer-events-none absolute inset-0 opacity-25"
       style:background-size="5% 5%"
-      style:background-image={'linear-gradient(to right, var(--foreground) 1px, transparent 1px), linear-gradient(to bottom, var(--foreground) 1px, transparent 1px)'}
+      style:background-image={gridTexture}
     ></div>{/if}
   {#each points as point (point.id)}
     <button
@@ -89,26 +135,39 @@
       title={point.name}
       aria-label={'Position ' + point.name}
       aria-pressed={point.selected}
-      class="absolute size-5 touch-none rounded-full border border-primary bg-background/60 opacity-45 hover:opacity-100 aria-pressed:z-10 aria-pressed:opacity-100 aria-pressed:ring-2 aria-pressed:ring-primary"
+      class={[
+        'absolute touch-none border border-primary opacity-45 hover:opacity-100 aria-pressed:opacity-100 aria-pressed:ring-1 aria-pressed:ring-primary',
+        point.width
+          ? 'min-h-5 min-w-5 rounded-sm bg-transparent'
+          : 'size-5 rounded-full bg-background/60',
+        point.selected && !point.width && 'z-10',
+      ]}
+      style:width={point.width ? point.width * 100 + '%' : undefined}
+      style:height={point.height ? point.height * 100 + '%' : undefined}
       style:cursor={point.movable ? 'move' : 'pointer'}
-      style:left={'clamp(10px,' + point.x * 100 + '%,100% - 10px)'}
-      style:top={'clamp(10px,' + point.y * 100 + '%,100% - 10px)'}
-      style:transform={'translate(-50%,-50%) translate(' +
-        (drag?.id === point.id ? drag.dx : 0) +
+      style:left={point.width
+        ? point.x * 100 + '%'
+        : 'clamp(10px,' + point.x * 100 + '%,100% - 10px)'}
+      style:top={point.height
+        ? point.y * 100 + '%'
+        : 'clamp(10px,' + point.y * 100 + '%,100% - 10px)'}
+      style:transform={(point.width ? '' : 'translate(-50%,-50%) ') +
+        'translate(' +
+        (drag?.id === point.id && !drag.sizing ? drag.dx : 0) +
         'px,' +
-        (drag?.id === point.id ? drag.dy : 0) +
+        (drag?.id === point.id && !drag.sizing ? drag.dy : 0) +
         'px)'}
       onpointerdown={(e) => start(e, point.id, point.movable)}
-      onpointermove={(e) => {
-        if (drag?.id === point.id) {
-          drag.dx = e.clientX - drag.x;
-          drag.dy = e.clientY - drag.y;
-        }
-      }}
+      onpointermove={motion}
       onpointerup={finish}
       onpointercancel={() => (drag = undefined)}
       onclick={() => select?.(point.id)}
+      ondblclick={() => inspect?.(point.id)}
       onkeydown={(e) => {
+        if (e.key === 'Enter' && e.shiftKey) {
+          e.preventDefault();
+          inspect?.(point.id);
+        }
         if (!point.movable || !e.key.startsWith('Arrow')) return;
         e.preventDefault();
         const step = (e.shiftKey ? 10 : 1) / 768;
@@ -119,8 +178,37 @@
         );
       }}
     >
-      <span class="mx-auto block size-1.5 rounded-full bg-primary"></span>
+      {#if !point.width}<span class="mx-auto block size-1.5 rounded-full bg-primary"></span>{/if}
     </button>
+    {#if resize && point.selected && point.movable && point.handleX !== undefined && point.handleY !== undefined}
+      <button
+        type="button"
+        aria-label={'Resize ' + point.name}
+        title={'Resize ' + point.name}
+        class="absolute z-20 size-3 cursor-nwse-resize touch-none rounded-sm border border-primary bg-background ring-2 ring-primary hover:bg-primary"
+        style:left={'clamp(6px,' + point.handleX * 100 + '%,100% - 6px)'}
+        style:top={'clamp(6px,' + point.handleY * 100 + '%,100% - 6px)'}
+        style:transform={'translate(-50%,-50%) translate(' +
+          (drag?.id === point.id && drag.sizing ? drag.dx : 0) +
+          'px,' +
+          (drag?.id === point.id && drag.sizing ? drag.dy : 0) +
+          'px)'}
+        onpointerdown={(e) => start(e, point.id, true, true)}
+        onpointermove={motion}
+        onpointerup={finish}
+        onpointercancel={() => (drag = undefined)}
+        onkeydown={(e) => {
+          if (!e.key.startsWith('Arrow')) return;
+          e.preventDefault();
+          const step = (e.shiftKey ? 10 : 1) / 768;
+          resize?.(
+            point.id,
+            e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0,
+            e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0,
+          );
+        }}
+      ></button>
+    {/if}
   {/each}
   {#if split !== undefined}
     <div

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack, onDestroy } from 'svelte';
+  import { untrack, onDestroy } from 'svelte';
   import {
     AppShell,
     ContextAction,
@@ -21,10 +21,13 @@
   import GlobalSettings from '@osu-toolbox/api-bridge/global';
   import { Player, save, type Page } from './player.svelte';
   import { modes, modText, stamp } from './review';
-  import type { InstalledSkin, Viewer, DropOffer } from './model';
+  import type { InstalledSkin, Viewer } from './model';
+  import DropPrompt from './DropPrompt.svelte';
   import InstalledSkins from './InstalledSkins.svelte';
   import ReplaySearch from './ReplaySearch.svelte';
   import { ReplayFilters } from './library.svelte';
+  import { Linked } from './linked.svelte';
+  import WindowControls from './WindowControls.svelte';
   import Playback from './Playback.svelte';
 
   let {
@@ -41,6 +44,10 @@
     watch?: { id: string; online?: boolean };
   } = $props();
   const p = new Player(untrack(() => viewer));
+  const links = new Linked(
+    p,
+    untrack(() => viewer),
+  );
   let consumed: typeof watch;
   let options = $state(false);
   let linkOpen = $state(false);
@@ -49,18 +56,6 @@
   const filters = new ReplayFilters();
   const skinSearch = $state({ query: '', source: '', page: 0 });
   let initialized = false;
-  let offer = $state.raw<(DropOffer & { second: boolean }) | null>(null);
-  function dismissDrop() {
-    if (offer) void viewer.discard(offer.token).catch(() => {});
-    offer = null;
-  }
-  function acceptDrop() {
-    const pending = offer;
-    if (!pending) return;
-    offer = null;
-    if (pending.kind === 'replay') void p.load(() => viewer.drop(pending.token), pending.second);
-    else void p.importSkin(() => viewer.skinDrop(pending.token));
-  }
   const restore = screenHistory({
     active: () => visible,
     read: () => {
@@ -70,7 +65,6 @@
       return { page: screen + (map ? '-recordings' : ''), screen, searching, map };
     },
     restore: ({ screen, searching, map }) => {
-      dismissDrop();
       if (searching) {
         if (map && filters.detail?.map.revision !== map.revision) filters.recordings(map);
         if (!map) filters.detail = undefined;
@@ -79,28 +73,6 @@
       options = false;
       linkOpen = false;
     },
-  });
-  onMount(() => {
-    let unsubscribe: (() => void) | undefined,
-      active = true;
-    void viewer
-      .listen((drop) => {
-        if (!visible) return;
-        if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
-        options = false;
-        linkOpen = false;
-        offer = { ...drop, second: p.page === 'viewer' && p.layout === 'compare' && !!p.map };
-      })
-      .then((fn) => {
-        if (active) unsubscribe = fn;
-        else fn();
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-      dismissDrop();
-      unsubscribe?.();
-    };
   });
   onDestroy(() => p.destroy());
   $effect(() => {
@@ -122,8 +94,8 @@
     }
   });
   $effect(() => {
-    if (!visible) untrack(dismissDrop);
-    if (!visible || p.page !== 'viewer' || playback.playing) untrack(() => p.pause());
+    if (((!visible || p.page !== 'viewer') && !links.slots.length) || playback.playing)
+      untrack(() => p.pause());
   });
   $effect(() => p.audio.volumes(p.volume, p.music));
   $effect(() => save('colors', [p.colors[0], p.colors[1]]));
@@ -364,6 +336,7 @@
           </Layout>
         {/snippet}
       </PageHeader>
+      <WindowControls {links} />
       <Playback {p} {viewer} bind:options compareLink={() => online(true)} />
     {:else if p.replay}
       <PageHeader
@@ -411,45 +384,14 @@
       </Panel>
       {@render attempts()}
     {/if}
-    <Modal
-      bind:open={
-        () => !!offer,
-        (value) => {
-          if (!value) dismissDrop();
-        }
-      }
-      title={offer?.kind === 'replay'
-        ? offer.second
-          ? 'Load as replay B?'
-          : 'Load replay?'
-        : 'Apply skin?'}
-      description="Confirm the dropped item before opening it."
-    >
-      {#if offer}
-        <Layout kind="inset">
-          <strong>{offer.name}</strong>
-          <Note>
-            {offer.kind !== 'replay'
-              ? 'Apply this skin to the viewer without changing the replay position.'
-              : offer.second
-                ? 'Compare this recording with replay A on the same difficulty.'
-                : p.replay
-                  ? 'Replace the current replay and start from the beginning.'
-                  : 'Open this recording and find its beatmap in your installations.'}
-          </Note>
-          <Layout kind="actions">
-            <Button variant="outline" onclick={dismissDrop}>Cancel</Button>
-            <Button disabled={p.pending || p.skinBusy} onclick={acceptDrop}>
-              {offer.kind !== 'replay'
-                ? 'Apply skin'
-                : offer.second
-                  ? 'Load replay B'
-                  : 'Load replay'}
-            </Button>
-          </Layout>
-        </Layout>
-      {/if}
-    </Modal>
+    <DropPrompt
+      {viewer}
+      {p}
+      onoffer={() => {
+        options = false;
+        linkOpen = false;
+      }}
+    />
     <Modal
       bind:open={linkOpen}
       title="Open score link"

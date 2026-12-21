@@ -1,3 +1,4 @@
+import { recording } from './replay-recording';
 import { test, expect, type Page } from '@playwright/test';
 const embedded = 'http://127.0.0.1:4420/';
 const standalone = 'http://127.0.0.1:4426/';
@@ -10,7 +11,7 @@ async function capture(page: Page, view: string) {
 async function setup(page: Page) {
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.setViewportSize({ width: 1600, height: 1000 });
-  await page.addInitScript(() => {
+  await page.addInitScript((play) => {
     const callbacks: ((e: unknown) => void)[] = [];
     const skin = { name: 'Sky', author: 'Nori', source: 'lazer', id: 'original' };
     const files = {
@@ -27,7 +28,15 @@ async function setup(page: Page) {
         unregisterCallback() {},
         async invoke(
           command: string,
-          args: { event?: string; handler?: number; name?: string; files?: Record<string, string> },
+          args: {
+            id?: string;
+            session?: string;
+            names?: string[];
+            event?: string;
+            handler?: number;
+            name?: string;
+            files?: Record<string, string>;
+          },
         ) {
           switch (command) {
             case 'plugin:event|listen':
@@ -35,7 +44,7 @@ async function setup(page: Page) {
                 Object.assign(window, {
                   emitDrop: () =>
                     callbacks[args.handler!]!({
-                      payload: { token: ++token, names: ['decor.png'] },
+                      payload: { kind: 'assets', token: ++token, names: ['decor.png'] },
                     }),
                 });
               return args.handler;
@@ -49,6 +58,28 @@ async function setup(page: Page) {
                 unavailable: 0,
               };
             }
+            case 'studio_catalog':
+              return ['original', 'other'].map((id) => ({
+                id,
+                fps: 24,
+                files: [
+                  'menu-back-0.png',
+                  'menu-back-1.png',
+                  'menu-back-0@2x.png',
+                  'menu-back-1@2x.png',
+                  'menu-back-click.wav',
+                ].map((name) => ({ name, bytes: 68 })),
+              }));
+            case 'studio_members':
+              return Object.fromEntries((args.names ?? []).map((n) => [n, files['cursor.png']]));
+            case 'open_preview_window':
+              window.open(
+                '#preview-' + args.id + '-' + args.session,
+                'preview-' + args.id + '-' + args.session,
+              );
+              return;
+            case 'viewer_open':
+              return play;
             case 'viewer_search':
               return { rows: [], next: null, unavailable: false };
             case 'viewer_attempts':
@@ -69,7 +100,7 @@ async function setup(page: Page) {
         },
       },
     });
-  });
+  }, recording());
 }
 async function create(page: Page, client: string, name: string) {
   await button(page, 'New skin').click();
@@ -149,7 +180,7 @@ for (const [host, url] of Object.entries({ toolbox: embedded, standalone })) {
     await split.press('ArrowRight');
     await expect(split).toHaveValue('0.505');
     await button(page, 'Export skin').click();
-    await button(page, 'Save .osk').click();
+    await button(page, 'Export .osk').click();
     await expect
       .poll(() => page.evaluate(() => localStorage.getItem('exported')))
       .toContain('decor.png');
@@ -301,4 +332,341 @@ test('favorite follows the original widget, including after moving a duplicate a
   await button(page, 'Open').click();
   await button(page, 'Edit on map').click();
   await expect(x).toHaveValue('-123');
+});
+
+for (const [host, url] of Object.entries({ toolbox: embedded + '#skin-studio', standalone })) {
+  test(
+    host + ' mixer groups variants, restores disabled originals and honors undo',
+    async ({ page }) => {
+      await setup(page);
+      await page.goto(url);
+      await create(page, 'stable', 'Afterglow');
+      await button(page, 'Element library').click();
+      const search = page.getByRole('searchbox').first();
+      await search.fill('menu-back');
+      await expect(button(page, 'Apply replacement')).toBeVisible();
+      await expect(page.getByText(/Replace 0 files in menu-back with 4/)).toBeVisible();
+      await capture(page, host + '-mixer');
+      await button(page, 'Apply replacement').click();
+      await expect(page.getByText(/Replace 4 files in menu-back with 4/)).toBeVisible();
+      await button(page, 'Resize & edit frames').click();
+      await picker(page, 'Frame').selectOption('1');
+      await button(page, 'Make static').click();
+      await expect(page.getByText(/Replace 2 files in menu-back with 4/)).toBeVisible();
+      await expect(page.getByText(/Working copy saved/)).toBeVisible();
+      await page.reload();
+      await button(page, 'Element library').click();
+      await button(page, 'Resize & edit frames').click();
+      await button(page, 'Restore animation').click();
+      await expect(page.getByText(/Replace 4 files in menu-back with 4/)).toBeVisible();
+      await button(page, 'Undo').click();
+      await expect(page.getByText(/Replace 2 files in menu-back with 4/)).toBeVisible();
+      await button(page, 'Redo').click();
+      await expect(page.getByText(/Replace 4 files in menu-back with 4/)).toBeVisible();
+      await expect(button(page, 'Close image tools')).toBeVisible();
+      await button(page, 'Preview animation').click();
+      await button(page, 'Apply animation').click();
+      await expect(page.getByText(/Replace 8 files in menu-back with 4/)).toBeVisible();
+      await button(page, 'Add to order').click();
+      await button(page, 'Save order (1)').click();
+      await page.evaluate(() => Reflect.get(window, 'emitDrop')());
+      await button(page, 'Save to Toolbox uploads').click();
+      await picker(page, 'Sources').selectOption('upload');
+      await expect(page.getByText('Toolbox upload', { exact: true })).toBeVisible();
+      await button(page, 'Apply replacement').click();
+      await expect(page.getByText(/Replace 1 files in menu-back with 1/)).toBeVisible();
+    },
+  );
+}
+test('structured skin controls synchronize to raw source, scroll direction and undo', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(standalone);
+  await create(page, 'lazer', 'Sync');
+  await button(page, 'skin.ini').click();
+  await button(page, 'Add combo color').click();
+  const source = page.getByLabel('skin.ini source');
+  await expect(source).toHaveValue(/Combo1: 255,119,170/);
+  await page.getByRole('checkbox', { name: 'Cursor spin' }).click();
+  await expect(source).toHaveValue(/CursorRotate: 0/);
+  await button(page, 'Mania lanes').click();
+  await picker(page, 'Scroll direction').selectOption('1');
+  const lane = page.getByLabel('Lane 1 width');
+  await lane.fill('45');
+  await lane.blur();
+  await expect(source).toHaveValue(/ColumnWidth: 44,30,30,30/);
+  await expect(source).toHaveValue(/UpsideDown: 1/);
+  await button(page, 'Undo').click();
+  await expect(source).not.toHaveValue(/ColumnWidth/);
+  await source.fill('[Mania]\nKeys: 4\nColumnWidth: 64,64,64,64\nUpsideDown: 0');
+  await expect(lane).toHaveValue('64');
+  await expect(picker(page, 'Scroll direction')).toHaveValue('0');
+  await button(page, 'Examples').click();
+  await expect(page.getByText('Replay player', { exact: true })).toBeVisible();
+});
+test('linked preview has one transport across Toolbox navigation', async ({ page }) => {
+  await setup(page);
+  await page.goto(embedded + '#skin-studio');
+  await create(page, 'lazer', 'Linked');
+  await button(page, 'Linked windows (0)').click();
+  const opened = page.waitForEvent('popup');
+  await button(page, 'Pop out replay').click();
+  const child = await opened;
+  await expect(child.locator('canvas[aria-label="Linked replay"]')).toBeVisible();
+  await child.getByRole('slider', { name: /Window hitsounds/ }).press('End');
+  await expect(page.getByRole('slider', { name: /Window 1 hitsounds/ })).toHaveValue('1');
+  await button(page, 'Main only').click();
+  await expect(child.getByRole('slider', { name: /Window hitsounds/ })).toHaveValue('0');
+  await button(child, 'Play').click();
+  await expect(button(page, 'Pause preview')).toBeVisible();
+  await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+  await expect(button(child, 'Pause')).toBeVisible();
+  await button(child, 'Pause').click();
+  await page.getByRole('link', { name: 'Open Skin Studio' }).click();
+  await expect(button(page, 'Linked windows (1)')).toBeVisible();
+  await button(page, 'Linked windows (1)').click();
+  await button(page, 'Close window 1').click();
+  await expect(button(page, 'Linked windows (0)')).toBeVisible();
+  const again = page.waitForEvent('popup');
+  await button(page, 'Pop out replay').click();
+  const reopened = await again;
+  await expect(reopened.locator('canvas[aria-label="Linked replay"]')).toBeVisible();
+  await reopened.close();
+  await expect(button(page, 'Linked windows (0)')).toBeVisible();
+});
+
+test('lazer saved layouts carry a custom position to another skin after restart with preview and undo', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(embedded + '#skin-studio');
+  await create(page, 'lazer', 'Recording');
+  const x = page.getByRole('spinbutton', { name: 'X', exact: true });
+  const prior = await x.inputValue();
+  await x.fill('143');
+  await x.blur();
+  await expect(x).toHaveValue('143');
+  await button(page, 'Saved layouts').click();
+  await page.getByLabel('Layout name', { exact: true }).fill('My HUD');
+  await button(page, 'Save layout').click();
+  await expect(page.getByText(/Saved layout “My HUD”/)).toBeVisible();
+  await button(page, 'Saved layouts').click();
+  await page.getByLabel('Layout name', { exact: true }).fill('My HUD');
+  await button(page, 'Save layout').click();
+  await expect(button(page, 'Confirm overwrite')).toBeVisible();
+  await button(page, 'Cancel').click();
+  await page.keyboard.press('Escape');
+  await button(page, 'Switch skin').click();
+  await create(page, 'lazer', 'Second');
+  await page.reload();
+  await expect(x).toHaveValue(prior);
+  await button(page, 'Linked windows (0)').click();
+  const w = await detach(page);
+  await button(page, 'Saved layouts').click();
+  await button(page, 'Preview layout').click();
+  await expect(w.getByText(/Preview only · My HUD/)).toBeVisible();
+  await expect(button(page, 'Undo')).toBeDisabled();
+  await button(page, 'Cancel preview').click();
+  await expect(x).toHaveValue(prior);
+  await button(page, 'Saved layouts').click();
+  await button(page, 'Preview layout').click();
+  await button(page, 'Apply layout').click();
+  await expect(x).toHaveValue('143');
+  await expect(page.getByRole('heading', { name: 'Second', exact: true })).toBeVisible();
+  await expect(w.getByText(/Working preview/)).toBeVisible();
+  await button(page, 'Undo').click();
+  await expect(x).toHaveValue(prior);
+  await button(page, 'Saved layouts').click();
+  await button(page, 'Delete layout').click();
+  await button(page, 'Confirm delete').click();
+  await expect(page.getByText(/No saved layouts/)).toBeVisible();
+});
+test('ten concurrent previews across Toolbox, mixed clients, and one capacity freed on close', async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  await setup(page);
+  await page.goto(embedded + '#skin-studio');
+  await create(page, 'lazer', 'Separate');
+  await button(page, 'Linked windows (0)').click();
+  const children: Page[] = [];
+  for (let i = 0; i < 6; i++) children.push(await detach(page));
+  const stable = children[0]!;
+  await picker(stable, 'Window skin').selectOption('other');
+  await expect(stable.getByText(/Working preview · osu!stable/)).toBeVisible();
+  await picker(stable, 'Preview stage').selectOption('mods');
+  await expect(button(stable, 'Done')).toBeVisible();
+  await expect(picker(children[1]!, 'Preview stage')).toHaveValue('song-select');
+  await button(stable, 'Play').click();
+  await expect(button(stable, 'Pause')).toBeVisible();
+  await button(stable, 'Pause').click();
+  await stable.getByRole('slider', { name: /Seek/ }).press('End');
+  await picker(stable, 'Preview stage').selectOption('hud');
+  await expect(children[1]!.getByRole('slider', { name: /Seek/ })).toHaveValue('1');
+  await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+  await page.getByRole('link', { name: 'Open Replay Viewer' }).click();
+  await button(page, 'Open replay').click();
+  await button(page, 'Linked windows (0)').click();
+  for (let i = 0; i < 4; i++) children.push(await detach(page));
+  await expect(button(page, 'Pop out replay')).toBeDisabled();
+  await expect(page.getByText(/All 10 previews are open/)).toBeVisible();
+  await stable.close();
+  await expect(button(page, 'Pop out replay')).toBeEnabled();
+  children.push(await detach(page));
+  await expect(button(page, 'Pop out replay')).toBeDisabled();
+  for (const child of children) if (!child.isClosed()) await child.close();
+  await expect(button(page, 'Linked windows (0)')).toBeVisible();
+});
+
+test('a stable popout reflects proposals, applied art and undo without leaving the song or Mods screen', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(embedded + '#skin-studio');
+  await create(page, 'stable', 'Live');
+  await button(page, 'Linked windows (0)').click();
+  const pending = page.waitForEvent('popup');
+  await button(page, 'Pop out replay').click();
+  const child = await pending;
+  const stage = picker(child, 'Preview stage');
+  await stage.selectOption('song-select');
+  const target = child.locator('canvas[aria-label="Linked song select"]');
+  await expect(target).toBeVisible();
+  const hit = button(child, 'Interact with preview');
+  const box = await hit.boundingBox();
+  if (!box) throw Error('Missing song select menu');
+  await hit.click({ position: { x: box.height * (355 / 768), y: box.height * 0.93 } });
+  await expect(stage).toHaveValue('mods');
+  await button(child, 'Toggle mod').click();
+  await button(child, 'Reset mods').click();
+  await expect(child.getByText('No mods', { exact: true })).toBeVisible();
+  await button(child, 'Done').click();
+  await expect(stage).toHaveValue('song-select');
+  const sampled = () =>
+    target.evaluate((el: HTMLCanvasElement) => {
+      const ctx = el.getContext('2d')!;
+      return Array.from(
+        ctx.getImageData(Math.round(el.width * 0.061), Math.round(el.height * 0.961), 1, 1).data,
+      ).join(',');
+    });
+  await expect.poll(sampled).not.toBe('0,0,0,0');
+  const before = await sampled();
+  await button(page, 'Element library').click();
+  await page.getByRole('searchbox').first().fill('menu-back');
+  await button(page, 'Preview in linked windows').click();
+  await expect(child.getByText(/Preview only · Sky/)).toBeVisible();
+  await expect.poll(sampled).not.toBe(before);
+  await expect(button(page, 'Undo')).toBeDisabled();
+  await button(page, 'Show working copy').click();
+  await expect.poll(sampled).toBe(before);
+  await button(page, 'Apply replacement').click();
+  await expect.poll(sampled).not.toBe(before);
+  await button(page, 'Undo').click();
+  await expect.poll(sampled).toBe(before);
+  await stage.selectOption('results');
+  const results = child.locator('canvas[aria-label="Linked score results"]');
+  await expect(results).toBeVisible();
+  const grade = () => results.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  const initial = await grade();
+  await picker(child, 'Result grade').selectOption('X');
+  await expect.poll(grade).not.toBe(initial);
+  await stage.selectOption('hud');
+  await expect(child.locator('canvas[aria-label="Linked replay"]')).toBeVisible();
+  await child.close();
+});
+
+async function detach(page: Page) {
+  const pending = page.waitForEvent('popup');
+  await button(page, 'Pop out replay').click();
+  const child = await pending;
+  await expect(child.locator('canvas[aria-label="Linked replay"]')).toBeVisible();
+  return child;
+}
+test('detached Studio and Replay Viewer play, seek, mix and close independently in Toolbox', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(embedded + '#skin-studio');
+  await create(page, 'stable', 'Independent');
+  await page.getByRole('slider', { name: /^Music/ }).press('Home');
+  await button(page, 'Linked windows (0)').click();
+  const studio = await detach(page);
+  await button(studio, 'Play').click();
+  await expect(button(studio, 'Pause')).toBeVisible();
+  await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+  await page.getByRole('link', { name: 'Open Replay Viewer' }).click();
+  await button(page, 'Open replay').click();
+  await button(page, 'Linked windows (0)').click();
+  const viewer = await detach(page);
+  await expect(viewer.getByText(/Afterglow/)).toBeVisible();
+  await expect(studio.getByText(/Prism/)).toBeVisible();
+  await button(viewer, 'Play').click();
+  await expect(button(viewer, 'Pause')).toBeVisible();
+  const seek = (child: Page) => child.getByRole('slider', { name: /Seek/ });
+  const t = Number(await seek(studio).inputValue());
+  await expect.poll(async () => Number(await seek(studio).inputValue())).toBeGreaterThan(t);
+  await button(viewer, 'Pause').click();
+  await seek(viewer).press('End');
+  await expect(seek(viewer)).toHaveValue('1');
+  await expect(button(studio, 'Pause')).toBeVisible();
+  await button(studio, 'Pause').click();
+  await seek(studio).press('Home');
+  await expect(seek(studio)).toHaveValue('0');
+  await expect(seek(viewer)).toHaveValue('1');
+  await picker(studio, 'Window skin').selectOption('builtin:2');
+  await expect(studio.getByText(/Prism · Sunset/)).toBeVisible();
+  await expect(viewer.getByText(/Afterglow · Toolbox Default/)).toBeVisible();
+  await button(page, 'Close window 1').click();
+  await expect.poll(() => viewer.isClosed()).toBe(true);
+  await expect(studio.getByText(/Prism/)).toBeVisible();
+  await button(page, 'Viewer options').click();
+  const music = page.getByRole('slider', { name: /^Music/ });
+  await expect(music).not.toHaveValue('0');
+  await music.press('End');
+  await page.keyboard.press('Escape');
+  await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+  await page.getByRole('link', { name: 'Open Skin Studio' }).click();
+  await expect(page.getByRole('slider', { name: /^Music/ })).toHaveValue('0');
+  await expect(button(page, 'Linked windows (1)')).toBeVisible();
+});
+test('fifth popout controls its own skin and gain with synchronized stages and playback', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(embedded + '#skin-studio');
+  await create(page, 'stable', 'Five');
+  await button(page, 'Linked windows (0)').click();
+  const children: Page[] = [];
+  for (let n = 0; n < 5; n++) children.push(await detach(page));
+  const first = children[0]!,
+    fifth = children[4]!;
+  await picker(fifth, 'Window skin').selectOption('other');
+  await expect(fifth.getByText(/Prism · Sky/)).toBeVisible();
+  await expect(picker(page, 'Window 5 skin')).toHaveValue('other');
+  await expect(picker(first, 'Window skin')).toHaveValue('main');
+  await fifth.getByRole('slider', { name: /Window hitsounds/ }).press('End');
+  await expect(page.getByRole('slider', { name: /Window 5 hitsounds/ })).toHaveValue('1');
+  await expect(first.getByRole('slider', { name: /Window hitsounds/ })).toHaveValue('0');
+  await picker(fifth, 'Preview stage').selectOption('mods');
+  await expect(picker(page, 'Scene')).toHaveValue('mods');
+  await button(fifth, 'Toggle mod').click();
+  await expect(first.getByRole('status').filter({ hasText: 'Hidden' })).toBeVisible();
+  await button(first, 'Done').click();
+  await expect(picker(fifth, 'Preview stage')).toHaveValue('song-select');
+  await picker(first, 'Preview stage').selectOption('results');
+  await picker(fifth, 'Result grade').selectOption('SH');
+  await expect(picker(page, 'Result grade')).toHaveValue('SH');
+  await expect(picker(first, 'Result grade')).toHaveValue('SH');
+  await picker(page, 'Scene').selectOption('hud');
+  await expect(picker(fifth, 'Preview stage')).toHaveValue('hud');
+  await fifth.getByRole('slider', { name: /Seek/ }).press('End');
+  for (const child of children)
+    await expect(child.getByRole('slider', { name: /Seek/ })).toHaveValue('1');
+  await picker(fifth, 'Window skin').selectOption('original');
+  await expect(fifth.getByText(/Working preview · osu!lazer/)).toBeVisible();
+  await expect(picker(fifth, 'Preview stage').locator('option[value="mods"]')).toHaveCount(0);
+  await expect(picker(fifth, 'Preview stage').locator('option[value="results"]')).toHaveCount(0);
+  for (const child of children) await child.close();
+  await expect(button(page, 'Linked windows (0)')).toBeVisible();
 });

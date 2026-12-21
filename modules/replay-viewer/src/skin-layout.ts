@@ -1,5 +1,24 @@
 type Vec = [number, number];
 export type Settings = Record<string, unknown>;
+export const nativeTypefaces = ['Venera', 'Torus', 'Torus (alternate)', 'Inter'] as const;
+export const nativeWeights = {
+  300: 'Light',
+  400: 'Regular',
+  600: 'Semibold',
+  700: 'Bold',
+  900: 'Black',
+} as const;
+
+export function skinFont(face: number, weight: number, size: number): string {
+  const family =
+    [
+      'Venera, "Trebuchet MS", sans-serif',
+      'Torus, "Trebuchet MS", sans-serif',
+      'TorusAlt, Torus, "Trebuchet MS", sans-serif',
+      '"Inter Variable", Inter, sans-serif',
+    ][face] ?? 'system-ui';
+  return weight + ' ' + size + 'px ' + family;
+}
 export type Drawable = {
   name: string;
   anchor: Vec;
@@ -37,6 +56,8 @@ export type LegacySkin = {
   sliderBorder?: string;
   sliderTrack?: string;
   inputOverlayText?: string;
+  songSelectActiveText?: string;
+  songSelectInactiveText?: string;
   scoreFont: string;
   scoreOverlap: number;
   comboFont: string;
@@ -157,7 +178,7 @@ export function readLegacy(ini: string): LegacySkin {
     version: Number.isFinite(version) ? version : 2.7,
     frameRate: rate > 0 && rate <= 240 ? rate : 0,
     hitCircleFont: assetName(general.get('hitcircleprefix') || 'default'),
-    hitCircleOverlap: finite(overlap, -2, 128),
+    hitCircleOverlap: finite(overlap, -2, 512),
     overlayAboveNumber:
       (general.get('hitcircleoverlayabovenumber') ?? general.get('hitcircleoverlayabovenumer')) !==
       '0',
@@ -172,6 +193,8 @@ export function readLegacy(ini: string): LegacySkin {
     sliderBorder: cssColor(general.get('sliderborder')),
     sliderTrack: cssColor(general.get('slidertrackoverride')),
     inputOverlayText: cssColor(general.get('inputoverlaytext')),
+    songSelectActiveText: cssColor(general.get('songselectactivetext')),
+    songSelectInactiveText: cssColor(general.get('songselectinactivetext')),
     scoreFont: assetName(general.get('scoreprefix') || 'score'),
     scoreOverlap: finite(Number(general.get('scoreoverlap') ?? 0), 0, 128),
     comboFont: assetName(general.get('comboprefix') || 'score'),

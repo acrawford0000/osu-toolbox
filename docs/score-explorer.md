@@ -86,3 +86,7 @@ cargo test --release -p score-cache --test library -- --ignored --nocapture
 The fixture command requires a new file path. Open it from both windows. Expect four plays from five stored rows, including Skyline under either client. Search for Yoake, inspect mania judgments, press Escape, then cancel a replacement. Check the source hash and directory contents before and after.
 
 The synthetic benchmark creates a 44,732,416-byte library with 52,113 stable and 20,384 lazer rows. It merges 11,291 aliases to 61,206 plays and separately tests oversize rejection. A Windows release run measured 265–277 ms for three reader passes. The test process peaked around 143.5 MiB of working set, including fixture generation and the rejection test. Input contents, cache state and hardware matter. These figures exclude IPC, WebView parsing, indexing and rendering. They do not measure parity against an installed release.
+
+### Length in score details
+
+The shared beatmap panel reports the no-mod elapsed time from the first playable object to the last playable end across all objects, including holds, spinners and repeated sliders. It excludes audio lead-in and outro, and includes breaks. Missing map data stays unavailable. The cached details lookup uses the existing bounded replay decoder for slider tails without a database migration.

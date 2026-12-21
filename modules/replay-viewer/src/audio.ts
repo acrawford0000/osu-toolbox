@@ -10,7 +10,7 @@ export class Soundtrack {
   private songSource?: MediaElementAudioSourceNode;
   private capture?: MediaStreamAudioDestinationNode;
   private sounds = new Set<AudioScheduledSourceNode>();
-  private drumVoices = [new Set<AudioScheduledSourceNode>(), new Set<AudioScheduledSourceNode>()];
+  private drumVoices = new Map<string, Set<AudioScheduledSourceNode>[]>();
   offset = 0;
   available = false;
   get audio() {
@@ -62,6 +62,27 @@ export class Soundtrack {
     if (force || Math.abs(track.currentTime - desired) > 0.075) track.currentTime = desired;
     if (track.paused) await track.play();
   }
+  private buses = new Map<string, GainNode>();
+  private levels = new Map<string, number>();
+  updateMix(mix: { bus: string; gain: number }[], effects: number) {
+    this.levels = new Map(mix.map((item) => [item.bus, item.gain * effects]));
+    for (const [id, node] of this.buses) node.gain.value = this.levels.get(id) ?? 0;
+  }
+  private bus(id: string) {
+    let node = this.buses.get(id);
+    if (!node) {
+      node = this.audio.createGain();
+      node.gain.value = this.levels.get(id) ?? 1;
+      node.connect(this.gain!);
+      this.buses.set(id, node);
+    }
+    return node;
+  }
+  menu(bus: string, buffer?: AudioBuffer) {
+    if (!buffer || this.sounds.size >= 24) return;
+    void this.audio.resume().catch(() => {});
+    this.hit(bus, buffer, 1, 0);
+  }
   hits(
     hits: Finding[],
     from: number,
@@ -70,6 +91,7 @@ export class Soundtrack {
     volume: number,
     replay: Replay,
     map: Beatmap,
+    bus = 'main',
   ) {
     if (!volume || to - from > 160) return;
     if (replay.mode === 1) {
@@ -77,7 +99,12 @@ export class Soundtrack {
       let i = before(presses, from);
       for (; i < presses.length && presses[i]!.time <= to && this.sounds.size < 24; i++) {
         const press = presses[i]!;
-        const group = this.drumVoices[Number(press.rim)]!;
+        let voices = this.drumVoices.get(bus);
+        if (!voices) {
+          voices = [new Set(), new Set()];
+          this.drumVoices.set(bus, voices);
+        }
+        const group = voices[Number(press.rim)]!;
         if (press.strong) {
           for (const voice of group) voice.stop();
           group.clear();
@@ -88,6 +115,7 @@ export class Soundtrack {
         for (const [layer, name] of drumSampleNames(press).entries()) {
           const clip = drumClip(skin, bank, name);
           this.hit(
+            bus,
             clip,
             clipVolume,
             press.rim ? 1140 + 650 * layer : 150 + 105 * layer,
@@ -111,11 +139,12 @@ export class Soundtrack {
         if (this.sounds.size >= 24) break;
         const name = '-hit' + layer;
         const clip = skin.sounds[bank + name] ?? skin.sounds['normal' + name];
-        if (clip || layer === layers[0]) this.hit(clip, volume, sound & 10 ? 1160 : 760);
+        if (clip || layer === layers[0]) this.hit(bus, clip, volume, sound & 10 ? 1160 : 760);
       }
     }
   }
   private hit(
+    bus: string,
     clip: AudioBuffer | undefined,
     volume: number,
     frequency: number,
@@ -129,8 +158,8 @@ export class Soundtrack {
     if (pan) {
       pan.pan.value = balance;
       gain.connect(pan);
-      pan.connect(this.gain!);
-    } else gain.connect(this.gain!);
+      pan.connect(this.bus(bus));
+    } else gain.connect(this.bus(bus));
     const src = clip ? ctx.createBufferSource() : ctx.createOscillator();
     if ('buffer' in src) {
       src.buffer = clip!;
@@ -146,6 +175,9 @@ export class Soundtrack {
     src.onended = () => {
       this.sounds.delete(src);
       group?.delete(src);
+      if (group)
+        for (const [skin, groups] of this.drumVoices)
+          if (groups.every((set) => set.size === 0)) this.drumVoices.delete(skin);
       src.disconnect();
       gain.disconnect();
       pan?.disconnect();
@@ -157,7 +189,7 @@ export class Soundtrack {
     this.track?.pause();
     for (const src of this.sounds) src.stop();
     this.sounds.clear();
-    for (const group of this.drumVoices) group.clear();
+    this.drumVoices.clear();
   }
   detach() {
     this.silence();

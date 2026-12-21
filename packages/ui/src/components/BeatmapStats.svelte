@@ -6,6 +6,7 @@
     ar: number;
     od: number;
     hp: number;
+    lengthMs?: number | null;
     bpmMin: number | null;
     bpmMax: number | null;
     stars: number | null;
@@ -66,6 +67,14 @@
         {/if}
         {@render stat('OD', number.format(map.od), 'Overall difficulty')}
         {@render stat('HP', number.format(map.hp), 'HP drain rate')}
+        {#if map.lengthMs != null}
+          {@const seconds = Math.floor(map.lengthMs / 1000)}
+          {@render stat(
+            'Length',
+            Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'),
+            'First object to final end, before mods',
+          )}
+        {/if}
         {@render stat('BPM', tempo(map), 'Tempo range in beats per minute')}
         {@render stat('Stars', map.stars?.toFixed(2) ?? '—', 'No-mod star rating', true)}
         {#if !play}

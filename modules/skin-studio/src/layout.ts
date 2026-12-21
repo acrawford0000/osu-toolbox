@@ -43,6 +43,9 @@ export type Layer = {
   opacity: number;
   color: string;
   text: string;
+  font: number;
+  textWeight: number;
+  typography: boolean;
   image?: string;
   scope: LayoutScope;
   fixed: boolean;
@@ -64,6 +67,10 @@ type Placement = {
 
 function scopeFor(mode: number): LayoutScope {
   return modes[mode] ?? 'osu';
+}
+
+function layoutScopes(mode: number, scene: LayoutScene): LayoutScope[] {
+  return scene === 'song-select' || scene === 'results' ? ['global'] : ['global', scopeFor(mode)];
 }
 
 function modeIndex(scope: LayoutScope): number | undefined {
@@ -192,10 +199,11 @@ function saveLayout(
   draws: unknown[],
 ) {
   const key = source(data.entries, scope);
-  const result = {
-    ...data.root,
-    DrawableInfo: { ...data.entries, [key]: draws },
-  };
+  return writeLayout(files, data, { ...data.entries, [key]: draws });
+}
+
+function writeLayout(files: SkinAssets, data: ReturnType<typeof readLayout>, entries: Json) {
+  const result = { ...data.root, DrawableInfo: entries };
   return {
     ...files,
     [data.key]: encodeSkinText(JSON.stringify(result, null, 2) + '\n', files[data.key]),
@@ -248,6 +256,9 @@ export function layers(files: SkinAssets, mode: number, scene: LayoutScene = 'hu
         opacity: clamp(settings.opacity, 1, 0.01, 1),
         color: colorValue(settings.text_colour ?? settings.accent_colour),
         text: string(settings.text),
+        font: clamp(settings.font, 1, 0, 3),
+        textWeight: clamp(settings.text_weight, 400, 300, 900),
+        typography: fontAdjustable.has(name),
         image: string(settings.sprite_name) || undefined,
         fixed: value.UsesFixedAnchor === true,
         movable: name !== 'ArgonResultsFooter',
@@ -263,7 +274,7 @@ export function layers(files: SkinAssets, mode: number, scene: LayoutScene = 'hu
         collect(value.Children, scope, inherited, id + '.', depth + 1, id);
     }
   }
-  for (const scope of ['global', scopeFor(mode)] as const) {
+  for (const scope of layoutScopes(mode, scene)) {
     const dataScope = sequence(files, scene, data.entries, scope);
     collect(dataScope.draws, scope, dataScope.inherited, scope + ':', 0);
   }
@@ -279,6 +290,7 @@ const colorSettings: Record<string, string> = {
   BeatmapAttributeText: 'text_colour',
 };
 const opacitySettings = new Set(['BoxElement', 'SkinnableSprite']);
+const fontAdjustable = new Set(['TextElement', 'BeatmapAttributeText', 'ScoreAttributeText']);
 
 function canResizeWidth(name: string, value: Json): boolean {
   if (name === 'SkinnableSprite' || name.endsWith('Text') || name === 'TextElement') return false;
@@ -337,6 +349,18 @@ function applyPatch(raw: Json, patch: Partial<Layer>): Json {
   const colorName = Object.hasOwn(colorSettings, name) ? colorSettings[name] : undefined;
   if (patch.color !== undefined && colorName) settings[colorName] = colorValue(patch.color);
   if (patch.text !== undefined && name === 'TextElement') settings.text = patch.text.slice(0, 1024);
+  if (fontAdjustable.has(name)) {
+    if (patch.font !== undefined) settings.font = Math.round(clamp(patch.font, 1, 0, 3));
+    if (patch.textWeight !== undefined) {
+      const face = settings.font ?? 1;
+      const weight = patch.textWeight;
+      settings.text_weight = (face === 0 ? [300, 700, 900] : [300, 400, 600, 700]).includes(weight)
+        ? weight
+        : face === 0
+          ? 700
+          : 400;
+    }
+  }
   if (patch.image !== undefined && name === 'SkinnableSprite')
     settings.sprite_name = patch.image.slice(0, 1024);
   if (Object.keys(settings).length > 0 || Object.hasOwn(raw, 'Settings'))
@@ -460,7 +484,7 @@ function layerBranch(draws: unknown[], indices: number[], depth = 0): Json | und
   if (child) return { ...layer, Children: [child] };
 }
 
-function mapSpriteReferences(layer: Json, map: (name: string) => string): Json {
+function mapSpriteReferences(groups: unknown[][], map: (name: string) => string) {
   let count = 0;
   function visit(node: Json, depth: number): Json {
     if (++count > 4096 || depth > 12) throw Error('This layer contains too many nested elements.');
@@ -478,11 +502,11 @@ function mapSpriteReferences(layer: Json, map: (name: string) => string): Json {
       ? { ...result, Children: children }
       : result;
   }
-  return visit(layer, 0);
+  return groups.map((group) => group.map((layer) => (object(layer) ? visit(layer, 0) : layer)));
 }
 
 const spriteSuffix = /\.(?:png|jpe?g|webp)$/i;
-const pathKey = (name: string) => name.replaceAll('\\', '/').toLowerCase();
+const pathKey = (name: string) => name.replaceAll('\\', '/').normalize().toLowerCase();
 const spriteStem = (name: string) => pathKey(name).replace(spriteSuffix, '').replace(/@2x$/i, '');
 
 function spritesByName(files: SkinAssets) {
@@ -504,9 +528,9 @@ function spritesByName(files: SkinAssets) {
   return groups;
 }
 
-function claimedPaths(files: SkinAssets) {
+function claimedPaths(names: Iterable<string>) {
   const paths = new Map<string, { name: string; file: boolean }>();
-  for (const name of Object.keys(files)) {
+  for (const name of names) {
     paths.set(pathKey(name), { name, file: true });
     for (let i = name.indexOf('/'); i !== -1; i = name.indexOf('/', i + 1)) {
       const parent = name.slice(0, i);
@@ -550,13 +574,20 @@ export function copyLayer(
   const { draws } = sequence(files, 'hud', target.entries, scope);
   if (draws.length >= 2048) throw Error('This skin layer contains too many elements.');
 
+  const { merged, copies } = copyDrawables(files, donor, [[layer]]);
+  return saveLayout(merged, target, scope, [...draws, ...copies[0]!]);
+}
+
+// Resolve every scope together so shared sprite families get the same name
+// even if the collision is discovered in the last nested group.
+function copyDrawables(files: SkinAssets, donor: SkinAssets, groups: unknown[][]) {
   const incomingSprites = spritesByName(donor);
   const existingSprites = spritesByName(files);
-  const existingPaths = claimedPaths(files);
+  const existingPaths = claimedPaths(Object.keys(files));
   const assets = new Set<string>();
   const references = new Set<string>();
   let needsFolder = false;
-  mapSpriteReferences(layer, (reference) => {
+  mapSpriteReferences(groups, (reference) => {
     const stem = spriteStem(reference.trim());
     const incoming = incomingSprites.get(stem);
     const existing = existingSprites.get(stem);
@@ -585,21 +616,77 @@ export function copyLayer(
   });
   let prefix = '';
   if (needsFolder) {
-    let suffix = 1;
-    while (existingPaths.has('studio art ' + suffix)) suffix++;
-    prefix = 'Studio Art ' + suffix + '/';
+    for (let suffix = 1; ; suffix++) {
+      prefix = 'Studio Art ' + suffix + '/';
+      if (!existingPaths.has('studio art ' + suffix)) break;
+      // Reapplying the same layout should reuse its isolated art. An extra
+      // animation frame or density in that folder makes it a different family.
+      if (
+        [...assets].every((file) => files[prefix + file] === donor[file]) &&
+        [...references].every((name) =>
+          existingSprites
+            .get(spriteStem(prefix + name.trim()))
+            ?.every((file) => assets.has(file.slice(prefix.length))),
+        )
+      )
+        break;
+    }
   }
+  const copiedPaths = claimedPaths(assets);
   const merged = { ...files };
   for (const file of assets) {
+    if (pathClashes(file, donor[file]!, donor, copiedPaths))
+      throw Error('The source layout contains conflicting image paths. Rename the files first.');
     if ((prefix + file).length > 1024) throw Error('This layer’s image path is too long to copy.');
     merged[prefix + file] = donor[file]!;
   }
-  const layerCopy = prefix
-    ? mapSpriteReferences(layer, (reference) =>
+  const copies = prefix
+    ? mapSpriteReferences(groups, (reference) =>
         references.has(reference) ? prefix + reference.trim().replaceAll('\\', '/') : reference,
       )
-    : layer;
-  return saveLayout(merged, target, scope, [...draws, layerCopy]);
+    : groups;
+  return { merged, copies };
+}
+
+/** Freeze the visible native scopes, including inherited HUD elements, without
+ * carrying over the source skin's metadata, other layouts or unrelated art. */
+export function captureLayout(files: SkinAssets, mode: number, scene: LayoutScene): SkinAssets {
+  if (!modes[mode]) throw Error('Choose a supported game mode.');
+  const data = readLayout(files, scene);
+  const scopes = layoutScopes(mode, scene);
+  const groups = scopes.map((scope) => {
+    const raw = data.entries[source(data.entries, scope)];
+    if (raw !== undefined && !Array.isArray(raw))
+      throw Error('Repair the selected layout before saving a preset.');
+    return sequence(files, scene, data.entries, scope).draws;
+  });
+  if (groups.every((group) => !group.length)) throw Error('Add a layer before saving a layout.');
+  const { merged, copies } = copyDrawables({}, files, groups);
+  const entries = Object.fromEntries(scopes.map((scope, i) => [scope, copies[i]]));
+  const preset = { key: scenes[scene], root: { Version: data.root.Version ?? 1 }, entries };
+  return writeLayout(merged, preset, entries);
+}
+
+/** Replace only the chosen scene's global and applicable mode scopes. */
+export function applyLayout(
+  files: SkinAssets,
+  presetFiles: SkinAssets,
+  mode: number,
+  scene: LayoutScene,
+): SkinAssets {
+  if (!modes[mode]) throw Error('Choose a supported game mode.');
+  const preset = readLayout(presetFiles, scene);
+  const target = readLayout(files, scene);
+  const scopes = layoutScopes(mode, scene);
+  const groups = scopes.map((scope) => {
+    const group = preset.entries[source(preset.entries, scope)];
+    if (!Array.isArray(group)) throw Error('Choose a layout for this scene and game mode.');
+    return group;
+  });
+  const { merged, copies } = copyDrawables(files, presetFiles, groups);
+  const entries = { ...target.entries };
+  for (const [i, scope] of scopes.entries()) entries[source(target.entries, scope)] = copies[i];
+  return writeLayout(merged, target, entries);
 }
 
 /** Preview an absent HUD scope without replacing the draft's implicit layout. */

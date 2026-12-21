@@ -28,7 +28,7 @@ pub use realm::mapsets::{
     Difficulty, Manifest, Mapset, MapsetPreview, NamedFile, manifest, mapset_catalog, mapset_page,
     mapsets,
 };
-pub use realm::skins::{SkinInfo, skin_manifest, skins};
+pub use realm::skins::{SkinInfo, skin_manifest, skin_manifests, skins};
 pub use snapshot::revision;
 use std::path::Path;
 

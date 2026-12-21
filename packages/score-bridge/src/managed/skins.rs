@@ -1,11 +1,13 @@
 //! Read only the assets needed by Replay Viewer from selected and installed skins.
 mod assets;
 mod installed;
+mod mixer;
 mod studio;
 
 use super::{LOCAL_ONLY, PICKER_BUSY, Reply, archive, blocking};
 use assets::{BAD, ENTRIES, Files, LARGE, MAX};
 pub use installed::{InstalledSkin, InstalledSkins};
+pub use mixer::*;
 use std::{collections::BTreeMap, fs, path::Path};
 pub use studio::*;
 use tauri::Window;
@@ -86,7 +88,7 @@ fn unique<T>(entries: impl Iterator<Item = (String, T)>) -> Reply<BTreeMap<Strin
     Ok(into)
 }
 
-fn load_folder(root: &Path) -> Reply<Files> {
+pub(super) fn load_folder(root: &Path) -> Reply<Files> {
     let mut directories = vec![(root.to_path_buf(), String::new())];
     let mut entries = Vec::new();
     let mut visited = 0;

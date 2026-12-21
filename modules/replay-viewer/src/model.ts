@@ -56,6 +56,9 @@ export type Beatmap = {
   objects: HitObject[];
 };
 export type Skin = {
+  client?: 'stable' | 'lazer';
+  proposed?: string;
+  sceneFiles?: SkinFiles;
   installed?: InstalledSkin;
   name: string;
   colors: string[];
@@ -126,7 +129,10 @@ export type InstalledSkin = {
   source: 'stable' | 'lazer';
   author?: string;
 };
-export type DropOffer = { token: number; kind: 'replay' | 'skin' | 'folder'; name: string };
+export type DropOffer =
+  | { token: number; kind: 'replay' | 'skin' | 'folder'; name: string }
+  | { token: number; kind: 'assets'; names: string[] }
+  | { kind: 'unsupported' };
 export type Search = {
   refresh?: boolean;
   collection?: [id: string, revision: string];
@@ -156,6 +162,8 @@ export type MapChoice = {
   installations: string[];
 };
 export type Viewer = {
+  closePopout?: (id: string, session: string) => Promise<void>;
+  popout?: (id: string, session: string) => Promise<void>;
   maps: (filters: Search) => Promise<{ items: MapChoice[]; total: number }>;
   beatmap: (hash: string) => Promise<Beatmap>;
   collections: () => Promise<import('@osu-toolbox/ui').CollectionInfo[]>;
@@ -164,6 +172,7 @@ export type Viewer = {
   cancel: () => Promise<void>;
   drop: (token: number) => Promise<Loaded | null>;
   listen: (callback: (offer: DropOffer) => void) => Promise<() => void>;
+  dropActive: (active: boolean) => Promise<void>;
   discard: (token: number) => Promise<void>;
   skinDrop: (token: number) => Promise<SkinFiles>;
   installed: () => Promise<{ skins: InstalledSkin[]; unavailable: number }>;

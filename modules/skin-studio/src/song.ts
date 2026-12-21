@@ -4,36 +4,54 @@ type Rect = readonly [x: number, y: number, width: number, height: number];
 const tones = {
   text: '#f5f7ff',
   supporting: '#a6b3cd',
-  surface: 'rgba(14, 20, 38, 0.9)',
   subtle: 'rgba(198, 214, 251, 0.12)',
   outline: 'rgba(198, 214, 251, 0.24)',
   dark: '#0d1426',
 };
-const examples = [
-  { title: 'Paper Skies', artist: 'Kinu', diff: 'Beyond', bpm: 172 },
-  { title: 'Moonlit Station', artist: 'Mira', diff: 'Journey', bpm: 138 },
-  { title: 'Northern Signal', artist: 'Jun', diff: 'Radiant', bpm: 198 },
-  { title: 'Glass Gardens', artist: 'Nori', diff: 'Reflection', bpm: 156 },
-];
+import { examples } from './song-data';
+import { drawLazerSong, hitLazerSong } from './lazer-song';
+import { drawStableMods, hitMod, modShortcut } from './stable-mods';
 const modes = ['osu!', 'osu!taiko', 'osu!catch', 'osu!mania'];
 const modeIDs = ['osu', 'taiko', 'fruits', 'mania'];
-const row = (i: number): Rect => [0.52, 0.2 + 0.152 * i, 0.43, 0.124];
-const openButton: Rect = [0.08, 0.715, 0.36, 0.076];
-const modsButton: Rect = [0.7, 0.896, 0.112, 0.068];
-const modeButton: Rect = [0.562, 0.896, 0.128, 0.068];
-const backButton: Rect = [0.046, 0.896, 0.11, 0.068];
-const randomButton: Rect = [0.822, 0.896, 0.117, 0.068];
-const closeModal: Rect = [0.845, 0.164, 0.052, 0.055];
 const loadingPanel: Rect = [0.17, 0.045, 0.66, 0.405];
-const modPanel: Rect = [0.08, 0.137, 0.84, 0.68];
-const modePanel: Rect = [0.51, 0.46, 0.24, 0.412];
-const modeCard = (i: number): Rect => [0.527, 0.477 + 0.098 * i, 0.206, 0.085];
-function modCard(i: number, count: number): Rect {
-  const spacing = 0.54 / Math.max(4, Math.ceil(count / 6));
-  return [0.112 + (i % 6) * 0.13, 0.246 + Math.floor(i / 6) * spacing, 0.118, spacing * 0.8];
+// Stable uses a 768-high skin grid. Full-width textures and the edge-anchored
+// cookie are independent of the SD origin of the control strip.
+function geometry(aspect: number) {
+  const width = Math.max(1024, 768 * aspect);
+  const footer = (x: number, w: number): Rect => [x / width, 678 / 768, w / width, 90 / 768];
+  const cookie = [1 - 62 / width, 1 - 45 / 768] as const;
+  return {
+    width,
+    cookie,
+    back: footer(0, 220),
+    buttons: [footer(224, 92), footer(316, 77), footer(393, 77), footer(470, 77)],
+    mode: (i: number): Rect => [218 / width, 0.727 - i * 0.166, 330 / width, 0.161],
+    options: (i: number): Rect => [0.232, 0.285 + i * 0.104, 0.536, 0.087],
+  };
+}
+const controlsBar = ['mode', 'mods', 'random', 'options'];
+const buttonNames = ['Mode', 'Mods', 'Random', 'Options'];
+const optionNames = ['Manage collections', 'Delete beatmap…', 'Edit beatmap', 'Cancel'];
+const row = (i: number): Rect => [
+  0.492 + Math.min(0.115, 0.012 * i * i),
+  0.457 + i * 0.109,
+  0.53,
+  0.107,
+];
+function songIndex(active: number, distance: number) {
+  return (active + distance + examples.length) % examples.length;
 }
 const loadingDuration = 2500;
-const controls = [
+export type StableMod = {
+  key: string;
+  short: string;
+  title: string;
+  modes?: readonly number[];
+  previewOnly?: boolean;
+};
+
+// The asset inspector also exposes variants that share a slot in stable.
+const controls: readonly StableMod[] = [
   { key: 'nofail', short: 'NF', title: 'No Fail' },
   { key: 'easy', short: 'EZ', title: 'Easy' },
   { key: 'halftime', short: 'HT', title: 'Half Time' },
@@ -49,8 +67,8 @@ const controls = [
   { key: 'relax', short: 'RX', title: 'Relax', modes: [0, 1, 2] },
   { key: 'relax2', short: 'AP', title: 'Autopilot', modes: [0] },
   { key: 'spunout', short: 'SO', title: 'Spun Out', modes: [0] },
-  { key: 'target', short: 'TP', title: 'Target Practice', modes: [0] },
-  { key: 'touchdevice', short: 'TD', title: 'Touch Device', modes: [0] },
+  { key: 'target', short: 'TP', title: 'Target Practice', modes: [0], previewOnly: true },
+  { key: 'touchdevice', short: 'TD', title: 'Touch Device', modes: [0], previewOnly: true },
   { key: 'fadein', short: 'FI', title: 'Fade In', modes: [3] },
   { key: 'random', short: 'RD', title: 'Random', modes: [3] },
   { key: 'mirror', short: 'MR', title: 'Mirror', modes: [3] },
@@ -66,9 +84,12 @@ const controls = [
 const mutuallyExclusive = [
   ['easy', 'hardrock'],
   ['halftime', 'doubletime', 'nightcore'],
-  ['nofail', 'perfect', 'suddendeath'],
+  ['nofail', 'perfect', 'suddendeath', 'relax', 'relax2'],
+  ['suddendeath', 'perfect', 'autoplay', 'cinema'],
+  ['spunout', 'relax2', 'autoplay', 'cinema'],
   ['autoplay', 'cinema', 'relax', 'relax2'],
-  [...Array.from({ length: 9 }, (_, i) => `key${i + 1}`), 'keycoop'],
+  ['hidden', 'fadein'],
+  [...Array.from({ length: 9 }, (_, i) => `key${i + 1}`)],
 ];
 const contains = ([left, top, w, h]: Rect, x: number, y: number) =>
   x >= left && y >= top && x < left + w && y < top + h;
@@ -162,31 +183,66 @@ class Preview {
       ctx.fill();
     }
   }
-  button(area: Rect, image: string, label: string, active = false) {
-    const [x, y, w, h] = area;
-    this.rect(area, active ? this.accent : tones.subtle, active ? this.accent : tones.outline);
-    const interior: Rect = [x + 0.006, y + 0.006, w - 0.012, h - 0.012];
-    const rendered =
-      this.image(image, interior) ||
-      (image.endsWith('-over') && this.image(image.slice(0, -5), interior));
-    if (!rendered)
-      this.text(
-        label,
-        x + 0.013,
-        y + h / 2,
-        0.017,
-        active ? tones.dark : tones.text,
-        650,
-        w - 0.022,
-      );
+  // Native-size art is allowed to extend outside its nominal button. Large
+  // selection-mode and mode-*-small overlays often form the entire footer.
+  native(
+    name: string,
+    x: number,
+    y: number,
+    origin: 'bottom' | 'center' | 'top' = 'bottom',
+    fillWidth = false,
+  ) {
+    const frames = this.skin.animations?.[name];
+    const i = frames?.length
+      ? Math.floor(
+          (Math.max(0, this.now) * (this.skin.legacy?.frameRate || frames.length)) / 1000,
+        ) % frames.length
+      : 0;
+    const image = frames?.[i] ?? this.skin.images[name];
+    if (!image?.naturalWidth || !image.naturalHeight) return false;
+    const density = this.skin.density?.[frames?.length ? name + '-' + i : name] ?? 1;
+    const unit = Math.min(this.w / 1024, this.h / 768) / density;
+    const w = fillWidth ? this.w : image.naturalWidth * unit;
+    const h = image.naturalHeight * unit;
+    this.ctx.drawImage(
+      image,
+      this.w * x - (origin === 'center' ? w / 2 : 0),
+      this.h * y - (origin === 'center' ? h / 2 : origin === 'bottom' ? h : 0),
+      w,
+      h,
+    );
+    return true;
+  }
+  center(
+    value: string,
+    x: number,
+    y: number,
+    size: number,
+    color: string,
+    max = 0.5,
+    weight = 550,
+  ) {
+    const { ctx } = this;
+    ctx.fillStyle = color;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    ctx.font = weight + ' ' + size * this.unit + 'px "Inter Variable",sans-serif';
+    ctx.fillText(value, x * this.w, y * this.h, max * this.w);
   }
 }
-
 /** Fictional stable-inspired skin preview. It neither starts a game nor requires songs on disk. */
 export class SongScene {
   selectedSong = 0;
-  selectedMods = new Set<string>();
-  private panel: 'mods' | 'mode' | null = null;
+  get sampleTitle() {
+    return examples[this.selectedSong]!.title;
+  }
+  private readonly modsByMode = modes.map(() => new Set<string>());
+  get selectedMods() {
+    return this.modsByMode[this.displayedMode]!;
+  }
+  hover?: [number, number];
+  private aspect = 16 / 9;
+  private panel: 'mods' | 'mode' | 'options' | null = null;
   private loadingUntil = -Infinity;
   private displayedMode = 0;
   private modeOverride: number | undefined;
@@ -194,36 +250,132 @@ export class SongScene {
   showHud = true;
   dimBackground = true;
 
-  phase(now: number) {
+  phase(now: number, lazer = false) {
     if (now < this.loadingUntil) return 'loading';
+    if (lazer && this.panel === 'mods') return 'songs';
     return this.panel ?? 'songs';
   }
   open(now: number) {
     this.panel = null;
     this.loadingUntil = now + loadingDuration;
   }
-  mods() {
+  private setMode(mode: number) {
+    if (mode !== this.inputMode) {
+      this.inputMode = mode;
+      this.modeOverride = undefined;
+    }
+    this.displayedMode = this.modeOverride ?? (modeIDs[mode] ? mode : 0);
+  }
+  showMods(mode?: number, lazer = false): 'select-expand' | undefined {
+    if (lazer) return;
+    if (mode !== undefined) {
+      this.modeOverride = undefined;
+      this.setMode(mode);
+    }
+    const open = this.panel === 'mods';
     this.loadingUntil = -Infinity;
-    this.panel = this.panel === 'mods' ? null : 'mods';
+    this.panel = 'mods';
+    if (!open) return 'select-expand';
+  }
+  mods(lazer = false): 'select-expand' | 'menuback' | undefined {
+    if (lazer) return;
+    if (this.panel !== 'mods') return this.showMods();
+    this.close();
+    return 'menuback';
   }
   close() {
     this.panel = null;
     this.loadingUntil = -Infinity;
   }
-  availableMods() {
-    return modesMods[this.displayedMode]!;
+  availableMods(lazer = false) {
+    return lazer ? [] : modesMods[this.displayedMode]!;
   }
-  toggleMod(key: string): 'check-on' | 'check-off' | undefined {
-    if (!this.availableMods().some((mod) => mod.key === key)) return;
+  resetMods(lazer = false): 'check-off' | undefined {
+    if (lazer || !this.selectedMods.size) return;
+    this.selectedMods.clear();
+    return 'check-off';
+  }
+  replaceMods(value: string) {
+    this.selectedMods.clear();
+    for (const key of value.split(',')) {
+      if (key && !this.selectedMods.has(key)) this.toggleMod(key);
+    }
+  }
+  toggleMod(key: string, lazer = false): 'check-on' | 'check-off' | undefined {
+    if (!this.availableMods(lazer).some((mod) => mod.key === key && !mod.previewOnly)) return;
     if (this.selectedMods.delete(key)) return 'check-off';
     for (const group of mutuallyExclusive) {
       if (group.includes(key)) for (const id of group) this.selectedMods.delete(id);
     }
+    if (this.displayedMode === 3 && ['fadein', 'hidden', 'flashlight'].includes(key)) {
+      this.selectedMods.delete('hidden');
+      this.selectedMods.delete('fadein');
+      this.selectedMods.delete('flashlight');
+    }
     this.selectedMods.add(key);
     return 'check-on';
   }
-  click(x: number, y: number, now: number): string | undefined {
-    const phase = this.phase(now);
+  private act(key: string | undefined) {
+    if (!key) return;
+    if (key === 'close') {
+      this.close();
+      return 'menuback';
+    }
+    if (key === 'reset') return this.resetMods();
+    return this.toggleMod(key);
+  }
+  shortcut(e: KeyboardEvent) {
+    if (
+      e.defaultPrevented ||
+      e.isComposing ||
+      e.repeat ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey ||
+      document.querySelector('[role="dialog"]') ||
+      (e.target instanceof Element &&
+        e.target.closest('select,input,textarea,[contenteditable=true]'))
+    )
+      return;
+    const key = e.key.toLowerCase();
+    const action =
+      this.panel === 'mods' ? modShortcut(e.key, this.displayedMode, this.selectedMods) : undefined;
+    if (!action && !['f1', 'f2', 'f3'].includes(key) && !(key === 'escape' && this.panel)) return;
+    e.preventDefault();
+    if (action) return this.act(action);
+    if (key === 'f1') return this.mods();
+    if (key === 'escape') return this.act('close');
+    if (key === 'f2') return this.random(e.shiftKey ? -1 : 1);
+    this.panel = 'options';
+    return 'select-expand';
+  }
+  private random(step: number) {
+    this.selectedSong = songIndex(this.selectedSong, step);
+    this.close();
+    return 'select-difficulty';
+  }
+  click(x: number, y: number, now: number, lazer = false): string | undefined {
+    if (lazer) {
+      if (this.phase(now, true) === 'loading') {
+        this.close();
+        return 'menuback';
+      }
+      const hit = hitLazerSong(x, y, this.selectedSong, this.aspect);
+      if (hit === 'open') {
+        this.open(now);
+        return 'select-expand';
+      }
+      if (hit === 'back') {
+        this.selectedSong = 0;
+        return 'menuback';
+      }
+      if (typeof hit === 'number') {
+        this.selectedSong = hit;
+        return 'select-difficulty';
+      }
+      return;
+    }
+    const phase = this.phase(now, lazer);
     if (phase === 'loading') {
       if (!contains(loadingPanel, x, y)) {
         this.close();
@@ -234,211 +386,447 @@ export class SongScene {
       else return;
       return (y < 0.335 ? this.dimBackground : this.showHud) ? 'check-on' : 'check-off';
     }
-    if (phase === 'mods') {
-      if (!contains(modPanel, x, y) || contains(closeModal, x, y)) {
-        this.close();
-        return 'menuback';
-      }
-      const options = this.availableMods();
-      const index = options.findIndex((_, i) => contains(modCard(i, options.length), x, y));
-      if (index === -1) return;
-      return this.toggleMod(options[index]!.key);
+    const g = geometry(this.aspect);
+    if (phase === 'mods')
+      return this.act(hitMod(x, y, this.aspect, this.displayedMode, this.selectedMods));
+    if (phase === 'options') {
+      this.close();
+      return optionNames.some((_, i) => contains(g.options(i), x, y))
+        ? 'click-short-confirm'
+        : 'menuback';
     }
     if (phase === 'mode') {
-      const mode = modes.findIndex((_, i) => contains(modeCard(i), x, y));
-      if (mode !== -1) this.modeOverride = mode;
+      const mode = modes.findIndex((_, i) => contains(g.mode(i), x, y));
+      if (mode !== -1) {
+        this.modeOverride = mode;
+        this.setMode(this.inputMode);
+      }
       this.close();
       return mode === -1 ? 'menuback' : 'click-short-confirm';
     }
-    if (contains(modsButton, x, y)) {
-      this.mods();
-      return 'select-expand';
-    }
-    if (contains(modeButton, x, y)) {
-      this.panel = 'mode';
-      return 'select-expand';
-    }
-    if (contains(randomButton, x, y)) {
-      this.selectedSong = (this.selectedSong + 1) % examples.length;
-      return 'select-difficulty';
-    }
-    if (contains(backButton, x, y)) {
+    if (contains(g.back, x, y)) {
       this.selectedSong = 0;
       return 'menuback';
     }
-    const found = examples.findIndex((_, i) => contains(row(i), x, y));
-    if (found !== -1) this.selectedSong = found;
-    if (found !== -1 || contains(openButton, x, y)) {
+    switch (g.buttons.findIndex((b) => contains(b, x, y))) {
+      case 0:
+        this.panel = 'mode';
+        return 'select-expand';
+      case 1:
+        return this.mods();
+      case 2:
+        return this.random(1);
+      case 3:
+        this.panel = 'options';
+        return 'select-expand';
+    }
+    if (Math.hypot((x - g.cookie[0]) * g.width, (y - g.cookie[1]) * 768) < 105) {
       this.open(now);
       return 'select-expand';
     }
+    if (y > 0.183 && y < 0.884) {
+      for (let i = -3; i <= 3; i++)
+        if (contains(row(i), x, y)) {
+          if (i === 0) {
+            this.open(now);
+            return 'select-expand';
+          }
+          this.selectedSong = songIndex(this.selectedSong, i);
+          return 'select-difficulty';
+        }
+    }
   }
-  draw(ctx: CanvasRenderingContext2D, skin: Skin, mode: number, now: number) {
+  draw(ctx: CanvasRenderingContext2D, skin: Skin, mode: number, now: number, lazer = false) {
     if (!ctx.canvas.width || !ctx.canvas.height) return;
-    if (mode !== this.inputMode) {
-      this.inputMode = mode;
-      this.modeOverride = undefined;
-    }
-    this.displayedMode = this.modeOverride ?? (modeIDs[mode] ? mode : 0);
-    const scene = new Preview(ctx, skin, now);
+    this.setMode(mode);
+    this.aspect = ctx.canvas.width / ctx.canvas.height;
     ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    this.backdrop(scene);
-    this.songs(scene);
-    switch (this.phase(now)) {
-      case 'mods':
-        this.paintMods(scene);
-        break;
-      case 'mode':
-        this.paintModes(scene);
-        break;
-      case 'loading':
-        this.paintLoading(scene);
-        break;
+    try {
+      if (lazer) {
+        ctx.setTransform(ctx.canvas.width, 0, 0, ctx.canvas.height, 0, 0);
+        drawLazerSong(ctx, skin, now, mode, this.selectedSong, this.phase(now, true) === 'loading');
+        return;
+      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      const scene = new Preview(ctx, skin, now);
+      this.base(scene);
+      this.bars(scene);
+      switch (this.phase(now)) {
+        case 'mods':
+          drawStableMods(
+            ctx,
+            skin,
+            this.displayedMode,
+            this.selectedMods,
+            this.availableMods(),
+            this.hover,
+          );
+          break;
+        case 'mode':
+          this.paintModes(scene);
+          break;
+        case 'loading':
+          this.paintLoading(scene);
+          break;
+        case 'options':
+          this.options(scene);
+          break;
+      }
+    } finally {
+      ctx.restore();
     }
-    ctx.restore();
+  }
+  // The ranking list and song cards are stationary. Cache only the latest
+  // frame per canvas, and keep the pulse and animated skin controls live.
+  private backgrounds = new WeakMap<
+    HTMLCanvasElement,
+    { bitmap: HTMLCanvasElement; skin: Skin; key: string }
+  >();
+  private base(p: Preview) {
+    const canvas = p.ctx.canvas;
+    const key = [p.w, p.h, this.selectedSong, this.dimBackground, ...this.selectedMods].join('/');
+    const cached = this.backgrounds.get(canvas);
+    if (cached?.key === key && cached.skin === p.skin) {
+      p.ctx.drawImage(cached.bitmap, 0, 0);
+      return;
+    }
+    if (!canvas.ownerDocument || p.w * p.h > 3_000_000) {
+      this.backdrop(p);
+      this.songs(p);
+      return;
+    }
+    const bitmap = cached?.bitmap ?? canvas.ownerDocument.createElement('canvas');
+    bitmap.width = p.w;
+    bitmap.height = p.h;
+    const bg = bitmap.getContext('2d');
+    if (!bg) {
+      this.backdrop(p);
+      this.songs(p);
+      return;
+    }
+    const preview = new Preview(bg, p.skin, p.now);
+    this.backdrop(preview);
+    this.songs(preview);
+    this.backgrounds.set(canvas, { bitmap, skin: p.skin, key });
+    p.ctx.drawImage(bitmap, 0, 0);
   }
   private backdrop(p: Preview) {
-    const gradient = p.ctx.createLinearGradient(0, 0, p.w, p.h);
-    gradient.addColorStop(0, '#162744');
-    gradient.addColorStop(0.56, '#281c42');
-    gradient.addColorStop(1, '#101726');
-    p.ctx.fillStyle = gradient;
-    p.ctx.fillRect(0, 0, p.w, p.h);
-    const withBackground = p.image(
-      'menu-background',
-      [0, 0, 1, 1],
-      'cover',
-      this.dimBackground ? 0.38 : 0.85,
-    );
-    if (!withBackground) {
-      // A quiet, original constellation behind the fictional song list.
-      for (let i = 0; i < 21; i++)
+    const { ctx, w, h } = p;
+    const gradient = ctx.createLinearGradient(0, 0, w * 0.34, h);
+    gradient.addColorStop(0, '#172640');
+    gradient.addColorStop(0.46, '#805689');
+    gradient.addColorStop(0.65, '#ed9980');
+    gradient.addColorStop(1, '#202038');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, w, h);
+    if (!p.image('menu-background', [0, 0, 1, 1], 'cover', 0.83)) {
+      p.circle(0.375, 0.539, 0.046, '#ffdfb6');
+      for (let j = 0; j < 3; j++) {
+        ctx.fillStyle = ['#764967', '#513654', '#292343'][j]!;
+        ctx.beginPath();
+        ctx.moveTo(0, h);
+        for (let i = 0; i < 45; i++)
+          ctx.lineTo(
+            (i * w) / 44,
+            h *
+              (0.57 +
+                j * 0.088 -
+                0.055 * Math.sin(i * 0.58 + j * 4) -
+                0.021 * Math.cos(i * 1.33 + j * 0.82)),
+          );
+        ctx.lineTo(w, h);
+        ctx.fill();
+      }
+      for (let i = 0; i < 39; i++)
         p.circle(
-          0.02 + ((i * 31) % 97) / 100,
-          0.16 + ((i * 13) % 63) / 100,
-          i % 4 === 0 ? 0.0018 : 0.0009,
-          tones.outline,
+          ((i * 71) % 97) / 100,
+          0.16 + ((i * 47) % 31) / 100,
+          0.00045 + (i % 5) * 0.00016,
+          '#ffffff80',
         );
-      p.circle(0.26, 0.49, 0.235, tones.subtle, 0.001);
-      p.circle(0.26, 0.49, 0.275, tones.subtle, 0.001);
     }
-    p.rect([0, 0, 1, 0.145], tones.surface, undefined, 0);
-    p.rect([0, 0.862, 1, 0.138], tones.surface, undefined, 0);
-    p.image('songselect-top', [0, 0, 1, 0.145], 'cover', 0.75);
-    p.image('songselect-bottom', [0, 0.862, 1, 0.138], 'cover', 0.75);
-    p.text('Song selection', 0.046, 0.06, 0.031, tones.text, 700);
-    p.text('Studio preview', 0.046, 0.108, 0.017, tones.supporting);
-    const mode = this.displayedMode;
-    const logo = 'mode-' + modeIDs[mode];
-    p.image('selection-tab', [0.73, 0.03, 0.226, 0.085]);
-    p.text(modes[mode]!, 0.84, 0.077, 0.019, tones.text, 700, 0.105);
-    p.image(logo + '-small', [0.762, 0.043, 0.063, 0.067]);
-    const beat = 60_000 / examples[this.selectedSong]!.bpm;
-    const pulse = 1 + 0.1 * Math.pow(1 - (Math.max(0, p.now) % beat) / beat, 3);
-    p.circle(0.972, 0.93, 0.022 * pulse, p.accent, 0.002);
-    p.circle(0.972, 0.93, 0.0165 * pulse, tones.subtle);
-    const radius = (0.042 * p.unit * pulse) / p.w;
-    const height = (0.042 * p.unit * pulse) / p.h;
-    if (!p.image(logo, [0.972 - radius / 2, 0.93 - height / 2, radius, height])) {
-      p.circle(0.972, 0.93, 0.011 * pulse, p.accent, 0.0015);
-      p.circle(0.972, 0.93, 0.004 * pulse, p.accent);
-    }
+    p.rect([0, 0, 1, 1], this.dimBackground ? '#07081b47' : '#0d132416', undefined, 0);
   }
   private songs(p: Preview) {
-    const selected = examples[this.selectedSong]!;
-    p.text('PRACTICE ROOM', 0.08, 0.385, 0.015, p.accent, 650);
-    p.text(selected.title, 0.08, 0.475, 0.054, tones.text, 720, 0.4);
-    p.text(
-      `${selected.artist}  ·  ${selected.diff}`,
-      0.08,
-      0.553,
-      0.022,
-      tones.supporting,
-      500,
-      0.4,
-    );
-    p.text(
-      `${selected.bpm} BPM  ·  Fictional difficulty`,
-      0.08,
-      0.622,
-      0.017,
-      tones.supporting,
-      500,
-      0.4,
-    );
-    p.button(openButton, 'button-middle', 'Open sample song', true);
-    for (let i = 0; i < examples.length; i++) {
-      const song = examples[i]!;
-      const area = row(i);
-      const [, y] = area;
-      const current = i === this.selectedSong;
-      p.rect(
-        area,
-        current ? 'rgba(239, 151, 223, 0.20)' : tones.surface,
-        current ? p.accent : tones.outline,
-      );
-      p.image('menu-button-background', area, 'cover', current ? 0.76 : 0.47);
-      p.rect([0.522, y + 0.018, 0.004, 0.088], current ? p.accent : tones.outline);
-      p.text(song.title, 0.547, y + 0.039, 0.024, tones.text, 660, 0.3);
-      p.text(
-        `${song.artist} · ${song.diff} · ${song.bpm} BPM`,
-        0.547,
-        y + 0.087,
-        0.016,
-        tones.supporting,
-        500,
-        0.34,
-      );
-      p.image('star', [0.899, y + 0.027, 0.028, 0.032]);
-    }
-    p.button(backButton, 'menu-back', 'Back');
-    p.button(modeButton, this.panel === 'mode' ? 'selection-mode-over' : 'selection-mode', 'Mode');
-    p.button(modsButton, this.panel === 'mods' ? 'selection-mods-over' : 'selection-mods', 'Mods');
-    p.button(randomButton, 'selection-random', 'Next sample');
-  }
-  private paintMods(p: Preview) {
-    p.rect([0, 0, 1, 1], 'rgba(9, 12, 24, 0.64)', undefined, 0);
-    p.rect(modPanel, tones.dark, tones.outline);
-    p.text('Game modifiers', 0.114, 0.195, 0.03, tones.text, 710);
-    p.button(closeModal, '', '×');
-    const options = this.availableMods();
-    options.forEach((mod, i) => {
-      const area = modCard(i, options.length);
-      const [x, y, w, h] = area;
-      const active = this.selectedMods.has(mod.key);
-      p.rect(
-        area,
-        active ? 'rgba(235, 144, 217, 0.2)' : tones.surface,
-        active ? p.accent : tones.outline,
-      );
-      if (!p.image('selection-mod-' + mod.key, [x + 0.01, y + 0.004, w - 0.02, h * 0.69])) {
-        p.text(
-          mod.short,
-          x + 0.015,
-          y + 0.038,
-          0.024,
-          active ? p.accent : tones.text,
-          730,
-          w - 0.03,
+    const { ctx, w, h } = p;
+    // Stable keeps local ranking on the left, separate from the map carousel.
+    p.rect([0.008, 0.19, 0.256, 0.051], '#15121cda', undefined, 0.003);
+    p.text('Local Ranking', 0.018, 0.215, 0.015, tones.text, 510, 0.21);
+    p.text('▾', 0.241, 0.214, 0.015);
+    const players = ['You', 'Nori', 'Kai', 'Rin', 'Sky'];
+    for (let i = 0; i < players.length; i++) {
+      const y = 0.252 + i * 0.104;
+      p.rect([0.003, y, 0.267, 0.098], i === 0 ? '#573f59dc' : '#1b1622bf', '#d7c7d12d', 0.004);
+      const rank = ['s', 'a', 'a', 'b', 'c'][i]!;
+      if (!p.image('ranking-' + rank + '-small', [0.009, y + 0.018, 0.043, 0.062]))
+        p.center(
+          rank.toUpperCase(),
+          0.03,
+          y + 0.047,
+          0.028,
+          ['#f9d348', '#90f576', '#90f576', '#7bb8ff', '#ff99cc'][i]!,
+          0.036,
+          800,
         );
+      p.text(players[i]!, 0.059, y + 0.023, 0.016, '#fff', 650, 0.103);
+      p.text(
+        (5934072 - i * 712190).toLocaleString('en-US') + ' (' + (826 - i * 103) + 'x)',
+        0.06,
+        y + 0.054,
+        0.012,
+        '#ddd9e8',
+        500,
+        0.152,
+      );
+      p.text(
+        i === 0 ? 'Personal best' : i + 1 + ' days ago',
+        0.06,
+        y + 0.079,
+        0.0105,
+        '#adabb7',
+        480,
+        0.124,
+      );
+      p.text((99.26 - i * 3.65).toFixed(2) + '%', 0.201, y + 0.079, 0.011, '#eee9f2', 550, 0.063);
+      p.center('#' + (i + 1), 0.234, y + 0.035, 0.03, '#ffffff2b', 0.068);
+    }
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0.178 * h, w, h * 0.708);
+    ctx.clip();
+    for (let i = -3; i <= 3; i++) {
+      const index = songIndex(this.selectedSong, i),
+        song = examples[index]!;
+      const [x, y, rw, rh] = row(i),
+        current = i === 0;
+      const color = current ? '#fff' : i === -1 ? '#e9769b' : '#5360a4';
+      const custom = p.image('menu-button-background', [x, y, rw, rh], 'cover', current ? 1 : 0.74);
+      if (!custom) p.rect([x, y, rw, rh], color, current ? '#fff' : '#ffffff8c', 0.007);
+      const thumb = Math.min(0.094, 0.148 / this.aspect);
+      const palette = [
+        '#cd859d',
+        '#719bb7',
+        '#77629f',
+        '#dd9166',
+        '#7b90c4',
+        '#ab8793',
+        '#cdd387',
+        '#4b948a',
+      ];
+      p.rect([x + 0.007, y + 0.004, thumb, rh - 0.008], palette[index]!, undefined, 0.002);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect((x + 0.007) * w, (y + 0.004) * h, thumb * w, (rh - 0.008) * h);
+      ctx.clip();
+      p.circle(x + thumb * 0.48, y + 0.079, 0.035, '#35225173');
+      p.circle(x + thumb * 0.8, y + 0.039, 0.013, '#fff2c2cb');
+      ctx.restore();
+      const left = x + thumb + 0.015;
+      const ink = current
+        ? (p.skin.legacy?.songSelectActiveText ?? (custom ? '#fff' : '#222637'))
+        : (p.skin.legacy?.songSelectInactiveText ?? '#fff');
+      p.text(song.title, left, y + 0.021, 0.019, ink, 590, 0.27);
+      p.text(song.artist + '  //  ' + song.diff, left, y + 0.052, 0.0134, ink, 540, 0.27);
+      for (let k = 0; k < (current ? 6 : 3 + (index % 4)); k++) {
+        const sx = left + k * 0.014;
+        if (!p.image('star', [sx, y + 0.07, 0.013, 0.025]))
+          p.text('★', sx, y + 0.082, 0.013, current ? '#e3a940' : '#fdde83');
       }
-      p.text(mod.title, x + 0.013, y + h * 0.805, 0.013, tones.supporting, 570, w - 0.026);
+    }
+    ctx.restore();
+    p.rect([0.466, 0.137, 0.534, 0.059], '#0b0916ef', undefined, 0);
+    p.text('Search:', 0.475, 0.161, 0.017, '#ffe366', 600);
+    p.text('Type to search!', 0.56, 0.161, 0.016);
+    p.text('Press F5 to refresh the beatmap list', 0.475, 0.187, 0.0095, '#d2ccd9');
+
+    if (this.selectedMods.size) {
+      let n = 0;
+      for (const name of this.selectedMods) {
+        const x = 0.87 - n++ * 0.04;
+        if (!p.image('selection-mod-' + name, [x, 0.801, 0.042, 0.07]))
+          p.center(
+            controls.find((mod) => mod.key === name)?.short ?? name,
+            x + 0.02,
+            0.84,
+            0.015,
+            '#fff',
+            0.043,
+            740,
+          );
+      }
+    }
+  }
+  private bars(p: Preview) {
+    const active = examples[this.selectedSong]!,
+      g = geometry(this.aspect);
+    const { w } = p;
+    const logo = 'mode-' + modeIDs[this.displayedMode];
+    const over = (bounds: Rect) => !!this.hover && contains(bounds, this.hover[0], this.hover[1]);
+    if (!p.native('songselect-top', 0, 0, 'top')) {
+      p.rect([0, 0, 1, 0.137], '#10101be8', undefined, 0);
+      p.rect([0, 0.134, 1, 0.003], '#ffffff49', undefined, 0);
+    }
+    // Header art can bake in the full group/sort strip. Don't stamp a
+    // second stock strip over a custom one. The live map fields stay visible.
+    p.text(
+      active.artist + ' - ' + active.title + ' [' + active.diff + ']',
+      0.009,
+      0.024,
+      0.021,
+      'white',
+      620,
+      0.46,
+    );
+    p.text('Mapped by Nori', 0.01, 0.058, 0.0138, '#fff', 530);
+    p.text(
+      'Length: 03:16   BPM: ' + active.bpm + '   Objects: 826',
+      0.01,
+      0.084,
+      0.0126,
+      '#eeeafd',
+      480,
+      0.344,
+    );
+    p.text('CS:4  AR:9  OD:8  HP:6   ★ 5.62', 0.01, 0.109, 0.0124, '#ffcc67', 520, 0.334);
+    if (!p.skin.images['songselect-top']) {
+      p.text(modes[this.displayedMode]!, 0.353, 0.109, 0.012, '#d4d2ed', 550, 0.096);
+      for (const [i, label] of ['Group', 'Sort'].entries()) {
+        const x = 0.53 + i * 0.238;
+        p.text(label, x, 0.029, 0.0125, '#fff', 500, 0.064);
+        p.rect([x + 0.061, 0.009, 0.153, 0.045], '#0d0b16d9', '#ffffff57', 0.003);
+        p.text(i ? 'By Artist' : 'No Grouping', x + 0.067, 0.031, 0.013, '#fff', 500, 0.123);
+        p.text('▾', x + 0.195, 0.031, 0.012);
+      }
+    }
+    if (!p.skin.images['songselect-top'] || p.skin.images['selection-tab'])
+      for (const [i, label] of [
+        'Recently Played',
+        'Collections',
+        'Unplayed',
+        'Ranked',
+        'All',
+      ].entries()) {
+        const x = 0.486 + i * 0.103,
+          area: Rect = [x, 0.075, 0.103, 0.06];
+        if (!p.image('selection-tab', area, 'contain', i === 4 ? 1 : 0.75))
+          p.rect(area, i === 4 ? '#ea6494' : '#ffffff20', undefined, 0.004);
+        p.center(label, x + 0.051, 0.105, 0.012, '#fff', 0.09, 560);
+      }
+    if (!p.skin.images['songselect-bottom'])
+      p.rect([0, 0.884, 1, 0.116], '#15111fe8', undefined, 0);
+    // Preview the pulse first. Oversized skin artwork can mask or decorate
+    // the cookie just as it does in stable.
+    const [cx, cy] = g.cookie;
+    const beat = ((p.now * active.bpm) / 60000) % 1;
+    const pulse = 1 + 0.065 * Math.pow(1 - beat, 3);
+    const radius = ((101 * w) / g.width / p.unit) * pulse;
+    p.circle(cx, cy, radius * 1.17, '#ffffff2c');
+    p.circle(cx, cy, radius, '#fff');
+    p.circle(cx, cy, radius * 0.91, '#ec68a2');
+    p.circle(cx - 0.018, cy - 0.027, radius * 0.53, '#ffc1df40');
+    p.center('osu!', cx - 0.003, cy, 0.041 * pulse, '#fff', 0.097, 820);
+    p.native('songselect-bottom', 0, 1, 'bottom', true);
+    const avatar = Math.min(0.1, 0.098 / this.aspect);
+    const cardX = Math.max(0.458, 560 / g.width),
+      cardW = Math.min(0.849 - cardX, 322 / g.width);
+    p.rect([cardX, 0.901, cardW, 0.099], '#191421dc', undefined, 0.002);
+    p.rect([cardX, 0.901, avatar, 0.099], '#795f89', undefined, 0.002);
+    p.circle(cardX + avatar / 2, 0.934, 0.012, '#ffdbea');
+    p.circle(cardX + avatar / 2, 0.999, 0.021, '#ffdbea');
+    const tx = cardX + avatar + 0.006;
+    p.text('You', tx, 0.915, 0.015, '#fff', 650, cardW - avatar - 0.012);
+    p.text('Performance: 6,412pp', tx, 0.942, 0.0106, '#ece4ef', 480, cardW - avatar - 0.012);
+    p.text('Accuracy: 98.42%', tx, 0.963, 0.0106, '#ece4ef', 480, cardW - avatar - 0.012);
+    p.text('Lv100', tx, 0.985, 0.0109, 'white', 560, 0.037);
+    p.rect(
+      [tx + 0.044, 0.981, Math.max(0.005, cardW - avatar - 0.06), 0.008],
+      '#5b4c5e',
+      undefined,
+      0.002,
+    );
+    p.rect(
+      [tx + 0.044, 0.981, Math.max(0.005, cardW - avatar - 0.06) * 0.68, 0.008],
+      '#f8be58',
+      undefined,
+      0.002,
+    );
+    p.center('#12,345', cardX + cardW * 0.802, 0.915, 0.015, '#dad1dfa6', cardW * 0.353, 680);
+    if (!p.native('menu-back', 0, 1)) {
+      p.rect(
+        [-0.02, 0.895, g.back[2] + 0.009, 0.127],
+        over(g.back) ? '#f188ac' : '#d54879',
+        undefined,
+        0.024,
+      );
+      p.center('‹  Back', g.back[2] * 0.46, 0.947, 0.024, '#fff', g.back[2] * 0.88, 650);
+    }
+    g.buttons.forEach((area, i) => {
+      const [x, y, bw, bh] = area,
+        name = 'selection-' + controlsBar[i];
+      const active = over(area);
+      const base = p.native(name, x, 1);
+      const highlighted = active && p.native(name + '-over', x, 1);
+      if (!base && !highlighted) {
+        p.rect(
+          [x + 0.001, y + 0.003, bw - 0.002, bh],
+          active ? '#b24e79' : '#f2eaf11a',
+          '#ffffff47',
+          0.004,
+        );
+        p.center(buttonNames[i]!, x + bw / 2, y + 0.082, 0.012, '#fff', bw * 0.96, 580);
+        if (i > 0)
+          p.center(
+            ['', 'F1', 'F2', 'F3'][i]!,
+            x + bw / 2,
+            y + 0.033,
+            0.016,
+            '#ffbbd7',
+            bw * 0.86,
+            750,
+          );
+      }
     });
+    const modeX = 270 / g.width;
+    if (!p.native(logo + '-small', modeX, 0.921, 'center') && !p.skin.images['selection-mode'])
+      p.circle(modeX, 0.921, 0.009, '#fff', 0.002);
+    if (this.hover) {
+      const index = g.buttons.findIndex(over);
+      if (index >= 0) {
+        const txt = [
+          'Change game mode',
+          'Game modifiers (F1)',
+          'Random beatmap (F2)',
+          'Beatmap options (F3)',
+        ][index]!;
+        p.rect([this.hover[0], 0.82, 0.205, 0.05], tones.dark);
+        p.text(txt, this.hover[0] + 0.008, 0.845, 0.012, 'white', 500, 0.19);
+      }
+    }
   }
   private paintModes(p: Preview) {
-    p.rect(modePanel, tones.dark, tones.outline);
-    modes.forEach((label, mode) => {
-      const area = modeCard(mode);
-      const [x, y, w, h] = area;
-      p.rect(
-        area,
-        mode === this.displayedMode ? 'rgba(235, 144, 217, 0.2)' : tones.surface,
-        tones.outline,
-      );
-      p.image(`mode-${modeIDs[mode]}-med`, [x + 0.007, y + 0.009, 0.052, h - 0.018]);
-      p.text(label, x + 0.065, y + h / 2, 0.017, tones.text, 620, w - 0.08);
+    const g = geometry(this.aspect);
+    p.rect([0, 0, 1, 0.884], '#06050ddc', undefined, 0);
+    modes.forEach((label, i) => {
+      const area = g.mode(i),
+        [x, y, w, h] = area;
+      if (this.hover && contains(area, ...this.hover)) p.rect(area, '#ffffff25');
+      const image = 'mode-' + modeIDs[i] + '-med';
+      if (!p.image(image, [x, y, w * 0.35, h])) {
+        p.circle(x + 0.16 * w, y + h / 2, 0.032, tones.outline);
+        p.center(['●', '◎', '◡', '❚❚'][i]!, x + 0.16 * w, y + h / 2, 0.025, '#fff');
+      }
+      p.text(label, x + w * 0.37, y + h / 2, 0.023, 'white', 650, 0.25);
     });
+  }
+  private options(p: Preview) {
+    p.rect([0, 0, 1, 1], '#070612ee', undefined, 0);
+    p.center('Beatmap options', 0.5, 0.21, 0.03, '#fff');
+    optionNames.forEach((opt, i) => {
+      const area = geometry(this.aspect).options(i);
+      p.rect(area, i === 3 ? '#545063' : '#a54573', undefined, 0.003);
+      p.center(i + 1 + '. ' + opt, 0.5, area[1] + 0.043, 0.021, '#fff');
+    });
+    p.center('Preview only · No beatmap files will change', 0.5, 0.751, 0.014, tones.supporting);
   }
   private paintLoading(p: Preview) {
     const song = examples[this.selectedSong]!;

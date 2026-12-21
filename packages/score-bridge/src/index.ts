@@ -136,60 +136,84 @@ export const verifier: Verifier | undefined = library
 import type { DropOffer, Viewer } from '@osu-toolbox/module-replay-viewer/desktop';
 import { listen } from '@tauri-apps/api/event';
 
-export const viewer: Viewer = {
-  collections: () => (library ? music.collections() : Promise.resolve([])),
-  refreshMaps: () => music.refresh(),
-  beatmap: (hash) => invoke('viewer_beatmap', { hash }),
-  maps: ({ query, kind, mode, collection, offset }) =>
-    beatmaps
-      ? beatmaps.search({
-          search: query,
-          kind,
-          mode,
-          collection: collection?.[0],
-          collection_revision: collection?.[1],
-          offset,
-          limit: 24,
-        })
-      : Promise.resolve({ total: 0, items: [] }),
-  open: (scoreId, client) =>
-    invoke('viewer_open', { scoreId: scoreId ?? null, client: client ?? null }),
-  online: (link, scoreId) =>
-    invoke('viewer_online', { link: link ?? null, scoreId: scoreId ?? null }),
-  cancel: () => invoke('viewer_cancel'),
-  drop: (token) => invoke('viewer_drop', { token }),
-  listen: (callback) =>
-    isTauri()
-      ? listen<DropOffer>('viewer-drop', (e) => callback(e.payload))
-      : Promise.resolve(() => {}),
-  discard: (token) => invoke('viewer_discard', { token }),
-  skinDrop: (token) => invoke('viewer_skin_drop', { token }),
-  installed: () =>
-    isTauri() ? invoke('viewer_installed_skins') : Promise.resolve({ skins: [], unavailable: 0 }),
-  installedSkin: (id) => invoke('viewer_installed_skin', { id }),
-  search: (filters) =>
-    isTauri()
-      ? invoke('viewer_search', { filters })
-      : Promise.resolve({ rows: [], next: null, unavailable: false }),
-  skin: (folder) => invoke('viewer_skin', { folder }),
-  locate: (hash, mode) => invoke('viewer_locate', { hash, mode }),
-  media: (hash, kind) => bytes('viewer_media', { hash, kind }),
-  waveform: (hash, duration, offset) => invoke('viewer_waveform', { hash, duration, offset }),
-  attempts: (hash) =>
-    isTauri() ? invoke('viewer_attempts', { hash: hash ?? null }) : Promise.resolve([]),
-};
+// Transport cancellation and native work generations belong to the owning app.
+// Search data and parsers stay shared, even when both players are open.
+function replayBridge(studio: boolean): Viewer {
+  return {
+    closePopout: async (id, session) => {
+      if (isTauri()) return invoke<void>('close_preview_window', { id, session });
+    },
+    popout: async (id, session) => {
+      if (isTauri()) return invoke<void>('open_preview_window', { id, session });
+      if (
+        !window.open(
+          '#preview-' + id + '-' + session,
+          'preview-' + id + '-' + session,
+          'popup,width=980,height=700',
+        )
+      )
+        throw Error('Allow popup windows to compare previews.');
+    },
+    collections: () => (library ? music.collections() : Promise.resolve([])),
+    refreshMaps: () => music.refresh(),
+    beatmap: (hash) => invoke('viewer_beatmap', { studio, hash }),
+    maps: ({ query, kind, mode, collection, offset }) =>
+      beatmaps
+        ? beatmaps.search({
+            search: query,
+            kind,
+            mode,
+            collection: collection?.[0],
+            collection_revision: collection?.[1],
+            offset,
+            limit: 24,
+          })
+        : Promise.resolve({ total: 0, items: [] }),
+    open: (scoreId, client) =>
+      invoke('viewer_open', { studio, scoreId: scoreId ?? null, client: client ?? null }),
+    online: (link, scoreId) =>
+      invoke('viewer_online', { studio, link: link ?? null, scoreId: scoreId ?? null }),
+    cancel: () => invoke('viewer_cancel', { studio }),
+    drop: (token) => invoke('viewer_drop', { studio, token }),
+    listen: (callback) =>
+      isTauri()
+        ? listen<DropOffer>(studio ? 'studio-drop' : 'viewer-drop', (e) => callback(e.payload), {
+            target: 'main',
+          })
+        : Promise.resolve(() => {}),
+    dropActive: (active) =>
+      isTauri() ? invoke('viewer_drop_active', { studio, active }) : Promise.resolve(),
+    discard: (token) => invoke('viewer_discard', { token }),
+    skinDrop: (token) => invoke('viewer_skin_drop', { token }),
+    installed: () =>
+      isTauri() ? invoke('viewer_installed_skins') : Promise.resolve({ skins: [], unavailable: 0 }),
+    installedSkin: (id) => invoke('viewer_installed_skin', { id }),
+    search: (filters) =>
+      isTauri()
+        ? invoke('viewer_search', { studio, filters })
+        : Promise.resolve({ rows: [], next: null, unavailable: false }),
+    skin: (folder) => invoke('viewer_skin', { folder }),
+    locate: (hash, mode) => invoke('viewer_locate', { studio, hash, mode }),
+    media: (hash, kind) => bytes('viewer_media', { hash, kind }),
+    waveform: (hash, duration, offset) =>
+      invoke('viewer_waveform', { studio, hash, duration, offset }),
+    attempts: (hash) =>
+      isTauri() ? invoke('viewer_attempts', { hash: hash ?? null }) : Promise.resolve([]),
+  };
+}
+
+export const viewer = replayBridge(false);
+export const studioViewer = replayBridge(true);
 
 import type { StudioBridge } from '@osu-toolbox/module-skin-studio/desktop';
 export const studio: StudioBridge | undefined = isTauri()
   ? {
       open: (id, folder = false) => invoke('studio_import', { id, folder }),
+      catalog: (ids) => invoke('studio_catalog', { ids }),
+      members: (id, names) => invoke('studio_members', { id, names }),
+      sample: async () => (await invoke<string | null>('studio_sample_color')) ?? undefined,
       assets: () => invoke('studio_assets'),
       export: (name, files) => invoke('studio_export', { name, files }),
-      active: (active) => invoke('studio_drop_active', { active }),
-      listen: (accept) =>
-        listen<{ token: number; names: string[] }>('studio-drop', ({ payload }) =>
-          accept(payload.token, payload.names),
-        ),
       drop: (token) => invoke('studio_drop', { token }),
     }
   : undefined;

@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/Program.svelte",
+    "./preview": "./src/replica.ts",
     "./desktop": "./src/desktop.ts"
   },
   "dependencies": {

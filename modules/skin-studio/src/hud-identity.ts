@@ -45,3 +45,14 @@ export function identities(d: Draft, files: Files, mode: number, move?: Move) {
   for (const l of layers(files, mode)) result[l.id] ??= crypto.randomUUID();
   return result;
 }
+
+// Layout replacement changes the meaning of every affected HUD address.
+// Keep untouched mode keys, and never move an existing favorite to a new widget.
+export function replacementIdentities(d: Draft, files: Files, mode: number) {
+  const keys = { ...d.hudKeys };
+  const replaced = ['global:', ['osu:', 'taiko:', 'fruits:', 'mania:'][mode]!];
+  for (const id of Object.keys(keys))
+    if (replaced.some((prefix) => id.startsWith(prefix))) delete keys[id];
+  for (const layer of layers(files, mode)) keys[layer.id] = crypto.randomUUID();
+  return keys;
+}

@@ -32,7 +32,7 @@ function fixture(t) {
     'apps/showcase/package.json',
     'packages/ui/package.json',
     `${toolbox}/package.json`,
-    `${toolbox}/src/main.ts`,
+    'apps/desktop/score-explorer/src/main.ts',
     `${toolbox}/src-tauri/tauri.conf.json`,
     `${toolbox}/src-tauri/icons`,
   ]) {
@@ -78,7 +78,7 @@ test('builds separate shells with one reusable module each and the shared UI boo
     assert.match(read(`${app}/src-tauri/src/main.rs`), /api_bridge::with_connection!/);
     assert.match(read(`${app}/src-tauri/Cargo.toml`), /api-bridge.workspace = true/);
     assert.equal(module.dependencies['@osu-toolbox/ui'], 'workspace:*');
-    assert.equal(read(`${app}/src/main.ts`), read(`${toolbox}/src/main.ts`));
+    assert.equal(read(`${app}/src/main.ts`), read('apps/desktop/score-explorer/src/main.ts'));
     const standalone = read(`${app}/src/App.svelte`);
     const program = read(`${feature}/${module.exports}`);
     assert.deepEqual(compile(standalone, { filename: 'App.svelte' }).warnings, []);

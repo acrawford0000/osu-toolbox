@@ -4070,6 +4070,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "encoding_rs",
+ "futures-util",
  "imagesize",
  "memchr",
  "opener",
@@ -4085,9 +4086,11 @@ dependencies = [
  "tauri",
  "tauri-plugin-dialog",
  "tempfile",
+ "tokio",
  "toolbox-storage",
  "verifier-core",
  "winreg",
+ "zbus 5.19.0",
  "zip",
 ]
 
@@ -5304,8 +5307,10 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
+ "tracing",
  "windows-sys 0.61.2",
 ]
 
@@ -6502,6 +6507,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_repr",
+ "tokio",
  "tracing",
  "uds_windows",
  "uuid",

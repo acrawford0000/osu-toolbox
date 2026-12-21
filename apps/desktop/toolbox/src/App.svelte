@@ -18,7 +18,15 @@
   import ReplayViewer from '@osu-toolbox/module-replay-viewer';
   const loadStudio = () => import('@osu-toolbox/module-skin-studio');
   import type { InstalledSkin } from '@osu-toolbox/module-replay-viewer/desktop';
-  import { library, music, verifier, explorer, viewer, studio } from '@osu-toolbox/score-bridge';
+  import {
+    library,
+    music,
+    verifier,
+    explorer,
+    viewer,
+    studio,
+    studioViewer,
+  } from '@osu-toolbox/score-bridge';
   import BeatmapExplorer from '@osu-toolbox/module-beatmap-explorer';
   import MapsetVerifier from '@osu-toolbox/module-mapset-verifier';
   import Chart from '@osu-toolbox/module-chart';
@@ -178,7 +186,7 @@
   {#if studioModule}
     {#await studioModule then { default: SkinStudio }}
       <SkinStudio
-        {viewer}
+        viewer={studioViewer}
         {studio}
         {edit}
         visible={hash === '#skin-studio'}

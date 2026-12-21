@@ -12,108 +12,142 @@
     RangeField,
     Field,
   } from '@osu-toolbox/ui';
-  import {
-    paint,
-    stamp,
-    modes,
-    type Skin,
-    parseSkin,
-    message,
-  } from '@osu-toolbox/module-replay-viewer/studio';
-  import { anchors, anchorPoint, previewLayout, type LayoutScene } from './layout';
+  import { paint, stamp, modes, type Skin } from '@osu-toolbox/module-replay-viewer/studio';
+  import { nativeTypefaces, nativeWeights } from '@osu-toolbox/module-replay-viewer/skin-layout';
+  import { anchors, layers, type LayoutScene } from './layout';
   import { readText, setText, patchIni, layerKey, matches } from './draft';
 
   import type { Studio } from './studio.svelte';
   import { defaultMark } from './preview';
   import { SongScene } from './song';
+  import { grades, drawResults, type Grade } from './results';
+  import {
+    scenePlacements,
+    drawSceneLayers,
+    logicalHeight,
+    movePatch,
+    resizePatch,
+    snapOffset,
+    type Snap,
+  } from './layout-geometry';
+  import SkinControls from './SkinControls.svelte';
+  import LayoutPresets from './LayoutPresets.svelte';
+  import PreviewAudio from './PreviewAudio.svelte';
   let { s }: { s: Studio } = $props();
   const p = untrack(() => s.p);
   const song = new SongScene();
+  if (untrack(() => s.modsOpen && s.scene === 'song-select' && s.draft?.client === 'stable'))
+    song.showMods(untrack(() => s.mode));
+  $effect(() => {
+    if (s.scene === 'song-select' && stable && s.modsOpen) {
+      song.showMods(s.mode);
+      song.replaceMods(s.links.mods);
+    } else if (song.phase(performance.now()) === 'mods') song.close();
+  });
+  function updateMenu() {
+    s.modsOpen = stable && song.phase(performance.now()) === 'mods';
+    if (s.modsOpen) s.links.mods = [...song.selectedMods].join(',');
+  }
   let canvas = $state<HTMLCanvasElement>();
   let other = $state<HTMLCanvasElement>();
-  let donorSkin = $state.raw<Skin>();
-
-  let problem = $state('');
+  let donorSkin = $derived(p.reference);
+  let problem = $derived(s.previewError);
   let ratio = $derived(Number(s.ratio.split(':')[0]) / Number(s.ratio.split(':')[1]));
   let songSelect = $derived(s.scene === 'song-select');
-  let editor = $derived(s.view === 'edit' && !songSelect);
+  let results = $derived(s.scene === 'results');
+  let editor = $derived(s.view === 'edit' && !s.layoutReview);
   let comparison = $derived(s.view === 'compare' || s.view === 'wipe');
   let stable = $derived(s.draft!.client === 'stable');
+  let properties = $state(true);
+  let snap = $state<Snap>('off');
+  let grade = $derived(s.grade);
+  let previewLabel = $derived(
+    songSelect ? 'Song select preview' : results ? 'Results preview' : 'Gameplay preview',
+  );
   let modeMark = $derived(s.bookmarks[s.mode]);
   let size = $state(0);
-  let busy = $state(false);
+  let busy = $derived(s.preparing);
   let layer = $derived(s.layer);
   const opts = (values: string[]) => values.map((value) => ({ label: value, value }));
   function label(name: string) {
     return name.replace(/^(Default|Legacy|Argon)/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
   }
-  let points = $derived(
-    editor && s.scene === 'hud'
-      ? s.stack
-          .filter((l) => !l.parentId)
-          .map((l) => {
-            const [ax, ay] = anchorPoint(l.anchor);
-            return {
-              id: l.id,
-              name: label(l.name),
-              selected: l.id === layer?.id,
-              movable: l.movable,
-              x: ax + l.x / (ratio * 768),
-              y: ay + l.y / 768,
-            };
-          })
+  let sampleTitle = $state(song.sampleTitle);
+  const title = $derived(songSelect ? sampleTitle : (p.map?.title ?? ''));
+  const placements = $derived(
+    stable
+      ? []
+      : scenePlacements(
+          s.stack,
+          ratio,
+          s.scene,
+          s.mode,
+          p.skin,
+          canvas?.getContext('2d') ?? undefined,
+          title,
+          grade,
+        ),
+  );
+  const otherPlacements = $derived(
+    s.donor?.client === 'lazer' && donorSkin
+      ? scenePlacements(
+          layers(s.donor.files, s.mode, s.scene),
+          ratio,
+          s.scene,
+          s.mode,
+          donorSkin,
+          other?.getContext('2d') ?? undefined,
+          title,
+          grade,
+        )
       : [],
   );
-  function move(id: string, x: number, y: number) {
-    const target = s.stack.find((l) => l.id === id);
-    if (!target?.movable) return;
-    s.update({ x: Math.round(target.x + x * 768), y: Math.round(target.y + y * 768) }, id);
+  let points = $derived(
+    editor
+      ? placements.map((item) => {
+          const width = ratio * logicalHeight;
+          return {
+            id: item.layer.id,
+            name: label(item.layer.name),
+            selected: item.layer.id === layer?.id,
+            movable: item.layer.movable,
+            x: item.topLeft[0] / width,
+            y: item.topLeft[1] / logicalHeight,
+            width: (item.bottomRight[0] - item.topLeft[0]) / width,
+            height: (item.bottomRight[1] - item.topLeft[1]) / logicalHeight,
+            handleX: item.handle[0] / width,
+            handleY: item.handle[1] / logicalHeight,
+          };
+        })
+      : [],
+  );
+  function inspectLayer(id: string) {
+    s.layerId = id;
+    properties = true;
   }
-  $effect(() => {
-    const files = s.draft!.files,
-      mode = s.mode,
-      lazer = !stable;
-    let active = true;
-    const timer = setTimeout(() => {
-      busy = true;
-      void (async () => {
-        try {
-          const projected = lazer ? previewLayout(files, mode) : files;
-          const skin = await parseSkin(projected, p.audio.audio, s.previewCache);
-          if (active) {
-            p.skins = [skin];
-            s.previewCache = { skin, files: projected };
-            problem = '';
-          }
-        } catch (e) {
-          if (active) problem = message(e);
-        } finally {
-          if (active) busy = false;
-        }
-      })();
-    }, 65);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  });
-  $effect(() => {
-    const donor = s.donor;
-    if (!donor || !comparison) return;
-    let active = true;
-    const files = donor.client === 'lazer' ? previewLayout(donor.files, s.mode) : donor.files;
-    void parseSkin(files, p.audio.audio)
-      .then((value) => {
-        if (active) donorSkin = value;
-      })
-      .catch((e) => {
-        if (active) s.problem = message(e);
-      });
-    return () => {
-      active = false;
-      donorSkin = undefined;
-    };
-  });
+  function adjust(id: string, x: number, y: number): [number, number] {
+    const item = placements.find((p) => p.layer.id === id);
+    if (!item) return [x, y];
+    const [dx, dy] = snapOffset(
+      item,
+      placements,
+      x * logicalHeight,
+      y * logicalHeight,
+      ratio,
+      snap,
+    );
+    return [dx / logicalHeight, dy / logicalHeight];
+  }
+  function move(id: string, x: number, y: number) {
+    const target = placements.find((p) => p.layer.id === id);
+    if (!target?.layer.movable) return;
+    s.update(movePatch(target, x * logicalHeight, y * logicalHeight), id);
+  }
+  function resize(id: string, x: number, y: number) {
+    const target = placements.find((p) => p.layer.id === id);
+    if (!target?.layer.movable) return;
+    s.update(resizePatch(target, x * logicalHeight, y * logicalHeight), id);
+  }
   $effect(() => {
     const elements = [canvas, other].filter((el): el is HTMLCanvasElement => !!el);
     const observer = new ResizeObserver(() => {
@@ -130,11 +164,27 @@
   function draw(el: HTMLCanvasElement, skin: Skin) {
     const ctx = el.getContext('2d');
     if (!ctx) return;
+    const isStable = el === canvas ? stable : s.donor?.client === 'stable';
+    const overlay = el === canvas ? placements : otherPlacements;
     if (songSelect) {
-      song.draw(ctx, skin, s.mode, performance.now());
+      song.draw(ctx, skin, s.mode, performance.now(), !isStable);
+      if (!isStable && song.phase(performance.now(), true) !== 'loading')
+        drawSceneLayers(ctx, overlay, song.sampleTitle, grade);
       return;
     }
     if (!p.map || !p.replay) return;
+    if (results) {
+      drawResults(
+        ctx,
+        skin,
+        p.map,
+        p.replay,
+        grade,
+        isStable || !!(skin.lazer && ['classic', 'retro'].includes(skin.lazer.base)),
+      );
+      if (!isStable) drawSceneLayers(ctx, overlay, p.map.title, grade);
+      return;
+    }
     paint(ctx, {
       previewHud: true,
       map: p.map,
@@ -152,7 +202,6 @@
   $effect(() => {
     if (!canvas || !size) return;
     if (songSelect) {
-      p.pause();
       let request = 0;
       function sync() {
         if (canvas) draw(canvas, p.skin);
@@ -166,17 +215,12 @@
     if (other && donorSkin) draw(other, donorSkin);
   });
   function sample(key?: string) {
-    const buffer = key ? p.skin.sounds[key] : undefined;
-    if (!buffer) return;
-    const ctx = p.audio.audio;
-    void ctx.resume();
-    const node = ctx.createBufferSource();
-    node.buffer = buffer;
-    node.connect(ctx.destination);
-    node.start();
+    updateMenu();
+    if (key) p.audio.menu('main', p.skin.sounds[key]);
   }
   function hit(x: number, y: number) {
-    sample(song.click(x, y, performance.now()));
+    sample(song.click(x, y, performance.now(), !stable));
+    sampleTitle = song.sampleTitle;
   }
   function mania(key: string, value: number | null) {
     if (value === null) return;
@@ -193,10 +237,22 @@
   let selectedMod = $state('hidden');
   let modOptions = $derived.by(() => {
     if (s.mode >= 0)
-      return song.availableMods().map((item) => ({ value: item.key, label: item.title }));
+      return song
+        .availableMods()
+        .filter((m) => !m.previewOnly)
+        .map((item) => ({ value: item.key, label: item.title }));
     return [];
   });
+  function menuKey(e: KeyboardEvent) {
+    if (!songSelect || !stable) return;
+    const key = song.shortcut(e);
+    if (!e.defaultPrevented) return;
+    sample(key);
+    sampleTitle = song.sampleTitle;
+  }
 </script>
+
+<svelte:window onkeydown={menuKey} />
 
 <Layout kind="strip">
   <Select
@@ -204,15 +260,22 @@
     label="Scene"
     options={[
       { label: 'Gameplay HUD', value: 'hud' },
-      ...(stable
-        ? [{ label: 'Song select', value: 'song-select' }]
-        : [{ label: 'Playfield', value: 'playfield' }]),
+      ...(!stable ? [{ label: 'Playfield', value: 'playfield' }] : []),
+      { label: 'Song select', value: 'song-select' },
+      ...(stable ? [{ label: 'Mods menu', value: 'mods' }] : []),
+      { label: stable ? 'Results' : 'Results (reference)', value: 'results' },
     ]}
     bind:value={
-      () => s.scene,
+      () => (stable && songSelect && s.modsOpen ? 'mods' : s.scene),
       (v) => {
+        if (v === 'mods') {
+          song.showMods(s.mode);
+          v = 'song-select';
+        } else song.close();
+        updateMenu();
         s.scene = v as LayoutScene;
         s.layerId = '';
+        if (!s.links.slots.length && (v === 'song-select' || v === 'results')) p.pause();
       }
     }
   />
@@ -228,10 +291,24 @@
   <Select
     compact
     label="Aspect ratio"
-    options={opts(['16:9', '16:10', '4:3', '21:9', '5:4'])}
+    options={opts(['16:9', '16:10', '4:3', '21:9', '32:9', '5:4', '3:2', '1:1', '9:16'])}
     bind:value={s.ratio}
   />
   <Checkbox label="Grid" bind:checked={s.grid} />
+  {#if editor && !stable}
+    <Select
+      label="Snap"
+      options={[
+        { label: 'Off', value: 'off' },
+        { label: 'Grid', value: 'grid' },
+        { label: 'Align to layers and frame', value: 'align' },
+      ]}
+      bind:value={() => snap, (value) => (snap = value as Snap)}
+    />
+  {/if}
+  {#if !stable}
+    {#key [s.scene, s.mode, s.draft!.id].join('/')}<LayoutPresets {s} />{/key}
+  {/if}
   <Layout kind="actions">
     <Layout kind="group">
       {#each [['edit', 'Edit'], ['play', 'Preview'], ['compare', 'Compare'], ['wipe', 'Split wipe']] as option (option[0])}
@@ -274,21 +351,19 @@
     </Button>
   </Layout>
 {:else}
-  <Layout kind={editor ? 'editor' : 'stack'}>
+  <Layout kind={editor ? (properties ? 'editor' : 'editor-wide') : 'stack'}>
     {#if editor}
       <Layout kind="compact">
         <Layout kind="row"><Icon name="Layers" /><strong>Layers</strong></Layout>
         <Layout kind="scroll">
           {#if stable}
-            {#each ['Health bar', 'Score digits', 'Combo digits', 'Cursor', 'Hit objects', 'Input overlay'] as name, i (name)}
+            {#each s.scene === 'song-select' ? [['Song banner', 'songselect-'], ['Mode graphics', 'mode-'], ['Mod buttons', 'selection-mod']] : s.scene === 'results' ? [['Result panels', 'ranking-'], ['Score digits', 'score-']] : [['Health bar', 'scorebar'], ['Score digits', 'score-'], ['Combo digits', 'combo-'], ['Cursor', 'cursor'], ['Hit objects', 'hitcircle'], ['Input overlay', 'inputoverlay']] as [name, query] (name)}
               <Button
                 variant="row"
                 size="auto"
                 onclick={() => {
                   s.source = 'draft';
-                  s.query = ['scorebar', 'score-', 'combo-', 'cursor', 'hitcircle', 'inputoverlay'][
-                    i
-                  ]!;
+                  s.query = query!;
                   s.page = 'elements';
                 }}
               >
@@ -302,6 +377,7 @@
                 size="auto"
                 aria-pressed={item.id === layer?.id}
                 onclick={() => (s.layerId = item.id)}
+                ondblclick={() => inspectLayer(item.id)}
               >
                 <Layout kind="tight">
                   {label(item.name)}<Note>
@@ -310,7 +386,7 @@
                 </Layout>
               </Button>
             {:else}<Note>
-                No editable layers for this scene. Choose Gameplay HUD to add components.
+                No custom layers yet. Use Add element to place a supported drawable in this scene.
               </Note>{/each}
           {/if}
         </Layout>
@@ -324,9 +400,21 @@
               ? s.draft!.name + ' / ' + s.donor!.name
               : songSelect
                 ? 'Song select'
-                : 'Preview'}
+                : results
+                  ? 'Results'
+                  : 'Preview'}
           </strong>
-        </Layout><Note>{busy ? 'Preparing assets…' : s.ratio + ' · Fit'}</Note>
+        </Layout>
+        <Layout kind="row">
+          <Note>{busy ? 'Preparing assets…' : s.ratio + ' · Fit'}</Note>
+          {#if editor && !properties}<Button
+              size="sm"
+              variant="outline"
+              onclick={() => (properties = true)}
+            >
+              <Icon name="PanelRightOpen" />Properties
+            </Button>{/if}
+        </Layout>
       </Layout>
       {#if comparison}
         <Layout kind="between">
@@ -337,7 +425,7 @@
       <Layout kind={s.view === 'compare' ? 'duo' : 'tight'}>
         {#if s.view === 'wipe'}
           <PreviewFrame
-            label="Gameplay preview"
+            label={previewLabel}
             {ratio}
             bind:canvas
             bind:secondary={other}
@@ -347,12 +435,16 @@
           />
         {:else}
           <PreviewFrame
-            label="Gameplay preview"
+            label={previewLabel}
             {ratio}
             bind:canvas
             {points}
             select={(id) => (s.layerId = id)}
+            inspect={inspectLayer}
             {move}
+            {resize}
+            adjust={snap !== 'off' ? adjust : undefined}
+            hover={(point) => (song.hover = point)}
             hit={songSelect ? hit : undefined}
             grid={s.grid}
             background={art}
@@ -379,15 +471,45 @@
           >
             Open song
           </Button>
-          <Button variant="outline" onclick={() => song.mods()}>Mods</Button>
-          <Select compact label="Preview modifier" options={modOptions} bind:value={selectedMod} />
-          <Button variant="outline" onclick={() => sample(song.toggleMod(selectedMod))}>
-            Toggle mod
+          {#if stable}<Button variant="outline" onclick={() => sample(song.mods())}>Mods</Button>
+            <Select
+              compact
+              label="Preview modifier"
+              options={modOptions}
+              bind:value={selectedMod}
+            />
+            <Button variant="outline" onclick={() => sample(song.toggleMod(selectedMod))}>
+              Toggle mod
+            </Button>
+            {#if s.modsOpen}<Button variant="ghost" onclick={() => sample(song.resetMods())}>
+                Reset mods
+              </Button>{/if}{/if}
+          <Button
+            variant="ghost"
+            onclick={() => {
+              song.close();
+              updateMenu();
+            }}
+          >
+            Close menu
           </Button>
-          <Button variant="ghost" onclick={() => song.close()}>Close menu</Button>
         </Layout><Note>
-          Illustrative stable menu. Select a song to preview visual settings for 2.5 seconds.
+          {stable
+            ? 'F1 Mods · F2 Random · F3 Options. Click the logo or the selected difficulty to open.'
+            : 'Illustrative lazer menu with the skin’s native Song Select layout.'}
+          The loading preview returns after 2.5 seconds.
         </Note>
+      {:else if results}
+        <Layout kind="row">
+          <Select
+            label="Result grade"
+            options={grades}
+            bind:value={() => grade, (value) => (s.grade = value as Grade)}
+          />
+          <Button size="sm" variant="outline" onclick={() => (p.page = 'recent')}>
+            Change map or replay
+          </Button>
+        </Layout>
       {:else}
         <MediaControl
           label={stamp(p.time) + ' / ' + stamp(p.end)}
@@ -446,7 +568,9 @@
             : p.replay?.player}
         </Note>
       {/if}
-      {#if !editor && !songSelect}
+      <PreviewAudio {s} />
+      <SkinControls {s} />
+      {#if !editor}
         <Layout kind="between">
           <Layout kind="row">
             <Button size="sm" variant="outline" onclick={() => (s.view = 'edit')}>
@@ -458,7 +582,14 @@
                 options={s.stack.map((l) => ({ value: l.id, label: label(l.name) }))}
                 bind:value={() => layer!.id, (id) => (s.layerId = id)}
               />
-              <Button size="sm" variant="ghost" onclick={() => (s.view = 'edit')}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onclick={() => {
+                  s.view = 'edit';
+                  properties = true;
+                }}
+              >
                 Properties · {Math.round(layer.x)}, {Math.round(layer.y)}
               </Button>{/if}
           </Layout>
@@ -501,9 +632,20 @@
         </Layout>
       {/if}
     </Layout>
-    {#if editor}
+    {#if editor && properties}
       <Layout kind="compact">
-        <Layout kind="row"><Icon name="SlidersHorizontal" /><strong>Properties</strong></Layout>
+        <Layout kind="between">
+          <Layout kind="row"><Icon name="SlidersHorizontal" /><strong>Properties</strong></Layout>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label="Collapse properties"
+            aria-expanded={properties}
+            onclick={() => (properties = false)}
+          >
+            <Icon name="PanelRightClose" />
+          </Button>
+        </Layout>
         {#if stable}
           <Note>
             Stable fixes most HUD positions, including the health bar. Replace artwork in the
@@ -541,11 +683,20 @@
             {layer.image || layer.scope} · {layer.inherited ? 'Inherited' : 'Custom layout'}
           </Note>
           {#if layer.movable}
-            {#if !layer.fixed}<Select
-                label="Anchor"
-                options={opts(anchors)}
-                bind:value={() => layer!.anchor, (v) => s.update({ anchor: v })}
-              />{/if}
+            <Select
+              label="Anchor"
+              options={opts(anchors)}
+              bind:value={() => layer!.anchor, (v) => s.update({ anchor: v })}
+            />
+            <Select
+              label="Origin"
+              options={opts(anchors)}
+              bind:value={() => layer!.origin, (v) => s.update({ origin: v })}
+            />
+            <Checkbox
+              label="Lock native anchor"
+              bind:checked={() => layer!.fixed, (value) => s.update({ fixed: value })}
+            />
             <Layout kind="small-grid">
               {#each ['x', 'y'] as axis (axis)}
                 <RangeField
@@ -597,6 +748,33 @@
               label="Text"
               bind:value={() => layer!.text, (v) => s.update({ text: v })}
             />{/if}
+          {#if layer.typography}
+            <Select
+              label="Font"
+              options={nativeTypefaces.map((label, index) => ({ label, value: String(index) }))}
+              bind:value={
+                () => String(layer!.font),
+                (value) => s.update({ font: +value, textWeight: value === '0' ? 700 : 400 })
+              }
+            />
+            <Select
+              label="Font weight"
+              options={Object.entries(nativeWeights)
+                .filter(([weight]) =>
+                  (layer!.font === 0
+                    ? ['300', '700', '900']
+                    : ['300', '400', '600', '700']
+                  ).includes(weight),
+                )
+                .map(([value, label]) => ({ label, value }))}
+              bind:value={
+                () => String(layer!.textWeight), (value) => s.update({ textWeight: +value })
+              }
+            />
+            <Note>
+              Exports the native osu!lazer typeface. The preview uses a local fallback if needed.
+            </Note>
+          {/if}
           <Layout kind="row">
             {#each [['up', 'ArrowUp'], ['down', 'ArrowDown'], ['duplicate', 'Copy'], ['delete', 'Trash2']] as const as action (action[0])}
               <Button
@@ -610,11 +788,9 @@
             {/each}
           </Layout>
           <Note>
-            {layer.parentId
-              ? 'Relative to the parent layer.'
-              : s.scene === 'hud'
-                ? 'Drag an anchor or use arrow keys. Hold Shift for larger steps.'
-                : 'Edit this playfield layer using its local coordinates.'}
+            {layer.parentId ? 'Position is relative to the parent layer. ' : ''}
+            Drag a layer to move it, or use arrow keys. Double-click for properties. Hold Shift for larger
+            keyboard steps.
           </Note>
         {/if}
       </Layout>

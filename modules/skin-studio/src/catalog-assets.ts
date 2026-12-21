@@ -361,9 +361,9 @@ const numberedSprites = new Set(
 const spriteSequences = /^(sliderb|pippidon(?:clear|fail|idle|kiai))(\d+)$/u;
 const hitSamples =
   /^(?:taiko-)?(?:normal|soft|drum)-(?:hitnormal|hitclap|hitfinish|hitwhistle|slidertick|sliderslide|sliderwhistle)$/u;
-export const imageSuffix = /\.(?:png|jpe?g)$/iu;
+export const imageSuffix = /\.(?:png|jpe?g|webp)$/iu;
 export const audioSuffix = /\.(?:wav|mp3|ogg)$/iu;
-const assetSuffix = /\.(?:png|jpe?g|wav|mp3|ogg)$/iu;
+const assetSuffix = /\.(?:png|jpe?g|webp|wav|mp3|ogg)$/iu;
 
 /** Numbered artwork frames use zero-based indexes. Key, judgement, and glyph numbers are separate assets. */
 export function animationFrame(filename: string): { group: string; index: number } | undefined {

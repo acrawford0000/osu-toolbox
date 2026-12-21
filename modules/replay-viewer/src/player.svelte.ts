@@ -30,6 +30,11 @@ export function message(e: unknown) {
       ? e.message
       : 'This action needs the desktop app.';
 }
+function level(key: string, fallback: number) {
+  const n = stored(key, fallback);
+  return Number.isFinite(n) && n >= 0 && n <= 1 ? n : fallback;
+}
+
 export class Player {
   page = $state<Page>('viewer');
   layout = $state<Layout>('study');
@@ -79,9 +84,33 @@ export class Player {
     this.showWave = false;
   }
   dim = $state(0.55);
-  volume = $state(0.7);
-  music = $state(0.8);
-  effects = $state(0.25);
+  // Storage profiles and live gains belong to one player. Opening Viewer must
+  // never take the transport or mix away from a detached Studio session.
+  private levels = $state({ master: 0.7, music: 0.8, hits: 0.25 });
+  private readonly prefix: string;
+  get volume() {
+    return this.levels.master;
+  }
+  set volume(v: number) {
+    this.levels.master = v;
+    save(this.prefix + 'master', v);
+  }
+  get music() {
+    return this.levels.music;
+  }
+  set music(v: number) {
+    this.levels.music = v;
+    save(this.prefix + 'music', v);
+  }
+  get effects() {
+    return this.levels.hits;
+  }
+  set effects(v: number) {
+    this.levels.hits = v;
+    save(this.prefix + 'hits', v);
+  }
+  mix = $state.raw<{ skin: Skin; gain: number; bus: string }[] | null>(null);
+  reference = $state.raw<Skin>();
   trails = $state(true);
   showHidden = $state(false);
   showFlashlight = $state(false);
@@ -130,6 +159,10 @@ export class Player {
     private readonly manageSkins = true,
   ) {
     this.viewer = viewer;
+    this.prefix = manageSkins ? '' : 'studio.';
+    for (const name of ['master', 'music', 'hits'] as const) {
+      this.levels[name] = level(this.prefix + name, level(name, this.levels[name]));
+    }
   }
   private skinGeneration = 0;
   private selectedBeforePlayback = false;
@@ -289,6 +322,22 @@ export class Player {
       if (id === this.generation) this.pending = false;
     }
   }
+  private suspended = false;
+  suspendMedia() {
+    this.pause();
+    this.mediaId++;
+    this.audio.detach();
+    if (this.background) URL.revokeObjectURL(this.background);
+    this.background = '';
+    this.mediaHash = '';
+    this.suspended = true;
+  }
+  resumeMedia() {
+    if (this.suspended) {
+      this.suspended = false;
+      void this.fetchMedia();
+    }
+  }
   private async fetchMedia() {
     const id = ++this.mediaId;
     this.audio.detach();
@@ -350,15 +399,18 @@ export class Player {
     if (this.loop && this.a !== undefined && this.b !== undefined && next >= this.b) {
       this.seek(this.a + ((next - this.b) % (this.b - this.a)));
     } else {
-      this.audio.hits(
-        this.analysis?.hits ?? [],
-        this.time,
-        next,
-        this.skin,
-        this.effects,
-        replay,
-        map,
-      );
+      for (const voice of this.mix ?? [{ skin: this.skin, gain: 1, bus: 'main' }])
+        if (voice.gain > 0)
+          this.audio.hits(
+            this.analysis?.hits ?? [],
+            this.time,
+            next,
+            voice.skin,
+            1,
+            replay,
+            map,
+            voice.bus,
+          );
       this.time = Math.min(next, this.end);
       if (next >= this.end) {
         this.pause();
