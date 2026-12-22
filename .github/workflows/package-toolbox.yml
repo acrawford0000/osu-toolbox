@@ -1,0 +1,126 @@
+name: Package Toolbox
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Full Toolbox commit SHA
+        required: true
+        type: string
+      platform:
+        description: Packages to build
+        type: choice
+        default: all
+        options: [all, linux-x64, macos-arm64, macos-x64]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, platform: linux-x64 }
+          - { runner: macos-15, platform: macos-arm64 }
+          - { runner: macos-15-intel, platform: macos-x64 }
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      SOURCE: ${{ inputs.source }}
+      APPIMAGE_EXTRACT_AND_RUN: '1'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - id: select
+        if: inputs.platform == 'all' || inputs.platform == matrix.platform
+        shell: bash
+        run: |
+          [[ "$SOURCE" =~ ^[a-f0-9]{40}$ ]]
+          echo 'build=yes' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        if: steps.select.outputs.build
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        if: steps.select.outputs.build
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v6
+        if: steps.select.outputs.build
+      - name: Install WebKitGTK and packaging tools
+        if: steps.select.outputs.build && runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libdbus-1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2 xvfb
+      - name: Prepare Toolbox
+        if: steps.select.outputs.build
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          rustup show active-toolchain
+          pnpm install --frozen-lockfile
+          node --input-type=module <<'NODE'
+          import { execFileSync } from 'node:child_process';
+          import { readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+          import { resolve } from 'node:path';
+          const version = JSON.parse(readFileSync('apps/desktop/toolbox/package.json')).version;
+          if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error("Unexpected package version");
+          appendFileSync(process.env.GITHUB_ENV, 'PREFIX=osu-toolbox-' + version + '-' + process.env.PLATFORM + '\n');
+          const files = execFileSync('git',['ls-files','-z','*LICENSE*','licenses/*','THIRD_PARTY_NOTICES.md',
+            'docs/score-explorer.md','docs/beatmap-explorer.md','docs/replay-viewer.md','docs/skin-studio.md','docs/performance.md','docs/atlas.md']).toString().split('\0').filter(Boolean);
+          const resources = Object.fromEntries(files.map(file=>[resolve(file),file]));
+          writeFileSync('bundle.json', JSON.stringify({bundle: {resources}}));
+          NODE
+          mkdir packages-out
+      - name: Build and verify macOS app
+        if: steps.select.outputs.build && runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
+        run: |
+          pnpm --filter @osu-toolbox/toolbox tauri build --ci --bundles app --config "$PWD/bundle.json"
+          app="target/release/bundle/macos/osu! Toolbox.app"
+          arch=arm64
+          if [[ "$PLATFORM" == macos-x64 ]]; then arch=x86_64; fi
+          lipo -verify_arch "$arch" "$app/Contents/MacOS/osu-toolbox"
+          test -s "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
+          codesign --verify --deep --strict --verbose "$app"
+          mkdir disk
+          ditto "$app" "disk/osu! Toolbox.app"
+          ln -s /Applications disk/Applications
+          hdiutil create -volname "osu! Toolbox" -srcfolder disk -format UDZO "packages-out/$PREFIX.dmg"
+          hdiutil verify "packages-out/$PREFIX.dmg"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "packages-out/$PREFIX.zip"
+          unzip -tq "packages-out/$PREFIX.zip"
+      - name: Build and verify Linux packages
+        if: steps.select.outputs.build && runner.os == 'Linux'
+        shell: bash
+        run: |
+          pnpm --filter @osu-toolbox/toolbox tauri build --ci --bundles deb --config "$PWD/bundle.json"
+          cp target/release/bundle/deb/*.deb "packages-out/$PREFIX.deb"
+          test "$(dpkg-deb -f "packages-out/$PREFIX.deb" Architecture)" = amd64
+          dpkg-deb -x "packages-out/$PREFIX.deb" linux-payload
+          test -x linux-payload/usr/bin/osu-toolbox
+          find linux-payload -name THIRD_PARTY_NOTICES.md | grep -q .
+          pnpm --filter @osu-toolbox/toolbox tauri bundle --ci --bundles appimage --config "$PWD/bundle.json"
+          cp target/release/bundle/appimage/*.AppImage "packages-out/$PREFIX.AppImage"
+          "packages-out/$PREFIX.AppImage" --appimage-extract > /dev/null
+          test -x squashfs-root/usr/bin/osu-toolbox
+          test -x squashfs-root/AppRun
+      - name: Record package hashes
+        if: always() && steps.select.outputs.build && hashFiles('packages-out/*') != ''
+        shell: bash
+        run: |
+          cd packages-out
+          shasum -a 256 "$PREFIX".* > "$PREFIX.sha256"
+          cat "$PREFIX.sha256"
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.select.outputs.build && hashFiles('packages-out/*.sha256') != ''
+        with:
+          name: toolbox-${{ matrix.platform }}
+          path: packages-out/
+          if-no-files-found: error
+          retention-days: 7
