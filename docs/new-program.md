@@ -1,5 +1,14 @@
 # Add a program
 
+## Maintain the working brief
+
+During planning for a new app, migration, major redesign or multi-session or multi-team effort, copy [the template](briefs/TEMPLATE.md) to `docs/briefs/<app-id>.md` using the app's kebab-case ID. Keep one active brief per app across Toolbox and standalone hosts. Reuse it for concurrent work with separate owners. For changes across apps, link shared decisions from each affected brief. Routine fixes need no new brief.
+
+1. **Resume.** Read the brief and app guide, then reconcile them with the latest user request and current code. Correct stale entries before delegating. Keep unconfirmed proposals separate from explicit approvals.
+2. **Update.** The main agent owns the brief. Refresh it when scope, decisions, blockers or verification change, at milestones, and before pausing or handing off. Commit updates with the relevant work. Even a small fix should correct an existing brief if it changes the next step.
+3. **Hand off.** Give each isolated agent its assignment, constraints, file ownership, relevant section links and acceptance checks. Fold material findings back into the brief. Replace stale text instead of appending a diary. Aim for one screen and link to evidence. Omit transcripts, private paths, credentials and personal data.
+4. **Finish.** Transfer durable decisions, design approval, verification evidence and limitations to the app guide. Move deferred work to `TODO.md`. Once no work remains active, remove the working brief and update links in the same change. Git retains its history.
+
 ## Maintain the app guide
 
 Create `docs/<app-id>.md` when introducing an app. Link it from the repository README or an existing app index. Before modifying an existing app, read its guide. Refresh the relevant sections in the same change whenever the behavior, data model, shared services, compatibility or verification process changes. Backfill missing guides when doing substantial work on an older app.
@@ -14,7 +23,7 @@ See the [Mapset Verifier app guide](mapset-verifier.md) and [version maintenance
 
 ## 1. Describe the user task before writing code
 
-Record this brief with the issue or pull request.
+Use the following checklist to fill in the working brief. Link it from the issue or pull request when one exists.
 
 | Decision        | Evidence to record                                                                                                                                                   |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

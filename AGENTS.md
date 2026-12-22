@@ -15,6 +15,10 @@ Start every new agent (including reviewers) with `fork_turns="none"` or equivale
 - `component_reviewer` — shared UI features and reuse decisions. `ui_workflow` — changed journeys, keyboard flow or recovery. Include both for the design gate. Use `visual_design_reviewer` independently for material visual changes.
 - `feature_completeness` — once for full new-app research, targeted major feature or redesign research, or explicit product research. Skip automatic research for fixes, maintenance and explicitly limited work. Collect early design risks and final findings. Keep extras as prioritized suggestions with sources and evidence gaps.
 
+## Keep one working brief per app
+
+For new apps, migrations, major redesigns or work spanning sessions or teams, [maintain one brief](docs/new-program.md#maintain-the-working-brief) at `docs/briefs/<app-id>.md`. Read it on resumption. The main agent updates it at decisions, milestones and handoffs. Give fresh agents only relevant sections. Skip creating briefs for routine fixes.
+
 ## Get the user's design choice before implementation
 
 For new apps, UI migrations and major navigation, layout or workflow redesigns, follow the [mandatory design gate](docs/new-program.md#before-scaffolding-or-implementation). Have `ui_designer` propose three distinct layouts. Render A/B/C, get independent visual review and **stop until the user explicitly chooses**. No scaffolding or implementation before recording approval. Check both hosts against the choice.
