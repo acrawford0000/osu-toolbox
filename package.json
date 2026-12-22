@@ -38,6 +38,7 @@
     "screenshot": "node tooling/screenshots.mjs",
     "benchmark": "node tooling/benchmark.mjs",
     "release:prepare": "node tooling/release-prepare.mjs",
+    "release:build": "node tooling/release-build.mjs",
     "cleanup": "node tooling/cleanup.mjs",
     "verify:changed": "node tooling/verify-changed.mjs",
     "verify": "pnpm format:check && pnpm check && pnpm build && pnpm check:rust && pnpm test"
