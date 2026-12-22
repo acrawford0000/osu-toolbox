@@ -16,6 +16,7 @@ Checked items have working code or a recorded review. Update this list when a ca
 
 - [x] Publish a [universal beatmap catalog](docs/beatmap-catalog.md) from score and music scans. Share indexed revisions, collection memberships, song lookups, verifier discovery and compatible difficulty calculations across Toolbox hosts.
 - [x] Share Global Settings across Toolbox, standalone Score Explorer and Chart, including game installations and [update preferences](docs/updates.md).
+- [ ] Let users set or change their default osu! username once in Global Settings. Share it across Toolbox and standalone apps so features like Medal Browser can track the selected player's progress.
 - [ ] Before publishing, provision each product's signing key and feed, then verify installed upgrades on Windows, both restart choices, a metered connection and preservation of shared data on uninstall.
 - [ ] Reduce the disk cost of private scan staging while preserving interrupted imports, score history, private recovery destinations and compatibility with saved libraries.
 - [ ] **Global Japanese romanization.** Generate real Japanese readings and romaji for titles, including kanji and kana, when the supplied Latin metadata is missing, unchanged or incorrect. Research an offline tokenizer and dictionary, licensing, names and ambiguous readings. Add a reversible Toolbox-wide setting that updates every app immediately without a rescan, keeps the original metadata intact and lets users search both forms. Verify with real titles where the old switch had no effect.
@@ -119,6 +120,7 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [ ] **Playstyle Analyzer** — Explore playstyle patterns across scores and beatmap types.
 - [ ] **Beatmap Auditor/Maintenance** — Inspect the installed library for missing files, duplicate copies and other maintenance needs.
 - [ ] **Replay Manager** — Find and organize saved replays across installations.
+- [ ] **Medal Browser** — Browse osu! medals and use the username from Global Settings to track earned and remaining medals. Use [Osekai Inex](https://inex.osekai.net/medals) as a reference.
 
 ## Additional programs and distribution
 
