@@ -41,8 +41,13 @@ Read [AGENTS.md](AGENTS.md), [the design system](DESIGN_SYSTEM.md) and [the prog
 
 ```sh
 pnpm exec playwright install chromium
-python tooling/check-agents.py
+pnpm verify:changed --plan
+pnpm verify:changed
 pnpm verify
 ```
+
+During development, `verify:changed` considers staged, unstaged and untracked files against HEAD. After a commit use `pnpm verify:changed --base HEAD~1` or supply the branch point for a series. Review the plan before long runs. Agent and skill changes include `python tooling/check-agents.py`. UI checks include all consuming apps and browser tests against fresh builds. Portable Rust changes run workspace checks including dependent crates. Bridge, host integration, mixed and unknown changes fall back to full verification. Run `pnpm verify` for final integration, including before merging or releasing. Check the actual changed workflow as well.
+
+For Windows builds used with an existing library, run `pnpm build:desktop` and deliver `target/release/osu-toolbox.exe` in a clearly named release folder. Label debug builds explicitly. Never copy the [development and release profiles](docs/shared-score-storage.md#storage-contract) over each other.
 
 On Linux use `pnpm exec playwright install --with-deps chromium` to install browser prerequisites. `pnpm verify` checks formatting, UI boundaries and starter tests, type checks Svelte, builds all frontends, runs Rust checks and runs the browser suite. `pnpm test` uses built output, so run `pnpm build` first when testing separately. The Windows job also compares screenshots. `pnpm build:desktop` builds the optimized Toolbox executable without installers. Releases, signing and automatic updates are separate work.

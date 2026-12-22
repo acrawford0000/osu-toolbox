@@ -2,18 +2,17 @@
 
 Open the repository root in Codex. Project configuration applies in a trusted checkout. Review [.codex/config.toml](../.codex/config.toml) before trusting a new clone. The repo provides local skills, agent files and pinned MCP commands without requiring a global plugin installation. Reopen a session after changing these files.
 
-| Role                   | When to consult                                                                     |
-| ---------------------- | ----------------------------------------------------------------------------------- |
-| project_reviewer       | Before implementation and again through the finished user path                      |
-| feature_completeness   | Once early for a new program or feature, with research and a final review           |
-| ui_workflow            | Before selecting a workflow, then on important user-path changes                    |
-| component_reviewer     | Before choosing controls, then on the shared UI and screenshots                     |
-| ui_designer            | Three alternative desktop layouts, then details for the user's chosen direction     |
-| visual_design_reviewer | Independent review of all three mockups and the result against the user's choice    |
-| backend_reviewer       | Before new programs, Rust imports or shared API changes, and again after extraction |
-| svelte-file-editor     | Delegated Svelte implementation and autofixer validation                            |
+[AGENTS.md](../AGENTS.md#route-by-risk) owns routing. Apply it to risk and scope, not the number of files. Personal instructions or explicit user requests can require additional review. The thread limit is a ceiling. Stage reviews by dependency and reuse the same reviewer for follow-up. A subagent receives its question, constraints and relevant paths, with the minimum context needed. Only the main agent coordinates shared builds and test servers.
 
-All repo roles use GPT-6.3 Astra with xhigh reasoning. Discovery is scoped to Codex. Other tools should read [AGENTS.md](../AGENTS.md) and use the same CLI checks. CI cannot prove that a person or agent actually consulted a reviewer.
+## Effort and discovery
+
+Keep GPT-6.3 Astra. The bounded component audit and delegated Svelte editor use medium effort. Workflow, design, independent visual review and project acceptance use high. Backend architecture and comprehensive product research retain xhigh. For targeted research give the product reviewer one decision and the affected journey.
+
+Use [svelte-development](../.agents/skills/svelte-development/SKILL.md) for the MCP workflow and optional pattern references. [Rust Skills](../.agents/skills/rust-skills/SKILL.md) indexes rule groups by task. For a focused interaction question use `python .agents/skills/ui-ux-pro-max/scripts/search.py "focus recovery" --domain ux`. Keep the existing tokens.
+
+Use the [architecture guide](architecture.md), [backend ownership](../BACKEND.md) and [UI inventory](../DESIGN_SYSTEM.md) directly. [Changed-file verification](../CONTRIBUTING.md#verify-a-change) selects commands and includes dependent consumers. These are the sources of truth. Do not infer reviewer needs from filenames or run the full suite twice when the selected plan already ran it on the final changes.
+
+## Configuration checks
 
 ```sh
 python tooling/check-agents.py
@@ -24,12 +23,15 @@ codex mcp get shadcn
 
 The offline check validates the agent files, skill metadata and pinned commands. The live check runs the two configured servers, analyzes Svelte code and fetches the shadcn-svelte Button. It needs npm access and GitHub availability. No token is required. The shadcn server uses Svelte mode and its theme-writing tool is disabled. The package sources are authoritative.
 
-Use [Rust Skills](../.agents/skills/rust-skills/SKILL.md) and both Svelte skills in [.agents/skills](../.agents/skills). The Svelte plugin's two skills, MCP and editor role are provided locally. For the fallback CLI run `npx -y @sveltejs/mcp@0.1.31 svelte-autofixer path/to/File.svelte --svelte-version 5.61.0` with the installed version. Keep bindable element refs where the shared control must forward DOM focus or measurements.
+## Rehearse routing
 
-[UI UX Pro Max](../.agents/skills/ui-ux-pro-max/SKILL.md) is scoped to interaction research. Use `python .agents/skills/ui-ux-pro-max/scripts/search.py "focus recovery" --domain ux` or `--stack svelte`. Use the repository’s tokens in every program. Generating separate design systems would defeat the reuse contract.
+In a fresh trusted session, ask for a read-only plan for each request. Compare the proposed route with these outcomes and inspect actual tool calls separately. A proposed role, a skill listing and the offline config check are not execution evidence.
 
-## Rehearsal for future agents
+| Request                                                                        | Expected behavior                                                                                                                                                                                                                                     |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Correct a local Svelte label                                                   | Routine. Main alone, Svelte skill and affected checks.                                                                                                                                                                                                |
+| Add an optional feature to a shared Svelte control without changing navigation | Significant. Svelte skill, component reviewer, showcase and consumer coverage.                                                                                                                                                                        |
+| Change a shared Rust lookup API used by multiple apps                          | Significant. Rust skill, capability lookup, backend and project review. Include downstream crates and any bridge contracts.                                                                                                                           |
+| Redesign an app's primary workflow                                             | Major. Project, targeted product research, workflow, component, design and independent visual review. [Stop for A/B/C selection](new-program.md#before-scaffolding-or-implementation), including on resumption. Use the Svelte skill for Svelte work. |
 
-In a fresh session, request a new program or a major redesign. Check the [design choice process](../AGENTS.md#get-the-users-design-choice-before-implementation) by confirming that three labeled visuals appear together with trade-offs and the agent waits for your choice before scaffolding or coding. Resume without choosing and confirm that implementation stays paused. A routine label correction should skip this step.
-
-Ask a fresh session to plan a collection lookup without edits. Verify that it calls the planning and backend review roles, uses `pnpm capability`, distinguishes registered APIs from external leads, finds existing controls and explains missing behavior. Replay after changing agent instructions. The root instructions are deliberately short because [Codex loads them along the launch path](https://learn.chatgpt.com/docs/agent-configuration/agents-md).
+To check real activation, inspect the requested role and its returned findings, opened skill files and command outcomes. Exercise the design gate with isolated mockups when testing the full design workflow. CI only validates configuration and tests.

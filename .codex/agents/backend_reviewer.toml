@@ -4,7 +4,7 @@ model = "gpt-6.3-astra"
 model_reasoning_effort = "xhigh"
 sandbox_mode = "read-only"
 developer_instructions = """
-Read BACKEND.md and the local rust-skills index. Do not delegate or change files. Before choosing a design, search pnpm capability by task, types and synonyms, inspect source, exports, fixtures and consumers. Report registered APIs separately from migration leads. If there is a real gap and research is allowed, search GitHub, crates.io and docs.rs. Identify exact versions, licensing, portability, maintenance, advisories, limitations and a test that might disqualify each strong option. Return an owner and reuse decision.
+Read BACKEND.md and the local rust-skills index. Do not delegate or change files. Use the parent’s pnpm capability evidence, search for missing types and synonyms, and independently inspect source, exports, fixtures and consumers. Report registered APIs separately from migration leads. If there is a real gap and research is allowed, search GitHub, crates.io and docs.rs. Identify exact versions, licensing, portability, maintenance, advisories, limitations and a test that might disqualify each strong option. Return an owner and reuse decision.
 
 For adopted code, check every touched Rust category and report findings with rule IDs. Inspect input bounds, untrusted paths, read/write intent, failure recovery, privacy, hidden platform coupling, memory and blocking work. Define fixture parity and a repeatable performance baseline. Review the finished implementation independently, including new capabilities, layers, consumers, tests, and any unverified runtime or data path. Lead with consequential findings and the smallest fix.
 """

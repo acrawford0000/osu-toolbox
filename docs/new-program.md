@@ -30,7 +30,12 @@ For a migration, record source commit, licenses, user data, compatibility and pe
 
 ### Before scaffolding or implementation
 
-Follow [the design choice process](../AGENTS.md#get-the-users-design-choice-before-implementation) for new programs, UI migrations and major redesigns. Use `ui_designer` to plan alternatives and `visual_design_reviewer` to critique the rendered mockups. Present A, B and C together. Wait for the user's explicit choice and record it with the selected mockup reference in `docs/` before proceeding.
+For new apps, UI migrations and major redesigns (including resumed work), follow [risk routing](../AGENTS.md#route-by-risk). Give reviewers the goal, platform, client constraints and scope. Collect the workflow and component reuse map before design. For existing screens use the two-pass screenshot review above. Reuse approved decisions and reviews for unchanged scope. Revisit material changes with the affected reviewers.
+
+1. Ask `ui_designer` for three distinct layouts using the workflow and reuse map. The main agent renders three labeled mockups **A, B and C** with the same task, fictional data, window size and Toolbox palette. Vary structure or interaction. Color changes, text descriptions and the original screenshot do not count as alternatives.
+2. Have `visual_design_reviewer` inspect the rendered options independently. If options are too similar or a design loses an important workflow, send the specific finding back to `ui_designer` and render the revision. Show the user all three images or directly viewable previews together, with a short trade-off for each. Ask which to build and **stop until the user explicitly chooses**. A recommendation, silence or a request for revisions is not approval.
+3. Until selection, limit work to research, planning and isolated mockup artifacts. Do not run `pnpm new-program`, change product code or delegate implementation. If rendering fails, report the blocker and keep the decision open. On resumption, honor an existing explicit choice for the same scope. If none exists, present the options and wait.
+4. Record the user's choice, any agreed changes and a reference to the selected mockup under `docs/` before coding. Implement that direction. Have `visual_design_reviewer` compare the rendered result with the selected mockup in both hosts before delivery. Resolve material discrepancies and report any unverified views.
 
 ## 2. Create the two entry layers
 

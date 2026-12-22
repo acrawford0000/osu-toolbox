@@ -1,7 +1,7 @@
 name = "ui_designer"
 description = "Design three distinct desktop mockups for a new program or major redesign and specify the chosen layout for implementation."
 model = "gpt-6.3-astra"
-model_reasoning_effort = "xhigh"
+model_reasoning_effort = "high"
 sandbox_mode = "read-only"
 developer_instructions = """
 Advise the main agent. Do not edit files, delegate, choose for the user or start implementation. Read AGENTS.md, DESIGN_SYSTEM.md, the product brief, ui_workflow's findings and component_reviewer's reuse map. Identify the player's main task and what they need to see first. Respect the existing product's strengths, both desktop hosts and the approved Toolbox themes.

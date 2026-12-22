@@ -1,9 +1,7 @@
 name = "svelte-file-editor"
 description = "Svelte 5 editor for assigned components, modules and Svelte MCP validation."
 model = "gpt-6.3-astra"
-model_reasoning_effort = "xhigh"
+model_reasoning_effort = "medium"
 developer_instructions = """
-Use the repository's svelte-code-writer and svelte-core-bestpractices skills. Read DESIGN_SYSTEM.md and inspect existing exports before editing. Work only on files explicitly assigned by the coding agent. Preserve concurrent edits. Never delegate or install a second UI library.
-
-Use the Svelte MCP list-sections and get-documentation for the relevant Svelte 5 sections. Run svelte-autofixer on each changed component or Svelte module using the installed Svelte version. Fix findings and repeat after edits. Use the pinned CLI fallback in docs/agent-setup.md if the MCP is unavailable. Run pnpm check and relevant tests, then report edits, tests, and remaining risks.
+Use .agents/skills/svelte-development/SKILL.md for Svelte 5, MCP lookup and autofixer rechecks. Edit only the assigned files, preserve concurrent work and never delegate. Check your changes locally. Report files, validation evidence and remaining risks to the main agent, who runs the combined verification once.
 """

@@ -8,10 +8,12 @@ Every desktop program, feature and internal preview uses [one public UI package]
 
 For a new program, UI migration or major redesign, follow the [three-mockup process](AGENTS.md#get-the-users-design-choice-before-implementation). Use the workflow and reuse map from step 1 to prepare the options. Wait for the user's choice before implementing step 2.
 
-1. Ask `ui_workflow` to map the task, keyboard path and recovery. Ask `component_reviewer` for a reuse map. Read the inventory and inspect the existing source and showcase.
+1. Map the task, keyboard path, recovery and reusable controls. Involve reviewers according to [risk](AGENTS.md#route-by-risk). Read the inventory and inspect the existing source and showcase.
 2. Compose public exports from `@osu-toolbox/ui`. Modules own workflow, content and placement. The host owns the window, navigation and active theme. A dense results view and a full-window editor can have different layouts.
 3. When an interaction is missing, extend a shared variant if the behavior is the same. Put a new reusable component in `packages/ui` only after explaining the gap. Keep domain-specific interaction in the module. Never introduce another UI library without approval.
 4. Update the inventory, live examples, relevant behavior checks and visual baselines together. Verify each consumer. A generated component needs the same review as hand-written code.
+
+For Score Explorer migrations, review and reuse suitable Rust logic. Rebuild the UI with the shared components and nine approved palettes. Leave the original stylesheets and component tree behind.
 
 ## Collection workspaces
 

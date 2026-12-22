@@ -12,10 +12,13 @@ import subprocess
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-AGENTS = ("project_reviewer", "feature_completeness", "ui_workflow",
-          "component_reviewer", "ui_designer", "visual_design_reviewer",
-          "backend_reviewer", "svelte-file-editor")
-SKILLS = ("rust-skills", "svelte-code-writer", "svelte-core-bestpractices", "ui-ux-pro-max")
+EFFORT = {
+    "project_reviewer": "high", "feature_completeness": "xhigh",
+    "ui_workflow": "high", "component_reviewer": "medium",
+    "ui_designer": "high", "visual_design_reviewer": "high",
+    "backend_reviewer": "xhigh", "svelte-file-editor": "medium",
+}
+SKILLS = ("rust-skills", "svelte-development", "ui-ux-pro-max")
 SERVERS = {
     "svelte": ("@sveltejs/mcp", []),
     "shadcn": ("@jpisnice/shadcn-ui-mcp-server", ["--framework", "svelte", "--mode", "stdio"]),
@@ -30,15 +33,21 @@ def require(condition, message):
 def check_config():
     codex = ROOT / ".codex"
     config = tomllib.loads((codex / "config.toml").read_text("utf-8"))
-    for name in AGENTS:
+    require(config["agents"]["max_depth"] == 1, "Subagents must not delegate")
+    require("apply_theme" in config["mcp_servers"]["shadcn"]["disabled_tools"],
+            "Keep direct theme writes disabled")
+    for name, effort in EFFORT.items():
         agent = tomllib.loads((codex / "agents" / f"{name}.toml").read_text("utf-8"))
         for key, expected in (("name", name), ("model", "gpt-6.3-astra"),
-                              ("model_reasoning_effort", "xhigh")):
+                              ("model_reasoning_effort", effort)):
             require(agent.get(key) == expected, f"{name}: expected {key} = {expected}")
         for key in ("description", "developer_instructions"):
             value = agent.get(key)
             require(isinstance(value, str) and value.strip(), f"{name}: missing {key}")
 
+    skills = ROOT / ".agents" / "skills"
+    require([p.parent.name for p in skills.glob("svelte*/SKILL.md")] == ["svelte-development"],
+            "Expected a single Svelte skill")
     for name in SKILLS:
         skill = ROOT / ".agents" / "skills" / name / "SKILL.md"
         header, end, body = skill.read_text("utf-8").partition("\n---\n")
@@ -54,7 +63,7 @@ def check_config():
                 and isinstance(args, list) and len(args) >= 2 and args[0] == "-y"
                 and re.fullmatch(re.escape(package) + r"@[0-9]+\.[0-9]+\.[0-9]+", args[1])
                 and args[2:] == flags, f"{name}: expected enabled npx -y {package}@X.Y.Z {' '.join(flags)}")
-    print(f"Validated {len(AGENTS)} agents, {len(SKILLS)} skills and {len(SERVERS)} MCP commands.")
+    print(f"Validated {len(EFFORT)} agents, {len(SKILLS)} skills and {len(SERVERS)} MCP commands.")
     return servers
 
 
