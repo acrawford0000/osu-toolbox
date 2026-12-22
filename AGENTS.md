@@ -19,6 +19,14 @@ Start reviewers early with distinct questions. Share evidence, reuse their threa
 
 For new apps, UI migrations and major navigation, layout or workflow redesigns, follow the [mandatory design gate](docs/new-program.md#before-scaffolding-or-implementation). Have `ui_designer` propose three distinct layouts. Render A/B/C, get independent visual review and **stop until the user explicitly chooses**. No scaffolding or implementation before recording approval. Check both hosts against the choice.
 
+## Reuse the tooling
+
+When a deterministic procedure has been repeated several times, evaluate whether it should become a reusable repository script. Extend existing commands first. See [workflow commands](docs/development-tools.md) for flags, safety and limits.
+
+- For unfamiliar work run `pnpm context <app> --topic <term>`, for controls `pnpm ui:find <terms>`, and for a reviewer handoff `pnpm review:summary`. Use the index to open relevant sources. Keep independent judgment and required reviews.
+- Batch changed Svelte files with `pnpm svelte:validate`. Iterate with `pnpm test:affected` and capture UI evidence with `pnpm screenshot`. Use `pnpm verify:summary` for compact full verification or add `--changed` during development. Read failure details from the saved log. Avoid duplicate runs.
+- For performance comparisons use `pnpm benchmark` suites. Before packaging use `pnpm release:prepare`. Inspect temporary outputs with `pnpm cleanup` and only remove them on request.
+
 ## Load only relevant guidance
 
 - Read the affected app guide before behavior changes. [Maintain it](docs/new-program.md#maintain-the-app-guide) for material changes and ports. Keep personal data and upstream checkouts out of the repo.

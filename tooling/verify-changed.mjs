@@ -28,7 +28,7 @@ export function plan(files) {
     full = false;
   for (const path of files) {
     if (
-      /^(?:\.agents\/|\.codex\/|(?:.*\/)?AGENTS(?:\.override)?\.md$|docs\/agent-setup\.md$|tooling\/check-agents\.py$)/.test(
+      /^(?:\.agents\/|\.codex\/|(?:.*\/)?AGENTS(?:\.override)?\.md$|docs\/agent-setup\.md$|tooling\/(?:check-agents\.py|mcp_tools\.py|validate-svelte\.mjs)$)/.test(
         path,
       )
     ) {

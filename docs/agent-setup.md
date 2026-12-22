@@ -12,6 +12,10 @@ Use [svelte-development](../.agents/skills/svelte-development/SKILL.md) for the 
 
 Use the [architecture guide](architecture.md), [backend ownership](../BACKEND.md) and [UI inventory](../DESIGN_SYSTEM.md) directly. [Changed-file verification](../CONTRIBUTING.md#verify-a-change) selects commands and includes dependent consumers. These are the sources of truth. Do not infer reviewer needs from filenames or run the full suite twice when the selected plan already ran it on the final changes.
 
+## Repeated work
+
+Use the [development commands](development-tools.md) for scoped context, handoffs, verification, captures and measurements. Reference the same logs across reviews. A plan or a saved summary alone cannot prove the current checkout passed.
+
 ## Configuration checks
 
 ```sh

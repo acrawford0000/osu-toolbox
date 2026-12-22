@@ -1,4 +1,5 @@
 node_modules/
+.toolbox-work/
 runtime/lazer/.lazer-build-*/
 dist/
 target/

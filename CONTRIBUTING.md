@@ -39,6 +39,8 @@ Read [AGENTS.md](AGENTS.md), [the design system](DESIGN_SYSTEM.md) and [the prog
 
 ## Verify a change
 
+See [development commands](docs/development-tools.md) for focused tests, verification logs, screenshots and performance comparisons.
+
 ```sh
 pnpm exec playwright install chromium
 pnpm verify:changed --plan

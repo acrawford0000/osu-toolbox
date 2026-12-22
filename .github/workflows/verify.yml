@@ -46,7 +46,7 @@ jobs:
         run: |
           # Manual runs and unavailable history (e.g. a multi-commit push) check everything.
           if [[ -n "$BASE" ]] && git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null &&
-            git diff --quiet "$BASE" HEAD -- .agents .codex ':(glob)**/AGENTS*.md' docs/agent-setup.md tooling/check-agents.py; then
+            git diff --quiet "$BASE" HEAD -- .agents .codex ':(glob)**/AGENTS*.md' docs/agent-setup.md tooling/check-agents.py tooling/mcp_tools.py tooling/validate-svelte.mjs; then
             exit 0
           fi
           python tooling/check-agents.py

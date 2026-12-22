@@ -63,7 +63,7 @@ export function inspect(packages) {
   return { portable, errors };
 }
 
-function workspace() {
+export function workspace() {
   return JSON.parse(
     execFileSync('cargo', ['metadata', '--format-version', '1', '--no-deps', '--locked'], {
       encoding: 'utf8',
