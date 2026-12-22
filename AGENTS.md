@@ -8,7 +8,7 @@ The main agent owns delivery. Respect scope and research limits. Reassess when r
 - **Significant** — shared contracts, meaningful interaction changes or data risk. Consult only the matching reviewers below.
 - **Major** — new apps, migrations, major features or redesigns. Start `project_reviewer` and all applicable specialists. For new apps include product, backend, workflow, component, design and independent visual review.
 
-Start reviewers early with distinct questions. Share evidence, reuse their threads for final checks and delegate edits only with explicit file ownership. Subagents never delegate. Address material findings and disclose unavailable roles or unverified paths.
+Start every new agent (including reviewers) with `fork_turns="none"` or equivalent isolation. Never forward the parent transcript without explicit user permission. Give only the task, constraints, relevant decisions, paths, ownership and acceptance checks. Start reviewers early with distinct questions. Reuse isolated threads only for same-task follow-up. Subagents never delegate. Address material findings and disclose unavailable roles or unverified paths.
 
 - `project_reviewer` — major work or significant cross-app, security, privacy or data integrity risk. Check acceptance risks before edits and the finished user path before delivery.
 - `backend_reviewer` — new apps, backend migrations, Rust imports, shared Rust APIs and architecture changes. Require independent Rust skill review after imports.
