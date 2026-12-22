@@ -8,6 +8,8 @@
     controls,
     empty,
     readout,
+    adjacent,
+    rows = 1,
     side = 'bottom',
     dim = 0,
     embedded = false,
@@ -19,6 +21,8 @@
     controls?: Snippet;
     empty?: Snippet<[number]>;
     readout?: Snippet;
+    adjacent?: Snippet<[number]>;
+    rows?: number;
     side?: string;
     dim?: number;
     embedded?: boolean;
@@ -30,8 +34,20 @@
 <div class="preview-grid" class:embedded>
   {#if toolbar}<div class="chrome">{@render toolbar()}</div>{/if}
   <div class="stage" class:bottom={side === 'bottom'} class:left={side === 'left'}>
+    {#if adjacent}
+      <aside class="edge" aria-label="Left inputs" class:double={rows === 2}>
+        <div>{@render adjacent(0)}</div>
+        {#if rows === 2}<div>{@render adjacent(2)}</div>{/if}
+      </aside>
+    {/if}
     <div class="fit">
-      <div class="matrix" class:duet={tiles.length === 2} role="group" aria-label="Game views">
+      <div
+        class="matrix"
+        class:single={tiles.length === 1}
+        class:duet={tiles.length === 2}
+        role="group"
+        aria-label="Game views"
+      >
         {#each tiles as tile, i (i)}
           <div
             class="cell"
@@ -64,7 +80,12 @@
         {/each}
       </div>
     </div>
-    {#if readout}
+    {#if adjacent}
+      <aside class="edge" aria-label="Right inputs" class:double={rows === 2}>
+        <div>{@render adjacent(1)}</div>
+        {#if rows === 2}<div>{@render adjacent(3)}</div>{/if}
+      </aside>
+    {:else if readout}
       <aside aria-label="Grid inputs">{@render readout()}</aside>
     {/if}
   </div>
@@ -123,6 +144,30 @@
     width: min(100cqw, calc(100cqh * var(--ratio)));
     aspect-ratio: 16/9;
     gap: 0;
+  }
+  .matrix.single {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  aside.edge {
+    width: clamp(8rem, 20%, 18rem);
+    max-width: 26%;
+    grid-template-rows: minmax(0, 1fr);
+    padding: 0;
+    align-content: stretch;
+    gap: 0;
+  }
+  aside.edge.double {
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+  .edge > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: safe center;
+    overflow: auto;
+    padding: 0.5rem;
+  }
+  .edge > div + div {
+    border-top: 1px solid var(--border);
   }
   .matrix.duet {
     --ratio: 3.55555556;

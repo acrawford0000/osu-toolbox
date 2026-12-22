@@ -2,9 +2,10 @@ import type { Slot, Linked } from './linked.svelte';
 import type { Track } from './session.svelte';
 import { caption } from './session.svelte';
 
-export type Grid = { count: 2 | 4; ids: string[] };
+export type Grid = { count: 2 | 4; ids: string[]; compare?: boolean };
 export type GridSlot = Slot & { grid: Grid };
 export const layoutOptions = [
+  { label: 'Compare', value: 'compare' },
   { label: 'Side by side', value: '2' },
   { label: 'Four games', value: '4' },
 ];
@@ -41,13 +42,21 @@ export class Grids {
     ...this.links.session.tracks.map((t) => ({ value: t.id, label: caption(t) })),
   ]);
   busy = $state(false);
-  async open() {
+  async open(pair?: Track[]) {
     if (this.busy || this.links.full || !this.primary.map) return;
     this.busy = true;
     try {
-      const ids = firstTiles(this.session.tracks);
+      const compare = !!pair || this.size === 'compare';
+      const ordered = pair ?? this.session.tracks;
+      const ids = compare
+        ? [ordered[0]?.id ?? '', ordered[1]?.id ?? '', '', '']
+        : firstTiles(ordered);
       await this.links.ensureChoices();
-      await this.links.open('main', undefined, { count: this.size === '2' ? 2 : 4, ids });
+      await this.links.open('main', undefined, {
+        count: compare || this.size === '2' ? 2 : 4,
+        ids,
+        compare,
+      });
     } catch (e) {
       this.primary.problem = e instanceof Error ? e.message : 'Could not open the replay grid.';
     } finally {
@@ -92,8 +101,8 @@ export class Grids {
     this.changed();
   }
   resize(win: GridSlot, size: string) {
-    if (size !== '2' && size !== '4') return;
-    win.grid = { ...win.grid, count: size === '2' ? 2 : 4 };
+    if (size !== 'compare' && size !== '2' && size !== '4') return;
+    win.grid = { ...win.grid, count: size === '4' ? 4 : 2, compare: size === 'compare' };
     this.changed();
   }
   changed() {

@@ -15,7 +15,8 @@
     <Layout kind="tight">
       <strong>Replay grid</strong>
       <Note>
-        One popout with touching 16:9 views. Choose games here and change inputs in the popout.
+        Compare stacks taiko lanes or overlays two cursors on the same standard map. Other plays use
+        separate views.
       </Note>
     </Layout>
     <Layout kind="row">
@@ -32,7 +33,9 @@
           compact
           label={'Grid ' + win.id + ' layout'}
           options={layoutOptions}
-          bind:value={() => String(grid.count), (v) => g.resize(win, v)}
+          bind:value={
+            () => (grid.compare ? 'compare' : String(grid.count)), (v) => g.resize(win, v)
+          }
         />
         <Note>Hitsounds follow each play across views. Music comes from A.</Note>
         <Button size="sm" variant="outline" onclick={() => g.links.close(win.id)}>

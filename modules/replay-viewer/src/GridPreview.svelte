@@ -54,7 +54,22 @@
     const id = setInterval(() => (graphics = replayAcceleration().status), 1000);
     return () => clearInterval(id);
   });
-  let dock = $state('bottom');
+  let dock = $state<string>();
+  const side = $derived(dock ?? (setup.compare ? 'edges' : 'bottom'));
+
+  const comparison = $derived.by(() => {
+    const [a, b] = grid.tiles;
+    if (!setup.compare || !a || !b) return;
+    if (a.replay.mode === 1 && b.replay.mode === 1) return 'split';
+    if (
+      a.replay.mode === 0 &&
+      b.replay.mode === 0 &&
+      a.replay.hash &&
+      a.replay.hash.toLowerCase() === b.replay.hash.toLowerCase()
+    )
+      return 'overlay';
+  });
+  let byPlayer = $state<Record<string, { order?: string; layout?: string }>>({});
   let keys = $state(true);
   let timeline = $state(false);
   let color = $state('player');
@@ -121,6 +136,7 @@
       nodes = surfaces;
     if (inactive || !resize) return;
     setReplayAcceleration(grid.acceleration);
+    const combined = comparison;
     const overrides = [...speeds];
     const cursorSize = grid.cursorSize,
       trails = grid.trails;
@@ -136,9 +152,11 @@
         previous = now;
       }
       for (const [i, t] of cells.entries()) {
+        if (combined && i > 0) break;
+        const other = combined ? cells[1] : null;
         const ctx = contexts[i];
         if (!ctx || !t) continue;
-        if (!t.skin) {
+        if (!t.skin || (other && !other.skin)) {
           ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
           continue;
         }
@@ -147,8 +165,13 @@
           replay: t.replay,
           map: t.map,
           skin: t.skin,
-          second: null,
-          colors: [t.color, t.color],
+          second: other?.replay ?? null,
+          secondMap: other?.map,
+          secondSkin: other?.skin,
+          secondOffset: other ? other.shift - t.shift : 0,
+          comparisonView: combined,
+          labels: other ? [t.id, other.id] : undefined,
+          colors: [t.color, other?.color ?? t.color],
           time: time + t.shift,
           trails,
           maniaSpeed: overrides[i],
@@ -166,10 +189,16 @@
   });
   const readouts = $derived.by(() => {
     if ((!keys && !timeline) || inactive) return [];
-    return grid.tiles.flatMap((t) => {
+    return grid.tiles.flatMap((t, index) => {
       if (!t || !t.skin || hidden.includes(t.id)) return [];
       const time = position + t.shift;
-      const opts = { order, layout, taiko: color === 'mode', mania: color === 'mode' };
+      const custom = byPlayer[t.id];
+      const opts = {
+        order: custom?.order ?? order,
+        layout: custom?.layout ?? layout,
+        taiko: color === 'mode',
+        mania: color === 'mode',
+      };
       const items = lights(t.replay, t.map, time, t.skin, opts).map((x) => ({
         ...x,
         color: color === 'player' ? t.color : x.color,
@@ -185,6 +214,7 @@
         : [];
       return [
         {
+          index,
           id: t.id,
           name: t.replay.player,
           mode: modes[t.replay.mode],
@@ -226,42 +256,57 @@
 </script>
 
 <svelte:window onkeydown={keydown} />
-{#snippet inputs()}
+{#snippet inputs(index?: number)}
   {#each readouts as row (row.id)}
-    <Layout kind="tight">
-      <Layout kind="between">
-        <LabelValue size="small" truncate>
-          <strong>{row.id} · {row.name}</strong> · {row.mode}
-        </LabelValue>
-        <LabelValue size="tiny" tone="muted">{stamp(Math.max(0, row.time))}</LabelValue>
+    {#if index === undefined || row.index === index}
+      <Layout kind="tight">
+        <Layout kind="between">
+          <LabelValue size="small" truncate>
+            <strong>{row.id} · {row.name}</strong> · {row.mode}
+          </LabelValue>
+          <LabelValue size="tiny" tone="muted">{stamp(Math.max(0, row.time))}</LabelValue>
+        </Layout>
+        {#if keys}<InputLights compact items={row.items} paired={row.paired} />{/if}
+        {#if timeline && row.bars.length}
+          <InputTimeline dense lanes={row.bars} position={row.time} format={stamp} />
+        {/if}
       </Layout>
-      {#if keys}<InputLights compact items={row.items} paired={row.paired} />{/if}
-      {#if timeline && row.bars.length}
-        <InputTimeline dense lanes={row.bars} position={row.time} format={stamp} />
-      {/if}
-    </Layout>
+    {/if}
   {/each}
 {/snippet}
 
 <PreviewGrid
-  {tiles}
+  tiles={comparison ? tiles.slice(0, 1) : tiles}
   surface={attach}
   {speedKey}
   dim={grid.dim}
-  side={dock}
-  readout={readouts.length ? inputs : undefined}
+  {side}
+  rows={tiles.length === 4 ? 2 : 1}
+  adjacent={side === 'edges' && readouts.length ? inputs : undefined}
+  readout={side !== 'edges' && readouts.length ? inputs : undefined}
 >
   {#snippet toolbar()}
     <Layout kind="between">
       <Layout kind="line">
-        <Icon name="Monitor" /><strong>Replay grid</strong><Note>Synced to main</Note>
+        <Icon name="Monitor" /><strong>Replay grid</strong><Note>
+          {comparison === 'overlay'
+            ? 'Two cursors'
+            : comparison === 'split'
+              ? 'Stacked lanes'
+              : setup.compare
+                ? 'Separate playfields'
+                : 'Synced to main'}
+        </Note>
       </Layout>
       <Layout kind="row">
         <Select
           compact
           label="Grid layout"
           options={layoutOptions}
-          bind:value={() => String(tiles.length), (v) => send('gridSize', undefined, v)}
+          bind:value={
+            () => (setup.compare ? 'compare' : String(tiles.length)),
+            (v) => send('gridSize', undefined, v)
+          }
         />
         <Button size="sm" variant="outline" onclick={() => (viewerOptions = true)}>
           <Icon name="Eye" />Viewer options
@@ -286,10 +331,11 @@
             label="Input position"
             options={[
               { label: 'Below', value: 'bottom' },
+              { label: 'Beside each game', value: 'edges' },
               { label: 'Left', value: 'left' },
               { label: 'Right', value: 'right' },
             ]}
-            bind:value={dock}
+            bind:value={() => side, (v) => (dock = v)}
           />
           <Select
             compact
@@ -391,13 +437,40 @@
           bind:order={() => order, (v) => (grid.overrides.order = v)}
           bind:layout={() => layout, (v) => (grid.overrides.layout = v)}
         />
+        {#each grid.tiles.filter((t) => t?.replay.mode === 1) as t (t!.id)}
+          {#if t?.replay.mode === 1}
+            <Layout kind="item">
+              <TaikoInputs
+                player={t.id + ' · ' + t.replay.player}
+                bind:order={
+                  () => byPlayer[t.id]?.order ?? order,
+                  (v) => (byPlayer[t.id] = { ...byPlayer[t.id], order: v })
+                }
+                bind:layout={
+                  () => byPlayer[t.id]?.layout ?? layout,
+                  (v) => (byPlayer[t.id] = { ...byPlayer[t.id], layout: v })
+                }
+              />
+              {#if byPlayer[t.id]}<Button
+                  variant="ghost"
+                  size="sm"
+                  onclick={() => delete byPlayer[t.id]}
+                >
+                  Use grid defaults for {t.id}
+                </Button>{/if}
+            </Layout>
+          {/if}
+        {/each}
       </Layout>
     {/if}
     <Layout kind="between">
       <Button
         variant="outline"
-        disabled={!Object.keys(grid.overrides).length}
-        onclick={() => (grid.overrides = {})}
+        disabled={!Object.keys(grid.overrides).length && !Object.keys(byPlayer).length}
+        onclick={() => {
+          grid.overrides = {};
+          byPlayer = {};
+        }}
       >
         Follow main viewer
       </Button>

@@ -1,12 +1,16 @@
 <script lang="ts">
   import { Layout, Select } from '@osu-toolbox/ui';
-  let { order = $bindable(), layout = $bindable() }: { order: string; layout: string } = $props();
+  let {
+    player = '',
+    order = $bindable(),
+    layout = $bindable(),
+  }: { player?: string; order: string; layout: string } = $props();
 </script>
 
-<strong>Taiko inputs</strong>
+<strong>{player || 'Taiko inputs'}</strong>
 <Layout kind="duo">
   <Select
-    label="Timeline order"
+    label={player ? player + ' · Timeline order' : 'Timeline order'}
     options={[
       { label: 'Don L · Rim L · Don R · Rim R', value: 'original' },
       { label: 'DDKK · Don L, Don R, Rim L, Rim R', value: 'ddkk' },
@@ -15,7 +19,7 @@
     bind:value={order}
   />
   <Select
-    label="Recorded input layout"
+    label={player ? player + ' · Recorded input layout' : 'Recorded input layout'}
     options={[
       { label: 'Classic', value: 'original' },
       { label: 'Drums · rims above dons', value: 'drums' },

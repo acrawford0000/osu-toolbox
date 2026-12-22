@@ -214,8 +214,8 @@ for (const [host, url] of [
       await add(2, 'B', '1', 'Oni');
       await geometry(2);
       await button(grid, 'Viewer options').click();
-      await grid.getByLabel('Timeline order').selectOption('kddk');
-      await grid.getByLabel('Recorded input layout').selectOption('line');
+      await grid.getByLabel('Timeline order', { exact: true }).selectOption('kddk');
+      await grid.getByLabel('Recorded input layout', { exact: true }).selectOption('line');
       await button(grid, 'Done').click();
       const drums = grid
         .getByLabel('Grid inputs')
@@ -242,6 +242,22 @@ for (const [host, url] of [
         await grid.getByLabel('Input position', { exact: true }).selectOption(dock);
         await geometry(4);
       }
+      await grid.getByLabel('Input position', { exact: true }).selectOption('edges');
+      const left = grid.getByLabel('Left inputs', { exact: true });
+      const right = grid.getByLabel('Right inputs', { exact: true });
+      await expect(left).toContainText('C · Em');
+      await expect(right).toContainText('B · Ren');
+      await button(grid, 'Viewer options').click();
+      await grid
+        .getByLabel('B · Ren · Recorded input layout', { exact: true })
+        .selectOption('ddkk');
+      await button(grid, 'Done').click();
+      await expect(right.getByRole('button', { name: /^(Rim|Don) [LR]$/ })).toHaveText([
+        'Don L',
+        'Don R',
+        'Rim L',
+        'Rim R',
+      ]);
       const seek = grid.getByLabel('Replay position time');
       await seek.fill('00:26.543');
       await seek.press('Enter');

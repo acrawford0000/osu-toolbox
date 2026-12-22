@@ -115,7 +115,25 @@ function singleCursorTrail(s: Scene) {
 
 // Fixed offsets in map time give a paused seek exactly the same trail as a
 // live frame. In particular no previous paint call can leak into an A–B loop.
-function trail(s: Scene, player: Player) {
+// Both cursors share A's playfield. Convert B's recorded coordinates once per
+// sample, including its trail, without mutating frames returned by sample().
+function secondaryCursor(view: PaintView, field: ReturnType<typeof playfield>) {
+  const other = view.second!;
+  const b = playfield(view.secondMap ?? view.map, other);
+  const flipX = other.mode === 0 && b.flipX !== field.flipX;
+  const flipY = other.mode === 0 && b.flipY !== field.flipY;
+  return (at: number): ReturnType<typeof sample> => {
+    const frame = sample(other, at + (view.secondOffset ?? 0));
+    if (!frame || (!flipX && !flipY)) return frame;
+    return [
+      frame[0],
+      flipX ? 512 - frame[1] : frame[1],
+      flipY ? 384 - frame[2] : frame[2],
+      frame[3],
+    ];
+  };
+}
+function trail(s: Scene, player: Player, other?: ReturnType<typeof secondaryCursor>) {
   const { ctx, frames, colors, time, skin } = s;
   const replay = player ? s.second : s.replay;
   if (!replay || !frames[player]) return;
@@ -124,10 +142,10 @@ function trail(s: Scene, player: Player) {
   const argon = !s.second && replay.mode === 0 && isArgon(skin);
   const y = catchLine(s.viewport) + 5 + player * 15;
   ctx.save();
-  let previous = sample(replay, time - 180);
+  let previous = other ? other(time - 180) : sample(replay, time - 180);
   for (let i = 18; i >= 1; i--) {
     const a = previous,
-      b = sample(replay, time - 10 * (i - 1));
+      b = other ? other(time - 10 * (i - 1)) : sample(replay, time - 10 * (i - 1));
     previous = b;
     // A wider broken trail leaves the other visible even when paths coincide.
     if (player && i % 3 === 0) continue;
@@ -317,7 +335,7 @@ function drawCatcher(
   return width / 2;
 }
 
-function cursors(s: Scene) {
+function cursors(s: Scene, other?: ReturnType<typeof secondaryCursor>) {
   const { ctx, frames, colors, replay } = s;
   const catcher = replay.mode === 2;
   const skinnedCatcher =
@@ -325,7 +343,7 @@ function cursors(s: Scene) {
     !s.second &&
     (animated(s.skin, 'fruit-catcher-idle') || animated(s.skin, 'fruit-ryuuta'));
   if (s.trails && !skinnedCatcher) {
-    trail(s, 1);
+    trail(s, 1, other);
     trail(s, 0);
   }
   // Paint B's larger hollow diamond first. Both outlines are visible at
@@ -486,13 +504,14 @@ function fieldFrame(
     replay.mode === 0 && (replay.auto ? view.skin.client === 'stable' : replay.version < 30_000_000)
       ? 8
       : 0;
+  const sampleB = second ? secondaryCursor(view, field) : undefined;
   const scene: Scene = {
     ...view,
     ctx,
     field,
     data: chart(map),
     hidden: view.showHidden && field.hidden,
-    frames: [sample(replay, time), second ? sample(second, time) : null],
+    frames: [sample(replay, time), sampleB?.(time) ?? null],
     viewport,
   };
   ctx.save();
@@ -526,7 +545,7 @@ function fieldFrame(
         standard(scene);
     }
     if (field.flashlight && view.showFlashlight) flashlight(scene, shift);
-    if (replay.mode === 0 || replay.mode === 2) cursors(scene);
+    if (replay.mode === 0 || replay.mode === 2) cursors(scene, sampleB);
     ctx.translate(0, -shift);
   }
   const overlays = view.skin.lazer?.overlays[replay.mode];

@@ -106,6 +106,16 @@
             >
               Split in main
             </Button>{/if}
+          {#if group[1] && s.links.viewer.popout}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={s.grids.busy || s.links.full || s.busy}
+              onclick={() => s.grids.open(group)}
+            >
+              <Icon name="ArrowUpRight" />Pop out comparison
+            </Button>
+          {/if}
           <Button size="sm" variant="ghost" onclick={() => (s.p.page = 'windows')}>Manage</Button>
         </Layout>
       {/if}

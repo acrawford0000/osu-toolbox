@@ -26,6 +26,7 @@ export type GridPrevious = {
   material: string;
 };
 export type GridSetup = {
+  compare?: boolean;
   cells: (GridCell | null)[];
   options: { value: string; label: string }[];
   inputs: InputOptions;
@@ -106,6 +107,7 @@ export function sendGrid(links: Linked, slot: GridSlot, now: number, force: bool
       };
     };
     payload.setup = {
+      compare: slot.grid.compare,
       cells: slot.grid.ids.slice(0, slot.grid.count).map((id) => cell(session.find(id))),
       options: tracks.map((t) => ({ label: caption(t), value: t.id })),
       inputs: { ...p.inputs },
