@@ -11,7 +11,7 @@ on:
         description: Packages to build
         type: choice
         default: all
-        options: [all, linux-x64, macos-arm64, macos-x64]
+        options: [all, macos, linux-x64, macos-arm64, macos-x64]
 
 permissions:
   contents: read
@@ -34,7 +34,7 @@ jobs:
       CARGO_INCREMENTAL: '0'
     steps:
       - id: select
-        if: inputs.platform == 'all' || inputs.platform == matrix.platform
+        if: inputs.platform == 'all' || inputs.platform == matrix.platform || (inputs.platform == 'macos' && startsWith(matrix.platform, 'macos-'))
         shell: bash
         run: |
           [[ "$SOURCE" =~ ^[a-f0-9]{40}$ ]]
@@ -85,16 +85,20 @@ jobs:
           app="target/release/bundle/macos/osu! Toolbox.app"
           arch=arm64
           if [[ "$PLATFORM" == macos-x64 ]]; then arch=x86_64; fi
-          lipo -verify_arch "$arch" "$app/Contents/MacOS/osu-toolbox"
+          lipo "$app/Contents/MacOS/osu-toolbox" -verify_arch "$arch"
           test -s "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
           codesign --verify --deep --strict --verbose "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "packages-out/$PREFIX.zip"
+          unzip -tq "packages-out/$PREFIX.zip"
           mkdir disk
           ditto "$app" "disk/osu! Toolbox.app"
           ln -s /Applications disk/Applications
-          hdiutil create -volname "osu! Toolbox" -srcfolder disk -format UDZO "packages-out/$PREFIX.dmg"
-          hdiutil verify "packages-out/$PREFIX.dmg"
-          ditto -c -k --sequesterRsrc --keepParent "$app" "packages-out/$PREFIX.zip"
-          unzip -tq "packages-out/$PREFIX.zip"
+          for attempt in 1 2 3; do
+            if hdiutil create -ov -volname "osu! Toolbox" -srcfolder disk -format UDZO "$RUNNER_TEMP/$PREFIX.dmg"; then break; fi
+            sleep 5
+          done
+          hdiutil verify "$RUNNER_TEMP/$PREFIX.dmg"
+          cp "$RUNNER_TEMP/$PREFIX.dmg" packages-out/
       - name: Build and verify Linux packages
         if: steps.select.outputs.build && runner.os == 'Linux'
         shell: bash
