@@ -1,3 +1,4 @@
+import { maxSkinBytes } from './skin-limits';
 import type { Files } from './desktop';
 import { patchIni, readText, setText } from './draft';
 import { animationFrame } from './catalog-assets';
@@ -38,7 +39,6 @@ const objectTimed =
 const alternates = /(?:^|\/)comboburst(?:-fruits|-mania)?$/i;
 const setting = /^\s*AnimationFramerate\s*:\s*(-?\d+)\s*(?:\/\/[^\r\n]*)?$/im;
 const maxFrames = 240;
-const generatedLimit = 64 * 1024 * 1024;
 
 function framePath(stem: string, index: number, density: Density, ext = '.png') {
   return stem + (joined.test(stem) ? '' : '-') + index + (density === 2 ? '@2x' : '') + ext;
@@ -387,7 +387,7 @@ export async function retimeAnimation(files: Files, id: string, request: Retime)
         encoded = await encodePNG(canvasForPixels(blend, width, height));
       }
       generated += decodedSize(encoded);
-      if (generated > generatedLimit)
+      if (generated > maxSkinBytes)
         throw Error('The generated animation exceeds the skin export size limit.');
       next[target] = encoded;
     }

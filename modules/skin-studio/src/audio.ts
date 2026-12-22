@@ -4,7 +4,8 @@ import {
   maxSkinSoundBytes as maxAssetBytes,
 } from '@osu-toolbox/module-replay-viewer/skin-sounds';
 
-const maxSkinBytes = 64 << 20;
+import { maxSkinBytes, maxSkinMiB } from './skin-limits';
+
 const maxSelection = 128;
 // Audition can play more PCM than a draft WAV can store. Bound retained
 // buffers and the peak scan even for highly compressed menu tracks.
@@ -182,7 +183,7 @@ export async function processAudio(
     }
     const encoded = wave(audio, factor(audio, gain, normalize));
     size += encodedSize(encoded) - encodedSize(files[name]!);
-    if (size > maxSkinBytes) throw Error('The adjusted skin would exceed 64 MiB.');
+    if (size > maxSkinBytes) throw Error(`The adjusted skin would exceed ${maxSkinMiB} MiB.`);
     delete result[name];
     result[destination] = encoded;
   }

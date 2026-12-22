@@ -22,13 +22,14 @@ pub(super) const BAD: &str =
     "Could not read all skin files. Check that the skin is available and contains no links.";
 const UNSAFE: &str =
     "Use portable relative file names. This skin contains an unsafe or conflicting file name.";
-pub(super) const LARGE: &str =
-    "This skin exceeds 64 MiB, 4,096 files or the individual file limit.";
+pub(super) const LARGE: &str = "This skin exceeds 128 MiB total, 4,096 files or 16 MiB per file.";
 const OUTPUT: &str =
     "Could not export the skin. Choose a writable destination outside your game folders.";
 
-const MAX: usize = 64 << 20;
-pub(super) const MAX_ARCHIVE: u64 = 128 << 20;
+const MAX: usize = 128 << 20;
+// Stored .osk entries also need room for both ZIP headers and file names.
+// Keep this allowance separate from the expanded skin budget.
+pub(super) const MAX_ARCHIVE: u64 = MAX as u64 + (16 << 20);
 const MEMBER: usize = 16 << 20;
 const ENTRIES: usize = assets::ENTRIES;
 pub(in crate::managed) const MAX_SELECTION: usize = 128;
@@ -117,7 +118,11 @@ impl Bundle {
             return Err(LARGE);
         }
         let name = self.names.file(raw)?;
-        let bytes = read((MAX - self.used).min(MEMBER))?;
+        let remaining = (MAX - self.used).min(MEMBER);
+        let bytes = read(remaining)?;
+        if bytes.len() > remaining {
+            return Err(LARGE);
+        }
         self.used += bytes.len();
         self.files.insert(name, STANDARD.encode(bytes));
         Ok(())
@@ -583,6 +588,22 @@ pub async fn studio_export(window: Window, name: String, files: Files) -> Reply<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expanded_skin_budget_accepts_128_mib_and_stops_at_the_next_byte() {
+        let mut skin = Bundle {
+            used: (128 << 20) - 1,
+            ..Bundle::default()
+        };
+        assert_eq!(
+            skin.push("last.png", |limit| {
+                assert_eq!(limit, 1);
+                Ok(vec![1])
+            }),
+            Ok(())
+        );
+        assert_eq!(skin.push("extra.png", |_| Ok(vec![1])), Err(LARGE));
+    }
 
     #[test]
     fn export_replaces_only_the_confirmed_archive() -> Result<(), Box<dyn std::error::Error>> {

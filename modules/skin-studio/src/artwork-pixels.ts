@@ -1,10 +1,10 @@
+import { maxSkinBytes } from './skin-limits';
 import type { Files } from './desktop';
 
 export type Size = { width: number; height: number };
 export type Bitmap = { width: number; height: number; pixels: Uint8ClampedArray };
 
 const memberLimit = 16 * 1024 * 1024;
-const projectLimit = 64 * 1024 * 1024;
 const pixelLimit = 8_388_608;
 const dimensionLimit = 4096;
 const base64Chunk = 24_576;
@@ -40,7 +40,7 @@ export function checkFiles(files: Files) {
   let count = 0;
   for (const content of Object.values(files)) {
     const size = decodedSize(content);
-    if (++count > 4096 || size > memberLimit || (bytes += size) > projectLimit)
+    if (++count > 4096 || size > memberLimit || (bytes += size) > maxSkinBytes)
       throw Error('The resulting skin exceeds the file count or export size limits.');
   }
 }
