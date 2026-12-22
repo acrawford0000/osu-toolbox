@@ -9,6 +9,49 @@ export class GridReceiver {
   clock = $state.raw<GridClock>();
   setup = $state.raw<GridSetup>();
   tiles = $state.raw<(Tile | null)[]>([]);
+  // A grid follows the host until a local control overrides that setting.
+  overrides = $state<
+    Partial<Pick<GridClock, 'quality' | 'dim' | 'cursorSize' | 'trails' | 'acceleration'>> & {
+      order?: string;
+      layout?: string;
+    }
+  >({});
+  get background() {
+    return this.tiles.find((t) => t?.background)?.background ?? '';
+  }
+  get replay() {
+    return this.tiles.find((t) => t?.replay.mode === 0 || t?.replay.mode === 2)?.replay;
+  }
+  get quality() {
+    return this.overrides.quality ?? this.clock!.quality;
+  }
+  set quality(value: GridClock['quality']) {
+    this.overrides.quality = value;
+  }
+  get dim() {
+    return this.overrides.dim ?? this.clock!.dim;
+  }
+  set dim(value: GridClock['dim']) {
+    this.overrides.dim = value;
+  }
+  get cursorSize() {
+    return this.overrides.cursorSize ?? this.clock!.cursorSize;
+  }
+  set cursorSize(value: GridClock['cursorSize']) {
+    this.overrides.cursorSize = value;
+  }
+  get trails() {
+    return this.overrides.trails ?? this.clock!.trails;
+  }
+  set trails(value: GridClock['trails']) {
+    this.overrides.trails = value;
+  }
+  get acceleration() {
+    return this.overrides.acceleration ?? this.clock!.acceleration;
+  }
+  set acceleration(value: GridClock['acceleration']) {
+    this.overrides.acceleration = value;
+  }
   private materials = new Map<string, Promise<Skin>>();
   receive(data: GridUpdate) {
     this.clock = data.clock;

@@ -3,6 +3,7 @@
   let {
     tiles,
     surface,
+    speedKey,
     toolbar,
     controls,
     empty,
@@ -11,7 +12,8 @@
     dim = 0,
     embedded = false,
   }: {
-    tiles: ({ label: string; background?: string } | null)[];
+    tiles: ({ label: string; background?: string; speed?: number } | null)[];
+    speedKey?: (index: number, event: KeyboardEvent) => void;
     surface: (index: number, canvas: HTMLCanvasElement) => void | (() => void);
     toolbar?: Snippet;
     controls?: Snippet;
@@ -39,7 +41,22 @@
           >
             {#if tile}
               <div class="shade" style:opacity={dim}></div>
-              <canvas aria-label={tile.label} {@attach attachTile(i)}></canvas>
+              {#if tile.speed !== undefined}
+                <button
+                  type="button"
+                  class="speed-target"
+                  aria-label={'Mania scroll speed for ' + tile.label}
+                  title="Focus to change scroll speed with F3 / F4 or Ctrl − / +"
+                  aria-keyshortcuts="F3 F4 Control+- Control++"
+                  onclick={(e) => e.currentTarget.focus({ preventScroll: true })}
+                  onkeydown={(e) => speedKey?.(i, e)}
+                >
+                  <canvas aria-label={tile.label} {@attach attachTile(i)}></canvas>
+                  <span>Speed {tile.speed} · F3 / F4</span>
+                </button>
+              {:else}
+                <canvas aria-label={tile.label} {@attach attachTile(i)}></canvas>
+              {/if}
             {:else}
               {@render empty?.(i)}
             {/if}
@@ -119,6 +136,34 @@
     background: center / cover no-repeat;
     min-width: 0;
     min-height: 0;
+  }
+  .speed-target {
+    position: absolute;
+    inset: 0;
+    cursor: pointer;
+    padding: 0;
+    border: none;
+    background: transparent;
+  }
+  .speed-target:focus {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+  .speed-target span {
+    position: absolute;
+    top: 0.35rem;
+    left: 50%;
+    transform: translateX(-50%);
+    color: var(--foreground);
+    background: var(--card);
+    font-size: 0.75rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: var(--radius);
+    white-space: nowrap;
+    visibility: hidden;
+  }
+  .speed-target:focus span {
+    visibility: visible;
   }
   .shade,
   canvas {

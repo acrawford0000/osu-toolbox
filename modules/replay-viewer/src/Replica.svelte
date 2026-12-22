@@ -182,7 +182,6 @@
         return;
       }
       if (data.type === 'grid') {
-        setReplayAcceleration(data.clock.acceleration);
         grid.receive(data);
         return;
       }

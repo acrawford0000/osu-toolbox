@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Select } from '@osu-toolbox/ui';
   import type { Player } from './player.svelte';
-  let { p, compact = false }: { p: Player; compact?: boolean } = $props();
+  let { p, compact = false }: { p: Pick<Player, 'quality'>; compact?: boolean } = $props();
 </script>
 
 <Select

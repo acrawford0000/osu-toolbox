@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     PreviewGrid,
+    Modal,
     Layout,
     Button,
     Icon,
@@ -22,7 +23,11 @@
   import { modes, stamp } from './review';
   import type { GridReceiver } from './grid-receiver.svelte';
   import { layoutOptions } from './grid.svelte';
-  import { replayAcceleration } from './gpu';
+  import { replayAcceleration, setReplayAcceleration } from './gpu';
+  import DisplayOptions from './DisplayOptions.svelte';
+  import TaikoInputs from './TaikoInputs.svelte';
+  import ManiaSpeed, { maniaShortcut } from './ManiaSpeed.svelte';
+  import { recordedScroll, defaultManiaSpeed } from './mania-layout';
 
   let {
     grid,
@@ -33,6 +38,14 @@
     choices: { label: string; value: string; detail?: string }[];
     send: (type: string, value?: number, text?: string) => void;
   } = $props();
+  const setup = $derived(grid.setup!);
+  let viewerOptions = $state(false);
+  // Overrides belong to physical tiles, including hidden tiles in a two-game layout.
+  let speeds = $state<(number | undefined)[]>([]);
+  const order = $derived(grid.overrides.order ?? setup.inputs.order);
+  const layout = $derived(grid.overrides.layout ?? setup.inputs.layout);
+  const mania = $derived(grid.tiles.some((t) => t?.replay.mode === 3));
+  const taiko = $derived(grid.tiles.some((t) => t?.replay.mode === 1));
   let options = $state(false);
   let graphics = $state(replayAcceleration().status);
   $effect(() => {
@@ -46,24 +59,36 @@
   let timeline = $state(false);
   let color = $state('player');
   let hidden = $state<string[]>([]);
-  const setup = $derived(grid.setup!);
   const clock = $derived(grid.clock!);
-  const quality = $derived(clock.quality);
+  const quality = $derived(grid.quality);
   const selections = $derived([{ value: '', label: 'Empty tile' }, ...setup.options]);
   let inactive = $state(false);
   let position = $state(0);
   let surfaces = $state.raw<(HTMLCanvasElement | undefined)[]>([]);
   let resize = $state(0);
   const tiles = $derived(
-    grid.tiles.map((t) =>
+    grid.tiles.map((t, i) =>
       t
         ? {
             label: t.id + ' · ' + modes[t.replay.mode] + ' · ' + t.replay.player,
             background: t.background,
+            speed:
+              t.replay.mode === 3
+                ? (speeds[i] ??
+                  recordedScroll(t.replay, t.map, position + t.shift) ??
+                  defaultManiaSpeed)
+                : undefined,
           }
         : null,
     ),
   );
+  function speedKey(i: number, e: KeyboardEvent) {
+    const speed = tiles[i]?.speed;
+    if (speed === undefined) return;
+    const next = maniaShortcut(e, speed);
+    if (next !== undefined) speeds[i] = next;
+    else keydown(e, true);
+  }
   function attach(i: number, node: HTMLCanvasElement) {
     untrack(() => {
       const next = [...surfaces];
@@ -95,6 +120,10 @@
       cells = grid.tiles,
       nodes = surfaces;
     if (inactive || !resize) return;
+    setReplayAcceleration(grid.acceleration);
+    const overrides = [...speeds];
+    const cursorSize = grid.cursorSize,
+      trails = grid.trails;
     const contexts = nodes.map((node) => node?.getContext('2d'));
     let raf = 0,
       previous = -1;
@@ -121,10 +150,11 @@
           second: null,
           colors: [t.color, t.color],
           time: time + t.shift,
-          trails: c.trails,
+          trails,
+          maniaSpeed: overrides[i],
           showFlashlight: c.showFlashlight,
           showHidden: c.showHidden,
-          cursorSize: c.cursorSize,
+          cursorSize,
         });
         finishDraw(start);
       }
@@ -139,7 +169,7 @@
     return grid.tiles.flatMap((t) => {
       if (!t || !t.skin || hidden.includes(t.id)) return [];
       const time = position + t.shift;
-      const opts = { ...setup.inputs, taiko: color === 'mode', mania: color === 'mode' };
+      const opts = { order, layout, taiko: color === 'mode', mania: color === 'mode' };
       const items = lights(t.replay, t.map, time, t.skin, opts).map((x) => ({
         ...x,
         color: color === 'player' ? t.color : x.color,
@@ -166,14 +196,15 @@
       ];
     });
   });
-  function keydown(e: KeyboardEvent) {
+  function keydown(e: KeyboardEvent, tile = false) {
     if (
       e.defaultPrevented ||
       e.altKey ||
       e.ctrlKey ||
       e.metaKey ||
       document.querySelector('[role="dialog"]') ||
-      (e.target as HTMLElement)?.closest?.('input,textarea,select,button,[contenteditable]')
+      (!tile &&
+        (e.target as HTMLElement)?.closest?.('input,textarea,select,button,[contenteditable]'))
     )
       return;
     if (e.code === 'Space' && !e.repeat) send('toggle');
@@ -215,7 +246,8 @@
 <PreviewGrid
   {tiles}
   surface={attach}
-  dim={clock.dim}
+  {speedKey}
+  dim={grid.dim}
   side={dock}
   readout={readouts.length ? inputs : undefined}
 >
@@ -231,6 +263,9 @@
           options={layoutOptions}
           bind:value={() => String(tiles.length), (v) => send('gridSize', undefined, v)}
         />
+        <Button size="sm" variant="outline" onclick={() => (viewerOptions = true)}>
+          <Icon name="Eye" />Viewer options
+        </Button>
         <Button
           variant="outline"
           size="sm"
@@ -297,7 +332,20 @@
                 Search in main window
               </Button>{/if}
           </Layout>
+          {#if t?.replay.mode === 3}
+            <ManiaSpeed
+              grid
+              label={t.id + ' · Mania scroll speed'}
+              replay={t.replay}
+              map={t.map}
+              time={position + t.shift}
+              bind:value={speeds[i]}
+            />
+          {/if}
         {/each}
+        {#if mania}<Note>
+            Click a mania tile, then use F3 / F4 or Ctrl − / + to adjust its speed.
+          </Note>{/if}
         <Note>
           F11 or Alt+Enter for fullscreen · Space to play or pause · Graphics {graphics}
         </Note>
@@ -329,3 +377,31 @@
     />
   {/snippet}
 </PreviewGrid>
+
+<Modal
+  bind:open={viewerOptions}
+  title="Viewer options"
+  description="Display and input preferences for this grid window."
+>
+  <Layout kind="inset">
+    <DisplayOptions p={grid} />
+    {#if taiko}
+      <Layout kind="compact">
+        <TaikoInputs
+          bind:order={() => order, (v) => (grid.overrides.order = v)}
+          bind:layout={() => layout, (v) => (grid.overrides.layout = v)}
+        />
+      </Layout>
+    {/if}
+    <Layout kind="between">
+      <Button
+        variant="outline"
+        disabled={!Object.keys(grid.overrides).length}
+        onclick={() => (grid.overrides = {})}
+      >
+        Follow main viewer
+      </Button>
+      <Button onclick={() => (viewerOptions = false)}>Done</Button>
+    </Layout>
+  </Layout>
+</Modal>

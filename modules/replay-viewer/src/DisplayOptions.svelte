@@ -12,7 +12,13 @@
   import type { Player } from './player.svelte';
   import { replayAcceleration } from './gpu';
   import RenderQuality from './RenderQuality.svelte';
-  let { p }: { p: Player } = $props();
+  let {
+    p,
+  }: {
+    p: Pick<Player, 'quality' | 'dim' | 'acceleration' | 'cursorSize' | 'trails' | 'background'> & {
+      replay?: { mode: number } | null;
+    };
+  } = $props();
   let stats = $state.raw(replayAcceleration());
   onMount(() => {
     const id = setInterval(() => (stats = replayAcceleration()), 1000);
