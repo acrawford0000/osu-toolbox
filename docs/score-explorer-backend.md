@@ -20,7 +20,7 @@ The detector reads one bounded local `FullPath` in [lazer storage.ini](https://g
 
 ## Try the complete offline path
 
-Use the [workspace prerequisites](../README.md). Start with a new directory outside any game or original app folder. The first command refuses to overwrite an existing folder.
+Use the [workspace prerequisites](../CONTRIBUTING.md#build-from-source). Start with a new directory outside any game or original app folder. The first command refuses to overwrite an existing folder.
 
 ```powershell
 cargo run --locked -p score-engine --example synthetic -- ../fictional-stable 200
