@@ -132,7 +132,7 @@ For compact `MediaRow` results with multiple score columns, use `spacedMetrics="
 
 Replay markers have separate rows for misses and breaks. Keep the event labels and seek targets available in both timeline sizes.
 
-Use `PreviewGrid` for two or four equal, touching 16:9 canvases. Fit the composite to both dimensions and place the optional readout outside the matrix. The toolbar and transport leave the stage in native fullscreen. Main audio controls remain in the host. Use `ReplayTransport` with `seekBar` for a synchronized view without a second volume control.
+Use `PreviewGrid` for two or four equal, touching 16:9 canvases. Fit the composite to both dimensions and place the optional readout outside the matrix. For floating inputs, pass indexed positions and move callbacks with the adjacent snippet. Each panel moves over the whole stage without reserving space. The toolbar and transport leave the stage in native fullscreen. Main audio controls remain in the host. Use `ReplayTransport` with `seekBar` for a synchronized view without a second volume control.
 
 Use `InputLights` for read-only key activity. Use paired rows for opposing hands and keep key labels visible with either skin or theme colors. Use `InputTimeline` for four-second key histories. Group related inputs by channel in comparisons and use separate dense timelines for independent viewports. Use `WaveformAlign` for a draggable two-track preview with an editable signed offset in milliseconds and an explicit apply action. Detachable timelines reuse `ReplayWorkspace` in timeline-only mode. See Playback and timeline controls in the Patterns showcase.
 

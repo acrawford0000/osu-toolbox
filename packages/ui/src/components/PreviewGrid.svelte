@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FloatingReadout from './FloatingReadout.svelte';
   import type { Snippet } from 'svelte';
   let {
     tiles,
@@ -9,6 +10,7 @@
     empty,
     readout,
     adjacent,
+    floating,
     rows = 1,
     side = 'bottom',
     dim = 0,
@@ -22,6 +24,13 @@
     empty?: Snippet<[number]>;
     readout?: Snippet;
     adjacent?: Snippet<[number]>;
+    floating?: {
+      index: number;
+      label: string;
+      x: number;
+      y: number;
+      move: (x: number, y: number) => void;
+    }[];
     rows?: number;
     side?: string;
     dim?: number;
@@ -34,7 +43,7 @@
 <div class="preview-grid" class:embedded>
   {#if toolbar}<div class="chrome">{@render toolbar()}</div>{/if}
   <div class="stage" class:bottom={side === 'bottom'} class:left={side === 'left'}>
-    {#if adjacent}
+    {#if adjacent && !floating}
       <aside class="edge" aria-label="Left inputs" class:double={rows === 2}>
         <div>{@render adjacent(0)}</div>
         {#if rows === 2}<div>{@render adjacent(2)}</div>{/if}
@@ -79,8 +88,13 @@
           </div>
         {/each}
       </div>
+      {#if floating && adjacent}
+        {#each floating as panel (panel.index)}
+          <FloatingReadout {...panel}>{@render adjacent(panel.index)}</FloatingReadout>
+        {/each}
+      {/if}
     </div>
-    {#if adjacent}
+    {#if adjacent && !floating}
       <aside class="edge" aria-label="Right inputs" class:double={rows === 2}>
         <div>{@render adjacent(1)}</div>
         {#if rows === 2}<div>{@render adjacent(3)}</div>{/if}
@@ -127,6 +141,7 @@
     flex-direction: row-reverse;
   }
   .fit {
+    position: relative;
     display: grid;
     place-items: center;
     place-content: center;

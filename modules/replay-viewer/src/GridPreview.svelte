@@ -22,6 +22,7 @@
   import { lanes, lights } from './input-display';
   import { modes, stamp } from './review';
   import type { GridReceiver } from './grid-receiver.svelte';
+  import { gridInputs, gridInputWriter } from './grid-inputs';
   import { layoutOptions } from './grid.svelte';
   import { replayAcceleration, setReplayAcceleration } from './gpu';
   import DisplayOptions from './DisplayOptions.svelte';
@@ -54,7 +55,10 @@
     const id = setInterval(() => (graphics = replayAcceleration().status), 1000);
     return () => clearInterval(id);
   });
-  let dock = $state<string>();
+  const saved = gridInputs();
+  const persist = gridInputWriter();
+  let dock = $state(saved.dock);
+  let positions = $state(saved.positions);
   const side = $derived(dock ?? (setup.compare ? 'edges' : 'bottom'));
 
   const comparison = $derived.by(() => {
@@ -69,11 +73,27 @@
     )
       return 'overlay';
   });
-  let byPlayer = $state<Record<string, { order?: string; layout?: string }>>({});
-  let keys = $state(true);
-  let timeline = $state(false);
-  let color = $state('player');
-  let hidden = $state<string[]>([]);
+  let byPlayer = $state(saved.byPlayer);
+  let keys = $state(saved.keys);
+  let timeline = $state(saved.timeline);
+  let color = $state(saved.color);
+  let hidden = $state(saved.hidden);
+  onMount(() => {
+    Object.assign(grid.overrides, saved.defaults);
+  });
+  $effect(() => {
+    const { order, layout } = grid.overrides;
+    persist({
+      dock,
+      positions,
+      byPlayer,
+      keys,
+      timeline,
+      color,
+      hidden,
+      defaults: { order, layout },
+    });
+  });
   const clock = $derived(grid.clock!);
   const quality = $derived(grid.quality);
   const selections = $derived([{ value: '', label: 'Empty tile' }, ...setup.options]);
@@ -226,6 +246,18 @@
       ];
     });
   });
+  const floating = $derived(
+    side === 'float'
+      ? readouts.map(({ index, id }) => ({
+          index,
+          label: id + ' inputs',
+          ...positions[index]!,
+          move: (x: number, y: number) => {
+            positions[index] = { x, y };
+          },
+        }))
+      : undefined,
+  );
   function keydown(e: KeyboardEvent, tile = false) {
     if (
       e.defaultPrevented ||
@@ -234,7 +266,9 @@
       e.metaKey ||
       document.querySelector('[role="dialog"]') ||
       (!tile &&
-        (e.target as HTMLElement)?.closest?.('input,textarea,select,button,[contenteditable]'))
+        (e.target as HTMLElement)?.closest?.(
+          'input,textarea,select,button:not([data-grid-move]),[contenteditable]',
+        ))
     )
       return;
     if (e.code === 'Space' && !e.repeat) send('toggle');
@@ -282,8 +316,9 @@
   dim={grid.dim}
   {side}
   rows={tiles.length === 4 ? 2 : 1}
-  adjacent={side === 'edges' && readouts.length ? inputs : undefined}
-  readout={side !== 'edges' && readouts.length ? inputs : undefined}
+  {floating}
+  adjacent={(side === 'edges' || floating) && readouts.length ? inputs : undefined}
+  readout={!floating && side !== 'edges' && readouts.length ? inputs : undefined}
 >
   {#snippet toolbar()}
     <Layout kind="between">
@@ -334,6 +369,7 @@
               { label: 'Beside each game', value: 'edges' },
               { label: 'Left', value: 'left' },
               { label: 'Right', value: 'right' },
+              { label: 'Float', value: 'float' },
             ]}
             bind:value={() => side, (v) => (dock = v)}
           />
