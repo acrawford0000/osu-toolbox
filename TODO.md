@@ -1,5 +1,19 @@
 # Toolbox roadmap
 
+## High priority — automatic and incremental score updates
+
+- [ ] Detect new stable and lazer plays on Toolbox startup and when returning from osu!. Refresh the shared library automatically without starting overlapping scans.
+- [ ] Make **Scan scores** check each score database before walking the beatmap inventory. Skip unchanged sources and reuse unchanged score calculations.
+- [ ] Look up only the beatmaps needed for new or changed scores. Move unrelated beatmap revision checks to background maintenance and update affected scores when maps change.
+- [ ] Show a scan summary with elapsed time, folders checked or skipped, new and unchanged scores, recalculations and errors. Save the last summary for troubleshooting.
+- [ ] Keep **Force rescan** available for repairs. Benchmark an unchanged scan and a few new plays on a large mixed library, then compare results with a forced scan to verify correctness.
+
+## High priority — finish Replay Viewer gameplay
+
+- [ ] Complete stable and lazer playback for osu!standard, taiko, catch and mania. Verify timing, mods, judgements, combo, score, HP and failure behavior against real replays from both clients.
+- [ ] Complete the gameplay HUD, including live PP and the beatmap's ranked status. Distinguish calculated values from recorded results and show when data is unavailable.
+- [ ] Support synchronized side-by-side comparison of stable and lazer replays using each client's native gameplay engine. Investigate engine availability and integration constraints first, and clearly identify any emulated playback.
+
 ## GPU work in order
 
 - [x] **Replay grid and GPU layers.** Give each mode a separate canvas, share a clock and use one WebGL 2 context per window for supported effects. Keep a Canvas fallback.
@@ -9,6 +23,29 @@
 ## Replay Viewer follow-up
 
 - [ ] **Demonstration** — Find a song across the local installations with native difficulties in all four modes. Prefer identical audio, check offsets before opening synchronized windows and offer Auto for missing recordings. Keep all discovery local.
+
+### Comparison controls and recorded inputs
+
+- [ ] Add one **Manage comparison skins** icon in the **Compare attempts** header. Open **Linked windows** and reveal and highlight the skin dropdowns for all comparison replays.
+- [ ] Compare up to **10 replays** at once. In **Compare attempts**, show each replay's date and give it an accessible **×** button to remove it directly without opening a separate window.
+- [ ] Keep **Compare attempts** manageable at ten players. Consider collapsible sections and remember expanded or collapsed states when navigating away and back.
+- [ ] Let **Recorded inputs** float and dock back in its original position.
+- [ ] Add a Viewer option to show misses from every compared replay on the timeline. Let users switch the entire comparison layer off to avoid clutter, toggle player-color tinting and consider individual replay visibility controls.
+
+### Comparison rendering by ruleset
+
+- [ ] **Standard, same difficulty.** Use the first skin for the shared playfield. Default to a shared cursor style with player-colored cursors and trails. Optionally load just the cursor and trail assets from each player's selected skin for distinct cursor styles.
+- [ ] **Standard, different difficulties.** Offer an experimental overlay that loads each replay's full skin. Add an optional hitcircle tint matching each player's cursor color so overlapping patterns are easier to distinguish.
+- [ ] **Standard overlays.** Show misses for every player on the playfield and consider tinting each miss in that player's color.
+- [ ] **Catch.** Use the first skin for shared assets and load only the catcher from each additional skin. Offer generic player-colored catchers as an alternative. Make catchers semi-transparent in both styles so overlapping players stay visible.
+- [ ] **Mania.** Keep playfields separate with independent scroll speeds for each replay. Disable overlay mode.
+- [ ] **Taiko.** Extend the existing stacked layout with one track below the previous one for every added replay, up to ten.
+
+### Viewer preferences and audio
+
+- [ ] Persist all Viewer options across restarts and updates, including player colors, cursor size, music and hitsound volumes, and background dim. Migrate saved preferences and reset only values that can no longer be resolved.
+- [ ] Share applicable Viewer options and persistence behavior with the Skin Studio preview while keeping its saved preferences separate.
+- [ ] Support **Alt + mouse wheel** anywhere on the viewer page to open a temporary music and hitsound volume panel. Scroll over either slider to adjust it independently. Keep the panel visible while hovered and dismiss it shortly after the pointer leaves.
 
 Checked items have working code or a recorded review. Update this list when a capability moves, and link its owner from Cargo metadata.
 
