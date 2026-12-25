@@ -13,7 +13,6 @@ capabilities = { score-import = "score_engine::Profile::import_public", player-f
 keywords = ["mapset", "manifest", "beatmap", "stable", "lazer", "scores.db", "client.realm", "sources", "installations", "folders", "discovery", "storage.ini", "scan", "profiles", "playlists", "collections", "song search", "shuffle", "music queue", "osu!.db", "sqlite", "calculators", "pp", "replays", "audio", "artwork", "downloads", "recovery"]
 
 [dependencies]
-sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }
 same-file = "1.0"
 osu-patterns = { path = "../osu-patterns" }
 osu-source = { path = "../osu-source" }
@@ -42,6 +41,9 @@ rosu-mods = { version = "0.4.1", features = ["serde"] }
 sha2 = "0.10"
 opener = {version="0.9", features=["reveal"]}
 thiserror = "2"
+
+[target.'cfg(windows)'.dependencies]
+sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }
 
 [dev-dependencies]
 osu-api = { path = "../osu-api", features = ["test-helpers"] }
