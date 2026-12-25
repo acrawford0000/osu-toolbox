@@ -28,7 +28,7 @@
     "format:check": "prettier --check .",
     "test": "playwright test",
     "test:visual": "playwright test --update-snapshots",
-    "test:tooling": "node --test tooling/verify-changed.test.mjs tooling/workflows.test.mjs tooling/affected-tests.test.mjs",
+    "test:tooling": "node --test tooling/verify-changed.test.mjs tooling/workflows.test.mjs tooling/affected-tests.test.mjs tooling/automation.test.mjs && python -m unittest discover -s tooling -p \"test_usage*.py\"",
     "verify:summary": "node tooling/verify-summary.mjs",
     "ui:find": "node tooling/discovery.mjs ui",
     "context": "node tooling/discovery.mjs context",
@@ -41,7 +41,17 @@
     "release:build": "node tooling/release-build.mjs",
     "cleanup": "node tooling/cleanup.mjs",
     "verify:changed": "node tooling/verify-changed.mjs",
-    "verify": "pnpm format:check && pnpm check && pnpm build && pnpm check:rust && pnpm test"
+    "verify": "pnpm format:check && pnpm check && pnpm build && pnpm check:rust && pnpm test",
+    "task:start": "node tooling/task.mjs start",
+    "task:handoff": "node tooling/task.mjs handoff",
+    "agent:brief": "node tooling/task.mjs brief",
+    "inspect": "node tooling/task.mjs inspect",
+    "verify:smart": "node tooling/smart.mjs",
+    "usage:report": "python tooling/usage_report.py",
+    "db:verify": "node tooling/db-verify.mjs",
+    "replay:parity": "node tooling/replay-parity.mjs",
+    "ui:review": "node tooling/ui-review.mjs",
+    "release": "node tooling/release.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

@@ -29,6 +29,9 @@ For new apps, UI migrations and major navigation, layout or workflow redesigns, 
 
 ## Reuse the tooling
 
+- Use the [task tools](docs/development-tools.md#task-tools) as needed. Start unfamiliar tasks with `pnpm task:start`, locate symbols with `pnpm inspect`, and use `pnpm task:handoff` and `pnpm agent:brief` for concise isolated delegation. Review selected notes before sharing. Use `pnpm usage:report` for token comparisons.
+- Plan checks with `pnpm verify:smart --plan`. Use `pnpm ui:review` for visual comparisons, `pnpm db:verify` for incremental storage and `pnpm replay:parity` for simulation changes. Keep required reviews and fresh full checks. Start release preparation with `pnpm release --plan`. Only dispatch authorized builds.
+
 When a deterministic procedure has been repeated several times, evaluate whether it should become a reusable repository script. Extend existing commands first. See [workflow commands](docs/development-tools.md) for flags, safety and limits.
 
 - For unfamiliar work run `pnpm context <app> --topic <term>`, for controls `pnpm ui:find <terms>`, and for a reviewer handoff `pnpm review:summary`. Use the index to open relevant sources. Keep independent judgment and required reviews.

@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { checkArtifacts, inventory, toolboxVersion } from './release-prepare.mjs';
-import { git, workDir } from './work-files.mjs';
+import { git, workDir, main } from './work-files.mjs';
 
 async function digest(file) {
   const hash = createHash('sha256');
@@ -33,10 +33,11 @@ function pe(file, machine) {
     throw Error('Unexpected Windows binary: ' + file);
 }
 
-async function build() {
+export async function build() {
   if (process.platform !== 'win32' || process.arch !== 'x64')
     throw Error('Use a Windows x64 machine.');
-  if (git('status', '--porcelain')) throw Error('Commit changes before building a local release.');
+  if (git('status', '--porcelain', '--untracked-files=all'))
+    throw Error('Commit changes before building a local release.');
   const version = toolboxVersion();
   const commit = git('rev-parse', 'HEAD');
   const root = resolve(
@@ -105,7 +106,7 @@ async function build() {
     throw Error('No fresh installer was produced.');
   pe(binary, 0x8664);
   pe(setup);
-  if (git('rev-parse', 'HEAD') !== commit || git('status', '--porcelain'))
+  if (git('rev-parse', 'HEAD') !== commit || git('status', '--porcelain', '--untracked-files=all'))
     throw Error('Checkout changed during build.');
   const portable = join(root, 'portable');
   const artifacts = join(root, 'packages');
@@ -149,5 +150,6 @@ async function build() {
   writeFileSync(join(artifacts, 'SHA256SUMS.txt'), lines.join('\n') + '\n');
   await checkArtifacts(artifacts, names);
   console.log('Verified Windows x64 portable executable, ZIP and package checksums.\n' + artifacts);
+  return root;
 }
-await build();
+if (main(import.meta.url)) await build();

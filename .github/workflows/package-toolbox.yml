@@ -1,4 +1,5 @@
 name: Package Toolbox
+run-name: Package Toolbox ${{ inputs.source }}
 
 on:
   workflow_dispatch:

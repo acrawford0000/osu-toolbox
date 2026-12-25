@@ -42,7 +42,7 @@ export function capturePlan({
   return { app, route, themes, viewports, ready };
 }
 
-async function capture(options) {
+export async function capture(options, review) {
   const { chromium } = await import('@playwright/test');
   const { preview } = await import('vite');
   const server = await preview({
@@ -74,15 +74,23 @@ async function capture(options) {
             });
             const page = await context.newPage();
             page.setDefaultTimeout(15000);
+            // Compact hosts put the theme chooser inside a closed drawer.
+            if (review)
+              await page.addInitScript(
+                (value) => localStorage.setItem('osu-toolbox.theme.v1', value),
+                theme,
+              );
             await page.goto(origin + '/' + options.route, { waitUntil: 'load', timeout: 15000 });
             if (options.route && new URL(page.url()).hash !== options.route)
               throw new Error('The app redirected away from ' + options.route + '.');
             await page.getByRole('main').waitFor();
-            await page.getByRole('button', { name: /^Change theme,/ }).click();
-            await page
-              .getByRole('dialog')
-              .getByRole('button', { name: themeNames[theme], exact: true })
-              .click();
+            if (!review) {
+              await page.getByRole('button', { name: /^Change theme,/ }).click();
+              await page
+                .getByRole('dialog')
+                .getByRole('button', { name: themeNames[theme], exact: true })
+                .click();
+            }
             await page.waitForFunction(
               (id) => document.documentElement.dataset.theme === id,
               theme,
@@ -93,8 +101,13 @@ async function capture(options) {
               folder,
               theme + '-' + viewport.width + 'x' + viewport.height + '.png',
             );
-            await page.screenshot({ path: output, animations: 'disabled', caret: 'hide' });
-            console.log(output);
+            const image = await page.screenshot({
+              path: output,
+              animations: 'disabled',
+              caret: 'hide',
+            });
+            if (review) await review({ page, output, image, theme, viewport });
+            else console.log(output);
           } finally {
             await context.close();
           }

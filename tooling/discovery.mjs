@@ -98,7 +98,7 @@ function ui(query) {
   }
 }
 
-function context(app, topic) {
+export function context(app, topic) {
   if (
     !/^[a-z0-9-]+$/.test(app ?? '') ||
     !['modules', 'apps/desktop', 'packages'].some((dir) =>

@@ -64,7 +64,7 @@ if (main(import.meta.url)) {
   });
   const version = toolboxVersion();
   const expected = inventory(version, platform);
-  const dirty = git('status', '--porcelain');
+  const dirty = git('status', '--porcelain', '--untracked-files=all');
   console.log(
     'Toolbox ' +
       version +
