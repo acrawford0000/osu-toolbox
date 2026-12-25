@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Beatmap, Frame, HitObject, Replay } from '../modules/replay-viewer/src/model.ts';
+import { stablePosition, at } from '../modules/replay-viewer/src/slider-path.ts';
 import { review } from '../modules/replay-viewer/src/review.ts';
 import { legacyLazerWindows } from '../modules/replay-viewer/src/windows.ts';
 
@@ -110,7 +111,13 @@ test('slider tracking must be regained inside the smaller ball after leaving or 
   ] as Frame[]) {
     const result = run(edge);
     expect(result.breaks.map((b) => b.time)).toEqual([1250]);
-    expect(result.tails[0]).toMatchObject({ bonus: 30, result: 2 });
+    expect(result.events.at(-2)).toMatchObject({
+      time: 1464,
+      bonus: 30,
+      combo: 'add',
+      counts: false,
+    });
+    expect(result.tails[0]).toMatchObject({ time: 1500, bonus: 0, result: 2, combo: 'keep' });
   }
 });
 
@@ -137,7 +144,12 @@ test('stable checks the early tail once and lazer can recover between the window
     [1490, 198, 100, 0],
   ];
   expect(play(frames).tails[0]).toMatchObject({ result: 2, bonus: 0, combo: 'keep' });
-  expect(play(frames, lazer).tails[0]).toMatchObject({ result: 3, bonus: 30, combo: 'add' });
+  expect(play(frames, lazer).tails[0]).toMatchObject({
+    time: 1480,
+    result: 3,
+    bonus: 30,
+    combo: 'add',
+  });
   const classic = { ...lazer, lazer: { mods: [{ acronym: 'CL' }] } };
   expect(play(frames.slice(0, 2), classic).tails[0]).toMatchObject({ result: 2, combo: 'add' });
 });
@@ -186,4 +198,122 @@ test('lazer build metadata selects fractional windows independently of the repla
   expect(atBoundary('unknown')).toBe(2);
   expect(legacyLazerWindows({ ...lazer, version: 30_000_000 })).toBe(true);
   expect(legacyLazerWindows(stable)).toBe(false);
+});
+
+test('stable sliders use the first real update at the legacy tail boundary', () => {
+  const tracked = (t: number) =>
+    play([
+      [1000, 100, 100, 1],
+      [t, 193, 100, 1],
+      [1479, 196, 100, 0],
+    ]).tails[0]?.result;
+  expect(tracked(1463)).toBe(3);
+  expect(tracked(1462)).toBe(2);
+  expect(
+    play([
+      [1000, 100, 100, 1],
+      [1420, 186, 100, 0],
+      [1479, 196, 100, 1],
+    ]).tails[0]?.result,
+  ).toBe(2);
+});
+
+test('a fractional estimate changes an older lazer grade without changing the inspected time', () => {
+  const circle = { ...slider, kind: 'circle' as const, end: 1000 };
+  const run = (us: number) =>
+    play([[1020, 100, 100, 1]], { ...lazer, version: 30000000, inputOffsets: [0, us, 0] }, circle)
+      .heads[0];
+  expect(run(0)?.result).toBe(3);
+  expect(run(250)).toMatchObject({ time: 1020, error: 20, result: 2 });
+  expect(run(500)?.result).toBe(3);
+});
+
+test('a tied release cannot undo a stable tail already judged on the held frame', () => {
+  const short = { ...slider, end: 1062.5 };
+  const held: Frame = [1031, 150, 100, 1],
+    up: Frame = [1031, 150, 100, 0];
+  expect(play([[1000, 100, 100, 1], held, up], stable, short).tails[0]?.result).toBe(3);
+  expect(play([[1000, 100, 100, 1], up, held], stable, short).tails[0]?.result).toBe(2);
+});
+
+test('stable slider bodies wait for the preceding slider, while heads can overlap', () => {
+  const overlap = { ...slider, time: 1100 };
+  const frames: Frame[] = [
+    [0, 0, 0, 0],
+    [1000, 100, 100, 1],
+    [1100, 100, 100, 3],
+    [1464, 193, 100, 3],
+    [1600, 193, 100, 0],
+  ];
+  const r = review({ ...map, objects: [slider, overlap] }, { ...stable, frames });
+  expect(r.heads.map((h) => h?.result)).toEqual([3, 3]);
+  expect(r.tails.map((t) => t?.result)).toEqual([3, 2]);
+  expect(r.events.filter((e) => e.sliderPart === 'tick' && e.bonus)).toHaveLength(1);
+  const skipped = review(
+    { ...map, objects: [slider, { ...overlap, ticks: [0.5] }] },
+    { ...stable, frames },
+  );
+  expect(skipped.tails[1]?.result).toBe(1);
+  expect(skipped.breaks).toEqual([]);
+  expect(skipped.events.filter((e) => e.combo === 'add')).toHaveLength(3);
+  expect(skipped.events.every((e) => e.combo !== 'break')).toBe(true);
+});
+
+test('an unpressed stable head expires after the tail award on the same update', () => {
+  const short = { ...slider, end: 1138 };
+  const run = (version: number) =>
+    play(
+      [
+        [900, 0, 0, 1],
+        [1000, 100, 100, 1],
+        [1090, 165, 100, 1],
+        [1102, 174, 100, 1],
+        [1140, 200, 100, 0],
+      ],
+      { ...stable, version },
+      short,
+    );
+  expect(run(20240101).events.map((e) => [e.sliderPart, e.time, e.combo])).toEqual([
+    ['tick', 1102, 'add'],
+    ['head', 1102, 'break'],
+    ['end', 1138, 'keep'],
+  ]);
+  expect(run(20190101).heads[0]?.time).toBe(1101);
+});
+
+test('one sparse stable update can settle only one overdue checkpoint before the grade', () => {
+  const obj = {
+    ...slider,
+    ticks: [0.5],
+    path: [
+      [100, 100],
+      [115, 100],
+    ] as [number, number][],
+  };
+  const held = play(
+    [
+      [1000, 100, 100, 1],
+      [1500, 115, 100, 1],
+      [1501, 115, 100, 1],
+    ],
+    stable,
+    obj,
+  );
+  expect(held.tails[0]?.result).toBe(2);
+});
+
+test('stable path segments use the cumulative whole millisecond on forward and reverse spans', () => {
+  const obj = {
+    ...slider,
+    end: 1203,
+    spans: 2,
+    path: [
+      [100, 100],
+      [150, 100],
+      [200, 100],
+    ] as [number, number][],
+  };
+  expect(stablePosition(obj, 1050)).toEqual([150, 100]);
+  expect(stablePosition(obj, 1152)).toEqual([150, 100]);
+  expect(at(obj, 50 / 101.5)[0]).toBeLessThan(150);
 });

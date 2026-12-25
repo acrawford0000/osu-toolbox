@@ -56,6 +56,16 @@ fn player_lists_keep_numeric_names_modes_and_server_order_and_cap_best() {
     assert_eq!(page.scores[0].id, "9007199254740993");
     assert_eq!(page.scores[99].id, "9007199254740894");
     assert_eq!(page.scores[0].mods, ["HD"]);
+    assert_eq!(
+        page.scores[0].rating_mods.as_deref(),
+        Some(r#"[{"acronym":"HD"}]"#)
+    );
+    assert!(
+        serde_json::to_value(&page.scores[0])
+            .unwrap()
+            .get("ratingMods")
+            .is_none()
+    );
     assert!(!page.scores[0].has_replay);
     assert_eq!(page.next_offset, Some(100));
     assert_eq!(fetch(ScoreCategory::Best, 100).unwrap().next_offset, None);

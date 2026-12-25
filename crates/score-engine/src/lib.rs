@@ -12,6 +12,7 @@ mod music;
 pub use collections::CollectionInfo;
 pub use music::{MusicReport, Song, SongPage, SongQuery};
 mod calculators;
+pub use calculators::{PlayRating, play_rating};
 mod downloads;
 mod lazer;
 mod library;

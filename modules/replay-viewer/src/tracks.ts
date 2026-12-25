@@ -260,7 +260,7 @@ export function taiko(s: Scene) {
   }
   targetRing(s, lane, target, y);
   const results = skinJudgements(s);
-  const current = results[before(results, time) - 1];
+  const current = results[results[before(results, time) - 1]?.lastGrade ?? -1];
   if (current && time - current.time < 250) {
     const age = time - current.time;
     const suffix = current.result === 3 ? '300' : current.result ? '100' : '0';

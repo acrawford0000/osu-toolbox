@@ -1,4 +1,4 @@
-use super::{Managed, Reply, Revision, STORAGE, blocking, safe_error};
+use super::{Managed, Reply, Revision, STORAGE, blocking, playback_chart};
 use serde::Deserialize;
 use tauri::{Manager, Window};
 
@@ -32,19 +32,25 @@ pub async fn viewer_performance(
             .try_lock()
             .map_err(|_| STORAGE)?;
         let hash = &request.hash.0;
-        let bytes = if let Some(bytes) = state.viewer.located(hash)?.and_then(|m| m.read(None).ok())
-        {
-            bytes
-        } else {
-            let home = window.path().app_local_data_dir().map_err(|_| STORAGE)?;
-            state
-                .open_media(&home)?
-                .beatmap_bytes(hash)
-                .map_err(safe_error(STORAGE))?
-                .ok_or(STORAGE)?
-        };
+        let home = window.path().app_local_data_dir().ok();
+        let bytes = playback_chart(state, home.as_deref(), hash)?.ok_or(STORAGE)?;
         osu_replay::live_performance(&bytes, &request.progress, cancelled)
             .map_err(super::decode_error)
+    })
+    .await
+}
+
+/// Build a seekable gauge from chart and judgement events only.
+///
+/// # Errors
+/// Rejects malformed, oversized or inconsistent timelines.
+#[tauri::command]
+pub async fn viewer_health_curve(
+    window: Window,
+    input: osu_replay::HealthInput,
+) -> Reply<osu_replay::HealthCurve> {
+    blocking(window, move |_, _| {
+        osu_replay::health_curve(&input).map_err(super::decode_error)
     })
     .await
 }

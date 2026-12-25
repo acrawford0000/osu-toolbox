@@ -1,23 +1,51 @@
 import type { Beatmap, Replay, Viewer } from './model.ts';
 import { analysisFor, fixedGeometry } from './review.ts';
+import { catchObjects } from './catch.ts';
 import { classicSlider } from './windows.ts';
 
-import { drumPresses, timingAt } from './drum.ts';
+import { healthInput } from './health.ts';
+import { timingAt } from './drum.ts';
 export type ScoreInput = NonNullable<ReturnType<typeof scoreInput>>;
+// Maxima follow chart order, even if a late head was judged after its first tick.
+function maximumKinds(map: Beatmap, r: Replay) {
+  const kinds: number[] = [];
+  if (r.mode === 2) {
+    for (const obj of catchObjects(map, r) ?? []) {
+      if (obj.kind !== 'banana') kinds.push(obj.kind === 'fruit' ? 0 : obj.kind === 'tiny' ? 4 : 3);
+      if (kinds.length > 250000) return;
+    }
+  } else {
+    const classic = classicSlider(r);
+    for (const obj of map.objects) {
+      if (obj.kind !== 'slider' || obj.end <= obj.time) kinds.push(0);
+      else {
+        const parts = obj.spans * (obj.ticks.length + 1);
+        if (kinds.length + parts + 1 > 250000) return;
+        kinds.push(classic ? 1 : 0);
+        for (let i = 1; i < parts; i++) kinds.push(1);
+        kinds.push(classic ? 14 : 2);
+      }
+    }
+  }
+  return kinds;
+}
+
 export function scoreInput(map: Beatmap, r: Replay) {
   const lazer = r.version >= 30_000_000;
-  if (r.auto || !fixedGeometry(r) || r.mods & (1 << 29)) return;
+  if (r.auto || !fixedGeometry(r) || (r.mods & (1 << 29) && (r.mode !== 3 || lazer))) return;
   const { events, available } = analysisFor(map, r);
   if (!available || !events.length) return;
   const notes = map.objects.length;
   const duration = Math.max(1, (map.objects.at(-1)?.end ?? 0) - (map.objects[0]?.time ?? 0));
-  const difficulty = Math.round(
-    (((map.hp ?? 5) + map.cs + map.od + Math.min(16, (notes * 8000) / duration)) * 5) / 38,
-  );
-  const drums = r.mode === 1 ? map.objects.filter((o) => o.kind === 'circle') : [];
-  const hands = r.mode === 1 ? drumPresses(r) : [];
-  let next = 0;
-  const sequence = events.map((e, i) => {
+  const difficulty =
+    map.legacyStars ??
+    Math.round(
+      (((map.hp ?? 5) + map.cs + map.od + Math.min(16, (notes * 8000) / duration)) * 5) / 38,
+    );
+  const nested = lazer && (r.mode === 0 || r.mode === 2);
+  const maximum = nested ? maximumKinds(map, r) : undefined;
+  if (nested && !maximum) return;
+  const sequence = events.map((e) => {
     let kind = 0,
       bonus = 0;
     if (r.mode === 3 && !e.counts) kind = 9;
@@ -30,27 +58,62 @@ export function scoreInput(map: Beatmap, r: Replay) {
             ? 5
             : 0;
     if (r.mode === 0) {
+      if (e.spin) return [3, e.spin === 'bonus' ? 16 : 15, 0, 0];
       if (!lazer) {
         kind = e.sliderEnd ? 2 : e.counts ? 0 : 1;
         bonus = e.bonus ?? 0;
+      } else if (e.sliderEnd) {
+        kind = 14;
+        bonus = e.bonus ? 1 : 0;
       } else if (!e.counts) kind = e.sliderPart === 'end' ? 2 : 1;
       if (!e.sliderPart && e.bonus) bonus = e.bonus;
     }
     if (r.mode === 1) {
-      const obj = drums[i];
-      while (next < hands.length && hands[next]!.time < e.time) next++;
-      const strong = !!(
-        obj &&
-        obj.sound & 4 &&
-        e.result &&
-        (hands[next]?.strong || (hands[next + 1]?.strong && hands[next + 1]!.time - e.time <= 30))
-      );
+      const obj = e.drumIndex === undefined ? undefined : map.objects[e.drumIndex];
+      if (obj && !e.counts) {
+        const kind =
+          obj.kind === 'spinner'
+            ? timingAt(map, obj.end)?.kiai
+              ? 13
+              : 12
+            : (!lazer && timingAt(map, obj.time)?.kiai ? 17 : 10) + (obj.sound & 4 ? 1 : 0);
+        return [e.result, kind, 0, e.bonus ?? 0];
+      }
+      const strong = e.strong;
       if (lazer) bonus = strong ? 350 : 0;
       else kind = timingAt(map, obj?.time ?? e.time)?.kiai ? (strong ? 8 : 7) : strong ? 6 : 0;
     }
     return [e.result, kind, e.combo === 'add' ? 1 : e.combo === 'break' ? -1 : 0, bonus];
   });
-  return { mode: r.mode, lazer, mods: r.mods, difficulty, notes, events: sequence };
+  const build = /^(\d{4})\.(\d{3,4})\./.exec(r.lazer?.client_version ?? '');
+  const keyPenalty = build
+    ? Number(build[1]) * 10000 + Number(build[2]) >= 20250718
+    : r.date >= '2025-07-18';
+  const retries = r.lazer?.mods?.find((m) => m.acronym === 'EZ')?.settings?.retries;
+  const classic = r.lazer?.mods?.find((m) => m.acronym === 'CL');
+  return {
+    mode: r.mode,
+    lazer,
+    version: r.version,
+    rate: r.rate,
+    keyPenalty,
+    easyRetries:
+      typeof retries === 'number' && Number.isInteger(retries) && retries >= 0 && retries <= 10
+        ? retries
+        : undefined,
+    classic: classic ? (classic.settings?.classic_note_lock === false ? 1 : 2) : 0,
+    mods: r.mods | (r.lazer?.mods?.some((m) => m.acronym === 'DC') ? 256 : 0),
+    difficulty,
+    notes,
+    maximum,
+    judgements:
+      r.mode === 3 && (lazer || r.mods & (1 << 29))
+        ? notes + map.objects.filter((o) => o.kind === 'hold' && o.end > o.time).length
+        : r.mode === 1 && lazer
+          ? map.objects.filter((o) => o.kind === 'circle').length
+          : undefined,
+    events: sequence,
+  };
 }
 
 type Checkpoint = {
@@ -60,6 +123,7 @@ type Checkpoint = {
   ticks: number;
   ends: number;
   smallTicks: number;
+  judgedSliderParts?: [number, number];
 };
 
 export type PerformanceRequest = {
@@ -67,6 +131,7 @@ export type PerformanceRequest = {
   progress: {
     mode: number;
     lazer: boolean;
+    classicSlider: boolean;
     mods: number;
     rate: number;
     samples: Checkpoint[];
@@ -112,7 +177,12 @@ export function performanceRequest(map: Beatmap, replay: Replay) {
   const progress = {
     mode: replay.mode,
     lazer: replay.version >= 30_000_000,
-    mods: replay.mods,
+    classicSlider: replay.mode === 0 && replay.version >= 30_000_000 && classicSlider(replay),
+    mods:
+      replay.mods |
+      (replay.mods & 512 ? 64 : 0) |
+      (replay.mods & 16384 ? 32 : 0) |
+      (replay.lazer?.mods?.some((m) => m.acronym === 'DC') ? 256 : 0),
     rate: replay.rate,
     samples,
   };
@@ -126,11 +196,15 @@ export function performanceRequest(map: Beatmap, replay: Replay) {
     smallTicks: 0,
   };
   const classic = classicSlider(replay);
-  let combo = 0;
+  let combo = 0,
+    judgedTicks = 0,
+    judgedEnds = 0;
   for (const [index, e] of events.entries()) {
     if (e.combo === 'add') combo++;
     if (e.combo === 'break') combo = 0;
     state.combo = Math.max(state.combo, combo);
+    if (e.sliderPart === 'tick') judgedTicks++;
+    if (e.sliderPart === 'end') judgedEnds++;
     if (progress.lazer && e.sliderPart && e.bonus) {
       if (e.sliderPart === 'end') {
         if (classic) state.smallTicks++;
@@ -147,14 +221,18 @@ export function performanceRequest(map: Beatmap, replay: Replay) {
       if (!e.holdRelease && (e.combo !== 'keep' || replay.mode !== 2)) state.passed++;
     }
     if (!state.passed || ((index + 1) % step && index !== events.length - 1)) continue;
-    if (samples.at(-1)?.passed === state.passed) {
-      // rosu-pp advances once per hold. Keep the latest nested grade for
-      // this prefix without moving that judgement back in time.
-      if (!e.counts) continue;
+    // Only simultaneous judgements are inseparable on the playback clock.
+    // Hold releases, tiny droplets and slider parts can reuse a difficulty prefix.
+    if (times.at(-1) === e.time) {
       samples.pop();
       times.pop();
     }
-    samples.push({ ...state, grades: [...state.grades] });
+    samples.push({
+      ...state,
+      grades: [...state.grades],
+      judgedSliderParts:
+        progress.lazer && !classic && replay.mode === 0 ? [judgedTicks, judgedEnds] : undefined,
+    });
     times.push(e.time);
   }
   if (samples.length) return { request: { hash: replay.hash, progress }, times };
@@ -188,13 +266,13 @@ export function estimateText(r: Replay, time: number) {
 export function performanceQueue(
   viewer: Viewer,
   active: (r: Replay) => boolean,
-  redraw: () => void,
+  redraw: (r: Replay) => void,
 ) {
   const seen = new WeakSet<Replay>();
   let queue = Promise.resolve();
   return (map: Beatmap, replay: Replay) => {
     const calculate = viewer.performance;
-    if (!calculate || replay.auto || seen.has(replay)) return;
+    if (replay.auto || seen.has(replay)) return;
     seen.add(replay);
     queue = queue
       .then(async () => {
@@ -202,23 +280,51 @@ export function performanceQueue(
           seen.delete(replay);
           return;
         }
+        if (viewer.healthCurve) {
+          const input = healthInput(map, replay);
+          if (input) {
+            const health = await viewer.healthCurve(input).catch(() => undefined);
+            if (!active(replay)) {
+              seen.delete(replay);
+              return;
+            }
+            if (health?.points) {
+              replay.health = health;
+              redraw(replay);
+            }
+          }
+        }
         if (viewer.scoreCurve) {
           const input = scoreInput(map, replay);
           if (input) {
             const curve = await viewer.scoreCurve(input).catch(() => []);
             if (curve.length === input.events.length && active(replay)) {
               replay.simulated = curve;
-              redraw();
+              redraw(replay);
             }
           }
         }
+        if (!active(replay)) {
+          seen.delete(replay);
+          return;
+        }
+        if (!calculate) return;
         const data = performanceRequest(map, replay);
         if (!data) return;
-        const values = await calculate(data.request);
+        // Loading a second comparison can supersede the native job for the
+        // first track. Retry a cancellation once if the first is still visible.
+        const values = await calculate(data.request).catch((error: unknown) => {
+          if (!active(replay) || !/cancelled/i.test(String(error))) throw error;
+          return calculate(data.request);
+        });
+        if (!active(replay)) {
+          seen.delete(replay);
+          return;
+        }
         if (values.length !== data.times.length || values.some((v) => !Number.isFinite(v) || v < 0))
           return;
         replay.estimates = data.times.map((time, i) => [time, values[i]!]);
-        if (active(replay)) redraw();
+        redraw(replay);
       })
       .catch(() => {
         // Unsupported charts and cancelled jobs have no estimate.

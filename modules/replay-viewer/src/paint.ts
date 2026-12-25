@@ -3,7 +3,8 @@ import { playfield, chart, clamp } from './playfield.ts';
 import { arc, fill, ink, light, rect, sprite, stroke, text, type Scene } from './brush.ts';
 import { standard } from './standard.ts';
 import { mania, taiko, fruit, catchLine, drawCatchObject, taikoArea } from './tracks.ts';
-import { recordedHealth, skinJudgements, skinLayer } from './skin-hud.ts';
+import { simulatedHealth } from './health.ts';
+import { skinJudgements, skinLayer } from './skin-hud.ts';
 import { finite, playbackHud } from './skin-layout.ts';
 import { animated, skinImage } from './skin.ts';
 import { importedSprite, isArgon } from './standard-art.ts';
@@ -425,7 +426,7 @@ function panel(
 ) {
   const { replay, time } = view;
   const ended = time > replay.frames.at(-1)![0];
-  const hp = recordedHealth(replay, time);
+  const hp = simulatedHealth(replay, time);
   const status = ended
     ? 'Replay ended'
     : replay.auto

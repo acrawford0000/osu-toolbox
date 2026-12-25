@@ -2,6 +2,8 @@ import type { NameLink } from '@osu-toolbox/score-queries';
 export type Frame = [time: number, x: number, y: number, keys: number];
 export type Replay = {
   simulated?: number[];
+  health?: import('./health').HealthCurve;
+  stars?: number;
   estimates?: [time: number, pp: number][];
   rankedStatus?: string;
   auto?: boolean;
@@ -20,6 +22,8 @@ export type Replay = {
   date: string;
   version: number;
   frames: Frame[];
+  catchOffsets?: number[];
+  inputOffsets?: number[];
   lifeGraph?: [time: number, health: number][];
   lazer?: {
     pp?: number | null;
@@ -67,6 +71,10 @@ export type Beatmap = {
   ar: number;
   od: number;
   hp?: number;
+  breaks?: [number, number][];
+  legacyStars?: number;
+  sliderTickRate?: number;
+  format?: number;
   sliderMultiplier?: number;
   objects: HitObject[];
 };
@@ -143,6 +151,7 @@ export type Attempt = {
   mods: number;
   rate?: number | null;
   modsDisplay: string;
+  difficultyAdjust?: Record<string, number>;
   accuracy: number | null;
   pp: number | null;
   stars: number | null;
@@ -208,6 +217,7 @@ export type FlagTarget = 'preview' | { account: number } | { recording: string }
 export type FlagAction = 'read' | 'refresh' | { set: string | null } | { link: number | null };
 export type FlagRecord = { cached: string | null; manual: string | null; linked?: number | null };
 export type Viewer = {
+  healthCurve?: (input: import('./health').HealthInput) => Promise<import('./health').HealthCurve>;
   scoreCurve?: (input: import('./performance').ScoreInput) => Promise<number[]>;
   performance?: (request: import('./performance').PerformanceRequest) => Promise<number[]>;
   rankedStatus?: (hash: string) => Promise<string | null>;

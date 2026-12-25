@@ -6,6 +6,9 @@ import { main } from './work-files.mjs';
 import { example } from './engine-tools.mjs';
 import { effectiveReplay, review } from '../modules/replay-viewer/src/review.ts';
 import { skinJudgements } from '../modules/replay-viewer/src/skin-hud.ts';
+import { healthInput, simulatedHealth } from '../modules/replay-viewer/src/health.ts';
+import { windows, grade } from '../modules/replay-viewer/src/windows.ts';
+import { playfield } from '../modules/replay-viewer/src/playfield.ts';
 import { scoreInput } from '../modules/replay-viewer/src/performance.ts';
 
 const modes = ['standard', 'taiko', 'catch', 'mania'];
@@ -113,17 +116,18 @@ export function reference(value) {
     throw Error('Invalid reference');
   return value;
 }
+const catchGrade = {
+  great: 3,
+  large_tick_hit: 2,
+  small_tick_hit: 1,
+  small_tick_miss: 4,
+  miss: 0,
+  large_tick_miss: 0,
+};
 export function catchCounts(events) {
   const counts = [0, 0, 0, 0, 0, 0];
   for (const { catchResult } of events) {
-    const index = {
-      great: 3,
-      large_tick_hit: 2,
-      small_tick_hit: 1,
-      small_tick_miss: 4,
-      miss: 0,
-      large_tick_miss: 0,
-    }[catchResult];
+    const index = catchGrade[catchResult];
     if (index !== undefined) counts[index]++;
   }
   return counts;
@@ -136,7 +140,87 @@ function pair(bin, root, entry) {
   const [beatmap, replay] = engine(bin, 'decode', Buffer.concat([size, bytes, chart]));
   return { beatmap, replay, expected: reference(entry.expected ?? {}) };
 }
-export function compare({ beatmap, replay: raw, expected }, curve) {
+// A prefix can disprove the final counters, but cannot identify which earlier
+// input caused the error. Only call an event exact when a reference series exists.
+function tracePrefix(actual, baseline, events, judgements, mode, lazer) {
+  let reference, bound;
+  for (const key of ['times', 'grades', 'curve']) {
+    const values = baseline[key];
+    if (!values) continue;
+    const n = Math.max(values.length, actual[key].length);
+    for (let i = 0; i < n; i++) {
+      if (actual[key][i] === values[i]) continue;
+      if (!reference || i < reference.index)
+        reference = { index: i, time: actual.times[i] ?? baseline.times?.[i] ?? null, reason: key };
+      break;
+    }
+  }
+  const counts = [0, 0, 0, 0, 0, 0];
+  for (const [index, e] of events.entries()) {
+    const entry = {
+      index,
+      time: e.time,
+      object:
+        e.catchResult ??
+        e.sliderPart ??
+        e.spin ??
+        (e.holdRelease ? 'release' : e.counts ? 'note' : 'bonus'),
+    };
+    if (mode === 2) {
+      const k = catchGrade[e.catchResult];
+      if (k !== undefined) counts[k]++;
+    } else if (e.counts) counts[e.result]++;
+    const excess = baseline.counts?.findIndex((v, i) => counts[i] > v) ?? -1;
+    if (excess >= 0) bound = { ...entry, reason: 'counts[' + excess + ']' };
+    else if (judgements[index].combo > baseline.combo) bound = { ...entry, reason: 'combo' };
+    else if (!lazer && actual.curve[index] > baseline.score) bound = { ...entry, reason: 'score' };
+    if (bound) break;
+  }
+  return { reference, bound };
+}
+
+// A rounded input can straddle a grade boundary. Report candidates only
+// after simulation. No input, event, judgement or score is ever reassigned.
+function timingCandidates(beatmap, replay, events, counts, expected) {
+  if (
+    !expected ||
+    replay.mode === 2 ||
+    replay.version < 30000000 ||
+    counts.every((v, i) => v === expected[i])
+  )
+    return;
+  const w = windows(playfield(beatmap, replay), replay);
+  let first,
+    total = 0;
+  for (const [index, e] of events.entries()) {
+    const error = e.error ?? e.missedError;
+    if (!e.counts || error == null || counts[e.result] <= expected[e.result]) continue;
+    const scale = e.holdRelease ? 1.5 : 1;
+    const d = Math.abs(error);
+    // A cadence estimate can already have moved the simulated result
+    // across this boundary. Ignore caps unrelated to timing.
+    if (
+      grade(w, d / scale) !== e.result &&
+      grade(w, Math.max(0, d - 0.499999) / scale) !== e.result &&
+      grade(w, (d + 0.499999) / scale) !== e.result
+    )
+      continue;
+    for (const offset of [-0.499999, 0.499999]) {
+      const adjacent = grade(w, Math.max(0, d + offset) / scale);
+      if (counts[adjacent] >= expected[adjacent]) continue;
+      first ??= {
+        index,
+        time: e.time,
+        reason: (e.holdRelease ? 'release' : 'hit') + ' grade ' + e.result + ' to ' + adjacent,
+      };
+      total++;
+      break;
+    }
+  }
+  if (first) return { first, total };
+}
+
+export function compare({ beatmap, replay: raw, expected }, curve, health) {
   const replay = effectiveReplay(raw),
     analysis = review(beatmap, replay),
     input = scoreInput(beatmap, replay);
@@ -181,7 +265,45 @@ export function compare({ beatmap, replay: raw, expected }, curve) {
       }
     } else if (got !== want) mismatches.push(field + ' ' + got + ' vs ' + want);
   }
+  const trace = tracePrefix(
+    actual,
+    baseline,
+    analysis.events,
+    judgements,
+    input.mode,
+    input.lazer || !!(input.mods & (1 << 29)),
+  );
+  if (health) {
+    trace.sensitive = timingCandidates(
+      beatmap,
+      replay,
+      analysis.events,
+      actual.counts,
+      baseline.counts,
+    );
+    try {
+      const request = healthInput(beatmap, replay);
+      if (request) {
+        const calculated = { frames: replay.frames, health: health(request) };
+        let samples = 0,
+          within = 0,
+          first;
+        for (const [time, hp] of raw.lifeGraph ?? []) {
+          if (time < raw.frames[0][0] || time > raw.frames.at(-1)[0]) continue;
+          const value = simulatedHealth(calculated, time);
+          if (value == null) continue;
+          samples++;
+          if (Math.abs(hp - value) <= 0.0100001) within++;
+          else first ??= { time, delta: value - hp };
+        }
+        trace.health = { samples, within, first };
+      } else trace.health = { unavailable: true };
+    } catch {
+      trace.health = { unavailable: true };
+    }
+  }
   return {
+    trace,
     client: input.lazer ? 'lazer' : 'stable',
     mode: modes[input.mode],
     mismatches,
@@ -191,11 +313,16 @@ export function compare({ beatmap, replay: raw, expected }, curve) {
 }
 if (main(import.meta.url)) {
   const { values: o } = parseArgs({
-    options: { manifest: { type: 'string' }, help: { type: 'boolean' }, plan: { type: 'boolean' } },
+    options: {
+      trace: { type: 'boolean' },
+      manifest: { type: 'string' },
+      help: { type: 'boolean' },
+      plan: { type: 'boolean' },
+    },
   });
   if (o.help || o.plan)
     console.log(
-      'pnpm replay:parity [--manifest pairs.json] · eight synthetic mode/client references or explicit local replay/chart pairs.',
+      'pnpm replay:parity [--trace] [--manifest pairs.json] · eight synthetic mode/client references or explicit local replay/chart pairs.',
     );
   else {
     function loadManifest() {
@@ -216,7 +343,48 @@ if (main(import.meta.url)) {
     for (const [index, entry] of data.entries()) {
       try {
         const test = o.manifest ? pair(bin, dirname(resolve(o.manifest)), entry) : entry;
-        const result = compare(test, (input) => engine(bin, 'curve', JSON.stringify(input)));
+        const result = compare(
+          test,
+          (input) => engine(bin, 'curve', JSON.stringify(input)),
+          o.trace ? (input) => engine(bin, 'health', JSON.stringify(input)) : undefined,
+        );
+        if (o.trace) {
+          const { reference, bound, health, sensitive } = result.trace;
+          const show = (event) =>
+            'event ' +
+            (event.index + 1) +
+            ' at ' +
+            (event.time == null ? 'unknown time' : event.time.toFixed(2) + ' ms') +
+            ' (' +
+            event.reason +
+            ')';
+          console.log(
+            '#' + (index + 1),
+            result.client,
+            result.mode,
+            reference
+              ? 'first reference mismatch ' + show(reference)
+              : bound
+                ? 'conflict by ' + show(bound)
+                : result.mismatches.length
+                  ? 'final only'
+                  : 'no final discrepancy',
+            sensitive
+              ? '· first possible rounded input ' +
+                  show(sensitive.first) +
+                  ' of ' +
+                  sensitive.total +
+                  ' candidates'
+              : '',
+            health?.unavailable
+              ? '· HP simulation unavailable'
+              : health?.first
+                ? '· first HP sample differing >1 pp at ' + health.first.time.toFixed(2) + ' ms'
+                : health?.samples
+                  ? '· HP within 1 pp'
+                  : '· no HP reference',
+          );
+        }
         const key = result.client + ' ' + result.mode;
         const s = stats.get(key) ?? { total: 0, passed: 0, timing: 0 };
         stats.set(key, s);

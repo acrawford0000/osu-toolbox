@@ -8,8 +8,9 @@
     "./desktop": "./src/model.ts"
   },
   "dependencies": {
+    "@osu-toolbox/api-bridge": "workspace:*",
+    "@osu-toolbox/score-queries": "workspace:*",
     "@osu-toolbox/ui": "workspace:*",
-    "svelte": "catalog:",
-    "@osu-toolbox/api-bridge": "workspace:*"
+    "svelte": "catalog:"
   }
 }

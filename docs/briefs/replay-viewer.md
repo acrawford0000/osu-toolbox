@@ -2,7 +2,7 @@
 
 **Stage** Verification · **Owner** Main agent
 
-**Next action** Recheck exported mania holds at window boundaries, including replay precision and judgement order.
+**Next action** Keep replay judgement and score logic reusable. Check stable spinner and drum bonuses, mania hold breaks and fractional lazer inputs against independent client event logs.
 
 ## User goal and scope
 
@@ -17,10 +17,14 @@ Use Rust for stable and lazer gameplay across standard, taiko, catch and mania. 
 
 - **Replay search performance** — A separate metadata queue batches 16 visible revisions, revalidates 128 recent previews and ignores late replies. The native search index is scoped to one observed history version. Verify cross-host results, removal, refresh and repeated literal queries with the [card benchmark](../card-benchmark.md) and replay search tests.
 
-- **Done** Native Rust scoring curves, map conversion for taiko and mania, sampled PP and optional ranked status. The viewer projects frame input to judgements. Timing, combo, health and failure are not a full port of either client.
-- **Evidence** The initial independent score check matched seven of eight private recordings. Additional lazer mania plays included exact matches and remaining score differences. The first stable mania example matched every grade, score and maximum combo. Use synthetic regression tests in the repository. Keep the official game clients external.
+- **Done** Native Rust score and health curves, map conversion for taiko and mania, sampled PP and optional ranked status. The viewer projects frame input to judgements. Timing, combo, health and failure are not a full port of either client.
+- **Evidence** Against 551040b6, exact scores rose from 381 to 655 across 856 supported native recordings. Exact grade totals rose from 710 to 744 and peak combo rose from 646 to 804. Three previously exact lazer catch scores regressed. Another three failed decoding and five lacked simulation support. The latest stable slider changes recovered eleven scores and lost one in the fixed group. A local instrumented danser build matched 79/96 stable standard and 36/97 lazer standard scores alongside 79/96 and 58/97 in Toolbox. Independently check recorded totals, since two engines can agree and both be wrong. In the traces, 154 of 201 differences exceed a recorded total during simulation. The other 47 are only apparent at the end. Health was within one percentage point at 22,543 of 25,481 comparable samples across 507 recordings. Health samples are comparison data only. Use synthetic regression tests in the repository. Keep the official game clients external.
 - **Open** Verify more mods, spinner and catch timing, simultaneous judgement order, health drain and failure, and profile ten-way comparisons.
 - **Related** [Score refresh](../../TODO.md) needs startup and return triggers, shared writer coordination, score-first checks, targeted map updates, deferred revision maintenance, persisted summaries and Force rescan comparison. Check loose replay header reuse separately.
+
+## Live replay counters
+
+Display PP and UR at each attempt's current time in the HUD and inspectors. Keep full replay UR and recorded totals labelled separately. Recheck backward seeking, simultaneous notes, nested grades, playback rate and cancelled comparison loads. Resolve the same verified beatmap for playback and PP, including Score Downloader plays.
 
 ## Acceptance and verification
 

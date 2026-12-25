@@ -10,7 +10,7 @@ The preview decoder [prioritizes art for the active scene](../modules/replay-vie
 
 ## Inspect HUD elements
 
-In **Element library**, select **Lazer layers** or search for a name such as **Song Progress**. Thumbnails and the selected preview use the gameplay renderer with a small, independent Auto map. Click the preview to change the backdrop or move **Sample position** to see the indicator change. The sampler never seeks the workspace replay. Example health is limited to Auto. A recording without HP keeps its empty track.
+In **Element library**, select **Lazer layers** or search for a name such as **Song Progress**. Thumbnails and the selected preview use the gameplay renderer with a small, independent Auto map. Click the preview to change the backdrop or move **Sample position** to see the indicator change. The sampler never seeks the workspace replay. Example health is limited to Auto. Recordings use the same simulated health as Replay Viewer. An unavailable simulation leaves the track empty.
 
 An existing layer uses its saved settings and referenced artwork. A catalog entry demonstrates the default. Select the donor first to preview its layer, then explicitly choose **Copy HUD layer** to change the draft. The sampler loads one page’s HUD images, skips audio and fits the rendered content to the preview. The workspace remains the reference for screen position and scale. An image needs a file, and native components without a renderer remain reference only.
 
@@ -106,7 +106,7 @@ Sounds plays individual WAV, MP3 and Ogg files on demand. It shares the Replay V
 
 Run `pnpm verify` for integration. The [host workflow tests](../tests/skin-studio.spec.ts) use synthetic inputs. Set `STUDIO_CAPTURE` to a local directory for screenshots. The `tests/studio-*.spec.ts` suites cover storage rollback, layout settings, sound conversion, catalog validation, decoded asset reuse and song-select hit targets. Run `cargo test --locked -p score-bridge` for native round trips, archive limits, invalid paths and changed destinations.
 
-Verify the OS picker, physical file drops, overwrite confirmation and actual game import on each platform before a release. Some native controls remain reference-only, with inherited geometry approximated by Replay Viewer. Live multiplayer data, account avatars, exact native procedural art and full in-game menu behavior are outside the preview. Studio keeps layer identities in the draft manifest across reorder, duplicate, delete and undo. External edits have no equivalent identity data. Check favorites again after modifying a source in-game. Real recordings can lack health samples. A successful preflight cannot guarantee a pixel-identical client render.
+Verify the OS picker, physical file drops, overwrite confirmation and actual game import on each platform before a release. Some native controls remain reference-only, with inherited geometry approximated by Replay Viewer. Live multiplayer data, account avatars, exact native procedural art and full in-game menu behavior are outside the preview. Studio keeps layer identities in the draft manifest across reorder, duplicate, delete and undo. External edits have no equivalent identity data. Check favorites again after modifying a source in-game. Unsupported recordings may lack simulated health. A successful preflight cannot guarantee a pixel-identical client render.
 
 ## Folders and layer actions
 

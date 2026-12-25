@@ -1,3 +1,5 @@
+import { simulatedHealth } from './health.ts';
+import { playedDifficulty } from '@osu-toolbox/score-queries';
 import { arc, fill, light, rect, sprite, stroke, type Context, type Scene } from './brush.ts';
 import { before, timingAt } from './drum.ts';
 import { clamp } from './playfield.ts';
@@ -30,7 +32,7 @@ type Judgement = {
   combo: number;
   value: number;
   movingError: number;
-  varianceSum: number;
+  ur?: number;
   successes: number;
   counts: readonly number[];
   judged: number;
@@ -43,7 +45,8 @@ function scoreMultiplier(map: Beatmap, replay: Replay) {
     return;
   const duration = Math.max(1, (map.objects.at(-1)?.end ?? 0) - (map.objects[0]?.time ?? 0));
   const density = Math.min(16, (map.objects.length * 8000) / duration);
-  const difficulty = Math.round((((map.hp ?? 5) + map.cs + map.od + density) * 5) / 38);
+  const difficulty =
+    map.legacyStars ?? Math.round((((map.hp ?? 5) + map.cs + map.od + density) * 5) / 38);
   const mods = replay.mods;
   let factor = 1;
   if (mods & 1) factor *= 0.5;
@@ -54,7 +57,7 @@ function scoreMultiplier(map: Beatmap, replay: Replay) {
   if (mods & 256) factor *= 0.3;
   if (mods & 1024) factor *= 1.12;
   if (mods & 4096) factor *= 0.9;
-  return (difficulty * factor) / 25;
+  return difficulty * factor;
 }
 const byMap = new WeakMap<Beatmap, WeakMap<Replay, Judgement[]>>();
 export function skinJudgements(s: Scene) {
@@ -69,8 +72,6 @@ export function skinJudgements(s: Scene) {
   let combo = 0,
     value = 0,
     judged = 0,
-    mean = 0,
-    varianceSum = 0,
     movingError = 0,
     successes = 0;
   const counts = [0, 0, 0, 0, 0, 0];
@@ -79,35 +80,42 @@ export function skinJudgements(s: Scene) {
     lastGrade = -1;
   const results = events.map(
     (
-      { time, error, result, counts: scored, combo: change, bonus, sliderEnd, catchResult },
+      {
+        time,
+        error,
+        ur,
+        result,
+        counts: scored,
+        combo: change,
+        bonus,
+        spin,
+        sliderEnd,
+        catchResult,
+      },
       index,
     ) => {
       const previous = combo;
-      score += bonus ?? 0;
+      score += spin ? (spin === 'bonus' ? 1100 : 100) : (bonus ?? 0);
       if (change === 'add') combo++;
       else if (change === 'break') combo = 0;
       if (scored) {
         lastGrade = index;
         if (multiplier !== undefined) {
           const base = points(s.replay.mode, result) * 300;
-          score += Math.round(
-            base * (1 + Math.max(0, (sliderEnd ? combo : previous) - 1) * multiplier),
-          );
+          score +=
+            base +
+            Math.trunc(
+              Math.max(0, (sliderEnd ? combo : previous) - 1) * ((base / 25) * multiplier),
+            );
         }
         judged++;
         value += points(s.replay.mode, result, s.replay.version >= 30_000_000);
         // Tiny misses reduce accuracy without adding a combo miss.
         if (catchResult !== 'small_tick_miss') counts[result] = counts[result]! + 1;
       }
-      // Replay offsets are recorded in map time. Normalize for the play's
-      // rate so double-time and half-time use the same real-time UR units.
       const timed = error !== null && result > 0;
       if (timed) {
-        const offset = error / rateAt(s.map, s.replay, time);
         successes++;
-        const delta = offset - mean;
-        mean += delta / successes;
-        varianceSum += delta * (offset - mean);
         movingError = 0.9 * movingError + 0.1 * error;
       }
       return {
@@ -119,7 +127,7 @@ export function skinJudgements(s: Scene) {
         value,
         judged,
         movingError,
-        varianceSum,
+        ur,
         successes,
         legacyScore: multiplier === undefined ? undefined : score,
         counts: [...counts],
@@ -463,25 +471,11 @@ function timingMeter(s: Scene, d: Drawable, results: Judgement[], index: number)
   }
 }
 
-export function recordedHealth(replay: Replay, time: number) {
-  const graph = replay.lifeGraph;
-  if (!graph?.length) return undefined;
-  let low = 0;
-  let high = graph.length;
-  while (low < high) {
-    const mid = (low + high) >>> 1;
-    if (graph[mid]![0] <= time) low = mid + 1;
-    else high = mid;
-  }
-  const value = graph[low - 1]?.[1];
-  return value !== undefined && value >= 0 && value <= 1 ? value : undefined;
-}
-
 function replayHealth(s: Scene) {
   return (
-    recordedHealth(s.replay, s.time) ??
+    simulatedHealth(s.replay, s.time) ??
     (s.previewHud && s.replay.auto ? 0.72 + 0.22 * Math.sin(s.time / 2000) : undefined) ??
-    (s.time < (s.map.objects[0]?.time ?? 0) ? 1 : undefined)
+    (s.replay.auto ? 1 : undefined)
   );
 }
 
@@ -672,17 +666,15 @@ function local(
       ? 1
       : undefined;
   const accuracy =
-    s.time >= (replay.frames.at(-1)?.[0] ?? 0) && replay.accuracy !== null
-      ? replay.accuracy
-      : estimated !== undefined
-        ? estimated * 100
-        : s.time < (map.objects[0]?.time ?? 0)
-          ? 100
-          : undefined;
+    estimated !== undefined
+      ? estimated * 100
+      : s.time < (map.objects[0]?.time ?? 0)
+        ? 100
+        : undefined;
   const name = d.name;
   if (name === 'ToolboxPlaybackInfo') {
     if (replay.auto) return;
-    const hp = recordedHealth(replay, s.time);
+    const hp = simulatedHealth(replay, s.time);
     const status = replay.rankedStatus ?? 'Status unknown';
     const stats = [estimateText(replay, s.time), status];
     if (hp != null) stats.push(Math.round(hp * 100) + '% HP');
@@ -787,15 +779,16 @@ function local(
         marker.height * scaleY,
       );
   } else if (name === 'BeatmapAttributeText') {
+    const stats = playedDifficulty(map, replay);
     const label = beatmapText(
       finite(d.settings.attribute, 4),
       string(d.settings.template) || '{Label}: {Value}',
       [
-        String(map.cs),
-        map.hp === undefined ? '—' : String(Number(map.hp.toFixed(2))),
-        String(s.field.od),
-        String(map.ar),
-        '—',
+        stats?.cs.toFixed(1) ?? '—',
+        stats?.hp?.toFixed(1) ?? '—',
+        stats?.od.toFixed(1) ?? '—',
+        stats?.ar.toFixed(1) ?? '—',
+        replay.stars?.toFixed(2) ?? '—',
         map.title,
         map.artist,
         map.version,
@@ -826,19 +819,18 @@ function local(
     } else paintText(s, d, value, 19);
   } else if (name.endsWith('ScoreCounter')) {
     if (replay.auto && !s.previewHud) return;
-    // The final score is recorded. Intermediate progress estimates are labelled.
-    const done = s.time >= (replay.frames.at(-1)?.[0] ?? 0);
-    const estimate = !replay.auto && !done && !!current;
+    // The inspector identifies the recorded final separately.
+    const estimate = !replay.auto && !!current;
     const score =
       replay.auto && s.previewHud
         ? Math.round(1000000 * Math.min(1, s.time / Math.max(1, replay.frames.at(-1)?.[0] ?? 1)))
-        : done
-          ? replay.score
-          : current
-            ? (replay.simulated?.[index - 1] ??
-              current.legacyScore ??
-              Math.round((replay.score * current.value) / Math.max(1, results.at(-1)!.value)))
-            : 0;
+        : current
+          ? (replay.simulated?.[index - 1] ?? current.legacyScore)
+          : 0;
+    if (score === undefined) {
+      paintText(s, d, '—', 36);
+      return;
+    }
     const value = String(score).padStart(replay.version >= 30_000_000 ? 6 : 8, '0');
     if (name === 'LegacyScoreCounter') {
       ctx.translate(10 * (1 - 2 * d.origin[0]), 0);
@@ -887,9 +879,7 @@ function local(
   } else if (name.endsWith('HitErrorMeter')) {
     timingMeter(s, d, results, index);
   } else if (name.includes('UnstableRateCounter')) {
-    const n = current?.successes ?? 0;
-    const ur = current && n ? 10 * Math.sqrt(Math.max(0, current.varianceSum / n)) : undefined;
-    const value = ur === undefined ? '—' : ur.toFixed(0);
+    const value = current?.ur?.toFixed(1) ?? '—';
     if (name === 'ArgonUnstableRateCounter') argonNumber(s, d, value, 'UR', 25);
     else paintText(s, d, value + ' UR', 15);
   } else if (name === 'BPMCounter' || name === 'ClicksPerSecondCounter') {

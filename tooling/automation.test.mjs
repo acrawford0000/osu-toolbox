@@ -61,6 +61,47 @@ test('manifest references cannot mask header mismatches', () => {
   assert.throws(() => reference({ score: 1 }));
   assert.throws(() => reference({ times: ['1'] }));
   assert.throws(() => reference({ curve: [Infinity] }));
+  const rounded = fixture(3, true);
+  rounded.replay.version = 30000000;
+  rounded.replay.frames.find((f) => f[0] === 1000)[0] = 1019;
+  rounded.expected.counts = [0, 0, 0, 1, 0, 1];
+  const diagnostic = compare(
+    rounded,
+    () => [500000, 1000000],
+    () => ({ initial: 1, points: [] }),
+  );
+  assert.deepEqual(diagnostic.trace.sensitive, {
+    first: { index: 0, time: 1019, reason: 'hit grade 5 to 3' },
+    total: 1,
+  });
+  const other = fixture(3, true);
+  other.expected.grades[0] = 3;
+  other.expected.times[1]++;
+  other.replay.combo = 1;
+  other.replay.lifeGraph = [
+    [1000, 0.99],
+    [2010, 0.5],
+  ];
+  const { trace } = compare(
+    other,
+    () => [500000, 1000000],
+    (request) => {
+      assert.equal('lifeGraph' in request, false);
+      return { initial: 1, points: [] };
+    },
+  );
+  assert.deepEqual(trace.reference, { index: 0, time: 1000, reason: 'grades' });
+  assert.deepEqual(trace.bound, { index: 1, time: 2010, reason: 'combo', object: 'note' });
+  assert.deepEqual(trace.health, { samples: 2, within: 1, first: { time: 2010, delta: 0.5 } });
+  const failed = compare(
+    fixture(3, true),
+    () => [500000, 1000000],
+    () => {
+      throw Error('HP');
+    },
+  );
+  assert.deepEqual(failed.trace.health, { unavailable: true });
+  assert.deepEqual(failed.mismatches, []);
   const sample = fixture(3, true);
   sample.expected.times[0]++;
   assert.deepEqual(compare(sample, () => [500000, 1000000]).mismatches, ['times[0] 1000 vs 1001']);

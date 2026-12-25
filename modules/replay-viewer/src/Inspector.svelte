@@ -17,7 +17,6 @@
   import { ReplayFilters } from './library.svelte';
   import type { Player } from './player.svelte';
   import type { Viewer, Replay } from './model';
-  import { recordedHealth } from './skin-hud';
   import { playbackLabel } from './performance';
   import { lights } from './input-display';
   import { sample } from './model';
@@ -55,12 +54,11 @@
         {stamp(Math.max(0, time))}
       </Text>
     </Layout>
-    {@const lastInput = r.frames.at(-1)![0]}
     {#if !r.auto}
-      {@const { status, pp, simulatedFinal } = p.hudFor(r, time)}
+      {@const { status, pp, ur, simulatedFinal } = p.hudFor(r, time)}
       <Layout kind="between">
         <Note>{playbackLabel(r)}</Note>
-        <Text size="small">{pp}</Text>
+        <Text size="small">{pp}{ur ? ' · ' + ur : ''}</Text>
       </Layout>
       <Layout kind="between">
         <Note>Map status · {status ?? 'Unknown'}</Note>
@@ -89,18 +87,10 @@
           : ''}
       </Note>
     {/if}
-    {@const tail = r.lifeGraph?.at(-1)}
-    {#if !r.auto && tail && tail[0] > lastInput && time >= lastInput}
-      <Note>
-        Final HP sample · {Math.round(tail[1] * 100)}% at {stamp(tail[0])}, {Math.round(
-          tail[0] - lastInput,
-        )} ms after inputs ended
-      </Note>
-    {/if}
     {#if f}
       {#if !r.auto}
-        {@const hp = recordedHealth(r, time)}
-        {#if hp != null}<Note>{Math.round(hp * 100)}% HP · recorded</Note>{/if}
+        {@const hp = p.hudFor(r, time).hp}
+        {#if hp != null}<Note>{Math.round(hp * 100)}% HP · simulated</Note>{/if}
       {/if}
       <InputLights
         items={lights(

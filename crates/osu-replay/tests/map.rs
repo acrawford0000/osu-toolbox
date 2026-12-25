@@ -245,3 +245,26 @@ ArtistUnicode:
     );
     Ok(())
 }
+
+#[test]
+fn legacy_stars_use_breaks_whole_seconds_and_original_start_times() -> Result<(), Error> {
+    let map = CHART.replace("3300,2", "10999,2");
+    assert_eq!(beatmap(map.as_bytes())?.legacy_stars, 3);
+    let short = map.replace("[TimingPoints]", "[Events]\n2,1000,9020\n[TimingPoints]");
+    assert_eq!(beatmap(short.as_bytes())?.breaks, [(1000., 9020.)]);
+    assert_eq!(beatmap(short.as_bytes())?.legacy_stars, 4);
+    let drums = short
+        .replace("Mode: 0", "Mode: 1")
+        .replace("CircleSize:4", "CircleSize:10");
+    assert_eq!(beatmap(drums.as_bytes())?.legacy_stars, 4);
+    Ok(())
+}
+
+#[test]
+fn slider_duration_uses_legacy_inherited_timing_precision() -> Result<(), Box<dyn std::error::Error>>
+{
+    let chart = beatmap(CHART.replace("-50,", "-66.6666667,").as_bytes())?;
+    let expected = 1000.0 + 20.0 * f64::from(66.666_664_f32);
+    assert!((chart.objects[1].end - expected).abs() < 1e-8);
+    Ok(())
+}

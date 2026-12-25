@@ -77,6 +77,11 @@ export function playfield(map: Beatmap, replay: Replay) {
   const difficulty = (name: string, base: number, multiplier = 1.4) => {
     const value = da?.[name];
     if (typeof value === 'number' && Number.isFinite(value)) return clamp(value, 0, 11);
+    // Lazer applies float mod ratios before constructing hit windows.
+    if (hard && replay.version >= 30_000_000) {
+      if ((mode === 1 || mode === 3) && name !== 'overall_difficulty') return base;
+      return clamp(Math.fround(Math.fround(base) * Math.fround(multiplier)), 0, 10);
+    }
     return clamp(base * (hard ? multiplier : easy ? 0.5 : 1), 0, 10);
   };
   const cs = difficulty('circle_size', map.cs, 1.3);
@@ -89,7 +94,8 @@ export function playfield(map: Beatmap, replay: Replay) {
   // LegacyRulesetExtensions.CalculateScaleFromCircleSize compensates for
   // historical gamefield rounding in standard only. Edge hits depend on it.
   const radius = (54.4 - 4.48 * cs) * (mode === 0 ? 1.00041 : 1);
-  const preempt = 1200 + (5 - ar) * (ar > 5 ? 150 : 120);
+  const approach = 1200 + (5 - ar) * (ar > 5 ? 150 : 120);
+  const preempt = mode === 0 && replay.version >= 30_000_000 ? Math.trunc(approach) : approach;
   const mirror = getMod('MR');
   const reflection = mirror?.settings?.reflection;
   const mirrorMode =

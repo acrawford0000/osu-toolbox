@@ -129,8 +129,9 @@
                 : 'Recorded inputs'}
             </strong>{stamp(Math.max(0, row.time))}
           </Layout>
+          {#if !row.auto}<Note>{row.pp}{row.ur ? ' · ' + row.ur : ''}</Note>{/if}
           {#if !row.auto && row.hp != null}<Note>
-              {Math.round(row.hp * 100) + '% HP · recorded'}
+              {Math.round(row.hp * 100) + '% HP · simulated'}
             </Note>{/if}
           <InputLights items={row.items} paired={row.paired} />
           {#if row.x != null}<Note>

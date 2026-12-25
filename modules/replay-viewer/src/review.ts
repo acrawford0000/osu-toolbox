@@ -8,10 +8,12 @@ import {
   type SampleSettings,
 } from './model.ts';
 import { catchObjects, judgeCatch, type CatchResult } from './catch.ts';
-import { grade, windows, classicSlider, classic, type Grade } from './windows.ts';
+import { grade, inputOffset, windows, classicSlider, classic, type Grade } from './windows.ts';
+import { rateAt } from './clock.ts';
+import { before, drumPresses, timingAt } from './drum.ts';
 import { judgeMania } from './mania-judgements.ts';
 import { playfield, clamp, type Playfield } from './playfield.ts';
-import { at } from './brush.ts';
+import { at, stablePosition } from './slider-path.ts';
 export const modes = ['osu!standard', 'osu!taiko', 'osu!catch', 'osu!mania'];
 const legacy = [
   'NF',
@@ -204,12 +206,18 @@ export function adjacentIssue<T extends { time: number }>(
 // The inspector points at the map time. Drawing, the HUD and audio use
 // the actual input time, or the time that a missed note expired.
 export type Outcome = {
+  ur?: number;
+  missedError?: number;
   time: number;
   result: Grade;
   error: number | null;
   combo: 'add' | 'break' | 'keep';
   counts: boolean;
   bonus?: number;
+  spin?: 'normal' | 'bonus';
+  drumIndex?: number;
+  strong?: boolean;
+  inputOrder?: number;
   sliderEnd?: boolean;
   sliderPart?: 'head' | 'tick' | 'end';
   holdRelease?: boolean;
@@ -246,6 +254,10 @@ const maxEvents = 250_000;
 // Walk the recorded positions once per slider. The larger follow circle
 // applies only while tracking. After a release or an excursion the cursor
 // must enter the ball again, even if it is near the next tick.
+function stableTailTime(o: HitObject) {
+  return Math.floor(o.end - Math.min(36, (o.end - o.time) / 2));
+}
+
 function sliderTracker(
   r: Replay,
   field: Playfield,
@@ -254,11 +266,13 @@ function sliderTracker(
   head: Outcome,
   press: Press | undefined,
   firstFrame: number,
+  lastFrame: number,
 ) {
   const stable = r.version < 30_000_000;
   const duration = o.end - o.time;
   let frame = firstFrame;
   let tracking = false;
+  let entered = Infinity;
   let lastCheck = o.time;
   // A key already held before the head press cannot take over tracking
   // until released. K1/M1 and K2/M2 each represent one logical action.
@@ -276,10 +290,12 @@ function sliderTracker(
       return;
     }
     const span = clamp((time - o.time) / duration) * o.spans;
-    const [px, py] = at(o, 1 - Math.abs((span % 2) - 1));
+    const [px, py] = stable ? stablePosition(o, time) : at(o, 1 - Math.abs((span % 2) - 1));
     const justHit = !stable && head.result && time === head.time;
     const radius = field.radius * (tracking || justHit ? 2.4 : 1);
-    tracking = Math.hypot(field.x(px, i) - x, field.y(py, i) - y) <= radius;
+    const inside = Math.hypot(field.x(px, i) - x, field.y(py, i) - y) <= radius;
+    if (inside && !tracking) entered = time;
+    tracking = inside;
   }
 
   function advance(time: number) {
@@ -290,21 +306,39 @@ function sliderTracker(
     }
   }
 
-  advance(o.time);
+  if (!stable) advance(o.time);
   return (time: number, tail: boolean) => {
     // Stable tests once, exactly 36 ms early (or halfway for short sliders).
     // Lazer can collect the tail throughout the last 36 ms, once the prior
     // tick or repeat and the head have been judged.
-    const checkpoint = tail ? time - (stable ? Math.min(36, duration / 2) : 36) : time;
+    const checkpoint = tail ? (stable ? stableTailTime(o) : time - 36) : time;
     const due = stable ? Math.floor(checkpoint) : Math.max(head.time, checkpoint);
     lastCheck = Math.max(lastCheck, due);
-    advance(lastCheck);
-    if (!stable && tail && !tracking) {
-      while (frame < r.frames.length && r.frames[frame]![0] <= time && !tracking)
-        update(r.frames[frame++]!);
-      if (!tracking && time > lastCheck) advance(time);
+    if (stable) {
+      // As in danser's stable replay loop, judge against the first actual
+      // update reaching the checkpoint. A late re-entry cannot earn it.
+      // The legacy path accumulates single-precision segment lengths.
+      // Approximate its lower edge at integral ends with a 1 ms allowance.
+      const boundary = tail && Number.isInteger(o.end) && duration > 72 ? due - 1 : due;
+      // Equal timestamps are distinct updates. A release in the next
+      // frame cannot undo a checkpoint just collected on this one.
+      const q = Math.max(frame, frameIndex(r.frames, boundary - 1) + 1);
+      if (q > lastFrame || q >= r.frames.length) return tail ? undefined : null;
+      while (frame <= q) update(r.frames[frame++]!);
+      return tracking && entered <= due ? due : undefined;
     }
-    return tracking;
+    advance(lastCheck);
+    if (tail && !tracking) {
+      while (frame < r.frames.length && r.frames[frame]![0] <= time && !tracking) {
+        lastCheck = r.frames[frame]![0];
+        update(r.frames[frame++]!);
+      }
+      if (!tracking && time > lastCheck) {
+        lastCheck = time;
+        advance(time);
+      }
+    }
+    return tracking ? lastCheck : undefined;
   };
 }
 
@@ -352,6 +386,7 @@ export function review(map: Beatmap, r: Replay) {
     tails = new Array<Outcome | undefined>(map.objects.length);
   const mania = r.mode === 3,
     drum = r.mode === 1;
+
   const presses = r.mode < 2 ? headInputs(r) : [];
   const cl = r.lazer?.mods?.find((m) => m.acronym === 'CL');
   const lock = cl ? cl.settings?.classic_note_lock !== false : classic(r);
@@ -360,16 +395,14 @@ export function review(map: Beatmap, r: Replay) {
   const legacySlider = classicSlider(r);
   const stableOsu = r.mode === 0 && r.version < 30_000_000;
   const stableV2 = stableOsu && !!(r.mods & (1 << 29));
+  let firstFreeSliderFrame = 0;
   const sliderPresses = new Map<number, Press>();
   const alwaysTail = cl ? cl.settings?.always_play_tail_sample !== false : classic(r);
   const w = windows(field, r);
   const traces = mania ? judgeMania(map, r, field) : undefined;
   if (mania && !traces) return unavailable;
   let work = 0,
-    start = 0,
-    total = 0,
-    sum = 0,
-    squares = 0;
+    start = 0;
   function record(f: Finding, received: number) {
     findings.push(f);
     if (f.miss) misses.push(f);
@@ -464,7 +497,7 @@ export function review(map: Beatmap, r: Replay) {
           blocking = o;
           continue;
         }
-        const result = grade(w, delta);
+        const result = grade(w, delta + inputOffset(r, press.index));
         if (!lock)
           for (let j = first; j < i; j++) {
             if (++work > budget) return unavailable;
@@ -480,49 +513,75 @@ export function review(map: Beatmap, r: Replay) {
   }
   if (r.mode !== 2)
     for (const [i, o] of map.objects.entries()) {
-      if (o.time > end) break;
+      if (o.time > end && !mania) break;
       if (events.length > maxEvents) return unavailable;
       const trace = traces?.[i];
       const late = w.meh;
       if (mania ? !trace : o.time < startTime - late) continue;
+      if (drum && o.kind !== 'circle') continue;
       if (o.kind === 'spinner') {
         if (r.mode !== 0 || o.end > end) continue;
         let previous: number | undefined,
           angle = 0,
           partialSpin = 0,
           peak = 0;
+        const rpm = field.od < 5 ? 90 + field.od * 12 : 150 + (field.od - 5) * 15;
+        const halfTarget = Math.floor(((o.end - o.time) / 1000) * (rpm / 30));
+        let halfTurns = 0,
+          halfSteps = 0;
         const frame = 1000 / 60;
         let step = frame,
           velocity = 0,
           target = 0,
-          stationary = 0,
-          lastTime = o.time;
+          stationary = 0;
         const accel = 0.00008 + Math.max(0, 5000 - (o.end - o.time)) / 2000000;
         for (let j = Math.max(0, frameIndex(frames, o.time)); j < frames.length; j++) {
           const [t, x, y, key] = frames[j]!;
           if (t >= o.end) break;
           if (++work > budget) return unavailable;
           if (stableOsu) {
-            const a = Math.atan2(y - 192, x - 256);
-            const dt = Math.max(0, t - lastTime);
-            lastTime = t;
+            if (t <= o.time) continue;
+            const a = Math.fround(Math.atan2(y - 192, x - 256));
+            const dt = t - (frames[j - 1]?.[0] ?? o.time);
             if (dt > 0) {
               const limit = (accel * dt) / r.rate;
               velocity =
                 r.mods & 4096
                   ? 0.03
                   : clamp(velocity + clamp(target - velocity, -limit, limit), -0.05, 0.05);
-              angle += Math.abs(velocity * dt);
+              // Stable samples half turns in single precision. An update can
+              // award at most one step, even across a long gap in the recording.
+              const before = Math.floor(halfTurns);
+              halfTurns = Math.fround(
+                halfTurns + Math.fround(Math.abs(Math.fround(velocity * dt)) / Math.PI),
+              );
+              if (Math.floor(halfTurns) > before) {
+                halfSteps++;
+                const extra = halfSteps - halfTarget - 3;
+                const bonus = extra > 0 && extra % 2 === 0;
+                if (bonus || halfSteps % 2 === 0) {
+                  if (events.length + 2 > maxEvents) return unavailable;
+                  events.push({
+                    ...outcome(t, 3),
+                    counts: false,
+                    combo: 'keep',
+                    spin: bonus ? 'bonus' : 'normal',
+                  });
+                }
+              }
               const blend = Math.pow(0.999, dt);
               step = blend * step + (1 - blend) * dt;
               const delta =
-                previous === undefined || !(key & 15)
+                previous === undefined
                   ? 0
                   : Math.atan2(Math.sin(a - previous), Math.cos(a - previous));
               if (!delta) target = ++stationary === 1 ? target / 3 : 0;
               else {
                 stationary = 0;
-                target = delta / (step / r.rate > frame * 1.04 ? dt / r.rate : frame);
+                target =
+                  key & 15 && Math.abs(delta) < Math.PI
+                    ? delta / (step / r.rate > frame * 1.04 ? dt / r.rate : frame)
+                    : 0;
               }
             }
             previous = a;
@@ -545,20 +604,35 @@ export function review(map: Beatmap, r: Replay) {
           }
           previous = a;
         }
-        const rpm = field.od < 5 ? 90 + field.od * 12 : 150 + (field.od - 5) * 15;
         const required = Math.floor(((o.end - o.time) * rpm) / 60000 + 0.0001);
         const turns = (angle + peak) / (2 * Math.PI);
         const fraction = required ? turns / required : 1;
-        const result =
-          r.mods & 4096 || fraction >= 1 ? 3 : fraction > 0.9 ? 2 : fraction > 0.75 ? 1 : 0;
+        const result = stableOsu
+          ? !halfTarget || halfSteps > halfTarget
+            ? 3
+            : halfSteps >= halfTarget - 1
+              ? 2
+              : halfSteps >= Math.floor(halfTarget / 4)
+                ? 1
+                : 0
+          : r.mods & 4096 || fraction >= 1
+            ? 3
+            : fraction > 0.9
+              ? 2
+              : fraction > 0.75
+                ? 1
+                : 0;
         const spinner = outcome(o.end, result);
-        const completed = Math.floor(turns);
+        // OsuModSpunOut supplies the required rotations from the clock,
+        // independent of the cursor and rate. Its small safety margin
+        // compensates for float precision and incomplete boundary frames.
+        const completed = Math.floor(r.mods & 4096 ? 1.01 * required : turns);
         const maxRpm = field.od < 5 ? 250 + 26 * field.od : 380 + 10 * (field.od - 5);
         const cap = Math.floor(((o.end - o.time) * maxRpm) / 60000 + 0.0001);
         const regular = required + 2;
-        spinner.bonus = stableOsu
-          ? completed * 100 + Math.max(0, completed - regular) * 1000
-          : Math.min(completed, regular) * 10 +
+        if (!stableOsu)
+          spinner.bonus =
+            Math.min(completed, regular) * 10 +
             Math.max(0, Math.min(completed, cap) - regular) * 50;
         heads[i] = spinner;
         events.push(spinner);
@@ -576,7 +650,6 @@ export function review(map: Beatmap, r: Replay) {
         );
         continue;
       }
-      if (drum && o.kind === 'slider') continue;
       let head = trace ? outcome(trace.head.time, trace.head.result, trace.head.error) : heads[i];
       if (drum) {
         while (start < presses.length && frames[presses[start]!.index]![0] < o.time - w.miss)
@@ -589,23 +662,68 @@ export function review(map: Beatmap, r: Replay) {
           if (delta > late) break;
           if (++work > budget) return unavailable;
           if (!step.pressed) continue;
-          const result = step.pressed & expected ? grade(w, delta) : 0;
-          // Strong hits use both hands. Don't spend a second simultaneous strike twice.
+          const result = step.pressed & expected ? grade(w, delta + inputOffset(r, step.index)) : 0;
+          head = outcome(t, result, result ? delta : null);
+          if (result && o.sound & 4) {
+            const first = step.pressed & expected;
+            const modern = r.version >= 30_000_000;
+            if (first === expected) head.strong = true;
+            else {
+              // DrawableHit.StrongNestedHit stays live across unrelated
+              // actions. Releasing the original key closes the opportunity.
+              let frame = step.index + 1;
+              for (let n = j + 1; n < presses.length; n++) {
+                if (++work > budget) return unavailable;
+                const second = presses[n]!;
+                const elapsed = frames[second.index]![0] - t;
+                if (modern ? elapsed > 30 : elapsed >= 30 || n !== j + 1) break;
+                if (modern) {
+                  while (frame <= second.index && frames[frame]![3] & first) {
+                    if (++work > budget) return unavailable;
+                    frame++;
+                  }
+                  if (frame <= second.index) break;
+                }
+                const other = expected ^ first;
+                if (!(second.pressed & other)) continue;
+                head.strong = true;
+                second.pressed &= ~other;
+                break;
+              }
+            }
+          }
+          // Don't spend a second simultaneous strike twice.
           for (let k = j; k < presses.length && frames[presses[k]!.index]![0] === t; k++) {
             if (++work > budget) return unavailable;
             presses[k]!.pressed = 0;
           }
-          head = outcome(t, result, result ? delta : null);
           break;
         }
       }
+      const unpressed = stableOsu && o.kind === 'slider' && !head;
       if (!head) {
         const expired =
           stableOsu && o.kind === 'slider' ? Math.min(o.end, o.time + late) : o.time + late;
         // A recording cut off while a note is still playable proves no miss.
         if (expired > end) continue;
         head = outcome(expired, 0);
+        if (unpressed) {
+          // Stable runs its automatic miss check after body tracking.
+          // Before May 2019 it could also run between replay updates.
+          const deadline = o.time + Math.ceil(late);
+          const post =
+            r.version < 20190506
+              ? deadline + 1
+              : (frames[frameIndex(frames, deadline) + 1]?.[0] ?? Infinity);
+          // A short slider may already have closed before this check.
+          // Preserve its actual end instead of moving the miss ahead of the grade.
+          if (post <= o.end) head.time = post;
+          if (head.time > end || (end < o.end && end < post)) continue;
+        }
       }
+      if (trace?.head.missedError !== undefined) head.missedError = trace.head.missedError;
+      if (trace?.head.order !== undefined) head.inputOrder = trace.head.order;
+      if (drum) head.drumIndex = i;
       heads[i] = head;
       events.push(head);
       const label =
@@ -636,19 +754,35 @@ export function review(map: Beatmap, r: Replay) {
         r.mode === 0 && o.kind === 'slider' && legacySlider && !head.result && o.end > o.time;
       const pendingHold = singleHold && o.kind === 'hold' && !head.result && o.end > o.time;
       if (!partial && !pendingHold) record(f, head.time);
-      if (head.error !== null) {
-        total++;
-        sum += head.error;
-        squares += head.error ** 2;
-      }
       if (r.mode === 0 && o.kind === 'slider' && o.end > o.time) {
         const duration = (o.end - o.time) / o.spans;
         const parts = o.spans * (o.ticks.length + 1);
-        if (parts + events.length > maxEvents) return unavailable;
-        const firstFrame = frameIndex(frames, Math.ceil(Math.min(o.time, head.time)) - 1) + 1;
-        work += frameIndex(frames, Math.max(o.end, head.time)) + 1 - firstFrame;
+        if (parts + events.length + Number(stableOsu) > maxEvents) return unavailable;
+        // During overlapping stable sliders only the earliest unfinished
+        // body receives cursor updates. Heads and final grades stay independent.
+        const firstFrame = Math.max(
+          firstFreeSliderFrame,
+          frameIndex(frames, Math.ceil(Math.min(o.time, head.time)) - 1) + 1,
+        );
+        let lastFrame = frames.length - 1;
+        if (stableOsu) {
+          const finish = Math.floor(o.end);
+          lastFrame =
+            r.version < 20190506 ? frameIndex(frames, finish) : frameIndex(frames, finish - 1) + 1;
+          firstFreeSliderFrame = Math.max(firstFreeSliderFrame, lastFrame + 1);
+        }
+        work += Math.max(0, frameIndex(frames, Math.max(o.end, head.time)) + 1 - firstFrame);
         if (work > budget) return unavailable;
-        const trackedAt = sliderTracker(r, field, o, i, head, sliderPresses.get(i), firstFrame);
+        const trackedAt = sliderTracker(
+          r,
+          field,
+          o,
+          i,
+          head,
+          sliderPresses.get(i),
+          firstFrame,
+          lastFrame,
+        );
         let collected = Number(!!head.result),
           lost = false;
         head.counts = !legacySlider;
@@ -664,18 +798,50 @@ export function review(map: Beatmap, r: Replay) {
               tail = turn && span === o.spans - 1;
             const p = turn ? (reverse ? 0 : 1) : o.ticks[reverse ? o.ticks.length - j - 1 : j]!;
             const t = turn && tail ? o.end : o.time + duration * (span + (reverse ? 1 - p : p));
-            if (t > end) break;
-            const tracked = trackedAt(t, tail);
+            const tailTime = stableOsu && tail ? stableTailTime(o) : t;
+            // A recording can end inside the modern tail window. Only a
+            // confirmed contact can settle early, never a miss or sound.
+            if (tailTime > end && (!tail || legacySlider || t - 36 > end)) break;
+            const contact = trackedAt(t, tail);
+            // An unprocessed stable tick lowers the final fraction, but
+            // there was no body update to produce a break or reset combo.
+            if (contact === null) continue;
+            if (tailTime > end && (contact === undefined || contact > end)) break;
+            const tracked = contact !== undefined;
+            // Stable grants combo and edge points at the lenient checkpoint.
+            // The slider grade and tail sound wait for the actual chart end.
+            if (stableOsu && tail) {
+              if (tracked)
+                events.push({
+                  ...outcome(tailTime, 3),
+                  inputOrder: unpressed && tailTime === head.time ? 0 : undefined,
+                  counts: false,
+                  sliderPart: 'tick',
+                  bonus: 30,
+                });
+              if (t > end) break;
+            }
             if (tracked) collected++;
             if (!tracked && !tail && head.result && t >= head.time && !lost) {
               broken(t, 'Slider break');
               lost = true;
             }
-            const part = outcome(t, tracked ? 3 : 0);
+            // Lazer defers overdue checkpoints until the head has a result.
+            // Keep the chart timestamp for sample selection and sound playback.
+            const judgedAt = stableOsu
+              ? Math.floor(t)
+              : tail && !legacySlider && contact !== undefined
+                ? contact
+                : Math.max(head.time, t);
+            const part = outcome(judgedAt, tracked ? 3 : 0);
+            if (unpressed && !tail && judgedAt === head.time) part.inputOrder = 0;
             part.sliderPart = tail ? 'end' : 'tick';
             part.counts = false;
             part.bonus = tracked ? (turn ? 30 : 10) : 0;
-            if (tail && !tracked) part.combo = 'keep';
+            if (tail && (!tracked || stableOsu)) {
+              part.combo = 'keep';
+              part.bonus = 0;
+            }
             if (tail) {
               tails[i] = part;
               if (legacySlider) {
@@ -699,6 +865,7 @@ export function review(map: Beatmap, r: Replay) {
               }
             }
             events.push(part);
+            if (t > end) break;
             if (tracked || (tail && alwaysTail && (r.version >= 30_000_000 || collected)))
               sounds.push({
                 time: t,
@@ -724,12 +891,20 @@ export function review(map: Beatmap, r: Replay) {
           for (const time of trace.body) events.push({ ...outcome(time, 3), counts: false });
         }
         const lost = trace?.breakTime !== undefined;
-        if (trace?.breakTime !== undefined && head.result) {
+        // Lazer judges the body independently. After an early head miss,
+        // another lane can rebuild combo before the first premature release.
+        if (trace?.breakTime !== undefined && (head.result || !stableMania)) {
           broken(trace.breakTime, 'Hold break');
-          events.push({ ...outcome(trace.breakTime, 0), counts: false });
+          events.push({
+            ...outcome(trace.breakTime, 0),
+            counts: false,
+            inputOrder: trace.breakOrder,
+          });
         }
         if (trace?.tail) {
           const tail = outcome(trace.tail.time, trace.tail.result, trace.tail.error);
+          if (trace.tail.missedError !== undefined) tail.missedError = trace.tail.missedError;
+          if (trace.tail.order !== undefined) tail.inputOrder = trace.tail.order;
           if (!singleHold) tail.holdRelease = true;
           tails[i] = tail;
           events.push(tail);
@@ -747,8 +922,116 @@ export function review(map: Beatmap, r: Replay) {
         }
       }
     }
-  for (const list of [hits, sounds, events, findings, misses, breaks])
-    list.sort((a, b) => a.time - b.time);
+  if (drum) {
+    // A note has priority over nearby roll ticks, even if the note was hit early.
+    const used = new Set(presses.filter((p) => !p.pressed).map((p) => frames[p.index]![0]));
+    const hands = drumPresses(r);
+    let hand = 0;
+    for (const [i, o] of map.objects.entries()) {
+      if (o.time > end) break;
+      if (o.kind !== 'spinner' && o.kind !== 'slider') continue;
+      if (events.length >= maxEvents) return unavailable;
+      // Keep bonus sections out of accuracy, combo and the ordinary note cursor.
+      const swell = o.kind === 'spinner';
+      const modern = r.version >= 30_000_000;
+      const spacing = drumSpacing(map, o.time, modern);
+      if (!spacing) return unavailable;
+      let tickLimit = o.end + spacing / 2;
+      if (!modern && !swell) {
+        // Stable suppresses the endpoint when it overlaps the next input window.
+        const next = map.objects[i + 1];
+        const nextStart = next
+          ? next.time - (next.kind === 'slider' ? drumSpacing(map, next.time, false) : 0)
+          : Infinity;
+        const delay = Math.trunc(spacing);
+        tickLimit = Math.floor(o.end) + (nextStart - o.end > 2 * delay ? delay : 0);
+      }
+      const early = swell ? 0 : spacing / 2;
+      const limit = Math.min(end, o.end + early);
+      // Lazer converts swells before gameplay mods. Stable builds its
+      // shake requirement from the adjusted OD, then applies rate mods.
+      const od = modern ? map.od : field.od;
+      const speed = od <= 5 ? 3 + od * 0.4 : 5 + (od - 5) * 0.5;
+      const duration = (o.end - o.time) / 1000;
+      // Stable counts the initial shake as well as the requested alternations.
+      const required = modern
+        ? Math.max(1, Math.floor(duration * speed * Math.fround(1.65)))
+        : 1 +
+          Math.max(
+            1,
+            Math.floor(
+              Math.floor(Math.floor(duration * speed) * 1.65) *
+                (r.mods & (64 | 512) ? 0.75 : r.mods & 256 ? 1.5 : 1),
+            ),
+          );
+      let last = -Infinity,
+        rim: boolean | undefined,
+        hits = 0;
+      while (hand < hands.length && hands[hand]!.time < o.time - early) hand++;
+      while (hand < hands.length && hands[hand]!.time <= limit) {
+        const press = hands[hand++]!;
+        if (used.has(press.time)) continue;
+        if (swell) {
+          if (press.time === last || press.rim === rim) continue;
+          rim = press.rim;
+          last = press.time;
+          hits++;
+          if (hits === required) break;
+        } else {
+          const elapsed = press.time - o.time;
+          // Both lazer tick windows include the midpoint. The earlier
+          // unjudged tick receives the action first.
+          const position = elapsed / spacing;
+          const tick = Math.max(
+            0,
+            modern ? Math.max(last + 1, Math.ceil(position - 0.5)) : Math.round(position),
+          );
+          if (modern && tick - position > 0.5) continue;
+          // Stable approximation. A repeat strike after the centre of a
+          // consumed tick can spend the next tick too early. The cursor
+          // advances without a bonus. Lazer keeps the next tick available.
+          if (tick <= last) {
+            if (!modern && elapsed >= last * spacing) last++;
+            continue;
+          }
+          if (tick * spacing >= tickLimit - o.time) continue;
+          last = tick;
+          hits++;
+        }
+      }
+      if (hits || (swell && o.end <= end))
+        events.push({
+          ...outcome(limit, swell && hits < required ? 0 : 3),
+          counts: false,
+          combo: 'keep',
+          drumIndex: i,
+          bonus: hits,
+        });
+    }
+  }
+  // Forced misses follow the input that triggered them. Stable processes
+  // tied objects in chart order, which is preserved by the stable sort.
+  events.sort(
+    (a, b) =>
+      a.time - b.time ||
+      (a.inputOrder ?? Number.MAX_SAFE_INTEGER) - (b.inputOrder ?? Number.MAX_SAFE_INTEGER),
+  );
+  // Each prefix contains only successful timed inputs reached on this attempt's
+  // clock. The recorded mod rate, independent of review speed, gives real ms.
+  let count = 0,
+    mean = 0,
+    variance = 0;
+  if (!r.auto && r.mode !== 2)
+    for (const e of events) {
+      if (e.error !== null && e.result > 0) {
+        const offset = e.error / rateAt(map, r, e.time);
+        const delta = offset - mean;
+        mean += delta / ++count;
+        variance += delta * (offset - mean);
+      }
+      if (count >= 2) e.ur = 10 * Math.sqrt(Math.max(0, variance / count));
+    }
+  for (const list of [hits, sounds, findings, misses, breaks]) list.sort((a, b) => a.time - b.time);
   return {
     findings,
     hits,
@@ -758,9 +1041,12 @@ export function review(map: Beatmap, r: Replay) {
     events,
     heads,
     tails,
-    ur: total >= 2 ? 10 * Math.sqrt(Math.max(0, squares / total - (sum / total) ** 2)) : null,
+    ur: events.at(-1)?.ur ?? null,
     density,
-    available: findings.length > 0,
+    available:
+      findings.length > 0 ||
+      (drum && events.length > 0) ||
+      (stableOsu && events.some((e) => e.sliderPart && e.bonus)),
   };
 }
 
@@ -773,6 +1059,10 @@ export function analysisFor(map: Beatmap, r: Replay) {
   let result = attempts.get(r);
   if (!result) attempts.set(r, (result = review(map, r)));
   return result;
+}
+export function liveUr(map: Beatmap, replay: Replay, time: number) {
+  const { events } = analysisFor(map, replay);
+  return events[before(events, time) - 1]?.ur;
 }
 export function stepTime(replay: Replay, time: number, dir: number) {
   const frames = replay.frames,
@@ -812,4 +1102,16 @@ export function segments(r: Replay, time: number, count: number) {
     });
   }
   return result;
+}
+
+function drumSpacing(map: Beatmap, time: number, modern: boolean) {
+  const beat = timingAt(map, time)?.beatLength ?? 500;
+  const ticks = map.sliderTickRate ?? 1;
+  if (!Number.isFinite(beat) || beat <= 0) return 0;
+  if (modern) return beat / (ticks === 3 ? 3 : 4);
+  let spacing = beat / ((map.format ?? 14) >= 8 && [1.5, 3, 6].includes(ticks) ? 6 : 8);
+  if (spacing <= 0) return 0;
+  while (spacing < 60) spacing *= 2;
+  while (spacing > 120) spacing /= 2;
+  return spacing;
 }

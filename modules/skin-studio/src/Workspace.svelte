@@ -217,6 +217,7 @@
   const rightVisible = $derived(s.view !== 'wipe' || s.split < 1);
   $effect(() => {
     if (!canvas || !size) return;
+    void p.hudRevision;
     setReplayAcceleration(p.acceleration);
     if (songSelect) {
       let request = 0;

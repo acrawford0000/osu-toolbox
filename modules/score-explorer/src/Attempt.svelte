@@ -15,6 +15,7 @@
     playback,
   } from '@osu-toolbox/ui';
   import {
+    playedDifficulty,
     formatDelta,
     formatMetric,
     gainLabel,
@@ -251,10 +252,15 @@
       { label: 'Combo', value: s.combo + '×', note: s.maxCombo ? s.maxCombo + '× max' : undefined },
     ]}
   />
-  {#if view.desktop}
+  {#if view.desktop || s.mapStats}
     <BeatmapStats
       revision={s.mapHash}
-      load={view.desktop.details}
+      load={async (revision) =>
+        (await view.desktop?.details(revision)) ??
+        (s.mapStats
+          ? { ...s.mapStats, mode: s.mode, bpmMin: null, bpmMax: null, stars: null, ssPp: null }
+          : null)}
+      adjust={(base) => playedDifficulty(base, s)}
       play={{
         mods: scoreMods(s),
         stars: s.stars,

@@ -202,6 +202,8 @@ struct PlaybackReplay {
     #[serde(flatten)]
     recording: Replay,
     #[serde(skip_serializing_if = "Option::is_none")]
+    stars: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     player_id: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     player_id_inferred: Option<bool>,
@@ -210,11 +212,11 @@ struct PlaybackReplay {
 // Build the JSON response on the blocking worker and stop serializing at the
 // aggregate IPC limit. Returning JSON directly avoids a second large copy.
 #[derive(Default)]
-struct Json(Vec<u8>);
+struct Json<const LIMIT: usize>(Vec<u8>);
 
-impl Write for Json {
+impl<const LIMIT: usize> Write for Json<LIMIT> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > MAX_JSON - self.0.len() {
+        if bytes.len() > LIMIT - self.0.len() {
             return Err(io::ErrorKind::FileTooLarge.into());
         }
         self.0.extend_from_slice(bytes);
@@ -227,7 +229,11 @@ impl Write for Json {
 }
 
 fn json(value: &impl Serialize) -> Reply<Response> {
-    let mut output = Json::default();
+    limited_json::<MAX_JSON>(value)
+}
+
+fn limited_json<const LIMIT: usize>(value: &impl Serialize) -> Reply<Response> {
+    let mut output = Json::<LIMIT>::default();
     serde_json::to_writer(&mut output, value)
         .map_err(|_| "This recording exceeds the 32 MiB viewer response limit.")?;
     Ok(Response::new(
@@ -417,6 +423,30 @@ fn map_for_replay(
         .map_err(decode_error)
 }
 
+fn playback_chart(state: &Managed, home: Option<&Path>, hash: &str) -> Reply<Option<Vec<u8>>> {
+    // Selected files work without a profile. A stale grant, inaccessible
+    // catalog or missing installation leaves Locate beatmap available.
+    let located = state.viewer.located(hash)?;
+    Ok(located
+        .and_then(|m| m.read(None).ok())
+        .or_else(|| {
+            let profile = state.open_media(home?).ok()?;
+            profile.beatmap_bytes(hash).ok().flatten()
+        })
+        .or_else(|| {
+            state
+                .downloader
+                .play
+                .lock()
+                .ok()?
+                .as_ref()
+                .filter(|(_, p)| p.hash == hash)?
+                .1
+                .chart
+                .clone()
+        }))
+}
+
 fn playback(
     state: &Managed,
     generation: Generation,
@@ -429,52 +459,76 @@ fn playback(
     if cancelled() {
         return Err(CANCELLED);
     }
-    let player = home
-        .map(|home| Profile::replay_player(&shared_home(home), &replay))
+    let (player, stars) = home
+        .map(|home| Profile::replay_context(&shared_home(home), &replay))
         .and_then(Result::ok)
         .unwrap_or_else(|| {
-            replay.recorded_player_id().map(|id| ReplayPlayer {
-                id,
-                inferred: false,
-            })
+            (
+                replay.recorded_player_id().map(|id| ReplayPlayer {
+                    id,
+                    inferred: false,
+                }),
+                None,
+            )
         });
-    // Selected files work without a profile. A stale grant, inaccessible
-    // catalog or missing installation leaves Locate beatmap available.
-    let located = state.viewer.located(&replay.hash)?;
-    let map = located
-        .and_then(|m| m.read(None).ok())
-        .or_else(|| {
-            let profile = state.open_media(home?).ok()?;
-            profile.beatmap_bytes(&replay.hash).ok().flatten()
-        })
-        .or_else(|| {
-            state
-                .downloader
-                .play
-                .lock()
-                .ok()?
-                .as_ref()
-                .filter(|(_, p)| p.hash == replay.hash)?
-                .1
-                .chart
-                .clone()
-        });
+    let map = playback_chart(state, home, &replay.hash)?;
     let beatmap = map
         .as_deref()
         .map(|bytes| map_for_replay(bytes, replay.mode, replay.mods, cancelled))
         .transpose()?;
+    // A loose replay may have no linked history. Use its own mod list and
+    // the verified chart, independent of the score and judgement totals.
+    let stars = stars.or_else(|| {
+        if cancelled() {
+            return None;
+        }
+        let bytes = map.as_deref()?;
+        let settings = match replay.lazer.as_ref().and_then(|data| data.get("mods")) {
+            Some(mods) => serde_json::to_string(mods).ok()?,
+            None => String::new(),
+        };
+        score_engine::play_rating(
+            bytes,
+            replay.mode,
+            replay.mods,
+            &settings,
+            replay.version >= 30_000_000,
+        )
+        .map(|rating| rating.stars)
+    });
     drop(map);
     if cancelled() {
         return Err(CANCELLED);
     }
-    let response = json(&Playback {
+    let playback = Playback {
         replay: PlaybackReplay {
             recording: replay,
+            stars,
             player_id: player.map(|player| player.id),
             player_id_inferred: player.filter(|player| player.inferred).map(|_| true),
         },
         beatmap,
-    })?;
+    };
+    playback_json::<MAX_JSON>(playback, cancelled)
+}
+
+fn playback_json<const LIMIT: usize>(
+    mut playback: Playback,
+    cancelled: impl Fn() -> bool,
+) -> Reply<Response> {
+    // Optional timing estimates must not displace a playable recording at the IPC limit.
+    let response = match limited_json::<LIMIT>(&playback) {
+        Err(_)
+            if (playback.replay.recording.catch_offsets.is_some()
+                || playback.replay.recording.input_offsets.is_some())
+                && !cancelled() =>
+        {
+            playback.replay.recording.input_offsets = None;
+            playback.replay.recording.catch_offsets = None;
+            limited_json::<LIMIT>(&playback)?
+        }
+        result => result?,
+    };
     if cancelled() {
         return Err(CANCELLED);
     }
@@ -998,6 +1052,38 @@ mod tests {
     }
 
     #[test]
+    fn optional_motion_yields_to_recorded_frames_at_the_response_limit()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let replay = osu_replay::decode(&recording("0123456789abcdef0123456789abcdef"))?;
+        for mode in [0, 2] {
+            let mut replay = replay.clone();
+            replay.mode = mode;
+            replay.frames.resize(1000, (1., 0., 0., 0));
+            if mode == 2 {
+                replay.catch_offsets = Some(vec![-500; 1000]);
+            } else {
+                replay.input_offsets = Some(vec![-490; 1000]);
+            }
+            let package = Playback {
+                replay: PlaybackReplay {
+                    recording: replay,
+                    stars: None,
+                    player_id: None,
+                    player_id_inferred: None,
+                },
+                beatmap: None,
+            };
+            assert!(limited_json::<18000>(&package).is_err());
+            let response = playback_json::<18000>(package, || false)?;
+            let value: serde_json::Value = response.body()?.deserialize()?;
+            assert!(value["replay"].get("catchOffsets").is_none());
+            assert!(value["replay"].get("inputOffsets").is_none());
+            assert!(value["replay"]["frames"][999].is_array());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn playback_serializes_optional_account_with_the_recording()
     -> Result<(), Box<dyn std::error::Error>> {
         let hash = "0123456789abcdef0123456789abcdef";
@@ -1008,6 +1094,7 @@ mod tests {
             let response = json(&Playback {
                 replay: PlaybackReplay {
                     recording: replay.clone(),
+                    stars: Some(5.25),
                     player_id,
                     player_id_inferred,
                 },
@@ -1015,6 +1102,7 @@ mod tests {
             })?;
             let value: serde_json::Value = response.body()?.deserialize()?;
             assert_eq!(value["replay"]["hash"], hash);
+            assert_eq!(value["replay"]["stars"], 5.25);
             assert!(value["replay"]["frames"][1].is_array());
             assert_eq!(
                 value["replay"]

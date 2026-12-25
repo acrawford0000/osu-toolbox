@@ -1,6 +1,5 @@
-import type { Frame, PaintView, HitObject } from './model.ts';
+import type { Frame, PaintView } from './model.ts';
 import type { Playfield, chart } from './playfield.ts';
-import { clamp } from './playfield.ts';
 import { gpuSprite, LayerCache, spriteLimit, type PreparedLayer } from './gpu.ts';
 
 export type Context = CanvasRenderingContext2D;
@@ -189,40 +188,4 @@ export function orb(s: Scene, x: number, y: number, r: number, color: string) {
   stroke(ctx, light, r * 0.1);
 }
 
-// The decoded path retains turning points. Equal time intervals travel equal
-// distances along the polyline, including across short, tightly curved sections.
-const lengths = new WeakMap<HitObject, Float64Array>();
-function pathDistances(o: HitObject) {
-  let distance = lengths.get(o);
-  if (!distance) {
-    distance = new Float64Array(o.path.length);
-    for (let i = 1; i < o.path.length; i++) {
-      const [x, y] = o.path[i]!,
-        [a, b] = o.path[i - 1]!;
-      distance[i] = distance[i - 1]! + Math.hypot(x - a, y - b);
-    }
-    lengths.set(o, distance);
-  }
-  return distance;
-}
-
-export function pathLength(o: HitObject) {
-  return pathDistances(o).at(-1) ?? 0;
-}
-
-export function at(o: HitObject, progress: number): [number, number] {
-  if (o.path.length < 2) return [o.x, o.y];
-  const distance = pathDistances(o);
-  let low = 0,
-    high = o.path.length - 1;
-  const target = clamp(progress) * distance[high]!;
-  while (high > low + 1) {
-    const mid = (low + high) >>> 1;
-    if (distance[mid]! <= target) low = mid;
-    else high = mid;
-  }
-  const t = (target - distance[low]!) / (distance[high]! - distance[low]! || 1);
-  const [x, y] = o.path[low]!,
-    [x2, y2] = o.path[high]!;
-  return [x + (x2 - x) * t, y + (y2 - y) * t];
-}
+export { at, pathLength } from './slider-path.ts';

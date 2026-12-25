@@ -21,26 +21,35 @@
   import Note from './Note.svelte';
 
   let {
+    adjust,
     revision,
     load,
     compact,
     play,
-  }:
+  }: {
+    adjust?: (
+      base: BeatmapDetails,
+    ) => { mode: number; ar: number; cs: number; od: number; hp?: number; rate: number } | null;
+  } & (
     | {
         revision: string;
         load: ReadBeatmapDetails;
         play?: { mods: string; stars: number | null; calculator?: string };
         compact?: never;
       }
-    | { revision?: never; load?: never; play?: never; compact: BeatmapDetails | null | undefined } =
-    $props();
+    | { revision?: never; load?: never; play?: never; compact: BeatmapDetails | null | undefined }
+  ) = $props();
 
   const details = $derived(revision && load ? load(revision) : Promise.resolve(null));
+  const statNumber = new Intl.NumberFormat(undefined, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
   const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
-  function tempo({ bpmMin, bpmMax }: BeatmapDetails) {
+  function tempo({ bpmMin, bpmMax }: BeatmapDetails, rate: number) {
     if (bpmMin === null || bpmMax === null) return '—';
-    const low = number.format(bpmMin);
-    const high = number.format(bpmMax);
+    const low = number.format(bpmMin * rate);
+    const high = number.format(bpmMax * rate);
     return low === high ? low : low + '–' + high;
   }
 </script>
@@ -59,25 +68,32 @@
   {/if}
 {/snippet}
 
-{#snippet base(map: BeatmapDetails)}
+{#snippet base(map: Pick<BeatmapDetails, 'mode' | 'cs' | 'ar' | 'od'> & { hp?: number })}
   {#if map.mode === 3}
     {@render stat('Keys', number.format(map.cs) + 'K', 'Key count')}
   {:else if map.mode !== 1}
-    {#if compact}{@render stat('AR', number.format(map.ar), 'Approach rate')}{/if}
-    {@render stat('CS', number.format(map.cs), 'Circle size')}
-    {#if !compact}{@render stat('AR', number.format(map.ar), 'Approach rate')}{/if}
+    {#if compact}{@render stat('AR', statNumber.format(map.ar), 'Approach rate')}{/if}
+    {@render stat('CS', statNumber.format(map.cs), 'Circle size')}
+    {#if !compact}{@render stat('AR', statNumber.format(map.ar), 'Approach rate')}{/if}
   {/if}
-  {@render stat('OD', number.format(map.od), 'Overall difficulty')}
-  {@render stat('HP', number.format(map.hp), 'HP drain rate')}
+  {@render stat('OD', statNumber.format(map.od), 'Overall difficulty')}
+  {@render stat('HP', map.hp === undefined ? '—' : statNumber.format(map.hp), 'HP drain rate')}
 {/snippet}
 
 {#if !load}
+  {@const adjusted = compact && adjust?.(compact)}
   <Layout kind="tight">
-    <LabelValue size="tiny" tone="muted" title="Native difficulty before mods or conversions">
-      Map stats · Base
+    <LabelValue
+      size="tiny"
+      tone="muted"
+      title={adjusted
+        ? 'Difficulty at the recorded speed and mods'
+        : 'Native difficulty before mods or conversions'}
+    >
+      {adjusted ? 'Map stats · Played' : 'Map stats · Base'}
     </LabelValue>
     {#if compact}
-      <Layout kind="row">{@render base(compact)}</Layout>
+      <Layout kind="row">{@render base(adjusted || compact)}</Layout>
     {:else}
       <LabelValue size="tiny" tone="muted">
         {compact === null ? 'Unavailable' : 'Reading…'}
@@ -89,26 +105,31 @@
     <Layout kind="split">
       <strong>Beatmap</strong>
       <LabelValue size="tiny" tone="muted">
-        {play ? 'Base difficulty before mods · lazer' : 'No mods · lazer'}
+        {play ? 'Play difficulty' : 'No mods · lazer'}
       </LabelValue>
     </Layout>
     {#await details}
       <Note live>Reading difficulty…</Note>
     {:then map}
       {#if map}
+        {@const adjusted = adjust?.(map)}
+        {@const rate = adjusted?.rate ?? 1}
+        {#if play && !adjusted}<Note>Showing base stats. Play settings unavailable.</Note>{/if}
         <Layout kind="between">
-          {@render base(map)}
+          {@render base(adjusted ?? map)}
           {#if map.lengthMs != null}
-            {@const seconds = Math.floor(map.lengthMs / 1000)}
+            {@const seconds = Math.floor(map.lengthMs / (1000 * rate))}
             {@render stat(
               'Length',
               Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'),
-              'First object to final end, before mods',
+              adjusted
+                ? 'First object to final end at recorded speed'
+                : 'First object to final end, before mods',
             )}
           {/if}
-          {@render stat('BPM', tempo(map), 'Tempo range in beats per minute')}
-          {@render stat('Stars', map.stars?.toFixed(2) ?? '—', 'No-mod star rating', true)}
+          {@render stat('BPM', tempo(map, rate), 'Tempo range in beats per minute')}
           {#if !play}
+            {@render stat('Stars', map.stars?.toFixed(2) ?? '—', 'No-mod star rating', true)}
             {@render stat(
               'SS PP',
               map.ssPp?.toFixed(1) ?? '—',

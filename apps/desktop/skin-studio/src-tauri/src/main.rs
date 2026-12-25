@@ -30,6 +30,7 @@ fn main() -> tauri::Result<()> {
                 api_bridge::viewer_ranked_status,
                 score_bridge::managed::viewer::viewer_performance,
                 score_bridge::managed::viewer::viewer_score_curve,
+                score_bridge::managed::viewer::viewer_health_curve,
                 score_bridge::managed::viewer::viewer_online,
                 score_bridge::managed::viewer::viewer_locate,
                 score_bridge::managed::viewer::viewer_attempts,

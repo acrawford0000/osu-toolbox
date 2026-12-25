@@ -350,6 +350,53 @@ fn paused_and_cancelled_work_stay_held_after_reopen_and_resume_uses_committed_ca
 }
 
 #[test]
+fn local_star_preview_uses_exact_mod_settings() {
+    let mut chart = String::from(
+        "osu file format v14\n[General]\nMode:0\n[Difficulty]\nOverallDifficulty:8\nApproachRate:9\nCircleSize:4\n[HitObjects]\n",
+    );
+    for i in 0..100 {
+        chart.push_str(&format!(
+            "{},192,{},1,0\n",
+            64 + i % 2 * 384,
+            1000 + i * 200
+        ));
+    }
+    let stars = |bits, json| {
+        super::play_rating(chart.as_bytes(), 0, bits, json, true)
+            .unwrap()
+            .stars
+    };
+    let base = stars(0, "");
+    let dt = stars(64, "");
+    let custom = stars(0, r#"[{"acronym":"DT","settings":{"speed_change":1.2}}]"#);
+    assert!(base < custom && custom < dt);
+    assert_eq!(dt, stars(0, r#"[{"acronym":"DT"}]"#));
+    assert!(stars(16, "") > base);
+    assert!(stars(256, "") < base);
+    assert!(stars(2, "") < base);
+    for settings in [
+        "invalid",
+        r#"[{"acronym":"RX"}]"#,
+        r#"[{"acronym":"ZZ"}]"#,
+        r#"[{"acronym":"WU"}]"#,
+    ] {
+        assert!(super::play_rating(chart.as_bytes(), 0, 0, settings, true).is_none());
+    }
+    assert!(super::play_rating(chart.as_bytes(), 0, 128, "", true).is_none());
+    let preview = super::play_rating(
+        chart.as_bytes(),
+        0,
+        0,
+        r#"[{"acronym":"DT","settings":{"speed_change":1.2}}]"#,
+        true,
+    )
+    .unwrap();
+    assert_eq!(preview.base.ar, 9.0);
+    assert_eq!(preview.rate, 1.2);
+    assert_eq!(preview.mods, 64);
+}
+
+#[test]
 fn repeated_attempts_share_difficulty_but_gameplay_and_custom_rates_do_not() {
     let bytes = map("Difficulty keys");
     let mut map = Map::new(&bytes).unwrap();

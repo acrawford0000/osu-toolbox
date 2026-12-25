@@ -60,6 +60,12 @@ pub struct PublicScore {
     pub version: String,
     /// Native beatmap difficulty rating.
     pub stars: Option<f64>,
+    /// Local calculator inputs. Never include arbitrary mod settings in IPC.
+    #[serde(skip)]
+    pub rating_mods: Option<String>,
+    /// Whether the online play used lazer gameplay.
+    #[serde(skip)]
+    pub gameplay_lazer: bool,
     /// Mod acronyms in server order.
     pub mods: Vec<String>,
     /// Hit accuracy as a fraction.
@@ -85,6 +91,7 @@ struct Play {
     id: NonZeroU64,
     user_id: u32,
     ruleset_id: u8,
+    legacy_score_id: Option<u64>,
     beatmap: Difficulty,
     beatmapset: Option<Set>,
     mods: Vec<Mod>,
@@ -119,9 +126,11 @@ struct Set {
     title: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Mod {
     acronym: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settings: Option<serde_json::Value>,
 }
 
 fn label(value: &str) -> bool {
@@ -184,6 +193,10 @@ impl Play {
             title,
             version: map.version,
             stars: map.difficulty_rating,
+            gameplay_lazer: self.legacy_score_id.unwrap_or_default() == 0,
+            rating_mods: serde_json::to_string(&self.mods)
+                .ok()
+                .filter(|s| s.len() <= 8192),
             mods: self.mods.into_iter().map(|m| m.acronym).collect(),
             accuracy: self.accuracy,
             pp: self.pp,

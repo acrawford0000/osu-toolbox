@@ -536,6 +536,83 @@ pub struct ResultData {
     pub max_combo: u32,
     pub fc: bool,
 }
+const UNSUPPORTED_MODS: u32 = 128 | 2048 | 8192 | 536870912;
+
+/// Difficulty of a played revision. Only numeric difficulty settings leave the calculator.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayRating {
+    /// Stars from the selected ruleset with recorded mods applied.
+    pub stars: f64,
+    mode: u8,
+    mods: u32,
+    rate: f64,
+    difficulty_adjust: Option<Value>,
+    base: BaseStats,
+}
+#[derive(Serialize)]
+struct BaseStats {
+    mode: u8,
+    ar: f32,
+    od: f32,
+    cs: f32,
+    hp: f32,
+}
+
+/// Compute the star rating of an exact chart with the recorded ruleset, clock and mods.
+/// Uses the same checked difficulty calculation as score import, without modifying any cache.
+/// Invalid, oversized or unsupported input has no rating.
+pub fn play_rating(
+    bytes: &[u8],
+    mode: u8,
+    bits: u32,
+    settings: &str,
+    lazer: bool,
+) -> Option<PlayRating> {
+    if bytes.len() > osu_media::MAX_MAP_BYTES || settings.len() > 8192 || mode > 3 {
+        return None;
+    }
+    let (rate, difficulty_adjust) = crate::replays::mod_settings(bits, settings);
+    let rate = rate?;
+    let mut map = Map::new(bytes).ok()?;
+    let (mods, attrs) = map.attributes(mode, bits, settings, lazer).ok()?;
+    if mods.bits() & UNSUPPORTED_MODS != 0
+        || mods
+            .iter()
+            .any(|m| matches!(m.intermode(), rosu_mods::GameModIntermode::Unknown(_)))
+    {
+        return None;
+    }
+    let stars = attrs.stars();
+    let chart = &map.map;
+    if !stars.is_finite()
+        || chart.hit_objects.is_empty()
+        || ![chart.cs, chart.od, chart.ar, chart.hp]
+            .iter()
+            .all(|v| v.is_finite())
+    {
+        return None;
+    }
+    Some(PlayRating {
+        stars,
+        mode,
+        mods: mods.bits(),
+        rate,
+        difficulty_adjust,
+        base: BaseStats {
+            mode: chart.mode as u8,
+            ar: chart.ar,
+            od: chart.od,
+            hp: chart.hp,
+            cs: if chart.mode as u8 == 3 {
+                chart.cs.round_ties_even().max(1.0)
+            } else {
+                chart.cs
+            },
+        },
+    })
+}
+
 pub struct Map {
     map: lazer_pp::Beatmap,
     diffs: HashMap<String, lazer_pp::any::DifficultyAttributes>,
@@ -549,23 +626,21 @@ impl Map {
             native_rating: None,
         })
     }
-    pub fn calculate(
+    fn attributes(
         &mut self,
-        s: &Score,
-        stats: Option<&Value>,
-        maximum: Option<&Value>,
-    ) -> Result<ResultData, String> {
-        if s.mods & (128 | 2048 | 8192 | 536870912) != 0 {
-            return Err("Automation or unsupported mods; PP unavailable".into());
-        }
-        let mode = match s.mode {
+        ruleset: u8,
+        bits: u32,
+        settings: &str,
+        lazer: bool,
+    ) -> Result<(rosu_mods::GameMods, lazer_pp::any::DifficultyAttributes), String> {
+        let mode = match ruleset {
             0 => rosu_mods::GameMode::Osu,
             1 => rosu_mods::GameMode::Taiko,
             2 => rosu_mods::GameMode::Catch,
             3 => rosu_mods::GameMode::Mania,
             _ => return Err("Unsupported ruleset".into()),
         };
-        let json = (!s.mods_json.is_empty()).then_some(s.mods_json.as_str());
+        let json = (!settings.is_empty()).then_some(settings);
         let mods = if let Some(json) = json {
             rosu_mods::serde::GameModsSeed::Mode {
                 mode,
@@ -575,25 +650,23 @@ impl Map {
             .map_err(|e| e.to_string())?
         } else {
             rosu_mods::GameMods::from_intermode(
-                &rosu_mods::GameModsIntermode::from_bits(s.mods),
+                &rosu_mods::GameModsIntermode::from_bits(bits),
                 mode,
             )
         };
         let key = format!(
             "{}:{}:{}",
-            s.mode,
-            s.gameplay_lazer,
+            ruleset,
+            lazer,
             serde_json::to_string(&mods).map_err(|e| e.to_string())?
         );
         use std::collections::hash_map::Entry;
         let attrs = match self.diffs.entry(key) {
             Entry::Occupied(entry) => entry.get().clone(),
             Entry::Vacant(entry) => {
-                let d = lazer_pp::Difficulty::new()
-                    .mods(mods.clone())
-                    .lazer(s.gameplay_lazer);
+                let d = lazer_pp::Difficulty::new().mods(mods.clone()).lazer(lazer);
                 use lazer_pp::any::DifficultyAttributes as A;
-                let attrs = match s.mode {
+                let attrs = match ruleset {
                     0 => d
                         .checked_calculate_for_mode::<lazer_pp::osu::Osu>(&self.map)
                         .map(A::Osu),
@@ -610,10 +683,10 @@ impl Map {
                 .map_err(|e| e.to_string())?;
                 // This is the only score configuration equivalent to the
                 // verifier's default difficulty. No score inputs enter the row.
-                if s.gameplay_lazer
-                    && s.mode == self.map.mode as u8
+                if lazer
+                    && ruleset == self.map.mode as u8
                     && !self.map.is_convert
-                    && s.mods == 0
+                    && bits == 0
                     && mods.is_empty()
                 {
                     self.native_rating = Some((attrs.stars(), attrs.max_combo()));
@@ -621,6 +694,19 @@ impl Map {
                 entry.insert(attrs).clone()
             }
         };
+        Ok((mods, attrs))
+    }
+
+    pub fn calculate(
+        &mut self,
+        s: &Score,
+        stats: Option<&Value>,
+        maximum: Option<&Value>,
+    ) -> Result<ResultData, String> {
+        if s.mods & UNSUPPORTED_MODS != 0 {
+            return Err("Automation or unsupported mods; PP unavailable".into());
+        }
+        let (mods, attrs) = self.attributes(s.mode, s.mods, &s.mods_json, s.gameplay_lazer)?;
         use lazer_pp::any::DifficultyAttributes::*;
         let complete = match &attrs {
             Osu(a) => {

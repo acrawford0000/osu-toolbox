@@ -1,9 +1,31 @@
-//! Bounded in-memory bridge to the viewer's production decoder and score curve.
+//! Bounded in-memory bridge to the viewer's production decoder and replay curves.
 use std::io::{self, Read};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = std::env::args().collect::<Vec<_>>();
     match args.get(1).map(String::as_str) {
+        Some("performance") => {
+            // Same path-free, length-prefixed transport as decode. No recording
+            // or saved PP is required to evaluate a viewer checkpoint series.
+            let mut input = io::stdin();
+            let mut size = [0; 4];
+            input.read_exact(&mut size)?;
+            let len = u32::from_le_bytes(size) as usize;
+            if len > 1 << 20 {
+                return Err("Oversized progress".into());
+            }
+            let mut bytes = vec![0; len];
+            input.read_exact(&mut bytes)?;
+            let progress = serde_json::from_slice(&bytes)?;
+            let mut chart = Vec::new();
+            input.take((8 << 20) + 1).read_to_end(&mut chart)?;
+            let pp = osu_replay::live_performance(&chart, &progress, || false)?;
+            serde_json::to_writer(io::stdout(), &pp)?;
+        }
+        Some("health") => {
+            let input = serde_json::from_reader(io::stdin().take(32 << 20))?;
+            serde_json::to_writer(io::stdout(), &osu_replay::health_curve(&input)?)?;
+        }
         Some("curve") => {
             let input = serde_json::from_reader(io::stdin().take(16 << 20))?;
             serde_json::to_writer(io::stdout(), &osu_replay::score_curve(&input)?)?;

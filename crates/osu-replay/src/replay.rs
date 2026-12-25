@@ -47,6 +47,14 @@ pub struct Replay {
     /// Older exports and malformed graphs may omit these optional samples.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub life_graph: Option<Vec<(f64, f32)>>,
+    /// Estimated time corrections in microseconds for lazer catch scoring only.
+    /// Aligned with frames. Zero preserves the exported millisecond.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub catch_offsets: Option<Vec<i16>>,
+    /// Estimated lazer input rounding errors in microseconds by frame index.
+    /// For grading only. Frame order and inspection times remain exact.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_offsets: Option<Vec<i16>>,
     /// Ordered tuples of chart milliseconds, x, y and raw button bits.
     /// Mania encodes lane bits in x. Equal timestamps retain their source order.
     pub frames: Vec<(f64, f32, f32, u32)>,
@@ -137,8 +145,7 @@ pub fn decode_with_cancel(bytes: &[u8], cancelled: impl Fn() -> bool) -> Result<
     let rate = fixed_rate(
         header.mods,
         lazer.as_ref().and_then(|json| json.get("mods")),
-    )?
-    .unwrap_or(1.0);
+    )?;
     let legacy_id = (parts.legacy_id > 0).then(|| parts.legacy_id.to_string());
     let online_id = lazer
         .as_ref()
@@ -168,7 +175,7 @@ pub fn decode_with_cancel(bytes: &[u8], cancelled: impl Fn() -> bool) -> Result<
         player: player.to_owned(),
         mode: header.mode.into(),
         mods: header.mods,
-        rate,
+        rate: rate.unwrap_or(1.0),
         accuracy,
         hits: header.hits,
         misses: header.hits.misses,
@@ -181,6 +188,20 @@ pub fn decode_with_cancel(bytes: &[u8], cancelled: impl Fn() -> bool) -> Result<
         seed: recording.seed,
         lazer,
         life_graph: header.life_graph.and_then(life_graph),
+        catch_offsets: if header.mode == Ruleset::Catch
+            && header.version >= 30_000_000
+            && rate.is_some()
+        {
+            frames::catch_offsets(&recording.frames, &cancelled)?
+        } else {
+            None
+        },
+        input_offsets: match rate {
+            Some(speed) if header.version >= 30_000_000 && header.mode != Ruleset::Catch => {
+                frames::input_offsets(&recording.frames, header.mode, speed, &cancelled)?
+            }
+            _ => None,
+        },
         frames: recording.frames,
     })
 }

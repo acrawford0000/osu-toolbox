@@ -133,6 +133,6 @@
     Estimates use recorded inputs and map objects. Slider and hold breaks are separate from misses.
     Recorded misses · {data.misses}{data.available && data.estimated !== data.misses
       ? ' · Estimated misses located · ' + data.estimated
-      : ''}{data.ur != null ? ' · Estimated UR ' + data.ur.toFixed(1) : ''}
+      : ''}{data.ur != null ? ' · Full replay UR ' + data.ur.toFixed(1) : ''}
   </Note>
 {/if}

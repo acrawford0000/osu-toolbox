@@ -1,7 +1,12 @@
 import { pitchFollowsRate, rateAt, playbackStart } from '../modules/replay-viewer/src/clock.ts';
 import { grade, points, windows } from '../modules/replay-viewer/src/windows.ts';
-import { analysisFor } from '../modules/replay-viewer/src/review.ts';
-import { livePp, performanceRequest } from '../modules/replay-viewer/src/performance.ts';
+import { analysisFor, liveUr } from '../modules/replay-viewer/src/review.ts';
+import {
+  livePp,
+  performanceRequest,
+  performanceQueue,
+  scoreInput,
+} from '../modules/replay-viewer/src/performance.ts';
 import { expect, test } from '@playwright/test';
 import { autoReplay } from '../modules/replay-viewer/src/auto.ts';
 import { sample } from '../modules/replay-viewer/src/model.ts';
@@ -11,7 +16,8 @@ import { playfield, chart } from '../modules/replay-viewer/src/playfield.ts';
 import { at } from '../modules/replay-viewer/src/brush.ts';
 import { drumClip, drumPresses, drumSampleNames } from '../modules/replay-viewer/src/drum.ts';
 import { readLazer, readLegacy } from '../modules/replay-viewer/src/skin-layout.ts';
-import { recordedHealth, skinJudgements } from '../modules/replay-viewer/src/skin-hud.ts';
+import { simulatedHealth, healthInput } from '../modules/replay-viewer/src/health.ts';
+import { skinJudgements } from '../modules/replay-viewer/src/skin-hud.ts';
 import {
   effectiveReplay,
   keys,
@@ -128,13 +134,15 @@ test('slider checkpoints follow both directions, skip the tail and stop with the
     [0, 100, 120, 0],
     [250, 100, 120, 5],
     [525, 200, 120, 5],
+    // Give the forward tick an update of its own before the reversal.
+    [663, 200, 170, 5],
     [800, 200, 220, 5],
     [1075, 200, 120, 5],
     [1080, 200, 120, 0],
     [1350, 100, 120, 0],
   ];
   expect(review(map, replay).breaks).toEqual([]);
-  replay.frames.splice(4, 0, [905, 200, 180, 0], [950, 200, 150, 5]);
+  replay.frames.splice(5, 0, [905, 200, 180, 0], [950, 200, 150, 5]);
   const check = review(map, replay);
   expect(check.breaks).toEqual([
     { time: 937.5, label: 'Slider break', miss: false, error: null, sound: 0 },
@@ -142,9 +150,9 @@ test('slider checkpoints follow both directions, skip the tail and stop with the
   expect(check.hits).toHaveLength(1);
   expect(check.misses).toHaveLength(0);
   expect(check.ur).toBeNull();
-  expect(review(map, { ...replay, frames: replay.frames.slice(0, 5) }).breaks).toEqual([]);
+  expect(review(map, { ...replay, frames: replay.frames.slice(0, 6) }).breaks).toEqual([]);
   // Stay close to the first tick, then leave the follow circle at the reversal.
-  replay.frames.splice(3, 1, [700, 200, 185, 5], [800, 400, 310, 5]);
+  replay.frames.splice(4, 1, [700, 200, 185, 5], [800, 400, 310, 5]);
   expect(review(map, replay).breaks.map((b) => b.time)).toEqual([800]);
   expect(review(map, { ...replay, mods: 128 }).breaks).toEqual([]);
 });
@@ -169,7 +177,8 @@ test('mania holds check releases on the matching lane without double-counting mi
   expect(check.findings.map((f) => f.time)).toEqual([250, 500, 750]);
   expect(check.hits).toHaveLength(2);
   expect(check.misses).toHaveLength(0);
-  expect(check.ur).toBe(0);
+  // Two on-time presses and a successful release 10 ms early.
+  expect(check.ur).toBeCloseTo((100 * Math.sqrt(2)) / 3);
   replay.frames.splice(4, 2);
   expect(review(map, replay).breaks).toEqual([]);
   replay.frames.splice(1, 1);
@@ -273,23 +282,43 @@ test('lazer layouts keep per-ruleset lookups and taiko audio follows the recorde
   expect(legacy.mania.get(7)?.get('noteimage0')).toBe('Blue');
 });
 
-test('health follows recorded boundaries and same-time updates when seeking', () => {
-  const { replay } = fixture(0);
-  expect(recordedHealth(replay, 100)).toBeUndefined();
+test('simulated HP seeks, drains and ignores stored life and score', async () => {
+  const { map, replay } = fixture(0);
+  expect(simulatedHealth(replay, 100)).toBeUndefined();
   const sample: Replay = {
     ...replay,
-    lifeGraph: [
-      [0, 1],
-      [100, 0.7],
-      [100, 0.6],
-      [500, 0],
-    ],
+    lifeGraph: [[0, 0.25]],
+    score: 500,
+    health: {
+      initial: 1,
+      points: [
+        [0, 1, 0.001],
+        [100, 0.7, 0],
+        [100, 0.6, 0],
+        [500, 0, 0],
+      ],
+    },
   };
-  expect(recordedHealth(sample, 499)).toBe(0.6);
-  expect(recordedHealth(sample, -1)).toBeUndefined();
-  expect(recordedHealth(sample, 0)).toBe(1);
-  expect(recordedHealth(sample, 500)).toBe(0);
-  expect(recordedHealth(sample, 85)).toBe(1);
+  expect(simulatedHealth(sample, 499)).toBe(0.6);
+  expect(simulatedHealth(sample, 100)).toBe(0.6);
+  expect(simulatedHealth(sample, -1)).toBe(1);
+  expect(simulatedHealth(sample, 500)).toBe(0);
+  expect(simulatedHealth(sample, 85)).toBeCloseTo(0.915);
+  const input = healthInput(map, replay);
+  expect(input).toBeDefined();
+  expect(healthInput(map, sample)).toEqual(input);
+  let draws = 0;
+  const queue = performanceQueue(
+    {
+      healthCurve: async () => sample.health!,
+    } as unknown as import('../modules/replay-viewer/src/model.ts').Viewer,
+    () => true,
+    () => draws++,
+  );
+  queue(map, replay);
+  queue(map, replay);
+  await expect.poll(() => draws).toBe(1);
+  expect(simulatedHealth(replay, 499)).toBe(0.6);
 });
 
 async function browserBundle(entry: string, name: string) {
@@ -451,7 +480,7 @@ test('Catch preserves plate height and fall distance across skin densities and a
   }
 });
 
-test('a split keeps the two skins, slot names and recorded health independent', async ({
+test('a split keeps the two skins, slot names and simulated health independent', async ({
   page,
 }) => {
   await page.addScriptTag({
@@ -476,7 +505,11 @@ test('a split keeps the two skins, slot names and recorded health independent', 
       ...view,
       comparisonView: 'split',
       labels: ['C', 'E'],
-      second: { ...view.second, lifeGraph: [[1100, 0]] },
+      second: {
+        ...view.second,
+        health: { initial: 1, points: [[1100, 0, 0]] },
+        lifeGraph: [[1100, 1]],
+      },
       secondOffset: 80,
     };
     const pixels = (x: number) => ctx.getImageData(x, 0, 640, 480).data;
@@ -735,6 +768,74 @@ function single(mode: number) {
   return { map, replay, note };
 }
 
+test('live UR follows successful timed judgements, rate changes and reverse seeks', () => {
+  const { map, replay, note } = single(0);
+  map.objects = [
+    note,
+    { ...note, time: 1400, end: 1400 },
+    { ...note, time: 1700, end: 1700 },
+    { ...note, time: 2100, end: 2100 },
+  ];
+  replay.frames = [
+    [0, 0, 0, 0],
+    [985, 32, 100, 1],
+    [1050, 32, 100, 0],
+    [1415, 32, 100, 1],
+    [1450, 32, 100, 0],
+    [2100, 32, 100, 1],
+    [2300, 32, 100, 0],
+  ];
+  for (const [mods, rate] of [
+    [64, 1.5],
+    [256, 0.75],
+    [0, 1],
+  ] as const) {
+    const play = { ...replay, mods, rate };
+    expect(liveUr(map, play, 1415)).toBeCloseTo(150 / rate);
+    expect(liveUr(map, play, 2099)).toBeCloseTo(150 / rate);
+    expect(liveUr(map, play, 2100)).toBeCloseTo((Math.sqrt(150) * 10) / rate);
+    expect(liveUr(map, play, 1414)).toBeUndefined();
+    expect(analysisFor(map, play).ur).toBe(liveUr(map, play, 2300));
+  }
+  const mania = single(3);
+  mania.map.objects = [{ ...mania.note, kind: 'hold', end: 1500 }];
+  mania.replay.version = 30000019;
+  mania.replay.frames = [
+    [0, 0, 0, 0],
+    [990, 1, 0, 0],
+    [1510, 0, 0, 0],
+    [1700, 0, 0, 0],
+  ];
+  expect(liveUr(mania.map, mania.replay, 1509)).toBeUndefined();
+  expect(liveUr(mania.map, mania.replay, 1510)).toBeCloseTo(100);
+});
+
+test('viewer retries superseded PP once and discards a removed track', async () => {
+  const { map, replay } = single(0);
+  const other = { ...replay };
+  let calls = 0,
+    active = true,
+    draws = 0;
+  const queue = performanceQueue(
+    {
+      performance: async () => {
+        calls++;
+        if (calls === 1) throw Error('Replay loading was cancelled.');
+        if (calls === 3) active = false;
+        return [10];
+      },
+    } as unknown as import('../modules/replay-viewer/src/model.ts').Viewer,
+    () => active,
+    () => draws++,
+  );
+  queue(map, replay);
+  queue(map, other);
+  await expect.poll(() => calls).toBe(3);
+  expect(draws).toBe(1);
+  expect(livePp(replay, 1000)).toBe(10);
+  expect(other.estimates).toBeUndefined();
+});
+
 test('standard windows, physical buttons and client-specific notelock respect the first input', () => {
   const { map, replay, note } = single(0);
   const w = windows(playfield(map, replay), replay);
@@ -821,13 +922,53 @@ test('classic grades the whole slider while lazer judges the timed head and trac
   expect(analysisFor(map, replay)).toBe(old);
   expect(old.events.filter((x) => x.counts).map((x) => x.result)).toEqual([3]);
   expect(old.sounds.map((x) => x.time)).toEqual([1040, 1250, 1500]);
+  expect(old.events.slice(-2).map((e) => [e.time, e.counts, e.combo, e.bonus])).toEqual([
+    [1464, false, 'add', 30],
+    [1500, true, 'keep', 0],
+  ]);
+  const beforeEnd = review(map, { ...replay, frames: replay.frames.slice(0, 4) });
+  expect(beforeEnd.tails[0]).toBeUndefined();
+  expect(beforeEnd.events.at(-1)).toMatchObject({ time: 1464, combo: 'add', counts: false });
+  expect(beforeEnd.sounds.map((s) => s.time)).toEqual([1040, 1250]);
+  const regrip: Replay = {
+    ...replay,
+    frames: [
+      [0, 32, 100, 0],
+      [1300, 92, 100, 0],
+      [1450, 122, 100, 1],
+      [1470, 126, 100, 1],
+    ],
+  };
+  expect(scoreInput(map, regrip)?.events.at(-1)).toEqual([3, 1, 1, 30]);
+  expect(review(map, regrip).events.every((e) => !e.counts)).toBe(true);
   const lazer = { ...replay, version: 30_000_010 };
   expect(
     analysisFor(map, lazer)
       .events.filter((x) => x.counts)
       .map((x) => x.result),
   ).toEqual([2]);
-  const cl = review(map, { ...lazer, lazer: { mods: [{ acronym: 'CL' }] } });
+  const chart = performanceRequest(map, lazer)!;
+  expect(chart.request.progress.samples.map((s) => [s.passed, s.combo, s.ticks, s.ends])).toEqual([
+    [1, 1, 0, 0],
+    [1, 2, 1, 0],
+    [1, 3, 1, 1],
+  ]);
+  expect(chart.request.progress.samples.map((s) => s.judgedSliderParts)).toEqual([
+    [0, 0],
+    [1, 0],
+    [1, 1],
+  ]);
+  const missed = performanceRequest(map, {
+    ...lazer,
+    frames: [...lazer.frames.slice(0, 3), [1280, 82, 100, 0], [1600, 0, 0, 0]],
+  })!;
+  expect(missed.request.progress.samples.at(-1)).toMatchObject({ ends: 0, combo: 2 });
+  const classic = { ...lazer, lazer: { mods: [{ acronym: 'CL' }] } };
+  expect(performanceRequest(map, classic)?.request.progress).toMatchObject({
+    classicSlider: true,
+    samples: [{ ticks: 2, smallTicks: 1, ends: 0 }],
+  });
+  const cl = review(map, classic);
   expect(cl.tails[0]?.result).toBe(3);
   expect(
     review(map, {
@@ -992,7 +1133,7 @@ test('stable single-grade holds add combo on held updates, including after a reg
   ];
   const legacy = review(map, replay).events;
   expect(legacy.filter((e) => e.combo === 'add').map((e) => e.time)).toEqual([
-    1090, 1305, 1405, 1500,
+    1090, 1305, 1400, 1500,
   ]);
   expect(legacy.filter((e) => e.counts)).toHaveLength(1);
   let combo = 0,
@@ -1028,15 +1169,18 @@ test('mania PP uses one difficulty object per hold and seeks to past checkpoints
     const play = { ...replay, version };
     const projected = performanceRequest(map, play)!;
     const snapshots = projected.request.progress.samples;
-    expect(snapshots.map((s) => s.passed)).toEqual([1, 2]);
+    const lazer = version > 30000000;
+    expect(snapshots.map((s) => s.passed)).toEqual(lazer ? [1, 1, 2] : [1, 2]);
+    expect(snapshots[0]?.grades[5]).toBe(1);
     expect(snapshots.at(-1)?.grades[5]).toBe(version > 30000000 ? 3 : 2);
-    expect(projected.times).toEqual([1500, 1800]);
-    play.estimates = [
-      [1500, 25.1],
-      [1800, 19.4],
-    ];
+    expect(projected.times).toEqual(lazer ? [1000, 1500, 1800] : [1500, 1800]);
+    play.estimates = projected.times.map((t) => [t, t === 1000 ? 14 : t === 1500 ? 25.1 : 19.4]);
     expect([0, 1500, 1890, 1799, 1499].map((time) => livePp(play, time))).toEqual([
-      0, 25.1, 19.4, 25.1, 0,
+      0,
+      25.1,
+      19.4,
+      25.1,
+      lazer ? 14 : 0,
     ]);
     expect(performanceRequest(map, { ...play, auto: true })).toBeUndefined();
     expect(performanceRequest(map, { ...play, mods: 1 << 21 })).toBeUndefined();
@@ -1112,6 +1256,33 @@ test('mania uses lane-local input priority, preserving simultaneous chord notes'
   expect(review(map, replay).heads.map((h) => h?.result)).toEqual([2, 5, 5]);
 });
 
+test('lazer breaks rebuilt combo when a missed hold head is followed by a body drop', () => {
+  const { map, replay, note } = single(3);
+  replay.version = 30_000_016;
+  map.objects = [
+    { ...note, kind: 'hold', end: 2000 },
+    { ...note, x: 160, time: 1100, end: 1100 },
+  ];
+  replay.frames = [
+    [0, 0, 0, 0],
+    [850, 1, 0, 0],
+    [1100, 3, 0, 0],
+    [1150, 1, 0, 0],
+    [1200, 0, 0, 0],
+    [1800, 1, 0, 0],
+    [2000, 0, 0, 0],
+  ];
+  const check = review(map, replay);
+  expect(check.events.map((e) => [e.time, e.result, e.combo, e.counts])).toEqual([
+    [850, 0, 'break', true],
+    [1100, 5, 'add', true],
+    [1200, 0, 'break', false],
+    [2000, 1, 'add', true],
+  ]);
+  expect(check.misses).toHaveLength(1);
+  expect(scoreInput(map, replay)?.events[2]).toEqual([0, 9, -1, 0]);
+});
+
 test('lazer early release inside the miss window is final, even if a later regrip is clean', () => {
   const { map, replay, note } = single(3);
   map.objects = [{ ...note, kind: 'hold', end: 2000 }];
@@ -1164,6 +1335,44 @@ test('stable hold grades appear once, handle regrips and wait for the actual ove
   expect(review(map, { ...replay, mods: 1 << 29 }).tails[0]?.result).toBe(0);
 });
 
+test('rate and difficulty mods respect the ruleset clock, lane count and hit boundaries', () => {
+  for (const mode of [0, 1, 2, 3]) {
+    const { map, replay } = single(mode);
+    map.ar = 9;
+    map.od = 8;
+    map.cs = 4;
+    const attempt = { ...replay, version: 30000019 };
+    const hard = { ...attempt, mods: 16 };
+    const easy = { ...attempt, mods: 2 };
+    const dt = { ...attempt, mods: 64, rate: 1.5 };
+    const ht = { ...attempt, mods: 256, rate: 0.75 };
+    const field = (r: Replay) => playfield(map, r);
+    const timing = (r: Replay) => windows(field(r), r);
+    if (mode === 3) {
+      expect([field(hard).columns, field(easy).columns]).toEqual([4, 4]);
+      expect([hard, easy, dt, ht].map((r) => timing(r).great)).toEqual([28.5, 56.5, 60.5, 30.5]);
+      const boundary = timing({ ...ht, mods: 258 });
+      expect(grade(boundary, 42)).toBe(3);
+      expect(grade(boundary, 43)).toBe(4);
+    } else {
+      expect([field(hard).od, field(easy).od, field(dt).od, field(ht).od]).toEqual([10, 4, 8, 8]);
+      if (mode === 1) expect([field(hard).scrollRate, field(easy).scrollRate]).toEqual([1.4, 0.8]);
+      if (mode === 0) {
+        expect(field(hard).y(80)).toBe(304);
+        expect(field(hard).preempt).toBe(450);
+        expect(field(dt).preempt / dt.rate).toBe(400);
+        expect([hard, easy, dt, ht].map((r) => timing(r).great)).toEqual([19.5, 55.5, 31.5, 31.5]);
+        expect(
+          scoreInput(map, {
+            ...easy,
+            lazer: { mods: [{ acronym: 'EZ', settings: { retries: 4 } }] },
+          })?.easyRetries,
+        ).toBe(4);
+      }
+    }
+  }
+});
+
 test('mania and taiko use the recorded lazer build for rounding and preserve OD9 MAX', () => {
   const { map, replay } = single(3);
   map.od = 9;
@@ -1198,4 +1407,379 @@ test('a lazer regrip can reach the next hold after a missed head', () => {
   expect(a.heads.map((e) => e?.result)).toEqual([0, 3]);
   expect(a.tails.map((e) => e?.result)).toEqual([0, 5]);
   expect(a.tails[0]?.time).toBe(1132);
+});
+
+test('mania judges an early final chord at EOF and keeps future notes unjudged', () => {
+  const { map, replay, note } = single(3);
+  map.objects = [note, { ...note, x: 160 }, { ...note, time: 1300, end: 1300 }];
+  replay.frames = [
+    [0, 0, 0, 0],
+    [990, 3, 0, 0],
+  ];
+  for (const version of [20190101, 30000019]) {
+    const attempt = { ...replay, version };
+    expect(review(map, attempt).events.map((e) => e.result)).toEqual([5, 5]);
+    const input = scoreInput(map, attempt);
+    expect(input?.events).toEqual([
+      [5, 0, 1, 0],
+      [5, 0, 1, 0],
+    ]);
+    expect(scoreInput(map, { ...attempt, score: 123, combo: 0, misses: 10 })).toEqual(input);
+  }
+});
+
+test('taiko rolls and alternating swells supply bonus hits separately from normal notes', () => {
+  const { map, replay, note } = single(1);
+  map.objects = [
+    note,
+    { ...note, kind: 'slider', sound: 4, time: 1500, end: 1750 },
+    { ...note, kind: 'spinner', time: 2100, end: 2300 },
+  ];
+  replay.version = 30000019;
+  replay.frames = [
+    [0, 0, 0, 0],
+    [1000, 0, 0, 1],
+    [1100, 0, 0, 0],
+    [1500, 0, 0, 1],
+    [1510, 0, 0, 0],
+    [1625, 0, 0, 1],
+    [1700, 0, 0, 0],
+    [2100, 0, 0, 1],
+    [2110, 0, 0, 0],
+    [2120, 0, 0, 1],
+    [2200, 0, 0, 2],
+    [2500, 0, 0, 0],
+  ];
+  expect(scoreInput(map, replay)?.events).toEqual([
+    [3, 0, 1, 0],
+    [3, 11, 0, 2],
+    [3, 12, 0, 2],
+  ]);
+  expect(review(map, replay).events.filter((e) => e.counts)).toHaveLength(1);
+});
+
+test('stable taiko adjusts swell difficulty before applying Double Time', () => {
+  const { map, replay, note } = single(1);
+  replay.version = 20250101;
+  map.od = 5;
+  map.objects = [note, { ...note, kind: 'spinner', time: 2000, end: 4000 }];
+  replay.frames = [
+    [0, 0, 0, 0],
+    [1000, 0, 0, 1],
+    [1100, 0, 0, 0],
+  ];
+  for (let i = 0; i < 20; i++) replay.frames.push([2000 + i * 90, 0, 0, 1 + (i % 2)]);
+  replay.frames.push([4200, 0, 0, 0]);
+  replay.mods = 16;
+  expect(scoreInput(map, replay)?.events.at(-1)).toEqual([3, 12, 0, 20]);
+  const faster = { ...replay, mods: replay.mods | 64, rate: 1.5 };
+  expect(scoreInput(map, faster)?.events.at(-1)).toEqual([3, 12, 0, 15]);
+});
+
+test('an adjacent taiko roll cannot reuse a regular strike', () => {
+  const { map, note, replay } = single(1);
+  map.objects = [
+    note,
+    { ...note, kind: 'slider', time: 1040, end: 1940 },
+    { ...note, time: 2000, end: 2000 },
+  ];
+  replay.frames = [
+    [0, 0, 0, 0],
+    [1000, 0, 0, 1],
+    [1200, 0, 0, 0],
+    [1999, 0, 0, 1],
+    [2300, 0, 0, 0],
+  ];
+  for (const version of [20190101, 30000019]) {
+    expect(scoreInput(map, { ...replay, version })?.events).toEqual([
+      [3, 0, 1, 0],
+      [3, 0, 1, 0],
+    ]);
+  }
+});
+
+test('lazer mania preserves distinct key changes rounded to the same millisecond', () => {
+  const { map, replay, note } = single(3);
+  map.cs = 5;
+  map.objects = [note, { ...note, x: 160, time: 1030, end: 1030 }];
+  replay.version = 30000019;
+  replay.frames = [
+    [0, 0, 0, 0],
+    [1000, 2, 0, 0],
+    [1000, 3, 0, 0],
+    [1400, 0, 0, 0],
+  ];
+  expect(scoreInput(map, replay)?.events).toEqual([
+    [3, 0, 1, 0],
+    [5, 0, 1, 0],
+  ]);
+});
+
+test('stable Spun Out adds rotation points without extra grades or combo', () => {
+  const { map, replay, note } = single(0);
+  map.objects = [{ ...note, kind: 'spinner', end: 2000 }];
+  replay.version = 20190101;
+  replay.mods = 4096;
+  replay.frames = Array.from({ length: 211 }, (_, i) => [10 * i, 256, 192, 0]);
+  expect(scoreInput(map, replay)?.events).toEqual([...Array(4).fill([3, 15, 0, 0]), [3, 0, 1, 0]]);
+});
+
+test('stable roll contacts on opposite sides of a tick boundary can both score', () => {
+  const { map, replay, note } = single(1);
+  map.timing = [];
+  map.objects = [{ ...note, kind: 'slider', end: 1500 }];
+  replay.version = 20190101;
+  replay.frames = [
+    [0, 0, 0, 0],
+    [1029, 0, 0, 1],
+    [1030, 0, 0, 0],
+    [1033, 0, 0, 1],
+    [1040, 0, 0, 0],
+    [1600, 0, 0, 0],
+  ];
+  expect(scoreInput(map, replay)?.events).toEqual([[3, 10, 0, 2]]);
+});
+
+test('an extra early stable strike can consume the next roll tick without points', () => {
+  const { map, replay, note } = single(1);
+  map.timing = [{ time: 0, beatLength: 800, velocity: 1 }];
+  map.objects = [{ ...note, kind: 'slider', end: 1500 }];
+  replay.version = 20190101;
+  replay.frames = [
+    [0, 0, 0, 0],
+    [1000, 0, 0, 1],
+    [1010, 0, 0, 0],
+    [1040, 0, 0, 1],
+    [1050, 0, 0, 0],
+    [1090, 0, 0, 1],
+    [1100, 0, 0, 0],
+    [1200, 0, 0, 1],
+    [1800, 0, 0, 0],
+  ];
+  expect(scoreInput(map, replay)?.events).toEqual([[3, 10, 0, 2]]);
+  const clean = {
+    ...replay,
+    frames: replay.frames.filter(([time]) => time !== 1040 && time !== 1050),
+  };
+  expect(scoreInput(map, clean)?.events).toEqual([[3, 10, 0, 3]]);
+});
+
+test('strong taiko hits reserve the second hand and respect client release rules', () => {
+  const { map, note, replay } = single(1);
+  map.objects = [
+    { ...note, sound: 4 },
+    { ...note, time: 1050, end: 1050 },
+  ];
+  const attempt = (version: number, held: boolean, delay: number) => {
+    const frames: Replay['frames'] = [
+      [0, 0, 0, 0],
+      [1000, 0, 0, 1],
+      [1010, 0, 0, held ? 1 : 0],
+      [1000 + delay, 0, 0, held ? 5 : 4],
+      [1300, 0, 0, 0],
+    ];
+    return scoreInput(map, { ...replay, version, frames })?.events;
+  };
+  expect(attempt(30000019, true, 30)).toEqual([
+    [3, 0, 1, 350],
+    [0, 0, -1, 0],
+  ]);
+  expect(attempt(30000019, false, 20)).toEqual([
+    [3, 0, 1, 0],
+    [2, 0, 1, 0],
+  ]);
+  expect(attempt(20190101, true, 29)?.[0]).toEqual([3, 6, 1, 0]);
+  expect(attempt(20190101, true, 30)?.[0]).toEqual([3, 0, 1, 0]);
+});
+
+test('a late lazer slider head settles before overdue ticks on the same update', () => {
+  const { map, replay, note } = single(0);
+  map.od = 5;
+  map.objects = [
+    {
+      ...note,
+      kind: 'slider',
+      ticks: [0.25],
+      spans: 1,
+      path: [
+        [32, 100],
+        [52, 100],
+      ],
+      end: 1200,
+    },
+  ];
+  replay.version = 30000019;
+  replay.frames = [
+    [0, 32, 100, 0],
+    [1060, 32, 100, 1],
+    [1200, 52, 100, 1],
+    [1300, 52, 100, 0],
+  ];
+  expect(review(map, replay).events.map((e) => [e.sliderPart, e.time, e.result])).toEqual([
+    ['head', 1060, 2],
+    ['tick', 1060, 3],
+    ['end', 1164, 3],
+  ]);
+  const cut: Replay = { ...replay, frames: [...replay.frames.slice(0, 2), [1170, 50, 100, 1]] };
+  const result = review(map, cut);
+  expect(result.tails[0]).toMatchObject({ time: 1164, result: 3 });
+  expect(result.sounds.some((s) => s.time > 1170)).toBe(false);
+  const released: Replay = {
+    ...cut,
+    frames: [...cut.frames.slice(0, 2), [1120, 48, 100, 0], [1170, 50, 100, 0]],
+  };
+  expect(review(map, released).tails[0]).toBeUndefined();
+});
+
+test('lazer mania shares a recovery press when it misses the following tap', () => {
+  const { map, replay, note } = single(3);
+  replay.version = 30000016;
+  map.od = 5;
+  map.objects = [
+    { ...note, kind: 'hold', end: 1500 },
+    { ...note, time: 1580, end: 1580 },
+  ];
+  replay.frames = [
+    [0, 0, 0, 0],
+    [1420, 1, 0, 0],
+    [1500, 0, 0, 0],
+    [2000, 0, 0, 0],
+  ];
+  const a = review(map, replay);
+  expect(a.heads.map((e) => e?.result)).toEqual([0, 0]);
+  expect(a.heads[1]?.time).toBe(1420);
+  expect(a.tails[0]?.time).toBe(1500);
+  expect(a.tails[0]?.result).toBe(1);
+});
+test('stable taiko applies head kiai and omits crowded roll endpoints', () => {
+  const { map, replay, note } = single(1);
+  replay.version = 20250101;
+  const timing = [
+    { time: 0, beatLength: 800, velocity: 1, kiai: true },
+    { time: 1100, beatLength: 800, velocity: 1, kiai: false },
+  ];
+  map.timing = timing;
+  const roll = { ...note, kind: 'slider' as const, end: 1300, sound: 4 };
+  replay.frames = [
+    [0, 0, 0, 0],
+    [1000, 0, 0, 1],
+    [1020, 0, 0, 0],
+    [1300, 0, 0, 1],
+    [1310, 0, 0, 0],
+    [2000, 0, 0, 0],
+  ];
+  expect(scoreInput({ ...map, objects: [roll] }, replay)?.events[0]).toEqual([3, 18, 0, 2]);
+  const fractional = { ...roll, end: 1300.8 };
+  const near = { ...note, time: 1500, end: 1500 };
+  expect(scoreInput({ ...map, objects: [fractional, near] }, replay)?.events[0]).toEqual([
+    3, 18, 0, 1,
+  ]);
+  expect(
+    scoreInput({ ...map, objects: [roll, { ...note, time: 1500, end: 1500 }] }, replay)?.events[0],
+  ).toEqual([3, 18, 0, 1]);
+});
+
+test('a lazer strong hit survives an unrelated rim strike only while the first hand is held', () => {
+  const { map, replay, note } = single(1);
+  map.objects = [{ ...note, sound: 4 }];
+  const bonus = (mask: number) =>
+    scoreInput(map, {
+      ...replay,
+      version: 30000019,
+      frames: [
+        [0, 0, 0, 0],
+        [1000, 0, 0, 1],
+        [1010, 0, 0, mask],
+        [1020, 0, 0, 7],
+        [1400, 0, 0, 0],
+      ],
+    })?.events[0]?.[3];
+  expect(bonus(3)).toBe(350);
+  expect(bonus(2)).toBe(0);
+});
+
+test('taiko awards an equidistant lazer strike to the earlier unjudged roll tick', () => {
+  const { map, replay, note } = single(1);
+  map.objects = [{ ...note, kind: 'slider', end: 1500 }];
+  map.timing = [{ time: 0, beatLength: 800, velocity: 1 }];
+  replay.version = 30000019;
+  replay.frames = [
+    [0, 0, 0, 0],
+    [1100, 0, 0, 1],
+    [1110, 0, 0, 0],
+    [1200, 0, 0, 1],
+    [1600, 0, 0, 0],
+  ];
+  expect(scoreInput(map, replay)?.events[0]?.[3]).toBe(2);
+});
+
+test('stable taiko includes the exact outer miss boundary', () => {
+  const { map, replay } = single(1);
+  map.od = 5;
+  const first = (t: number) =>
+    review(map, {
+      ...replay,
+      version: 20250101,
+      frames: [
+        [0, 0, 0, 0],
+        [t, 0, 0, 1],
+        [999, 0, 0, 0],
+        [1000, 0, 0, 1],
+        [1200, 0, 0, 0],
+      ],
+    }).heads[0]?.result;
+  expect(first(904)).toBe(3);
+  expect(first(905)).toBe(0);
+});
+
+test('lazer SpunOut awards required rotations independently of pointer motion', () => {
+  const { map, replay, note } = single(0);
+  map.od = 5;
+  map.objects = [{ ...note, kind: 'spinner', end: 3000 }];
+  replay.frames = [
+    [0, 0, 0, 0],
+    [3100, 0, 0, 0],
+  ];
+  expect(scoreInput(map, { ...replay, version: 30000019, mods: 4096 })?.events[0]).toEqual([
+    3, 0, 1, 50,
+  ]);
+});
+
+test('older mania uses the same estimated grade for a shared regrip and the following head', () => {
+  const { map, replay, note } = single(3);
+  map.od = 5;
+  replay.version = 30000000;
+  map.objects = [
+    { ...note, kind: 'hold', end: 1200 },
+    { ...note, time: 1300, end: 1300 },
+  ];
+  replay.frames = [
+    [0, 0, 0, 0],
+    [1164, 1, 0, 0],
+    [1200, 0, 0, 0],
+    [1700, 0, 0, 0],
+  ];
+  expect(review(map, replay).heads[1]?.result).toBe(1);
+  const adjusted = review(map, { ...replay, inputOffsets: [0, -250, 0, 0] });
+  expect(adjusted.heads[1]).toMatchObject({ result: 0, error: null, missedError: -136 });
+  expect(adjusted.tails[0]).toMatchObject({ time: 1200, result: 1 });
+});
+
+test('older mania scales the estimated release time with the hold window', () => {
+  const { map, replay, note } = single(3);
+  map.od = 5;
+  replay.version = 30000000;
+  map.objects = [{ ...note, kind: 'hold', end: 1500 }];
+  replay.frames = [
+    [0, 0, 0, 0],
+    [1000, 1, 0, 0],
+    [1529, 0, 0, 0],
+    [1800, 0, 0, 0],
+  ];
+  expect(review(map, replay).tails[0]?.result).toBe(5);
+  expect(review(map, { ...replay, inputOffsets: [0, 0, 250, 0] }).tails[0]).toMatchObject({
+    result: 3,
+    time: 1529,
+    error: 29,
+  });
 });

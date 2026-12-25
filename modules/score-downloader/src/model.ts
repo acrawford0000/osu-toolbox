@@ -29,6 +29,14 @@ export interface Folder {
   game?: boolean;
   secondary?: string;
 }
+export type PlayRating = {
+  stars: number;
+  mode: number;
+  mods: number;
+  rate: number;
+  difficultyAdjust?: Record<string, number> | null;
+  base: { mode: number; cs: number; ar: number; od: number; hp: number };
+};
 export interface Downloader {
   scores(username: string, mode: number, category: Category, offset: number): Promise<Page>;
   authorize(target: string, count: number, secondary?: string): Promise<string | null>;
@@ -45,7 +53,7 @@ export interface Downloader {
   refresh(recovered: boolean): Promise<void>;
   folder(): Promise<Folder | null>;
   save(token: string, id: string): Promise<string>;
-  map(checksum: string): Promise<string | null>;
+  map(checksum: string, scoreId: string): Promise<{ rating: PlayRating | null } | null>;
 }
 
 export const cover = (score: Score) =>

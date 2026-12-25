@@ -15,7 +15,12 @@
     profileTask,
     Select,
   } from '@osu-toolbox/ui';
-  import { distinctNames, formatMetric, hitCounts } from '@osu-toolbox/score-queries';
+  import {
+    distinctNames,
+    formatMetric,
+    hitCounts,
+    playedDifficulty,
+  } from '@osu-toolbox/score-queries';
   import type { Viewer, SearchPage, Attempt, MapChoice } from './model';
   import { message, type Player } from './player.svelte';
   import { modes } from './review';
@@ -647,7 +652,10 @@
                   >
                     {@render metadata(covers.details[hash], row.mode, play?.mapper, play)}
                     {#snippet metrics()}
-                      <BeatmapStats compact={covers.details[hash]} />
+                      <BeatmapStats
+                        compact={covers.details[hash]}
+                        adjust={play ? (base) => playedDifficulty(base, play) : undefined}
+                      />
                       {#if play}
                         <Layout kind="tight">
                           <Layout kind="row">

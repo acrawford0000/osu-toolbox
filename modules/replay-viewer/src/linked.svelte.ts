@@ -155,6 +155,7 @@ export type Slot = {
   sentMap?: Beatmap;
   sentReplay?: Replay;
   sentHud?: number;
+  sentSecondHud?: number;
   sentSecond?: Replay | null;
   sentSkin?: Skin;
   sentBackground?: string;
@@ -258,10 +259,7 @@ export class Linked {
     const prepare = performanceQueue(
       viewer,
       (r) => this.session.tracks.some((t) => t.replay === r),
-      () => {
-        p.hudRevision++;
-        this.refresh();
-      },
+      (r) => p.updateHud(r),
     );
     $effect(() => {
       const tracks = this.session.tracks;
@@ -417,7 +415,8 @@ export class Linked {
       const background =
         pair?.first.background ?? (replay.hash === p.replay.hash ? p.background : '');
       const changed =
-        slot.sentHud !== p.hudRevision ||
+        slot.sentHud !== p.hudVersion(replay) ||
+        slot.sentSecondHud !== (second ? p.hudVersion(second) : 0) ||
         slot.sentReplay !== replay ||
         slot.sentMap !== map ||
         slot.sentSecond !== second ||
@@ -439,7 +438,8 @@ export class Linked {
                 : p.markers,
         });
         slot.sentReplay = replay;
-        slot.sentHud = p.hudRevision;
+        slot.sentHud = p.hudVersion(replay);
+        slot.sentSecondHud = second ? p.hudVersion(second) : 0;
         slot.sentMap = map;
         slot.sentSecond = second;
         slot.sentBackground = background;

@@ -350,6 +350,7 @@ fn read_export(
                     None
                 },
                 mods: header.mods,
+                difficulty_adjust: None,
                 mods_display: super::legacy_mod_text(header.mods),
                 accuracy: (header.version < 30_000_000)
                     .then(|| header.hits.stable_accuracy(header.mode))

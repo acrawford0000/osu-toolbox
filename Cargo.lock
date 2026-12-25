@@ -3167,6 +3167,7 @@ dependencies = [
  "osu-scores",
  "osu-source",
  "rosu-map",
+ "rosu-mods",
  "rosu-pp",
  "serde",
  "serde_json",

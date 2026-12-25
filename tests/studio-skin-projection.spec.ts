@@ -158,7 +158,7 @@ test('a full Studio draft and its gameplay-only Viewer projection paint the same
           combo: 0,
           accuracy: null,
           misses: 0,
-          lifeGraph: [[0, 0.8]],
+          health: { initial: 1, points: [[0, 0.8, 0]] },
           frames: [
             [0, 0, 0, 0],
             [1040, 0, 0, 1],
@@ -185,7 +185,7 @@ test('a full Studio draft and its gameplay-only Viewer projection paint the same
         );
       const same = [900, 1050].map((time) => frame(studio, time) === frame(viewer, time));
       // Lazer recordings can omit HP. Never fill a recorded play with Studio's Auto sample.
-      view.replay = { ...view.replay, lifeGraph: [] };
+      view.replay = { ...view.replay, health: undefined };
       return {
         unchanged: files === full,
         missing: Object.keys(viewer.images).filter(

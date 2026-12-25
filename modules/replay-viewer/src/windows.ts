@@ -12,6 +12,15 @@ export type Windows = {
   miss: number;
 };
 
+// Apply the decoder's estimate only when grading. Keep input consumption,
+// inspection errors and event ordering on the original exported clock.
+export function inputOffset(replay: Replay, index: number) {
+  const us = replay.inputOffsets?.[index];
+  return replay.version >= 30_000_000 && typeof us === 'number' && Math.abs(us) < 500
+    ? us / 1000
+    : 0;
+}
+
 export function classic(replay: Replay) {
   return replay.version < 30_000_000 || !!replay.lazer?.mods?.some((m) => m.acronym === 'CL');
 }
@@ -42,7 +51,9 @@ export function windows(field: Playfield, replay: Replay, rate = replay.rate): W
   const { od } = field;
   const fractional = legacyLazerWindows(replay);
   if (replay.mode === 3) {
-    const scale = rate * (replay.mods & 16 ? 1 / 1.4 : replay.mods & 2 ? 1.4 : 1);
+    // ManiaHitWindows divides speed by the difficulty multiplier.
+    // Multiplying by its reciprocal loses a millisecond for EZ+HT at OD8.
+    const scale = rate / (replay.mods & 16 ? 1.4 : replay.mods & 2 ? 1 / 1.4 : 1);
     const mania = (n: number) => (fractional ? n * scale : Math.floor(n * scale) + 0.5);
     const legacy = !fractional && classic(replay) && !(replay.mods & (1 << 29));
     // Preserve the client's interpolation order. At OD9, subtracting
@@ -66,7 +77,11 @@ export function windows(field: Playfield, replay: Replay, rate = replay.rate): W
       good: -1,
       ok,
       meh: ok,
-      miss: base(od <= 5 ? 135 - 8 * od : 120 - 5 * od),
+      // Stable includes its outer miss boundary but excludes OK/Great.
+      miss:
+        replay.version < 30000000
+          ? Math.floor(od <= 5 ? 135 - 8 * od : 120 - 5 * od)
+          : base(od <= 5 ? 135 - 8 * od : 120 - 5 * od),
     };
   }
   return {

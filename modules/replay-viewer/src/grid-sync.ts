@@ -97,7 +97,7 @@ export function sendGrid(links: Linked, slot: GridSlot, now: number, force: bool
         map: t.map,
         skin,
         material,
-        hudRevision: p.hudRevision,
+        hudRevision: p.hudVersion(t.replay),
       });
       return {
         id: t.id,
@@ -107,7 +107,9 @@ export function sendGrid(links: Linked, slot: GridSlot, now: number, force: bool
         flag: flagCode(t.replay),
         background: t.background ?? (t.replay.hash === p.replay?.hash ? p.background : undefined),
         play:
-          prior?.replay === t.replay && prior.map === t.map && prior.hudRevision === p.hudRevision
+          prior?.replay === t.replay &&
+          prior.map === t.map &&
+          prior.hudRevision === p.hudVersion(t.replay)
             ? undefined
             : { replay: t.replay, map: t.map },
         material,

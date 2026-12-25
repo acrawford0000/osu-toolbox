@@ -265,3 +265,27 @@ fn short_fixture() -> Result<(), Box<dyn std::error::Error>> {
 fn dense_fixture() -> Result<(), Box<dyn std::error::Error>> {
     measure(DENSE, 300000, 8000)
 }
+
+#[test]
+fn catch_motion_is_optional_and_aligned_after_normalization()
+-> Result<(), Box<dyn std::error::Error>> {
+    let frames = include_bytes!("fixtures/catch_motion.lzma");
+    let variable = include_bytes!("fixtures/variable.lzma");
+    let play = decode(&osr(2, LAZER, 0, frames, Some(DETAILS)))?;
+    assert_eq!(play.frames.len(), 3);
+    assert_eq!(play.frames[1], (10., 15.25, 0., 1));
+    assert_eq!(
+        serde_json::to_value(play)?["catchOffsets"],
+        serde_json::json!([-250, 250, -250])
+    );
+    for bytes in [
+        osr(2, VERSION, 0, frames, None),
+        osr(0, LAZER, 0, frames, Some(DETAILS)),
+        osr(2, LAZER, 0, frames, Some(variable)),
+    ] {
+        let value = serde_json::to_value(decode(&bytes)?)?;
+        assert!(value.get("catchOffsets").is_none());
+        assert_eq!(value["frames"][1][0], 10.);
+    }
+    Ok(())
+}

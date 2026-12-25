@@ -65,7 +65,18 @@ async function install(page: Page) {
               };
             }
             case 'downloader_map':
-              return 'local';
+              return {
+                rating:
+                  args.scoreId === '875000001'
+                    ? {
+                        stars: 7.2,
+                        mode: 0,
+                        mods: 16,
+                        rate: 1,
+                        base: { mode: 0, cs: 4, ar: 9, od: 7, hp: 5 },
+                      }
+                    : null,
+              };
             case 'downloader_folder':
               return { token: 'testGrant', name: 'Replays' };
             case 'downloader_save':
@@ -128,7 +139,11 @@ for (const host of ['standalone', 'toolbox']) {
     await page.screenshot({ path: 'test-results/downloader-' + host + '.png' });
     await button('Details for After the Rain').click();
     await expect(button('View replay')).toBeDisabled();
+    await expect(page.getByText('Base 6.81', { exact: false })).toBeVisible();
     await button('Details for Amber Lights').click();
+    await expect(page.getByText('7.20', { exact: false })).toBeVisible();
+    await expect(page.getByText('10.0', { exact: true })).toBeVisible();
+    await expect(page.getByText('5.2', { exact: true })).toBeVisible();
     await button('Import into game').click();
     await button('Import 1 into game').click();
     await expect(button('Save .osr')).toBeEnabled();

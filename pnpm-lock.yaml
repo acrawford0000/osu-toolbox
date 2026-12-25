@@ -328,6 +328,9 @@ importers:
       '@osu-toolbox/api-bridge':
         specifier: workspace:*
         version: link:../../packages/api-bridge
+      '@osu-toolbox/score-queries':
+        specifier: workspace:*
+        version: link:../../packages/score-queries
       '@osu-toolbox/ui':
         specifier: workspace:*
         version: link:../../packages/ui

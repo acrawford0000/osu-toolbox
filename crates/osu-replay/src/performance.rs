@@ -3,10 +3,39 @@
 
 use crate::Error;
 use rosu_map::section::general::GameMode;
-use rosu_pp::{Beatmap, Difficulty, any::ScoreState};
-use serde::Deserialize;
+use rosu_pp::{
+    Beatmap, Difficulty,
+    any::{DifficultyAttributes, ScoreState},
+};
+use serde::{
+    Deserialize, Deserializer,
+    de::{self, SeqAccess, Visitor},
+};
+use std::fmt;
 
-/// A bounded attempt summary sampled at increasing object counts.
+const MAX_SAMPLES: usize = 4096;
+fn read_samples<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Sample>, D::Error> {
+    struct Checkpoints;
+    impl<'de> Visitor<'de> for Checkpoints {
+        type Value = Vec<Sample>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "at most {MAX_SAMPLES} checkpoints")
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut samples = Vec::with_capacity(seq.size_hint().unwrap_or(0).min(MAX_SAMPLES));
+            while let Some(item) = seq.next_element()? {
+                if samples.len() == MAX_SAMPLES {
+                    return Err(de::Error::invalid_length(MAX_SAMPLES + 1, &self));
+                }
+                samples.push(item);
+            }
+            Ok(samples)
+        }
+    }
+    deserializer.deserialize_seq(Checkpoints)
+}
+
+/// A bounded attempt summary sampled at nondecreasing object counts.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
@@ -14,6 +43,9 @@ pub struct Progress {
     mods: u32,
     rate: f64,
     lazer: bool,
+    #[serde(default)]
+    classic_slider: bool,
+    #[serde(deserialize_with = "read_samples")]
     samples: Vec<Sample>,
 }
 
@@ -27,6 +59,8 @@ struct Sample {
     ticks: u32,
     ends: u32,
     small_ticks: u32,
+    #[serde(default)]
+    judged_slider_parts: Option<[u32; 2]>,
 }
 
 impl Sample {
@@ -60,7 +94,7 @@ pub fn live_performance(
     cancelled: impl Fn() -> bool,
 ) -> Result<Vec<f64>, Error> {
     if progress.samples.is_empty()
-        || progress.samples.len() > 4096
+        || progress.samples.len() > MAX_SAMPLES
         || bytes.len() > 8 << 20
         || !(0.1..=4.0).contains(&progress.rate)
     {
@@ -78,37 +112,48 @@ pub fn live_performance(
     if map.mode as u8 != progress.mode {
         return Err(Error::Invalid);
     }
+    let mut mods = rosu_mods::GameModsIntermode::from_bits(progress.mods);
+    if progress.classic_slider {
+        if !progress.lazer || map.mode != GameMode::Osu {
+            return Err(Error::Invalid);
+        }
+        mods.insert(rosu_mods::GameModIntermode::Classic);
+    }
     let difficulty = Difficulty::new()
-        .mods(progress.mods)
+        .mods(mods)
         .clock_rate(progress.rate)
         .lazer(progress.lazer);
     let mut gradual = difficulty
-        .checked_gradual_performance(&map)
+        .clone()
+        .checked_gradual_difficulty(&map)
         .map_err(|_| Error::Limit)?;
     let mut points = Vec::with_capacity(progress.samples.len());
+    let objects = gradual.len();
+    let mut consumed = 0;
     let mut previous = 0;
+    let mut prefix = None;
     let modern_holds = map.mode == GameMode::Mania && progress.lazer;
     for sample in &progress.samples {
         if cancelled() {
             return Err(Error::Cancelled);
         }
-        let advance = sample
-            .passed
-            .checked_sub(previous)
-            .filter(|n| *n > 0)
-            .ok_or(Error::Invalid)?;
-        if sample.passed > 250_000
+        let advance = sample.passed.checked_sub(previous).ok_or(Error::Invalid)?;
+        if !(1..=250_000).contains(&sample.passed)
             || sample.combo > 250_000
             || sample.grades.iter().any(|&count| count > 250_000)
             || sample.ticks > 250_000
             || sample.ends > 250_000
             || sample.small_ticks > 250_000
-            || advance as usize > gradual.len()
+            || sample.passed as usize > objects
         {
             return Err(Error::Invalid);
         }
         let state = sample.state();
-        let hits = state.total_hits(map.mode);
+        let hits = if map.mode == GameMode::Catch {
+            state.n300 + state.n100 + state.misses
+        } else {
+            state.total_hits(map.mode)
+        };
         // Mania hold tails are separate lazer grades but the gradual
         // difficulty cursor advances only once per source note.
         let max_grades = if modern_holds {
@@ -121,9 +166,77 @@ pub fn live_performance(
         {
             return Err(Error::Invalid);
         }
-        let pp = gradual
-            .nth(state, advance as usize - 1)
-            .ok_or(Error::Invalid)?
+        // Ticks and releases update a prefix without advancing the difficulty cursor.
+        if advance > 0 {
+            let passed = sample.passed as usize;
+            // rosu-pp 4.0.1 visits the first two raw taiko objects even
+            // when they are rolls or swells. Its advertised length only
+            // includes circles. Calculate the last one or two directly.
+            let mut target = passed;
+            if map.mode == GameMode::Taiko {
+                for obj in map.hit_objects.iter().take(2) {
+                    if !obj.is_circle() {
+                        target += 1;
+                    }
+                }
+                if passed == 1 && map.hit_objects[0].is_circle() {
+                    target = 1;
+                }
+            }
+            prefix = if target > objects
+                || (map.mode == GameMode::Taiko && map.hit_objects.len() <= 2)
+            {
+                Some(
+                    difficulty
+                        .clone()
+                        .passed_objects(sample.passed)
+                        .calculate(&map),
+                )
+            } else {
+                let result = gradual.nth(target - consumed - 1);
+                consumed = target;
+                result
+            };
+        }
+        let mut attrs = prefix.clone().ok_or(Error::Invalid)?;
+        match &mut attrs {
+            // rosu-pp otherwise fills unjudged hold tails with perfect hits.
+            DifficultyAttributes::Mania(a) if modern_holds => {
+                let releases = hits - sample.passed;
+                if releases > a.n_hold_notes {
+                    return Err(Error::Invalid);
+                }
+                a.n_hold_notes = releases;
+            }
+            // A passed lazer slider head is a timed judgement. Keep its
+            // head in the accuracy denominator and exclude future parts.
+            DifficultyAttributes::Osu(a) if progress.lazer && !progress.classic_slider => {
+                if let Some([ticks, ends]) = sample.judged_slider_parts {
+                    if ticks > 250_000
+                        || ends > sample.passed
+                        || ticks < sample.ticks
+                        || ends < sample.ends
+                    {
+                        return Err(Error::Invalid);
+                    }
+                    let pending = a.n_sliders.saturating_sub(ends);
+                    let future_ticks = a.n_large_ticks.saturating_sub(ticks);
+                    a.n_circles += pending;
+                    a.n_sliders -= pending;
+                    a.n_large_ticks -= future_ticks;
+                    a.max_combo = a.max_combo.saturating_sub(pending + future_ticks);
+                }
+            }
+            // Tiny droplets belong to the interval between two combo objects.
+            DifficultyAttributes::Catch(a) => a.n_tiny_droplets = state.n50 + state.n_katu,
+            _ => {}
+        }
+        let pp = attrs
+            .performance()
+            .state(state)
+            .difficulty(difficulty.clone())
+            .passed_objects(sample.passed)
+            .calculate()
             .pp();
         if !pp.is_finite() || pp < 0.0 {
             return Err(Error::Invalid);
@@ -151,6 +264,7 @@ mod tests {
                 ticks: 0,
                 ends: 0,
                 small_ticks: 0,
+                judged_slider_parts: None,
             })
             .collect();
         (
@@ -160,6 +274,7 @@ mod tests {
                 mods: 0,
                 rate: 1.0,
                 lazer,
+                classic_slider: false,
                 samples,
             },
         )
@@ -209,6 +324,158 @@ mod tests {
             live_performance(chart.as_bytes(), &input, || false),
             Err(Error::Invalid)
         );
+    }
+
+    #[test]
+    fn catch_tiny_droplets_do_not_advance_objects() {
+        for lazer in [true, false] {
+            let (chart, mut input) = fixture(2, lazer);
+            let chart = chart.replace("448,192,1600,1,0", "448,192,1600,2,0,L|308:192,1,140");
+            let map = Beatmap::from_bytes(chart.as_bytes()).expect("catch slider");
+            let DifficultyAttributes::Catch(attrs) = Difficulty::new().lazer(lazer).calculate(&map)
+            else {
+                panic!("catch")
+            };
+            assert!(attrs.n_tiny_droplets >= 2);
+            input.samples.push(Sample {
+                passed: 4,
+                combo: 4,
+                grades: [0, 1, 0, 4, 1, 0],
+                ticks: 0,
+                ends: 0,
+                small_ticks: 0,
+                judged_slider_parts: None,
+            });
+            let combo = attrs.n_fruits + attrs.n_droplets;
+            input.samples.push(Sample {
+                passed: combo,
+                combo,
+                grades: [
+                    0,
+                    attrs.n_tiny_droplets - 1,
+                    attrs.n_droplets,
+                    attrs.n_fruits,
+                    1,
+                    0,
+                ],
+                ticks: 0,
+                ends: 0,
+                small_ticks: 0,
+                judged_slider_parts: None,
+            });
+            let pp = live_performance(chart.as_bytes(), &input, || false)
+                .expect("fruit, tiny droplets and next fruit");
+            let expected = map
+                .performance()
+                .lazer(lazer)
+                .state(input.samples[3].state())
+                .calculate()
+                .pp();
+            assert!(pp[2] < pp[1]);
+            assert!((pp[3] - expected).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn lazer_slider_ends_reuse_the_head_difficulty() {
+        for classic in [true, false] {
+            let (chart, mut input) = fixture(0, true);
+            let chart = chart.replace("448,192,1600,1,0", "448,192,1600,2,0,L|308:192,1,140");
+            let map = Beatmap::from_bytes(chart.as_bytes()).expect("slider");
+            input.classic_slider = classic;
+            let mut mods = rosu_mods::GameModsIntermode::from_bits(0);
+            if classic {
+                mods.insert(rosu_mods::GameModIntermode::Classic);
+            }
+            input.samples.push(Sample {
+                passed: 4,
+                combo: 5,
+                grades: [0, 0, 0, 4, 0, 0],
+                ticks: u32::from(classic),
+                ends: u32::from(!classic),
+                small_ticks: u32::from(classic),
+                judged_slider_parts: None,
+            });
+            let pp = live_performance(chart.as_bytes(), &input, || false).expect("slider end");
+            let expected = map
+                .performance()
+                .lazer(true)
+                .mods(mods)
+                .state(input.samples[2].state())
+                .calculate()
+                .pp();
+            assert!((pp[2] - expected).abs() < 1e-6);
+            assert!(pp[2] > pp[1]);
+            if !classic {
+                // Treating an unplayed end as a miss would drop PP at the head.
+                input.samples[1].judged_slider_parts = Some([0, 0]);
+                input.samples[2].judged_slider_parts = Some([0, 1]);
+                let live =
+                    live_performance(chart.as_bytes(), &input, || false).expect("pending end");
+                assert!(live[1] > pp[1]);
+                assert!((live[2] - expected).abs() < 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn pending_lazer_mania_tails_do_not_grant_perfect_hits() {
+        let (chart, mut input) = fixture(3, true);
+        let chart = chart.replace("320,192,1400,1,0", "320,192,1400,128,0,2000:0:0:0:0:");
+        let map = Beatmap::from_bytes(chart.as_bytes()).expect("hold before tap");
+        input.samples[1].grades = [0, 0, 1, 0, 0, 3];
+        input.samples.push(Sample {
+            passed: 4,
+            combo: 5,
+            grades: [0, 0, 1, 0, 0, 4],
+            ticks: 0,
+            ends: 0,
+            small_ticks: 0,
+            judged_slider_parts: None,
+        });
+        let pp = live_performance(chart.as_bytes(), &input, || false).expect("pending hold");
+        let mut attrs = Difficulty::new().lazer(true).calculate(&map);
+        let DifficultyAttributes::Mania(a) = &mut attrs else {
+            panic!("mania")
+        };
+        a.n_hold_notes = 0;
+        let expected = attrs
+            .performance()
+            .lazer(true)
+            .state(input.samples[1].state())
+            .calculate()
+            .pp();
+        assert!((pp[1] - expected).abs() < 1e-6);
+        assert!(pp[2] > pp[1]);
+    }
+
+    #[test]
+    fn taiko_initial_swell_does_not_hide_the_last_hit() {
+        let (chart, input) = fixture(1, true);
+        let chart = chart.replace("[HitObjects]", "[HitObjects]\n256,192,100,8,0,800");
+        let map = Beatmap::from_bytes(chart.as_bytes()).expect("taiko swell");
+        let pp = live_performance(chart.as_bytes(), &input, || false).expect("taiko play");
+        let expected = map
+            .performance()
+            .lazer(true)
+            .state(input.samples[1].state())
+            .calculate()
+            .pp();
+        assert!((pp[1] - expected).abs() < 1e-6, "{} vs {expected}", pp[1]);
+    }
+
+    #[test]
+    fn rejects_fabricated_tails_and_oversized_checkpoint_arrays() {
+        let (chart, mut input) = fixture(3, true);
+        input.samples[1].grades[3] = 5;
+        assert_eq!(
+            live_performance(chart.as_bytes(), &input, || false),
+            Err(Error::Invalid)
+        );
+        let sample = serde_json::json!({"passed":1,"combo":1,"grades":[0,0,0,1,0,0],"ticks":0,"ends":0,"smallTicks":0});
+        let input = serde_json::json!({"mode":0,"lazer":true,"mods":0,"rate":1,"samples":vec![sample;MAX_SAMPLES+1]});
+        let error = serde_json::from_value::<Progress>(input).expect_err("bounded wire input");
+        assert!(error.to_string().contains("4096"));
     }
 
     #[test]

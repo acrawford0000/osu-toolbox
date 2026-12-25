@@ -58,7 +58,7 @@ const view: PaintView = {
   cursorSize: 1,
 };
 
-test('simplified playback draws the live score and real-time UR, and keeps the saved result at the end', async ({
+test('playback keeps simulated score, PP and rate-adjusted UR across completion and reverse seeks', async ({
   page,
 }) => {
   const result = await build({
@@ -101,8 +101,13 @@ test('simplified playback draws the live score and real-time UR, and keeps the s
       }
       const intro = at(0);
       const live = at(1250);
+      view.replay.simulated = [300, 619];
+      view.replay.estimates = [
+        [985, 1.5],
+        [1215, 3.2],
+      ];
       const final = at(2000);
-      const seek = at(1250);
+      const seek = at(1000);
       const skin = { ...view.skin, lazer: authored };
       const empty = at(1250, skin);
       // The stable canvas moves the playfield down by eight game units,
@@ -127,9 +132,23 @@ test('simplified playback draws the live score and real-time UR, and keeps the s
   );
   const labels = ['PP unavailable · Status unknown', 'stable · emulated'];
   expect(resultFrames.intro).toEqual([...labels, '00000000', '100.00%', '0×', '— UR']);
-  expect(resultFrames.live).toEqual([...labels, '≈00000600', '100.00%', '2×', '100 UR']);
-  expect(resultFrames.final).toEqual([...labels, '00012345', '98.20%', '2×', '100 UR']);
-  expect(resultFrames.seek).toEqual(resultFrames.live);
+  expect(resultFrames.live).toEqual([...labels, '≈00000600', '100.00%', '2×', '100.0 UR']);
+  expect(resultFrames.final).toEqual([
+    '≈3.2 pp · Status unknown',
+    labels[1],
+    '≈00000619',
+    '100.00%',
+    '2×',
+    '100.0 UR',
+  ]);
+  expect(resultFrames.seek).toEqual([
+    '≈1.5 pp · Status unknown',
+    labels[1],
+    '≈00000300',
+    '100.00%',
+    '1×',
+    '— UR',
+  ]);
   expect(resultFrames.empty).toEqual([]);
   expect(resultFrames.authoredHasHud).toBe(true);
   expect(resultFrames.flashlight).toBe(255);

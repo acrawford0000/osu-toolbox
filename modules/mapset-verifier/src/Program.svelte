@@ -599,7 +599,7 @@
                   </Table.Cell><Table.Cell>{mode(d)}</Table.Cell><Table.Cell>
                     {tiers[d.tier]}
                   </Table.Cell>
-                  {#each [d.stars?.toFixed(2) ?? '—', d.cs, d.ar, d.od, d.hp, d.objects, d.timing] as n, k (k)}<Table.Cell
+                  {#each [d.stars?.toFixed(2) ?? '—', d.cs.toFixed(1), d.ar.toFixed(1), d.od.toFixed(1), d.hp.toFixed(1), d.objects, d.timing] as n, k (k)}<Table.Cell
                       numeric
                     >
                       {n}

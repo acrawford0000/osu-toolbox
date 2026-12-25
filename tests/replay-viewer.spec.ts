@@ -56,6 +56,8 @@ async function open(
           async invoke(
             command: string,
             args: {
+              request?: { progress: { samples: { passed: number }[] } };
+              input?: { events: unknown[] };
               filters?: Record<string, unknown>;
               event?: string;
               handler?: number;
@@ -173,7 +175,7 @@ async function open(
                     ? {
                         mode,
                         cs: 5,
-                        ar: 7.25,
+                        ar: 9,
                         od: 7,
                         hp: 3.5,
                         bpmMin: 140,
@@ -234,7 +236,17 @@ async function open(
                   return {
                     rows: [
                       { ...row, filename: 'matched.osr' },
-                      { ...row, id: 'zero', pp: 0, accuracy: 0, rawScore: 0 },
+                      {
+                        ...row,
+                        id: 'zero',
+                        pp: 0,
+                        accuracy: 0,
+                        rawScore: 0,
+                        rate: 1,
+                        mods: 0,
+                        modsDisplay: 'NM',
+                        stars: 5.2,
+                      },
                       {
                         ...row,
                         id: 'unmatched',
@@ -388,6 +400,12 @@ async function open(
                   return pcm.buffer;
                 }
                 return new ArrayBuffer(0);
+              case 'viewer_performance':
+                return args.request!.progress.samples.map((s) => s.passed * 0.5);
+              case 'viewer_score_curve':
+                return args.input!.events.map((_, i) => (i + 1) * 300);
+              case 'viewer_health_curve':
+                return { initial: 1, points: [[0, 0.67, 0]] };
               case 'viewer_waveform':
                 return Array.from({ length: 300 }, (_, i) => (i % 9) / 9);
               case 'viewer_online':
@@ -552,8 +570,11 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await expect(cards.nth(2)).toContainText('PP unavailable');
       await expect(cards.nth(2)).not.toContainText('0.0 pp');
       await expect(cards.nth(2)).not.toContainText('★');
-      await expect(cards.nth(0)).toContainText('Map stats · Base');
-      for (const stat of ['AR 7.25', 'CS 5', 'OD 7', 'HP 3.5', '2:28 · 210–240 BPM'])
+      await expect(cards.nth(0)).toContainText('Map stats · Played');
+      await expect(cards.nth(1)).toContainText('AR 9.0');
+      await expect(cards.nth(1)).toContainText('★ 5.20');
+      await expect(cards.nth(2)).toContainText('Map stats · Base');
+      for (const stat of ['AR 10.3', 'CS 5.0', 'OD 9.1', 'HP 3.5', '2:28 · 210–240 BPM'])
         await expect(cards.nth(0)).toContainText(stat);
       await expect(cards.nth(0).getByText('2:28 · 210–240 BPM')).toHaveAttribute(
         'title',
@@ -1004,6 +1025,11 @@ for (const host of ['toolbox', 'standalone'] as const) {
       host === 'toolbox' ? 1 : 0,
     );
     await expect(inspector).toBeVisible();
+    await position.fill('1875');
+    await expect(inspector.getByText('≈1.0 pp · 0.0 UR', { exact: true })).toBeVisible();
+    await position.fill('1500');
+    await expect(inspector.getByText('≈0.5 pp · — UR', { exact: true })).toBeVisible();
+    await expect(inspector.getByText(/Simulated · .* points/)).toBeVisible();
     await position.fill('84375');
     await expect(inspector.getByText('Slider break', { exact: true })).toBeVisible();
     await expect(inspector.getByText(/225 ms ahead/)).toBeVisible();
@@ -1108,14 +1134,15 @@ test('View Replay opens the local score and Back restores its play details', asy
   expect(await recordedCalls(page)).not.toContain('beatmap_details');
   await card.click();
   const modal = page.getByRole('dialog', { name: 'Play details' });
-  await expect(modal).toContainText('7.25');
+  await expect(modal).toContainText('9.0');
   await expect(modal).toContainText('3.5');
   await expect(modal).toContainText('140');
   await expect(modal).toContainText('160');
   await expect(modal).toContainText('6.22');
   await expect(modal).toContainText('Mods used · HD');
   await expect(modal).toContainText('Play rating (rosu-pp)');
-  await expect(modal).toContainText('Base difficulty before mods · lazer');
+  await expect(modal).toContainText('Play difficulty');
+  await expect(modal).not.toContainText('5.11');
   await expect(modal).not.toContainText('SS PP');
   expect(await recordedCalls(page)).toContain('detail:' + 'a'.repeat(32));
   await modal.getByRole('button', { name: 'View Replay' }).click();
@@ -1431,11 +1458,11 @@ for (const [mode, grades] of [
         await expect(row).toContainText(grade);
       }
       if (mode === 1) await expect(row).not.toContainText('0× 50');
-      await expect(row).toContainText('OD 7');
+      await expect(row).toContainText(mode === 0 ? 'OD 9.1' : mode === 1 ? 'OD 10.2' : 'OD 7.0');
       await expect(row).toContainText('HP 3.5');
       if (mode === 1 || mode === 3) {
-        await expect(row).not.toContainText('CS 5');
-        await expect(row).not.toContainText('AR 7.25');
+        await expect(row.getByText('CS', { exact: true })).toHaveCount(0);
+        await expect(row.getByText('AR', { exact: true })).toHaveCount(0);
       }
       if (mode === 3) await expect(row).toContainText('Keys 5K');
       expect((await recordedCalls(page)).filter((c) => c === 'viewer_open')).toHaveLength(1);

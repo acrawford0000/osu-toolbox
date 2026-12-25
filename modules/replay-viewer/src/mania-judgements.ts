@@ -1,13 +1,27 @@
 import { rateAt } from './clock.ts';
 import { frameIndex, type Beatmap, type Replay } from './model.ts';
 import type { Playfield } from './playfield.ts';
-import { grade, holdGrade, windows, type Grade } from './windows.ts';
+import { grade, inputOffset, holdGrade, windows, type Grade } from './windows.ts';
 
-type Strike = { time: number; result: Grade; error: number | null };
-type NoteTrace = { head: Strike; tail?: Strike; breakTime?: number; body?: number[] };
+type Strike = {
+  missedError?: number;
+  order?: number;
+  time: number;
+  result: Grade;
+  error: number | null;
+};
+type NoteTrace = {
+  head: Strike;
+  tail?: Strike;
+  breakTime?: number;
+  breakOrder?: number;
+  body?: number[];
+};
 
 function strike(time: number, result: Grade, error: number | null = null): Strike {
-  return { time, result, error: result ? error : null };
+  // Preserve a timed miss for diagnostics without adding it to hit errors.
+  if (!result && error !== null) return { time, result, error: null, missedError: error };
+  return { time, result, error };
 }
 
 // A regrip can still earn up to Good on a stable single-grade hold.
@@ -15,17 +29,17 @@ function capBrokenHold(value: Grade, dropped: boolean): Grade {
   return dropped && (value === 3 || value === 5) ? 4 : value;
 }
 
-// Index changes only. Alternating down/up times keep two changes at the
+// Index changes only. Alternating down/up frame indices keep two changes at the
 // same millisecond distinct. Chords advance each affected lane independently.
 function laneInputs(r: Replay, columns: number) {
   const lanes = Array.from({ length: columns }, () => [] as number[]);
   const mask = (1 << columns) - 1;
   let previous = 0,
     count = 0;
-  for (const [time, bits] of r.frames) {
+  for (const [frame, [, bits]] of r.frames.entries()) {
     for (let changed = (bits ^ previous) & mask; changed; changed &= changed - 1) {
       if (++count > 4_000_000) return;
-      lanes[31 - Math.clz32(changed & -changed)]!.push(time);
+      lanes[31 - Math.clz32(changed & -changed)]!.push(frame);
     }
     previous = bits;
   }
@@ -61,11 +75,16 @@ export function judgeMania(map: Beatmap, replay: Replay, field: Playfield) {
 
   for (const [lane, indices] of notes.entries()) {
     const keys = inputs[lane]!;
+    const edgeTime = (edge: number) => frames[keys[edge] ?? -1]?.[0] ?? Infinity;
+    // Lazer applies releases before presses in one state change. Distinct
+    // changes retain their order even when the replay rounds them to one ms.
+    const edgeOrder = (edge: number) =>
+      keys[edge]! * 2 * field.columns + (edge % 2 ? 0 : field.columns) + lane;
     let key = 0,
       unlocked = -Infinity;
     for (const [n, i] of indices.entries()) {
       const o = map.objects[i]!;
-      if (o.time > end) break;
+      if (o.time > end + at(o.time).miss) break;
       const w = at(o.time);
       const late = stable ? Math.floor(w.ok) : w.meh;
       const deadline = o.time + late;
@@ -75,16 +94,17 @@ export function judgeMania(map: Beatmap, replay: Replay, field: Playfield) {
       // Stable ScoreV2's early input gate operates in map time. Keep it
       // separate from the rate-adjusted windows that grade an accepted hit.
       const earliest = Math.max(unlocked, o.time - Math.min(w.miss, earlyGate));
-      while (key < keys.length && keys[key]! < earliest) key += 2;
-      const down = keys[key] ?? Infinity;
+      while (key < keys.length && edgeTime(key) < earliest) key += 2;
+      const down = edgeTime(key);
       // Lazer passes input to the next note once its start time arrives.
       // Stable protects an early hit until that hit's own start.
       const accepted = stable ? down < deadline : down <= deadline && down < next;
       const expired = !stable && down >= next ? Math.min(deadline, down) : deadline;
       if (!accepted && expired > end) continue;
       const head = accepted
-        ? strike(down, grade(w, down - o.time), down - o.time)
-        : strike(expired, 0);
+        ? strike(down, grade(w, down - o.time + inputOffset(replay, keys[key]!)), down - o.time)
+        : strike(single ? firstFrame(expired) : expired, 0);
+      if (!stable && accepted) head.order = edgeOrder(key);
       const trace: NoteTrace = { head };
       traces[i] = trace;
       if (!hold) {
@@ -109,25 +129,24 @@ export function judgeMania(map: Beatmap, replay: Replay, field: Playfield) {
       }
       let missedAt = expiry;
       const firstPress = key;
-      while (key < keys.length && keys[key]! < lastDown) {
-        const press = keys[key]!,
-          release = keys[key + 1] ?? Infinity;
-        // An already judged lazer head no longer consumes a press. If
-        // that regrip triggers the next note, OrderedHitPolicy closes this
-        // hold first. Keep the edge available for that following note.
-        if (
+      while (key < keys.length && edgeTime(key) < lastDown) {
+        const press = edgeTime(key),
+          release = edgeTime(key + 1);
+        // Lazer lets an already judged hold share a regrip with the next
+        // head. Column.OnNewResult only closes earlier notes on a hit.
+        const shared =
           !stable &&
           (!accepted || key !== firstPress) &&
           o.end < next &&
-          press >= next - at(next).miss
-        ) {
+          press >= next - at(next).miss;
+        if (shared && grade(at(next), press - next + inputOffset(replay, keys[key]!)) > 0) {
           trace.tail = strike(press, 0);
           break;
         }
-        key += 2;
+        if (!shared) key += 2;
         const dropped = trace.breakTime !== undefined;
         // Stable awards combo while the key is held. Use the first recorded
-        // update at least 100 chart ms after the previous increment. An up
+        // update at each 100 ms boundary measured from the press. An up
         // transition on that update takes priority. Regrips restart the clock.
         if (single) {
           const stop = Math.min(o.end, end);
@@ -139,7 +158,7 @@ export function judgeMania(map: Beatmap, replay: Replay, field: Playfield) {
             if (t < nextTick) continue;
             if (++bodyTicks > 200_000) return;
             (trace.body ??= []).push(t);
-            nextTick = t + 100;
+            nextTick += 100;
           }
         }
         if (release >= expiry) {
@@ -158,13 +177,12 @@ export function judgeMania(map: Beatmap, replay: Replay, field: Playfield) {
         const delta = release - o.end;
         const early = stable ? -Math.floor(tail.meh) : -1.5 * tail.miss;
         if (delta < early) {
-          if (!dropped) trace.breakTime = release;
-          if (
-            scoreV2 &&
-            delta >= -tail.meh * 1.5 &&
-            (keys[key] ?? Infinity) >= lastDown &&
-            expiry <= end
-          ) {
+          if (!dropped) {
+            trace.breakTime = release;
+            if (!stable) trace.breakOrder = edgeOrder(shared ? key + 1 : key - 1);
+            if (shared) break;
+          }
+          if (scoreV2 && delta >= -tail.meh * 1.5 && edgeTime(key) >= lastDown && expiry <= end) {
             trace.tail = strike(expiry, 1, delta);
             break;
           }
@@ -172,7 +190,7 @@ export function judgeMania(map: Beatmap, replay: Replay, field: Playfield) {
             single &&
             release <= headClose &&
             headClose + 1 >= tailStart &&
-            firstFrame(tailStart) < (keys[key] ?? Infinity)
+            firstFrame(tailStart) < edgeTime(key)
           ) {
             trace.tail = strike(firstFrame(tailStart), 0);
             break;
@@ -186,8 +204,12 @@ export function judgeMania(map: Beatmap, replay: Replay, field: Playfield) {
           const value = holdGrade(w, error, delta);
           trace.tail = strike(release, capBrokenHold(value, dropped), delta);
         } else {
-          const value = grade(tail, delta / 1.5);
+          const value = grade(
+            tail,
+            (delta + inputOffset(replay, keys[shared ? key + 1 : key - 1]!)) / 1.5,
+          );
           trace.tail = strike(release, value && (dropped || !head.result) ? 1 : value, delta);
+          if (!stable) trace.tail.order = edgeOrder(shared ? key + 1 : key - 1);
         }
         break;
       }

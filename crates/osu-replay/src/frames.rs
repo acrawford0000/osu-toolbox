@@ -211,3 +211,181 @@ impl Recording {
         Ok(())
     }
 }
+
+// LegacyScoreEncoder rounds absolute clock readings before differencing.
+// ReplayRecorder normally waits at least 1/60 s after a forced key frame.
+// A short run of unchanged samples therefore gives weak evidence about
+// which side of a millisecond the input was on. Never move the raw frames.
+pub(super) fn input_offsets(
+    frames: &[Frame],
+    mode: osu_scores::Ruleset,
+    rate: f64,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Option<Vec<i16>>, Error> {
+    use osu_scores::Ruleset;
+    let changed = |i: usize| match mode {
+        // Match the integral bit masks consumed by the lane input loop.
+        Ruleset::Mania => frames[i].1 as i32 != frames[i - 1].1 as i32,
+        _ => frames[i].3 != frames[i - 1].3,
+    };
+    let period = 1000.0 / 60.0 * rate;
+    // Pointer motion adds samples in standard. Use a longer run there
+    // and leave small, ambiguous estimates alone.
+    let (lookahead, threshold) = if mode == Ruleset::Osu {
+        (4, 0.2)
+    } else {
+        (2, 0.0)
+    };
+    let mut offsets = None;
+    for i in 1..frames.len().saturating_sub(1) {
+        if i.is_multiple_of(4096) && cancelled() {
+            return Err(Error::Cancelled);
+        }
+        if !changed(i) || frames[i].0 <= frames[i - 1].0 {
+            continue;
+        }
+        let mut estimate = 0.0;
+        for j in (i + 1..=(i + lookahead).min(frames.len() - 1)).rev() {
+            let gap = frames[j].0 - frames[j - 1].0;
+            // Discard evidence across ties, other actions and stalls.
+            // Approximate scheduling delay by half a millisecond and
+            // split the residual between endpoints. This is a heuristic.
+            estimate = if !changed(j) && gap > period - 1.0 && gap < period + 2.0 {
+                ((gap - period - 0.5 + estimate) / 2.0).clamp(-0.49, 0.49)
+            } else {
+                0.0
+            };
+        }
+        if estimate.abs() > threshold {
+            offsets.get_or_insert_with(|| vec![0; frames.len()])[i] =
+                (estimate * 1000.0).round() as i16;
+        }
+    }
+    Ok(offsets)
+}
+
+// CatcherArea advances by 0.5 chart units/ms while walking or 1 while
+// dashing. LegacyScoreEncoder rounds absolute times, but keeps fractional X.
+// Each moving segment constrains the same unknown initial clock offset.
+// Intersect its feasible ranges instead of accumulating timing drift.
+pub(super) fn catch_offsets(
+    frames: &[Frame],
+    cancelled: &impl Fn() -> bool,
+) -> Result<Option<Vec<i16>>, Error> {
+    let mut offsets = vec![0; frames.len()];
+    let mut start = 0;
+    let mut changed = false;
+    while start < frames.len() {
+        let mut end = start + 1;
+        let (mut low, mut high, mut drift) = (-0.5_f64, 0.5_f64, 0.);
+        while end < frames.len() {
+            if end.is_multiple_of(4096) && cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let (time, x, _, keys) = frames[end - 1];
+            let (next, next_x, _, _) = frames[end];
+            // Keep ties unshifted and stop at walls, pauses or skipped updates.
+            if time.fract() != 0. || next.fract() != 0. {
+                return Ok(None);
+            }
+            if next <= time
+                || (end >= 2 && frames[end - 2].0 == time)
+                || frames.get(end + 1).is_some_and(|f| f.0 == next)
+                || x == next_x
+                || x <= 0.
+                || x >= 512.
+                || next_x <= 0.
+                || next_x >= 512.
+                || keys > 1
+            {
+                break;
+            }
+            let elapsed =
+                (f64::from(next_x) - f64::from(x)).abs() * if keys == 1 { 1. } else { 2. };
+            let candidate = drift + elapsed - (next - time);
+            let lower = low.max(-0.5 - candidate);
+            let upper = high.min(0.5 - candidate);
+            if lower > upper {
+                break;
+            }
+            (low, high, drift) = (lower, upper, candidate);
+            offsets[end] = (drift * 1000.).round() as i16;
+            end += 1;
+        }
+        let origin = ((low + high) * 500.).round() as i16;
+        for offset in &mut offsets[start..end] {
+            *offset = (*offset + origin).clamp(-500, 500);
+            changed |= *offset != 0;
+        }
+        start = end;
+    }
+    Ok(changed.then_some(offsets))
+}
+
+#[cfg(test)]
+mod timing_tests {
+    use super::*;
+
+    #[test]
+    fn input_estimates_are_local_bounded_and_use_the_ruleset_action() -> Result<(), Error> {
+        use osu_scores::Ruleset;
+        let mut f = [
+            (0., 0., 0., 0),
+            (1000., 1., 0., 1),
+            (1016., 1., 0., 1),
+            (1035., 1., 0., 1),
+        ];
+        let estimate = |frames: &[Frame], mode| input_offsets(frames, mode, 1., &|| false);
+        assert_eq!(estimate(&f, Ruleset::Taiko)?, Some(vec![0, -490, 0, 0]));
+        f[2].0 = 1017.;
+        assert_eq!(estimate(&f, Ruleset::Taiko)?, Some(vec![0, 125, 0, 0]));
+        assert_eq!(estimate(&f, Ruleset::Osu)?, None);
+        f[2].3 = 0;
+        assert_eq!(estimate(&f[..3], Ruleset::Taiko)?, None);
+        assert_eq!(estimate(&f, Ruleset::Mania)?, Some(vec![0, 125, 0, 0]));
+        for t in [1000., 1030.] {
+            f[2].0 = t;
+            assert_eq!(estimate(&f[..3], Ruleset::Mania)?, None);
+        }
+        f[0].0 = 1000.;
+        f[2].0 = 1025.;
+        assert_eq!(input_offsets(&f, Ruleset::Mania, 1.5, &|| false)?, None);
+        f[0].0 = 0.;
+        assert_eq!(
+            input_offsets(&f, Ruleset::Mania, 1.5, &|| false)?,
+            Some(vec![0, -250, 0, 0])
+        );
+        assert_eq!(
+            input_offsets(&vec![f[0]; 4100], Ruleset::Taiko, 1., &|| true),
+            Err(Error::Cancelled)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn motion_constrains_clock_without_shifting_ties_or_stops() -> Result<(), Error> {
+        // A 10.5ms walk then a 9.5ms dash. The feasible starting
+        // interval is [-0.5, 0], whose midpoint is -250 microseconds.
+        let frames = [
+            (0., 10., 0., 0),
+            (10., 15.25, 0., 1),
+            (20., 24.75, 0., 0),
+            (30., 24.75, 0., 0),
+            (30., 25., 0., 0),
+            (35., 27.75, 0., 0),
+            (36., 512., 0., 0),
+        ];
+        assert_eq!(
+            catch_offsets(&frames, &|| false)?,
+            Some(vec![-250, 250, -250, 0, 0, 0, 0])
+        );
+        assert_eq!(catch_offsets(&frames[3..], &|| false)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn dense_catch_motion_can_be_cancelled() {
+        let frames = vec![(1., 10., 0., 0); MAX_FRAMES];
+        assert_eq!(catch_offsets(&frames, &|| true), Err(Error::Cancelled));
+    }
+}

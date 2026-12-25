@@ -107,7 +107,7 @@ The synthetic benchmark creates a 44,732,416-byte library with 52,113 stable and
 
 ### Length in score details
 
-The shared beatmap panel reports the no-mod elapsed time from the first playable object to the last playable end across all objects, including holds, spinners and repeated sliders. It excludes audio lead-in and outro, and includes breaks. Missing map data stays unavailable. The cached details lookup uses the existing bounded replay decoder for slider tails without a database migration.
+The shared beatmap panel keeps native details at full precision. On a score, it applies that attempt’s difficulty settings and fixed clock rate to the displayed stats, tempo and duration. AR, CS, OD and HP show one decimal and the calculated stars show two. Unknown speeds and unavailable conversions keep an explicit base label. Duration spans the first playable object to the last playable end across all objects, including holds, spinners and repeated sliders. It excludes audio lead-in and outro, and includes breaks. Missing map data stays unavailable. The cached details lookup uses the existing bounded replay decoder for slider tails without a database migration.
 
 ## Score Downloader
 

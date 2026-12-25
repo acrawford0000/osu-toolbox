@@ -52,6 +52,15 @@ pub struct Beatmap {
     /// Original difficulty HP drain value when the field is present.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hp: Option<f64>,
+    /// Break intervals in chart milliseconds, before expansion to object boundaries.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub breaks: Vec<(f64, f64)>,
+    /// ScoreV1 stars calculated before applying mods or map conversion.
+    pub legacy_stars: u8,
+    /// Drum roll subdivisions use the original chart tick rate.
+    pub slider_tick_rate: f64,
+    /// Source format version for legacy tick spacing.
+    pub format: i32,
     /// Base slider multiplier, also used by the taiko scroll range.
     pub slider_multiplier: f64,
     /// Milliseconds to add to chart time when seeking audio on pre-v5 maps.
@@ -275,6 +284,8 @@ pub fn beatmap_with_cancel(bytes: &[u8], cancelled: impl Fn() -> bool) -> Result
     let mut section = None;
     let mut labels = [""; 7];
     let mut beatmap_set_id = None;
+    let mut break_ms = 0.;
+    let mut breaks = Vec::new();
     let mut has_hp = false;
     let mut changes = Vec::new();
     let mut objects = Vec::new();
@@ -286,6 +297,23 @@ pub fn beatmap_with_cancel(bytes: &[u8], cancelled: impl Fn() -> bool) -> Result
             continue;
         }
         match section {
+            Some(Section::Events) => {
+                let mut fields = line.split(',').map(str::trim);
+                if matches!(fields.next(), Some("2" | "Break"))
+                    && let (Some(start), Some(end)) = (fields.next(), fields.next())
+                    && let (Ok(start), Ok(end)) = (start.parse::<f64>(), end.parse::<f64>())
+                    && (0.0..=MAX_TIME).contains(&start)
+                    && (start..=MAX_TIME).contains(&end)
+                {
+                    if end > start {
+                        if breaks.len() >= 20_000 {
+                            return Err(Error::Limit);
+                        }
+                        breaks.push((start, end));
+                    }
+                    break_ms += end.round_ties_even() - start.round_ties_even();
+                }
+            }
             Some(Section::Metadata) => {
                 // Keep colons in song titles. Generic key/value parsing can truncate them.
                 if let Some((key, value)) = line.split_once(':') {
@@ -407,7 +435,39 @@ pub fn beatmap_with_cancel(bytes: &[u8], cancelled: impl Fn() -> bool) -> Result
             unicode.to_owned()
         }
     };
+    // LegacyRulesetExtensions.CalculateDifficultyPeppyStars uses whole drain
+    // seconds and a single-precision density term even on double-precision clocks.
+    let first = rendered
+        .first()
+        .ok_or(Error::Beatmap)?
+        .time
+        .round_ties_even();
+    let last = rendered
+        .last()
+        .ok_or(Error::Beatmap)?
+        .time
+        .round_ties_even();
+    let seconds = ((last - first - break_ms) / 1000.).trunc();
+    let density = if seconds > 0. {
+        (rendered.len() as f64 / seconds * 8.) as f32
+    } else {
+        16.
+    };
+    let cs = if points.mode as u8 == 1 {
+        2.
+    } else {
+        difficulty.circle_size
+    };
+    let sum = f64::from(difficulty.hp_drain_rate)
+        + f64::from(difficulty.overall_difficulty)
+        + f64::from(cs)
+        + f64::from(density.min(16.));
+    breaks.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     Ok(Beatmap {
+        breaks,
+        legacy_stars: (sum / 38. * 5.).round_ties_even().clamp(0., 10.) as u8,
+        slider_tick_rate: difficulty.slider_tick_rate,
+        format,
         title: display(title, unicode_title),
         artist: display(artist, unicode_artist),
         version: version.to_owned(),
@@ -638,7 +698,15 @@ impl<'a> Geometry<'a> {
         let beat = beat_length(points, object.time);
         let change = points.difficulty_point_at(object.time);
         let sv = change.map_or(1.0, |p| p.slider_velocity);
-        let velocity = 100.0 * self.difficulty.slider_multiplier * sv / beat;
+        // Legacy slider velocity passes through a single-precision inherited
+        // timing value before the client computes the span duration.
+        let maximum = if matches!(self.points.mode, GameMode::Taiko | GameMode::Mania) {
+            10000.0
+        } else {
+            1000.0
+        };
+        let inherited = f64::from((100.0 / sv) as f32).clamp(10.0, maximum);
+        let velocity = 100.0 * self.difficulty.slider_multiplier / (beat * (inherited / 100.0));
         let span_duration = distance / velocity;
         object.end += f64::from(object.spans) * span_duration;
         if distance > 0.0 && change.is_none_or(|p| p.generate_ticks) {

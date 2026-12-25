@@ -23,15 +23,23 @@ function preview(): Payload[] {
     {
       type: 'map',
       map: { ...beatmap, mode: 1, version: 'Oni' },
-      replay: { ...replay, player: 'Ren', mode: 1, lifeGraph: [[77360, 0.5]] },
+      replay: {
+        ...replay,
+        player: 'Ren',
+        mode: 1,
+        health: { initial: 0, points: [[77360, 0.5, 0]] },
+      },
       second: {
         ...replay,
         player: 'Sora',
         mode: 1,
-        lifeGraph: [
-          [77160, 0],
-          [77161, 1],
-        ],
+        health: {
+          initial: 0,
+          points: [
+            [77160, 0, 0],
+            [77161, 1, 0],
+          ],
+        },
       },
       background: '',
       issues: [{ time: 77360, kind: 'miss', name: 'Miss 1', detail: 'Note' }],

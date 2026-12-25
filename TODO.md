@@ -22,7 +22,7 @@
 
 - [ ] Check the esu and osu!lazer GitHub repositories for gameplay behavior across rulesets. Benchmark mixed-client comparisons and investigate sharing one engine per client across modes, including three simultaneous lazer plays. Keep each replay's simulation state independent and verify judgement parity, CPU and memory use.
 
-- [ ] Complete stable and lazer playback for osu!standard, taiko, catch and mania. Verify timing, mods, judgements, combo, score, HP and failure behavior against real replays from both clients.
+- [ ] Complete stable and lazer playback for osu!standard, taiko, catch and mania. Verify timing, mods, judgements, combo, score, HP and failure behavior against real replays from both clients. Preserve per-play difficulty stats and stars across mods. Track the 90% exact score target in the [Replay Viewer brief](docs/briefs/replay-viewer.md).
 - [ ] Complete the gameplay HUD, including live PP and the beatmap's ranked status. Distinguish calculated values from recorded results and show when data is unavailable.
 - [ ] Support synchronized side-by-side comparison of stable and lazer replays using each client's native gameplay engine. Investigate engine availability and integration constraints first, and clearly identify any emulated playback.
 
@@ -148,6 +148,7 @@ Checked items have working code or a recorded review. Update this list when a ca
 ## Planned apps
 
 - [ ] **Lyrics to Storyboard Generator** — Turn timed lyrics into an osu! storyboard.
+- [ ] **Tournament Client** — Keep live matches responsive with customizable layouts, scoreboards, and overlays. Explore hot reloading so theme edits appear immediately without interrupting a match.
 
 - [x] **Beatmap Explorer** — Browse installed difficulties on the full map with an on-demand inspector. Includes unplayed and untagged maps. [Design and Windows measurements](docs/beatmap-explorer.md).
 - [x] Show revision-specific map settings and lazer no-mod SS PP on demand in [difficulty details](docs/beatmap-catalog.md#using-it-from-another-app).

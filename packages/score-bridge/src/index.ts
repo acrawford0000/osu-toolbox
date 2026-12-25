@@ -174,6 +174,7 @@ function replayBridge(studio: boolean): Viewer {
     collections: () => (library ? music.collections() : Promise.resolve([])),
     refreshMaps: () => music.refresh(),
     rankedStatus: isTauri() ? (hash) => invoke('viewer_ranked_status', { hash }) : undefined,
+    healthCurve: (input) => invoke('viewer_health_curve', { input }),
     scoreCurve: (input) => invoke('viewer_score_curve', { input }),
     performance: (request) => invoke('viewer_performance', { request, studio }),
     beatmap: (hash) => invoke('viewer_beatmap', { studio, hash }),
@@ -256,6 +257,6 @@ export const downloader: Downloader | undefined = isTauri()
       },
       folder: () => invoke('downloader_folder'),
       save: (token, id) => invoke('downloader_save', { token, id }),
-      map: (checksum) => invoke('downloader_map', { checksum }),
+      map: (checksum, scoreId) => invoke('downloader_map', { checksum, scoreId }),
     }
   : undefined;

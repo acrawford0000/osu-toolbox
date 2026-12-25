@@ -316,6 +316,18 @@ fn replay_results_report_saved_judgements_and_highest_combo_for_all_rulesets() {
 }
 
 #[test]
+fn settings_expose_only_numeric_difficulty_overrides() {
+    let mut play = score("lazer");
+    play.mods_json = r#"[{"acronym":"DA","settings":{"approach_rate":9.1,"drain_rate":5,"circle_size":-1,"other":"omitted"}},{"acronym":"DT","settings":{"speed_change":1.2}}]"#.into();
+    let (rate, adjust) = crate::replays::score_settings(&play);
+    assert_eq!(rate, Some(1.2));
+    assert_eq!(
+        adjust,
+        Some(serde_json::json!({"approach_rate":9.1,"drain_rate":5}))
+    );
+}
+
+#[test]
 fn export_stats_follow_one_canonical_play_and_refresh_without_reindexing() {
     let fixture = Fixture::new();
     let folder = fixture.install("lazer").join("exports");
@@ -353,6 +365,7 @@ fn export_stats_follow_one_canonical_play_and_refresh_without_reindexing() {
     assert_eq!(pending.accuracy, play.accuracy);
     assert_eq!(pending.pp, None);
     assert_eq!(pending.rate, Some(1.25));
+    assert!(pending.difficulty_adjust.is_none());
     assert_eq!(pending.mapper, play.mapper);
     fixture
         .db

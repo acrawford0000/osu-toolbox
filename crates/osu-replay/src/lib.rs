@@ -6,6 +6,10 @@ pub use wire::{MAX_REPLAY_BYTES, Sections, sections};
 #[cfg(feature = "playback")]
 mod frames;
 #[cfg(feature = "playback")]
+mod health;
+#[cfg(feature = "playback")]
+pub use health::{HealthCurve, HealthInput, health_curve};
+#[cfg(feature = "playback")]
 mod map;
 #[cfg(feature = "playback")]
 mod performance;

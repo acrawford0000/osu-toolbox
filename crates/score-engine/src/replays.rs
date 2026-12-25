@@ -65,6 +65,9 @@ pub struct ReplayAttempt {
     pub rate: Option<f64>,
     /// Legacy mod mask.
     pub mods: u32,
+    /// Numeric Difficulty Adjust overrides for this play, without unrelated settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub difficulty_adjust: Option<serde_json::Value>,
     /// Display names for recorded or legacy mods.
     pub mods_display: String,
     /// Recorded accuracy percentage, when available.
@@ -104,8 +107,10 @@ pub struct ReplayPlayer {
 impl ReplayAttempt {
     fn from_score(db: &Connection, mut score: Score, lazer: bool) -> Result<Self, crate::Error> {
         crate::calculators::project_play(db, &mut score, lazer)?;
+        let (rate, difficulty_adjust) = score_settings(&score);
         Ok(Self {
-            rate: score_rate(&score),
+            rate,
+            difficulty_adjust,
             id: score.id,
             source: score.source,
             filename: None,
@@ -138,15 +143,43 @@ impl ReplayAttempt {
     }
 }
 
-fn score_rate(score: &Score) -> Option<f64> {
-    let mods = if score.mods_json.is_empty() {
+fn score_settings(score: &Score) -> (Option<f64>, Option<serde_json::Value>) {
+    mod_settings(score.mods, &score.mods_json)
+}
+
+pub(crate) fn mod_settings(bits: u32, json: &str) -> (Option<f64>, Option<serde_json::Value>) {
+    let mods = if json.is_empty() {
         None
     } else {
-        Some(serde_json::from_str(&score.mods_json).ok()?)
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+            return (None, None);
+        };
+        Some(value)
     };
-    osu_replay::fixed_rate(score.mods, mods.as_ref())
-        .ok()
-        .flatten()
+    let rate = osu_replay::fixed_rate(bits, mods.as_ref()).ok().flatten();
+    let adjust = mods.as_ref().and_then(|items| {
+        let settings = items
+            .as_array()?
+            .iter()
+            .find(|m| m.get("acronym").and_then(|a| a.as_str()) == Some("DA"))?
+            .get("settings")?;
+        let mut values = serde_json::Map::new();
+        for key in [
+            "approach_rate",
+            "circle_size",
+            "overall_difficulty",
+            "drain_rate",
+        ] {
+            if let Some(value) = settings
+                .get(key)
+                .filter(|v| v.as_f64().is_some_and(|n| (0.0..=11.0).contains(&n)))
+            {
+                values.insert(key.to_owned(), value.clone());
+            }
+        }
+        (!values.is_empty()).then_some(serde_json::Value::Object(values))
+    });
+    (rate, adjust)
 }
 
 fn legacy_mod_text(mods: u32) -> String {

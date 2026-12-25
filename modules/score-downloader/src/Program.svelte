@@ -2,6 +2,7 @@
   import { tick, onDestroy } from 'svelte';
   import {
     AppShell,
+    BeatmapStats,
     Modal,
     PageHeader,
     RailGroup,
@@ -21,8 +22,10 @@
     StateView,
     Icon,
   } from '@osu-toolbox/ui';
+  import { playedDifficulty } from '@osu-toolbox/score-queries';
   import GlobalSettings from '@osu-toolbox/api-bridge/global';
   import {
+    type PlayRating,
     type Category,
     type Downloader,
     type Score,
@@ -72,6 +75,7 @@
   let generation = 0;
   let searchReady = Promise.resolve();
   let mapStatus = $state('');
+  let rating = $state.raw<{ id: string; value: PlayRating }>();
   let focusId = '';
   let returnId = '';
   let listTop = 0;
@@ -196,7 +200,9 @@
     } else if (!searched) void tick().then(() => queryInput?.focus());
   });
   $effect(() => {
-    const hash = current?.checksum;
+    const selectedScore = current;
+    const hash = selectedScore?.checksum;
+    rating = undefined;
     if (!visible || !hash || !downloader) {
       mapStatus = 'Replay Viewer will check the map';
       return;
@@ -204,12 +210,11 @@
     let active = true;
     mapStatus = 'Checking local beatmaps…';
     void downloader
-      .map(hash)
-      .then((source) => {
-        if (active)
-          mapStatus = source
-            ? 'Beatmap installed' + (source === 'local' ? '' : ' · ' + source)
-            : 'Save & watch will look for the exact chart';
+      .map(hash, selectedScore.id)
+      .then((local) => {
+        if (!active) return;
+        if (local?.rating) rating = { id: selectedScore.id, value: local.rating };
+        mapStatus = local ? 'Beatmap installed' : 'Save & watch will look for the exact chart';
       })
       .catch(() => {
         if (active) mapStatus = 'Check map in Replay Viewer';
@@ -575,13 +580,15 @@
           {#snippet side()}
             {#if current}
               {@const score = current}
+              {@const played = rating?.id === score.id ? rating.value : undefined}
               <MediaCover
                 size="hero"
                 src={cover(score)}
                 heading={score.title}
                 byline={score.artist}
                 detail={score.version}
-                rating={score.stars?.toFixed(2)}
+                rating={played?.stars.toFixed(2) ??
+                  (score.stars != null ? 'Base ' + score.stars.toFixed(2) : undefined)}
                 tag={score.rank}
               />
               <Layout kind="item">
@@ -596,6 +603,18 @@
                     score.misses?.toString() ?? '—',
                   )}
                 </Layout>
+                {#if played}
+                  <BeatmapStats
+                    compact={{
+                      ...played.base,
+                      bpmMin: null,
+                      bpmMax: null,
+                      ssPp: null,
+                      stars: null,
+                    }}
+                    adjust={(base) => playedDifficulty(base, played)}
+                  />
+                {/if}
                 <Note>{new Date(score.endedAt).toLocaleString()}</Note>
                 <LabelValue tone={score.hasReplay ? 'positive' : 'muted'}>
                   {score.hasReplay ? 'Replay available' : 'No replay available'}

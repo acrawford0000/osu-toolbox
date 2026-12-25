@@ -23,8 +23,17 @@ struct Batch {
 const BUSY: &str = "Wait for the current replay to finish saving.";
 const CHOOSE: &str = "Choose a replay folder first.";
 
+struct RatingInput {
+    id: String,
+    checksum: String,
+    mode: u8,
+    mods: String,
+    lazer: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Session {
+    ratings: Mutex<std::collections::VecDeque<RatingInput>>,
     folder: Mutex<Option<(String, ReplayDestination)>>,
     search: Mutex<()>,
     batch: Mutex<Option<Batch>>,
@@ -70,7 +79,24 @@ pub async fn downloader_scores(
             .search
             .try_lock()
             .map_err(|_| "A player search is already running.")?;
-        Ok(osu_api::OsuApi::default().user_scores(&username, mode, category, offset, || false))
+        let result =
+            osu_api::OsuApi::default().user_scores(&username, mode, category, offset, || false);
+        if let Ok(page) = &result {
+            let mut ratings = state.downloader.ratings.lock().map_err(|_| STORAGE)?;
+            for score in &page.scores {
+                if let (Some(checksum), Some(mods)) = (&score.checksum, &score.rating_mods) {
+                    ratings.push_front(RatingInput {
+                        id: score.id.clone(),
+                        checksum: checksum.clone(),
+                        mode,
+                        mods: mods.clone(),
+                        lazer: score.gameplay_lazer,
+                    });
+                }
+            }
+            ratings.truncate(200);
+        }
+        Ok(result)
     })
     .await?
     .map_err(|err| match err {
@@ -81,22 +107,42 @@ pub async fn downloader_scores(
     })
 }
 
+/// Rating of an installed revision, when the selected mods are supported.
+#[derive(Serialize)]
+pub struct MapRating {
+    rating: Option<score_engine::PlayRating>,
+}
+
 /// Verify one exact installed revision using the shared catalog.
 ///
 /// # Errors
 /// Rejects malformed revisions and inaccessible game folders.
 #[tauri::command]
-pub async fn downloader_map(window: Window, checksum: String) -> Reply<Option<&'static str>> {
+pub async fn downloader_map(
+    window: Window,
+    checksum: String,
+    score_id: String,
+) -> Reply<Option<MapRating>> {
     main_window(&window)?;
     if checksum.len() != 32 || !checksum.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("Invalid beatmap revision.");
     }
     media_library(window, move |profile, state, _| {
         let _read = state.replay_reader.lock().map_err(|_| STORAGE)?;
-        Ok(profile
-            .beatmap_bytes(&checksum)
-            .map_err(|_| STORAGE)?
-            .map(|_| "local"))
+        let Some(bytes) = profile.beatmap_bytes(&checksum).map_err(|_| STORAGE)? else {
+            return Ok(None);
+        };
+        drop(_read);
+        let inputs = state.downloader.ratings.lock().map_err(|_| STORAGE)?;
+        let input = inputs
+            .iter()
+            .find(|i| i.id == score_id && i.checksum == checksum)
+            .map(|i| (i.mode, i.mods.clone(), i.lazer));
+        drop(inputs);
+        let rating = input.and_then(|(mode, mods, lazer)| {
+            score_engine::play_rating(&bytes, mode, 0, &mods, lazer)
+        });
+        Ok(Some(MapRating { rating }))
     })
     .await
 }

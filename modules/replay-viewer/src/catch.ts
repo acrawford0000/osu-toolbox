@@ -23,11 +23,28 @@ export function catchWidth(field: Playfield) {
 }
 
 export function caught(object: CatchObject, replay: Replay, field: Playfield) {
+  return plateContact(object, replay, field)?.onPlate ?? false;
+}
+
+function plateContact(object: CatchObject, replay: Replay, field: Playfield) {
   const frame = sample(replay, object.time);
-  if (!frame) return false;
-  const x = clamp(frame[1], 0, width);
+  if (!frame) return null;
+  // Preserve the original estimate when the motion clock is unavailable.
+  const index = frameIndex(replay.frames, object.time);
+  const next = replay.frames[index + 1];
+  const stable = replay.version < 30_000_000;
+  const estimated = stable
+    ? (sample(replay, object.time + 0.5) ?? frame)
+    : replay.frames[index]?.[0] !== object.time && next && next[0] - object.time <= 1
+      ? next
+      : frame;
+  const position = stable ? undefined : motionX(replay, object.time, index);
+  const x = clamp(position ?? estimated[1], 0, width);
   const half = catchWidth(field) / 2;
-  return x >= object.x - half && x <= object.x + half;
+  const left = object.x - half;
+  const right = object.x + half;
+  const onPlate = x >= left && x <= right;
+  return { onPlate, x, stable, left, right, frame, fallbackX: clamp(estimated[1], 0, width) };
 }
 
 const catchResults = {
@@ -43,29 +60,37 @@ export function avoidsFruit(replay: Replay) {
   return !!replay.lazer?.mods?.some((mod) => mod.acronym === 'RF');
 }
 
+// Use the midpoint of the first half-ms after crossing as an estimate
+// of the judgement update. Only apply it where motion constrained the
+// exported clock. Replay controls and rendering retain the raw timeline.
+function motionX(replay: Replay, time: number, index: number) {
+  const { frames, catchOffsets: offsets } = replay;
+  if (!offsets || offsets.length !== frames.length || (!offsets[index] && !offsets[index + 1]))
+    return;
+  const atTime = (i: number) => frames[i]![0] + offsets[i]! / 1000;
+  const target = time + 0.25;
+  let low = 0,
+    high = frames.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (atTime(mid) <= target) low = mid + 1;
+    else high = mid;
+  }
+  if (!low || low === frames.length) return;
+  const left = frames[low - 1]![1],
+    right = frames[low]![1];
+  return left + (right - left) * ((target - atTime(low - 1)) / (atTime(low) - atTime(low - 1)));
+}
+
 /** Reconstruct the object's result from recorded X without changing it to fit a saved count. */
 export function judgeCatch(
   object: CatchObject,
   replay: Replay,
   field: Playfield,
 ): { result: CatchResult; uncertain: boolean } | null {
-  const frame = sample(replay, object.time);
-  if (!frame) return null;
-  // Estimate the first update in a quantized millisecond. Use the midpoint of the
-  // stable clock interval and preserve exact lazer frames. Flag boundary changes.
-  const index = frameIndex(replay.frames, object.time);
-  const next = replay.frames[index + 1];
-  const stable = replay.version < 30_000_000;
-  const estimated = stable
-    ? (sample(replay, object.time + 0.5) ?? frame)
-    : replay.frames[index]?.[0] !== object.time && next && next[0] - object.time <= 1
-      ? next
-      : frame;
-  const x = clamp(estimated[1], 0, width);
-  const half = catchWidth(field) / 2;
-  const left = object.x - half;
-  const right = object.x + half;
-  const onPlate = x >= left && x <= right;
+  const contact = plateContact(object, replay, field);
+  if (!contact) return null;
+  const { onPlate, x, stable, left, right, frame, fallbackX } = contact;
   const success = avoidsFruit(replay) ? !onPlate : onPlate;
   const result = catchResults[object.kind][success ? 1 : 0];
 
@@ -77,8 +102,8 @@ export function judgeCatch(
   const latest = object.time + 0.5;
   const before = clamp(sample(replay, earliest)?.[1] ?? x, 0, width);
   const after = clamp(sample(replay, latest)?.[1] ?? x, 0, width);
-  let min = Math.min(before, x, after);
-  let max = Math.max(before, x, after);
+  let min = Math.min(before, x, after, frame[1], fallbackX);
+  let max = Math.max(before, x, after, frame[1], fallbackX);
   const start = frameIndex(replay.frames, earliest);
   const end = frameIndex(replay.frames, latest);
   if (end - start > 8) return { result, uncertain: true };

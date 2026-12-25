@@ -1,3 +1,4 @@
+import { simulatedHealth } from './health';
 import { playback, profileTask } from '@osu-toolbox/ui';
 import { ReplayFilters } from './library.svelte';
 import { alignment, type Alignment } from './alignment';
@@ -13,6 +14,7 @@ import {
   effectiveReplay,
   nearby,
   analysisFor,
+  liveUr,
   reviewIssues,
   stepTime,
   stamp,
@@ -368,12 +370,23 @@ export class Player {
   private bookmarkKey = '';
   private viewer: Viewer;
   hudRevision = $state(0);
+  private readonly hudUpdates = new WeakMap<Replay, number>();
+  hudVersion(r: Replay) {
+    return this.hudUpdates.get(r) ?? 0;
+  }
+  updateHud(r: Replay) {
+    this.hudUpdates.set(r, ++this.hudRevision);
+  }
   hudFor(replay: Replay, time: number) {
     // Attempts are raw snapshots. Observe native updates even when paused.
     void this.hudRevision;
+    const map = replay === this.secondary ? (this.secondMap ?? this.map) : this.map;
+    const ur = map && liveUr(map, replay, time);
     return {
       status: replay.rankedStatus,
       pp: estimateText(replay, time),
+      ur: replay.mode === 2 ? undefined : (ur?.toFixed(1) ?? '—') + ' UR',
+      hp: simulatedHealth(replay, time),
       simulatedFinal: replay.simulated?.at(-1),
     };
   }
@@ -390,7 +403,7 @@ export class Player {
       replay.rankedStatus = 'Unavailable';
     } finally {
       this.checkingStatus = undefined;
-      this.hudRevision++;
+      this.updateHud(replay);
     }
   }
   constructor(

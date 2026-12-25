@@ -173,6 +173,30 @@ test('Hard Rock offsets nearby fruit ahead of Mirror and rejects unrelated conve
   expect(catchObjects({ ...map, mode: 3 }, replay)).toBeNull();
 });
 
+test('catch movement refines a rounded boundary without changing the recording', () => {
+  const map = beatmap([object(100, 242.8)]);
+  const attempt: Replay = {
+    ...replay,
+    frames: [
+      [90, 195, 0, 0],
+      [110, 205.25, 0, 0],
+    ],
+  };
+  const field = playfield(map, attempt);
+  const fruit = catchObjects(map, attempt)![0]!;
+  // The half-width is 42.7. A 20.5 ms walk constrains the frames
+  // to 89.75 and 110.25 at the midpoint of their feasible range.
+  const edge = { ...fruit, x: 242.9 };
+  const refined = { ...attempt, catchOffsets: [-250, 250] };
+  expect(judgeCatch(edge, attempt, field)?.result).toBe('miss');
+  expect(caught(edge, refined, field)).toBe(true);
+  expect(caught(edge, attempt, field)).toBe(false);
+  expect(judgeCatch(edge, refined, field)).toEqual({ result: 'great', uncertain: true });
+  expect(judgeCatch(edge, { ...attempt, catchOffsets: [-250] }, field)?.result).toBe('miss');
+  expect(judgeCatch({ ...edge, time: 111 }, refined, field)).toBeNull();
+  expect(attempt.frames.map((f) => f[0])).toEqual([90, 110]);
+});
+
 test('Catch keeps distinct fruit, droplet, tiny and bonus judgements and flags ambiguous export edges', () => {
   const map = beatmap([object(100, 242.5)]);
   const attempt: Replay = {

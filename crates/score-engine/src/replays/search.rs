@@ -453,9 +453,9 @@ fn project_export(
         row.pp = play.pp;
         row.stars = play.stars;
         row.accuracy = play.accuracy.or(row.accuracy);
-        if row.rate.is_none() {
-            row.rate = super::score_rate(&play);
-        }
+        let (rate, adjust) = super::score_settings(&play);
+        row.rate = row.rate.or(rate);
+        row.difficulty_adjust = adjust;
         if row.mapper.is_empty() {
             row.mapper = play.mapper;
         }
@@ -668,21 +668,49 @@ impl Profile {
         shared: &Path,
         replay: &osu_replay::Replay,
     ) -> Result<Option<ReplayPlayer>, Error> {
+        Self::replay_context(shared, replay).map(|(player, _)| player)
+    }
+
+    /// Resolve account evidence and the unique play's selected star rating in one snapshot.
+    /// Unavailable calculator results never change account attribution.
+    ///
+    /// # Errors
+    /// Returns an error if the shared history cannot be read safely.
+    pub fn replay_context(
+        shared: &Path,
+        replay: &osu_replay::Replay,
+    ) -> Result<(Option<ReplayPlayer>, Option<f64>), Error> {
         let recorded = replay.recorded_player_id().map(|id| ReplayPlayer {
             id,
             inferred: false,
         });
         let Some(mut reader) = Self::suite_reader(shared)? else {
-            return Ok(recorded);
+            return Ok((recorded, None));
         };
         let db = reader.transaction().map_err(sql)?;
         let matched = matching_play(&db, replay.into(), true)?;
+        let stars = matched.canonical.as_ref().and_then(|play| {
+            let mut play = play.clone();
+            crate::calculators::project_play(
+                &db,
+                &mut play,
+                crate::calculators::selected(&db) == "lazer",
+            )
+            .ok()?;
+            play.stars.filter(|s| s.is_finite())
+        });
+        Ok((matched.player(recorded), stars))
+    }
+}
+
+impl MatchingPlay {
+    fn player(&self, recorded: Option<ReplayPlayer>) -> Option<ReplayPlayer> {
         // The replay's own account and the exact independently identified play
         // are stronger evidence than a legacy Realm username association.
-        let confirmed = match matched.confirmed_account {
-            AccountEvidence::Conflict => return Ok(None),
+        let confirmed = match self.confirmed_account {
+            AccountEvidence::Conflict => return None,
             AccountEvidence::Match(id) if recorded.is_some_and(|file| file.id != id) => {
-                return Ok(None);
+                return None;
             }
             AccountEvidence::Match(id) => Some(ReplayPlayer {
                 id,
@@ -690,13 +718,13 @@ impl Profile {
             }),
             AccountEvidence::Absent => None,
         };
-        if recorded.is_some() || matched.canonical.is_none() {
-            return Ok(recorded);
+        if recorded.is_some() || self.canonical.is_none() {
+            return recorded;
         }
-        Ok(confirmed.or(match matched.inferred_account {
+        confirmed.or(match self.inferred_account {
             AccountEvidence::Match(id) => Some(ReplayPlayer { id, inferred: true }),
             AccountEvidence::Conflict | AccountEvidence::Absent => None,
-        }))
+        })
     }
 }
 

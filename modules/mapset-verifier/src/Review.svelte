@@ -402,7 +402,7 @@
 {/snippet}
 {#snippet tier(d: ReportDifficulty)}
   <Layout kind="line">
-    {#if d.stars}<Badge><Icon name="Star" />{d.stars.toFixed(2)}</Badge>{/if}<Note>
+    {#if d.stars != null}<Badge><Icon name="Star" />{d.stars.toFixed(2)}</Badge>{/if}<Note>
       Interpreted as
     </Note>
     <Select

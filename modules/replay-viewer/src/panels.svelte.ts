@@ -3,7 +3,6 @@ import { channelName, capacity, type Linked } from './linked.svelte';
 import { message, type Player } from './player.svelte';
 import { mixer, mix, type MixerAction, type MixerState } from './mixer';
 import { lights, lanes } from './input-display';
-import { recordedHealth } from './skin-hud';
 import { sample } from './model';
 
 export const titles = {
@@ -55,13 +54,16 @@ function inputs(p: Player) {
       time = i ? p.secondTime : p.time;
     if (!map || !r) return [];
     const f = sample(r, time);
+    const hud = p.hudFor(r, time);
     return [
       {
         player: r.player,
         letter: i ? p.secondId : 'A',
         auto: r.auto,
         time,
-        hp: recordedHealth(r, time),
+        pp: hud.pp,
+        ur: hud.ur,
+        hp: f ? hud.hp : undefined,
         x: f && (r.mode === 0 || r.mode === 2) ? Math.round(f[1]) : undefined,
         y: f && r.mode === 0 ? Math.round(f[2]) : undefined,
         catch: r.mode === 2,
@@ -177,6 +179,7 @@ export class Panels {
             p.layout,
             p.hideSecond,
             p.compactTimeline,
+            p.hudRevision,
             p.skin,
             p.inputs.order,
             p.inputs.layout,
