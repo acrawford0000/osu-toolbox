@@ -2,6 +2,14 @@
 
 Run from the repository root after installing project dependencies. Use the smallest command that answers the question. The tools share the working checkout. Keep browser runs and builds sequential. Outputs in `.toolbox-work/` are local and ignored. Keep logs, benchmarks and captures private unless reviewed for disclosure.
 
+## Token usage
+
+Run `python tooling/usage.py` from the main Codex chat. It reads local session counters using `CODEX_THREAD_ID` and `CODEX_HOME` (default `~/.codex`). The main agent records the current turn and descendant work since that turn started. Run it again before delivery. The last response is still in progress when the command runs, so the next run reconciles partial turns, even across chats. Repeated runs update the same turn IDs. Use `--backfill` only for a thread devoted entirely to Toolbox.
+
+The machine-wide default is `~/Documents/Codex/Codex-usage`. To reuse an existing local collection, put its absolute directory path on one line in `~/Documents/Codex/.osu-toolbox-usage`. An explicit `OSU_TOOLBOX_USAGE_DIR` takes precedence. Keep the collection outside version control. The command preserves the foundation collector's `tracked.json` and `usage.csv` formats. Use a single writer command across checkouts. Avoid running the older collector concurrently.
+
+The ledger records turn IDs, role labels, timing, model, effort, token counters and tool output sizes. It excludes messages, tool contents and internal approval reviews. Cached input is already included in input, and reasoning is included in output. Totals describe local activity and cannot determine subscription charges. If session logs are unavailable, keep prior records and flag the gap.
+
 ## Find and review
 
 | When                           | Command                                        | Result                                                                                                                                             |

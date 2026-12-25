@@ -1,5 +1,9 @@
 # Working in osu-toolbox
 
+## Track token usage for every task
+
+The main agent runs `python tooling/usage.py` at task start, after resuming, and once more after all delegated work and checks, just before replying. This includes reviews and small fixes. The command updates the [shared local benchmark collection](docs/development-tools.md#token-usage) for the current turn and all spawned agents, including reused reviewers. Subagents do not run it. Keep one collection across chats and checkouts. Never commit session data or create a per-chat ledger. If tracking fails, retry once, continue the task and report the gap.
+
 ## Route by risk
 
 The main agent owns delivery. Respect scope and research limits. Reassess when risk changes.
