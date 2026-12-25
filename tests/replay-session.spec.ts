@@ -171,6 +171,11 @@ for (const [host, url] of [
       const errors: string[] = [];
       context.on('weberror', (e) => errors.push(e.error().message));
       await installReplays(page);
+      await page.addInitScript(() => {
+        if (localStorage.getItem('replay.skin.0') !== null) return;
+        for (const [mode, skin] of ['1', '2', '0', '3'].entries())
+          localStorage.setItem('replay.skin.' + mode, JSON.stringify(skin));
+      });
       await page.goto(url);
       await button(page, 'Open replay').click();
       await button(page, 'Linked windows').click();
@@ -228,10 +233,19 @@ for (const [host, url] of [
       await expect(drums).toHaveText(['Rim L', 'Don L', 'Don R', 'Rim R']);
       expect(context.pages()).toHaveLength(2);
       await button(grid, 'Grid options').click();
+      await expect(button(grid, 'Skin for A')).toHaveText('Minimal');
+      await expect(button(grid, 'Skin for B')).toHaveText('Sunset');
+      await expect(button(grid, 'Skin for C')).toHaveText('Toolbox Default');
+      await expect(button(grid, 'Skin for D')).toHaveText('Mint');
       await button(grid, 'Skin for B').click();
       await button(grid, 'Mint').click();
       await expect(button(grid, 'Skin for B')).toHaveText('Mint');
       await expect(button(grid, 'Skin for C')).not.toHaveText('Mint');
+      expect(
+        await page.evaluate(() =>
+          [0, 1, 2, 3].map((m) => localStorage.getItem('replay.skin.' + m)),
+        ),
+      ).toEqual(['"1"', '"3"', '"0"', '"3"']);
       await grid.getByLabel('Input colors', { exact: true }).selectOption('mode');
       await grid.getByLabel('Input timeline', { exact: true }).click();
       const lanes = grid.getByRole('group', { name: 'Inputs · 4 seconds', exact: true });
@@ -275,7 +289,28 @@ for (const [host, url] of [
       await grid.mouse.up();
       await expect.poll(async () => (await panel.boundingBox())?.x).toBeGreaterThan(450);
       expect((await other.boundingBox())!.x).toBeCloseTo(before.x);
+      // Anchors are relative to the game views, excluding any letterboxing.
+      async function anchor() {
+        const field = (await grid.getByRole('group', { name: 'Game views' }).boundingBox())!;
+        const box = (await panel.boundingBox())!;
+        return [
+          (box.x - field.x) / (field.width - box.width),
+          (box.y - field.y) / (field.height - box.height),
+        ];
+      }
+      const normal = await anchor();
+      await grid.evaluate(() =>
+        document.documentElement.setAttribute('data-window-fullscreen', ''),
+      );
+      await grid.setViewportSize({ width: 1440, height: 1000 });
+      await expect
+        .poll(async () => (await anchor()).every((v, i) => Math.abs(v - normal[i]!) < 0.01))
+        .toBe(true);
+      await grid.evaluate(() => document.documentElement.removeAttribute('data-window-fullscreen'));
       await grid.setViewportSize({ width: 800, height: 600 });
+      await expect
+        .poll(async () => (await anchor()).every((v, i) => Math.abs(v - normal[i]!) < 0.01))
+        .toBe(true);
       await expect(panel).toBeInViewport({ ratio: 0.99 });
       await grid.getByLabel('Grid layout', { exact: true }).selectOption('2');
       await geometry(2);

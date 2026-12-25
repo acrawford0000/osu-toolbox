@@ -39,10 +39,12 @@
   let {
     view,
     session,
+    navigate,
     play,
   }: {
     view: Workspace;
     session: LibrarySession;
+    navigate: (section: 'scores') => void;
     play: (score: Score) => Promise<boolean>;
   } = $props();
   // The shared player can discover new sources or refresh collections while
@@ -164,7 +166,7 @@
             </Button>
           </Layout>
         {/if}
-        <Button variant="outline" onclick={() => view.sectionTo('scores', view.section === 'map')}>
+        <Button variant="outline" onclick={() => navigate('scores')}>
           <Icon name="ArrowLeft" />Back to scores
         </Button>
       </Layout>

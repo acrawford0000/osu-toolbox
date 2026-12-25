@@ -1,5 +1,5 @@
 //! Import original public recordings only. The game owns its Realm and file store.
-use crate::{Client, Destination, Profile, replay_actions};
+use crate::{Client, Profile, replay_actions};
 use std::{
     fs,
     io::Write,
@@ -22,9 +22,21 @@ fn closed() -> Result<(), String> {
     system.refresh_processes_specifics(
         sysinfo::ProcessesToUpdate::All,
         true,
-        sysinfo::ProcessRefreshKind::nothing(),
+        sysinfo::ProcessRefreshKind::nothing().with_exe(sysinfo::UpdateKind::Always),
     );
     if system.processes().values().any(|p| {
+        if let Some(base) =
+            std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("osulazer"))
+            && let Some(exe) = p.exe()
+            && let Some(parent) = exe.parent()
+            && (parent == base
+                || (parent.parent() == Some(&base)
+                    && parent
+                        .file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with("app-"))))
+        {
+            return false;
+        }
         matches!(
             p.name().to_string_lossy().to_ascii_lowercase().as_str(),
             "osu!.exe" | "osu!" | "osu" | "osu.exe"
@@ -65,6 +77,17 @@ fn install_checked(
     bytes: &[u8],
     check: impl Fn() -> Result<(), String>,
     batch: &mut Option<Snapshot>,
+) -> Result<String, String> {
+    install_with_map(root, backups, bytes, check, batch, || Ok(()))
+}
+#[cfg(windows)]
+fn install_with_map(
+    root: &Path,
+    backups: &Path,
+    bytes: &[u8],
+    check: impl Fn() -> Result<(), String>,
+    batch: &mut Option<Snapshot>,
+    map: impl FnOnce() -> Result<(), String>,
 ) -> Result<String, String> {
     use std::io::Read;
     check()?;
@@ -128,6 +151,8 @@ fn install_checked(
         return Err("A different replay is already stored at this timestamp.".into());
     }
     if new.is_none() && exists {
+        check()?;
+        map()?;
         return Ok("Already installed in stable".into());
     }
 
@@ -160,6 +185,9 @@ fn install_checked(
     drop(old);
     let replacement = new.as_deref().map(|b| stage(root, b)).transpose()?;
     let replay = stage(&dir, bytes)?;
+    check()?;
+    current()?;
+    map()?;
     check()?;
     current()?;
     // Keep the database locked while publishing the replay. A failed database rename
@@ -221,12 +249,19 @@ pub struct ImportGrant {
     kind: String,
     game: PathBuf,
     identity: same_file::Handle,
+    media: PathBuf,
+    media_identity: same_file::Handle,
     launcher: Option<PathBuf>,
     #[cfg(windows)]
     backup: std::sync::Mutex<Option<Snapshot>>,
 }
 
 impl ImportGrant {
+    /// Identify the client for destination ordering.
+    #[must_use]
+    pub fn is_stable(&self) -> bool {
+        self.kind == "stable"
+    }
     /// True when the active game requires a native launcher choice.
     #[must_use]
     pub fn needs_launcher(&self) -> bool {
@@ -298,7 +333,18 @@ impl Profile {
             _ => return Err(UNSAFE.into()),
         };
         let identity = same_file::Handle::from_path(&game).map_err(|_| UNSAFE)?;
+        let media = if source.kind == "stable" {
+            source
+                .songs
+                .map(PathBuf::from)
+                .unwrap_or_else(|| game.join("Songs"))
+        } else {
+            game.join("files")
+        };
+        let media = media.canonicalize().map_err(|_| UNSAFE)?;
         Ok(ImportGrant {
+            media_identity: same_file::Handle::from_path(&media).map_err(|_| UNSAFE)?,
+            media,
             target: target.to_owned(),
             kind: source.kind,
             game,
@@ -308,77 +354,9 @@ impl Profile {
             backup: std::sync::Mutex::default(),
         })
     }
-    /// Import a verified public play using a registered stable installation or
-    /// the configured lazer launcher. Lazer completes the handoff asynchronously.
-    ///
-    /// # Errors
-    /// Refuses missing grants, incompatible recordings and unavailable launchers.
-    pub fn import_public(&self, id: &str, grant: &ImportGrant) -> Result<String, String> {
-        if id
-            .parse::<u64>()
-            .ok()
-            .is_none_or(|n| n == 0 || n.to_string() != id)
-        {
-            return Err("Invalid score ID.".into());
-        }
-        let root = self.path.parent().ok_or(UNSAFE)?;
-        if id.len() > 19 || !osu_media::pinned_directory(root) {
-            return Err(UNSAFE.into());
-        }
-        let bytes = self
-            .online
-            .load_key(&format!("scores/{id}"), true)
-            .map_err(|e| e.to_string())?;
-        let _writer = self.writer().map_err(|_| BUSY)?;
-        self.sync_folders_locked().map_err(|_| UNSAFE)?;
-        let mut current = self.import_destination(&grant.target)?;
-        if current.needs_launcher() {
-            current.choose_launcher(grant.launcher.as_deref().ok_or(UNSAFE)?)?;
-        }
-        if current.identity != grant.identity
-            || current.kind != grant.kind
-            || current.launcher != grant.launcher
-        {
-            return Err(UNSAFE.into());
-        }
-        if current.kind == "stable" {
-            #[cfg(windows)]
-            {
-                let mut backup = grant.backup.try_lock().map_err(|_| BUSY)?;
-                return install_checked(
-                    &current.game,
-                    &root.join("score-backups"),
-                    &bytes,
-                    closed,
-                    &mut backup,
-                );
-            }
-            #[cfg(not(windows))]
-            return Err(UNSAFE.into());
-        }
-        let mut settings =
-            replay_actions::read_settings(&self.music_reader().map_err(|_| UNSAFE)?)?;
-        settings.set_launcher(Client::Lazer, current.launcher);
-        let inbox = root.join("lazer-imports");
-        fs::create_dir_all(&inbox).map_err(|_| WRITE)?;
-        if !osu_media::pinned_directory(&inbox) {
-            return Err(UNSAFE.into());
-        }
-        let file = inbox.join(format!("score-{id}.osr"));
-        if !file.try_exists().map_err(|_| WRITE)? {
-            stage(&inbox, &bytes)?
-                .persist_noclobber(&file)
-                .map_err(|_| WRITE)?;
-        }
-        if osu_media::read_file(&file, osu_replay::MAX_REPLAY_BYTES).map_err(|_| WRITE)? != bytes {
-            return Err(UNSAFE.into());
-        }
-        self.exports.record_export(&file);
-        self.exports
-            .open_with(&settings, Destination::Lazer, &file)?;
-        Ok("Sent to lazer · check the import in-game".into())
-    }
 }
+mod automatic;
+pub use automatic::PreparedPlay;
 
 #[cfg(all(test, windows))]
 mod tests {
@@ -454,6 +432,25 @@ mod tests {
         assert_eq!(fs::read(batch.unwrap().backup).unwrap(), original);
     }
 
+    #[test]
+    fn failed_chart_install_preserves_scores_and_verified_backup() {
+        let (_home, root, backup, original, play) = setup();
+        let result = install_with_map(
+            &root,
+            &backup,
+            &play,
+            || Ok(()),
+            &mut None,
+            || {
+                let saved = backup.join(format!("scores-{:x}.db", md5::compute(&original)));
+                assert_eq!(fs::read(saved).unwrap(), original);
+                Err("chart unavailable".into())
+            },
+        );
+        assert_eq!(result.unwrap_err(), "chart unavailable");
+        assert_eq!(fs::read(root.join("scores.db")).unwrap(), original);
+        assert_eq!(fs::read_dir(root.join("Data/r")).unwrap().count(), 0);
+    }
     #[test]
     fn stale_database_and_failed_commit_leave_no_new_replay() {
         use std::cell::Cell;

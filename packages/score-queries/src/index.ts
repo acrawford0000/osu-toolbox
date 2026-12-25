@@ -4,6 +4,11 @@ export type { ScoreMapData } from './atlas-types.ts';
 export type { ScoreMapFilters } from './mapQueries.ts';
 export { patternLabel, tagLabel, type PatternCount, type PatternEntry } from './patterns.ts';
 export * from './model.ts';
+export {
+  numericSearchValue,
+  setNumericSearchValue,
+  validNumericSearchValue,
+} from './searchText.ts';
 export * from './async.ts';
 export * from './replayQueue.ts';
 export * from './table-copy.ts';

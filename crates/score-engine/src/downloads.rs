@@ -1,5 +1,7 @@
 //! Persistent missing-map recovery with concurrent downloads and one installation writer.
 use crate::{library::Score, sources};
+mod chart;
+pub(crate) use chart::{fetch_set, install_set, pack_chart};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -372,15 +374,54 @@ fn install(
     requested: &[String],
     ctl: &Controller,
 ) -> Result<HashSet<String>, String> {
-    let archive = osu_media::open_file(archive).map_err(|e| e.to_string())?;
-    if archive.metadata().map_err(|e| e.to_string())?.len() > MAX_ARCHIVE {
-        return Err("Archive exceeds the 300 MiB installation limit".into());
-    }
+    publish(c, root, set, Install::Batch { archive, requested }, ctl)
+}
+
+#[derive(Clone, Copy)]
+enum Install<'a> {
+    Batch {
+        archive: &'a Path,
+        requested: &'a [String],
+    },
+    Exact {
+        hash: &'a str,
+        bytes: &'a [u8],
+    },
+}
+
+// Explicit replay imports share staging, parsing, revision indexing and rollback
+// with recovery. Their chart-only result must not replace a full batch manifest.
+fn publish(
+    c: &mut Connection,
+    root: &Path,
+    set: i64,
+    purpose: Install<'_>,
+    ctl: &Controller,
+) -> Result<HashSet<String>, String> {
+    let root_handle = same_file::Handle::from_path(root).map_err(|_| chart::STORAGE)?;
     let stage = tempfile::Builder::new()
         .prefix(".score-explorer-")
         .tempdir_in(root)
         .map_err(|e| e.to_string())?;
-    let maps = extract(archive, stage.path(), ctl)?;
+    let maps = match purpose {
+        Install::Batch { archive, .. } => {
+            let archive = osu_media::open_file(archive).map_err(|e| e.to_string())?;
+            if archive.metadata().map_err(|e| e.to_string())?.len() > MAX_ARCHIVE {
+                return Err("Archive exceeds the 300 MiB installation limit".into());
+            }
+            extract(archive, stage.path(), ctl)?
+        }
+        Install::Exact { bytes, .. } => {
+            use std::io::Write;
+            let name = PathBuf::from(chart::NAME);
+            let mut file =
+                File::create_new(stage.path().join(&name)).map_err(|_| chart::STORAGE)?;
+            file.write_all(bytes)
+                .and_then(|()| file.sync_all())
+                .map_err(|_| chart::STORAGE)?;
+            vec![name]
+        }
+    };
     // Keep existing folders and custom revisions intact.
     let mut dest = root.join(format!("{set} Score Explorer"));
     let mut suffix = 1;
@@ -398,36 +439,50 @@ fn install(
     })?;
     // A legitimate set can lack a historical revision. Report mismatch separately
     // from a corrupt archive, without publishing anything or committing any rows.
-    if !requested.iter().any(|hash| hashes.contains(hash)) {
-        return Ok(HashSet::new());
-    }
-    for hash in requested {
-        if hashes.contains(hash) {
-            job(&tx, root, hash, "installed", "")?;
-        } else {
-            job(
-                &tx,
-                root,
-                hash,
-                "mismatch",
-                "Mirror archive does not contain this historical revision",
-            )?;
+    match purpose {
+        Install::Exact { hash: expected, .. } => {
+            if hashes.len() != 1 || !hashes.contains(expected) {
+                return Err(chart::MISMATCH.into());
+            }
+        }
+        Install::Batch { requested, .. } => {
+            if !requested.iter().any(|hash| hashes.contains(hash)) {
+                return Ok(HashSet::new());
+            }
+            for hash in requested {
+                if hashes.contains(hash) {
+                    job(&tx, root, hash, "installed", "")?;
+                } else {
+                    job(
+                        &tx,
+                        root,
+                        hash,
+                        "mismatch",
+                        "Mirror archive does not contain this historical revision",
+                    )?;
+                }
+            }
+            tx.execute(
+                "INSERT OR REPLACE INTO download_installs VALUES(?1,?2,?3)",
+                params![
+                    root.to_string_lossy(),
+                    set,
+                    serde_json::to_string(&files).map_err(|e| e.to_string())?
+                ],
+            )
+            .map_err(|e| e.to_string())?;
         }
     }
-    tx.execute(
-        "INSERT OR REPLACE INTO download_installs VALUES(?1,?2,?3)",
-        params![
-            root.to_string_lossy(),
-            set,
-            serde_json::to_string(&files).map_err(|e| e.to_string())?
-        ],
-    )
-    .map_err(|e| e.to_string())?;
     if ctl.pause.load(Ordering::Acquire) {
         return Err("Paused".into());
     }
     // Repair may take time. Refuse a destination claimed during that work, including
     // dangling symlinks, which would be invisible to Path::try_exists.
+    if !osu_media::pinned_directory(root)
+        || same_file::Handle::from_path(root).map_err(|_| chart::STORAGE)? != root_handle
+    {
+        return Err("The registered folder changed. Confirm the destination again.".into());
+    }
     if !matches!(dest.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
         return Err("The installation destination changed. Retry the download.".into());
     }

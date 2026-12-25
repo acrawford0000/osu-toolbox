@@ -242,12 +242,14 @@ export const downloader: Downloader | undefined = isTauri()
   ? {
       scores: (username, mode, category, offset) =>
         invoke('downloader_scores', { username, mode, category, offset }),
-      authorize: (target, count) => invoke('downloader_authorize', { target, count }),
+      authorize: (target, count, secondary) =>
+        invoke('downloader_authorize', { target, count, secondary }),
       install: (target, id) => invoke('downloader_import', { target, id }),
-      refresh: async () => {
+      refresh: async (recovered) => {
         const result = await invoke<ScanReport>('score_update', { maintenance: false });
         if (result?.errors.length) throw Error('Check scan errors in Score Explorer.');
         window.dispatchEvent(new Event('toolbox-scores-updated'));
+        if (recovered) await invoke('beatmap_refresh');
       },
       folder: () => invoke('downloader_folder'),
       save: (token, id) => invoke('downloader_save', { token, id }),

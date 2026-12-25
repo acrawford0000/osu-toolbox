@@ -2,13 +2,14 @@ import { dateValue } from './comparison.ts';
 import {
   attemptKey,
   matchesPlayer,
+  parseScoreSearch,
   playerKey,
   scoreMods,
   type PlayerChoice,
   type Score,
 } from './model.ts';
 import { tagLabel, type PatternEntry, type PatternIndex } from './patterns.ts';
-import { modConfiguration, searchableScore, searchTerms } from './searchText.ts';
+import { modConfiguration, searchableScore } from './searchText.ts';
 
 export type ScoreMapFilters = {
   search: string;
@@ -108,11 +109,13 @@ export class ScoreMapIndex {
 
   matches(filters: ScoreMapFilters, patterns?: PatternIndex): Uint32Array {
     const { search, player, mode, estimated, source, tag, result } = filters;
-    const terms = searchTerms(search);
-    if (!terms.length && !player && !mode && !source && !tag && !result) return this.newest.slice();
+    const { terms, numeric } = parseScoreSearch(search);
+    if (!terms.length && !numeric.length && !player && !mode && !source && !tag && !result)
+      return this.newest.slice();
     const tags = patterns && (tag || terms.length) ? this.tagsFor(patterns) : undefined;
     return this.newest.filter((index) => {
       const score = this.scores[index]!;
+      if (!numeric.every((match) => match(score))) return false;
       if (mode && score.mode !== Number(mode)) return false;
       if (player && !matchesPlayer(score, player)) return false;
       if (

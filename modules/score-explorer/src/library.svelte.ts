@@ -94,11 +94,11 @@ export class LibrarySession {
     if (this.current?.kind === 'managed') await this.poll();
     else if (!this.current) await this.start();
   }
-  async focus() {
+  async focus(top = 0) {
     await tick();
     if (this.disposed || !this.isVisible()) return;
-    document.getElementById('main')?.focus();
-    window.scrollTo(0, 0);
+    document.getElementById('main')?.focus({ preventScroll: true });
+    window.scrollTo(0, top);
   }
   private async run(title: string, task: () => Promise<void>, retry?: () => Promise<void>) {
     if (this.busy) return;
@@ -157,6 +157,7 @@ export class LibrarySession {
         next.size = old.size;
         next.table = old.table;
         next.section = old.section;
+        next.progressReturn = old.progressReturn;
         next.compareSize = old.compareSize;
         next.retrySize = old.retrySize;
         next.compareList = old.compareList;

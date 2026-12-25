@@ -296,6 +296,13 @@ impl Service {
     }
 
     pub(super) fn load_key(&self, key: &str, export: bool) -> Result<Vec<u8>, ReplayDownloadError> {
+        self.public_recording(key, export).map(|(bytes, _)| bytes)
+    }
+    pub(super) fn public_recording(
+        &self,
+        key: &str,
+        export: bool,
+    ) -> Result<(Vec<u8>, Option<u32>), ReplayDownloadError> {
         // OsuApi rejects all but the five score namespaces before contacting the server.
         let response = self.api.score(key).map_err(|e| match e {
             osu_api::Error::InvalidRequest => ReplayDownloadError::InvalidLink,
@@ -349,7 +356,12 @@ impl Service {
         ) {
             return Err(ReplayDownloadError::Mismatch);
         }
-        Ok(bytes)
+        let set = value["beatmap"]["beatmapset_id"]
+            .as_u64()
+            .or_else(|| value["beatmapset"]["id"].as_u64())
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n > 0);
+        Ok((bytes, set))
     }
 
     fn for_play(&self, rows: &[Score]) -> Result<Vec<u8>, ReplayDownloadError> {

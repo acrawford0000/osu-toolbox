@@ -93,6 +93,73 @@ async function narrow(page: Page, width: number) {
 }
 for (const host of ['toolbox', 'standalone'] as const) {
   test(
+    host + ' · Progression returns to the filtered score page and selection',
+    async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 800 });
+      await start(page, host);
+      await button(page, 'Try sample').click();
+      const size = page.getByLabel('Scores per page');
+      await size.selectOption('12');
+      const search = page.getByRole('searchbox', { name: 'Search scores' });
+      await search.fill('stars>3');
+      await expect(page.getByText(/1–12 of 73/)).toBeVisible();
+      await button(page, 'Next page').click();
+      await expect(page.getByText(/13–24 of 73/)).toBeVisible();
+      const card = page.getByRole('button', { name: /^Inspect / }).nth(9);
+      await card.click();
+      await page.keyboard.press('Escape');
+      await expect(card).toBeFocused();
+      const selected = await card.getAttribute('id');
+      const top = await page.evaluate(() => window.scrollY);
+      expect(top).toBeGreaterThan(0);
+      await button(page, 'Progression').click();
+      await page.getByLabel('Mode', { exact: true }).selectOption('1');
+      await button(page, 'Back to scores').click();
+      await expect(page.getByText(/13–24 of 73/)).toBeVisible();
+      await expect(search).toHaveValue('stars>3');
+      await expect(size).toHaveValue('12');
+      await expect(page.getByLabel('Mode', { exact: true })).toHaveValue('0');
+      await expect(card).toHaveAttribute('id', selected!);
+      await expect(card).toHaveAttribute('aria-pressed', 'true');
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(top);
+
+      await page.getByRole('button', { name: /^Explore scores/ }).click();
+      await expect(page.getByText(/1–12 of /)).toBeVisible();
+      await button(page, 'Next page').click();
+      await expect(page.getByText(/13–24 of /)).toBeVisible();
+      await button(page, 'Progression').click();
+      await page.getByRole('button', { name: /^Explore scores/ }).click();
+      await expect(page.getByText(/13–24 of /)).toBeVisible();
+      await search.fill('glow pp>300');
+      await expect(page.getByText(/1–1 of 1/)).toBeVisible();
+    },
+  );
+
+  test(host + ' · search comparisons and difficulty fields stay in sync', async ({ page }) => {
+    await start(page, host);
+    await button(page, 'Try sample').click();
+    const search = page.getByRole('searchbox', { name: 'Search scores' });
+    await search.fill('glow stars>5 od=9 ar=10');
+    await expect(page.getByRole('article')).toHaveCount(1);
+    await expect(page.getByRole('article')).toContainText('Afterglow');
+    await button(page, 'Filters').click();
+    const filters = page.getByRole('dialog', { name: 'Filters' });
+    await expect(filters).toContainText('stars>5 od=9 ar=10');
+    const od = filters.getByLabel('Overall difficulty (OD)');
+    await expect(od).toHaveValue('=9');
+    await expect(filters.getByLabel('Approach rate (AR)')).toHaveValue('=10');
+    await od.fill('>');
+    await expect(od).toHaveAttribute('aria-invalid', 'true');
+    await od.fill('>9');
+    await expect(filters).toContainText('0 matching plays');
+    await od.clear();
+    await expect(filters).toContainText('1 matching play');
+    await button(page, 'Done').click();
+    await expect(search).toHaveValue('glow stars>5 ar=10');
+    await expect(page.getByRole('article')).toContainText('Afterglow');
+  });
+
+  test(
     host + ' · modal details preserve grid, paging, focus and attempt history',
     async ({ page }) => {
       await page.setViewportSize({ width: 1560, height: 970 });

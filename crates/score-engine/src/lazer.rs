@@ -10,7 +10,8 @@ use std::{
 };
 
 pub use osu_scores::LAZER_ROSU as ENGINE;
-const ADAPTER: &str = "realm-adapter-7";
+const ADAPTER: &str = "realm-adapter-8";
+const RECORD_VERSION: u8 = 4;
 fn same_inputs(saved: &str, current: &str) -> bool {
     let (Ok(mut old), Ok(mut new)) = (
         serde_json::from_str::<Value>(saved),
@@ -434,6 +435,7 @@ pub(crate) fn scan_into(
                 && inputs_match
                 && !map_modified
                 && let Some(old) = previous.as_ref()
+                && old.record_version == RECORD_VERSION
             {
                 if old.player != row.player
                     || old.player_id != row.player_id
@@ -505,7 +507,7 @@ pub(crate) fn scan_into(
                     0
                 },
                 calculation_version: ENGINE.into(),
-                record_version: 3,
+                record_version: RECORD_VERSION,
                 legacy_online_id: row.legacy_id.clone(),
                 replay_hash: None,
                 combo: row.combo,
@@ -518,6 +520,7 @@ pub(crate) fn scan_into(
                 fc: false,
                 ss: row.accuracy == 100.,
                 stars: None,
+                map_stats: None,
                 pp: None,
                 fc_pp: None,
                 source: "lazer".into(),
@@ -575,8 +578,10 @@ pub(crate) fn scan_into(
                             rosu_pp::Beatmap::from_bytes(&bytes).ok()
                         });
                     let mut diffs = HashMap::new();
+                    let stats = map.as_ref().and_then(library::MapStats::from_map);
                     let mut rows = Vec::with_capacity(attempts.len());
                     for (row, mut score, image) in attempts {
+                        score.map_stats = stats;
                         let mod_result = parsed_mods(row);
                         if let Err(e) = &mod_result {
                             score.status = e.clone();
@@ -1042,6 +1047,12 @@ mod tests {
             let stable = score("stable:a", "stable");
             let mut lazer = score("lazer:b", "lazer");
             lazer.title = "曲".into();
+            lazer.map_stats = Some(library::MapStats {
+                ar: 10.0,
+                od: 9.0,
+                cs: 4.0,
+                hp: 5.0,
+            });
             lazer.title_romanized = Some("Fixture".into());
             for s in [stable, lazer] {
                 c.execute(
@@ -1058,6 +1069,7 @@ mod tests {
         assert_eq!(l.merged_duplicates, 1);
         assert_eq!(l.scores[0].sources, vec!["lazer", "stable"]);
         assert_eq!(l.scores[0].title, "曲");
+        assert_eq!(l.scores[0].map_stats.unwrap().ar, 10.0);
         assert_eq!(l.scores[0].title_romanized.as_deref(), Some("Fixture"));
         {
             let c = library::db(&path).unwrap();

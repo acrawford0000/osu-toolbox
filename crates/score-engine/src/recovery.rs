@@ -94,6 +94,9 @@ pub(super) fn prepare(
             score.difficulty = meta.difficulty.clone();
             score.mapper = meta.mapper.clone();
             score.has_artwork |= image.is_some();
+            if let Some(map) = &map {
+                score.map_stats = library::MapStats::from_map(map);
+            }
             if score.pp.is_none() {
                 if let Some(map) = &map {
                     if score.source == "lazer" {

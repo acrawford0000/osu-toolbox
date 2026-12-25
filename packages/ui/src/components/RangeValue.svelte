@@ -15,22 +15,21 @@
     min?: number;
     max?: number;
     step?: number;
-    unit?: 'percent' | 'time' | 'frame';
+    unit?: 'percent' | 'time' | 'seconds' | 'frame';
     disabled?: boolean;
   } = $props();
 
   const percent = $derived(unit === 'percent');
-  const clock = $derived(unit === 'time');
+  const clock = $derived(unit === 'time' || unit === 'seconds');
   const factor = $derived(percent ? 100 : 1);
   const scale = (n: number) => Number((n * factor).toFixed(4));
   function format(ms: number) {
-    const n = Math.max(0, Math.round(ms));
+    const n = Math.max(0, unit === 'seconds' ? Math.floor(ms) : Math.round(ms));
     return (
       String(Math.floor(n / 60000)).padStart(2, '0') +
       ':' +
       String(Math.floor(n / 1000) % 60).padStart(2, '0') +
-      '.' +
-      String(n % 1000).padStart(3, '0')
+      (unit === 'seconds' ? '' : '.' + String(n % 1000).padStart(3, '0'))
     );
   }
   const text = $derived(clock ? format(value) : String(scale(value)));
@@ -57,10 +56,14 @@
   <input
     type={clock ? 'text' : 'number'}
     aria-label={label + (clock ? ' time' : percent ? ' percentage' : ' number')}
-    title={clock ? 'Type minutes:seconds.milliseconds or seconds' : label}
+    title={unit === 'seconds'
+      ? 'Type minutes:seconds or seconds'
+      : clock
+        ? 'Type minutes:seconds.milliseconds or seconds'
+        : label}
     class={[
       'h-7 min-w-0 rounded-md border border-input bg-field px-1 text-center text-foreground focus-visible:outline-2 focus-visible:outline-ring',
-      clock ? 'w-[11ch]' : 'w-[6.5ch]',
+      unit === 'seconds' ? 'w-[8ch]' : clock ? 'w-[11ch]' : 'w-[6.5ch]',
     ]}
     min={clock ? undefined : scale(min)}
     max={clock ? undefined : scale(max)}

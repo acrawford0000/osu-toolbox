@@ -90,6 +90,10 @@ The default HUD identifies the recorded stable or lazer format and labels emulat
 
 On desktop, **≈ pp** follows the calculated portion of the play. The [Rust calculator](../crates/osu-replay/src/performance.rs) checks the map again and uses gradual rosu-pp 4.0.1 with the replay's fixed speed, supported mods and scoring version. [Judgement summaries](../modules/replay-viewer/src/performance.ts) provide at most 4,096 prefixes per play. Seeking uses the last calculated prefix at or before that attempt's current time. The calculator applies to all four native modes. Auto, unsupported settings, unavailable maps or incomplete analysis can leave PP unavailable. A recorded final PP value, when present, appears separately. These offline calculations can differ from server PP.
 
+### Skins in a mixed-mode grid
+
+Choose a skin for each attempt in **Grid options**. New tracks restore the last choice for their own mode, including when you add a recording directly to an empty tile. Modes without a saved choice follow the main viewer. **Follow current skin** links the attempt to A for this session. A manual choice affects only that attempt and sets the default for the next recording in that mode. Another recording already on screen keeps its own choice. Up to four decoded mode preferences can stay in memory for the session.
+
 ## Player flags
 
 Open **Viewer options → Player flag**. Choose A or B when comparing. **Get flag from osu!** requests the numeric account's public profile and verifies its ID before saving the country. It needs no API key. Subsequent playback works offline. **Refresh from osu!** updates the cached country on success. A manual country or **Hidden** remains selected until you choose **Automatic**. No requests are made for a list of search results.

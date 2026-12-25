@@ -30,10 +30,11 @@ pub(crate) fn stamp(source: &GameSource) -> Option<String> {
     };
     // Include the importer identity so an upgrade rechecks old projections.
     Some(format!(
-        "{}|{stamp}|{:?}|{}",
+        "{}|{stamp}|{:?}|{}|{}",
         source.id(),
         source.songs,
-        library::ENGINE
+        library::ENGINE,
+        library::IMPORT_SCHEMA
     ))
 }
 

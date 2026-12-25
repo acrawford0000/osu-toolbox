@@ -257,7 +257,7 @@ fn launch_command(launcher: &Path, replay: &Path) -> Command {
     command
 }
 
-fn shell_path(path: PathBuf) -> PathBuf {
+pub(super) fn shell_path(path: PathBuf) -> PathBuf {
     #[cfg(windows)]
     if let Some(text) = path.to_str() {
         // Canonical paths from the export are extended Win32 paths. Windows
@@ -274,7 +274,11 @@ fn shell_path(path: PathBuf) -> PathBuf {
     path
 }
 
-fn launch_explicit(settings: &Launchers, client: Client, replay: &Path) -> Result<(), String> {
+pub(super) fn launch_explicit(
+    settings: &Launchers,
+    client: Client,
+    replay: &Path,
+) -> Result<(), String> {
     let launcher = settings.launcher(client).ok_or_else(|| {
         format!(
             "Choose an {} launcher in Library & settings first.",

@@ -11,7 +11,15 @@
     RangeField,
     Select,
   } from '@osu-toolbox/ui';
-  import { criteria, conflicts, defaultFilters, type Filters } from '@osu-toolbox/score-queries';
+  import {
+    criteria,
+    conflicts,
+    defaultFilters,
+    numericSearchValue,
+    setNumericSearchValue,
+    validNumericSearchValue,
+    type Filters,
+  } from '@osu-toolbox/score-queries';
   import { modes, presets, sortOptions, choices } from './play';
   import type { Workspace } from './workspace.svelte';
   let { view, search = $bindable(null) }: { view: Workspace; search?: HTMLInputElement | null } =
@@ -53,6 +61,18 @@
     criteria(f, presets.find((p) => p.value === f.preset)?.label ?? 'All plays'),
   );
   let source = $derived(f.includeLazer ? (f.includeStable ? 'all' : 'lazer') : 'stable');
+  const difficultyFields = [
+    ['ar', 'Approach rate (AR)'],
+    ['od', 'Overall difficulty (OD)'],
+    ['cs', 'Circle size (CS)'],
+    ['hp', 'HP drain (HP)'],
+  ] as const;
+  let drafts = $state<Record<string, string>>({});
+  function editDifficulty(key: string, value: string) {
+    drafts[key] = value;
+    if (validNumericSearchValue(value))
+      view.patch({ search: setNumericSearchValue(f.search, key, value) }, true);
+  }
   const limits = [
     ['minStars', 'Min stars'],
     ['maxStars', 'Max stars'],
@@ -70,6 +90,7 @@
     { value: 'lazer', label: 'lazer' },
   ];
   export async function reset() {
+    drafts = {};
     view.patch({ ...defaultFilters, mode: '' });
     await tick();
     search?.focus();
@@ -118,14 +139,17 @@
       () => open,
       (value) => {
         open = value;
-        if (value) void collections.list();
+        if (value) {
+          drafts = {};
+          void collections.list();
+        }
       }
     }
     variant="outline"
     wide
     title="Filters"
     icon="SlidersHorizontal"
-    description="Results update as you change each filter. Dates use UTC."
+    description="Combine words and filters in Search scores. Try stars>5 od=9 ar=10 or pp>=200 acc>=98 misses=0. Dates use UTC."
   >
     <Layout kind="grid">
       <Select
@@ -244,6 +268,25 @@
           () => f.hideCleared, (v) => setValue('hideCleared', v as Filters['hideCleared'])
         }
       />
+    </Layout>
+    <Note>
+      Enter a number or comparison like &gt;=8.5. These fields update Search scores. Plays with
+      missing difficulty values are skipped when you filter by them.
+    </Note>
+    <Layout kind="grid">
+      {#each difficultyFields as [key, label] (key)}
+        <Field
+          {label}
+          placeholder="Any"
+          error={validNumericSearchValue(drafts[key] ?? '')
+            ? undefined
+            : 'Enter a number or comparison, like >=8.5.'}
+          bind:value={
+            () => drafts[key] ?? numericSearchValue(f.search, key),
+            (value) => editDifficulty(key, value)
+          }
+        />
+      {/each}
     </Layout>
     <Layout kind="between">
       <Note live>

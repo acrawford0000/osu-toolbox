@@ -6,6 +6,8 @@
 - [x] Download one, selected or all available replays with deduplication, progress, cancellation and retry through the shared osu! connection.
 - [x] Open a score in Replay Viewer. Resolve the exact map across stable and lazer, offer recovery for missing maps and restore the player list on return. Test both hosts.
 
+- [x] Save & watch with one native confirmation, exact chart recovery, game imports and an incremental score refresh.
+
 ## High priority — automatic and incremental score updates
 
 - [x] Run an incremental scan in the background on startup and when returning from osu!. Keep the UI responsive and prevent overlapping scans.
@@ -143,6 +145,8 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [ ] Evaluate Collection Manager `.osdb` import/export for sharing and recovery, preserving missing maps and original membership order.
 
 ## Planned apps
+
+- [ ] **Lyrics to Storyboard Generator** — Turn timed lyrics into an osu! storyboard.
 
 - [x] **Beatmap Explorer** — Browse installed difficulties on the full map with an on-demand inspector. Includes unplayed and untagged maps. [Design and Windows measurements](docs/beatmap-explorer.md).
 - [x] Show revision-specific map settings and lazer no-mod SS PP on demand in [difficulty details](docs/beatmap-catalog.md#using-it-from-another-app).

@@ -50,6 +50,7 @@ fn main() -> tauri::Result<()> {
                 score_bridge::managed::downloader::downloader_save,
                 score_bridge::managed::downloader::downloader_map,
                 score_bridge::managed::score_update,
+                score_bridge::managed::atlas::beatmap_refresh,
                 score_bridge::managed::score_sources,
                 score_bridge::managed::score_add_source,
                 score_bridge::managed::score_detect_sources,

@@ -1,7 +1,7 @@
 // Adapted from osu! Score Explorer d4c00c2 (GPL-3.0-only). See THIRD_PARTY_NOTICES.md.
 import { collectionMatch, type CollectionFilter, type CollectionIndex } from './collection.ts';
 import type { PatternFilter, PatternIndex } from './patterns.ts';
-import { searchableScore, searchTerms } from './searchText.ts';
+import { searchableScore, scoreSearch } from './searchText.ts';
 
 export type Score = {
   playerId?: number | null;
@@ -35,6 +35,7 @@ export type Score = {
   fc: boolean;
   ss: boolean;
   stars: number | null;
+  mapStats?: { ar: number; od: number; cs: number; hp: number };
   pp: number | null;
   fcPp: number | null;
   source: 'stable' | 'lazer';
@@ -361,6 +362,28 @@ function inRange(value: number | null, min: number | null, max: number | null) {
     (value !== null && (min == null || value >= min) && (max == null || value <= max))
   );
 }
+const numericFields = new Map<string, (score: Score) => number | null | undefined>([
+  ['stars', (s) => s.stars],
+  ['star', (s) => s.stars],
+  ['sr', (s) => s.stars],
+  ['ar', (s) => s.mapStats?.ar],
+  ['od', (s) => s.mapStats?.od],
+  ['cs', (s) => s.mapStats?.cs],
+  ['hp', (s) => s.mapStats?.hp],
+  ['pp', (s) => s.pp],
+  ['accuracy', (s) => s.accuracy],
+  ['acc', (s) => s.accuracy],
+  ['misses', (s) => s.misses],
+  ['miss', (s) => s.misses],
+  ['non300', non300],
+  ['combo', (s) => s.combo],
+  ['score', (s) => s.rawScore],
+]);
+
+export function parseScoreSearch(search: string) {
+  return scoreSearch(search, numericFields);
+}
+
 export function filterScores(
   scores: Score[],
   f: Filters,
@@ -369,7 +392,7 @@ export function filterScores(
 ): Score[] {
   const matches = collectionMatch(f.collection, collection);
   if (f.pattern && !patterns) throw new Error('Gameplay tags are unavailable.');
-  const terms = searchTerms(f.search);
+  const { terms, numeric } = parseScoreSearch(f.search);
   const want = f.mod.match(/.{1,2}/g)?.map(canonicalName) ?? [];
   const cleared = new Map<string, number>();
   if (f.hideCleared)
@@ -390,6 +413,7 @@ export function filterScores(
       if (!entry || (entry.source === 'estimated' && !f.pattern.estimated)) return false;
       if (!entry.tags.includes(f.pattern.tag)) return false;
     }
+    if (!numeric.every((match) => match(s))) return false;
     if (terms.length) {
       const haystack = scoreSearchText(s);
       if (!terms.every((term) => haystack.includes(term))) return false;

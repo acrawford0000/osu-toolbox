@@ -1,4 +1,5 @@
 import { Grids } from './grid.svelte';
+import { builtins } from './skin';
 import { untrack } from 'svelte';
 import { alignment, type Alignment } from './alignment';
 import type { Linked, Slot } from './linked.svelte';
@@ -55,12 +56,20 @@ export class Session {
   ) {
     this.grids = new Grids(links);
     if (!enabled) return;
-    $effect(() => {
-      void this.tracks;
-      void this.grids.windows;
-      untrack(() => this.grids.prune());
-    });
     const p = links.p;
+    const initialized = new WeakSet<Track['replay']>();
+    $effect(() => {
+      const tracks = this.tracks;
+      void this.grids.windows;
+      untrack(() => {
+        this.grids.prune();
+        for (const t of tracks) {
+          if (initialized.has(t.replay)) continue;
+          initialized.add(t.replay);
+          if (t.id !== 'A' && t.source === 'main' && !t.skin) void this.restoreSkin(t);
+        }
+      });
+    });
     p.onCompare = (track) => this.accept(track);
     p.onReset = () => this.reset();
     p.onSwap = (shift) => {
@@ -115,7 +124,9 @@ export class Session {
         shift: 0,
         color: p.colors[0],
         skin: p.skin,
-        source: p.skin.installed?.id ?? 'builtin:' + p.skinId,
+        source:
+          p.skin.installed?.id ??
+          (Number(p.skinId) < builtins.length ? 'builtin:' + p.skinId : 'archive:' + p.replay.mode),
         background: p.background,
       };
   });
@@ -259,14 +270,15 @@ export class Session {
     const target = p.searchB ? this.route(data.replay.mode) : 'A';
     const id = p.searchB ? this.target : (this.secondary?.id ?? this.next);
     const old = this.find(id);
+    const sameMode = old?.replay.mode === data.replay.mode;
     const t: Track = {
       ...data,
       id,
       color:
         old?.color ??
         (id === 'B' ? p.colors[1] : palette[(id.charCodeAt(0) - 65) % palette.length]!),
-      skin: old?.skin,
-      source: old?.source ?? 'main',
+      skin: sameMode ? old.skin : undefined,
+      source: sameMode ? old.source : 'main',
     };
     const fail = (reason: string) => {
       p.problem = reason;
@@ -421,6 +433,29 @@ export class Session {
     }
     this.focus = 'A';
   }
+  private async restoreSkin(t: Track) {
+    const req = ++this.serial;
+    this.work.set(t.id, req);
+    try {
+      const skin = await this.p.modeSkin(t.replay.mode);
+      const current = this.find(t.id);
+      if (
+        !skin ||
+        this.work.get(t.id) !== req ||
+        current?.replay !== t.replay ||
+        current.source !== 'main' ||
+        current.skin
+      )
+        return;
+      const index = builtins.indexOf(skin);
+      const source =
+        skin.installed?.id ?? (index < 0 ? 'archive:' + t.replay.mode : 'builtin:' + index);
+      this.applySkin(current, source, skin, true);
+    } catch (e) {
+      if (this.work.get(t.id) === req && this.find(t.id)?.replay === t.replay)
+        this.p.problem = message(e);
+    }
+  }
   async choose(t: Track, source: string, fromGrid = false) {
     if (!this.links.choices.some((c) => c.value === source)) return;
     const req = ++this.serial;
@@ -428,7 +463,14 @@ export class Session {
     try {
       if (t.id === 'A') {
         if (source.startsWith('builtin:')) this.p.selectSkin(source.slice(8));
-        else {
+        else if (source.startsWith('archive:')) {
+          const skin = await this.links.resolveSkin(source);
+          if (skin && this.primary?.replay === t.replay && this.work.get(t.id) === req) {
+            this.p.skins = [...builtins, skin];
+            this.p.selectSkin(String(builtins.length));
+            this.p.rememberSkin(t.replay.mode, source, skin);
+          }
+        } else {
           const skin = this.links.installed.find((s) => s.id === source);
           if (skin) await this.p.importSkin(() => this.links.viewer.installedSkin(skin.id), skin);
         }
@@ -436,23 +478,27 @@ export class Session {
       }
       const skin = await this.links.resolveSkin(source);
       if (this.work.get(t.id) !== req || this.find(t.id)?.replay !== t.replay) return;
-      const room = this.room(t.id);
-      if (room || this.grids.isExtra(t)) {
-        t.source = source;
-        t.skin = skin;
-        if (room?.pair.first === t) {
-          room.source = source;
-          room.skin = skin;
-        }
-      } else {
-        this.p.secondSkin = skin;
-        this.p.secondSource = source;
-        if (!fromGrid) this.p.comparisonView = 'split';
-      }
-      this.grids.changed();
+      this.p.rememberSkin(t.replay.mode, source, skin);
+      this.applySkin(t, source, skin, fromGrid);
     } catch (e) {
       this.p.problem = message(e);
     }
+  }
+  private applySkin(t: Track, source: string, skin: Skin | undefined, fromGrid: boolean) {
+    const room = this.room(t.id);
+    if (room || this.grids.isExtra(t)) {
+      t.source = source;
+      t.skin = skin;
+      if (room?.pair.first === t) {
+        room.source = source;
+        room.skin = skin;
+      }
+    } else {
+      this.p.secondSkin = skin;
+      this.p.secondSource = source;
+      if (!fromGrid) this.p.comparisonView = 'split';
+    }
+    this.grids.changed();
   }
   setColor(t: Track, color: string) {
     if (this.room(t.id) || this.grids.isExtra(t)) {

@@ -270,6 +270,7 @@ export class ScoreStore {
         artist: map.artist,
         difficulty: map.difficulty,
         mapper: map.mapper,
+        mapStats: map.mapStats ?? patch.mapStats ?? s.mapStats,
         titleRomanized: map.titleRomanized ?? s.titleRomanized,
         artistRomanized: map.artistRomanized ?? s.artistRomanized,
         hasArtwork: map.hasArtwork,

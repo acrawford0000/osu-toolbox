@@ -3,7 +3,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
 mod game_import;
-pub use game_import::{ImportGrant, install_stable};
+pub use game_import::{ImportGrant, PreparedPlay, install_stable};
 mod audio;
 pub use audio::{MAX_TRACK_BYTES, is_track};
 pub mod catalog;

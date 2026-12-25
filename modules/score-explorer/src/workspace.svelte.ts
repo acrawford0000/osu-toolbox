@@ -101,6 +101,12 @@ export class Workspace {
   private readonly retryDate: number;
   private comparisonKey = '';
   private retryKey = '';
+  progressReturn = $state.raw<{
+    filters: Filters;
+    page: number;
+    anchor: string;
+    top: number;
+  }>();
   private mapRetry?: {
     original: Filters;
     scoped: Filters;
@@ -557,7 +563,25 @@ export class Workspace {
     this.mapRetry =
       saved && this.section === 'retry' ? { ...saved, scoped: this.filters } : undefined;
   }
-  sectionTo(section: Section, preservePage = false) {
+  sectionTo(section: Section, preset?: string) {
+    // Progression needs a single player and mode, while Explore may show all.
+    // Keep its search and position independent of edits to the chart.
+    if (this.section === 'scores' && section === 'progress') {
+      this.progressReturn = {
+        filters: this.filters,
+        page: this.page,
+        anchor: this.selectedId,
+        top: window.scrollY,
+      };
+    } else if (section !== 'progress') {
+      if (this.progressReturn) {
+        this.filters = this.progressReturn.filters;
+        this.page = this.progressReturn.page;
+        this.selectedId = this.progressReturn.anchor;
+      }
+      this.progressReturn = undefined;
+    }
+    let preservePage = section === 'scores' && ['map', 'progress', 'scores'].includes(this.section);
     const returning = this.retryReturn;
     this.mapRetry = undefined;
     if (returning) {
@@ -566,6 +590,10 @@ export class Workspace {
       this.page = returning.page;
       this.selectedId = returning.anchor;
       if (section === 'scores') preservePage = true;
+    }
+    if (preset !== undefined && preset !== this.filters.preset) {
+      this.filters = { ...this.filters, preset, maxMisses: null, maxNon300: null };
+      preservePage = false;
     }
     // A freshly pinned play can belong to another player or mode. Show its
     // retry list directly without replacing the search behind Back to scores.
@@ -592,8 +620,7 @@ export class Workspace {
     this.section = section;
     this.notice = '';
     if (section === 'map') {
-      void this.refresh(this.page, this.selectedId, true);
-      return;
+      return this.refresh(this.page, this.selectedId, true);
     }
     if (!preservePage) this.page = 0;
     if (section !== 'scores') {
@@ -611,7 +638,7 @@ export class Workspace {
       if (this.playerB === player)
         this.playerB = this.summary.players.find((p) => p.value !== player)?.value ?? '';
     }
-    void this.refresh(this.page);
+    return this.refresh(this.page);
   }
   async analyzePatterns() {
     if (!(await this.patterns.prepare('analyze')) || this.disposed) return;

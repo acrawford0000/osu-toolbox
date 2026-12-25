@@ -20,7 +20,7 @@ export class Downloads {
     this.stopping = true;
     this.wake?.();
   }
-  async start(api: Downloader, scores: Score[], destination?: Folder) {
+  async start(api: Downloader, scores: Score[], destination?: Folder, ready?: () => void) {
     if (this.running) return;
     this.error = '';
     const eligible = [...new Map(scores.filter((s) => s.hasReplay).map((s) => [s.id, s])).values()];
@@ -30,11 +30,13 @@ export class Downloads {
     try {
       const folder = destination ?? (await api.folder());
       if (!folder || this.stopping) return;
-      const token = folder.game ? await api.authorize(folder.token, eligible.length) : folder.token;
+      const token = folder.game
+        ? await api.authorize(folder.token, eligible.length, folder.secondary)
+        : folder.token;
       if (!token || this.stopping) return;
       this.folder = folder;
       this.items = eligible.map((score) => ({ score, status: 'Pending', detail: '' }));
-      await this.run(api, token);
+      await this.run(api, token, ready);
     } catch (e) {
       this.error = message(e);
     } finally {
@@ -51,7 +53,7 @@ export class Downloads {
       );
       if (!items.length) return;
       const token = this.folder.game
-        ? await api.authorize(this.folder.token, items.length)
+        ? await api.authorize(this.folder.token, items.length, this.folder.secondary)
         : this.folder.token;
       if (!token || this.stopping) return;
       for (const item of items) item.status = 'Pending';
@@ -77,8 +79,10 @@ export class Downloads {
     }
     this.wait = 0;
   }
-  private async run(api: Downloader, token: string) {
+  private async run(api: Downloader, token: string, ready?: () => void) {
     this.error = '';
+    let recovered = false;
+    let pendingGame = false;
     try {
       for (const item of this.items) {
         if (item.status !== 'Pending') continue;
@@ -90,10 +94,19 @@ export class Downloads {
           item.detail = '';
           this.next = Date.now() + 6100;
           try {
-            item.detail = this.folder?.game
-              ? await api.install(token, item.score.id)
-              : await api.save(token, item.score.id);
-            item.status = this.folder?.game && this.folder.name === 'lazer' ? 'Sent' : 'Saved';
+            if (this.folder?.game) {
+              const result = await api.install(token, item.score.id);
+              recovered ||= result.recovered;
+              pendingGame ||= result.pending;
+              item.detail =
+                (result.failed && result.ready ? 'Replay ready · Check import · ' : '') +
+                result.message;
+              item.status = result.failed ? 'Failed' : result.pending ? 'Sent' : 'Saved';
+              if (result.ready && !this.stopping) ready?.();
+            } else {
+              item.detail = await api.save(token, item.score.id);
+              item.status = 'Saved';
+            }
           } catch (e) {
             item.detail = message(e);
             const delay = /retry in (\d+) seconds/i.exec(item.detail);
@@ -111,9 +124,15 @@ export class Downloads {
         if (this.stopping) return;
       }
     } finally {
-      if (this.folder?.game && this.finished)
+      if (this.folder?.game && (this.finished || this.failed))
         try {
-          await api.refresh();
+          if (pendingGame) {
+            // Lazer may still be importing when the handoff times out. Recheck
+            // incrementally without launching the recording a second time.
+            for (const ms of [10000, 45000])
+              setTimeout(() => void api.refresh(false).catch(() => {}), ms);
+          }
+          await api.refresh(recovered);
         } catch {
           this.error = 'Refresh Score Explorer after the game finishes importing.';
         }

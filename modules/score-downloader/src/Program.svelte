@@ -84,8 +84,11 @@
   const shown = $derived(scores.slice(page * size, (page + 1) * size));
   const range = $derived(category === 'best' ? 'Best' : category === 'pinned' ? 'Pinned' : '#1s');
   const summary = $derived(
-    queue.finished +
-      (queue.folder?.game && queue.folder.name === 'lazer' ? ' sent to lazer · ' : ' saved · ') +
+    queue.items.filter((i) => i.status === 'Saved').length +
+      ' saved · ' +
+      (queue.items.some((i) => i.status === 'Sent')
+        ? queue.items.filter((i) => i.status === 'Sent').length + ' sent · '
+        : '') +
       queue.failed +
       ' failed · ' +
       queue.pending +
@@ -206,7 +209,7 @@
         if (active)
           mapStatus = source
             ? 'Beatmap installed' + (source === 'local' ? '' : ' · ' + source)
-            : 'Map not indexed · locate in Viewer';
+            : 'Save & watch will look for the exact chart';
       })
       .catch(() => {
         if (active) mapStatus = 'Check map in Replay Viewer';
@@ -220,26 +223,61 @@
   let destinations = $state.raw<Source[]>([]);
   let target = $state('');
   let choosing = $state(false);
-  async function choose(batch: Score[]) {
-    if (!folders || busy) return;
+  let loadingGames = $state(false);
+  const stable = $derived(destinations.find((s) => s.kind === 'stable'));
+  const lazer = $derived(destinations.find((s) => s.kind === 'lazer'));
+  const both = $derived(stable && lazer);
+  async function choose(batch: Score[], autoplay = false) {
+    if (!folders || busy || loadingGames) return;
+    const request = generation;
+    loadingGames = true;
     try {
       destinations = (await folders.sources())
-        .filter((s) => s.available)
+        .filter(
+          (s) => s.available && (s.kind !== 'stable' || navigator.userAgent.includes('Windows')),
+        )
         .filter(
           (s, i, list) => s.kind !== 'lazer' || i === list.findIndex((x) => x.kind === 'lazer'),
         );
-      if (!destinations.some((s) => s.id === target)) target = destinations[0]?.id ?? '';
+      if (
+        !visible ||
+        screen !== 'scores' ||
+        busy ||
+        generation !== request ||
+        (autoplay && current?.id !== batch[0]?.id)
+      )
+        return;
+      if (!(target === 'both' && both) && !destinations.some((s) => s.id === target))
+        target = both ? 'both' : (destinations[0]?.id ?? '');
       pendingBatch = batch;
-      choosing = true;
+      if (autoplay && target) install(true);
+      else choosing = true;
     } catch {
       queue.error = 'Cannot read game installations. Check Settings.';
+    } finally {
+      loadingGames = false;
     }
   }
-  function install() {
-    const dest = destinations.find((s) => s.id === target);
+  function install(autoplay = false) {
+    const dest = target === 'both' ? stable : destinations.find((s) => s.id === target);
     if (!dest || !downloader) return;
     choosing = false;
-    void queue.start(downloader, pendingBatch, { name: dest.kind, token: dest.id, game: true });
+    const score = pendingBatch[0];
+    void queue.start(
+      downloader,
+      pendingBatch,
+      {
+        name: target === 'both' ? 'stable + lazer' : dest.kind,
+        token: dest.id,
+        secondary: target === 'both' ? lazer?.id : undefined,
+        game: true,
+      },
+      autoplay && score
+        ? () => {
+            if (visible && screen === 'scores' && current?.id === score.id) watch(score);
+          }
+        : undefined,
+    );
   }
   async function download(batch: Score[]) {
     if (!downloader || busy) return;
@@ -355,22 +393,28 @@
           {#if destinations.length}
             <Select
               label="Game installation"
-              options={destinations.map((s) => ({
-                label: s.kind === 'lazer' ? 'lazer · configured launcher' : s.kind + ' · ' + s.path,
-                value: s.id,
-              }))}
+              options={[
+                ...(both
+                  ? [{ label: 'Both games · ' + stable?.path + ' + lazer', value: 'both' }]
+                  : []),
+                ...destinations.map((s) => ({
+                  label:
+                    s.kind === 'lazer' ? 'lazer · configured launcher' : s.kind + ' · ' + s.path,
+                  value: s.id,
+                })),
+              ]}
               bind:value={target}
             />
             <Note>
-              {destinations.find((s) => s.id === target)?.kind === 'stable'
-                ? 'Close both games. Toolbox backs up scores.db before importing compatible plays and their replays. Lazer-only files are skipped.'
+              {target === 'both' || destinations.find((s) => s.id === target)?.kind === 'stable'
+                ? 'Close osu!stable. Toolbox backs up scores.db before importing compatible plays and their replays. Lazer-only files are skipped.'
                 : 'The configured lazer launcher opens each recording. Lazer manages its own database. Check that the launcher uses this installation.'}
             </Note>
             <Note>
-              Install the matching beatmaps first. Refresh Score Explorer after the game finishes
-              importing.
+              Chart recovery excludes audio. Lazer needs the matching set installed. Score Explorer
+              refreshes automatically.
             </Note>
-            <Button onclick={install}>Import {pendingBatch.length} into game</Button>
+            <Button onclick={() => install()}>Import {pendingBatch.length} into game</Button>
           {:else}<Note>Add a game folder in Settings first.</Note><Button
               onclick={() => {
                 choosing = false;
@@ -558,6 +602,17 @@
                 </LabelValue>
                 <Note live>{mapStatus}</Note>
                 <Button
+                  disabled={!score.hasReplay || busy || loadingGames}
+                  onclick={() => choose([score], true)}
+                >
+                  <Icon name="CirclePlay" />Save &amp; watch
+                </Button>
+                {#if queue.folder?.game && queue.items.length === 1 && queue.items[0]?.score.id === score.id && queue.items[0]?.detail}<Note
+                    live
+                  >
+                    {queue.items[0]?.detail}
+                  </Note>{/if}
+                <Button
                   variant="outline"
                   disabled={!score.hasReplay || busy}
                   onclick={() => choose([score])}
@@ -572,7 +627,11 @@
                   >
                     Save .osr
                   </Button>
-                  <Button disabled={!score.hasReplay} onclick={() => watch(score)}>
+                  <Button
+                    variant="outline"
+                    disabled={!score.hasReplay}
+                    onclick={() => watch(score)}
+                  >
                     <Icon name="CirclePlay" />View replay
                   </Button>
                 </Layout>

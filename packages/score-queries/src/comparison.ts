@@ -5,6 +5,7 @@ import {
   playerKey,
   scoreMods,
   scoreSearchText,
+  parseScoreSearch,
   type Score,
 } from './model.ts';
 
@@ -99,9 +100,10 @@ type ComparisonFilter = { search: string; includeUnmatched: boolean };
 type ComparisonPage = { page: number; size: number };
 
 export function prepareComparison(rows: CompareRow[], options: ComparisonFilter) {
-  const terms = options.search.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const { terms, numeric } = parseScoreSearch(options.search);
   const matches = (score?: Score): boolean => {
     if (!score) return false;
+    if (!numeric.every((match) => match(score))) return false;
     if (!terms.length) return true;
     const text = scoreSearchText(score);
     return terms.every((term) => text.includes(term));

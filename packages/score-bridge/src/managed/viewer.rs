@@ -371,7 +371,20 @@ async fn open(window: Window, source: Source, studio: Option<bool>) -> Reply<Res
                 .open(home.as_deref().ok_or(STORAGE)?)?
                 .online_replay_bytes(&id.0)
                 .map_err(online_error)?,
-            Source::Link(link) => score_engine::replay_from_link(&link).map_err(online_error)?,
+            Source::Link(link) => {
+                let cached = state
+                    .downloader
+                    .play
+                    .lock()
+                    .map_err(|_| STORAGE)?
+                    .as_ref()
+                    .filter(|(url, _)| *url == link)
+                    .map(|(_, p)| p.bytes.clone());
+                match cached {
+                    Some(bytes) => bytes,
+                    None => score_engine::replay_from_link(&link).map_err(online_error)?,
+                }
+            }
             Source::Library(id, client) => search_profile(state, home.as_deref().ok_or(STORAGE)?)?
                 .open_replay_result(&id.0, client.as_deref())
                 .map_err(safe_error(STORAGE))?
@@ -428,10 +441,24 @@ fn playback(
     // Selected files work without a profile. A stale grant, inaccessible
     // catalog or missing installation leaves Locate beatmap available.
     let located = state.viewer.located(&replay.hash)?;
-    let map = located.and_then(|m| m.read(None).ok()).or_else(|| {
-        let profile = state.open_media(home?).ok()?;
-        profile.beatmap_bytes(&replay.hash).ok().flatten()
-    });
+    let map = located
+        .and_then(|m| m.read(None).ok())
+        .or_else(|| {
+            let profile = state.open_media(home?).ok()?;
+            profile.beatmap_bytes(&replay.hash).ok().flatten()
+        })
+        .or_else(|| {
+            state
+                .downloader
+                .play
+                .lock()
+                .ok()?
+                .as_ref()
+                .filter(|(_, p)| p.hash == replay.hash)?
+                .1
+                .chart
+                .clone()
+        });
     let beatmap = map
         .as_deref()
         .map(|bytes| map_for_replay(bytes, replay.mode, replay.mods, cancelled))

@@ -15,7 +15,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 struct Batch {
     token: String,
-    destination: score_engine::ImportGrant,
+    destinations: Vec<score_engine::ImportGrant>,
     remaining: u32,
     expires: Instant,
 }
@@ -28,6 +28,7 @@ pub(super) struct Session {
     folder: Mutex<Option<(String, ReplayDestination)>>,
     search: Mutex<()>,
     batch: Mutex<Option<Batch>>,
+    pub(super) play: Mutex<Option<(String, score_engine::PreparedPlay)>>,
 }
 
 #[derive(Serialize)]
@@ -156,16 +157,22 @@ pub async fn downloader_save(window: Window, token: String, id: String) -> Resul
 pub async fn downloader_authorize(
     window: Window,
     target: String,
+    secondary: Option<String>,
     count: u32,
 ) -> Result<Option<String>, String> {
     main_window(&window)?;
-    if !(1..=1200).contains(&count) || target.len() > 256 {
+    if !(1..=1200).contains(&count)
+        || target.len() > 256
+        || secondary.as_ref().is_some_and(|s| s.len() > 256)
+    {
         return Err("Select up to 1,200 replays for import.".into());
     }
     super::library(window, move |profile, state, window| {
         let _picker = state.picker.try_lock().map_err(|_| PICKER_BUSY)?;
         let mut batch = state.downloader.batch.try_lock().map_err(|_| BUSY)?;
         *batch = None;
+        let mut destinations=Vec::new();
+        for target in std::iter::once(target).chain(secondary){
         let mut destination = match profile.import_destination(&target) {
             Ok(grant) => grant,
             Err(err) => return Ok(Err(err)),
@@ -185,11 +192,15 @@ pub async fn downloader_authorize(
                 return Ok(Err(e));
             }
         }
+        destinations.push(destination);
+        }
+        destinations.sort_by_key(|g|!g.is_stable());
+        if destinations.len()==2 && destinations[0].is_stable()==destinations[1].is_stable(){return Err("Choose one installation per game.");}
         let confirmed = window
             .dialog()
             .message(format!(
-                "Import up to {count} public replay(s)?\n\n{}",
-                destination.description()
+                "Import up to {count} public replay(s)? Recover exact charts without audio for Viewer and selected stable folders. Lazer needs the matching set installed.\n\n{}",
+                destinations.iter().map(score_engine::ImportGrant::description).collect::<Vec<_>>().join("\n\n")
             ))
             .title("Confirm game import")
             .kind(MessageDialogKind::Warning)
@@ -206,13 +217,23 @@ pub async fn downloader_authorize(
         );
         *batch = Some(Batch {
             token: token.clone(),
-            destination,
+            destinations,
             remaining: count,
             expires: Instant::now() + Duration::from_secs(4 * 3600),
         });
         Ok(Ok(Some(token)))
     })
     .await?
+}
+
+/// Per-client summary for a single verified recording.
+#[derive(Serialize)]
+pub struct ImportResult {
+    message: String,
+    failed: bool,
+    pending: bool,
+    ready: bool,
+    recovered: bool,
 }
 
 /// Import into the confirmed registered game using an opaque session token.
@@ -224,7 +245,7 @@ pub async fn downloader_import(
     window: Window,
     id: String,
     target: String,
-) -> Result<String, String> {
+) -> Result<ImportResult, String> {
     main_window(&window)?;
     super::library(window, move |profile, state, _| {
         let _exclusive = state.downloader.folder.try_lock().map_err(|_| BUSY)?;
@@ -233,11 +254,21 @@ pub async fn downloader_import(
             .as_mut()
             .filter(|b| b.token == target && b.remaining > 0 && Instant::now() < b.expires)
             .ok_or("Confirm the game destination again to resume this batch.")?;
-        let result = profile.import_public(&id, &grant.destination);
-        if result.is_ok() {
-            grant.remaining -= 1;
-        }
-        Ok(result)
+        let play = match profile.import_public(&id, &grant.destinations) {
+            Ok(p) => p,
+            Err(e) => return Ok(Err(e)),
+        };
+        grant.remaining -= 1;
+        let result = ImportResult {
+            message: play.message.clone(),
+            failed: play.failed,
+            pending: play.pending,
+            ready: play.chart.is_some(),
+            recovered: play.recovered,
+        };
+        *state.downloader.play.lock().map_err(|_| STORAGE)? =
+            Some((format!("https://osu.ppy.sh/scores/{id}"), play));
+        Ok(Ok(result))
     })
     .await?
 }

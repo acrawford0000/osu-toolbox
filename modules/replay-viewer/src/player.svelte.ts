@@ -417,6 +417,52 @@ export class Player {
   private selectedBeforePlayback = false;
   private pendingSkin?: SavedSkin;
   private skinSlot?: number;
+  // Keep a single decoded choice per mode. Sharing the promise avoids decoding
+  // the same archive repeatedly when several tracks open together.
+  private readonly modeSkins: (Promise<Skin | undefined> | undefined)[] = [];
+  private readonly snapshots = new WeakMap<Skin, SavedSkin>();
+  async decodeSkin(saved: SavedSkin) {
+    const skin = await profileTask('Skin decode', () => parseSkin(saved.files, this.audio.audio));
+    skin.installed = saved.installed;
+    if (saved.installed) skin.client = saved.installed.source;
+    this.snapshots.set(skin, saved);
+    return skin;
+  }
+  modeSkin(mode: number) {
+    if (!this.manageSkins || !Number.isInteger(mode) || mode < 0 || mode > 3)
+      return Promise.resolve(undefined);
+    const known = this.modeSkins[mode];
+    if (known) return known;
+    const id = stored<string>('skin.' + mode, '');
+    if (!id) return Promise.resolve(undefined);
+    const task = this.restoreSkin(mode, id).catch(() => {
+      if (this.modeSkins[mode] === task) this.modeSkins[mode] = undefined;
+      return undefined;
+    });
+    this.modeSkins[mode] = task;
+    return task;
+  }
+  private async restoreSkin(mode: number, id: string) {
+    const builtin = builtins[Number(id)];
+    if (builtin) return builtin;
+    if (id !== String(builtins.length)) return;
+    const saved = (await saveSkin(undefined, mode)) ?? (await saveSkin());
+    if (saved) return this.decodeSkin(saved);
+  }
+  rememberSkin(mode: number, source: string, skin?: Skin) {
+    // Following the primary or previewing a Studio reference is a local override.
+    if (!this.manageSkins || !skin || source === 'reference') return;
+    const id = source.startsWith('builtin:') ? source.slice(8) : String(builtins.length);
+    const snapshot = this.snapshots.get(skin);
+    if (!builtins[Number(id)] && !snapshot) return;
+    this.modeSkins[mode] = Promise.resolve(builtins[Number(id)] ?? skin);
+    save('skin.' + mode, id);
+    if (snapshot) {
+      void saveSkin(snapshot, mode).catch(() => {
+        this.notice = 'This skin will be available for this session only.';
+      });
+    }
+  }
   async initSkins() {
     // Point at the per-mode entry instead of copying the last skin's assets.
     const lastMode = stored('skin.lastMode', -1);
@@ -432,15 +478,12 @@ export class Player {
       const saved =
         (await saveSkin(undefined, mode)) ?? (mode !== undefined ? await saveSkin() : undefined);
       if (saved && this.skinGeneration === generation) {
-        const skin = await profileTask('Skin decode', () =>
-          parseSkin(saved.files, this.audio.audio),
-        );
-        skin.installed = saved.installed;
-        if (saved.installed) skin.client = saved.installed.source;
+        const skin = await this.decodeSkin(saved);
         if (this.skinGeneration !== generation) return;
         if (!this.replay) this.pendingSkin = saved;
         this.skins = [...builtins, skin];
         if (!this.selectedBeforePlayback) this.preference(mode);
+        if (mode !== undefined && this.skin === skin) this.modeSkins[mode] = Promise.resolve(skin);
       }
     } catch {
       /* Browsers can disable persistent storage. Built-in skins always work. */
@@ -451,11 +494,14 @@ export class Player {
     this.skinId = this.skins[Number(id)] ? id : '0';
   }
   selectSkin(id: string) {
+    if (!this.skins[Number(id)]) return;
+    this.skinGeneration++;
     this.selectedBeforePlayback = !this.replay;
     this.skinId = id;
     save('skin.' + (this.replay?.mode ?? 'start'), id);
     save('skin.lastMode', this.replay?.mode ?? -1);
     this.skinSlot = this.replay?.mode;
+    if (this.replay) this.modeSkins[this.replay.mode] = Promise.resolve(this.skin);
   }
   async importSkin(load: () => Promise<SkinFiles | null>, installed?: InstalledSkin) {
     if (this.skinBusy) return;
@@ -465,11 +511,9 @@ export class Player {
     try {
       const files = await load();
       if (files) {
-        const skin = await profileTask('Skin decode', () => parseSkin(files, this.audio.audio));
-        if (this.skinGeneration !== generation) return;
-        skin.installed = installed;
-        if (installed) skin.client = installed.source;
         const saved = { files, installed };
+        const skin = await this.decodeSkin(saved);
+        if (this.skinGeneration !== generation) return;
         if (!this.replay) this.pendingSkin = saved;
         this.skins = [...builtins, skin];
         this.selectSkin(String(builtins.length));

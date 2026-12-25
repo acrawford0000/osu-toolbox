@@ -3,6 +3,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 async function install(page: Page) {
   await page.addInitScript((data) => {
+    Object.defineProperty(navigator, 'userAgent', { value: 'Windows' });
     const requests: string[] = [];
     let failure = true;
     let firstGrant = true;
@@ -74,16 +75,19 @@ async function install(page: Page) {
             case 'viewer_installed_skins':
               return [];
             case 'score_sources':
-              return [{ kind: 'stable', path: 'Test installation', available: true, id: 'game1' }];
+              return [
+                { kind: 'stable', path: 'Test installation', available: true, id: 'game1' },
+                { kind: 'lazer', path: 'Test lazer', available: true, id: 'game2' },
+              ];
             case 'downloader_authorize':
               if (firstGrant) {
                 firstGrant = false;
                 return null;
               }
-              return args.target === 'game1' ? 'nativeGrant' : null;
+              return args.target === 'game1' && args.secondary === 'game2' ? 'nativeGrant' : null;
             case 'downloader_import':
               if (args.target !== 'nativeGrant') throw 'Invalid destination';
-              return 'Installed in stable';
+              return { message: 'Installed in stable', failed: false, pending: false, ready: true };
             case 'score_storage':
               return { ready: false, choices: [] };
             case 'score_progress':
@@ -139,10 +143,11 @@ for (const host of ['standalone', 'toolbox']) {
     await button('Save .osr').click();
     // Export and installation share the same six-second online throttle.
     await expect(page.getByText(/1 saved/)).toBeVisible({ timeout: 12000 });
-    await button('View replay').click();
+    await button('Save & watch').click();
     await expect
-      .poll(() =>
-        page.evaluate(() => (window as unknown as { requests: string[] }).requests.join(' ')),
+      .poll(
+        () => page.evaluate(() => (window as unknown as { requests: string[] }).requests.join(' ')),
+        { timeout: 15000 },
       )
       .toContain('https://osu.ppy.sh/scores/875000001');
     await expect(page.getByRole('slider', { name: 'Replay position' })).toBeVisible();

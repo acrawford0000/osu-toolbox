@@ -43,6 +43,7 @@ export function demoScores(): Score[] {
       fc,
       ss: false,
       stars,
+      mapStats: { ar: 8 + (i % 3), od: 7 + (i % 3), cs: 4, hp: 5 + (i % 3) },
       pp,
       fcPp: fc ? pp : +(pp * 1.24).toFixed(2),
       source: y >= 2024 ? 'lazer' : 'stable',

@@ -48,6 +48,7 @@ export function preview() {
       fc: false,
       ss: false,
       stars: +d.stars,
+      mapStats: { ar: 10 - (d.i % 3), od: 9 - (d.i % 3), cs: 4, hp: 5 + (d.i % 3) },
       pp: +d.pp,
       fcPp: +d.fc,
       status: 'calculated',

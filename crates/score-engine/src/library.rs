@@ -9,7 +9,30 @@ use std::{
 };
 
 pub use osu_scores::STABLE_ROSU as ENGINE;
-const IMPORT_SCHEMA: u8 = 4;
+pub(crate) const IMPORT_SCHEMA: u8 = 5;
+
+/// Base difficulty settings for the exact beatmap revision, before mods.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct MapStats {
+    pub ar: f32,
+    pub od: f32,
+    pub cs: f32,
+    pub hp: f32,
+}
+
+impl MapStats {
+    pub(crate) fn from_map(map: &rosu_pp::Beatmap) -> Option<Self> {
+        Self::checked(map.ar, map.od, map.cs, map.hp)
+    }
+
+    fn checked(ar: f32, od: f32, cs: f32, hp: f32) -> Option<Self> {
+        [ar, od, cs, hp]
+            .into_iter()
+            .all(f32::is_finite)
+            .then_some(Self { ar, od, cs, hp })
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Score {
@@ -50,6 +73,8 @@ pub struct Score {
     pub fc: bool,
     pub ss: bool,
     pub stars: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_stats: Option<MapStats>,
     pub pp: Option<f64>,
     pub fc_pp: Option<f64>,
     pub source: String,
@@ -315,6 +340,9 @@ pub(super) fn project_library<const BROWSER: bool>(c: &Connection) -> Result<Lib
             names.insert(s.player.clone());
         }
         s.has_artwork |= a.has_artwork;
+        if s.map_hash.eq_ignore_ascii_case(&a.map_hash) {
+            s.map_stats = s.map_stats.or(a.map_stats);
+        }
         s.sources.extend(std::mem::take(&mut a.sources));
         s.sources.sort();
         s.sources.dedup();
@@ -906,6 +934,14 @@ pub(crate) fn scan_into(
                 fc: r.perfect_combo && r.count_miss == 0,
                 ss: accuracy == Some(100.),
                 stars: None,
+                map_stats: m.and_then(|map| {
+                    MapStats::checked(
+                        map.approach_rate,
+                        map.overall_difficulty,
+                        map.circle_size,
+                        map.hp_drain,
+                    )
+                }),
                 pp: None,
                 fc_pp: None,
                 source: "stable".into(),
@@ -990,6 +1026,7 @@ pub(crate) fn scan_into(
                         Some((map, hash.clone(), image))
                     });
                     let entry = entry.as_ref();
+                    let stats = entry.and_then(|(map, _, _)| MapStats::from_map(map));
                     let mut difficulties = HashMap::new();
                     let mut results = Vec::with_capacity(attempts.len());
                     for (mut score, mut calc) in attempts {
@@ -999,6 +1036,7 @@ pub(crate) fn scan_into(
                             .and_then(|(_, _, p)| p.as_ref())
                             .map(|p| p.to_string_lossy().to_string());
                         score.has_artwork = image.is_some();
+                        score.map_stats = stats.or(score.map_stats);
                         if !cached && score.mods & (128 | 2048 | 8192 | 536870912) == 0 {
                             if let Some((map, _, _)) = entry {
                                 let diff_key = (mode, score.mods);
@@ -1392,6 +1430,11 @@ mod tests {
         assert!(!repaired.source_unchanged);
         assert_eq!(repaired.scores[0].title, "夜の歌");
         assert_eq!(repaired.scores[0].artist, "花");
+        let stats = repaired.scores[0].map_stats.unwrap();
+        assert_eq!(
+            (stats.ar, stats.od, stats.cs, stats.hp),
+            (5.0, 5.0, 4.0, 5.0)
+        );
         assert_eq!(
             repaired.scores[0].title_romanized.as_deref(),
             Some("Recovered title")
@@ -1409,12 +1452,12 @@ mod tests {
         let id = &repaired.scores[0].id;
         let c = db(&cache).unwrap();
         c.execute(
-            "UPDATE scores SET data=json_remove(json_set(data,'$.recordVersion',3),'$.titleRomanized','$.artistRomanized') WHERE id=?1",
+            "UPDATE scores SET data=json_remove(json_set(data,'$.recordVersion',4),'$.mapStats','$.titleRomanized','$.artistRomanized') WHERE id=?1",
             [id],
         )
         .unwrap();
         c.execute(
-            "UPDATE metadata SET data=replace(data,'import-4','import-3') WHERE key LIKE 'stable_stamp:%'",
+            "UPDATE metadata SET data=replace(data,'import-5','import-4') WHERE key LIKE 'stable_stamp:%'",
             [],
         )
         .unwrap();
@@ -1430,6 +1473,7 @@ mod tests {
         assert_eq!(migrated.calculated, 0);
         assert_eq!(migrated.reused, 1);
         assert_eq!(migrated.scores[0].id, *id);
+        assert_eq!(migrated.scores[0].map_stats.unwrap().cs, 4.0);
         assert_eq!(migrated.scores[0].pp, Some(100.0));
         assert_eq!(migrated.scores[0].fc_pp, Some(125.0));
         assert_eq!(

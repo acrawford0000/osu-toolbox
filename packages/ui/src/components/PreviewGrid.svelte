@@ -87,12 +87,12 @@
             {/if}
           </div>
         {/each}
+        {#if floating && adjacent}
+          {#each floating as panel (panel.index)}
+            <FloatingReadout {...panel}>{@render adjacent(panel.index)}</FloatingReadout>
+          {/each}
+        {/if}
       </div>
-      {#if floating && adjacent}
-        {#each floating as panel (panel.index)}
-          <FloatingReadout {...panel}>{@render adjacent(panel.index)}</FloatingReadout>
-        {/each}
-      {/if}
     </div>
     {#if adjacent && !floating}
       <aside class="edge" aria-label="Right inputs" class:double={rows === 2}>
@@ -152,6 +152,7 @@
     background: var(--media-shade);
   }
   .matrix {
+    position: relative;
     --ratio: 1.77777778;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

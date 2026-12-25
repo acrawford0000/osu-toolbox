@@ -270,10 +270,10 @@
       <span class="flex items-center justify-between gap-1">
         <RangeValue
           label="Song position"
-          unit="time"
+          unit="seconds"
           value={playback.position * 1000}
           max={playback.duration * 1000}
-          step={1}
+          step={1000}
           disabled={!playback.duration}
           set={(n) => playback.seek(n / 1000)}
         />

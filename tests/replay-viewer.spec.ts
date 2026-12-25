@@ -1278,10 +1278,23 @@ test('a confirmed skin before playback is applied and restored after restart', a
   const active = button(page, 'Change skins');
   await expect(seek(page)).toBeVisible();
   await expect(active).toHaveAttribute('title', /Summer/);
+  const mania = await page.context().newPage();
+  await open(mania, 'standalone', false, false, false, 3);
+  await expect(seek(mania)).toBeVisible();
+  await expect(button(mania, 'Change skins')).toHaveAttribute('title', /Toolbox Default/);
+  await button(mania, 'Change skins').click();
+  await button(mania, 'Mint').click();
+  await button(mania, 'Back to viewer').click();
+  await expect(button(mania, 'Change skins')).toHaveAttribute('title', /Mint/);
   await page.reload();
   await button(page, 'Open replay').click();
   await expect(seek(page)).toBeVisible();
   await expect(active).toHaveAttribute('title', /Summer/);
+  await mania.reload();
+  await button(mania, 'Open replay').click();
+  await expect(seek(mania)).toBeVisible();
+  await expect(button(mania, 'Change skins')).toHaveAttribute('title', /Mint/);
+  await mania.close();
 });
 
 test('missing revision recovery, playback scrubbing and local preferences', async ({ page }) => {

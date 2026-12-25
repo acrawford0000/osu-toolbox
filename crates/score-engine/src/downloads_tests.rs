@@ -683,6 +683,11 @@ fn native_lazer_recovery_keeps_original_judgments_and_gameplay_rules() {
     assert_eq!(s.n300, 1);
     assert_eq!(s.misses, 1);
     assert!(s.gameplay_lazer);
+    let stats = s.map_stats.unwrap();
+    assert_eq!(
+        (stats.ar, stats.od, stats.cs, stats.hp),
+        (5.0, 5.0, 4.0, 5.0)
+    );
     assert_eq!(s.calculation_version, crate::lazer::ENGINE);
     drop(c);
     fs::remove_dir_all(root).unwrap();

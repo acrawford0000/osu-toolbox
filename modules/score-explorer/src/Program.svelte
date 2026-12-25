@@ -68,6 +68,7 @@
       compareList: view?.compareList,
       retrySize: view?.retrySize,
       retryReturn: view?.retryReturn,
+      progressReturn: view?.progressReturn,
       compareSize: view?.compareSize,
       selected: view?.selectedId,
       details: view?.details,
@@ -101,6 +102,7 @@
         view.section = screen.section;
         view.restorePlayers(screen.filters, screen.playerB ?? '');
         view.restoreRetryReturn(screen.retryReturn);
+        view.progressReturn = screen.progressReturn;
         let offset = screen.offset ?? 0;
         if (screen.section === 'compare') {
           view.unmatched = screen.unmatched ?? false;
@@ -162,12 +164,17 @@
       void session.focus();
       return;
     }
-    if (preset !== undefined) {
-      if (view.section === 'scores' && preset !== view.filters.preset) scoresTab++;
-      view.filters = { ...view.filters, preset, maxMisses: null, maxNon300: null };
-    }
-    view.sectionTo(to);
-    void session.focus();
+    if (view.section === 'scores' && preset !== undefined && preset !== view.filters.preset)
+      scoresTab++;
+    const saved = view.progressReturn;
+    const refresh = view.sectionTo(to, preset);
+    if (to === 'scores' && saved && view.filters.preset === saved.filters.preset) {
+      const current = view;
+      void refresh.then(() => {
+        if (current === view && current.section === 'scores' && !current.loading)
+          void session.focus(saved.top);
+      });
+    } else void session.focus();
   }
 </script>
 
@@ -271,7 +278,7 @@
       Refresh histories
     </Button>
   {:else if view && view.summary.count}
-    {#key view}<Results {view} {session} {play} />{/key}
+    {#key view}<Results {view} {session} {play} {navigate} />{/key}
   {:else}
     <PageHeader
       title="Explore scores"

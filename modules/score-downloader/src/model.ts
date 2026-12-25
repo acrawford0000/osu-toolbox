@@ -27,12 +27,22 @@ export interface Folder {
   token: string;
   name: string;
   game?: boolean;
+  secondary?: string;
 }
 export interface Downloader {
   scores(username: string, mode: number, category: Category, offset: number): Promise<Page>;
-  authorize(target: string, count: number): Promise<string | null>;
-  install(target: string, id: string): Promise<string>;
-  refresh(): Promise<void>;
+  authorize(target: string, count: number, secondary?: string): Promise<string | null>;
+  install(
+    target: string,
+    id: string,
+  ): Promise<{
+    message: string;
+    failed: boolean;
+    pending: boolean;
+    ready: boolean;
+    recovered: boolean;
+  }>;
+  refresh(recovered: boolean): Promise<void>;
   folder(): Promise<Folder | null>;
   save(token: string, id: string): Promise<string>;
   map(checksum: string): Promise<string | null>;

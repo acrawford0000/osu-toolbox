@@ -4,8 +4,7 @@ import { performanceQueue } from './performance';
 import { Session, caption, type Track, type Pair } from './session.svelte';
 import { adjacentIssue, analysisFor, reviewIssues, stepTime } from './review';
 import type { ComparisonView, Skin, Viewer, Beatmap, Replay, InstalledSkin } from './model';
-import { builtins, parseSkin } from './skin';
-import { profileTask } from '@osu-toolbox/ui';
+import { builtins } from './skin';
 import { message } from './player.svelte';
 import { untrack } from 'svelte';
 import { sendGrid, type GridUpdate, type GridPrevious } from './grid-sync';
@@ -216,6 +215,18 @@ export class Linked {
     { label: 'Follow current skin', value: 'main' },
     ...(this.p.reference ? [{ label: 'Skin 2', value: 'reference' }] : []),
     ...builtins.map((s, i) => ({ label: s.name, value: 'builtin:' + i })),
+    ...this.session.tracks.flatMap((t, index, all) => {
+      if (
+        !t.skin ||
+        t.source === 'main' ||
+        t.source === 'reference' ||
+        (t.source.startsWith('builtin:') && builtins[Number(t.source.slice(8))]) ||
+        this.installed.some((s) => s.id === t.source) ||
+        all.findIndex((x) => x.source === t.source) !== index
+      )
+        return [];
+      return [{ label: t.skin.installed?.name ?? t.skin.name, value: t.source }];
+    }),
     ...this.installed.map((s) => ({
       label: s.name + ' · osu!' + s.source,
       value: s.id,
@@ -803,6 +814,8 @@ export class Linked {
       if (skin) return { ...skin, client: 'stable' as const };
     }
     // Only resolve installation IDs from the host's current approved catalog.
+    const restored = this.session.tracks.find((t) => t.source === source && t.skin)?.skin;
+    if (restored) return restored;
     const installed = this.installed.find((s) => s.id === source);
     if (!installed) throw Error('That skin is no longer available.');
     const cached = this.slots.find((s) => s.source === source && s.skin)?.skin;
@@ -811,12 +824,7 @@ export class Linked {
     if (!task) {
       task = this.viewer
         .installedSkin(installed.id)
-        .then((files) => profileTask('Skin decode', () => parseSkin(files, this.p.audio.audio)))
-        .then((skin) => {
-          skin.client = installed.source;
-          skin.installed = installed;
-          return skin;
-        })
+        .then((files) => this.p.decodeSkin({ files, installed }))
         .finally(() => this.loading.delete(source));
       this.loading.set(source, task);
     }
@@ -834,6 +842,7 @@ export class Linked {
       slot.source = source;
       slot.skin = skin;
       if (slot.pair) {
+        this.p.rememberSkin(slot.pair.first.replay.mode, source, skin);
         slot.pair.first.skin = skin;
         slot.pair.first.source = source;
       }
