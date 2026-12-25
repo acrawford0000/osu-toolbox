@@ -65,6 +65,7 @@ async function open(
               hash?: string;
               id?: string;
               revision?: string;
+              revisions?: string[];
               scoreId?: string;
               first?: string;
               second?: string;
@@ -164,22 +165,29 @@ async function open(
                   reused: 0,
                   cancelled: false,
                 };
-              case 'beatmap_details':
-                calls.push('detail:' + args.revision);
-                return args.revision === score.mapHash || args.revision?.startsWith('000000')
-                  ? {
-                      mode,
-                      cs: 5,
-                      ar: 7.25,
-                      od: 7,
-                      hp: 3.5,
-                      bpmMin: 140,
-                      bpmMax: 160,
-                      lengthMs: 222000,
-                      stars: 5.11,
-                      ssPp: 476.22,
-                    }
-                  : null;
+              case 'beatmap_card_details':
+              case 'beatmap_details': {
+                const lookup = (revision?: string) => {
+                  calls.push('detail:' + revision);
+                  return revision === score.mapHash || revision?.startsWith('000000')
+                    ? {
+                        mode,
+                        cs: 5,
+                        ar: 7.25,
+                        od: 7,
+                        hp: 3.5,
+                        bpmMin: 140,
+                        bpmMax: 160,
+                        lengthMs: 222000,
+                        stars: 5.11,
+                        ssPp: 476.22,
+                      }
+                    : null;
+                };
+                return command === 'beatmap_card_details'
+                  ? args.revisions?.map(lookup)
+                  : lookup(args.revision);
+              }
               case 'score_online_replay':
                 calls.push('check:' + args.id);
                 return { state: args.id === score.id ? 'available' : 'no-id', retryAfter: null };
@@ -347,6 +355,11 @@ async function open(
                 return;
               case 'viewer_media':
                 if (args.kind === 'background') {
+                  if (Reflect.get(window, 'holdBackground')) {
+                    await new Promise<void>((resolve) =>
+                      Reflect.set(window, 'allowBackground', resolve),
+                    );
+                  }
                   return Uint8Array.from(
                     atob(
                       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nm9sAAAAASUVORK5CYII=',
@@ -495,10 +508,19 @@ for (const host of ['toolbox', 'standalone'] as const) {
     host + ' · replay cards distinguish unavailable stats, reuse covers and preserve zero',
     async ({ page }) => {
       await open(page, host);
+      await page.evaluate(() => Reflect.set(window, 'holdBackground', true));
       await button(page, 'Search replays').click();
       const search = page.getByRole('searchbox', { name: 'Search replays' });
       await expect(search).toBeFocused();
       const results = page.getByRole('region', { name: 'Search results' });
+      await expect(results.getByText('2:28 · 210–240 BPM')).toBeVisible();
+      await page.waitForFunction(
+        () => typeof Reflect.get(window, 'allowBackground') === 'function',
+      );
+      await page.evaluate(() => {
+        Reflect.set(window, 'holdBackground', false);
+        Reflect.get(window, 'allowBackground')();
+      });
       await expect(results.locator('article img')).toHaveCount(1);
       const backgrounds = async () =>
         (await recordedCalls(page)).filter((c) => c === 'viewer_media/background').length;
@@ -507,12 +529,18 @@ for (const host of ['toolbox', 'standalone'] as const) {
         (await recordedCalls(page)).filter((c) => c === 'detail:' + 'a'.repeat(32)).length;
       await expect(results.getByText('2:28 · 210–240 BPM')).toBeVisible();
       const beforeDetails = await details();
+      const batches = async () =>
+        (await recordedCalls(page)).filter((c) => c === 'beatmap_card_details').length;
+      const beforeBatches = await batches();
+      expect(beforeBatches).toBeGreaterThan(0);
       await search.fill('stats');
       const cards = results.getByRole('article');
       await expect(cards).toHaveCount(3);
       await expect(results.locator('article img')).toHaveCount(3);
       expect(await backgrounds()).toBe(before + 1);
       await expect.poll(details).toBe(beforeDetails + 1);
+      expect(await batches()).toBe(beforeBatches + 1);
+      expect(await recordedCalls(page)).not.toContain('beatmap_details');
       const sources = await results
         .locator('article img')
         .evaluateAll((images) => images.map((img) => img.getAttribute('src')));

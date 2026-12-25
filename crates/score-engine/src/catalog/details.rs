@@ -1,6 +1,7 @@
 //! Base attributes and no-mod SS estimates for an inspected local revision.
-use crate::{Error, Profile};
+use crate::{Error, Profile, ratings::CALCULATOR};
 use lazer_pp::{Beatmap, Difficulty, any::DifficultyAttributes, model::hit_object::HitObjectKind};
+use rusqlite::{Connection, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{collections::VecDeque, sync::Mutex};
@@ -11,7 +12,7 @@ const CACHE_CAPACITY: usize = 128;
 static RECENT: Mutex<VecDeque<([u8; 32], BeatmapDetails)>> = Mutex::new(VecDeque::new());
 
 /// Base map settings and native lazer performance estimates for one exact revision.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BeatmapDetails {
     /// Native game mode, independent of conversions in saved scores.
@@ -44,31 +45,192 @@ impl Profile {
     /// copy is still required for each request.
     ///
     /// # Errors
-    /// Reports invalid revision hashes, unavailable storage and concurrent requests.
+    /// Reports invalid revision hashes and unavailable storage.
     pub fn beatmap_details(&self, revision: &str) -> Result<Option<BeatmapDetails>, Error> {
-        let mut cache = RECENT
-            .try_lock()
-            .map_err(|_| Error::Operation("A beatmap detail is already being read".into()))?;
-        let Some(bytes) = self.beatmap_bytes(revision)? else {
-            return Ok(None);
-        };
-        let key: [u8; 32] = Sha256::digest(&bytes).into();
-        if let Some(index) = cache.iter().position(|(cached, _)| *cached == key)
-            && let Some(entry) = cache.remove(index)
-        {
-            let details = entry.1;
-            cache.push_back(entry);
-            return Ok(Some(details));
-        }
-        let details = inspect(&bytes);
-        if let Some(details) = details {
-            if cache.len() == CACHE_CAPACITY {
-                cache.pop_front();
-            }
-            cache.push_back((key, details));
-        }
-        Ok(details)
+        Ok(self
+            .detail_batch(&[revision.to_owned()], false)?
+            .pop()
+            .flatten())
     }
+
+    /// Read up to 16 map previews in request order using one authorized snapshot.
+    /// A matching inventory stamp suffices for a preview. Playback and explicit
+    /// inspection still require verified file content.
+    /// # Errors
+    /// Rejects invalid hashes, oversized requests and unavailable storage.
+    pub fn beatmap_card_details(
+        &self,
+        revisions: &[String],
+    ) -> Result<Vec<Option<BeatmapDetails>>, Error> {
+        self.detail_batch(revisions, true)
+    }
+
+    fn detail_batch(
+        &self,
+        revisions: &[String],
+        previews: bool,
+    ) -> Result<Vec<Option<BeatmapDetails>>, Error> {
+        if revisions.len() > 16 {
+            return Err(Error::Operation("Too many map previews".into()));
+        }
+        let hashes = revisions
+            .iter()
+            .map(|h| super::query::revision(h))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut recent = RECENT.lock().map_err(|_| Error::Busy)?;
+        self.check_folders()?;
+        let db = self.read_published(false)?;
+        let roots = crate::maps::media_roots(&db)?;
+        let shared = db.table_exists(None, "catalog_revisions").unwrap_or(false);
+        let enabled = shared && db.table_exists(None, "catalog_details").unwrap_or(false);
+        let mut output = Vec::with_capacity(hashes.len());
+        let mut additions = Vec::new();
+        let mut budget = 64_u64 << 20;
+        for hash in hashes {
+            if previews
+                && enabled
+                && let Some((_, item)) = cached(&db, &hash, None)
+                && live(&db, &roots, &hash)
+            {
+                output.push(Some(item));
+                continue;
+            }
+            let read = if previews {
+                if budget == 0 {
+                    None
+                } else {
+                    match super::read_md5(&db, &roots, &hash, Some(&mut budget)) {
+                        Err(_) if budget == 0 => None,
+                        result => result?,
+                    }
+                }
+            } else {
+                super::read_md5(&db, &roots, &hash, None)?
+            };
+            let Some(bytes) = read else {
+                output.push(None);
+                continue;
+            };
+            let key: [u8; 32] = Sha256::digest(&bytes).into();
+            let saved = enabled.then(|| cached(&db, &hash, Some(&key))).flatten();
+            let value = if let Some(index) = recent.iter().position(|(k, _)| k == &key) {
+                recent.remove(index).map(|(_, v)| v)
+            } else {
+                saved.map(|(_, v)| v).or_else(|| inspect(&bytes))
+            };
+            if let Some(item) = value {
+                if recent.len() == CACHE_CAPACITY {
+                    recent.pop_front();
+                }
+                recent.push_back((key, item));
+                if shared && saved.is_none() {
+                    additions.push((hash, key, item));
+                }
+            }
+            output.push(value);
+        }
+        drop(db);
+        drop(recent);
+        if !additions.is_empty()
+            && let Ok(mut writer) = self.catalog_connection()
+        {
+            // Optional acceleration. Never make a successful read depend on a writer.
+            let _ = save(&mut writer, &additions);
+        }
+        Ok(output)
+    }
+}
+
+const POLICY: &str = "native-nomod-details-v1";
+
+fn cached(
+    db: &Connection,
+    hash: &str,
+    key: Option<&[u8; 32]>,
+) -> Option<([u8; 32], BeatmapDetails)> {
+    let mut query = db
+        .prepare_cached(
+            "SELECT sha,data FROM catalog_details WHERE hash=?1 AND calculator=?2 AND policy=?3
+         AND length(CAST(data AS BLOB))<2048 AND length(sha)=32",
+        )
+        .ok()?;
+    let (digest, data): ([u8; 32], String) = query
+        .query_row(params![hash, CALCULATOR, POLICY], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .ok()?;
+    if key.is_some_and(|k| k != &digest) {
+        return None;
+    }
+    let item: BeatmapDetails = serde_json::from_str(&data).ok()?;
+    (item.mode <= 3
+        && [item.ar, item.od, item.hp, item.cs]
+            .iter()
+            .all(|n| n.is_finite())
+        && [item.length_ms, item.stars, item.ss_pp]
+            .into_iter()
+            .flatten()
+            .all(|n| n.is_finite() && n >= 0.0)
+        && match (item.bpm_min, item.bpm_max) {
+            (Some(lo), Some(hi)) => lo > 0.0 && hi >= lo && hi.is_finite(),
+            (None, None) => true,
+            _ => false,
+        })
+    .then_some((digest, item))
+}
+
+fn live(
+    db: &Connection,
+    roots: &std::collections::HashSet<std::path::PathBuf>,
+    hash: &str,
+) -> bool {
+    let Ok(mut q) = db.prepare_cached(
+        "SELECT root,path,stamp FROM beatmap_files WHERE hash=?1 AND present=1 LIMIT 64",
+    ) else {
+        return false;
+    };
+    let Ok(rows) = q.query_map([hash], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+        ))
+    }) else {
+        return false;
+    };
+    for (root, path, stamp) in rows.flatten() {
+        let root = std::path::Path::new(&root);
+        let path = std::path::Path::new(&path);
+        if roots.contains(root)
+            && osu_media::pinned_directory(root)
+            && osu_media::safe_file(root, path).as_deref() == Some(path)
+            && let Ok(current) = crate::library::stamp(path)
+            && stamp.starts_with(&format!("{}:{current}:", crate::maps::FILE_INDEX_VERSION))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn save(db: &mut Connection, items: &[(String, [u8; 32], BeatmapDetails)]) -> rusqlite::Result<()> {
+    db.busy_timeout(std::time::Duration::from_millis(25))?;
+    let tx = db.transaction()?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS catalog_details(
+        hash TEXT NOT NULL, calculator TEXT NOT NULL, policy TEXT NOT NULL, sha BLOB NOT NULL,
+        data TEXT NOT NULL, PRIMARY KEY(hash,calculator,policy)) WITHOUT ROWID",
+    )?;
+    for (hash, key, item) in items {
+        if let Ok(data) = serde_json::to_string(item) {
+            tx.execute(
+                "INSERT OR REPLACE INTO catalog_details SELECT ?1,?2,?3,?4,?5
+                WHERE EXISTS(SELECT 1 FROM catalog_revisions WHERE hash=?1)",
+                params![hash, CALCULATOR, POLICY, key, data],
+            )?;
+        }
+    }
+    tx.commit()
 }
 
 fn inspect(bytes: &[u8]) -> Option<BeatmapDetails> {

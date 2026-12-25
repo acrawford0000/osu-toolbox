@@ -151,6 +151,9 @@ import { listen } from '@tauri-apps/api/event';
 function replayBridge(studio: boolean): Viewer {
   return {
     details: library?.details,
+    cardDetails: isTauri()
+      ? (revisions) => invoke('beatmap_card_details', { revisions })
+      : undefined,
     playerFlag: isTauri()
       ? (target, action) => invoke('viewer_player_flag', { target, action })
       : undefined,

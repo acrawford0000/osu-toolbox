@@ -49,9 +49,82 @@ pub struct Index {
     pub generation: i64,
     pub warnings: Vec<String>,
 }
+// Private staging retains a self-contained recovery record. Extract its
+// identity virtually instead of persisting the same three strings twice.
+// Indexed lookups still use SQLite's stored unique path and hash indexes.
+const FILES: &str = "CREATE TABLE IF NOT EXISTS beatmap_files(
+ path TEXT GENERATED ALWAYS AS (json_extract(data,'$.path')) VIRTUAL NOT NULL UNIQUE,
+ root TEXT GENERATED ALWAYS AS (json_extract(data,'$.root')) VIRTUAL NOT NULL,
+ stamp TEXT NOT NULL,
+ hash TEXT GENERATED ALWAYS AS (json_extract(data,'$.hash')) VIRTUAL NOT NULL,
+ data TEXT NOT NULL,present INTEGER NOT NULL)";
 pub fn schema(c: &Connection) -> Result<(), String> {
-    c.execute_batch("CREATE TABLE IF NOT EXISTS verified_revisions(sha TEXT PRIMARY KEY,md5 TEXT NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS beatmap_files(path TEXT PRIMARY KEY,root TEXT NOT NULL,stamp TEXT NOT NULL,hash TEXT NOT NULL,data TEXT NOT NULL,present INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS beatmaps_hash ON beatmap_files(hash,present); CREATE TABLE IF NOT EXISTS beatmap_changes(hash TEXT PRIMARY KEY,generation INTEGER NOT NULL);").map_err(|e|e.to_string())
+    install_schema(c).map_err(|e| e.to_string())
 }
+fn install_schema(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch("CREATE TABLE IF NOT EXISTS verified_revisions(sha TEXT PRIMARY KEY,md5 TEXT NOT NULL) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS beatmap_changes(hash TEXT PRIMARY KEY,generation INTEGER NOT NULL);")?;
+    c.execute_batch(FILES)?;
+    let legacy = || {
+        c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_xinfo('beatmap_files') WHERE name='path' AND hidden=0)",[],|r|r.get::<_,bool>(0))
+    };
+    if legacy()? {
+        let guard = if c.is_autocommit() {
+            Some(rusqlite::Transaction::new_unchecked(
+                c,
+                rusqlite::TransactionBehavior::Immediate,
+            )?)
+        } else {
+            None
+        };
+        if legacy()? {
+            compact_files(c)?;
+        }
+        if let Some(guard) = guard {
+            guard.commit()?;
+        }
+    }
+    c.execute_batch("CREATE INDEX IF NOT EXISTS beatmaps_hash ON beatmap_files(hash,present)")
+}
+
+// Caller owns an IMMEDIATE transaction. Release old pages as we go and
+// roll back every prior chunk if any identity changed during the upgrade.
+fn compact_files(tx: &Connection) -> rusqlite::Result<()> {
+    tx.execute_batch("ALTER TABLE beatmap_files RENAME TO prior_beatmap_files")?;
+    tx.execute_batch(FILES)?;
+    let mut boundary = tx.prepare(
+        "SELECT max(id) FROM
+         (SELECT rowid AS id FROM prior_beatmap_files ORDER BY rowid LIMIT 1024)",
+    )?;
+    while let Some(end) = boundary.query_row([], |row| row.get::<_, Option<i64>>(0))? {
+        let inserted = tx.execute(
+            "INSERT INTO beatmap_files(rowid,stamp,data,present)
+             SELECT rowid,stamp,data,present FROM prior_beatmap_files WHERE rowid<=?1",
+            [end],
+        )?;
+        let mismatch: bool = tx.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM prior_beatmap_files a LEFT JOIN beatmap_files b ON a.rowid=b.rowid
+                WHERE a.rowid<=?1 AND
+                 (b.path IS NOT a.path OR b.root IS NOT a.root OR b.hash IS NOT a.hash))",
+            [end],
+            |row| row.get(0),
+        )?;
+        if mismatch || inserted == 0 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let removed = tx.execute("DELETE FROM prior_beatmap_files WHERE rowid<=?1", [end])?;
+        if removed != inserted {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+    }
+    drop(boundary);
+    tx.execute_batch(
+        "DROP TABLE prior_beatmap_files;
+         CREATE INDEX beatmaps_hash ON beatmap_files(hash,present)",
+    )
+}
+
 pub(crate) fn parse(root: &Path, file: &Path, bytes: &[u8]) -> Result<LocalMap, String> {
     let map = osu_media::parse(bytes).map_err(|e| e.to_string())?;
     let parent = file.parent().ok_or("missing beatmap folder")?;
@@ -556,7 +629,7 @@ fn save_revisions(
     let tx = c.transaction().map_err(|e| e.to_string())?;
     let mut touched = HashSet::new();
     let mut write = tx
-        .prepare_cached("INSERT OR REPLACE INTO beatmap_files VALUES(?1,?2,?3,?4,?5,1)")
+        .prepare_cached("INSERT OR REPLACE INTO beatmap_files(stamp,data,present) VALUES(?1,?2,1)")
         .map_err(|e| e.to_string())?;
     let mut verify = tx
         .prepare_cached("INSERT OR IGNORE INTO verified_revisions VALUES(?1,?2)")
@@ -582,10 +655,7 @@ fn save_revisions(
         }
         write
             .execute(params![
-                map.path,
-                map.root,
                 fingerprint,
-                map.hash,
                 serde_json::to_string(&map).map_err(|e| e.to_string())?
             ])
             .map_err(|e| e.to_string())?;

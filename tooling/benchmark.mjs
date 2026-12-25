@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { main, workDir, git, read } from './work-files.mjs';
 
-const suites = ['replay', 'database', 'atlas', 'skins', 'windows'];
+const suites = ['replay', 'cards', 'database', 'atlas', 'skins', 'windows'];
 const cargo = (...args) => execFileSync('cargo', args, { encoding: 'utf8', stdio: 'pipe' });
 export function median(samples) {
   const a = [...samples].sort((x, y) => x - y);
@@ -47,6 +47,40 @@ function replay() {
   );
   if (run.status !== 0) throw run.error ?? Error(run.stderr || run.stdout);
   return replayMetrics(run.stderr + '\n' + run.stdout);
+}
+
+function cards() {
+  const samples = {};
+  for (let i = 0; i < 3; i++) {
+    const text = cargo(
+      'run',
+      '--quiet',
+      '--release',
+      '--locked',
+      '-p',
+      'score-engine',
+      '--example',
+      'card_benchmark',
+    );
+    for (const [prefix, first, rest, count] of [
+      ['initial scan', 'initial-scan-ms', null, 1],
+      ['first 256', 'cold-256-ms', 'warm-256-ms', 4],
+      ['peer 256', 'peer-256-ms', 'peer-256-ms', 4],
+      ['page 16', 'page-16-ms', 'page-16-ms', 5],
+      ['search', 'cold-search-ms', 'warm-search-ms', 7],
+      ['active bytes', 'library-bytes', 'catalog-bytes', 2],
+      ['staging bytes', 'v1-staging-bytes', 'v2-staging-bytes', 2],
+    ]) {
+      const rows = text.split(/\r?\n/).filter((line) => line.startsWith(prefix + ' '));
+      if (rows.length !== count) throw Error('Missing measurements for ' + prefix);
+      rows.forEach((row, index) =>
+        (samples[index ? rest : first] ??= []).push(
+          Number(row.slice(prefix.length + 1).split(' ')[0]),
+        ),
+      );
+    }
+  }
+  return samples;
 }
 
 function database() {
@@ -143,9 +177,9 @@ async function run() {
   const commit =
     git('rev-parse', '--short', 'HEAD') + (git('status', '--porcelain') ? '-dirty' : '');
   let samples;
-  if (action === 'replay' || action === 'database') {
+  if (action === 'replay' || action === 'database' || action === 'cards') {
     environment.rust = execFileSync('rustc', ['--version'], { encoding: 'utf8' }).trim();
-    samples = action === 'replay' ? replay() : database();
+    samples = action === 'replay' ? replay() : action === 'cards' ? cards() : database();
   } else {
     const { browserMetrics } = await import('./browser-metrics.mjs');
     samples = await browserMetrics(action, action === 'windows' ? count : 1, environment);

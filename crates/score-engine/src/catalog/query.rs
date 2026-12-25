@@ -85,7 +85,7 @@ pub struct Page {
     pub items: Vec<Beatmap>,
 }
 
-fn revision(hash: &str) -> Result<String, Error> {
+pub(super) fn revision(hash: &str) -> Result<String, Error> {
     osu_source::revision_md5(hash)
         .map(|_| hash.to_ascii_lowercase())
         .ok_or_else(|| Error::Operation("Expected a beatmap MD5".into()))
@@ -350,6 +350,7 @@ pub(crate) fn read_md5(
 ) -> Result<Option<Vec<u8>>, String> {
     // A malformed or stale inventory can contain a great many copies of a
     // single revision. Keep cancellable batch jobs moving past bad copies.
+    const LIMIT: &str = "Beatmap read limit reached. Resume to analyze the remaining maps.";
     let attempts = if remaining.is_some() { 64 } else { -1 };
     let mut paths = db
         .prepare_cached(
@@ -360,15 +361,20 @@ pub(crate) fn read_md5(
         .query(rusqlite::params![hash, attempts])
         .map_err(|e| e.to_string())?;
     while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        if remaining.as_deref() == Some(&0) {
+            return Err(LIMIT.into());
+        }
         let root: String = row.get(0).map_err(|e| e.to_string())?;
         let path: String = row.get(1).map_err(|e| e.to_string())?;
         let Some(bytes) = indexed_bytes(roots, Path::new(&root), Path::new(&path)) else {
             continue;
         };
         if let Some(left) = remaining.as_deref_mut() {
-            *left = left
-                .checked_sub(bytes.len() as u64)
-                .ok_or("Beatmap read limit reached. Resume to analyze the remaining maps.")?;
+            let Some(rest) = left.checked_sub(bytes.len() as u64) else {
+                *left = 0;
+                return Err(LIMIT.into());
+            };
+            *left = rest;
         }
         if crate::lazer::matches_map(&bytes, "", hash) {
             return Ok(Some(bytes));

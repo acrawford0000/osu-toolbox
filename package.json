@@ -48,6 +48,7 @@
     "inspect": "node tooling/task.mjs inspect",
     "verify:smart": "node tooling/smart.mjs",
     "usage:report": "python tooling/usage_report.py",
+    "db:audit": "node tooling/storage-audit.mjs",
     "db:verify": "node tooling/db-verify.mjs",
     "replay:parity": "node tooling/replay-parity.mjs",
     "ui:review": "node tooling/ui-review.mjs",

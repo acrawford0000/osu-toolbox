@@ -9,7 +9,7 @@ use std::time::Duration;
 
 // Keep the full revision pinned in the workspace. Bump the policy when the
 // calculation inputs change. Hosts on different versions can safely coexist.
-const CALCULATOR: &str = "rosu-pp-gemini@ba1741510d798c35f86b8aec6e026d5cb5399571";
+pub(crate) const CALCULATOR: &str = "rosu-pp-gemini@ba1741510d798c35f86b8aec6e026d5cb5399571";
 const POLICY: &str = "native-lazer-nomod-v1";
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS catalog_ratings (

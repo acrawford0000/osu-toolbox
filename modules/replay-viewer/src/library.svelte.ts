@@ -36,6 +36,55 @@ export class ReplayCovers {
   #visible = new Map<string, { references: number; url?: string }>();
   #pending = new Set<string>();
   #reading = false;
+  #stats = new Set<string>();
+  #recent = new Map<string, BeatmapDetails>();
+  #loading = false;
+  #generation = 0;
+
+  refresh(viewer: Viewer) {
+    this.#generation++;
+    this.#recent.clear();
+    for (const hash of this.#visible.keys()) {
+      delete this.details[hash];
+      this.#stats.add(hash);
+    }
+    this.#schedule(viewer);
+  }
+
+  #schedule(viewer: Viewer) {
+    if (this.#loading || !this.#stats.size) return;
+    this.#loading = true;
+    // Coalesce the individual observer callbacks for this frame.
+    setTimeout(() => void this.#loadStats(viewer), 0);
+  }
+
+  async #loadStats(viewer: Viewer) {
+    try {
+      while (this.#stats.size) {
+        const hashes = Array.from(this.#stats).slice(0, 16);
+        const generation = this.#generation;
+        const entries = hashes.map((hash) => this.#visible.get(hash));
+        for (const hash of hashes) this.#stats.delete(hash);
+        const batch = await viewer.cardDetails?.(hashes).catch(() => undefined);
+        for (const [i, hash] of hashes.entries()) {
+          if (generation !== this.#generation || this.#visible.get(hash) !== entries[i]) continue;
+          const item =
+            batch?.length === hashes.length
+              ? batch[i]
+              : await viewer.details?.(hash).catch(() => null);
+          if (generation !== this.#generation || this.#visible.get(hash) !== entries[i]) continue;
+          this.details[hash] = item ?? null;
+          if (item) {
+            this.#recent.delete(hash);
+            this.#recent.set(hash, item);
+            if (this.#recent.size > 128) this.#recent.delete(this.#recent.keys().next().value!);
+          }
+        }
+      }
+    } finally {
+      this.#loading = false;
+    }
+  }
 
   async #drain(viewer: Viewer) {
     if (this.#reading) return;
@@ -52,8 +101,6 @@ export class ReplayCovers {
           entry.url = URL.createObjectURL(new Blob([bytes], { type }));
           this.images[hash] = entry.url;
         }
-        const details = await viewer.details?.(hash).catch(() => null);
-        if (this.#visible.get(hash) === entry) this.details[hash] = details ?? null;
       }
     } finally {
       this.#reading = false;
@@ -69,6 +116,7 @@ export class ReplayCovers {
         const entry = this.#visible.get(hash);
         if (!entry || --entry.references) return;
         this.#pending.delete(hash);
+        this.#stats.delete(hash);
         this.#visible.delete(hash);
         if (entry.url) URL.revokeObjectURL(entry.url);
         delete this.images[hash];
@@ -84,6 +132,10 @@ export class ReplayCovers {
             current.references++;
           } else {
             this.#visible.set(hash, { references: 1 });
+            const cached = this.#recent.get(hash);
+            if (cached) this.details[hash] = cached;
+            this.#stats.add(hash);
+            this.#schedule(viewer);
             this.#pending.add(hash);
             void this.#drain(viewer);
           }

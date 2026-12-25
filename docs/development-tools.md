@@ -34,6 +34,7 @@ Discovery uses text matches and favors a short list. Inspect declarations, alias
 ```sh
 pnpm benchmark replay
 pnpm benchmark database
+pnpm benchmark cards
 pnpm benchmark atlas
 pnpm benchmark skins
 pnpm benchmark windows --windows 4
@@ -52,6 +53,8 @@ On Windows x64 run `pnpm release:build` from a clean checkout with Tauri prerequ
 `pnpm release:prepare` checks Toolbox identity and version alignment, lists package names and blocks a dirty checkout. Supply `--artifacts <directory>` containing packages and `SHA256SUMS.txt` to verify bytes. Use `--platform windows-x64`, `linux-x64` or `macos-x64` for partial sets. The complete release requires six packages. Apple silicon packaging is paused. Checksums alone cannot authenticate the publisher or identify which commit produced a file. Retain the [native packaging](../.github/workflows/package-toolbox.yml) and [signed updater](updates.md) checks. This preflight never builds, signs or publishes.
 
 `pnpm cleanup` previews managed verification logs, preview stamps and screenshot folders older than 14 days. Use `--days 30` to change the threshold. Only use `--apply` on explicit request after reviewing the preview and stopping active runs. Benchmark history, game folders, release artifacts, dependency caches and files outside the managed directory are excluded.
+
+Use `pnpm db:audit` for a read-only inventory of the marked app profiles. See [storage compatibility](shared-score-storage.md#history-schema-2) and the [replay card benchmark](card-benchmark.md).
 
 ## Task tools
 

@@ -69,7 +69,8 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Share Global Settings across Toolbox, standalone Score Explorer and Chart, including game installations and [update preferences](docs/updates.md).
 - [ ] Let users set or change their default osu! username once in Global Settings. Share it across Toolbox and standalone apps so features like Medal Browser can track the selected player's progress.
 - [ ] Before publishing, provision each product's signing key and feed, then verify installed upgrades on Windows, both restart choices, a metered connection and preservation of shared data on uninstall.
-- [ ] Reduce the disk cost of private scan staging while preserving interrupted imports, score history, private recovery destinations and compatibility with saved libraries.
+- [x] Compact the private scan index, publish changed map rows incrementally, share verified map statistics and batch replay previews. See [cache measurements](docs/card-benchmark.md).
+- [ ] Investigate sharing entire staging rows across independently published snapshots while retaining offline history, private recovery and interrupted scans.
 - [ ] **Global Japanese romanization.** Generate real Japanese readings and romaji for titles, including kanji and kana, when the supplied Latin metadata is missing, unchanged or incorrect. Research an offline tokenizer and dictionary, licensing, names and ambiguous readings. Add a reversible Toolbox-wide setting that updates every app immediately without a rescan, keeps the original metadata intact and lets users search both forms. Verify with real titles where the old switch had no effect.
 - [x] Separate desktop hosts, Svelte features, shared UI, Rust libraries and platform adapters in one repository.
 - [x] Use Tauri 2 with Svelte 5 and Vite, pnpm and Cargo workspaces, pinned tools and lockfiles.

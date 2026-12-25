@@ -142,7 +142,11 @@ fn schema(db: &Connection) -> Result<(), Error> {
     ",
     )
     .map_err(collections::sql)?;
-    maps::schema(db)?;
+    // Keep the published format writable by independent v1 media hosts.
+    db.execute_batch("CREATE TABLE IF NOT EXISTS verified_revisions(sha TEXT PRIMARY KEY,md5 TEXT NOT NULL) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS beatmap_files(path TEXT PRIMARY KEY,root TEXT NOT NULL,stamp TEXT NOT NULL,hash TEXT NOT NULL,data TEXT NOT NULL,present INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS beatmaps_hash ON beatmap_files(hash,present);
+    CREATE TABLE IF NOT EXISTS beatmap_changes(hash TEXT PRIMARY KEY,generation INTEGER NOT NULL);").map_err(collections::sql)?;
     music::schema(db)?;
     collections::schema(db)?;
     Ok(())
@@ -221,7 +225,7 @@ impl Profile {
         let tx = local.transaction().map_err(collections::sql)?;
         tx.execute_batch(
             "
-            INSERT INTO beatmap_files SELECT * FROM shared_index.beatmap_files;
+            INSERT INTO beatmap_files(stamp,data,present) SELECT stamp,data,present FROM shared_index.beatmap_files;
             INSERT OR IGNORE INTO verified_revisions SELECT * FROM shared_index.verified_revisions;
             INSERT OR REPLACE INTO beatmap_changes SELECT DISTINCT hash,1 FROM beatmap_files;
             INSERT INTO metadata VALUES('map_index_generation','1');
@@ -263,6 +267,7 @@ impl Profile {
         if only_collections && !same {
             return Ok(());
         }
+        let mut published_maps = false;
         if !only_collections {
             let identity = publication_key(&local)?;
             let upgrade = commit
@@ -278,6 +283,7 @@ impl Profile {
                 let private = has_private_roots(&local)?;
                 if !same || upgrade || private || !same_inventory(&tx)? {
                     publish_maps(&tx, &folders)?;
+                    published_maps = true;
                 }
                 if private {
                     // A private recovery destination must never grant other
@@ -314,7 +320,16 @@ impl Profile {
         ",
         )
         .map_err(collections::sql)?;
-        tx.commit().map_err(collections::sql)
+        tx.commit().map_err(collections::sql)?;
+        if published_maps && db.table_exists(None, "catalog_details").unwrap_or(false) {
+            // Optional cache maintenance must never roll back publication.
+            let _ = db.execute(
+                "DELETE FROM main.catalog_details WHERE NOT EXISTS
+                 (SELECT 1 FROM main.catalog_revisions b WHERE b.hash=catalog_details.hash)",
+                [],
+            );
+        }
+        Ok(())
     }
 }
 
@@ -382,9 +397,12 @@ fn publish_maps(tx: &Connection, folders: &[crate::GameSource]) -> Result<(), Er
     }
     tx.execute_batch(
         "
-        DELETE FROM beatmap_files;
-        INSERT INTO beatmap_files SELECT b.* FROM staging.beatmap_files b
-          WHERE b.present=1 AND b.root IN (SELECT root FROM catalog_roots);
+        DELETE FROM beatmap_files WHERE root NOT IN (SELECT root FROM catalog_roots)
+            OR NOT EXISTS(SELECT 1 FROM staging.beatmap_files s WHERE s.path=beatmap_files.path AND s.root=beatmap_files.root AND s.present=1);
+        INSERT INTO beatmap_files SELECT b.path,b.root,b.stamp,b.hash,b.data,1 FROM staging.beatmap_files b
+          WHERE b.present=1 AND b.root IN (SELECT root FROM catalog_roots)
+          ON CONFLICT(path) DO UPDATE SET stamp=excluded.stamp,hash=excluded.hash,data=excluded.data,present=1
+          WHERE beatmap_files.hash<>excluded.hash OR beatmap_files.stamp<>excluded.stamp OR beatmap_files.data<>excluded.data OR beatmap_files.present<>1;
         DELETE FROM verified_revisions;
         INSERT INTO verified_revisions SELECT v.* FROM staging.verified_revisions v
           WHERE EXISTS (SELECT 1 FROM beatmap_files b WHERE b.hash=v.md5);

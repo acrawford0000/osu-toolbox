@@ -98,6 +98,7 @@
     return rows.concat(maps.slice(next));
   });
   let forceRefresh = false;
+  let lastRefresh = 0;
   let container = $state<HTMLElement>();
   let input = $state<HTMLInputElement | null>(null);
   $effect(() => {
@@ -147,7 +148,7 @@
     // requested inventory refresh or discard an in-flight page.
     const key = signature;
     const { request, maps, recordings, missing } = untrack(() => criteria);
-    void current.refresh;
+    const refresh = current.refresh;
     if (missing) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -156,6 +157,10 @@
       try {
         const manual = forceRefresh && retries === 0;
         forceRefresh = false;
+        if (refresh !== lastRefresh) {
+          lastRefresh = refresh;
+          covers.refresh(viewer);
+        }
         if (maps !== null)
           catalog ??= profileTask('Beatmap search', () =>
             viewer.maps({ ...request, offset: maps }),

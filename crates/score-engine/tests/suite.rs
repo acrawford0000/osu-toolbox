@@ -240,3 +240,63 @@ fn broken_links_are_refused_before_publish() -> Test {
     assert!(file.exists());
     Ok(())
 }
+
+#[test]
+fn compact_history_upgrades_old_rows_atomically_and_preserves_absent_maps() -> Test {
+    let tmp = tempdir()?;
+    let shared = tmp.path().join("suite");
+    let profile = Profile::open_suite(&shared, &[])?;
+    let db = rusqlite::Connection::open(profile.database())?;
+    drop(profile);
+    db.execute_batch("PRAGMA user_version=1; DROP TABLE beatmap_files;
+        CREATE TABLE beatmap_files(path TEXT PRIMARY KEY,root TEXT NOT NULL,stamp TEXT NOT NULL,hash TEXT NOT NULL,data TEXT NOT NULL,present INTEGER NOT NULL);
+        CREATE INDEX beatmaps_hash ON beatmap_files(hash,present);
+        INSERT INTO beatmap_files VALUES('A','root','stamp','first',json_object('path','A','root','root','hash','first'),1),
+        ('B','root','old','second',json_object('path','invalid','root','root','hash','second'),0)")?;
+    let version = || db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0));
+    assert!(Profile::open_suite(&shared, &[]).is_err());
+    assert_eq!(version()?, 1);
+    assert_eq!(
+        db.execute(
+            "UPDATE beatmap_files SET data=json_set(data,'$.path','B') WHERE path='B'",
+            []
+        )?,
+        1
+    );
+    let upgraded = Profile::open_suite(&shared, &[])?;
+    assert_eq!(version()?, 2);
+    let rows = db
+        .prepare("SELECT path,root,stamp,hash,present FROM beatmap_files ORDER BY rowid")?
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, bool>(4)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    assert_eq!(
+        rows,
+        vec![
+            (
+                "A".into(),
+                "root".into(),
+                "stamp".into(),
+                "first".into(),
+                true
+            ),
+            (
+                "B".into(),
+                "root".into(),
+                "old".into(),
+                "second".into(),
+                false
+            )
+        ]
+    );
+    drop(upgraded);
+    assert_eq!(Profile::open_suite(&shared, &[])?.play_count()?, 0);
+    Ok(())
+}

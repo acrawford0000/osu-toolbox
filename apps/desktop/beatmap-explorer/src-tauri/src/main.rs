@@ -12,6 +12,7 @@ fn main() -> tauri::Result<()> {
             score_bridge::managed::atlas::beatmap_set,
             score_bridge::managed::atlas::beatmap_cover,
             score_bridge::managed::atlas::beatmap_details,
+            score_bridge::managed::atlas::beatmap_card_details,
             score_bridge::managed::atlas::beatmap_analyze,
             score_bridge::managed::atlas::beatmap_refresh,
             score_bridge::managed::atlas::beatmap_progress,

@@ -15,7 +15,7 @@ use std::{
 
 const SUITE_OWNER: &[u8] = b"osu-toolbox/shared-history/v1\n";
 const DIRECTORY: &str = "score-explorer-v1";
-pub(super) const SCHEMA: i64 = 1;
+pub(super) const SCHEMA: i64 = 2;
 
 /// One verified, populated host from the preceding release family.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -93,6 +93,13 @@ pub(super) fn validate(c: &Connection, expected: i64) -> Result<(), Error> {
     Ok(())
 }
 
+// Version one is still fully readable. Only the suite writer migrates.
+fn readable(db: &Connection) -> Result<(), Error> {
+    match validate(db, SCHEMA) {
+        Err(Error::Version) => validate(db, 1),
+        result => result,
+    }
+}
 fn present(c: &Connection) -> Result<bool, Error> {
     c.query_row("SELECT EXISTS(SELECT 1 FROM scores)", [], |r| r.get(0))
         .map_err(sql)
@@ -257,7 +264,7 @@ impl Profile {
         existing(shared, SUITE_OWNER)?
             .map(|path| {
                 let db = Self::reader_at(&path)?;
-                validate(&db, SCHEMA)?;
+                readable(&db)?;
                 Ok(db)
             })
             .transpose()
@@ -270,7 +277,7 @@ impl Profile {
         let _gate = bootstrap(shared)?;
         if let Some(path) = existing(shared, SUITE_OWNER)? {
             let db = Self::reader_at(&path)?;
-            validate(&db, SCHEMA)?;
+            readable(&db)?;
             return Ok(HistoryStatus {
                 ready: present(&db)?,
                 choices: vec![],
@@ -316,6 +323,18 @@ impl Profile {
         )
         .map_err(sql)?;
         db.busy_timeout(Duration::from_secs(2)).map_err(sql)?;
+        if matches!(validate(&db, SCHEMA), Err(Error::Version)) {
+            validate(&db, 1)?;
+            let _job = named_lock(path.parent().ok_or(Error::Unmanaged)?, "jobs.lock")?;
+            let tx =
+                rusqlite::Transaction::new_unchecked(&db, rusqlite::TransactionBehavior::Immediate)
+                    .map_err(sql)?;
+            validate(&tx, 1)?;
+            crate::maps::schema(&tx)?;
+            tx.pragma_update(None, "user_version", SCHEMA)
+                .map_err(sql)?;
+            tx.commit().map_err(sql)?;
+        }
         validate(&db, SCHEMA)?;
         let mut profile = Self::session(path, db, None)?;
         profile.calculations = Arc::new(calculators::Controller::with_catalog(shared.to_owned()));

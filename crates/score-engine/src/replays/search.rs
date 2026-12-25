@@ -7,8 +7,6 @@ use crate::{Error, Profile, collections::sql, sources};
 use rusqlite::{Connection, functions::FunctionFlags, params};
 use serde::Serialize;
 use std::{
-    borrow::Cow,
-    cell::RefCell,
     collections::{HashMap, HashSet},
     path::Path,
 };
@@ -26,7 +24,6 @@ mod tests;
 const PAGE: usize = 24;
 const CANDIDATES: usize = 256;
 const SEARCH_PROBE_BYTES: usize = 32 << 20;
-const MOD_LABEL_CACHE: usize = 128;
 
 // Use the canonical play for grouping and results even when a linked
 // installation is the one holding the recording.
@@ -140,41 +137,33 @@ impl<'a> Filter<'a> {
     }
 }
 
-fn matches_metadata(
-    terms: &[String],
-    fields: &str,
-    legacy_mods: Option<u32>,
-    aliases_json: &str,
-    mod_labels: &mut HashMap<u32, String>,
-) -> bool {
-    let fields = fold(fields);
-    let missing = terms.iter().filter(|word| !fields.contains(word.as_str()));
-    if missing.clone().next().is_none() {
-        return true;
+// The observer revision brackets the read transaction, so rowids are only
+// meaningful within one database snapshot. Grow on demand as SQL encounters
+// candidate rows. Even a partial index must leave every other row searchable.
+#[derive(Default)]
+pub(crate) struct TextIndex {
+    revision: i64,
+    rows: HashMap<i64, String>,
+    bytes: usize,
+}
+type SharedText = std::sync::Arc<std::sync::Mutex<TextIndex>>;
+fn matches_terms(terms: &[String], fields: &str) -> bool {
+    terms.iter().all(|word| fields.contains(word.as_str()))
+}
+fn searchable(fields: &str, legacy_mods: Option<u32>, aliases_json: &str) -> String {
+    let mut fields = fold(fields);
+    if let Some(bits) = legacy_mods {
+        fields.push(' ');
+        fields.push_str(&super::legacy_mod_text(bits).to_ascii_lowercase());
     }
-    let mods = legacy_mods.map(|bits| {
-        let label = || super::legacy_mod_text(bits).to_ascii_lowercase();
-        if mod_labels.len() >= MOD_LABEL_CACHE {
-            return mod_labels.get(&bits).map_or_else(
-                || Cow::Owned(label()),
-                |value| Cow::Borrowed(value.as_str()),
-            );
-        }
-        Cow::Borrowed(mod_labels.entry(bits).or_insert_with(label).as_str())
-    });
-    let mut missing = missing.filter(|word| {
-        mods.as_ref()
-            .is_none_or(|mods| !mods.contains(word.as_str()))
-    });
-    if missing.clone().next().is_none() {
-        return true;
+    if !aliases_json.is_empty()
+        && aliases_json != "[]"
+        && let Ok(aliases) = serde_json::from_str::<Vec<String>>(aliases_json)
+    {
+        fields.push(' ');
+        fields.push_str(&fold(&aliases.join(" ")));
     }
-    if aliases_json.is_empty() || aliases_json == "[]" {
-        return false;
-    }
-    let aliases = serde_json::from_str::<Vec<String>>(aliases_json).unwrap_or_default();
-    let aliases = fold(&aliases.join(" "));
-    missing.all(|word| aliases.contains(word.as_str()))
+    fields
 }
 
 pub(super) fn fold(text: &str) -> String {
@@ -346,7 +335,17 @@ impl Profile {
                 candidates.push(Candidate::export(index, row, order.by));
             }
             if origin != Some("exports") {
-                rank_history(&db, lazer, filter, members, order, offset, &mut candidates)?;
+                let index = stable.then(|| (history_revision, self.replay_text.clone()));
+                rank_history(
+                    &db,
+                    lazer,
+                    filter,
+                    members,
+                    order,
+                    offset,
+                    &mut candidates,
+                    index,
+                )?;
             }
             let items = order.rank(candidates);
             // Date uses the existing index and reads only the needed prefix.
@@ -701,6 +700,7 @@ impl Profile {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn rank_history(
     db: &Connection,
     lazer: bool,
@@ -709,6 +709,7 @@ fn rank_history(
     order: ReplayOrder,
     offset: usize,
     candidates: &mut Vec<Candidate>,
+    index: Option<(i64, SharedText)>,
 ) -> Result<(), Error> {
     let scope = if filter.hash.is_some() {
         "lower(json_extract(s.data,'$.mapHash')) IN (
@@ -739,30 +740,68 @@ fn rank_history(
         "1"
     } else {
         let terms = filter.query;
-        let mod_labels = RefCell::new(HashMap::new());
+        if let Some((version, cache)) = &index
+            && let Ok(mut state) = cache.lock()
+            && state.revision != *version
+        {
+            *state = TextIndex {
+                revision: *version,
+                ..Default::default()
+            };
+        }
+        let reads = index.clone();
+        let query = terms.clone();
         db.create_scalar_function(
-            "matches_replay",
-            3,
-            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            "replay_text_hit",
+            1,
+            FunctionFlags::SQLITE_UTF8,
             move |ctx| {
-                Ok(matches_metadata(
-                    &terms,
-                    ctx.get_raw(0).as_str()?,
-                    ctx.get(1)?,
-                    ctx.get_raw(2).as_str_or_null()?.unwrap_or_default(),
-                    &mut mod_labels.borrow_mut(),
-                ))
+                let id = ctx.get::<i64>(0)?;
+                Ok(reads.as_ref().and_then(|(version, cache)| {
+                    let state = cache.lock().ok()?;
+                    if state.revision != *version {
+                        return None;
+                    }
+                    state.rows.get(&id).map(|s| matches_terms(&query, s))
+                }))
             },
         )
         .map_err(sql)?;
-        "matches_replay(concat_ws(' ',
+        db.create_scalar_function(
+            "matches_replay",
+            4,
+            FunctionFlags::SQLITE_UTF8,
+            move |ctx| {
+                let fields = searchable(
+                    ctx.get_raw(0).as_str()?,
+                    ctx.get(1)?,
+                    ctx.get_raw(2).as_str_or_null()?.unwrap_or_default(),
+                );
+                let found = matches_terms(&terms, &fields);
+                if let Some((version, cache)) = &index
+                    && let Ok(mut state) = cache.lock()
+                    && state.revision == *version
+                    && state.rows.len() < 200_000
+                    && state.bytes + fields.capacity() <= 32 << 20
+                {
+                    let id = ctx.get::<i64>(3)?;
+                    if !state.rows.contains_key(&id) {
+                        state.bytes += fields.capacity();
+                        state.rows.insert(id, fields);
+                    }
+                }
+                Ok(found)
+            },
+        )
+        .map_err(sql)?;
+        "coalesce(replay_text_hit(s.rowid),matches_replay(concat_ws(' ',
             json_extract(s.data,'$.title'), json_extract(s.data,'$.titleRomanized'),
             json_extract(s.data,'$.artist'), json_extract(s.data,'$.artistRomanized'),
             json_extract(s.data,'$.difficulty'), json_extract(s.data,'$.mapper'), json_extract(s.data,'$.player'),
             json_extract(s.data,'$.modsDisplay'), json_extract(s.data,'$.date')),
             CASE WHEN trim(coalesce(json_extract(s.data,'$.modsDisplay'),''))=''
                 THEN json_extract(s.data,'$.mods') END,
-            json_extract(s.data,'$.playerAliases'))"
+            json_extract(s.data,'$.playerAliases'),s.rowid))"
     };
 
     let (projection, join) = order.by.projection(lazer);

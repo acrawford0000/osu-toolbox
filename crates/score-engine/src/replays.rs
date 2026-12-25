@@ -2,7 +2,7 @@ mod loose;
 mod search;
 
 pub(crate) use loose::ReplayFolders;
-pub(crate) use search::{PlayerCache, RankCache};
+pub(crate) use search::{PlayerCache, RankCache, TextIndex};
 pub use search::{ReplayNameLink, ReplayOrder, ReplayScope, ReplaySearchPage, ReplaySort};
 
 use crate::library::{self, Score};

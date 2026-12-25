@@ -84,3 +84,24 @@ test('Catch slider droplets, tiny misses and bonus bananas', () => {
 });
 test('brief requires scope and acceptance checks', () =>
   assert.throws(() => brief('project_reviewer', { goal: 'check' })));
+
+import { inventory as storage } from './storage-audit.mjs';
+test('storage audit distinguishes old, shared and unknown history owners without SQLite writes', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'toolbox-storage-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const [suffix, owner] of [
+    ['.folders', 'shared-history'],
+    ['', 'score-explorer'],
+    ['.development', 'unknown'],
+  ]) {
+    const folder = join(root, 'dev.acrawford.osu-toolbox' + suffix, 'score-explorer-v1');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, '.toolbox-profile'), 'osu-toolbox/' + owner + '/v1\n');
+    writeFileSync(join(folder, 'library.sqlite'), 'deliberately invalid');
+  }
+  const rows = storage(root);
+  assert.equal(rows.length, 3);
+  assert.match(rows[0].role, /Shared/);
+  assert.match(rows[1].role, /Unknown/);
+  assert.match(rows[2].role, /Prior/);
+});

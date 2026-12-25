@@ -832,8 +832,8 @@ mod tests {
                 "path":path, "root":root, "hash":hash, "audio":audio
             });
             tx.execute(
-                "INSERT INTO beatmap_files VALUES(?1,?2,'stamp',?3,?4,1)",
-                rusqlite::params![path, root.to_string_lossy(), hash, data.to_string()],
+                "INSERT INTO beatmap_files(stamp,data,present) VALUES('stamp',?1,1)",
+                [data.to_string()],
             )
             .unwrap();
         }

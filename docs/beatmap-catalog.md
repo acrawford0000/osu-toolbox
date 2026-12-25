@@ -55,3 +55,9 @@ Stable folder names and lazer set identities are separate from difficulty MD5s. 
 A failed score import can delay publication. Music **Refresh** can index readable map folders independently of scores. See the [four-folder measurements](beatmap-benchmark.md) for costs and record comparisons.
 
 Run `cargo test --locked -p score-engine --test beatmap_catalog --test music --test installations --test profile`. Verifier comparisons require authorized real installations. Use scratch profiles, keep game files read-only, and compare committed identities as well as totals.
+
+## Shared difficulty previews
+
+All six map-enabled desktop hosts expose the same Rust detail lookups. The shared catalog populates `catalog_details` on demand after a verified local read. Each revision has a native mode, content digest, calculator revision and calculation policy. No per-host rebuild is required. New and revised maps calculate on first use. Publication upserts changed file records, retains unchanged details and prunes removed revisions after commit. Explicit inspection verifies live bytes and SHA-256. Playback independently resolves the exact map.
+
+For scrolling only, `beatmap_card_details` checks folder grants, the canonical path and the scan stamp before using cached attributes. A same-length edit with a preserved modification time can remain visible until the next forced scan. Uncached reads share a 64 MiB budget per 16-item batch. Missing or over-budget previews can return empty. A failed optional cache write leaves calculated values usable. Cached base attributes are separate from modded and converted play statistics.

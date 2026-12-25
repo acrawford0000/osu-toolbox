@@ -90,6 +90,27 @@ pub async fn beatmap_cover(window: Window, id: String) -> Reply<Response> {
     .await
 }
 
+/// Read up to one batch of visible difficulty previews.
+/// # Errors
+/// Rejects invalid revisions and unavailable library access.
+#[tauri::command]
+pub async fn beatmap_card_details(
+    window: Window,
+    revisions: Vec<String>,
+) -> Reply<Vec<Option<BeatmapDetails>>> {
+    if revisions.len() > 16 {
+        return Err(READ);
+    }
+    let slot = DETAIL_WORKER.clone().lock_owned().await;
+    media_library(window, move |profile, _, _| {
+        let _slot = slot;
+        profile
+            .beatmap_card_details(&revisions)
+            .map_err(safe_error(READ))
+    })
+    .await
+}
+
 /// Inspect a verified local difficulty and estimate its no-mod SS PP.
 /// # Errors
 /// Reports invalid revisions and unavailable storage.

@@ -30,6 +30,7 @@ fn main() -> tauri::Result<()> {
             score_bridge::managed::music_members,
             score_bridge::managed::beatmap_search,
             score_bridge::managed::atlas::beatmap_details,
+            score_bridge::managed::atlas::beatmap_card_details,
             score_bridge::managed::music_songs,
             score_bridge::managed::music_track,
             score_bridge::managed::music_refresh,

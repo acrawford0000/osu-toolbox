@@ -383,3 +383,67 @@ fn catalog_search_and_file_lookup_stay_in_sync_with_private_recovery() -> Test {
     assert!(host.song_bytes(&hidden)?.is_some());
     Ok(())
 }
+
+#[test]
+fn card_details_share_cache_and_invalidate_only_changed_revisions() -> Test {
+    let tmp = tempdir()?;
+    let shared = tmp.path().join("shared");
+    let stable = tmp.path().join("stable");
+    let first = Profile::open_shared(&tmp.path().join("one"), &shared)?;
+    let second = Profile::open_shared(&tmp.path().join("two"), &shared)?;
+    let a = song(&stable, "A")?;
+    let b = song(&stable, "B")?;
+    first.add(Installation::Stable(&stable, None))?;
+    first.refresh_beatmaps()?;
+    assert!(first.beatmap_card_details(&vec![a.clone(); 17]).is_err());
+    assert!(
+        first
+            .beatmap_card_details(&[a.clone(), "../invalid".into()])
+            .is_err()
+    );
+    let one = first.beatmap_details(&a)?.ok_or("missing map")?;
+    let db = rusqlite::Connection::open(shared.join("beatmaps-v1.sqlite"))?;
+    let count = || {
+        db.query_row("SELECT count(*) FROM catalog_details", [], |r| {
+            r.get::<_, i64>(0)
+        })
+    };
+    assert_eq!(count()?, 1);
+    let items = second.beatmap_card_details(&[a.clone(), b.clone(), a.clone(), "f".repeat(32)])?;
+    assert_eq!(items.len(), 4);
+    assert_eq!(items[0], Some(one));
+    assert_eq!(items[2], items[0]);
+    assert!(items[1].is_some() && items[3].is_none());
+    assert_eq!(count()?, 2);
+    db.execute_batch("CREATE TABLE writes(hash TEXT); CREATE TRIGGER track AFTER INSERT ON catalog_details BEGIN INSERT INTO writes VALUES(new.hash);END;
+    CREATE TABLE map_writes(hash TEXT); CREATE TRIGGER changes AFTER UPDATE ON beatmap_files BEGIN INSERT INTO map_writes VALUES(new.hash);END;")?;
+    let path = stable.join("Songs/A.osu");
+    let text =
+        "osu file format v14\n[Metadata]\nTitle:Changed\nVersion:A\n[Difficulty]\nCircleSize:6\n";
+    fs::write(&path, text)?;
+    assert_eq!(
+        second.beatmap_card_details(std::slice::from_ref(&a))?,
+        vec![None]
+    );
+    first.refresh_beatmaps()?;
+    assert_eq!(count()?, 1);
+    let changed = format!("{:x}", md5::compute(text));
+    let page = second.beatmap_card_details(&[b.clone(), a, changed.clone()])?;
+    assert_eq!(page[0], items[1]);
+    assert_eq!(page[1], None);
+    assert_eq!(page[2].ok_or("changed map")?.cs, 6.0);
+    assert_eq!(count()?, 2);
+    for table in ["writes", "map_writes"] {
+        let hashes: String = db.query_row(
+            &format!("SELECT group_concat(hash) FROM {table}"),
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(hashes, changed);
+    }
+    db.execute_batch("DROP TABLE catalog_details; CREATE TABLE catalog_details(broken TEXT)")?;
+    song(&stable, "C")?;
+    first.refresh_beatmaps()?;
+    assert!(second.beatmap_details(&b)?.is_some());
+    Ok(())
+}

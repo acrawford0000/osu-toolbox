@@ -32,3 +32,11 @@ Settings only require the registry. The music player and verifier can browse the
 ## Verification
 
 Run `cargo test --locked -p score-engine --test suite` and `cargo test --locked -p score-bridge --lib -- --skip verifier`. After `pnpm build`, run `pnpm exec playwright test tests/global-settings.spec.ts`. These checks use disposable profiles and mocked desktop interactions. Release checks still include OS-specific backup recovery, disconnected drives, independent app upgrades and uninstall/reinstall with real installers.
+
+## History schema 2
+
+A v1 suite opens for inspection. Its first writable session holds the bootstrap and job locks and upgrades in one transaction. Path, root and revision now come from each private metadata record through indexed or virtual SQLite columns. The migration compares old identities, retains row IDs and absent maps, and rolls back mismatches. Older suite writers refuse schema 2. Update all installed score hosts together. The independent published catalog retains its six-column map format.
+
+Test this branch with temporary profiles. A release build uses production storage. Closing the app or switching Git branches cannot reverse a committed migration. Keep an offline backup of the entire shared profile before manually testing an upgrade. SQLite can reuse freed pages. Existing files may grow during migration and need additional temporary space.
+
+Run `pnpm db:audit` on Windows, or supply an absolute parent of app data directories. The command inspects known profile markers, sizes and WAL files without opening the databases. Old private histories may contain unique scores or serve as a recovery source. No profile is automatically removed.

@@ -212,6 +212,9 @@ export type Viewer = {
   performance?: (request: import('./performance').PerformanceRequest) => Promise<number[]>;
   rankedStatus?: (hash: string) => Promise<string | null>;
   details?: import('@osu-toolbox/ui').ReadBeatmapDetails;
+  cardDetails?: (
+    revisions: string[],
+  ) => Promise<(import('@osu-toolbox/ui').BeatmapDetails | null)[]>;
   playerFlag?: (target: FlagTarget, action: FlagAction) => Promise<FlagRecord>;
   closePopout?: (id: string, session: string) => Promise<void>;
   popout?: (id: string, session: string) => Promise<void>;

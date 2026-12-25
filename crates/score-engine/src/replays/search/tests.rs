@@ -1124,6 +1124,18 @@ fn legacy_mod_flags_and_literal_names_are_searchable_across_fields() {
     assert_eq!(page.rows.len(), 1);
     assert_eq!(page.rows[0].id, play.id);
     assert_eq!(page.rows[0].mods_display, "DTHD");
+    let query = |term| {
+        fixture
+            .profile
+            .search_replays(term, None, None, None, Some("history"), 0)
+            .unwrap()
+            .rows
+    };
+    assert_eq!(query("snow nickname").len(), 1);
+    let peer = Connection::open(fixture.profile.database()).unwrap();
+    peer.execute("UPDATE scores SET data=json_set(data,'$.title','Different','$.playerAliases',json_array('Fresh Alias'))",[]).unwrap();
+    assert!(query("snow").is_empty());
+    assert_eq!(query("different fresh hd")[0].id, play.id);
 
     let missing = fixture
         .profile
