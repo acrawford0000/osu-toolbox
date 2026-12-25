@@ -10,6 +10,7 @@ import { importedSprite, isArgon } from './standard-art.ts';
 import { avoidsFruit, catchIndex, catchObjects, catchWidth, caught } from './catch.ts';
 import { before, timingAt } from './drum.ts';
 import { modText } from './review.ts';
+import { playbackLabel } from './performance.ts';
 
 function flashlight(s: Scene, shift: number) {
   const { ctx, frames, replay, viewport } = s;
@@ -393,6 +394,7 @@ export function paint(ctx: CanvasRenderingContext2D, view: PaintView): void {
       {
         ...view,
         replay: view.second,
+        maniaSpeed: view.secondManiaSpeed,
         skin: view.secondSkin ?? view.skin,
         time: view.time + (view.secondOffset ?? 0),
         map: view.secondMap ?? view.map,
@@ -447,7 +449,7 @@ function panel(
   ctx.font = '600 ' + 13 * unit + 'px system-ui, sans-serif';
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
-  const name = slot + ' · ' + replay.player;
+  const name = slot + ' · ' + replay.player + ' · ' + playbackLabel(replay);
   const details = [view.map.version, modText(replay)].filter(Boolean).join(' · ');
   const available = Math.max(
     0,

@@ -3,6 +3,8 @@
   import { Button } from './ui/button';
   import MediaCover from './MediaCover.svelte';
   let {
+    leading,
+    selected = false,
     compact = false,
     spacedMetrics = false,
     src,
@@ -16,6 +18,8 @@
     footer,
     children,
   }: {
+    leading?: Snippet;
+    selected?: boolean;
     compact?: boolean;
     spacedMetrics?: boolean | 'wide' | 'aligned' | 'scores';
     src?: string;
@@ -37,17 +41,21 @@
   class={[
     '@container min-w-0 rounded-[0.875rem] border bg-card text-card-foreground transition-colors focus-within:border-primary/70 hover:border-primary/60',
     scores && 'my-0.5',
+    selected && 'border-primary/70 bg-accent',
   ]}
 >
   <div
     class={[
       'grid min-w-0 items-center gap-x-3 gap-y-2.5',
-      aligned
-        ? 'grid-cols-1 p-3.5 @min-[42rem]:grid-cols-[minmax(0,1fr)_auto] @min-[60rem]:grid-cols-[minmax(0,1fr)_23rem_auto]'
-        : compact
-          ? 'grid-cols-1 px-3.5 py-3.5 @min-[34rem]:grid-cols-[minmax(0,1fr)_auto]'
-          : 'grid-cols-[minmax(0,1fr)_auto] p-2.5',
+      leading
+        ? 'grid-cols-[minmax(0,1fr)_auto] p-2.5 @min-[38rem]:grid-cols-[minmax(0,1fr)_auto_auto]'
+        : aligned
+          ? 'grid-cols-1 p-3.5 @min-[42rem]:grid-cols-[minmax(0,1fr)_auto] @min-[60rem]:grid-cols-[minmax(0,1fr)_23rem_auto]'
+          : compact
+            ? 'grid-cols-1 px-3.5 py-3.5 @min-[34rem]:grid-cols-[minmax(0,1fr)_auto]'
+            : 'grid-cols-[minmax(0,1fr)_auto] p-2.5',
       compact &&
+        !leading &&
         !aligned &&
         (scores
           ? '@min-[72rem]:grid-cols-[minmax(0,1fr)_43rem_8.5rem]'
@@ -62,7 +70,9 @@
     <div
       class={[
         'relative flex min-w-0 items-center gap-3',
+        leading && 'col-span-full @min-[38rem]:col-span-1',
         compact &&
+          !leading &&
           (scores
             ? 'col-span-full @min-[34rem]:col-span-1'
             : spacedMetrics === 'wide'
@@ -71,11 +81,14 @@
         !compact && metrics && 'col-span-full @min-[40rem]:col-span-1',
       ]}
     >
+      {@render leading?.()}
       <div
         class={[
-          compact
-            ? 'h-[3.25rem] w-[4.5rem]'
-            : 'h-14 w-[4.5rem] shrink-0 @min-[24rem]:h-[4.25rem] @min-[24rem]:w-[6.875rem]',
+          leading
+            ? 'h-11 w-16 shrink-0'
+            : compact
+              ? 'h-[3.25rem] w-[4.5rem]'
+              : 'h-14 w-[4.5rem] shrink-0 @min-[24rem]:h-[4.25rem] @min-[24rem]:w-[6.875rem]',
           !compact && metrics && '@min-[40rem]:h-20 @min-[40rem]:w-[7.75rem]',
         ]}
       >

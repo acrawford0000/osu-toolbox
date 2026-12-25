@@ -64,7 +64,7 @@ async fn run<T: Send + 'static>(
 
 pub use commands::{
     osu_api_connect, osu_api_disconnect, osu_api_forget, osu_api_register, osu_api_restore,
-    osu_api_status,
+    osu_api_status, viewer_ranked_status,
 };
 
 mod commands {
@@ -128,5 +128,14 @@ mod commands {
     #[tauri::command]
     pub async fn osu_api_register() -> Result<(), String> {
         run(|_| OsuApi::register()).await
+    }
+
+    /// User-requested lookup for the exact replay difficulty.
+    ///
+    /// # Errors
+    /// Reports a failed connection, invalid checksum or failed lookup.
+    #[tauri::command]
+    pub async fn viewer_ranked_status(hash: String) -> Result<Option<String>, String> {
+        run(move |api| api.ranked_status(&hash)).await
     }
 }

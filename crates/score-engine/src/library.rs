@@ -552,7 +552,7 @@ pub(crate) fn scan_into(
 ) -> Result<crate::scan::Stats, String> {
     use rayon::prelude::*;
     // An installation with only songs still participates in a shared media scan.
-    if crate::sources::music_only(root, songs) {
+    if session.detached.is_none() && crate::sources::music_only(root, songs) {
         let mut c = db(path)?;
         let songs = songs
             .map(PathBuf::from)
@@ -563,8 +563,12 @@ pub(crate) fn scan_into(
             ..Default::default()
         });
     }
-    let source = osu_media::safe_file(root, Path::new("scores.db"))
-        .ok_or("Cannot open the configured scores.db safely")?;
+    let source = if let Some(granted) = &session.detached {
+        granted.clone()
+    } else {
+        osu_media::safe_file(root, Path::new("scores.db"))
+            .ok_or("Cannot open the configured scores.db safely")?
+    };
     let before = stamp(&source)?;
     let catalog_path = root.join("osu!.db");
     let catalog_stamp = stamp(&catalog_path).unwrap_or_else(|_| "missing".into());
@@ -597,9 +601,17 @@ pub(crate) fn scan_into(
         .optional()
         .map_err(|e| e.to_string())?;
     let force = force
-        || previous_configuration
-            .as_ref()
-            .is_none_or(|previous| previous != &configuration);
+        || session.detached.is_none()
+            && previous_configuration.as_ref().is_none_or(|previous| {
+                // Stable rewrites its catalog when playing too. Metadata edits
+                // are reconciled by maintenance, independently of new plays.
+                if session.scores_only {
+                    previous.rsplit_once("|catalog:").map(|v| v.0)
+                        != configuration.rsplit_once("|catalog:").map(|v| v.0)
+                } else {
+                    previous != &configuration
+                }
+            });
     let last: Option<String> = c
         .query_row(
             "SELECT data FROM metadata WHERE key=?1",
@@ -608,14 +620,19 @@ pub(crate) fn scan_into(
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    if !force && last.as_deref() == Some(source_key.as_str()) {
+    let fast_match = session.scores_only
+        && previous_generation == generation
+        && last.as_deref().is_some_and(|key| {
+            key.split_once("|catalog:").map(|v| v.0)
+                == source_key.split_once("|catalog:").map(|v| v.0)
+        });
+    if !force && (fast_match || last.as_deref() == Some(source_key.as_str())) {
         return Ok(crate::scan::Stats {
             skipped: true,
             ..Default::default()
         });
     }
-    session.load_stable_index(&c, previous_generation)?;
-    let index = session.index.as_ref().ok_or("missing beatmap index")?;
+
     let media_warning = session.media_warning.clone();
     session.control.checkpoint("Reading stable scores", 0, 0)?;
     let score_bytes = osu_media::read_file(&source, osu_stable::MAX_SCORES_BYTES)
@@ -629,12 +646,12 @@ pub(crate) fn scan_into(
     let list =
         osu_stable::scores(&score_bytes).map_err(|e| format!("Unsupported scores.db: {e}"))?;
     drop(score_bytes);
-    let mut warnings = index.warnings.clone();
+    let mut warnings = Vec::new();
     if let Some(warning) = media_warning {
         warnings.push(warning);
     }
     let (known, existing): (HashSet<String>, HashSet<String>) = {
-        let mut q = c.prepare("SELECT id, json_extract(data,'$.calculationVersion')=?1 AND json_extract(data,'$.recordVersion')=?2 FROM scores").map_err(|e|e.to_string())?;
+        let mut q = c.prepare("SELECT id, json_extract(data,'$.calculationVersion')=?1 AND json_extract(data,'$.recordVersion')=?2 FROM scores WHERE id LIKE 'stable:%'").map_err(|e|e.to_string())?;
         let rows = q
             .query_map(params![ENGINE, IMPORT_SCHEMA], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, Option<bool>>(1)?))
@@ -644,23 +661,66 @@ pub(crate) fn scan_into(
         let mut existing = HashSet::new();
         for row in rows {
             let (id, current) = row.map_err(|e| e.to_string())?;
-            if current == Some(true) {
+            if session.detached.is_some() || current == Some(true) {
                 known.insert(id.clone());
             }
             existing.insert(id);
         }
         (known, existing)
     };
+    let selected;
+    let index = if session.scores_only {
+        let changed = if session.detached.is_some() {
+            HashSet::new()
+        } else {
+            crate::maps::changes_since(&c, previous_generation, generation)?
+        };
+        let mut needed = HashSet::new();
+        for (n, group) in list.beatmaps.iter().enumerate() {
+            if n % 512 == 0 {
+                session
+                    .control
+                    .checkpoint("Finding played maps", n, list.beatmaps.len())?;
+            }
+            for r in &group.scores {
+                let hash = r
+                    .beatmap_hash
+                    .as_deref()
+                    .or(group.hash.as_deref())
+                    .unwrap_or("");
+                if force
+                    || !known.contains(&score_id(r, hash))
+                    || changed.contains(&hash.to_ascii_lowercase())
+                {
+                    needed.insert(hash.to_ascii_lowercase());
+                }
+            }
+        }
+        selected = crate::maps::Index {
+            maps: crate::maps::played_maps(&c, &needed)?,
+            changed,
+            generation,
+            warnings: Vec::new(),
+        };
+        &selected
+    } else {
+        session.load_stable_index(&c, previous_generation)?;
+        session.index.as_ref().ok_or("missing beatmap index")?
+    };
+    warnings.extend(index.warnings.iter().cloned());
     let needs_maps = force
         || list.beatmaps.iter().any(|group| {
             group.scores.iter().any(|r| {
-                !known.contains(&score_id(
-                    r,
-                    r.beatmap_hash
-                        .as_deref()
-                        .or(group.hash.as_deref())
-                        .unwrap_or(""),
-                ))
+                let hash = r
+                    .beatmap_hash
+                    .as_deref()
+                    .or(group.hash.as_deref())
+                    .unwrap_or("");
+                !known.contains(&score_id(r, hash))
+                    && index
+                        .maps
+                        .get(&hash.to_ascii_lowercase())
+                        .is_none_or(|maps| maps.iter().all(|m| m.path.is_empty()))
             })
         });
     let listing = if needs_maps {
@@ -1073,39 +1133,51 @@ pub(crate) fn scan_into(
                 .map_err(|e| e.to_string())?;
         }
     }
-    let now = chrono::Utc::now().to_rfc3339();
-    tx.execute(
-        "INSERT OR REPLACE INTO metadata VALUES(?1,?2)",
-        params![
-            format!("stable_map_generation:{install}"),
-            index.generation.to_string()
-        ],
-    )
-    .map_err(|e| e.to_string())?;
-    crate::sources::remember(&tx, "stable", root, songs)?;
-    for (field, data) in [("stamp", &source_key), ("configuration", &configuration)] {
+    if session.detached.is_none() {
+        let now = chrono::Utc::now().to_rfc3339();
         tx.execute(
             "INSERT OR REPLACE INTO metadata VALUES(?1,?2)",
-            params![format!("stable_{field}:{install}"), data],
+            params![
+                format!("stable_map_generation:{install}"),
+                index.generation.to_string()
+            ],
         )
         .map_err(|e| e.to_string())?;
-    }
-    for (key, value) in [
-        ("engine", ENGINE.to_string()),
-        ("imported_at", now),
-        (
-            "warnings",
-            serde_json::to_string(&warnings).map_err(|e| e.to_string())?,
-        ),
-        ("stable_root", root.to_string_lossy().to_string()),
-        ("stable_stamp", source_key),
-        ("stable_configuration", configuration),
-    ] {
-        tx.execute(
-            "INSERT OR REPLACE INTO metadata VALUES(?1,?2)",
-            params![key, value],
-        )
-        .map_err(|e| e.to_string())?;
+        crate::sources::remember(&tx, "stable", root, songs)?;
+        // Keep a changed catalog pending for the maintenance pass even when
+        // this import has already committed the new score database stamp.
+        let configuration = if session.scores_only
+            && !force
+            && previous_configuration.as_ref() != Some(&configuration)
+        {
+            previous_configuration.unwrap_or(configuration)
+        } else {
+            configuration
+        };
+        for (field, data) in [("stamp", &source_key), ("configuration", &configuration)] {
+            tx.execute(
+                "INSERT OR REPLACE INTO metadata VALUES(?1,?2)",
+                params![format!("stable_{field}:{install}"), data],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        for (key, value) in [
+            ("engine", ENGINE.to_string()),
+            ("imported_at", now),
+            (
+                "warnings",
+                serde_json::to_string(&warnings).map_err(|e| e.to_string())?,
+            ),
+            ("stable_root", root.to_string_lossy().to_string()),
+            ("stable_stamp", source_key),
+            ("stable_configuration", configuration),
+        ] {
+            tx.execute(
+                "INSERT OR REPLACE INTO metadata VALUES(?1,?2)",
+                params![key, value],
+            )
+            .map_err(|e| e.to_string())?;
+        }
     }
     crate::lazer::rebuild_links_in(&tx)?;
     if stamp(&source)? != before
@@ -1118,6 +1190,7 @@ pub(crate) fn scan_into(
         reused,
         calculated,
         unchanged,
+        skipped_folders: 0,
         new_scores: records.keys().filter(|id| !existing.contains(*id)).count(),
         skipped: false,
     })

@@ -1,5 +1,6 @@
 //! Bounded native beatmap decoding using rosu-map's section and curve APIs.
 
+mod convert;
 use crate::Error;
 use rosu_map::{
     DecodeBeatmap, DecodeState,

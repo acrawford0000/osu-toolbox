@@ -1,0 +1,171 @@
+import { recording } from './replay-recording';
+import { test, expect, type Page } from '@playwright/test';
+
+async function install(page: Page) {
+  await page.addInitScript((data) => {
+    const requests: string[] = [];
+    let failure = true;
+    let firstGrant = true;
+    Object.assign(window, {
+      isTauri: true,
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
+      requests,
+      __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
+        unregisterCallback: () => {},
+        invoke: async (name: string, args: Record<string, string | number>) => {
+          if (name.startsWith('downloader_') || name === 'viewer_online')
+            requests.push(name + ' ' + JSON.stringify(args));
+          switch (name) {
+            case 'downloader_scores': {
+              const { username, mode, category, offset } = args;
+              if (username === 'missing') throw 'Player not found';
+              if (category === 'pinned' && failure) {
+                failure = false;
+                throw 'Connection lost';
+              }
+              const names = [
+                'Glass Horizon',
+                'Amber Lights',
+                'Signal Bloom',
+                'After the Rain',
+                'Paper Moons',
+                'Orbit Shift',
+                'In Transit',
+                'Violet Hour',
+                'Cloud Atlas',
+              ];
+              const scores = Array.from({ length: category === 'best' ? 100 : 3 }, (_, i) => {
+                const n = Number(offset) + i;
+                return {
+                  id: String(875000000 + n),
+                  beatmapsetId: null,
+                  beatmapId: 1200 + n,
+                  checksum: 'a'.repeat(32),
+                  title: names[n] ?? 'Track ' + (n + 1),
+                  artist: ['Anzu', 'Kite', 'Mika', 'Somni'][n] ?? 'Melo',
+                  version: ['Prism', 'Extra', 'Barrage', 'Insane'][n] ?? 'Nightfall',
+                  rank: 'S',
+                  accuracy: 0.9962 - i / 1000,
+                  pp: 542 - n,
+                  score: 985310,
+                  combo: 1482,
+                  misses: 0,
+                  stars: 6.81,
+                  endedAt: '2025-09-01T09:35:00Z',
+                  hasReplay: n % 17 !== 3,
+                  mods: i === 0 ? ['HD', 'DT'] : ['HR'],
+                };
+              });
+              return {
+                scores,
+                player: { username, id: 125 },
+                nextOffset: category === 'best' && offset === 0 ? 100 : null,
+              };
+            }
+            case 'downloader_map':
+              return 'local';
+            case 'downloader_folder':
+              return { token: 'testGrant', name: 'Replays' };
+            case 'downloader_save':
+              return 'score-' + args.id + '.osr';
+            case 'viewer_online':
+              return data;
+            case 'viewer_installed_skins':
+              return [];
+            case 'score_sources':
+              return [{ kind: 'stable', path: 'Test installation', available: true, id: 'game1' }];
+            case 'downloader_authorize':
+              if (firstGrant) {
+                firstGrant = false;
+                return null;
+              }
+              return args.target === 'game1' ? 'nativeGrant' : null;
+            case 'downloader_import':
+              if (args.target !== 'nativeGrant') throw 'Invalid destination';
+              return 'Installed in stable';
+            case 'score_storage':
+              return { ready: false, choices: [] };
+            case 'score_progress':
+              return { scan: { phase: 'idle' }, calculation: { running: false, updates: [] } };
+            case 'update_startup':
+              return { enabled: false, installed: false, mode: 'manual', configured: false };
+            case 'window_fullscreen':
+              return false;
+            default:
+              return null;
+          }
+        },
+      },
+    });
+  }, recording());
+}
+for (const host of ['standalone', 'toolbox']) {
+  test(host + ' downloads, retains selection and opens a score by URL', async ({ page }) => {
+    await install(page);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.setViewportSize({ width: 1360, height: 948 });
+    await page.goto(host === 'standalone' ? 'http://127.0.0.1:4427' : 'http://127.0.0.1:4420');
+    if (host === 'toolbox') await page.getByRole('link', { name: 'Open Score Downloader' }).click();
+    await page.getByRole('button', { name: /^Change theme,/ }).click();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Explorer Dark', exact: true })
+      .click();
+    const player = page.getByRole('searchbox', { name: 'Player name' });
+    await player.fill('NoriSky');
+    await player.press('Enter');
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await expect(button('Download all (188)')).toBeEnabled();
+    const check = (n: number) => page.getByRole('checkbox', { name: '#' + n, exact: true });
+    for (const i of [1, 2, 3]) await check(i).click();
+    await expect(check(4)).toBeDisabled();
+    await page.screenshot({ path: 'test-results/downloader-' + host + '.png' });
+    await button('Details for After the Rain').click();
+    await expect(button('View replay')).toBeDisabled();
+    await button('Details for Amber Lights').click();
+    await button('Import into game').click();
+    await button('Import 1 into game').click();
+    await expect(button('Save .osr')).toBeEnabled();
+    await button('Import into game').click();
+    await button('Import 1 into game').click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as unknown as { requests: string[] }).requests.join(' ')),
+      )
+      .toContain('nativeGrant');
+    await expect(page.getByText(/1 saved/)).toBeVisible();
+    await button('Save .osr').click();
+    // Export and installation share the same six-second online throttle.
+    await expect(page.getByText(/1 saved/)).toBeVisible({ timeout: 12000 });
+    await button('View replay').click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as unknown as { requests: string[] }).requests.join(' ')),
+      )
+      .toContain('https://osu.ppy.sh/scores/875000001');
+    await expect(page.getByRole('slider', { name: 'Replay position' })).toBeVisible();
+    await page.getByText('Back to scores', { exact: true }).click();
+    await expect(button('Download selected (3)')).toBeEnabled();
+    await button('Pinned').click();
+    await expect(page.getByText('Connection lost')).toBeVisible();
+    await button('Retry').click();
+    await expect(button('Download all (3)')).toBeVisible();
+    await button('#1s').click();
+    for (const value of ['1', '2', '3', '0']) {
+      await page.getByLabel('Game mode').selectOption(value);
+      await expect(page.getByLabel('Game mode')).toHaveValue(value);
+    }
+    await button('Download all (3)').click();
+    await button('Save as .osr files').click();
+    await button('Cancel').click();
+    await expect(button('Resume')).toBeVisible();
+    await page.setViewportSize({ width: 480, height: 780 });
+    await expect(button('Details for Glass Horizon')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      480,
+    );
+    expect(errors).toEqual([]);
+  });
+}

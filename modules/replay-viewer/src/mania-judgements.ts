@@ -4,7 +4,7 @@ import type { Playfield } from './playfield.ts';
 import { grade, holdGrade, windows, type Grade } from './windows.ts';
 
 type Strike = { time: number; result: Grade; error: number | null };
-type NoteTrace = { head: Strike; tail?: Strike; breakTime?: number };
+type NoteTrace = { head: Strike; tail?: Strike; breakTime?: number; body?: number[] };
 
 function strike(time: number, result: Grade, error: number | null = null): Strike {
   return { time, result, error: result ? error : null };
@@ -43,6 +43,8 @@ export function judgeMania(map: Beatmap, replay: Replay, field: Playfield) {
   const stable = replay.version < 30_000_000;
   const scoreV2 = stable && !!(replay.mods & (1 << 29));
   const single = stable && !scoreV2;
+  let bodyWork = 0;
+  let bodyTicks = 0;
   const start = frames[0]![0],
     end = frames.at(-1)![0];
   const base = windows(field, replay);
@@ -124,6 +126,22 @@ export function judgeMania(map: Beatmap, replay: Replay, field: Playfield) {
         }
         key += 2;
         const dropped = trace.breakTime !== undefined;
+        // Stable awards combo while the key is held. Use the first recorded
+        // update at least 100 chart ms after the previous increment. An up
+        // transition on that update takes priority. Regrips restart the clock.
+        if (single) {
+          const stop = Math.min(o.end, end);
+          let nextTick = press + 100;
+          for (let j = frameIndex(frames, press) + 1; j < frames.length; j++) {
+            const t = frames[j]![0];
+            if (t > stop || t >= release) break;
+            if (++bodyWork > 4_000_000) return;
+            if (t < nextTick) continue;
+            if (++bodyTicks > 200_000) return;
+            (trace.body ??= []).push(t);
+            nextTick = t + 100;
+          }
+        }
         if (release >= expiry) {
           if (single) {
             // Stable stops accepting releases at late OK, but grades a

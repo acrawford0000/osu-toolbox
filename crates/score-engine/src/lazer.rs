@@ -232,6 +232,11 @@ pub(crate) fn recover(
     Ok(())
 }
 
+pub(crate) fn fingerprint(root: &Path) -> Result<String, String> {
+    let revision = osu_lazer::revision(root).map_err(|e| e.to_string())?;
+    Ok(format!("{ENGINE}|{ADAPTER}|{:x}", md5::compute(revision)))
+}
+
 pub(crate) fn scan_into(
     path: &Path,
     root: &Path,
@@ -239,18 +244,26 @@ pub(crate) fn scan_into(
     session: &mut crate::scan::Session<'_>,
 ) -> Result<crate::scan::Stats, String> {
     use rayon::prelude::*;
-    let source = osu_media::safe_file(root, Path::new("client.realm"))
-        .ok_or("Cannot open the configured client.realm safely")?;
-    let fingerprint = format!("{ENGINE}|{ADAPTER}|{}", library::stamp(&source)?);
+    let fingerprint = fingerprint(root)?;
     let mut c = library::db(path)?;
     let install = crate::sources::scope(&c, "lazer", root)?;
     // An unconfigured inspection command must not consult other installations.
     let configured = crate::sources::list(&c)?
         .iter()
         .any(|s| s.kind == "lazer" && Path::new(&s.root) == root);
-    if configured {
-        session.ensure_inventory(&mut c, path, root, &root.join("Songs"), force)?;
-    }
+    // Existing profiles predate the per-installation journal cursor. Start
+    // at the saved inventory revision, so importing one new play never
+    // invalidates every old PP result on upgrade. A first inventory pass can
+    // still advance the generation and invalidate affected hashes.
+    let baseline = crate::maps::generation(&c);
+    let generation = if configured {
+        session.ensure_inventory(&mut c, path, root, &root.join("Songs"), force)?
+    } else {
+        0
+    };
+    let generation_key = format!("lazer_map_generation:{install}");
+    let cursor = crate::sources::checked_value(&c, &generation_key)?.and_then(|s| s.parse().ok());
+    let previous_generation = cursor.unwrap_or(baseline);
     let previous: Option<String> = c
         .query_row(
             "SELECT data FROM metadata WHERE key=?1",
@@ -259,12 +272,20 @@ pub(crate) fn scan_into(
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    if !force && previous.as_deref() == Some(&fingerprint) {
+    if !force && previous_generation == generation && previous.as_deref() == Some(&fingerprint) {
+        if cursor.is_none() {
+            c.execute(
+                "INSERT OR REPLACE INTO metadata VALUES(?1,?2)",
+                params![generation_key, generation.to_string()],
+            )
+            .map_err(|e| e.to_string())?;
+        }
         return Ok(crate::scan::Stats {
             skipped: true,
             ..Default::default()
         });
     }
+    let changed = crate::maps::changes_since(&c, previous_generation, generation)?;
     session.control.checkpoint("Reading lazer snapshot", 0, 0)?;
     let exported = osu_lazer::scores(root, || {
         session
@@ -293,6 +314,7 @@ pub(crate) fn scan_into(
     let mut budget = library::ImportBudget::default();
     // A lazer-only scan needs at most one metadata fallback per played map.
     // Match load_index's preference for a present file, then its path order.
+    let mut local_maps = HashMap::new();
     let mut fallback = c
         .prepare_cached(
             "SELECT data FROM beatmap_files WHERE hash=?1 ORDER BY present DESC,path LIMIT 1",
@@ -334,43 +356,6 @@ pub(crate) fn scan_into(
             let previous_names = previous
                 .as_ref()
                 .filter(|s| s.map_hash.eq_ignore_ascii_case(map_hash));
-            let stored;
-            let local = if !configured || map_hash.len() != 32 {
-                None
-            } else if let Some(index) = &session.index {
-                index
-                    .maps
-                    .get(&map_hash.to_ascii_lowercase())
-                    .and_then(|maps| maps.first())
-            } else {
-                stored = fallback
-                    .query_row([map_hash.to_ascii_lowercase()], |r| r.get::<_, String>(0))
-                    .optional()
-                    .map_err(|e| e.to_string())?
-                    .map(|json| serde_json::from_str::<crate::maps::LocalMap>(&json))
-                    .transpose()
-                    .map_err(|e| e.to_string())?;
-                stored.as_ref()
-            };
-            let title = crate::maps::nonblank(&row.title)
-                .filter(|name| *name != "Unmatched beatmap")
-                .or_else(|| local.and_then(|m| crate::maps::nonblank(&m.title)))
-                .or_else(|| previous_names.map(|s| s.title.as_str()))
-                .unwrap_or("Unmatched beatmap");
-            let artist = crate::maps::nonblank(&row.artist)
-                .or_else(|| local.and_then(|m| crate::maps::nonblank(&m.artist)))
-                .or_else(|| previous_names.map(|s| s.artist.as_str()))
-                .unwrap_or_default();
-            let title_romanized = row
-                .title_romanized
-                .as_deref()
-                .or_else(|| local.and_then(|m| m.title_romanized.as_deref()))
-                .or_else(|| previous_names.and_then(|s| s.title_romanized.as_deref()));
-            let artist_romanized = row
-                .artist_romanized
-                .as_deref()
-                .or_else(|| local.and_then(|m| m.artist_romanized.as_deref()))
-                .or_else(|| previous_names.and_then(|s| s.artist_romanized.as_deref()));
             // Recovery and the background calculator consume slots 0 through 10.
             // Append fields so older records remain recoverable but miss this cache.
             let input = serde_json::to_string(&serde_json::json!([
@@ -399,11 +384,55 @@ pub(crate) fn scan_into(
             let inputs_match = saved
                 .as_deref()
                 .is_some_and(|old| old == input || same_inputs(old, &input));
+            let map_modified = changed.contains(&map_hash.to_ascii_lowercase());
+            let use_cached_names =
+                !force && inputs_match && !map_modified && previous_names.is_some();
+            let local = if use_cached_names || !configured || map_hash.len() != 32 {
+                None
+            } else if let Some(index) = &session.index {
+                index
+                    .maps
+                    .get(&map_hash.to_ascii_lowercase())
+                    .and_then(|maps| maps.first())
+            } else {
+                let hash = map_hash.to_ascii_lowercase();
+                if !local_maps.contains_key(&hash) {
+                    let data = fallback
+                        .query_row([&hash], |r| r.get::<_, String>(0))
+                        .optional()
+                        .map_err(|e| e.to_string())?
+                        .map(|json| serde_json::from_str::<crate::maps::LocalMap>(&json))
+                        .transpose()
+                        .map_err(|e| e.to_string())?;
+                    local_maps.insert(hash.clone(), data);
+                }
+                local_maps.get(&hash).and_then(Option::as_ref)
+            };
+            let title = crate::maps::nonblank(&row.title)
+                .filter(|name| *name != "Unmatched beatmap")
+                .or_else(|| local.and_then(|m| crate::maps::nonblank(&m.title)))
+                .or_else(|| previous_names.map(|s| s.title.as_str()))
+                .unwrap_or("Unmatched beatmap");
+            let artist = crate::maps::nonblank(&row.artist)
+                .or_else(|| local.and_then(|m| crate::maps::nonblank(&m.artist)))
+                .or_else(|| previous_names.map(|s| s.artist.as_str()))
+                .unwrap_or_default();
+            let title_romanized = row
+                .title_romanized
+                .as_deref()
+                .or_else(|| local.and_then(|m| m.title_romanized.as_deref()))
+                .or_else(|| previous_names.and_then(|s| s.title_romanized.as_deref()));
+            let artist_romanized = row
+                .artist_romanized
+                .as_deref()
+                .or_else(|| local.and_then(|m| m.artist_romanized.as_deref()))
+                .or_else(|| previous_names.and_then(|s| s.artist_romanized.as_deref()));
             if let Some(image) = &image {
                 artwork.push((id.clone(), image.clone()));
             }
             if !force
                 && inputs_match
+                && !map_modified
                 && let Some(old) = previous.as_ref()
             {
                 if old.player != row.player
@@ -605,7 +634,7 @@ pub(crate) fn scan_into(
     session
         .control
         .checkpoint("Saving lazer scores", total, total)?;
-    if format!("{ENGINE}|{ADAPTER}|{}", library::stamp(&source)?) != fingerprint {
+    if self::fingerprint(root)? != fingerprint {
         return Err("client.realm changed during calculation. Retry after saving finishes".into());
     }
     let tx = c.transaction().map_err(|e| e.to_string())?;
@@ -645,6 +674,11 @@ pub(crate) fn scan_into(
         params![format!("lazer_stamp:{install}"), fingerprint],
     )
     .map_err(|e| e.to_string())?;
+    tx.execute(
+        "INSERT OR REPLACE INTO metadata VALUES(?1,?2)",
+        params![generation_key, generation.to_string()],
+    )
+    .map_err(|e| e.to_string())?;
     for (key, value) in [
         ("lazer_stamp", fingerprint.clone()),
         ("lazer_root", root.to_string_lossy().to_string()),
@@ -658,7 +692,7 @@ pub(crate) fn scan_into(
         .map_err(|e| e.to_string())?;
     }
     rebuild_links_in(&tx)?;
-    if format!("{ENGINE}|{ADAPTER}|{}", library::stamp(&source)?) != fingerprint {
+    if self::fingerprint(root)? != fingerprint {
         return Err("The lazer library changed during import. Try again.".into());
     }
     tx.commit().map_err(|e| e.to_string())?;

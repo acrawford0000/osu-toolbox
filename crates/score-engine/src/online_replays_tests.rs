@@ -100,6 +100,94 @@ fn connect(service: &Service) {
 }
 
 #[test]
+fn downloader_exports_without_history_and_refuses_duplicates_changed_grants_and_game_data() {
+    let root = tempfile::tempdir().unwrap();
+    let registry = crate::FolderRegistry::open(&root.path().join("settings")).unwrap();
+    let output = root.path().join("exports");
+    fs::create_dir(&output).unwrap();
+    let chosen = ReplayDestination::select(&registry, &output).unwrap();
+    let score = replays::tests::score("stable");
+    let mut expected = replays::tests::replay_bytes(&score, 20_170_101);
+    let at = expected.len() - 8;
+    expected[at..].copy_from_slice(&7_i64.to_le_bytes());
+    let (service, _, worker) = server(vec![
+        auth(),
+        (
+            "/api/v2/scores/900".into(),
+            200,
+            String::new(),
+            details(&score, true),
+        ),
+        (
+            "/api/v2/scores/900/download".into(),
+            200,
+            String::new(),
+            expected.clone(),
+        ),
+    ]);
+    connect(&service);
+    for id in ["", "0", "001", "-1", "123/file", "scores/7", "../90", "9:2"] {
+        assert!(chosen.save_with(&registry, id, &service).is_err());
+    }
+    assert_eq!(
+        chosen.save_with(&registry, "900", &service).unwrap(),
+        "score-900.osr"
+    );
+    worker.join().unwrap();
+    let saved = output.join("score-900.osr");
+    assert_eq!(fs::read(&saved).unwrap(), expected);
+    fs::write(&saved, b"existing file").unwrap();
+    assert_eq!(
+        chosen.save_with(&registry, "900", &service).unwrap_err(),
+        EXISTS
+    );
+    assert_eq!(fs::read(&saved).unwrap(), b"existing file");
+    fs::write(output.join("osu!.db"), b"").unwrap();
+    assert!(ReplayDestination::select(&registry, &output).is_err());
+    assert_eq!(
+        chosen.save_with(&registry, "901", &service).unwrap_err(),
+        FOLDER_ERROR
+    );
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 2);
+}
+
+#[test]
+fn downloader_rejects_mismatched_checksum_before_any_write() {
+    let root = tempfile::tempdir().unwrap();
+    let registry = crate::FolderRegistry::open(&root.path().join("settings")).unwrap();
+    let output = root.path().join("exports");
+    fs::create_dir(&output).unwrap();
+    let selected = ReplayDestination::select(&registry, &output).unwrap();
+    let mut score = replays::tests::score("stable");
+    let mut data = replays::tests::replay_bytes(&score, 20_170_101);
+    let offset = data.len() - 8;
+    data[offset..].copy_from_slice(&7_i64.to_le_bytes());
+    score.map_hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into();
+    let (service, _, worker) = server(vec![
+        auth(),
+        (
+            "/api/v2/scores/900".into(),
+            200,
+            String::new(),
+            details(&score, true),
+        ),
+        (
+            "/api/v2/scores/900/download".into(),
+            200,
+            String::new(),
+            data,
+        ),
+    ]);
+    connect(&service);
+    assert_eq!(
+        selected.save_with(&registry, "900", &service).unwrap_err(),
+        ReplayDownloadError::Mismatch.to_string()
+    );
+    worker.join().unwrap();
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 0);
+}
+
+#[test]
 fn playback_reuses_authorized_download_checks_without_exporting_or_caching() {
     let (_root, path, output, score) = fixture();
     let expected = replays::tests::replay_bytes(&score, 20_170_101);
@@ -555,5 +643,34 @@ fn profile_operations_use_the_shared_entry_without_reading_or_writing_library_se
         ).unwrap();
         assert_eq!(count, 0);
     }
+    worker.join().unwrap();
+}
+
+#[test]
+fn downloader_checks_the_legacy_namespace_even_with_an_exact_map() {
+    let score = replays::tests::score("stable");
+    let mut recording = replays::tests::replay_bytes(&score, 20_170_101);
+    let offset = recording.len() - 8;
+    recording[offset..].copy_from_slice(&900_i64.to_le_bytes());
+    let (service, _, worker) = server(vec![
+        auth(),
+        (
+            "/api/v2/scores/900".into(),
+            200,
+            String::new(),
+            details(&score, true),
+        ),
+        (
+            "/api/v2/scores/900/download".into(),
+            200,
+            String::new(),
+            recording,
+        ),
+    ]);
+    connect(&service);
+    assert!(matches!(
+        service.load_key("scores/900", true),
+        Err(ReplayDownloadError::Mismatch)
+    ));
     worker.join().unwrap();
 }

@@ -699,6 +699,36 @@ fn check_local(
     }
     Ok(Availability { available, warning })
 }
+pub(super) fn outside_game(directory: &Path, sources: &[crate::GameSource]) -> bool {
+    if !osu_media::pinned_directory(directory) {
+        return false;
+    }
+    for parent in directory.ancestors() {
+        if [
+            "osu!.db",
+            "scores.db",
+            "osu!.exe",
+            "client.realm",
+            "osu!lazer.exe",
+        ]
+        .iter()
+        .any(|name| parent.join(name).try_exists().unwrap_or(true))
+        {
+            return false;
+        }
+    }
+    !sources.iter().any(|game| {
+        std::iter::once(game.root.as_str())
+            .chain(game.songs.as_deref())
+            .any(|root| {
+                directory.starts_with(root)
+                    || directory
+                        .ancestors()
+                        .any(|parent| osu_media::matches_directory(Path::new(root), parent))
+            })
+    })
+}
+
 pub(crate) fn destination(c: &Connection, directory: &Path) -> Result<PathBuf, String> {
     let directory = directory
         .canonicalize()

@@ -10,6 +10,8 @@
 //! # Ok::<(), osu_stable::Error>(())
 //! ```
 
+mod append;
+pub use append::append_replay;
 mod catalog;
 mod collections;
 pub use collections::{Collection, CollectionFile, collections, collections_bytes};

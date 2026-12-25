@@ -32,6 +32,7 @@
   import { Studio, type Page } from './studio.svelte';
   import { readText, rename, setText, matches, isImage } from './draft';
   import { previewLayout } from './layout';
+  import Folders from './Folders.svelte';
   import Library from './Library.svelte';
   import AssetLibrary from './AssetLibrary.svelte';
   import SkinControls from './SkinControls.svelte';
@@ -74,6 +75,7 @@
   const pages = {
     library: 'Skin library',
     workspace: 'Workspace',
+    folders: 'Folders',
     elements: 'Element library',
     sounds: 'Sounds',
     ini: 'skin.ini',
@@ -85,6 +87,7 @@
     ['library', 'Palette'],
     ['workspace', 'LayoutGrid'],
     ['elements', 'Layers'],
+    ['folders', 'FolderOpen'],
     ['sounds', 'Volume2'],
     ['ini', 'TextCursorInput'],
     ['favorites', 'Star'],
@@ -515,7 +518,7 @@
         {:else if library}<Library {s} {manage} />
         {:else if d}
           {#if s.page === 'workspace'}<Workspace {s} />
-          {:else if s.page === 'ini'}
+          {:else if s.page === 'folders'}{#key d.id}<Folders {s} />{/key}{:else if s.page === 'ini'}
             <SkinControls {s} expanded />
             <Panel title="Configuration" icon="TextCursorInput">
               <Note>

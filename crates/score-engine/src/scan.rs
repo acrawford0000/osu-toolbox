@@ -14,6 +14,39 @@ use std::{
     time::Instant,
 };
 
+pub(crate) const LAST_SCAN: &str = "last_score_scan_v1";
+
+/// A read-only hint for startup and focus. Only a completed import may advance it.
+pub(crate) fn stamp(source: &GameSource) -> Option<String> {
+    if !source.available() {
+        return None;
+    }
+    let root = Path::new(&source.root);
+    let stamp = if source.kind == "lazer" {
+        crate::lazer::fingerprint(root).ok()?
+    } else {
+        let file = osu_media::safe_file(root, Path::new("scores.db"))?;
+        library::stamp(&file).ok()?
+    };
+    // Include the importer identity so an upgrade rechecks old projections.
+    Some(format!(
+        "{}|{stamp}|{:?}|{}",
+        source.id(),
+        source.songs,
+        library::ENGINE
+    ))
+}
+
+pub(crate) fn current(c: &rusqlite::Connection, source: &GameSource) -> bool {
+    stamp(source).is_some_and(|stamp| {
+        sources::value(c, &format!("auto_stamp:{}", source.id())).as_ref() == Some(&stamp)
+    })
+}
+
+pub(crate) fn interrupted(c: &rusqlite::Connection) -> Result<bool, String> {
+    Ok(sources::checked_value(c, PENDING)?.is_some())
+}
+
 const PENDING: &str = "pending_import_v1";
 
 #[derive(Clone, Copy, Debug, Default, Serialize, PartialEq, Eq)]
@@ -143,6 +176,7 @@ pub(crate) struct Stats {
     pub(crate) unchanged: usize,
     pub(crate) new_scores: usize,
     pub(crate) skipped: bool,
+    pub(crate) skipped_folders: usize,
 }
 #[cfg(test)]
 impl Stats {
@@ -178,6 +212,7 @@ pub struct Summary {
     #[serde(skip)]
     pub(crate) catalog: crate::catalog::Refresh,
     pub(crate) stats: Stats,
+    pub(crate) collections_only: bool,
     pub elapsed_ms: u128,
     pub completed: usize,
     pub errors: Vec<String>,
@@ -192,6 +227,9 @@ pub(crate) struct Session<'a> {
     changes_since: Option<i64>,
     pub(crate) media_warning: Option<String>,
     catalog: crate::catalog::Refresh,
+    pub(crate) scores_only: bool,
+    collections_changed: bool,
+    pub(crate) detached: Option<std::path::PathBuf>,
 }
 impl<'a> Session<'a> {
     pub(crate) fn new(control: &'a Controller) -> Result<Self, String> {
@@ -209,6 +247,9 @@ impl<'a> Session<'a> {
             pool,
             index: None,
             inventory: None,
+            scores_only: false,
+            collections_changed: false,
+            detached: None,
             changes_since: None,
             media_warning: None,
             catalog: crate::catalog::Refresh::default(),
@@ -216,8 +257,8 @@ impl<'a> Session<'a> {
     }
 }
 impl Session<'_> {
-    // Every scan reconciles the files once. Do not deserialize all beatmap
-    // metadata into a second library just to skip an unchanged scores.db.
+    // A warm score check uses the last published revision journal. Maintenance
+    // and repair reconcile the physical inventory once for all installations.
     pub(crate) fn ensure_inventory(
         &mut self,
         c: &mut rusqlite::Connection,
@@ -228,6 +269,11 @@ impl Session<'_> {
     ) -> Result<i64, String> {
         if let Some((generation, _)) = &self.inventory {
             return Ok(*generation);
+        }
+        if self.scores_only {
+            let generation = crate::maps::generation(c);
+            self.inventory = Some((generation, Vec::new()));
+            return Ok(generation);
         }
         self.control.checkpoint("Checking media libraries", 0, 0)?;
         self.media_warning =
@@ -257,6 +303,31 @@ impl Session<'_> {
 }
 
 impl Controller {
+    pub(crate) fn detached(&self, db: &Path, file: &Path) -> Result<Stats, String> {
+        // A private empty root keeps the catalog fallback confined. No file
+        // beside the explicitly selected database is granted or consulted.
+        let isolated = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let mut session = Session::new(self)?;
+        session.scores_only = true;
+        session.detached = Some(file.to_owned());
+        {
+            let mut state = self.status.lock().map_err(|e| e.to_string())?;
+            if state.phase != Phase::Idle {
+                return Err("Another score import is pending".into());
+            }
+            *state = Progress {
+                phase: Phase::Running,
+                folder: 1,
+                folders: 1,
+                workers: session.pool.current_num_threads(),
+                ..Progress::default()
+            };
+        }
+        let result = library::scan_into(db, isolated.path(), None, false, &mut session);
+        *self.status.lock().map_err(|e| e.to_string())? = Progress::default();
+        result
+    }
+
     pub fn status(&self) -> Result<Progress, String> {
         self.status
             .lock()
@@ -340,7 +411,7 @@ impl Controller {
         force: bool,
     ) -> Result<Outcome, String> {
         let (library, summary) =
-            self.run_with(path, requested, force, |stats, started, warning| {
+            self.run_with(path, requested, force, false, |stats, started, warning| {
                 let mut library = stats.project(path, started)?;
                 if let Some(warning) = warning
                     && !library.warnings.contains(&warning)
@@ -364,9 +435,12 @@ impl Controller {
         path: &Path,
         requested: Option<Vec<GameSource>>,
         force: bool,
+        scores_only: bool,
     ) -> Result<Summary, String> {
         let (warning, mut summary) =
-            self.run_with(path, requested, force, |_, _, warning| Ok(warning))?;
+            self.run_with(path, requested, force, scores_only, |_, _, warning| {
+                Ok(warning)
+            })?;
         summary.errors.extend(warning);
         Ok(summary)
     }
@@ -376,6 +450,7 @@ impl Controller {
         path: &Path,
         requested: Option<Vec<GameSource>>,
         force: bool,
+        scores_only: bool,
         project: impl FnOnce(Stats, Instant, Option<String>) -> Result<T, String>,
     ) -> Result<(T, Summary), String> {
         let c = library::db(path)?;
@@ -390,6 +465,7 @@ impl Controller {
         }
         let started = Instant::now();
         let mut session = Session::new(self)?;
+        session.scores_only = scores_only && !pending.force;
         let folders = pending.sources.len();
         let configured = sources::list(&c)?;
         if pending.sources.iter().any(|s| {
@@ -446,7 +522,15 @@ impl Controller {
                     continue;
                 }
                 let root = Path::new(&source.root);
-                if source.kind == "stable" && crate::collections::stable(&c, root, self).is_err() {
+                let collections = osu_media::safe_file(root, Path::new("collection.db"))
+                    .and_then(|file| library::stamp(&file).ok())
+                    .unwrap_or_else(|| "missing".to_owned());
+                let collection_key = format!("collection_stamp:{}", source.id());
+                let refresh = source.kind == "stable"
+                    && (!session.scores_only
+                        || sources::checked_value(&c, &collection_key)?.as_ref()
+                            != Some(&collections));
+                if refresh && crate::collections::stable(&c, root, self).is_err() {
                     if self.status()?.phase == Phase::Cancelling {
                         cancelled = true;
                         break;
@@ -455,7 +539,15 @@ impl Controller {
                     errors.push(format!(
                         "stable folder {folder} — Could not refresh collections"
                     ));
+                } else if refresh {
+                    c.execute(
+                        "INSERT OR REPLACE INTO metadata VALUES(?1,?2)",
+                        rusqlite::params![collection_key, collections],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    session.collections_changed = true;
                 }
+                let before = stamp(source);
                 let part = match source.kind.as_str() {
                     "stable" => library::scan_into(
                         path,
@@ -469,8 +561,18 @@ impl Controller {
                 };
                 match part {
                     Ok(s) => {
+                        if let Some(before) = before
+                            && stamp(source).as_ref() == Some(&before)
+                        {
+                            c.execute(
+                                "INSERT OR REPLACE INTO metadata VALUES(?1,?2)",
+                                rusqlite::params![format!("auto_stamp:{}", source.id()), before],
+                            )
+                            .map_err(|e| e.to_string())?;
+                        }
                         completed += 1;
                         stats.skipped &= s.skipped;
+                        stats.skipped_folders += usize::from(s.skipped);
                         stats.unchanged += s.unchanged;
                         stats.calculated += s.calculated;
                         stats.new_scores += s.new_scores;
@@ -489,7 +591,9 @@ impl Controller {
             }
             let media_warning = session.media_warning.take();
             let mut catalog = std::mem::take(&mut session.catalog);
-            catalog.incomplete |= session.inventory.is_none();
+            let collections_only = session.scores_only && session.collections_changed;
+            catalog.incomplete |=
+                session.inventory.is_none() || (session.scores_only && !collections_only);
             drop(session);
             if self.checkpoint("Loading scores", 0, 0).is_err() {
                 cancelled = true;
@@ -500,6 +604,7 @@ impl Controller {
             Ok((
                 data,
                 Summary {
+                    collections_only,
                     catalog,
                     stats,
                     elapsed_ms: started.elapsed().as_millis(),

@@ -36,7 +36,7 @@
   let donor = $derived(!!s.donor && s.source === 'donor');
   let current = $derived(donor ? s.donor! : s.draft!);
   let files = $derived(media(current.files));
-  let size = 8;
+  let size = $state(8);
   let inspect = $state(false);
   let stagedOrder = $state.raw<string[]>([]);
   let groupsBySlot = $derived(groupSlots(files));
@@ -459,6 +459,14 @@
     {#if rows.length}<Pager
         page={index}
         {size}
+        pageSize={{
+          choices: [8, 16, 32, 64],
+          label: 'Elements per page',
+          change: (n) => {
+            size = n;
+            preferences.page = 0;
+          },
+        }}
         total={rows.length}
         noun="elements"
         change={async (next) => {

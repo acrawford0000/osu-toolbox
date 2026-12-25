@@ -2,6 +2,7 @@
   import {
     AppShell,
     MediaControl,
+    VolumeOverlay,
     ReplayWorkspace,
     InputLights,
     WaveformAlign,
@@ -41,6 +42,7 @@
   let retried = $state(false);
   let demo = $state('Library');
   let demoTime = $state(4);
+  let demoEffects = $state(0.8);
   let demoVolume = $state(0.6);
 </script>
 
@@ -127,6 +129,7 @@
     </Welcome>
     <details>
       <summary>Playback and timeline controls</summary>
+      <VolumeOverlay bind:music={demoVolume} bind:effects={demoEffects} />
       <MediaControl label="Sample volume" bind:value={demoVolume} />
       <ReplayWorkspace
         position={demoTime}

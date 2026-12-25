@@ -1,6 +1,9 @@
 import type { NameLink } from '@osu-toolbox/score-queries';
 export type Frame = [time: number, x: number, y: number, keys: number];
 export type Replay = {
+  simulated?: number[];
+  estimates?: [time: number, pp: number][];
+  rankedStatus?: string;
   auto?: boolean;
   hash: string;
   player: string;
@@ -19,6 +22,8 @@ export type Replay = {
   frames: Frame[];
   lifeGraph?: [time: number, health: number][];
   lazer?: {
+    pp?: number | null;
+    passed?: boolean;
     client_version?: string;
     mods?: { acronym: string; settings?: Record<string, unknown> }[];
   } | null;
@@ -86,6 +91,7 @@ export type PaintView = {
   secondSkin?: Skin;
   labels?: [string, string];
   maniaSpeed?: number;
+  secondManiaSpeed?: number;
   secondOffset?: number;
   secondMap?: Beatmap | null;
   comparisonView?: ComparisonView;
@@ -202,6 +208,9 @@ export type FlagTarget = 'preview' | { account: number } | { recording: string }
 export type FlagAction = 'read' | 'refresh' | { set: string | null } | { link: number | null };
 export type FlagRecord = { cached: string | null; manual: string | null; linked?: number | null };
 export type Viewer = {
+  scoreCurve?: (input: import('./performance').ScoreInput) => Promise<number[]>;
+  performance?: (request: import('./performance').PerformanceRequest) => Promise<number[]>;
+  rankedStatus?: (hash: string) => Promise<string | null>;
   details?: import('@osu-toolbox/ui').ReadBeatmapDetails;
   playerFlag?: (target: FlagTarget, action: FlagAction) => Promise<FlagRecord>;
   closePopout?: (id: string, session: string) => Promise<void>;
@@ -222,7 +231,7 @@ export type Viewer = {
   search: (search: Search) => Promise<SearchPage>;
   skin: (folder: boolean) => Promise<SkinFiles | null>;
   open: (scoreId?: string, client?: Attempt['source']) => Promise<Loaded | null>;
-  locate: (hash: string, mode: number) => Promise<Beatmap | null>;
+  locate: (hash: string, mode: number, mods?: number) => Promise<Beatmap | null>;
   media: (hash: string, kind: 'audio' | 'background') => Promise<ArrayBuffer>;
   sameAudio: (first: string, second: string) => Promise<boolean>;
   waveform: (

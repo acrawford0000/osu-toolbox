@@ -11,6 +11,20 @@ Open **Score Explorer** in Toolbox or start the independent executable. Both ren
 - A **library** is the shared searchable index of imported plays. Original game files stay in place. Linked copies of the same stable and lazer play appear once. Removing a folder stops future reads and keeps the imported scores. Use **Open imported scores** to return to saved plays directly. **Close library** lives in **Library & settings** and leaves scores and configured folders intact.
 - [Shared score history](shared-score-storage.md) works in either installation order. On upgrade, choose the existing history to copy. Both apps can stay open during a scan. The music player can refresh from approved folders before any score import.
 
+## Update saved scores
+
+Toolbox and standalone Score Explorer check the approved installations at startup and when their window regains focus. If osu! is still saving or an installation is offline, completed imports remain available. Close the game and use **Scan scores** to retry. A pending interrupted import waits for **Resume** or **Discard**. One writer can scan the shared history at a time.
+
+- **Scan scores** checks stable scores.db and the lazer Realm revision. The first import builds the shared media index. Later checks use the saved map revisions and load the maps required by new or changed plays. A background pass checks the remaining map files 15 seconds after a successful check, at most once every five minutes per window. Edits, removals and restored maps update matching plays.
+- **Force rescan** rechecks all configured installations, map revisions and score records. The stable calculator can still reuse results for identical plays. Check **Library & settings → Score library** for the last scan time, duration, checked and skipped folders, new scores, unchanged plays in updated folders, calculations and error count.
+- **Import score file** opens a native file picker for a single stable scores.db, including renamed copies. The importer validates the selected file by content. It keeps new plays, skips duplicates and adds no installation. To update a shared copy later, select the newer file again. This import can use beatmaps already in your library.
+
+### Verify the update path
+
+Run the [synthetic Realm setup](../runtime/lazer/README.md#prepare-and-test) once and use `cargo test --locked --release -p score-engine --test realm compare_warm_updates_with_a_repair -- --ignored --nocapture`. This creates temporary stable and lazer installations, imports 35,000 plays, adds three stable and two lazer plays, then compares every projected play with **Force rescan**. The benchmark removes the lazer revision cursor before the update to simulate an older library.
+
+One Windows release run with the rosu calculator took 3,568 ms for the first import, 34 ms for a warm **Scan scores**, 6 ms for the unchanged startup check, 1,698 ms to import five additional plays and 5,848 ms to force a rescan. The update preserved 35,000 plays and calculated three new stable results. The synthetic lazer rows have no stored map files. All 35,005 score projections matched after repair. These are importer times excluding fixture creation, background calculations and rendering.
+
 ## Combine previous usernames
 
 Open your imported scores and go to **Library & settings → Player names**. Choose the **Display name** to keep and a **Previous username**. Check the combined play count and choose **Link names**. Repeat for additional names. Use **Unlink** to split them again.
@@ -94,3 +108,13 @@ The synthetic benchmark creates a 44,732,416-byte library with 52,113 stable and
 ### Length in score details
 
 The shared beatmap panel reports the no-mod elapsed time from the first playable object to the last playable end across all objects, including holds, spinners and repeated sliders. It excludes audio lead-in and outro, and includes breaks. Missing map data stays unavailable. The cached details lookup uses the existing bounded replay decoder for slider tails without a database migration.
+
+## Score Downloader
+
+Open Score Downloader in Toolbox or its standalone host. Configure the shared osu! connection in Settings. Look up a player, choose the ruleset and browse Best (up to 200), Pinned or #1s. Public score listings can include unavailable replays. The Details button and the selection checkbox are independent.
+
+**View replay** opens the original recording in Replay Viewer. If Toolbox cannot find the exact revision in your installations, locate the matching beatmap. Back to scores restores your selection.
+
+**Import into game** or the selected and all download actions let you choose an installation, or save separate .osr files. Check the player and destination before confirming. Close both games for Windows stable import. The app saves a verified scores.db backup in score-backups, adds compatible plays and stores original recordings in Data/r. Lazer-only replays cannot be added to stable. Lazer uses the configured launcher and manages its own Realm. Sent means that the launcher accepted the handoff. Confirm completion in lazer before scanning again. Keep independent backups of your game data.
+
+Score Explorer checks registered installations on startup and return. Use Scan scores after the client has finished importing. Saving .osr files alone does not add scores to a game. Rate-limited requests wait and retry. Cancellation keeps completed items.

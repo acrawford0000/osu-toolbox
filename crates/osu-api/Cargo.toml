@@ -9,13 +9,14 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "adapter"
-capabilities = { osu-api = "osu_api::OsuApi", osu-credentials = "osu_api::OsuApi::connect", beatmap-lookup = "osu_api::OsuApi::beatmap", user-profile = "osu_api::OsuApi::user" }
+capabilities = { osu-api = "osu_api::OsuApi", osu-credentials = "osu_api::OsuApi::connect", beatmap-lookup = "osu_api::OsuApi::beatmap", user-profile = "osu_api::OsuApi::user", player-scores = "osu_api::OsuApi::user_scores" }
 keywords = ["toolbox", "oauth", "api key", "keyring", "credentials", "token", "replays", "beatmap", "checksum", "username", "player", "country", "avatar", "cover"]
 
 [features]
 test-helpers = []
 
 [dependencies]
+chrono = { version = "0.4", default-features = false }
 dirs = "7"
 osu-media = { path = "../osu-media" }
 osu-scores = { path = "../osu-scores" }

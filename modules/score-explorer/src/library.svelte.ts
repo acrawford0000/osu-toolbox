@@ -80,6 +80,15 @@ export class LibrarySession {
       () => this.start(),
     );
   }
+  async scoresUpdated() {
+    if (this.disposed || !this.isVisible()) return;
+    if (this.current?.kind === 'managed') {
+      this.deferredRefresh = true;
+      await this.poll();
+    } else if (!this.current && !this.busy) {
+      await this.start();
+    }
+  }
   async onFocus() {
     if (this.busy || this.disposed || !this.isVisible() || this.error) return;
     if (this.current?.kind === 'managed') await this.poll();
@@ -215,7 +224,7 @@ export class LibrarySession {
     this.message = '';
     this.retry = undefined;
     await this.focus();
-    if (this.current?.kind === 'managed') await this.poll();
+    if (this.desktop && !this.choices.length) await this.poll();
   }
   async setNameLinks(links: NameLink[]) {
     const view = this.current;
@@ -227,11 +236,11 @@ export class LibrarySession {
         this.error = 'Player name changes will only last until this window closes.';
     });
   }
-  async scan(mode: ScanMode = 'incremental') {
+  async scan(mode: ScanMode | 'file' = 'incremental') {
     if (!this.desktop || this.busy) return;
     if (this.choices.length) return;
     try {
-      if (!(await this.desktop.sources()).length) {
+      if (mode !== 'file' && !(await this.desktop.sources()).length) {
         await this.showSettings();
         this.message = 'Add an installation to start your first scan.';
         return;
@@ -243,13 +252,18 @@ export class LibrarySession {
     await this.run(
       'Scanning scores',
       async () => {
-        const task = this.desktop!.scan(mode);
+        const task = mode === 'file' ? this.desktop!.importFile?.() : this.desktop!.scan(mode);
+        if (!task) return;
         playback.scanning = true;
         void this.poll();
         const result = await task.finally(() => {
           playback.scanning = false;
         });
-        if (!result.cancelled || result.completed) {
+        if (!result) return;
+        if (
+          (!result.cancelled || result.completed) &&
+          (!result.skipped || this.current?.kind !== 'managed')
+        ) {
           playback.invalidate();
           await this.replace('managed', true);
         }
@@ -258,9 +272,9 @@ export class LibrarySession {
           : result.skipped
             ? 'Your library is up to date.'
             : result.newScores.toLocaleString() +
-              ' new scores · ' +
-              result.completed +
-              ' folders scanned';
+              (mode === 'file'
+                ? ' new scores from the selected file'
+                : ' new scores · ' + result.completed + ' folders scanned');
         this.error = result.errors.join(' ');
       },
       () => this.scan(mode),

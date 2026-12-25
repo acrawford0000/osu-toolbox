@@ -68,6 +68,7 @@ export { default as SplitCollection } from './components/SplitCollection.svelte'
 export { default as WaveformAlign } from './components/WaveformAlign.svelte';
 export { default as InputLights } from './components/InputLights.svelte';
 export { default as MediaRow } from './components/MediaRow.svelte';
+export { default as VolumeOverlay } from './components/VolumeOverlay.svelte';
 export { default as MediaControl } from './components/MediaControl.svelte';
 export { default as ReplayWorkspace } from './components/ReplayWorkspace.svelte';
 export { default as ReplayTransport } from './components/ReplayTransport.svelte';

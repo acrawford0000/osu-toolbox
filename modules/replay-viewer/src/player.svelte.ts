@@ -2,6 +2,7 @@ import { playback, profileTask } from '@osu-toolbox/ui';
 import { ReplayFilters } from './library.svelte';
 import { alignment, type Alignment } from './alignment';
 import { autoReplay } from './auto';
+import { estimateText } from './performance';
 import { pitchFollowsRate, playbackStart, rateAt } from './clock';
 import { Soundtrack } from './audio';
 import { builtins, parseSkin, saveSkin, type SavedSkin } from './skin';
@@ -67,6 +68,7 @@ export class Player {
     this.graphics = v;
     save(this.prefix + 'acceleration', v);
   }
+  highlightSkins = $state(false);
   page = $state<Page>('viewer');
   private view = $state<Layout>('study');
   get layout() {
@@ -160,7 +162,7 @@ export class Player {
     this.secondMap = map;
     this.secondOffset = shift;
     this.sameTrack = same;
-    if (map) this.comparisonView = 'split';
+    if (map || replay.mode === 3) this.comparisonView = 'split';
     this.secondary = replay;
     this.searchB = false;
     this.otherOriginal = null;
@@ -365,6 +367,32 @@ export class Player {
   private mediaHash = '';
   private bookmarkKey = '';
   private viewer: Viewer;
+  hudRevision = $state(0);
+  hudFor(replay: Replay, time: number) {
+    // Attempts are raw snapshots. Observe native updates even when paused.
+    void this.hudRevision;
+    return {
+      status: replay.rankedStatus,
+      pp: estimateText(replay, time),
+      simulatedFinal: replay.simulated?.at(-1),
+    };
+  }
+  checkingStatus = $state.raw<Replay>();
+  async checkStatus(replay: Replay) {
+    if (!this.viewer.rankedStatus || this.checkingStatus) return;
+    this.checkingStatus = replay;
+    try {
+      const status = await this.viewer.rankedStatus(replay.hash);
+      replay.rankedStatus = status
+        ? status.charAt(0).toUpperCase() + status.slice(1)
+        : 'Unavailable';
+    } catch {
+      replay.rankedStatus = 'Unavailable';
+    } finally {
+      this.checkingStatus = undefined;
+      this.hudRevision++;
+    }
+  }
   constructor(
     viewer: Viewer,
     private readonly manageSkins = true,
@@ -681,7 +709,7 @@ export class Player {
     this.pending = true;
     this.problem = '';
     try {
-      const map = await this.viewer.locate(this.replay.hash, this.replay.mode);
+      const map = await this.viewer.locate(this.replay.hash, this.replay.mode, this.replay.mods);
       if (map && id === this.generation) {
         if (map.mode !== 0 && map.mode !== this.replay.mode)
           throw Error('The map does not support this replay’s game mode.');

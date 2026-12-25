@@ -15,6 +15,7 @@ async function desktop(context: BrowserContext, installed = false) {
     choices: false,
     changed: false,
     version: 1,
+    savedPlay: false,
     installed,
     prefs: { mode: installed ? 'automatic' : 'manual', always: false, configured: false },
     calls: [] as { name: string; args: Record<string, unknown> }[],
@@ -52,6 +53,15 @@ async function desktop(context: BrowserContext, installed = false) {
           model.ready = true;
           model.choices = false;
           return;
+        case 'score_update':
+          if (!model.ready || !model.saved || model.choices || model.interrupted || model.peerBusy)
+            return null;
+          if (!args.maintenance && model.savedPlay) {
+            model.savedPlay = false;
+            model.version++;
+            return { skipped: false, newScores: 1, errors: [] };
+          }
+          return { skipped: true, newScores: 0, errors: [] };
         case 'score_scan':
           if (model.failScan) {
             model.failScan = false;
@@ -59,7 +69,16 @@ async function desktop(context: BrowserContext, installed = false) {
           }
           model.interrupted = false;
           model.version++;
-          return { cancelled: false, completed: 1, newScores: 1, errors: [] };
+          return {
+            cancelled: false,
+            completed: 1,
+            skippedFolders: 0,
+            newScores: 1,
+            errors: [],
+            elapsedMs: 24,
+            unchanged: 12,
+            calculated: 1,
+          };
         case 'score_progress':
           return {
             peerBusy: model.peerBusy,
@@ -172,7 +191,9 @@ test('one installation editor works from Global Settings, Chart and Explorer wit
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(button(page, 'Remove installation 1')).toHaveCount(0);
   expect(
-    model.calls.filter((c) => ['score_snapshot', 'score_scan', 'score_progress'].includes(c.name)),
+    model.calls.filter((c) =>
+      ['score_snapshot', 'score_scan', 'score_import_file'].includes(c.name),
+    ),
   ).toEqual([]);
 });
 
@@ -249,6 +270,32 @@ test('installed first-run, metered download, explicit close choice, blocked rest
   expect(
     model.calls.filter((c) => c.name === 'download_update').map((c) => c.args.automatic),
   ).toEqual([true, false]);
+});
+
+test('Toolbox checks on startup and return, coalesces events and exposes repair', async ({
+  context,
+  page,
+}) => {
+  const model = await desktop(context);
+  model.saved = model.ready = true;
+  await page.goto(toolbox + '#api');
+  const checks = () => model.calls.filter((c) => c.name === 'score_update' && !c.args.maintenance);
+  await expect.poll(() => checks().length).toBe(1);
+  await button(page, 'Scan scores').click();
+  await expect(page.getByText(/12 unchanged/)).toBeVisible();
+  await button(page, 'Force rescan').click();
+  await expect
+    .poll(() => model.calls.filter((c) => c.name === 'score_scan').map((c) => c.args.mode))
+    .toEqual(['incremental', 'force']);
+  model.savedPlay = true;
+  const previous = model.version;
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect.poll(() => model.version).toBe(previous + 1);
+  expect(checks()).toHaveLength(2);
 });
 
 test('a busy peer leaves results readable and retry keeps the interrupted scan mode', async ({

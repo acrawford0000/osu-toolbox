@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, untrack, setContext } from 'svelte';
+  import { onDestroy, onMount, untrack, setContext } from 'svelte';
   import {
     AppShell,
     playback,
@@ -144,6 +144,14 @@
       started = true;
       void session.start();
     }
+  });
+  function scoresUpdated() {
+    void session.scoresUpdated();
+  }
+  onMount(() => {
+    if (!library) return;
+    window.addEventListener('toolbox-scores-updated', scoresUpdated);
+    return () => window.removeEventListener('toolbox-scores-updated', scoresUpdated);
   });
   onDestroy(() => {
     session.dispose();

@@ -18,6 +18,7 @@
   import type { Player } from './player.svelte';
   import type { Viewer, Replay } from './model';
   import { recordedHealth } from './skin-hud';
+  import { playbackLabel } from './performance';
   import { lights } from './input-display';
   import { sample } from './model';
   import EventList from './EventList.svelte';
@@ -55,6 +56,39 @@
       </Text>
     </Layout>
     {@const lastInput = r.frames.at(-1)![0]}
+    {#if !r.auto}
+      {@const { status, pp, simulatedFinal } = p.hudFor(r, time)}
+      <Layout kind="between">
+        <Note>{playbackLabel(r)}</Note>
+        <Text size="small">{pp}</Text>
+      </Layout>
+      <Layout kind="between">
+        <Note>Map status · {status ?? 'Unknown'}</Note>
+        {#if viewer.rankedStatus && (!status || status === 'Unavailable')}
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!!p.checkingStatus}
+            onclick={() => void p.checkStatus(r)}
+          >
+            {p.checkingStatus === r ? 'Checking…' : 'Check online'}
+          </Button>
+        {/if}
+      </Layout>
+      {#if simulatedFinal !== undefined}<Note>
+          Simulated · {simulatedFinal.toLocaleString()} points · {simulatedFinal === r.score
+            ? 'Matches recording'
+            : 'Estimate'}
+        </Note>{/if}
+      <Note>
+        Recorded final · {r.score.toLocaleString()} points · {r.combo}× · {r.misses} misses{r.lazer
+          ?.passed === false
+          ? ' · Failed'
+          : ''}{r.lazer?.pp != null && Number.isFinite(r.lazer.pp) && r.lazer.pp >= 0
+          ? ' · ' + r.lazer.pp.toFixed(1) + ' pp'
+          : ''}
+      </Note>
+    {/if}
     {@const tail = r.lifeGraph?.at(-1)}
     {#if !r.auto && tail && tail[0] > lastInput && time >= lastInput}
       <Note>
@@ -116,7 +150,18 @@
 <Layout>
   {#if p.layout === 'compare' && p.replay}
     <Layout kind="between">
-      <strong>Compare attempts</strong>{@render actions?.()}
+      <strong>Compare attempts</strong><Button
+        aria-label="Manage comparison skins"
+        title="Manage comparison skins"
+        variant="ghost"
+        size="icon-sm"
+        onclick={() => {
+          p.highlightSkins = true;
+          p.page = 'windows';
+        }}
+      >
+        <Icon name="Palette" />
+      </Button>{@render actions?.()}
       <Button size="sm" variant="ghost" onclick={() => (p.layout = 'study')}>
         <Icon name="ArrowLeft" />Inspector
       </Button>
@@ -205,7 +250,7 @@
               size="sm"
               variant={p.comparisonView === view ? 'default' : 'secondary'}
               aria-pressed={p.comparisonView === view}
-              disabled={view === 'overlay' && !!p.secondMap}
+              disabled={view === 'overlay' && (!!p.secondMap || p.replay?.mode === 3)}
               onclick={() => (p.comparisonView = view === 'split' ? 'split' : 'overlay')}
             >
               {view === 'split' ? 'Split view' : 'Overlay'}

@@ -19,6 +19,7 @@ export interface GridCell {
   skin?: Visual;
 }
 export type GridPrevious = {
+  hudRevision: number;
   id: string;
   replay: Replay;
   map: Beatmap;
@@ -90,7 +91,14 @@ export function sendGrid(links: Linked, slot: GridSlot, now: number, force: bool
       const known =
         next.find((x) => x.skin === skin) ?? slot.gridCache?.find((x) => x.skin === skin);
       const material = known?.material ?? crypto.randomUUID();
-      next.push({ id: t.id, replay: t.replay, map: t.map, skin, material });
+      next.push({
+        id: t.id,
+        replay: t.replay,
+        map: t.map,
+        skin,
+        material,
+        hudRevision: p.hudRevision,
+      });
       return {
         id: t.id,
         source: t.source,
@@ -99,7 +107,7 @@ export function sendGrid(links: Linked, slot: GridSlot, now: number, force: bool
         flag: flagCode(t.replay),
         background: t.background ?? (t.replay.hash === p.replay?.hash ? p.background : undefined),
         play:
-          prior?.replay === t.replay && prior.map === t.map
+          prior?.replay === t.replay && prior.map === t.map && prior.hudRevision === p.hudRevision
             ? undefined
             : { replay: t.replay, map: t.map },
         material,

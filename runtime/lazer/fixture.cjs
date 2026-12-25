@@ -252,6 +252,21 @@ if (!onlyCollections && !['empty', 'unsupported'].includes(scenario))
       if (step >= 3) play.Accuracy = 1;
       if (step >= 4) play.LegacyOnlineID = 19;
     }
+    if (scenario === 'batch' || scenario === 'batch-added') {
+      const count = scenario === 'batch' ? 5000 : 5002;
+      for (let index = 1; index <= count; index++) {
+        realm.create('Score', {
+          ...play,
+          ID: new Realm.BSON.UUID('12345678-1234-4000-8000-' + String(index).padStart(12, '0')),
+          Date: new Date(play.Date.getTime() + index * 1000),
+          TotalScore: play.TotalScore + index,
+          LegacyOnlineID: 0,
+          OnlineID: index,
+          Files: [],
+        });
+      }
+      return;
+    }
     realm.create('Score', play);
     realm.create('Score', { ...play, ID: new Realm.BSON.UUID(), DeletePending: true });
   });

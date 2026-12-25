@@ -267,7 +267,87 @@
     sample(key);
     sampleTitle = song.sampleTitle;
   }
+  let help = $state(false);
+  let context = $state(false);
+  $effect(() => {
+    void s.draft?.id;
+    void s.scene;
+    void s.mode;
+    s.layerLocked = '';
+  });
+  async function fullscreen() {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      s.problem = 'Fullscreen is unavailable in this window.';
+    }
+  }
 </script>
+
+<Modal title="Workspace help" description="Edit the current working copy." bind:open={help}>
+  <Layout kind="inset">
+    <strong>Layers</strong>
+    <Note>
+      Drag a lazer layer to move it. Use the arrow keys for small steps and Shift for larger steps.
+      Double-click for properties or right-click its name for actions. Stable uses fixed positions.
+      Select a group to edit its images.
+    </Note>
+    <strong>Keyboard shortcuts</strong>
+    <Note>
+      Ctrl+S saves your copy. Ctrl+Z undoes the last edit and Ctrl+Y redoes it. Use Command on
+      macOS.
+    </Note>
+    <Button onclick={() => (help = false)}>Close help</Button>
+  </Layout>
+</Modal>
+<Modal
+  title="Layer actions"
+  description={layer ? label(layer.name) : 'Select a layer'}
+  bind:open={context}
+>
+  {#if layer}<Layout kind="inset">
+      <Button
+        onclick={() => {
+          context = false;
+          inspectLayer(layer!.id);
+        }}
+      >
+        Edit properties
+      </Button>
+      <Button
+        variant="outline"
+        onclick={() => {
+          s.layerLocked = s.layerLocked === layer!.id ? '' : layer!.id;
+          context = false;
+        }}
+      >
+        {s.layerLocked === layer.id ? 'Unlock' : 'Lock'} layer
+      </Button>
+      <Button
+        variant="outline"
+        disabled={!!s.layerLocked}
+        onclick={() => {
+          s.update({ anchor: anchors[4], origin: anchors[4], x: 0, y: 0 });
+          context = false;
+        }}
+      >
+        Center on canvas
+      </Button>
+      {#each ['up', 'down', 'duplicate', 'delete'] as const as action (action)}
+        <Button
+          variant="outline"
+          disabled={!!s.layerLocked}
+          onclick={() => {
+            s.update(action);
+            context = false;
+          }}
+        >
+          {{ up: 'Move up', down: 'Move down', duplicate: 'Duplicate', delete: 'Remove' }[action]}
+        </Button>
+      {/each}
+    </Layout>{/if}
+</Modal>
 
 <svelte:window onkeydown={menuKey} />
 
@@ -358,6 +438,13 @@
     {#key [s.scene, s.mode, s.draft!.id].join('/')}<LayoutPresets {s} />{/key}
   {/if}
   <Layout kind="actions">
+    <Button variant="outline" size="sm" onclick={() => (help = true)}>Help</Button><Button
+      size="sm"
+      variant="outline"
+      onclick={fullscreen}
+    >
+      Fullscreen
+    </Button>
     <Layout kind="group">
       {#each [['edit', 'Edit'], ['play', 'Preview'], ['compare', 'Compare'], ['wipe', 'Split wipe']] as option (option[0])}
         <Button
@@ -425,10 +512,15 @@
                 size="auto"
                 aria-pressed={item.id === layer?.id}
                 onclick={() => (s.layerId = item.id)}
+                oncontextmenu={(e) => {
+                  e.preventDefault();
+                  s.layerId = item.id;
+                  context = true;
+                }}
                 ondblclick={() => inspectLayer(item.id)}
               >
                 <Layout kind="tight">
-                  {label(item.name)}<Note>
+                  {label(item.name)}{s.layerLocked === item.id ? ' · Locked' : ''}<Note>
                     {item.inherited ? 'Inherited' : item.scope}{item.parentId ? ' · Nested' : ''}
                   </Note>
                 </Layout>

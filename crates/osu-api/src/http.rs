@@ -1,8 +1,10 @@
 //! Public-scope OAuth and bounded, fixed-origin osu! v2 requests.
+mod scores;
 mod user;
 
 use super::{Error, OsuApi, Saved};
 use reqwest::blocking::{Client, Response};
+pub use scores::{PublicScore, ScoreCategory, ScorePage};
 use serde::Deserialize;
 use std::{
     io::Read,
@@ -353,6 +355,24 @@ impl OsuApi {
         checksum: &str,
         cancel: impl Fn() -> bool,
     ) -> Result<Option<Beatmap>, Error> {
+        Ok(self.lookup(checksum, cancel)?.map(|(map, _)| map))
+    }
+
+    /// Ranked status of an exact online revision, if known.
+    ///
+    /// # Errors
+    /// Returns a lookup error for invalid checksums or failed API requests.
+    pub fn ranked_status(&self, checksum: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .lookup(checksum, || false)?
+            .and_then(|(_, status)| status))
+    }
+
+    fn lookup(
+        &self,
+        checksum: &str,
+        cancel: impl Fn() -> bool,
+    ) -> Result<Option<(Beatmap, Option<String>)>, Error> {
         if checksum.len() != 32 || !checksum.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(Error::InvalidRequest);
         }
@@ -370,6 +390,7 @@ impl OsuApi {
         }
         #[derive(Deserialize)]
         struct Lookup {
+            status: Option<String>,
             checksum: String,
             id: u32,
             beatmapset_id: u32,
@@ -377,10 +398,24 @@ impl OsuApi {
         let map: Lookup = serde_json::from_slice(&response.body).map_err(|_| Error::Response)?;
         Ok(
             (map.checksum.eq_ignore_ascii_case(checksum) && map.id > 0 && map.beatmapset_id > 0)
-                .then_some(Beatmap {
-                    id: map.id,
-                    set_id: map.beatmapset_id,
-                }),
+                .then_some((
+                    Beatmap {
+                        id: map.id,
+                        set_id: map.beatmapset_id,
+                    },
+                    map.status.filter(|status| {
+                        matches!(
+                            status.as_str(),
+                            "graveyard"
+                                | "wip"
+                                | "pending"
+                                | "ranked"
+                                | "approved"
+                                | "qualified"
+                                | "loved"
+                        )
+                    }),
+                )),
         )
     }
 }

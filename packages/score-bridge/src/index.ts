@@ -1,11 +1,18 @@
+import type { Downloader } from '@osu-toolbox/module-score-downloader/desktop';
 import type { Explorer } from '@osu-toolbox/module-beatmap-explorer/desktop';
 import { sampleMusic, type MusicLibrary } from '@osu-toolbox/module-score-explorer/music';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import type { Verifier } from '@osu-toolbox/module-mapset-verifier/desktop';
-import type { Desktop } from '@osu-toolbox/module-score-explorer/desktop';
+import type { Desktop, ScanReport } from '@osu-toolbox/module-score-explorer/desktop';
+import { watchScores } from './updates';
 
 export type { PatternTag, PatternTags } from '@osu-toolbox/module-score-explorer/desktop';
 export { installWindowFullscreen } from './fullscreen';
+
+export function startScoreUpdates() {
+  if (!library) return;
+  return watchScores((maintenance) => invoke<ScanReport>('score_update', { maintenance }));
+}
 
 // Folder paths are display-only. Use a native picker or an opaque detection ID for additions.
 async function bytes(command: string, args?: Record<string, unknown>) {
@@ -29,6 +36,7 @@ export const library: Desktop | undefined = isTauri()
       adopt: (token) => invoke('score_adopt', { token }),
       snapshot: () => bytes('score_snapshot'),
       scan: (mode) => invoke('score_scan', { mode }),
+      importFile: () => invoke('score_import_file'),
       control: (action) => invoke('score_scan_control', { action }),
       progress: () => invoke('score_progress'),
       calculator: (calculator) => invoke('score_calculator', { calculator }),
@@ -162,6 +170,9 @@ function replayBridge(studio: boolean): Viewer {
     },
     collections: () => (library ? music.collections() : Promise.resolve([])),
     refreshMaps: () => music.refresh(),
+    rankedStatus: isTauri() ? (hash) => invoke('viewer_ranked_status', { hash }) : undefined,
+    scoreCurve: (input) => invoke('viewer_score_curve', { input }),
+    performance: (request) => invoke('viewer_performance', { request, studio }),
     beatmap: (hash) => invoke('viewer_beatmap', { studio, hash }),
     maps: ({ query, kind, mode, collection, offset, hash, mapset }) =>
       beatmaps
@@ -201,7 +212,7 @@ function replayBridge(studio: boolean): Viewer {
         ? invoke('viewer_search', { studio, filters })
         : Promise.resolve({ rows: [], next: null, unavailable: false }),
     skin: (folder) => invoke('viewer_skin', { folder }),
-    locate: (hash, mode) => invoke('viewer_locate', { studio, hash, mode }),
+    locate: (hash, mode, mods) => invoke('viewer_locate', { studio, hash, mode, mods }),
     media: (hash, kind) => bytes('viewer_media', { hash, kind }),
     sameAudio: (first, second) => invoke('viewer_same_audio', { first, second }),
     waveform: (hash, duration, offset, alignment) =>
@@ -224,5 +235,22 @@ export const studio: StudioBridge | undefined = isTauri()
       assets: () => invoke('studio_assets'),
       export: (name, files) => invoke('studio_export', { name, files }),
       drop: (token) => invoke('studio_drop', { token }),
+    }
+  : undefined;
+
+export const downloader: Downloader | undefined = isTauri()
+  ? {
+      scores: (username, mode, category, offset) =>
+        invoke('downloader_scores', { username, mode, category, offset }),
+      authorize: (target, count) => invoke('downloader_authorize', { target, count }),
+      install: (target, id) => invoke('downloader_import', { target, id }),
+      refresh: async () => {
+        const result = await invoke<ScanReport>('score_update', { maintenance: false });
+        if (result?.errors.length) throw Error('Check scan errors in Score Explorer.');
+        window.dispatchEvent(new Event('toolbox-scores-updated'));
+      },
+      folder: () => invoke('downloader_folder'),
+      save: (token, id) => invoke('downloader_save', { token, id }),
+      map: (checksum) => invoke('downloader_map', { checksum }),
     }
   : undefined;

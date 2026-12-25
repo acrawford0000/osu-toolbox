@@ -130,7 +130,9 @@
       <Layout kind="between">
         <strong>{modes[a.replay.mode]} · {group.map((t) => t.id).join(' + ')}</strong>
         <Layout kind="row">
-          {#each group as t (t.id)}<TrackSkin session={s} track={t} />{/each}
+          <Layout kind={p.highlightSkins ? 'selected' : 'tight'}>
+            {#each group as t (t.id)}<TrackSkin session={s} track={t} />{/each}
+          </Layout>
           <MediaControl
             label="Window hitsounds"
             bind:value={

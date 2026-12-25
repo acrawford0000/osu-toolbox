@@ -1,5 +1,6 @@
 import type { Player } from './player.svelte';
 import { flagCode, identity, updateFlag } from './flags';
+import { performanceQueue } from './performance';
 import { Session, caption, type Track, type Pair } from './session.svelte';
 import { adjacentIssue, analysisFor, reviewIssues, stepTime } from './review';
 import type { ComparisonView, Skin, Viewer, Beatmap, Replay, InstalledSkin } from './model';
@@ -154,6 +155,7 @@ export type Slot = {
   sentRoster?: Choice[];
   sentMap?: Beatmap;
   sentReplay?: Replay;
+  sentHud?: number;
   sentSecond?: Replay | null;
   sentSkin?: Skin;
   sentBackground?: string;
@@ -168,6 +170,7 @@ const maximumPreviews = 10;
 export class Linked {
   gridSettings = $derived.by(() =>
     JSON.stringify([
+      this.p.hudRevision,
       this.p.inputs,
       this.p.dim,
       this.p.quality,
@@ -241,6 +244,20 @@ export class Linked {
     enableSession = false,
   ) {
     this.session = new Session(this, enableSession);
+    const prepare = performanceQueue(
+      viewer,
+      (r) => this.session.tracks.some((t) => t.replay === r),
+      () => {
+        p.hudRevision++;
+        this.refresh();
+      },
+    );
+    $effect(() => {
+      const tracks = this.session.tracks;
+      untrack(() => {
+        for (const track of tracks) prepare(track.map, track.replay);
+      });
+    });
     $effect(() => {
       const players = [p.replay, p.secondary];
       untrack(() => {
@@ -319,6 +336,7 @@ export class Linked {
         p.inputs.taiko,
         p.reference,
         p.replay,
+        p.hudRevision,
         flagCode(p.replay),
         flagCode(p.secondary),
         p.time,
@@ -388,6 +406,7 @@ export class Linked {
       const background =
         pair?.first.background ?? (replay.hash === p.replay.hash ? p.background : '');
       const changed =
+        slot.sentHud !== p.hudRevision ||
         slot.sentReplay !== replay ||
         slot.sentMap !== map ||
         slot.sentSecond !== second ||
@@ -409,6 +428,7 @@ export class Linked {
                 : p.markers,
         });
         slot.sentReplay = replay;
+        slot.sentHud = p.hudRevision;
         slot.sentMap = map;
         slot.sentSecond = second;
         slot.sentBackground = background;

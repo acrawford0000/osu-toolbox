@@ -76,9 +76,20 @@
             onclick={() => (s.focus = t.id)}
           >
             <LabelValue size="small" truncate>
-              {t.map.version}{t.shift ? ' · ' + offsetText(t.shift) : ''}
+              {t.replay.date.slice(0, 10)} · {t.map.version}{t.shift
+                ? ' · ' + offsetText(t.shift)
+                : ''}
             </LabelValue>
           </Button>
+          {#if t.id !== 'A'}<Button
+              size="icon-sm"
+              variant="ghost"
+              disabled={s.busy}
+              aria-label={'Remove ' + t.id + ' · ' + t.replay.player}
+              onclick={() => s.remove(t)}
+            >
+              <Icon name="X" />
+            </Button>{/if}
         </Layout>
       {/each}
       {#if active && !s.p.searchB}

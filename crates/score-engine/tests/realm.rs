@@ -6,6 +6,57 @@ use sha2::{Digest, Sha256};
 use std::{error::Error, fs, path::Path, process::Command};
 use tempfile::tempdir;
 
+#[test]
+#[ignore = "synthetic mixed benchmark, requires the development Realm fixture generator"]
+fn compare_warm_updates_with_a_repair() -> Result<(), Box<dyn Error>> {
+    let home = tempdir()?;
+    let stable = tempdir()?;
+    let lazer = tempdir()?;
+    common::fixture(stable.path(), 30_000)?;
+    fs::write(lazer.path().join("client.realm"), fixture("batch")?)?;
+    let profile = Profile::open(home.path())?;
+    profile.select(Calculator::Rosu)?;
+    profile.add(Installation::Stable(stable.path(), None))?;
+    profile.add(Installation::Lazer(lazer.path()))?;
+    let run = |mode| {
+        let report = profile.scan(mode)?;
+        assert!(report.errors.is_empty(), "{report:?}");
+        assert_eq!(report.completed, 2);
+        println!("{report:?}");
+        Ok::<_, Box<dyn Error>>(report)
+    };
+    let initial = run(Scan::Incremental)?;
+    assert_eq!(initial.new_scores, 35_000);
+    let warm = run(Scan::Incremental)?;
+    assert_eq!((warm.skipped_folders, warm.calculated), (2, 0));
+    assert!(run(Scan::Automatic)?.skipped);
+    // Existing profiles from before the per-source map revision cursor.
+    rusqlite::Connection::open(profile.database())?.execute(
+        "DELETE FROM metadata WHERE key LIKE 'lazer_map_generation:%'",
+        [],
+    )?;
+    common::fixture(stable.path(), 30_003)?;
+    fs::write(lazer.path().join("client.realm"), fixture("batch-added")?)?;
+    let updated = run(Scan::Automatic)?;
+    assert_eq!(
+        (updated.new_scores, updated.unchanged, updated.calculated),
+        (5, 35_000, 3)
+    );
+    let projection = || -> Result<Value, Box<dyn Error>> {
+        let value: Value = serde_json::from_slice(&profile.snapshot()?)?;
+        Ok(value["scores"].clone())
+    };
+    let incremental = projection()?;
+    assert_eq!(incremental.as_array().map(Vec::len), Some(35_005));
+    let repair = run(Scan::Force)?;
+    assert_eq!(repair.new_scores, 0);
+    assert!(
+        incremental == projection()?,
+        "repair changed the score projection"
+    );
+    Ok(())
+}
+
 fn fixture(scenario: &str) -> Result<Vec<u8>, Box<dyn Error>> {
     fixture_with_hash(scenario, &"a".repeat(64))
 }

@@ -33,7 +33,7 @@
   </Note>
 {/if}
 {#if session.message}<Note live>{session.message}</Note>{/if}
-{#if session.busy === 'Scanning scores'}
+{#if session.busy === 'Scanning scores' || ['running', 'paused', 'cancelling'].includes(scan?.phase ?? '')}
   <Panel title="Scanning scores" icon="RefreshCw">
     <Note live>
       {#if scan?.phase === 'cancelling'}

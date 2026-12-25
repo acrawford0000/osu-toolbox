@@ -1513,7 +1513,10 @@ for (const [mode, name] of ['standard', 'taiko', 'catch', 'mania'].entries()) {
       await button(page, 'Watch Auto').click();
       await button(page, 'Return to replay').click();
       await expect(position).toHaveValue('77000');
-      await button(page, 'Overlay').click();
+      if (mode === 3) {
+        await expect(button(page, 'Overlay')).toBeDisabled();
+        await expect(page.getByRole('slider', { name: 'Second mania scroll speed' })).toBeVisible();
+      } else await button(page, 'Overlay').click();
       await button(page, 'Remove B').click();
       expect(Number(await position.inputValue())).toBeLessThanOrEqual(60000);
       expect((await recordedCalls(page)).filter((x) => x === 'viewer_media/audio')).toHaveLength(1);

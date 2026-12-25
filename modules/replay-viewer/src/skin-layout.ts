@@ -350,6 +350,7 @@ const argonMain = [
 // Standalone Toolbox artwork has its own legible HUD. Imported skins use
 // their native layout or base defaults, even when those layouts are empty.
 const toolboxMain = [
+  part('ToolboxPlaybackInfo', topLeft, { offset: [22, 21] }),
   part('ToolboxScoreCounter', topRight, { offset: [-22, 18] }),
   part('ToolboxAccuracyCounter', topRight, { offset: [-22, 59] }),
   part('ToolboxComboCounter', bottomLeft, { offset: [22, -16] }),

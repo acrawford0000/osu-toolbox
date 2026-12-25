@@ -44,13 +44,15 @@
     visible = true,
     backToToolbox,
     watch,
+    returnToScores,
     editSkin,
   }: {
     viewer: Viewer;
     visible?: boolean;
     backToToolbox?: string;
     editSkin?: (skin: InstalledSkin) => void;
-    watch?: { id: string; online?: boolean };
+    watch?: { id: string; online?: boolean; url?: string };
+    returnToScores?: () => void;
   } = $props();
   const p = new Player(untrack(() => viewer));
   const links = new Linked(
@@ -120,7 +122,11 @@
           consumed = current;
           p.page = 'viewer';
           void p.load(() =>
-            current.online ? viewer.online(undefined, current.id) : viewer.open(current.id),
+            current.url
+              ? viewer.online(current.url)
+              : current.online
+                ? viewer.online(undefined, current.id)
+                : viewer.open(current.id),
           );
         }
       });
@@ -165,6 +171,9 @@
 <svelte:window onkeydown={escape} onpopstate={restore} />
 {#snippet rail()}
   <RailGroup label="Playback">
+    {#if returnToScores}<RailItem icon="ArrowLeft" onclick={returnToScores}>
+        Back to scores
+      </RailItem>{/if}
     <RailItem
       icon="Clapperboard"
       current={p.page === 'viewer' && !p.searchB}

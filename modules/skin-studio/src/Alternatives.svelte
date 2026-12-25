@@ -35,7 +35,7 @@
   );
   let page = $state(0);
   let selected = $state('');
-  const size = 4;
+  let size = $state(4);
   const key = (o: Option) => o.id + '|' + o.names[0];
   const starred = (o: Option) =>
     o.kind === 'upload'
@@ -363,9 +363,17 @@
     </Note>{/each}
 </Layout>
 {#if error}<Note live>{error}</Note>{/if}
-{#if options.length > size}<Pager
+{#if options.length}<Pager
     page={index}
     {size}
+    pageSize={{
+      choices: [4, 8, 16, 32],
+      label: 'Alternatives per page',
+      change: (n) => {
+        size = n;
+        page = 0;
+      },
+    }}
     total={options.length}
     noun="alternatives"
     change={async (v) => {

@@ -21,6 +21,7 @@ const hosted = {
   'replay-session': ['toolbox', 'replay-viewer'],
   'replay-viewer': ['toolbox', 'replay-viewer'],
   'retry-compare': ['toolbox', 'score-explorer'],
+  'score-downloader': ['toolbox', 'score-downloader'],
   'score-explorer': ['toolbox', 'score-explorer'],
   'score-map': ['toolbox', 'score-explorer'],
   'screen-history': ['toolbox', 'chart', 'score-explorer'],

@@ -1,0 +1,243 @@
+//! Native folder grants and bounded online work for Score Downloader.
+use super::{
+    FolderRegistry, PICKER_BUSY, Reply, STORAGE, Window, blocking, folder, media_library,
+    shared_home,
+};
+use score_engine::ReplayDestination;
+use serde::Serialize;
+use std::time::{Duration, Instant};
+use std::{
+    hash::{BuildHasher, RandomState},
+    sync::Mutex,
+};
+use tauri::Manager;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+
+struct Batch {
+    token: String,
+    destination: score_engine::ImportGrant,
+    remaining: u32,
+    expires: Instant,
+}
+
+const BUSY: &str = "Wait for the current replay to finish saving.";
+const CHOOSE: &str = "Choose a replay folder first.";
+
+#[derive(Default)]
+pub(super) struct Session {
+    folder: Mutex<Option<(String, ReplayDestination)>>,
+    search: Mutex<()>,
+    batch: Mutex<Option<Batch>>,
+}
+
+#[derive(Serialize)]
+/// A session-only choice with a display label and no directory path.
+pub struct Selection {
+    token: String,
+    name: String,
+}
+
+fn registry(window: &Window) -> Reply<FolderRegistry> {
+    let home = window.path().app_local_data_dir().map_err(|_| STORAGE)?;
+    FolderRegistry::open(&shared_home(&home)).map_err(|_| STORAGE)
+}
+
+fn main_window(window: &Window) -> Reply<()> {
+    if window.label() == "main" {
+        Ok(())
+    } else {
+        Err("Open Score Downloader in the main window.")
+    }
+}
+
+/// Resolve the player and fetch one public score page without opening a history.
+///
+/// # Errors
+/// Rejects invalid searches, denied access, invalid responses and concurrent lookups.
+#[tauri::command]
+pub async fn downloader_scores(
+    window: Window,
+    username: String,
+    mode: u8,
+    category: osu_api::ScoreCategory,
+    offset: u32,
+) -> Result<osu_api::ScorePage, String> {
+    main_window(&window)?;
+    blocking(window, move |state, _| {
+        let _search = state
+            .downloader
+            .search
+            .try_lock()
+            .map_err(|_| "A player search is already running.")?;
+        Ok(osu_api::OsuApi::default().user_scores(&username, mode, category, offset, || false))
+    })
+    .await?
+    .map_err(|err| match err {
+        osu_api::Error::Http(404) => {
+            "Player or score list unavailable. Check the username and mode.".into()
+        }
+        _ => err.to_string(),
+    })
+}
+
+/// Verify one exact installed revision using the shared catalog.
+///
+/// # Errors
+/// Rejects malformed revisions and inaccessible game folders.
+#[tauri::command]
+pub async fn downloader_map(window: Window, checksum: String) -> Reply<Option<&'static str>> {
+    main_window(&window)?;
+    if checksum.len() != 32 || !checksum.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Invalid beatmap revision.");
+    }
+    media_library(window, move |profile, state, _| {
+        let _read = state.replay_reader.lock().map_err(|_| STORAGE)?;
+        Ok(profile
+            .beatmap_bytes(&checksum)
+            .map_err(|_| STORAGE)?
+            .map(|_| "local"))
+    })
+    .await
+}
+
+/// Replace the native export grant after a successful directory selection.
+///
+/// # Errors
+/// Rejects inaccessible or unsafe locations and overlapping native operations.
+#[tauri::command]
+pub async fn downloader_folder(window: Window) -> Result<Option<Selection>, String> {
+    main_window(&window)?;
+    blocking(window, |state, window| {
+        let _picker = state.picker.try_lock().map_err(|_| PICKER_BUSY)?;
+        let mut grant = state.downloader.folder.try_lock().map_err(|_| BUSY)?;
+        let Some(path) = folder(window, "Save replays outside your osu! folders")? else {
+            return Ok(Ok(None));
+        };
+        let registry = registry(window)?;
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Selected folder")
+            .to_string();
+        let token = format!("{:016x}", RandomState::new().hash_one("replay folder"));
+        Ok(
+            ReplayDestination::select(&registry, &path).map(|destination| {
+                *grant = Some((token.clone(), destination));
+                Some(Selection { token, name })
+            }),
+        )
+    })
+    .await?
+}
+
+/// Fetch, verify and publish one replay under its decimal score ID.
+///
+/// # Errors
+/// Rejects stale grants, concurrent writes, invalid recordings and connection errors.
+#[tauri::command]
+pub async fn downloader_save(window: Window, token: String, id: String) -> Result<String, String> {
+    main_window(&window)?;
+    blocking(window, move |state, window| {
+        let grant = state.downloader.folder.try_lock().map_err(|_| BUSY)?;
+        let (_, destination) = grant
+            .as_ref()
+            .filter(|(key, _)| *key == token)
+            .ok_or(CHOOSE)?;
+        Ok(destination.save(&registry(window)?, &id))
+    })
+    .await?
+}
+
+/// Confirm the resolved native destination once for a bounded batch.
+///
+/// # Errors
+/// Rejects stale registrations, concurrent work and excessive batch sizes.
+#[tauri::command]
+pub async fn downloader_authorize(
+    window: Window,
+    target: String,
+    count: u32,
+) -> Result<Option<String>, String> {
+    main_window(&window)?;
+    if !(1..=1200).contains(&count) || target.len() > 256 {
+        return Err("Select up to 1,200 replays for import.".into());
+    }
+    super::library(window, move |profile, state, window| {
+        let _picker = state.picker.try_lock().map_err(|_| PICKER_BUSY)?;
+        let mut batch = state.downloader.batch.try_lock().map_err(|_| BUSY)?;
+        *batch = None;
+        let mut destination = match profile.import_destination(&target) {
+            Ok(grant) => grant,
+            Err(err) => return Ok(Err(err)),
+        };
+        if destination.needs_launcher() {
+            let Some(chosen) = window
+                .dialog()
+                .file()
+                .set_parent(window)
+                .set_title("Choose your installed osu!lazer application for this batch")
+                .blocking_pick_file()
+            else {
+                return Ok(Ok(None));
+            };
+            let path = chosen.into_path().map_err(|_| super::LOCAL_ONLY)?;
+            if let Err(e) = destination.choose_launcher(&path) {
+                return Ok(Err(e));
+            }
+        }
+        let confirmed = window
+            .dialog()
+            .message(format!(
+                "Import up to {count} public replay(s)?\n\n{}",
+                destination.description()
+            ))
+            .title("Confirm game import")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::YesNo)
+            .parent(window)
+            .blocking_show();
+        if !confirmed {
+            return Ok(Ok(None));
+        }
+        let token = format!(
+            "{:016x}{:016x}",
+            RandomState::new().hash_one("batch"),
+            RandomState::new().hash_one("destination")
+        );
+        *batch = Some(Batch {
+            token: token.clone(),
+            destination,
+            remaining: count,
+            expires: Instant::now() + Duration::from_secs(4 * 3600),
+        });
+        Ok(Ok(Some(token)))
+    })
+    .await?
+}
+
+/// Import into the confirmed registered game using an opaque session token.
+///
+/// # Errors
+/// An invalid, unsupported, expired or changed destination will not be used.
+#[tauri::command]
+pub async fn downloader_import(
+    window: Window,
+    id: String,
+    target: String,
+) -> Result<String, String> {
+    main_window(&window)?;
+    super::library(window, move |profile, state, _| {
+        let _exclusive = state.downloader.folder.try_lock().map_err(|_| BUSY)?;
+        let mut batch = state.downloader.batch.try_lock().map_err(|_| BUSY)?;
+        let grant = batch
+            .as_mut()
+            .filter(|b| b.token == target && b.remaining > 0 && Instant::now() < b.expires)
+            .ok_or("Confirm the game destination again to resume this batch.")?;
+        let result = profile.import_public(&id, &grant.destination);
+        if result.is_ok() {
+            grant.remaining -= 1;
+        }
+        Ok(result)
+    })
+    .await?
+}

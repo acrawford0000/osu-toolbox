@@ -9,12 +9,12 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "portable"
-capabilities = { replay-decode = "osu_replay::decode", replay-beatmap = "osu_replay::beatmap", replay-envelope = "osu_replay::sections", replay-rate = "osu_replay::fixed_rate" }
+capabilities = { replay-scoring = "osu_replay::score_curve", replay-decode = "osu_replay::decode", replay-beatmap = "osu_replay::beatmap", replay-envelope = "osu_replay::sections", replay-rate = "osu_replay::fixed_rate", viewer-performance = "osu_replay::live_performance" }
 keywords = ["osr", "lzma", "frames", "stable", "lazer", "osu", "timing", "slider", "replays"]
 
 [features]
 default = ["playback"]
-playback = ["dep:chrono", "dep:lzma-rust2", "dep:osu-source", "dep:rosu-map", "dep:serde", "dep:serde_json", "osu-scores/serde"]
+playback = ["dep:chrono", "dep:lzma-rust2", "dep:osu-source", "dep:rosu-map", "dep:serde", "dep:serde_json", "osu-scores/serde", "dep:rosu-pp"]
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
@@ -22,6 +22,7 @@ lzma-rust2 = { version = "=0.26.1", default-features = false, features = ["std"]
 osu-scores = { path = "../osu-scores" }
 osu-source = { path = "../osu-source", optional = true }
 rosu-map = { version = "=0.2.1", optional = true }
+rosu-pp = { version = "=4.0.1", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
 thiserror = "2"

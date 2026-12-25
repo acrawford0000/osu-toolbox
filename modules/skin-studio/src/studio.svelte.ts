@@ -49,7 +49,15 @@ import { mark, restore, defaultMark, type Bookmark } from './preview';
 import { inspect, type Entry, type Issue } from './catalog';
 import { audition } from './audio';
 export type Page =
-  'library' | 'workspace' | 'elements' | 'sounds' | 'ini' | 'favorites' | 'settings' | 'examples';
+  | 'library'
+  | 'workspace'
+  | 'folders'
+  | 'elements'
+  | 'sounds'
+  | 'ini'
+  | 'favorites'
+  | 'settings'
+  | 'examples';
 function read<T>(key: string, fallback: T): T {
   try {
     return JSON.parse(localStorage.getItem('studio.' + key) ?? 'null') ?? fallback;
@@ -214,6 +222,7 @@ export class Studio {
   }
   example = $state({ index: 0, step: 0 });
   selected = $state('');
+  layerLocked = $state('');
   layerId = $state('');
   stack = $derived(
     this.draft?.client === 'lazer'
@@ -594,6 +603,10 @@ export class Studio {
   update(patch: Parameters<typeof changeLayer>[3], id = this.layer?.id) {
     if (this.layoutReview) return;
     if (!id || this.draft?.client !== 'lazer') return;
+    if (this.layerLocked === id || (this.layerLocked && typeof patch === 'string')) {
+      this.problem = 'Unlock the layer before changing its properties or reordering the stack.';
+      return;
+    }
     try {
       const files = changeLayer(this.draft.files, this.mode, id, patch, this.scene);
       if (files !== this.draft.files) {

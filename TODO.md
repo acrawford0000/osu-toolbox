@@ -1,14 +1,24 @@
 # Toolbox roadmap
 
+## High priority — [Score Downloader](docs/briefs/score-downloader.md)
+
+- [x] Explore a player’s Best (up to 200), Pinned and #1 scores in all four modes. Keep score details visible even without a replay.
+- [x] Download one, selected or all available replays with deduplication, progress, cancellation and retry through the shared osu! connection.
+- [x] Open a score in Replay Viewer. Resolve the exact map across stable and lazer, offer recovery for missing maps and restore the player list on return. Test both hosts.
+
 ## High priority — automatic and incremental score updates
 
-- [ ] Detect new stable and lazer plays on Toolbox startup and when returning from osu!. Refresh the shared library automatically without starting overlapping scans.
-- [ ] Make **Scan scores** check each score database before walking the beatmap inventory. Skip unchanged sources and reuse unchanged score calculations.
-- [ ] Look up only the beatmaps needed for new or changed scores. Move unrelated beatmap revision checks to background maintenance and update affected scores when maps change.
-- [ ] Show a scan summary with elapsed time, folders checked or skipped, new and unchanged scores, recalculations and errors. Save the last summary for troubleshooting.
-- [ ] Keep **Force rescan** available for repairs. Benchmark an unchanged scan and a few new plays on a large mixed library, then compare results with a forced scan to verify correctness.
+- [x] Run an incremental scan in the background on startup and when returning from osu!. Keep the UI responsive and prevent overlapping scans.
+- [x] Reuse Score Explorer's Game installations component and scan actions in Global Settings. Both pages should offer incremental **Scan scores** and a full **Force rescan**.
+- [x] Allow direct selection of renamed stable scores.db files from friends. Validate the file format independently of its name and preserve the original file.
+- [x] Make **Scan scores** check each score database before walking the beatmap inventory. Skip unchanged sources and reuse unchanged score calculations.
+- [x] Look up only the beatmaps needed for new or changed scores. Move unrelated beatmap revision checks to background maintenance and update affected scores when maps change.
+- [x] Show a scan summary with elapsed time, folders checked or skipped, new and unchanged scores, recalculations and errors. Save the last summary for troubleshooting.
+- [x] Keep **Force rescan** available for repairs. Benchmark an unchanged scan and a few new plays on a large mixed library, then compare results with a forced scan to verify correctness.
 
 ## High priority — finish Replay Viewer gameplay
+
+- [ ] Check the esu and osu!lazer GitHub repositories for gameplay behavior across rulesets. Benchmark mixed-client comparisons and investigate sharing one engine per client across modes, including three simultaneous lazer plays. Keep each replay's simulation state independent and verify judgement parity, CPU and memory use.
 
 - [ ] Complete stable and lazer playback for osu!standard, taiko, catch and mania. Verify timing, mods, judgements, combo, score, HP and failure behavior against real replays from both clients.
 - [ ] Complete the gameplay HUD, including live PP and the beatmap's ranked status. Distinguish calculated values from recorded results and show when data is unavailable.
@@ -30,7 +40,7 @@
 - [ ] Compare up to **10 replays** at once. In **Compare attempts**, show each replay's date and give it an accessible **×** button to remove it directly without opening a separate window.
 - [ ] Keep **Compare attempts** manageable at ten players. Consider collapsible sections and remember expanded or collapsed states when navigating away and back.
 - [ ] Let **Recorded inputs** float and dock back in its original position.
-- [ ] Add a Viewer option to show misses from every compared replay on the timeline. Let users switch the entire comparison layer off to avoid clutter, toggle player-color tinting and consider individual replay visibility controls.
+- [ ] Make comparison misses optional per timeline. Show the local replay's misses and optionally those of its comparison partners, with optional player-color tinting and per-player visibility. A separate mode in a linked window keeps its misses on its own timeline, even when playback is synchronized.
 
 ### Comparison rendering by ruleset
 
@@ -45,11 +55,13 @@
 
 - [ ] Persist all Viewer options across restarts and updates, including player colors, cursor size, music and hitsound volumes, and background dim. Migrate saved preferences and reset only values that can no longer be resolved.
 - [ ] Share applicable Viewer options and persistence behavior with the Skin Studio preview while keeping its saved preferences separate.
-- [ ] Support **Alt + mouse wheel** anywhere on the viewer page to open a temporary music and hitsound volume panel. Scroll over either slider to adjust it independently. Keep the panel visible while hovered and dismiss it shortly after the pointer leaves.
+- [x] Support **Alt + mouse wheel** anywhere on the viewer page to open a temporary music and hitsound volume panel. Scroll over either slider to adjust it independently. Keep the panel visible while hovered and dismiss it shortly after the pointer leaves.
 
 Checked items have working code or a recorded review. Update this list when a capability moves, and link its owner from Cargo metadata.
 
 ## Foundation and consistency
+
+- [ ] Enable automatic Toolbox updates through the shared updater. Verify signed releases, update prompts and portable fallback.
 
 - [x] Publish a [universal beatmap catalog](docs/beatmap-catalog.md) from score and music scans. Share indexed revisions, collection memberships, song lookups, verifier discovery and compatible difficulty calculations across Toolbox hosts.
 - [x] Share Global Settings across Toolbox, standalone Score Explorer and Chart, including game installations and [update preferences](docs/updates.md).
@@ -66,6 +78,9 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [ ] Rehearse a collection-manager change in a fresh agent session. Confirm it locates map, path, audio and database owners before generating code.
 
 ## First migration · [Score Explorer](https://github.com/acrawford0000/osu-toolbox/issues/1)
+
+- [ ] Retire the rosu-pp calculator option while retaining the performance calculator settings section for future alternatives. Audit shared calculation dependencies before removing code.
+- [ ] Improve map classifier coverage. Break down untagged maps by star rating and ruleset to test whether low-star maps dominate. Separate unprocessed maps and missing files from low-confidence classifications.
 
 - [x] Pin upstream source, map candidate capabilities and compare usage-first with screenshot-led UI recommendations.
 - [x] Deliver a first read-only saved-library workflow in both hosts, with shared branding, filters, linked-source membership, sorting, paging, detail and failure recovery.
@@ -145,6 +160,14 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Cache high-resolution panning for both [map views](docs/atlas.md) within a fixed memory budget.
 - [x] Search the shared catalog and collections from Replay Viewer, return to a previous search and watch generated Auto previews in all four native modes.
 - [x] **Skin Studio** — [Edit and compare working copies](docs/skin-studio.md), mix assets, audition sounds, save favorites and open the exact installed client from Replay Viewer.
+- [ ] **Skin Studio — lazer results screens.** Review the latest osu!lazer skinning updates and support previewing and editing each newly skinnable results screen.
+- [ ] **Skin Studio — reusable element groups.** Let users add a premade group to a skin in one step, preserving the layout and background layering. Consider shipping **Player Info** (username, country flag and team over a background box) and **Current Map Info** (song title, difficulty name, star rating, length and OD over a background box). Keep the fields linked to the active player and map.
+- [ ] **Editor precision.** Fit selection boxes to rendered element bounds across scaling, rotation and aspect ratios. Support fullscreen editing.
+- [ ] **Editor commands.** Add context-sensitive right-click actions for editing, duplication, alignment, layering, locking and removal. Add a visible Help button explaining functions and keyboard shortcuts.
+- [ ] **Second monitor.** Pop out just the editor or viewer and allow fullscreen. Keep changes from the main workspace visible live in the detached window.
+- [ ] **Folder view.** Add a file-manager tab in the library editor for browsing a skin's folder tree, renaming and deleting files, and creating, renaming and deleting folders. Offer adjustable thumbnail sizes, file details on hover and double-click to open images in the system image viewer.
+- [ ] **Two-pane folder view.** Open a second skin alongside the first with independent navigation and previews. Copy files and folders between skins with clear destination and overwrite prompts.
+- [x] **Element library.** Give each side its own items-per-page dropdown beside its pagination controls.
 - [x] Studio working copies, confirmed saved versions and export. Audition replacements in linked preview windows, change skins and gains individually, sync stages, and keep the Replay Viewer transport independent. Share replay search and drop confirmation in both apps.
 - [x] Save a named lazer layout and preview it in another skin. Apply or undo as one edit. Limit linked previews to ten per host.
 - [ ] Skin Studio generation and themes — rasterize SVG to PNG, generate sets of matching elements, and save reusable themes. Keep white originals and per-element theme bindings in Studio, including circles, health bars and lazer text. Bake colors into game exports so themes remain editable without recoloring previous exports.

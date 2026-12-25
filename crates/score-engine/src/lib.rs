@@ -2,6 +2,8 @@
 //! The only writable library is a dedicated Toolbox profile.
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
+mod game_import;
+pub use game_import::{ImportGrant, install_stable};
 mod audio;
 pub use audio::{MAX_TRACK_BYTES, is_track};
 pub mod catalog;
@@ -17,7 +19,7 @@ mod links;
 mod maps;
 pub mod mapsets;
 mod online_replays;
-pub use online_replays::{ReplayDownloadError, replay_from_link};
+pub use online_replays::{ReplayDestination, ReplayDownloadError, replay_from_link};
 mod player_flags;
 mod player_profiles;
 pub use player_flags::{FlagAction, FlagTarget, PlayerFlag, player_flag};

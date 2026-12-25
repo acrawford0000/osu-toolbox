@@ -107,3 +107,9 @@ Sounds plays individual WAV, MP3 and Ogg files on demand. It shares the Replay V
 Run `pnpm verify` for integration. The [host workflow tests](../tests/skin-studio.spec.ts) use synthetic inputs. Set `STUDIO_CAPTURE` to a local directory for screenshots. The `tests/studio-*.spec.ts` suites cover storage rollback, layout settings, sound conversion, catalog validation, decoded asset reuse and song-select hit targets. Run `cargo test --locked -p score-bridge` for native round trips, archive limits, invalid paths and changed destinations.
 
 Verify the OS picker, physical file drops, overwrite confirmation and actual game import on each platform before a release. Some native controls remain reference-only, with inherited geometry approximated by Replay Viewer. Live multiplayer data, account avatars, exact native procedural art and full in-game menu behavior are outside the preview. Studio keeps layer identities in the draft manifest across reorder, duplicate, delete and undo. External edits have no equivalent identity data. Check favorites again after modifying a source in-game. Real recordings can lack health samples. A successful preflight cannot guarantee a pixel-identical client render.
+
+## Folders and layer actions
+
+Choose Skin 2 and open Folders to copy individual files or subfolders into the current working copy. Navigate to the destination on the left before choosing Copy left. Review replacements and confirm. Empty folders are temporary until populated. Click an image for a preview. Undo restores prior working files.
+
+In Workspace, right-click a lazer layer name to edit, center, duplicate, lock, reorder or remove it. Unlock the layer to resume structural changes. Help lists shortcuts. Fullscreen expands the current window.

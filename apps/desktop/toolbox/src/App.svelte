@@ -1,6 +1,8 @@
 <script lang="ts">
   import UpdateHost from '@osu-toolbox/api-bridge/update-host';
-  import { tick } from 'svelte';
+  import ScoreDownloader from '@osu-toolbox/module-score-downloader';
+  import { downloader, startScoreUpdates } from '@osu-toolbox/score-bridge';
+  import { onMount, tick } from 'svelte';
   import {
     AppShell,
     playback,
@@ -34,8 +36,10 @@
   import GlobalSettings from '@osu-toolbox/api-bridge/global';
   import { version } from '../package.json';
 
+  onMount(startScoreUpdates);
   playback.configure(music);
   const titles = {
+    '#score-downloader': 'Score Downloader · osu! Toolbox',
     '#skin-studio': 'Skin Studio · osu! Toolbox',
     '#tools': 'osu! Toolbox',
     '#replay-viewer': 'Replay Viewer · osu! Toolbox',
@@ -60,7 +64,7 @@
     edit = { ...skin };
     location.hash = '#skin-studio';
   }
-  let watch = $state<{ id: string; online?: boolean } | undefined>();
+  let watch = $state<{ id: string; online?: boolean; url?: string } | undefined>();
   function watchReplay(id: string, online = false) {
     watch = { id, online };
     location.hash = '#replay-viewer';
@@ -100,7 +104,7 @@
           title="Global Settings"
           description="Manage game folders, updates, your osu! connection and performance across Toolbox apps."
         />
-        <GlobalSettings />
+        <GlobalSettings {library} />
       {:else}
         <PageHeader title="Tools">
           {#snippet actions()}
@@ -170,6 +174,16 @@
             {/snippet}
           </ToolCard>
           <ToolCard
+            title="Score Downloader"
+            icon="Download"
+            illustration="replay"
+            description="Explore best, pinned and #1 scores. Save replays or watch them in Replay Viewer."
+          >
+            {#snippet actions()}<Button href="#score-downloader">
+                Open Score Downloader<Icon name="ArrowRight" />
+              </Button>{/snippet}
+          </ToolCard>
+          <ToolCard
             title="Skin Studio"
             icon="Palette"
             illustration="studio"
@@ -202,7 +216,21 @@
         </AppShell>{/if}
     {/await}
   {/if}
+  <ScoreDownloader
+    {downloader}
+    visible={hash === '#score-downloader'}
+    backToToolbox="#tools"
+    watchReplay={(id) => {
+      watch = { id, url: 'https://osu.ppy.sh/scores/' + id };
+      location.hash = '#replay-viewer';
+    }}
+  />
   <ReplayViewer
+    returnToScores={watch?.url
+      ? () => {
+          location.hash = '#score-downloader';
+        }
+      : undefined}
     {editSkin}
     {viewer}
     {watch}

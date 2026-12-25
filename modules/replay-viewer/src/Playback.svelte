@@ -11,6 +11,7 @@
     Layout,
     Modal,
     MediaControl,
+    VolumeOverlay,
     Field,
     Checkbox,
     Select,
@@ -48,6 +49,7 @@
     compareLink: () => void;
   } = $props();
   let canvas = $state<HTMLCanvasElement>();
+  let secondSpeed = $state<number>();
   let bookmark = $state('');
   let target = $state('');
   let replay = $derived(p.replay!);
@@ -85,6 +87,7 @@
   $effect(() => {
     if (!canvas || !size || !replay || !map) return;
     setReplayAcceleration(p.acceleration);
+    void p.hudRevision;
     draw(canvas, {
       map,
       replay,
@@ -94,6 +97,7 @@
       secondMap: p.secondMap,
       secondOffset: p.secondOffset,
       maniaSpeed: p.maniaSpeed,
+      secondManiaSpeed: replay.mode === 3 ? secondSpeed : p.maniaSpeed,
       comparisonView: p.comparisonView,
       division: p.division,
       time: p.time,
@@ -271,6 +275,21 @@
     bind:value={p.maniaSpeed}
   />
 {/if}
+{#if replay.mode === 3 && p.visibleSecond?.mode === 3}
+  <ManiaSpeed
+    label="Second mania scroll speed"
+    grid
+    replay={p.visibleSecond}
+    map={p.secondMap ?? map}
+    time={p.secondTime}
+    bind:value={secondSpeed}
+  />
+{/if}
+<VolumeOverlay
+  bind:music={p.music}
+  bind:effects={p.effects}
+  active={!!canvas?.getClientRects().length}
+/>
 <ReplayWorkspace
   hideTimeline={panels.open.includes('timeline')}
   hideSide={panels.open.includes('inspector')}

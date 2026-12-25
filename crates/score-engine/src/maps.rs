@@ -632,6 +632,29 @@ pub(crate) fn load_index(
         warnings,
     })
 }
+/// Fetch only requested revisions, retaining missing rows as metadata fallbacks.
+pub(crate) fn played_maps(
+    c: &Connection,
+    hashes: &HashSet<String>,
+) -> Result<HashMap<String, Vec<LocalMap>>, String> {
+    let mut maps: HashMap<String, Vec<LocalMap>> = HashMap::new();
+    let mut q = c
+        .prepare("SELECT data,present FROM beatmap_files WHERE hash=?1 ORDER BY present DESC,path")
+        .map_err(|e| e.to_string())?;
+    for hash in hashes {
+        let mut rows = q.query([hash]).map_err(|e| e.to_string())?;
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            let json: String = row.get(0).map_err(|e| e.to_string())?;
+            let mut map: LocalMap = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+            if !row.get::<_, bool>(1).map_err(|e| e.to_string())? {
+                map.path.clear();
+            }
+            maps.entry(hash.clone()).or_default().push(map);
+        }
+    }
+    Ok(maps)
+}
+
 fn save_changes(
     tx: &rusqlite::Transaction<'_>,
     touched: &HashSet<String>,

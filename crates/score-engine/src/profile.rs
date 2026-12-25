@@ -53,6 +53,10 @@ impl From<String> for Error {
 pub enum Scan {
     /// Reuse cached data when the inputs are unchanged.
     Incremental,
+    /// Check for newly saved plays on startup and focus, preserving interrupted imports.
+    Automatic,
+    /// Reconcile the media inventory and apply changed revisions in the background.
+    Maintenance,
     /// Recheck all configured installations.
     Force,
     /// Continue the saved source list, preserving the original force flag.
@@ -85,6 +89,8 @@ pub enum Control {
 pub struct Report {
     /// Number of successfully processed folders, including unchanged ones.
     pub completed: usize,
+    /// Successfully checked folders whose score records required no decoding.
+    pub skipped_folders: usize,
     /// Per-folder diagnostics for the native caller.
     pub errors: Vec<String>,
     /// True if the operation stopped early on request.
@@ -101,6 +107,21 @@ pub struct Report {
     pub unchanged: usize,
     /// End-to-end scan time excluding background calculator work.
     pub elapsed_ms: u128,
+}
+
+// Persist only bounded counters. Raw native diagnostics can contain private paths.
+#[derive(Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScanTotals {
+    completed: usize,
+    skipped_folders: usize,
+    elapsed_ms: u128,
+    new_scores: usize,
+    unchanged: usize,
+    calculated: usize,
+    errors: usize,
+    cancelled: bool,
+    finished_at: i64,
 }
 
 const OWNER: &[u8] = b"osu-toolbox/score-explorer/v1\n";
@@ -304,6 +325,43 @@ impl Profile {
         c.query_row("SELECT count(*) FROM scores s WHERE NOT EXISTS (SELECT 1 FROM score_links l WHERE l.alias_id=s.id)",[],|r|r.get(0)).map_err(|e|Error::Operation(e.to_string()))
     }
 
+    /// Import a single native-picked stable database, including renamed copies.
+    ///
+    /// No containing folder is registered. Existing plays retain their installation links.
+    ///
+    /// # Errors
+    /// Returns an error on a competing operation, an interrupted scan, an unsafe,
+    /// changing or unsupported database, or a failure to save the projection.
+    pub fn import_score_file(&self, file: &Path) -> Result<Report, Error> {
+        let started = std::time::Instant::now();
+        let _job = self.writer()?;
+        let c = library::db(self.database())?;
+        if !file.is_absolute() {
+            return Err(Error::Unmanaged);
+        }
+        if scan::interrupted(&c)? {
+            return Err(Error::Busy);
+        }
+        self.calculations.stop_and_wait();
+        let result = self.scans.detached(self.database(), file);
+        self.restart_calculator()?;
+        let stats = result?;
+        let report = Report {
+            completed: 1,
+            skipped_folders: 0,
+            errors: Vec::new(),
+            cancelled: false,
+            skipped: false,
+            elapsed_ms: started.elapsed().as_millis(),
+            new_scores: stats.new_scores,
+            calculated: stats.calculated,
+            reused: stats.reused,
+            unchanged: stats.unchanged,
+        };
+        Self::save_totals(&c, &report)?;
+        Ok(report)
+    }
+
     /// Scan on a blocking worker. One media index is shared across all folders.
     ///
     /// # Errors
@@ -312,32 +370,61 @@ impl Profile {
         let started = std::time::Instant::now();
         let _job = self.writer()?;
         self.sync_folders_locked()?;
-        let _publisher = self.catalog_writer()?;
-        if matches!(mode, Scan::Incremental) {
-            self.seed_catalog()?;
-        }
+        let c = library::db(&self.path)?;
+        let background = matches!(mode, Scan::Automatic | Scan::Maintenance);
         let requested = if matches!(mode, Scan::Resume) {
             None
         } else {
-            Some(sources::list(&library::db(&self.path)?)?)
+            Some(sources::list(&c)?)
         };
+        let folders = requested.as_deref().unwrap_or_default();
+        if background && (scan::interrupted(&c)? || folders.is_empty()) {
+            return Err(Error::Busy);
+        }
+        // Neither a no-op check nor a game focus event should interrupt a
+        // calculator, reserve the catalog, or create a recovery checkpoint.
+        let initialized = sources::checked_value(&c, "music_revision")?.is_some();
+        if matches!(mode, Scan::Automatic) && folders.iter().all(|s| scan::current(&c, s)) {
+            return Ok(Report {
+                completed: folders.len(),
+                skipped_folders: folders.len(),
+                skipped: true,
+                elapsed_ms: started.elapsed().as_millis(),
+                cancelled: false,
+                errors: Vec::new(),
+                new_scores: 0,
+                calculated: 0,
+                reused: 0,
+                unchanged: 0,
+            });
+        }
+        let scores_only = initialized && matches!(mode, Scan::Incremental | Scan::Automatic);
+        let _publisher = self.catalog_writer()?;
+        if !scores_only && !matches!(mode, Scan::Force) {
+            self.seed_catalog()?;
+        }
         self.calculations.stop_and_wait();
-        let mut outcome =
-            self.scans
-                .run_summary(&self.path, requested, matches!(mode, Scan::Force));
+        let mut outcome = self.scans.run_summary(
+            &self.path,
+            requested,
+            matches!(mode, Scan::Force),
+            scores_only,
+        );
         if let Ok(s) = &mut outcome {
             self.calculations.discard_published_updates();
             if !s.cancelled
                 && s.completed > 0
-                && let Err(e) = self.publish_catalog(false, &s.catalog)
+                && !s.catalog.incomplete
+                && let Err(e) = self.publish_catalog(s.collections_only, &s.catalog)
             {
                 s.errors.push(format!("Shared beatmap catalog: {e}"));
             }
         }
         self.restart_calculator()?;
         let s = outcome?;
-        Ok(Report {
+        let report = Report {
             completed: s.completed,
+            skipped_folders: s.stats.skipped_folders,
             errors: s.errors,
             cancelled: s.cancelled,
             elapsed_ms: started.elapsed().as_millis(),
@@ -346,7 +433,34 @@ impl Profile {
             calculated: s.stats.calculated,
             reused: s.stats.reused,
             unchanged: s.stats.unchanged,
-        })
+        };
+        if !matches!(mode, Scan::Maintenance) || !report.skipped || !report.errors.is_empty() {
+            Self::save_totals(&c, &report)?;
+        }
+        Ok(report)
+    }
+
+    fn save_totals(c: &rusqlite::Connection, report: &Report) -> Result<(), Error> {
+        let totals = ScanTotals {
+            completed: report.completed,
+            skipped_folders: report.skipped_folders,
+            elapsed_ms: report.elapsed_ms,
+            new_scores: report.new_scores,
+            unchanged: report.unchanged,
+            calculated: report.calculated,
+            errors: report.errors.len(),
+            cancelled: report.cancelled,
+            finished_at: chrono::Utc::now().timestamp_millis(),
+        };
+        c.execute(
+            "INSERT OR REPLACE INTO metadata VALUES(?1,?2)",
+            rusqlite::params![
+                scan::LAST_SCAN,
+                serde_json::to_string(&totals).map_err(|e| e.to_string())?
+            ],
+        )
+        .map_err(crate::collections::sql)?;
+        Ok(())
     }
 
     pub(super) fn restart_calculator(&self) -> Result<(), Error> {
@@ -444,6 +558,7 @@ impl Profile {
         struct Progress {
             changed: bool,
             peer_busy: bool,
+            last_scan: Option<ScanTotals>,
             scan: scan::Progress,
             calculation: calculators::Status,
         }
@@ -457,6 +572,8 @@ impl Profile {
             &Progress {
                 changed,
                 peer_busy,
+                last_scan: sources::checked_value(&self.music_reader()?, scan::LAST_SCAN)?
+                    .and_then(|json| serde_json::from_str(&json).ok()),
                 scan,
                 calculation,
             },

@@ -18,6 +18,8 @@ fn main() -> tauri::Result<()> {
             score_bridge::managed::score_patterns,
             score_bridge::managed::score_cancel_patterns,
             score_bridge::managed::score_scan,
+            score_bridge::managed::score_update,
+            score_bridge::managed::score_import_file,
             score_bridge::managed::score_scan_control,
             score_bridge::managed::score_progress,
             score_bridge::managed::score_calculator,

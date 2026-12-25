@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    Checkbox,
     Collection,
     BeatmapStats,
     ComparisonPanel,
@@ -22,6 +23,7 @@
   let selected = $state(1);
   let limit = $state<number | null>(null);
   let detail = $state(true);
+  let checked = $state(false);
   let saved = $state(false);
 </script>
 
@@ -143,7 +145,14 @@
 <Panel title="Suggested and saved">
   <SplitCollection label="Suggestions" sideLabel="Saved items" compact>
     {#snippet heading()}<strong>Suggestions</strong>{/snippet}
-    <MediaRow heading="Sea of Glass" byline="Mori & Lua · Tidal Shift" tag="DT">
+    <MediaRow
+      heading="Sea of Glass"
+      byline="Mori & Lua · Tidal Shift"
+      tag="DT"
+      compact
+      selected={checked}
+    >
+      {#snippet leading()}<Checkbox label="#1" bind:checked />{/snippet}
       {#snippet actions()}<Button
           size="sm"
           variant="secondary"

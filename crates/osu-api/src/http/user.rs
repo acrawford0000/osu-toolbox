@@ -144,12 +144,7 @@ impl OsuApi {
         if name.trim().is_empty() {
             return Err(Error::InvalidRequest);
         }
-        let mode = match mode {
-            Ruleset::Osu => "osu",
-            Ruleset::Taiko => "taiko",
-            Ruleset::Catch => "fruits",
-            Ruleset::Mania => "mania",
-        };
+        let mode = mode_name(mode);
         // The v2 Get User endpoint now prefers @name over the deprecated key query.
         let response = self.get(["users", &format!("@{name}"), mode], &[], false, cancelled)?;
         match response.status {
@@ -162,5 +157,14 @@ impl OsuApi {
         }
         let user: User = serde_json::from_slice(&response.body).map_err(|_| Error::Response)?;
         user.try_into()
+    }
+}
+
+pub(super) fn mode_name(mode: Ruleset) -> &'static str {
+    match mode {
+        Ruleset::Osu => "osu",
+        Ruleset::Taiko => "taiko",
+        Ruleset::Catch => "fruits",
+        Ruleset::Mania => "mania",
     }
 }

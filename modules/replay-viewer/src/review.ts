@@ -211,6 +211,8 @@ export type Outcome = {
   counts: boolean;
   bonus?: number;
   sliderEnd?: boolean;
+  sliderPart?: 'head' | 'tick' | 'end';
+  holdRelease?: boolean;
   catchResult?: CatchResult;
   uncertain?: boolean;
 };
@@ -486,28 +488,78 @@ export function review(map: Beatmap, r: Replay) {
       if (o.kind === 'spinner') {
         if (r.mode !== 0 || o.end > end) continue;
         let previous: number | undefined,
-          angle = 0;
+          angle = 0,
+          partialSpin = 0,
+          peak = 0;
+        const frame = 1000 / 60;
+        let step = frame,
+          velocity = 0,
+          target = 0,
+          stationary = 0,
+          lastTime = o.time;
+        const accel = 0.00008 + Math.max(0, 5000 - (o.end - o.time)) / 2000000;
         for (let j = Math.max(0, frameIndex(frames, o.time)); j < frames.length; j++) {
           const [t, x, y, key] = frames[j]!;
-          if (t > o.end) break;
+          if (t >= o.end) break;
           if (++work > budget) return unavailable;
-          if (!(key & 15) || Math.hypot(x - 256, y - 192) < 4) {
+          if (stableOsu) {
+            const a = Math.atan2(y - 192, x - 256);
+            const dt = Math.max(0, t - lastTime);
+            lastTime = t;
+            if (dt > 0) {
+              const limit = (accel * dt) / r.rate;
+              velocity =
+                r.mods & 4096
+                  ? 0.03
+                  : clamp(velocity + clamp(target - velocity, -limit, limit), -0.05, 0.05);
+              angle += Math.abs(velocity * dt);
+              const blend = Math.pow(0.999, dt);
+              step = blend * step + (1 - blend) * dt;
+              const delta =
+                previous === undefined || !(key & 15)
+                  ? 0
+                  : Math.atan2(Math.sin(a - previous), Math.cos(a - previous));
+              if (!delta) target = ++stationary === 1 ? target / 3 : 0;
+              else {
+                stationary = 0;
+                target = delta / (step / r.rate > frame * 1.04 ? dt / r.rate : frame);
+              }
+            }
+            previous = a;
+            continue;
+          }
+          if (!(key & 15)) {
             previous = undefined;
             continue;
           }
           const a = Math.atan2(y - 192, x - 256);
-          if (previous !== undefined)
-            angle += Math.abs(Math.atan2(Math.sin(a - previous), Math.cos(a - previous)));
+          if (previous !== undefined && t >= o.time) {
+            const delta = Math.atan2(Math.sin(a - previous), Math.cos(a - previous));
+            partialSpin += delta * r.rate;
+            peak = Math.max(peak, Math.abs(partialSpin));
+            while (Math.abs(partialSpin) >= 2 * Math.PI) {
+              angle += 2 * Math.PI;
+              partialSpin -= Math.sign(partialSpin) * 2 * Math.PI;
+              peak = Math.abs(partialSpin);
+            }
+          }
           previous = a;
         }
         const rpm = field.od < 5 ? 90 + field.od * 12 : 150 + (field.od - 5) * 15;
         const required = Math.floor(((o.end - o.time) * rpm) / 60000 + 0.0001);
-        const turns = angle / (2 * Math.PI);
+        const turns = (angle + peak) / (2 * Math.PI);
         const fraction = required ? turns / required : 1;
         const result =
           r.mods & 4096 || fraction >= 1 ? 3 : fraction > 0.9 ? 2 : fraction > 0.75 ? 1 : 0;
         const spinner = outcome(o.end, result);
-        spinner.bonus = Math.floor(turns) * 100 + Math.max(0, Math.floor(turns) - required) * 1000;
+        const completed = Math.floor(turns);
+        const maxRpm = field.od < 5 ? 250 + 26 * field.od : 380 + 10 * (field.od - 5);
+        const cap = Math.floor(((o.end - o.time) * maxRpm) / 60000 + 0.0001);
+        const regular = required + 2;
+        spinner.bonus = stableOsu
+          ? completed * 100 + Math.max(0, completed - regular) * 1000
+          : Math.min(completed, regular) * 10 +
+            Math.max(0, Math.min(completed, cap) - regular) * 50;
         heads[i] = spinner;
         events.push(spinner);
         record(
@@ -600,6 +652,7 @@ export function review(map: Beatmap, r: Replay) {
         let collected = Number(!!head.result),
           lost = false;
         head.counts = !legacySlider;
+        head.sliderPart = 'head';
         head.bonus = head.result ? 30 : 0;
         let edgeIndex = first ? 1 : 0;
         for (let span = 0; span < o.spans; span++) {
@@ -619,6 +672,7 @@ export function review(map: Beatmap, r: Replay) {
               lost = true;
             }
             const part = outcome(t, tracked ? 3 : 0);
+            part.sliderPart = tail ? 'end' : 'tick';
             part.counts = false;
             part.bonus = tracked ? (turn ? 30 : 10) : 0;
             if (tail && !tracked) part.combo = 'keep';
@@ -659,7 +713,16 @@ export function review(map: Beatmap, r: Replay) {
           }
         }
       } else if (mania && o.kind === 'hold' && o.end > o.time) {
-        if (singleHold) head.counts = false;
+        if (singleHold) {
+          // A stable hold contributes its single grade to combo when it
+          // resolves. Counting the head here inflates streaks before drops.
+          head.counts = false;
+          if (head.result) head.combo = 'keep';
+        }
+        if (trace?.body) {
+          if (trace.body.length + events.length > maxEvents) return unavailable;
+          for (const time of trace.body) events.push({ ...outcome(time, 3), counts: false });
+        }
         const lost = trace?.breakTime !== undefined;
         if (trace?.breakTime !== undefined && head.result) {
           broken(trace.breakTime, 'Hold break');
@@ -667,6 +730,7 @@ export function review(map: Beatmap, r: Replay) {
         }
         if (trace?.tail) {
           const tail = outcome(trace.tail.time, trace.tail.result, trace.tail.error);
+          if (!singleHold) tail.holdRelease = true;
           tails[i] = tail;
           events.push(tail);
           if (pendingHold) {

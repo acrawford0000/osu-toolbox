@@ -10,6 +10,7 @@
     side,
     sideFooter,
     resetKey,
+    inset = false,
     compact = false,
   }: {
     label: string;
@@ -21,6 +22,7 @@
     side: Snippet;
     sideFooter?: Snippet;
     resetKey?: string;
+    inset?: boolean;
     compact?: boolean;
   } = $props();
 </script>
@@ -29,7 +31,9 @@
   <div
     class={[
       'grid min-w-0 grid-cols-1 gap-5 @min-[56rem]:grid-cols-[minmax(0,1.74fr)_minmax(21rem,1fr)]',
-      !compact && '@min-[56rem]:h-[max(32rem,calc(100dvh-6.5rem))]',
+      inset
+        ? '@min-[56rem]:h-[max(30rem,calc(100dvh-16rem))]'
+        : !compact && '@min-[56rem]:h-[max(32rem,calc(100dvh-6.5rem))]',
     ]}
   >
     {#snippet column(name: string, title: Snippet, rows: Snippet, bar?: Snippet, key?: string)}

@@ -8,6 +8,7 @@ export type ScanMode = 'incremental' | 'force' | 'resume';
 export type Control = 'pause' | 'resume' | 'cancel';
 export type ScanReport = {
   completed: number;
+  skippedFolders?: number;
   errors: string[];
   cancelled: boolean;
   skipped: boolean;
@@ -17,7 +18,13 @@ export type ScanReport = {
   unchanged: number;
   elapsedMs: number;
 };
+export type ScanTotals = Pick<
+  ScanReport,
+  'completed' | 'cancelled' | 'elapsedMs' | 'newScores' | 'unchanged' | 'calculated'
+> & { skippedFolders: number; errors: number; finishedAt: number };
+
 export type Progress = {
+  lastScan?: ScanTotals | null;
   changed?: boolean;
   peerBusy?: boolean;
   scan: {
@@ -70,6 +77,7 @@ export interface Desktop {
   adopt(token: string): Promise<void>;
   snapshot(): Promise<ArrayBuffer>;
   scan(mode: ScanMode): Promise<ScanReport>;
+  importFile?(): Promise<ScanReport | null>;
   control(action: Control | 'discard'): Promise<void>;
   progress(): Promise<Progress>;
   calculator(value: 'rosu' | 'lazer'): Promise<void>;

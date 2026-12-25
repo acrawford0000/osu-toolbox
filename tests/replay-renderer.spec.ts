@@ -1,6 +1,7 @@
 import { pitchFollowsRate, rateAt, playbackStart } from '../modules/replay-viewer/src/clock.ts';
 import { grade, points, windows } from '../modules/replay-viewer/src/windows.ts';
 import { analysisFor } from '../modules/replay-viewer/src/review.ts';
+import { livePp, performanceRequest } from '../modules/replay-viewer/src/performance.ts';
 import { expect, test } from '@playwright/test';
 import { autoReplay } from '../modules/replay-viewer/src/auto.ts';
 import { sample } from '../modules/replay-viewer/src/model.ts';
@@ -971,6 +972,75 @@ test('replay input changes circle visibility and seek restores the rendered hit 
     return { pending, resolved, changed: hit !== late, restored: hit === frame(950, 1050) };
   }, fixture(0));
   expect(result).toEqual({ pending: true, resolved: true, changed: true, restored: true });
+});
+
+test('stable single-grade holds add combo on held updates, including after a regrip', () => {
+  const { map, replay, note } = single(3);
+  map.objects = [{ ...note, kind: 'hold', end: 1500 }];
+  replay.frames = [
+    [0, 0, 0, 0],
+    [990, 1, 0, 0],
+    [1089, 1, 0, 0],
+    [1090, 1, 0, 0],
+    [1120, 0, 0, 0],
+    [1200, 1, 0, 0],
+    [1305, 1, 0, 0],
+    [1400, 1, 0, 0],
+    [1405, 1, 0, 0],
+    [1500, 0, 0, 0],
+    [2000, 0, 0, 0],
+  ];
+  const legacy = review(map, replay).events;
+  expect(legacy.filter((e) => e.combo === 'add').map((e) => e.time)).toEqual([
+    1090, 1305, 1405, 1500,
+  ]);
+  expect(legacy.filter((e) => e.counts)).toHaveLength(1);
+  let combo = 0,
+    best = 0;
+  for (const e of legacy) {
+    if (e.combo === 'add') best = Math.max(best, ++combo);
+    if (e.combo === 'break') combo = 0;
+  }
+  expect(best).toBe(3);
+  expect(legacy.at(-1)).toMatchObject({ time: 1500, combo: 'add' });
+  for (const variant of [{ version: 30_000_019 }, { mods: 1 << 29 }]) {
+    const modern = review(map, { ...replay, ...variant }).events;
+    expect(modern.filter((e) => e.counts)).toHaveLength(2);
+    expect(modern.some((e) => e.time === 1090 || e.time === 1305)).toBe(false);
+  }
+});
+
+test('mania PP uses one difficulty object per hold and seeks to past checkpoints only', () => {
+  const { map, replay, note } = single(3);
+  map.objects = [
+    { ...note, kind: 'hold', end: 1500 },
+    { ...note, time: 1800, end: 1800 },
+  ];
+  replay.frames = [
+    [0, 0, 0, 0],
+    [1000, 1, 0, 0],
+    [1100, 1, 0, 0],
+    [1500, 0, 0, 0],
+    [1800, 1, 0, 0],
+    [2000, 0, 0, 0],
+  ];
+  for (const version of [20250101, 30000019]) {
+    const play = { ...replay, version };
+    const projected = performanceRequest(map, play)!;
+    const snapshots = projected.request.progress.samples;
+    expect(snapshots.map((s) => s.passed)).toEqual([1, 2]);
+    expect(snapshots.at(-1)?.grades[5]).toBe(version > 30000000 ? 3 : 2);
+    expect(projected.times).toEqual([1500, 1800]);
+    play.estimates = [
+      [1500, 25.1],
+      [1800, 19.4],
+    ];
+    expect([0, 1500, 1890, 1799, 1499].map((time) => livePp(play, time))).toEqual([
+      0, 25.1, 19.4, 25.1, 0,
+    ]);
+    expect(performanceRequest(map, { ...play, auto: true })).toBeUndefined();
+    expect(performanceRequest(map, { ...play, mods: 1 << 21 })).toBeUndefined();
+  }
 });
 
 test('stable mania lanes held beyond the late window finish without inventing a release edge', () => {

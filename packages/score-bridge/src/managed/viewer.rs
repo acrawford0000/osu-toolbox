@@ -5,6 +5,8 @@
 //! within one minute. A newer drop replaces it and it can be consumed only once.
 pub(super) mod drops;
 mod maps;
+mod performance;
+pub use performance::*;
 
 use drops::Drops;
 pub use drops::*;
@@ -41,6 +43,7 @@ struct Requests {
     online: Mutex<()>,
     search_generation: AtomicUsize,
     waveform: Mutex<()>,
+    performance: Mutex<()>,
 }
 
 // Studio and Replay Viewer can both remain mounted in the Toolbox window.
@@ -103,13 +106,20 @@ impl Session {
         Ok(maps.iter().find(|m| m.hash == hash).cloned())
     }
 
-    fn locate(&self, generation: Generation, path: &Path, hash: &str, mode: u8) -> Reply<Response> {
+    fn locate(
+        &self,
+        generation: Generation,
+        path: &Path,
+        hash: &str,
+        mode: u8,
+        mods: u32,
+    ) -> Reply<Response> {
         let cancelled = || self.stale(generation);
         if cancelled() {
             return Err(CANCELLED);
         }
         let (located, bytes) = Located::choose(path, hash, cancelled)?;
-        let map = map_for_replay(&bytes, mode, cancelled)?;
+        let map = map_for_replay(&bytes, mode, mods, cancelled)?;
         let response = json(&map)?;
         let mut maps = self.maps.lock().map_err(|_| STORAGE)?;
         if cancelled() {
@@ -379,13 +389,19 @@ async fn open(window: Window, source: Source, studio: Option<bool>) -> Reply<Res
     .await
 }
 
-fn map_for_replay(bytes: &[u8], mode: u8, cancelled: impl Fn() -> bool) -> Reply<Beatmap> {
-    let map = osu_replay::beatmap_with_cancel(bytes, cancelled).map_err(decode_error)?;
+fn map_for_replay(
+    bytes: &[u8],
+    mode: u8,
+    mods: u32,
+    cancelled: impl Fn() -> bool,
+) -> Reply<Beatmap> {
+    let map = osu_replay::beatmap_with_cancel(bytes, &cancelled).map_err(decode_error)?;
     // Only a native standard beatmap can be converted to another ruleset.
     if mode > 3 || (map.mode != 0 && map.mode != mode) {
         return Err(MODE_ERROR);
     }
-    Ok(map)
+    map.for_replay(bytes, mode, mods, cancelled)
+        .map_err(decode_error)
 }
 
 fn playback(
@@ -418,7 +434,7 @@ fn playback(
     });
     let beatmap = map
         .as_deref()
-        .map(|bytes| map_for_replay(bytes, replay.mode, cancelled))
+        .map(|bytes| map_for_replay(bytes, replay.mode, replay.mods, cancelled))
         .transpose()?;
     drop(map);
     if cancelled() {
@@ -544,6 +560,7 @@ pub async fn viewer_locate(
     window: Window,
     hash: Revision,
     mode: u8,
+    mods: Option<u32>,
     studio: Option<bool>,
 ) -> Reply<Response> {
     if mode > 3 {
@@ -558,7 +575,9 @@ pub async fn viewer_locate(
             return json(&());
         };
         let _read = state.replay_reader.lock().map_err(|_| STORAGE)?;
-        state.viewer.locate(generation, &path, &hash.0, mode)
+        state
+            .viewer
+            .locate(generation, &path, &hash.0, mode, mods.unwrap_or_default())
     })
     .await
 }
@@ -998,17 +1017,17 @@ mod tests {
         let state = Managed::default();
         let session = &state.viewer;
         assert!(matches!(
-            session.locate(session.next(false), &path, &hash, 0),
+            session.locate(session.next(false), &path, &hash, 0, 0),
             Err(MODE_ERROR)
         ));
         assert!(session.located(&hash)?.is_none());
-        session.locate(session.next(false), &path, &hash, 1)?;
+        session.locate(session.next(false), &path, &hash, 1, 0)?;
         assert!(matches!(
             playback(&state, session.next(false), None, recording(&hash)),
             Err(MODE_ERROR)
         ));
         let standard = b"osu file format v14\n[HitObjects]\n120,200,350,1,0";
-        assert_eq!(map_for_replay(standard, 1, || false)?.mode, 0);
+        assert_eq!(map_for_replay(standard, 1, 0, || false)?.mode, 1);
         Ok(())
     }
 
@@ -1034,10 +1053,10 @@ mod tests {
         let wrong = root.path().join("other.osu");
         fs::write(&matching, chart)?;
         fs::write(&wrong, b"osu file format v14\n[Metadata]\nTitle:Different")?;
-        session.locate(session.next(false), &matching, &hash, 0)?;
+        session.locate(session.next(false), &matching, &hash, 0, 0)?;
         assert!(
             session
-                .locate(session.next(false), &wrong, &hash, 0)
+                .locate(session.next(false), &wrong, &hash, 0, 0)
                 .is_err()
         );
         assert!(matches!(

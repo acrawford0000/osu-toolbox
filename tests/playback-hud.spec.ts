@@ -125,9 +125,10 @@ test('simplified playback draws the live score and real-time UR, and keeps the s
     },
     { snapshot: JSON.stringify(view), authored },
   );
-  expect(resultFrames.intro).toEqual(['00000000', '100.00%', '0×', '— UR']);
-  expect(resultFrames.live).toEqual(['≈00000600', '100.00%', '2×', '100 UR']);
-  expect(resultFrames.final).toEqual(['00012345', '98.20%', '2×', '100 UR']);
+  const labels = ['PP unavailable · Status unknown', 'stable · emulated'];
+  expect(resultFrames.intro).toEqual([...labels, '00000000', '100.00%', '0×', '— UR']);
+  expect(resultFrames.live).toEqual([...labels, '≈00000600', '100.00%', '2×', '100 UR']);
+  expect(resultFrames.final).toEqual([...labels, '00012345', '98.20%', '2×', '100 UR']);
   expect(resultFrames.seek).toEqual(resultFrames.live);
   expect(resultFrames.empty).toEqual([]);
   expect(resultFrames.authoredHasHud).toBe(true);

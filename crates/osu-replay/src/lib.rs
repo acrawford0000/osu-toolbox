@@ -8,6 +8,14 @@ mod frames;
 #[cfg(feature = "playback")]
 mod map;
 #[cfg(feature = "playback")]
+mod performance;
+#[cfg(feature = "playback")]
+mod scoring;
+#[cfg(feature = "playback")]
+pub use performance::{Progress, live_performance};
+#[cfg(feature = "playback")]
+pub use scoring::{ScoreInput, score_curve};
+#[cfg(feature = "playback")]
 mod replay;
 #[cfg(feature = "playback")]
 pub use map::{Beatmap, HitObject, TimingPoint, beatmap, beatmap_with_cancel};

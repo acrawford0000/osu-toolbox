@@ -44,6 +44,100 @@ pub fn replay_from_link(link: &str) -> Result<Vec<u8>, ReplayDownloadError> {
     Service::default().load_link(link)
 }
 
+/// A native directory selection bound to the original folder's file identity.
+/// No score library or game installation is required.
+pub struct ReplayDestination {
+    path: PathBuf,
+    identity: same_file::Handle,
+}
+
+impl ReplayDestination {
+    /// Pin a native selection outside every registered installation.
+    ///
+    /// # Errors
+    /// Returns a path-free error for unavailable or game-owned folders.
+    pub fn select(registry: &crate::FolderRegistry, selected: &Path) -> Result<Self, String> {
+        let path = osu_media::selected_directory(selected).map_err(|_| FOLDER_ERROR)?;
+        let identity = same_file::Handle::from_path(&path).map_err(|_| FOLDER_ERROR)?;
+        let destination = Self { path, identity };
+        destination.check(registry)?;
+        Ok(destination)
+    }
+
+    fn check(&self, registry: &crate::FolderRegistry) -> Result<(), String> {
+        let sources = registry.sources().map_err(|_| FOLDER_ERROR)?;
+        if !replays::outside_game(&self.path, &sources)
+            || same_file::Handle::from_path(&self.path).map_err(|_| FOLDER_ERROR)? != self.identity
+        {
+            return Err(FOLDER_ERROR.into());
+        }
+        Ok(())
+    }
+
+    /// Download a single public play, validating the recording before publication.
+    ///
+    /// # Examples
+    /// ```no_run
+    /// # fn save(settings: &std::path::Path, selection: &std::path::Path) -> Result<(), String> {
+    /// let folders = score_engine::FolderRegistry::open(settings).map_err(|e| e.to_string())?;
+    /// let grant = score_engine::ReplayDestination::select(&folders, selection)?;
+    /// let filename = grant.save(&folders, "42")?;
+    /// assert_eq!(filename, "score-42.osr");
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Returns a safe message for invalid IDs, unavailable or mismatched recordings,
+    /// changed grants, connection errors, naming collisions or write failure.
+    pub fn save(&self, registry: &crate::FolderRegistry, id: &str) -> Result<String, String> {
+        self.save_with(registry, id, &Service::default())
+    }
+
+    fn save_with(
+        &self,
+        registry: &crate::FolderRegistry,
+        id: &str,
+        service: &Service,
+    ) -> Result<String, String> {
+        if id.len() > 19
+            || id.starts_with('0')
+            || !id.bytes().all(|b| b.is_ascii_digit())
+            || id.parse::<i64>().is_err()
+        {
+            return Err("Invalid score ID.".into());
+        }
+        let filename = format!("score-{id}.osr");
+        let target = self.path.join(&filename);
+        self.check(registry)?;
+        if target.symlink_metadata().is_ok() {
+            return Err(EXISTS.into());
+        }
+        let bytes = service
+            .load_key(&format!("scores/{id}"), true)
+            .map_err(|err| err.to_string())?;
+        self.check(registry)?;
+        let mut temporary = tempfile::NamedTempFile::new_in(&self.path).map_err(|_| WRITE_ERROR)?;
+        use std::io::Write;
+        temporary
+            .write_all(&bytes)
+            .and_then(|()| temporary.as_file().sync_all())
+            .map_err(|_| WRITE_ERROR)?;
+        self.check(registry)?;
+        temporary.persist_noclobber(target).map_err(|err| {
+            if err.error.kind() == std::io::ErrorKind::AlreadyExists {
+                EXISTS
+            } else {
+                WRITE_ERROR
+            }
+        })?;
+        Ok(filename)
+    }
+}
+
+const FOLDER_ERROR: &str = "Choose an available folder outside your osu! installations.";
+const WRITE_ERROR: &str = "Could not save the replay. Check folder permissions and free space.";
+const EXISTS: &str = "This replay file already exists. Choose another folder to save a new copy.";
+
 impl crate::Profile {
     /// Request a recording for an imported play, without writing to the library.
     ///
@@ -198,6 +292,10 @@ impl Service {
             .strip_prefix("https://osu.ppy.sh/")
             .ok_or(ReplayDownloadError::InvalidLink)?;
         let key = key.strip_suffix('/').unwrap_or(key);
+        self.load_key(key, false)
+    }
+
+    pub(super) fn load_key(&self, key: &str, export: bool) -> Result<Vec<u8>, ReplayDownloadError> {
         // OsuApi rejects all but the five score namespaces before contacting the server.
         let response = self.api.score(key).map_err(|e| match e {
             osu_api::Error::InvalidRequest => ReplayDownloadError::InvalidLink,
@@ -210,6 +308,35 @@ impl Service {
         }
         let bytes = self.download(key)?;
         let replay = osu_stable::replay(&bytes).map_err(|_| ReplayDownloadError::Mismatch)?;
+        if export {
+            let recording =
+                osu_replay::decode(&bytes).map_err(|_| ReplayDownloadError::Mismatch)?;
+            // The legacy header and lazer extension use different score namespaces.
+            // The decoder falls back to the legacy ID when the extension omits one.
+            let legacy = recording
+                .legacy_id
+                .as_deref()
+                .and_then(|id| id.parse::<u64>().ok());
+            let modern = recording
+                .lazer
+                .as_ref()
+                .and_then(|details| details["online_id"].as_u64())
+                .filter(|&id| id > 0);
+            let expected_legacy = value["legacy_score_id"].as_u64().filter(|&id| id > 0);
+            let expected_modern = value["id"].as_u64();
+            let has_id = legacy.is_some_and(|id| Some(id) == expected_legacy)
+                || modern.is_some_and(|id| Some(id) == expected_modern);
+            if legacy.zip(expected_legacy).is_some_and(|(a, b)| a != b)
+                || modern.is_some_and(|id| Some(id) != expected_modern)
+                || value["has_replay"].as_bool() != Some(true)
+                || recording.frames.is_empty()
+                || (value["beatmap"]["checksum"].is_null() && !has_id)
+                || (!value["beatmap"]["checksum"].is_null()
+                    && !value["beatmap"]["checksum"].is_string())
+            {
+                return Err(ReplayDownloadError::Mismatch);
+            }
+        }
         if !matches_details(
             &value,
             key,

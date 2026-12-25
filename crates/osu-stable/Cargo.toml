@@ -9,7 +9,7 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "adapter"
-capabilities = { stable-collections = "osu_stable::collections", stable-scores = "osu_stable::scores", stable-catalog = "osu_stable::catalog", stable-replay = "osu_stable::replay", stable-replay-sections = "osu_stable::replay_sections" }
+capabilities = { stable-score-append = "osu_stable::append_replay", stable-collections = "osu_stable::collections", stable-scores = "osu_stable::scores", stable-catalog = "osu_stable::catalog", stable-replay = "osu_stable::replay", stable-replay-sections = "osu_stable::replay_sections" }
 keywords = ["stable-db", "collection.db", "listing", "beatmaps", "scorelist", "replay", "osr", "osu-db", "parser"]
 
 [dependencies]

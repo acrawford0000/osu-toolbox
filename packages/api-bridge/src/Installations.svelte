@@ -12,8 +12,15 @@
     playback,
   } from '@osu-toolbox/ui';
   import { FolderEditor } from './folders.svelte';
-  let { busy = false, scan }: { busy?: boolean; scan?: (mode?: 'force') => Promise<void> } =
-    $props();
+  let {
+    busy = false,
+    scan,
+    importFile,
+  }: {
+    busy?: boolean;
+    scan?: (mode?: 'force') => Promise<void>;
+    importFile?: () => Promise<void>;
+  } = $props();
   const session = new FolderEditor();
   onDestroy(() => session.dispose());
   let client = $state('stable');
@@ -88,6 +95,9 @@
   <Note>
     All Toolbox apps share these folders. Choose the folder with scores.db for stable or
     client.realm for lazer.
+    {#if importFile}
+      Use Import score file for a single stable scores.db, including a renamed copy.
+    {/if}
   </Note>
   {#if session.error}<p role="alert">
       {session.error}
@@ -160,6 +170,9 @@
     >
       <Icon name="FolderOpen" />Add installation
     </Button>
+    {#if importFile}
+      <Button {disabled} variant="outline" onclick={() => importFile?.()}>Import score file</Button>
+    {/if}
     {#if scan && session.sources.length && !session.sourceError}
       <Button {disabled} onclick={() => scan?.()}>Scan scores</Button>
       <Button {disabled} variant="ghost" onclick={() => scan?.('force')}>Force rescan</Button>

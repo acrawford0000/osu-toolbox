@@ -12,8 +12,119 @@ use std::{
 const GRANT: &str = r#"{"access_token":"fixture-bearer","expires_in":3600}"#;
 const MAP: &str = "0123456789abcdef0123456789abcdef";
 
-type Reply = (u16, &'static str);
+type Reply<'a> = (u16, &'a str);
 type Worker = thread::JoinHandle<Vec<String>>;
+
+#[test]
+fn player_lists_keep_numeric_names_modes_and_server_order_and_cap_best() {
+    let profile = (200, r#"{"id":12,"username":"1234"}"#);
+    let score = serde_json::json!({
+        "id": 9007199254740993_u64, "user_id": 12, "ruleset_id": 2,
+        "beatmap": {"id": 1, "version":"Hard", "difficulty_rating":3.2, "checksum": MAP},
+        "beatmapset":{"id":2, "artist":"Artist", "title":"Song"},
+        "mods":[{"acronym":"HD"}],"accuracy":0.98,"pp":null,"rank":"A","max_combo":21,
+        "statistics":{"miss":1},"total_score":440,"ended_at":"2026-01-01T00:00:00Z","has_replay":false
+    });
+    let mut plays = vec![score; 100];
+    for (index, play) in plays.iter_mut().enumerate() {
+        play["id"] = serde_json::json!(9007199254740993_u64 - index as u64);
+    }
+    let body = serde_json::to_string(&plays).unwrap();
+    let list = (200, body.as_str());
+    let (api, _, _, worker) = hosts(vec![
+        (200, GRANT),
+        profile,
+        list,
+        profile,
+        list,
+        profile,
+        list,
+        profile,
+        (200, "[]"),
+    ]);
+    let fetch = |category, offset| api.user_scores("1234", 2, category, offset, || false);
+    assert!(matches!(
+        fetch(ScoreCategory::Best, 200),
+        Err(Error::InvalidRequest)
+    ));
+    assert!(matches!(
+        fetch(ScoreCategory::Firsts, 1),
+        Err(Error::InvalidRequest)
+    ));
+    api.connect("1", "fixture-secret".into()).unwrap();
+    let page = fetch(ScoreCategory::Best, 0).unwrap();
+    assert_eq!(page.scores[0].id, "9007199254740993");
+    assert_eq!(page.scores[99].id, "9007199254740894");
+    assert_eq!(page.scores[0].mods, ["HD"]);
+    assert!(!page.scores[0].has_replay);
+    assert_eq!(page.next_offset, Some(100));
+    assert_eq!(fetch(ScoreCategory::Best, 100).unwrap().next_offset, None);
+    assert_eq!(
+        fetch(ScoreCategory::Pinned, 100).unwrap().next_offset,
+        Some(200)
+    );
+    assert!(fetch(ScoreCategory::Firsts, 200).unwrap().scores.is_empty());
+    let requests = worker.join().unwrap();
+    assert!(requests[1].starts_with("GET /api/v2/users/@1234/fruits "));
+    for (index, category, offset) in [
+        (2, "best", 0),
+        (4, "best", 100),
+        (6, "pinned", 100),
+        (8, "firsts", 200),
+    ] {
+        assert!(requests[index].starts_with(&format!(
+            "GET /api/v2/users/12/scores/{category}?mode=fruits&limit=100&offset={offset} "
+        )));
+    }
+}
+
+#[test]
+fn score_pages_reject_cross_account_data_and_share_the_native_cooldown() {
+    let profile = (200, r#"{"id":12,"username":"Example"}"#);
+    let (api, _, _, worker) = hosts(vec![
+        (200, GRANT),
+        profile,
+        (200, "[{}]"),
+        profile,
+        (429, "ignored"),
+    ]);
+    let fetch = || api.user_scores("Example", 3, ScoreCategory::Pinned, 0, || false);
+    assert!(matches!(fetch(), Err(Error::Disconnected)));
+    api.connect("1", "fixture-secret".into()).unwrap();
+    assert!(matches!(fetch(), Err(Error::Response)));
+    assert!(matches!(fetch(), Err(Error::RateLimited(1..=37))));
+    assert!(matches!(
+        api.replay("scores/123"),
+        Err(Error::RateLimited(_))
+    ));
+    assert_eq!(worker.join().unwrap().len(), 5);
+}
+
+#[test]
+fn ranked_status_only_accepts_known_values_for_the_requested_checksum() {
+    let (api, _, _, worker) = hosts(vec![
+        (200, GRANT),
+        (
+            200,
+            r#"{"id":1,"beatmapset_id":2,"checksum":"0123456789abcdef0123456789abcdef","status":"ranked"}"#,
+        ),
+        (
+            200,
+            r#"{"id":1,"beatmapset_id":2,"checksum":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","status":"ranked"}"#,
+        ),
+        (
+            200,
+            r#"{"id":1,"beatmapset_id":2,"checksum":"0123456789abcdef0123456789abcdef","status":"internal detail"}"#,
+        ),
+        (404, "ignored"),
+    ]);
+    api.connect("1", "fixture-secret".into()).unwrap();
+    assert_eq!(api.ranked_status(MAP).unwrap().as_deref(), Some("ranked"));
+    for _ in 0..3 {
+        assert_eq!(api.ranked_status(MAP), Ok(None));
+    }
+    assert_eq!(worker.join().unwrap().len(), 5);
+}
 
 // Every host gets independent token and rate-limit state, but the same
 // synthetic OS entry. No credential test can name the native provider.
@@ -30,6 +141,10 @@ fn hosts_with(
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let store = Arc::new(MockVault::default());
     let server_vault = Arc::clone(&store);
+    let replies: Vec<_> = replies
+        .into_iter()
+        .map(|(code, body)| (code, body.to_owned()))
+        .collect();
     let worker = thread::spawn(move || {
         let mut requests = Vec::new();
         for (status, body) in replies {

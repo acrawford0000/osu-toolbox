@@ -23,6 +23,7 @@ export const hosts = {
   'beatmap-explorer': 4424,
   'replay-viewer': 4425,
   'skin-studio': 4426,
+  'score-downloader': 4427,
 };
 export const hostNames = Object.keys(hosts);
 export const hostPath = (host) => (host === 'showcase' ? 'apps/showcase' : 'apps/desktop/' + host);

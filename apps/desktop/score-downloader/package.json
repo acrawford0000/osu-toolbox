@@ -1,0 +1,23 @@
+{
+  "name": "@osu-toolbox/score-downloader",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 1427 --strictPort",
+    "build": "vite build",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@osu-toolbox/ui": "workspace:*",
+    "svelte": "catalog:",
+    "@osu-toolbox/module-score-downloader": "workspace:*",
+    "@osu-toolbox/api-bridge": "workspace:*",
+    "@osu-toolbox/score-bridge": "workspace:*",
+    "@osu-toolbox/module-replay-viewer": "workspace:*"
+  },
+  "devDependencies": {
+    "vite": "catalog:",
+    "@tauri-apps/cli": "2.13.1"
+  }
+}

@@ -2,6 +2,7 @@ import { arc, fill, light, rect, sprite, stroke, type Context, type Scene } from
 import { before, timingAt } from './drum.ts';
 import { clamp } from './playfield.ts';
 import { analysisFor } from './review.ts';
+import { estimateText, livePp, playbackLabel } from './performance.ts';
 import { points, windows } from './windows.ts';
 import { rateAt } from './clock.ts';
 import { animated, skinImage } from './skin.ts';
@@ -679,7 +680,16 @@ function local(
           ? 100
           : undefined;
   const name = d.name;
-  if (name === 'SkinnableSprite') {
+  if (name === 'ToolboxPlaybackInfo') {
+    if (replay.auto) return;
+    const hp = recordedHealth(replay, s.time);
+    const status = replay.rankedStatus ?? 'Status unknown';
+    const stats = [estimateText(replay, s.time), status];
+    if (hp != null) stats.push(Math.round(hp * 100) + '% HP');
+    paintText(s, d, stats.join(' · '), 21, 375);
+    ctx.translate(0, 28);
+    paintText(s, d, playbackLabel(replay), 16);
+  } else if (name === 'SkinnableSprite') {
     const img = skinImage(skin, string(d.settings.sprite_name, 1024));
     if (!img) return;
     const w = d.width ?? img.width,
@@ -791,7 +801,7 @@ function local(
         map.version,
         map.creator,
         clock(end / replay.rate),
-        '—',
+        replay.rankedStatus ?? 'Unknown',
         String(bpmAt(s)),
         map.source ?? '—',
         '—',
@@ -825,7 +835,8 @@ function local(
         : done
           ? replay.score
           : current
-            ? (current.legacyScore ??
+            ? (replay.simulated?.[index - 1] ??
+              current.legacyScore ??
               Math.round((replay.score * current.value) / Math.max(1, results.at(-1)!.value)))
             : 0;
     const value = String(score).padStart(replay.version >= 30_000_000 ? 6 : 8, '0');
@@ -860,9 +871,9 @@ function local(
                   : 'D';
     paintText(s, d, rank, 27);
   } else if (name.endsWith('PerformancePointsCounter')) {
-    const intro = s.time < (map.objects[0]?.time ?? 0);
-    if (!intro) ctx.globalAlpha *= 0.35;
-    const value = intro ? '0' : '—';
+    const estimate = livePp(replay, s.time);
+    if (estimate == null) ctx.globalAlpha *= 0.55;
+    const value = estimate == null ? '—' : '≈' + estimate.toFixed(1);
     if (name === 'ArgonPerformancePointsCounter') argonNumber(s, d, value, 'PP', 30);
     else
       paintText(

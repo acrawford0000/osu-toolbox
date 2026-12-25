@@ -4,6 +4,8 @@ mod archive;
 /// Shared score-independent atlas commands.
 pub mod atlas;
 mod discovery;
+/// Public player scores and native replay exports.
+pub mod downloader;
 /// Native presentation windows and user-initiated color sampling.
 pub mod preview;
 /// User-selected skin assets for replay playback.
@@ -47,6 +49,7 @@ pub struct Managed {
     media: Mutex<()>,
     replay_reader: Mutex<()>,
     viewer: viewer::Session,
+    downloader: downloader::Session,
 }
 
 use toolbox_storage::{prior_homes, shared_home};
@@ -496,6 +499,50 @@ pub async fn score_scan(window: Window, mode: Scan) -> Reply<Report> {
         profile.scan(mode).map(public_report).map_err(safe_error(
             "Could not start the import. Check your sources and start a new scan.",
         ))
+    })
+    .await
+}
+
+/// Check saved plays without replacing an interrupted import. Maintenance is
+/// scheduled separately so a score update never waits for the directory walk.
+///
+/// # Errors
+/// Refuses an unconfigured profile, history choice, competing job or unavailable store.
+#[tauri::command]
+pub async fn score_update(window: Window, maintenance: bool) -> Reply<Report> {
+    let mode = if maintenance {
+        Scan::Maintenance
+    } else {
+        Scan::Automatic
+    };
+    score_scan(window, mode).await
+}
+
+/// Import a native-selected stable score database without granting access to its folder.
+///
+/// # Errors
+/// Rejects linked, unreadable, changing or unsupported databases and concurrent imports.
+#[tauri::command]
+pub async fn score_import_file(window: Window) -> Reply<Option<Report>> {
+    library(window, |profile, state, window| {
+        let _dialog = state.picker.try_lock().map_err(|_| PICKER_BUSY)?;
+        let Some(selected) = window
+            .dialog()
+            .file()
+            .set_parent(window)
+            .set_title("Choose an osu!stable score database, including renamed copies")
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let file = selected.into_path().map_err(|_| LOCAL_ONLY)?;
+        profile
+            .import_score_file(&file)
+            .map(public_report)
+            .map(Some)
+            .map_err(safe_error(
+                "Choose a valid osu!stable score database. Renamed copies are supported.",
+            ))
     })
     .await
 }
@@ -1020,6 +1067,7 @@ mod tests {
     fn diagnostics_and_replay_paths_never_enter_public_results() -> Test {
         let report = public_report(Report {
             completed: 1,
+            skipped_folders: 0,
             errors: vec![
                 "stable folder 2 — inaccessible C:/private".into(),
                 "lazer folder 3 — this osu!lazer schema is unsupported, private".into(),

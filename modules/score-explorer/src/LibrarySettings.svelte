@@ -7,7 +7,12 @@
   import PlayerNames from './PlayerNames.svelte';
   import type { LibrarySession } from './library.svelte';
   let { session }: { session: LibrarySession } = $props();
-  let disabled = $derived(!!session.busy);
+  let disabled = $derived(
+    !!session.busy ||
+      !!session.progress?.peerBusy ||
+      ['running', 'paused', 'cancelling'].includes(session.progress?.scan.phase ?? ''),
+  );
+  let last = $derived(session.progress?.lastScan);
 </script>
 
 <PageHeader title="Library & settings">
@@ -26,6 +31,9 @@
     <Installations
       busy={disabled}
       scan={session.choices.length ? undefined : (mode) => session.scan(mode)}
+      importFile={session.choices.length || !session.desktop.importFile
+        ? undefined
+        : () => session.scan('file')}
     />
     <Panel title="Score library" icon="Disc3">
       <Note>
@@ -33,6 +41,17 @@
         and lazer copies of the same play appear once. Closing the library keeps your scores and
         folders. Choose <strong>Open imported scores</strong> to return without scanning again.
       </Note>
+      {#if last}
+        <strong>Last scan · {new Date(last.finishedAt).toLocaleString()}</strong>
+        <Note>
+          {last.cancelled ? 'Stopped · ' : ''}{last.elapsedMs.toLocaleString()} ms ·
+          {last.completed.toLocaleString()} folders checked · {last.skippedFolders.toLocaleString()} skipped
+          <br />
+          {last.newScores.toLocaleString()} new scores · {last.unchanged.toLocaleString()} unchanged in
+          updated folders · {last.calculated.toLocaleString()} calculations · {last.errors.toLocaleString()}
+          errors
+        </Note>
+      {/if}
       {#if !session.choices.length && session.current?.kind !== 'managed'}
         <Button {disabled} onclick={() => session.open('managed')}>Open imported scores</Button>
       {/if}

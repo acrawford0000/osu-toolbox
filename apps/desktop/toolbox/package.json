@@ -1,6 +1,6 @@
 {
   "name": "@osu-toolbox/toolbox",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -19,7 +19,8 @@
     "svelte": "catalog:",
     "@osu-toolbox/module-score-explorer": "workspace:*",
     "@osu-toolbox/score-bridge": "workspace:*",
-    "@osu-toolbox/module-beatmap-explorer": "workspace:*"
+    "@osu-toolbox/module-beatmap-explorer": "workspace:*",
+    "@osu-toolbox/module-score-downloader": "workspace:*"
   },
   "devDependencies": {
     "vite": "catalog:",

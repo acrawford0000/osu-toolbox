@@ -1013,3 +1013,38 @@ test('Studio keeps its own display and audio choices and separate defaults for e
   await expect(music).toHaveValue('0.44');
   await expect(picker(page, 'Graphics acceleration')).toHaveValue('auto');
 });
+
+test('folder changes are constrained to the working copy and protect names', async () => {
+  const { proposal, entries, validPart } = await import('../modules/skin-studio/src/files');
+  const source = { 'Art/one.png': 'AQ==', 'Art/two.png': 'Ag==' };
+  const files = { 'images/one.png': 'Aw==' };
+  const change = proposal(files, source, 'Art/', 'images/', 'copy');
+  expect(change.overwritten).toBe(1);
+  expect(change.count).toBe(2);
+  expect(files['images/one.png']).toBe('Aw==');
+  expect(entries(change.next, '')).toEqual(['images/']);
+  expect(proposal(change.next, change.next, 'images/', 'old/', 'rename').next).toEqual({
+    'old/one.png': 'AQ==',
+    'old/two.png': 'Ag==',
+  });
+  expect(proposal(change.next, change.next, 'images/', '', 'delete').next).toEqual({});
+  expect(() => proposal(files, source, 'Art/', '../', 'copy')).toThrow();
+  for (const name of ['..', 'NUL', 'x/y', 'file.', 'a\\b']) expect(validPart(name)).toBe(false);
+});
+test('working skin opens help and browses folders', async ({ page }) => {
+  await setup(page);
+  await page.goto(standalone);
+  await create(page, 'lazer', 'Garden');
+  await button(page, 'Help').click();
+  await button(page, 'Close help').click();
+  await button(page, 'Folders').click();
+  await button(page, 'New folder').click();
+  const dialog = page.getByRole('dialog', { name: 'New folder' });
+  await dialog.getByLabel('Name', { exact: true }).fill('Art');
+  await dialog.getByRole('button', { name: 'Confirm' }).click();
+  await button(page, 'Art/').click();
+  await expect(page.getByText('This folder is empty.')).toBeVisible();
+  await button(page, 'Up').click();
+  await button(page, 'Remove folder').click();
+  await expect(button(page, 'Art/')).toHaveCount(0);
+});

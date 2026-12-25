@@ -51,7 +51,17 @@ export function judgeCatch(
 ): { result: CatchResult; uncertain: boolean } | null {
   const frame = sample(replay, object.time);
   if (!frame) return null;
-  const x = clamp(frame[1], 0, width);
+  // Estimate the first update in a quantized millisecond. Use the midpoint of the
+  // stable clock interval and preserve exact lazer frames. Flag boundary changes.
+  const index = frameIndex(replay.frames, object.time);
+  const next = replay.frames[index + 1];
+  const stable = replay.version < 30_000_000;
+  const estimated = stable
+    ? (sample(replay, object.time + 0.5) ?? frame)
+    : replay.frames[index]?.[0] !== object.time && next && next[0] - object.time <= 1
+      ? next
+      : frame;
+  const x = clamp(estimated[1], 0, width);
   const half = catchWidth(field) / 2;
   const left = object.x - half;
   const right = object.x + half;
@@ -62,7 +72,7 @@ export function judgeCatch(
   // Lazer's LegacyScoreEncoder rounds sample times to the nearest ms. If
   // the exported timing precision alone can put the catcher on either side
   // of the boundary, preserve the estimate and expose that uncertainty.
-  if (replay.version < 30_000_000) return { result, uncertain: false };
+  if (stable) return { result, uncertain: onPlate !== (frame[1] >= left && frame[1] <= right) };
   const earliest = object.time - 0.5;
   const latest = object.time + 0.5;
   const before = clamp(sample(replay, earliest)?.[1] ?? x, 0, width);

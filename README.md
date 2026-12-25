@@ -16,13 +16,14 @@ You can also try **Score Explorer → Try sample** before adding a game folder. 
 
 ## Explore your library
 
-| App                                          | What you can do                                                                                                                             |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Score Explorer](docs/score-explorer.md)     | Filter plays by player, mode or collection. Find scores worth retrying, compare players and explore your plays on the Score Map.            |
-| [Beatmap Explorer](docs/beatmap-explorer.md) | Explore every installed difficulty, including maps you haven’t played. Select a circle to inspect the mapset or press **/** to search.      |
-| [Replay Viewer](docs/replay-viewer.md)       | Open a recording or watch Auto. Compare two cursors on the same standard map, stack taiko lanes or watch four games in a synchronized grid. |
-| [osu! Chart](docs/osu-chart.md)              | Add players and compare their history over time. Hover over the chart to see the closest readings for each player.                          |
-| [Music player](docs/music.md)                | Select **Browse music** in the sidebar to search songs or shuffle a collection. Playback continues as you switch apps.                      |
+| App                                                         | What you can do                                                                                                                             |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Score Explorer](docs/score-explorer.md)                    | Filter plays by player, mode or collection. Find scores worth retrying, compare players and explore your plays on the Score Map.            |
+| [Score Downloader](docs/score-explorer.md#score-downloader) | Browse Best, Pinned and #1 scores, watch public replays or import compatible plays into a game.                                             |
+| [Beatmap Explorer](docs/beatmap-explorer.md)                | Explore every installed difficulty, including maps you haven’t played. Select a circle to inspect the mapset or press **/** to search.      |
+| [Replay Viewer](docs/replay-viewer.md)                      | Open a recording or watch Auto. Compare two cursors on the same standard map, stack taiko lanes or watch four games in a synchronized grid. |
+| [osu! Chart](docs/osu-chart.md)                             | Add players and compare their history over time. Hover over the chart to see the closest readings for each player.                          |
+| [Music player](docs/music.md)                               | Select **Browse music** in the sidebar to search songs or shuffle a collection. Playback continues as you switch apps.                      |
 
 ## Create and review
 
