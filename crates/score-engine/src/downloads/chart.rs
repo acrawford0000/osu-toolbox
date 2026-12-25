@@ -239,6 +239,7 @@ pub(crate) fn install_set(
     let mut library =
         rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
             .map_err(|_| STORAGE)?;
+    crate::catalog::overlay::attach(&library, db).map_err(|_| STORAGE)?;
     // Windows canonical paths may have a verbatim prefix while the stored
     // placement uses the ordinary spelling. Publish the registered spelling.
     let selected = same_file::Handle::from_path(songs).map_err(|_| destination)?;

@@ -15,7 +15,7 @@ use std::{
 
 const SUITE_OWNER: &[u8] = b"osu-toolbox/shared-history/v1\n";
 const DIRECTORY: &str = "score-explorer-v1";
-pub(super) const SCHEMA: i64 = 2;
+pub(super) const SCHEMA: i64 = 3;
 
 /// One verified, populated host from the preceding release family.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -96,7 +96,10 @@ pub(super) fn validate(c: &Connection, expected: i64) -> Result<(), Error> {
 // Version one is still fully readable. Only the suite writer migrates.
 fn readable(db: &Connection) -> Result<(), Error> {
     match validate(db, SCHEMA) {
-        Err(Error::Version) => validate(db, 1),
+        Err(Error::Version) => match validate(db, 2) {
+            Err(Error::Version) => validate(db, 1),
+            result => result,
+        },
         result => result,
     }
 }
@@ -324,18 +327,22 @@ impl Profile {
         .map_err(sql)?;
         db.busy_timeout(Duration::from_secs(2)).map_err(sql)?;
         if matches!(validate(&db, SCHEMA), Err(Error::Version)) {
-            validate(&db, 1)?;
+            readable(&db)?;
             let _job = named_lock(path.parent().ok_or(Error::Unmanaged)?, "jobs.lock")?;
+            let _catalog = named_lock(shared, "beatmaps-v1.lock")?;
             let tx =
                 rusqlite::Transaction::new_unchecked(&db, rusqlite::TransactionBehavior::Immediate)
                     .map_err(sql)?;
-            validate(&tx, 1)?;
+            readable(&tx)?;
             crate::maps::schema(&tx)?;
-            tx.pragma_update(None, "user_version", SCHEMA)
-                .map_err(sql)?;
+            tx.pragma_update(None, "user_version", 2).map_err(sql)?;
             tx.commit().map_err(sql)?;
+            catalog::overlay::migrate(shared, &path)?;
+            db.pragma_update(None, "user_version", SCHEMA)
+                .map_err(sql)?;
         }
         validate(&db, SCHEMA)?;
+
         let mut profile = Self::session(path, db, None)?;
         profile.calculations = Arc::new(calculators::Controller::with_catalog(shared.to_owned()));
         profile.shared_folders = Some(SharedFolders {

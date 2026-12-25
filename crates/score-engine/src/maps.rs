@@ -66,7 +66,7 @@ fn install_schema(c: &Connection) -> rusqlite::Result<()> {
         CREATE TABLE IF NOT EXISTS beatmap_changes(hash TEXT PRIMARY KEY,generation INTEGER NOT NULL);")?;
     c.execute_batch(FILES)?;
     let legacy = || {
-        c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_xinfo('beatmap_files') WHERE name='path' AND hidden=0)",[],|r|r.get::<_,bool>(0))
+        c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_xinfo('beatmap_files','main') WHERE name='path' AND hidden=0)",[],|r|r.get::<_,bool>(0))
     };
     if legacy()? {
         let guard = if c.is_autocommit() {
@@ -84,7 +84,7 @@ fn install_schema(c: &Connection) -> rusqlite::Result<()> {
             guard.commit()?;
         }
     }
-    c.execute_batch("CREATE INDEX IF NOT EXISTS beatmaps_hash ON beatmap_files(hash,present)")
+    c.execute_batch("CREATE INDEX IF NOT EXISTS main.beatmaps_hash ON beatmap_files(hash,present)")
 }
 
 // Caller owns an IMMEDIATE transaction. Release old pages as we go and
@@ -512,7 +512,7 @@ pub(crate) fn index_files(
     let tx = c.transaction().map_err(|e| e.to_string())?;
     for id in absent {
         let hash: String = tx
-            .prepare_cached("UPDATE beatmap_files SET present=0 WHERE rowid=?1 RETURNING hash")
+            .prepare_cached(if id<0 {"INSERT OR REPLACE INTO main.beatmap_files(stamp,data,present) SELECT stamp,data,0 FROM temp.beatmap_files WHERE rowid=?1 RETURNING hash"}else{"UPDATE main.beatmap_files SET present=0 WHERE rowid=?1 RETURNING hash"})
             .map_err(|e| e.to_string())?
             .query_row([id], |row| row.get(0))
             .map_err(|e| e.to_string())?;
@@ -523,6 +523,7 @@ pub(crate) fn index_files(
     let generation = sources::value(c, "map_index_generation").unwrap_or_default();
     if current.is_none()
         || force
+        || crate::catalog::overlay::detached(c).map_err(|e| e.to_string())?
         || sources::value(c, "music_generation").as_ref() != Some(&generation)
     {
         let tx = c.transaction().map_err(|e| e.to_string())?;
@@ -629,7 +630,9 @@ fn save_revisions(
     let tx = c.transaction().map_err(|e| e.to_string())?;
     let mut touched = HashSet::new();
     let mut write = tx
-        .prepare_cached("INSERT OR REPLACE INTO beatmap_files(stamp,data,present) VALUES(?1,?2,1)")
+        .prepare_cached(
+            "INSERT OR REPLACE INTO main.beatmap_files(stamp,data,present) VALUES(?1,?2,1)",
+        )
         .map_err(|e| e.to_string())?;
     let mut verify = tx
         .prepare_cached("INSERT OR IGNORE INTO verified_revisions VALUES(?1,?2)")

@@ -101,6 +101,7 @@ pub fn track_details(path: &Path, id: &str) -> Result<Option<Track>, String> {
     .map_err(|e| e.to_string())?;
     c.busy_timeout(std::time::Duration::from_secs(2))
         .map_err(|e| e.to_string())?;
+    crate::catalog::overlay::attach(&c, path)?;
     let (hash, artist, name): (String, Option<String>, Option<String>) = c
         .query_row(
             "SELECT json_extract(data,'$.mapHash'), json_extract(data,'$.artist'), json_extract(data,'$.title') FROM scores WHERE id=?1",

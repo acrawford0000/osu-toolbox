@@ -653,6 +653,7 @@ pub(crate) fn open_read_only(path: &Path) -> Result<Connection, String> {
         .map_err(|e| format!("Could not open the saved score library: {e}"))?;
     c.busy_timeout(std::time::Duration::from_secs(2))
         .map_err(|e| e.to_string())?;
+    crate::catalog::overlay::attach(&c, path)?;
     Ok(c)
 }
 

@@ -187,6 +187,7 @@ impl Profile {
             .map_err(sql)?;
         // Large sorts can spill to disk without retaining a second library in RAM.
         db.pragma_update(None, "temp_store", "FILE").map_err(sql)?;
+        crate::catalog::overlay::attach(&db, path)?;
         Ok(db)
     }
 

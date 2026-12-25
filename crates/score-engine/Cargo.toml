@@ -25,7 +25,7 @@ osu-replay = { path = "../osu-replay", default-features = false, features = ["pl
 osu-db = { version = "=0.2.1", default-features = false }
 rayon = "1.11"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
 tempfile = "3"
 chrono = "0.4"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache", "backup", "hooks", "limits", "functions"] }

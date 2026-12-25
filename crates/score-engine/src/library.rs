@@ -216,6 +216,7 @@ pub(crate) fn db(path: &Path) -> Result<Connection, String> {
     if crate::sources::value(&c, "multi_artwork").is_none() {
         c.execute_batch("BEGIN; INSERT OR IGNORE INTO score_artwork SELECT id,'legacy:'||artwork,artwork FROM scores WHERE artwork IS NOT NULL; INSERT OR REPLACE INTO metadata VALUES('multi_artwork','1'); COMMIT;").map_err(|e|e.to_string())?;
     }
+    crate::catalog::overlay::attach(&c, path)?;
     Ok(c)
 }
 pub fn load(path: &Path) -> Result<Library, String> {
@@ -1244,6 +1245,7 @@ pub fn artwork(path: &Path, id: &str) -> Result<Option<String>, String> {
 pub fn artwork_read_only(path: &Path, id: &str) -> Result<Option<Vec<u8>>, String> {
     let c = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| e.to_string())?;
+    crate::catalog::overlay::attach(&c, path)?;
     Ok(artwork_bytes(&c, id)?.map(|(_, bytes)| bytes))
 }
 

@@ -43,7 +43,7 @@ pub(super) fn prepare(
         let meta = maps::parse(root, file, &bytes)?;
         hashes.insert(meta.hash.clone());
         tx.execute(
-            "INSERT OR REPLACE INTO beatmap_files(stamp,data,present) VALUES(?1,?2,1)",
+            "INSERT OR REPLACE INTO main.beatmap_files(stamp,data,present) VALUES(?1,?2,1)",
             params![
                 format!("{}:{}:", maps::FILE_INDEX_VERSION, library::stamp(&source)?),
                 serde_json::to_string(&meta).map_err(|e| e.to_string())?

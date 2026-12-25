@@ -264,7 +264,7 @@ fn compact_history_upgrades_old_rows_atomically_and_preserves_absent_maps() -> T
         1
     );
     let upgraded = Profile::open_suite(&shared, &[])?;
-    assert_eq!(version()?, 2);
+    assert_eq!(version()?, 3);
     let rows = db
         .prepare("SELECT path,root,stamp,hash,present FROM beatmap_files ORDER BY rowid")?
         .query_map([], |r| {
@@ -298,5 +298,132 @@ fn compact_history_upgrades_old_rows_atomically_and_preserves_absent_maps() -> T
     );
     drop(upgraded);
     assert_eq!(Profile::open_suite(&shared, &[])?.play_count()?, 0);
+    Ok(())
+}
+
+#[test]
+fn pins_survive_peer_changes_and_recover_from_separate_restores() -> Test {
+    let tmp = tempdir()?;
+    let shared = tmp.path().join("shared");
+    let game = tmp.path().join("game");
+    common::fixture(&game, 1)?;
+    let map = game.join("Songs/Sample/synthetic.osu");
+    let catalog = shared.join("beatmaps-v1.sqlite");
+    let earlier = tmp.path().join("earlier.sqlite");
+    let p = Profile::open_suite(&shared, &[])?;
+    p.add(Installation::Stable(&game, None))?;
+    p.select(Calculator::Rosu)?;
+    assert!(p.scan(Scan::Incremental)?.errors.is_empty());
+    p.wait_for_calculator()?;
+    let db = rusqlite::Connection::open(p.database())?;
+    let count = |db: &rusqlite::Connection| {
+        db.query_row("SELECT count(*) FROM beatmap_files", [], |r| {
+            r.get::<_, i64>(0)
+        })
+    };
+    assert_eq!(count(&db)?, 0);
+    db.execute_batch("DELETE FROM score_artwork; UPDATE scores SET artwork=NULL")?;
+    let id: String = db.query_row("SELECT id FROM scores", [], |r| r.get(0))?;
+    drop(db);
+    assert!(p.artwork(&id)?.is_some());
+    let peer = rusqlite::Connection::open(&catalog)?;
+    peer.execute("VACUUM INTO ?1", [earlier.to_str().ok_or("path")?])?;
+    peer.execute_batch("UPDATE beatmap_files SET stamp='different'; DELETE FROM beatmap_files;")?;
+    assert!(p.artwork(&id)?.is_some());
+    assert_eq!(
+        peer.query_row("SELECT count(*) FROM suite_previous", [], |r| r
+            .get::<_, i64>(0))?,
+        1
+    );
+    drop(peer);
+    let extra = map.with_file_name("more.osu");
+    fs::write(
+        &extra,
+        fs::read_to_string(&map)?.replace("Test difficulty", "More"),
+    )?;
+    p.refresh_beatmaps()?;
+    p.refresh_beatmaps()?;
+    assert_eq!(count(&rusqlite::Connection::open(&catalog)?)?, 2);
+    drop(p);
+    fs::copy(earlier, &catalog)?;
+    let restored = Profile::open_suite(&shared, &[])?;
+    assert_eq!(restored.play_count()?, 1);
+    assert!(restored.artwork(&id)?.is_none());
+    restored.refresh_beatmaps()?;
+    assert_eq!(count(&rusqlite::Connection::open(&catalog)?)?, 2);
+    assert!(restored.artwork(&id)?.is_some());
+    fs::remove_file(extra)?;
+    restored.refresh_beatmaps()?;
+    assert_eq!(count(&rusqlite::Connection::open(&catalog)?)?, 1);
+    let private = rusqlite::Connection::open(restored.database())?;
+    assert_eq!(
+        private.query_row(
+            "SELECT count(*) FROM beatmap_files WHERE present=0",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        1
+    );
+    drop(private);
+    drop(restored);
+    fs::remove_file(&catalog)?;
+    let recovered = Profile::open_suite(&shared, &[])?;
+    assert_eq!(recovered.play_count()?, 1);
+    recovered.refresh_beatmaps()?;
+    assert!(recovered.artwork(&id)?.is_some());
+    drop(recovered);
+    fs::remove_file(map)?;
+    fs::remove_file(catalog)?;
+    let empty = Profile::open_suite(&shared, &[])?;
+    empty.refresh_beatmaps()?;
+    assert_eq!(
+        empty
+            .songs(&score_engine::SongQuery {
+                limit: 10,
+                ..Default::default()
+            })?
+            .total,
+        0
+    );
+    assert_eq!(empty.play_count()?, 1);
+    Ok(())
+}
+
+#[test]
+fn interrupted_pin_cleanup_keeps_local_rows_and_retries_on_open() -> Test {
+    let tmp = tempdir()?;
+    let shared = tmp.path().join("shared");
+    let game = tmp.path().join("game");
+    common::fixture(&game, 1)?;
+    let p = Profile::open_suite(&shared, &[])?;
+    p.add(Installation::Stable(&game, None))?;
+    p.refresh_beatmaps()?;
+    let path = p.database().to_path_buf();
+    drop(p);
+    let db = rusqlite::Connection::open(path)?;
+    db.execute(
+        "ATTACH DATABASE ?1 AS published",
+        [shared.join("beatmaps-v1.sqlite").to_str().ok_or("path")?],
+    )?;
+    db.execute_batch("PRAGMA main.user_version=2;
+        DELETE FROM main.metadata WHERE key='suite_base';
+        INSERT INTO main.beatmap_files(stamp,data,present) SELECT stamp,data,present FROM published.beatmap_files;
+        CREATE TRIGGER interrupt BEFORE DELETE ON main.beatmap_files BEGIN SELECT RAISE(ABORT,'interrupted'); END;")?;
+    assert!(Profile::open_suite(&shared, &[]).is_err());
+    let rows = || {
+        db.query_row("SELECT count(*) FROM main.beatmap_files", [], |r| {
+            r.get::<_, i64>(0)
+        })
+    };
+    assert_eq!(rows()?, 1);
+    db.execute_batch("DROP TRIGGER interrupt")?;
+    let recovered = Profile::open_suite(&shared, &[])?;
+    assert_eq!(rows()?, 0);
+    recovered.refresh_beatmaps()?;
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM published.beatmap_files", [], |r| r
+            .get::<_, i64>(0))?,
+        1
+    );
     Ok(())
 }

@@ -81,7 +81,9 @@ impl Profile {
         self.check_folders()?;
         let db = self.read_published(false)?;
         let roots = crate::maps::media_roots(&db)?;
-        let shared = db.table_exists(None, "catalog_revisions").unwrap_or(false);
+        let shared = db
+            .table_exists(Some("main"), "catalog_revisions")
+            .unwrap_or(false);
         let enabled = shared && db.table_exists(None, "catalog_details").unwrap_or(false);
         let mut output = Vec::with_capacity(hashes.len());
         let mut additions = Vec::new();
@@ -341,6 +343,20 @@ fn perfect(attrs: DifficultyAttributes) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stored_card_round_trips_exact_stats() -> rusqlite::Result<()> {
+        let mut db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE catalog_revisions(hash TEXT); INSERT INTO catalog_revisions VALUES('map')")?;
+        let mut item = inspect(b"osu file format v14\n[Difficulty]\nCircleSize:4\n").unwrap();
+        for i in 1..100 {
+            item.stars = Some(f64::from(i) / 7.0);
+            item.ss_pp = Some(100.0 / f64::from(i));
+            save(&mut db, &[("map".into(), [1; 32], item)])?;
+            assert_eq!(cached(&db, "map", None), Some(([1; 32], item)));
+        }
+        Ok(())
+    }
 
     const TIMING: &str = "0,500,4,0,0,100,1,0\n250,-20,4,0,0,100,0,0\n1000,375,4,0,0,100,1,0";
 

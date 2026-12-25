@@ -5,6 +5,7 @@ use crate::{Error, Profile, collections, maps, music, sources};
 mod atlas;
 mod details;
 mod identity;
+pub(crate) mod overlay;
 pub use atlas::{AtlasFilter, DifficultySet};
 pub use details::BeatmapDetails;
 mod query;
@@ -170,7 +171,9 @@ impl Profile {
     pub(super) fn read_published(&self, include_private: bool) -> Result<Connection, Error> {
         let local = self.music_reader()?;
         local.execute_batch("BEGIN").map_err(collections::sql)?;
-        if include_private && (self.shared_folders.is_none() || has_private_roots(&local)?) {
+        if overlay::detached(&local)?
+            || (include_private && (self.shared_folders.is_none() || has_private_roots(&local)?))
+        {
             return Ok(local);
         }
         let path = checked_path(self.catalog_home()?)?;
@@ -225,7 +228,7 @@ impl Profile {
         let tx = local.transaction().map_err(collections::sql)?;
         tx.execute_batch(
             "
-            INSERT INTO beatmap_files(stamp,data,present) SELECT stamp,data,present FROM shared_index.beatmap_files;
+            INSERT INTO main.beatmap_files(stamp,data,present) SELECT stamp,data,present FROM shared_index.beatmap_files;
             INSERT OR IGNORE INTO verified_revisions SELECT * FROM shared_index.verified_revisions;
             INSERT OR REPLACE INTO beatmap_changes SELECT DISTINCT hash,1 FROM beatmap_files;
             INSERT INTO metadata VALUES('map_index_generation','1');
@@ -257,6 +260,7 @@ impl Profile {
             [self.database().to_str().ok_or(Error::Unmanaged)?],
         )
         .map_err(collections::sql)?;
+        overlay::staging(&db)?;
         let tx = db.transaction().map_err(collections::sql)?;
         // Acquire the main DB writer before establishing a read snapshot.
         // BEGIN IMMEDIATE would also lock the attached private score DB.
@@ -279,7 +283,8 @@ impl Profile {
                 || !tx
                     .table_exists(None, "catalog_sets")
                     .map_err(collections::sql)?;
-            if !same || upgrade || commit.as_ref() != Some(&identity) {
+            if !same || upgrade || overlay::detached(&local)? || commit.as_ref() != Some(&identity)
+            {
                 let private = has_private_roots(&local)?;
                 if !same || upgrade || private || !same_inventory(&tx)? {
                     publish_maps(&tx, &folders)?;
@@ -321,6 +326,9 @@ impl Profile {
         )
         .map_err(collections::sql)?;
         tx.commit().map_err(collections::sql)?;
+        if !only_collections {
+            overlay::compact(&mut db, false)?;
+        }
         if published_maps && db.table_exists(None, "catalog_details").unwrap_or(false) {
             // Optional cache maintenance must never roll back publication.
             let _ = db.execute(
@@ -353,11 +361,11 @@ fn same_inventory(tx: &Connection) -> Result<bool, Error> {
         "SELECT (SELECT data FROM main.metadata WHERE key='music_revision') IS
                     (SELECT data FROM staging.metadata WHERE key='music_revision')
             AND (SELECT count(*) FROM main.beatmap_files) =
-                (SELECT count(*) FROM staging.beatmap_files WHERE present=1)
+                (SELECT count(*) FROM staged_files WHERE present=1)
             AND NOT EXISTS(SELECT 1 FROM main.beatmap_files b
-                LEFT JOIN staging.beatmap_files s ON s.path=b.path
-                WHERE s.path IS NULL OR s.present=0 OR b.hash<>s.hash
-                    OR b.root<>s.root OR b.stamp<>s.stamp OR b.data<>s.data)",
+                WHERE NOT EXISTS(SELECT 1 FROM staged_files s WHERE s.path=b.path
+                    AND s.present=1 AND b.hash=s.hash AND b.root=s.root
+                    AND b.stamp=s.stamp AND b.data=s.data))",
         [],
         |row| row.get(0),
     )
@@ -398,8 +406,8 @@ fn publish_maps(tx: &Connection, folders: &[crate::GameSource]) -> Result<(), Er
     tx.execute_batch(
         "
         DELETE FROM beatmap_files WHERE root NOT IN (SELECT root FROM catalog_roots)
-            OR NOT EXISTS(SELECT 1 FROM staging.beatmap_files s WHERE s.path=beatmap_files.path AND s.root=beatmap_files.root AND s.present=1);
-        INSERT INTO beatmap_files SELECT b.path,b.root,b.stamp,b.hash,b.data,1 FROM staging.beatmap_files b
+            OR NOT EXISTS(SELECT 1 FROM staged_files s WHERE s.path=beatmap_files.path AND s.root=beatmap_files.root AND s.present=1);
+        INSERT INTO beatmap_files SELECT b.path,b.root,b.stamp,b.hash,b.data,1 FROM staged_files b
           WHERE b.present=1 AND b.root IN (SELECT root FROM catalog_roots)
           ON CONFLICT(path) DO UPDATE SET stamp=excluded.stamp,hash=excluded.hash,data=excluded.data,present=1
           WHERE beatmap_files.hash<>excluded.hash OR beatmap_files.stamp<>excluded.stamp OR beatmap_files.data<>excluded.data OR beatmap_files.present<>1;

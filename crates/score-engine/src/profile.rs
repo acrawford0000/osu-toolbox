@@ -385,8 +385,12 @@ impl Profile {
         }
         // Neither a no-op check nor a game focus event should interrupt a
         // calculator, reserve the catalog, or create a recovery checkpoint.
-        let initialized = sources::checked_value(&c, "music_revision")?.is_some();
-        if matches!(mode, Scan::Automatic) && folders.iter().all(|s| scan::current(&c, s)) {
+        let detached = crate::catalog::overlay::detached(&c)?;
+        let initialized = !detached && sources::checked_value(&c, "music_revision")?.is_some();
+        if !detached
+            && matches!(mode, Scan::Automatic)
+            && folders.iter().all(|s| scan::current(&c, s))
+        {
             return Ok(Report {
                 completed: folders.len(),
                 skipped_folders: folders.len(),

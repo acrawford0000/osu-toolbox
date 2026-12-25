@@ -213,6 +213,7 @@ impl Controller {
         reader
             .busy_timeout(Duration::from_secs(20))
             .map_err(|e| e.to_string())?;
+        crate::catalog::overlay::attach(&reader, path)?;
         let roots = maps::media_roots(&reader)?;
         let lazer_roots = configured_lazer_roots(&reader)?;
         loop {
