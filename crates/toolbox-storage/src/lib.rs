@@ -28,6 +28,7 @@ fn root(home: &Path, development: bool) -> PathBuf {
                         | "dev.acrawford.osu-toolbox.beatmap-explorer"
                         | "dev.acrawford.osu-toolbox.replay-viewer"
                         | "dev.acrawford.osu-toolbox.skin-studio"
+                        | "dev.acrawford.osu-toolbox.score-downloader"
                 ) =>
         {
             home.with_file_name(if development {
@@ -82,6 +83,7 @@ mod tests {
             "dev.acrawford.osu-toolbox.beatmap-explorer",
             "dev.acrawford.osu-toolbox.replay-viewer",
             "dev.acrawford.osu-toolbox.skin-studio",
+            "dev.acrawford.osu-toolbox.score-downloader",
         ] {
             assert_eq!(root(&home.join(id), false), suite);
             assert!(prior_homes(&root(&home.join(id), true)).is_empty());
