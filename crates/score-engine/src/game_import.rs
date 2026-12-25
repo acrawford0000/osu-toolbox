@@ -1,7 +1,8 @@
 //! Import original public recordings only. The game owns its Realm and file store.
 use crate::{Client, Profile, replay_actions};
+#[cfg(windows)]
+use std::fs;
 use std::{
-    fs,
     io::Write,
     path::{Path, PathBuf},
 };
