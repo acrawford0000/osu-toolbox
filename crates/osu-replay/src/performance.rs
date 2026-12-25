@@ -133,6 +133,13 @@ pub fn live_performance(
     let mut previous = 0;
     let mut prefix = None;
     let modern_holds = map.mode == GameMode::Mania && progress.lazer;
+    // Different mania lanes can be judged out of chart order. A short hold
+    // can finish before an earlier tap expires, even within a single chord.
+    let holds = if modern_holds {
+        map.hit_objects.iter().filter(|o| o.is_hold_note()).count()
+    } else {
+        0
+    };
     for sample in &progress.samples {
         if cancelled() {
             return Err(Error::Cancelled);
@@ -203,7 +210,7 @@ pub fn live_performance(
             // rosu-pp otherwise fills unjudged hold tails with perfect hits.
             DifficultyAttributes::Mania(a) if modern_holds => {
                 let releases = hits - sample.passed;
-                if releases > a.n_hold_notes {
+                if releases as usize > holds {
                     return Err(Error::Invalid);
                 }
                 a.n_hold_notes = releases;
@@ -462,6 +469,17 @@ mod tests {
             .calculate()
             .pp();
         assert!((pp[1] - expected).abs() < 1e-6, "{} vs {expected}", pp[1]);
+    }
+
+    #[test]
+    fn a_short_mania_hold_can_finish_before_an_earlier_tap_is_judged() {
+        let (chart, mut input) = fixture(3, true);
+        let chart = chart.replace("192,192,1200,1,0", "192,192,1001,128,0,1031:0:0:0:0:");
+        input.samples[0].grades[3] += 1;
+        input.samples[1].grades[3] += 1;
+        let pp = live_performance(chart.as_bytes(), &input, || false)
+            .expect("a hold in another lane was judged first");
+        assert_eq!(pp.len(), 2);
     }
 
     #[test]
