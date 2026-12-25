@@ -11,7 +11,7 @@ on:
         description: Packages to build
         type: choice
         default: all
-        options: [all, macos, linux-x64, macos-arm64, macos-x64]
+        options: [all, macos, linux-x64, macos-x64]
 
 permissions:
   contents: read
@@ -25,7 +25,6 @@ jobs:
       matrix:
         include:
           - { runner: ubuntu-22.04, platform: linux-x64 }
-          - { runner: macos-15, platform: macos-arm64 }
           - { runner: macos-15-intel, platform: macos-x64 }
     env:
       PLATFORM: ${{ matrix.platform }}
@@ -83,9 +82,7 @@ jobs:
         run: |
           pnpm --filter @osu-toolbox/toolbox tauri build --ci --bundles app --config "$PWD/bundle.json"
           app="target/release/bundle/macos/osu! Toolbox.app"
-          arch=arm64
-          if [[ "$PLATFORM" == macos-x64 ]]; then arch=x86_64; fi
-          lipo "$app/Contents/MacOS/osu-toolbox" -verify_arch "$arch"
+          lipo "$app/Contents/MacOS/osu-toolbox" -verify_arch x86_64
           test -s "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
           codesign --verify --deep --strict --verbose "$app"
           ditto -c -k --sequesterRsrc --keepParent "$app" "packages-out/$PREFIX.zip"

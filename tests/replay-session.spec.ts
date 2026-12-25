@@ -282,17 +282,19 @@ for (const [host, url] of [
       await expect(right).toHaveCount(0);
       const panel = button(grid, 'Move A inputs');
       const other = button(grid, 'Move B inputs');
-      const before = (await other.boundingBox())!;
+      const before = await anchor(other);
       await panel.hover();
       await grid.mouse.down();
       await grid.mouse.move(750, 430, { steps: 4 });
       await grid.mouse.up();
       await expect.poll(async () => (await panel.boundingBox())?.x).toBeGreaterThan(450);
-      expect((await other.boundingBox())!.x).toBeCloseTo(before.x);
+      await expect
+        .poll(async () => (await anchor(other)).every((v, i) => Math.abs(v - before[i]!) < 0.01))
+        .toBe(true);
       // Anchors are relative to the game views, excluding any letterboxing.
-      async function anchor() {
+      async function anchor(control = panel) {
         const field = (await grid.getByRole('group', { name: 'Game views' }).boundingBox())!;
-        const box = (await panel.boundingBox())!;
+        const box = (await control.locator('../..').boundingBox())!;
         return [
           (box.x - field.x) / (field.width - box.width),
           (box.y - field.y) / (field.height - box.height),

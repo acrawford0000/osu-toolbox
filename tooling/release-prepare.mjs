@@ -7,7 +7,6 @@ import { git, main, read } from './work-files.mjs';
 const formats = {
   'windows-x64': ['-portable.zip', '-setup.exe'],
   'linux-x64': ['.deb', '.AppImage'],
-  'macos-arm64': ['.zip', '.dmg'],
   'macos-x64': ['.zip', '.dmg'],
 };
 

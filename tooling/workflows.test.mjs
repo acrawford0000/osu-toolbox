@@ -52,7 +52,8 @@ test('cleanup targets only old managed outputs', (t) => {
 });
 test('release inventory checks content, duplicate entries and unsupported platforms', async (t) => {
   const dir = temp(t);
-  assert.equal(inventory('1.0.0', 'all').length, 8);
+  assert.equal(inventory('1.0.0', 'all').length, 6);
+  assert.throws(() => inventory('1.0.0', 'macos-arm64'));
   assert.throws(() => inventory('1.0.0', 'bsd'));
   const file = inventory('1.0.0', 'windows-x64')[0];
   const line = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  ' + file + '\n';

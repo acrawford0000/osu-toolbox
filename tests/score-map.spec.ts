@@ -439,6 +439,10 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await expect(zoom).not.toHaveText('100%');
     await canvas.press('Home');
     await expect(zoom).toHaveText('100%');
+    await expect(page.getByRole('article')).toContainText('308.4');
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    // Let ResizeObserver settle the fitted view before recording a dot in a tight cluster.
+    await canvas.click({ trial: true });
     const box = (await canvas.boundingBox())!;
     const dot = (await marker.boundingBox())!;
     await canvas.press('ArrowRight');
