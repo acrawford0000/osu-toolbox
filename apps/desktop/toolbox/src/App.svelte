@@ -31,6 +31,7 @@
   import type { InstalledSkin } from '@osu-toolbox/module-replay-viewer/desktop';
   import {
     library,
+    playstyle,
     music,
     verifier,
     explorer,
@@ -42,6 +43,7 @@
   import BeatmapExplorer from '@osu-toolbox/module-beatmap-explorer';
   import CollectionManager from '@osu-toolbox/module-collection-manager';
   import MapsetVerifier from '@osu-toolbox/module-mapset-verifier';
+  import PlaystyleAnalyzer from '@osu-toolbox/module-playstyle-analyzer';
   import Chart from '@osu-toolbox/module-chart';
   import type { NearbyAward } from '@osu-toolbox/module-score-explorer/model';
   import ScoreExplorer from '@osu-toolbox/module-score-explorer';
@@ -310,6 +312,12 @@
       location.hash = '#replay-viewer';
     }}
     visible={hash === '#collection-manager'}
+    backToToolbox="#tools"
+  />
+  <PlaystyleAnalyzer
+    desktop={playstyle}
+    {watchReplay}
+    visible={hash === '#playstyle-analyzer'}
     backToToolbox="#tools"
   />
   <Chart {chart} visible={hash === '#chart'} backToToolbox="#tools" />

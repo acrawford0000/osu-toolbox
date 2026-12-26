@@ -26,7 +26,8 @@
     "@osu-toolbox/module-tournament-client": "workspace:*",
     "@osu-toolbox/module-medal-browser": "workspace:*",
     "@osu-toolbox/module-score-downloader": "workspace:*",
-    "@osu-toolbox/module-replay-manager": "workspace:*"
+    "@osu-toolbox/module-replay-manager": "workspace:*",
+    "@osu-toolbox/module-playstyle-analyzer": "workspace:*"
   },
   "devDependencies": {
     "vite": "catalog:",

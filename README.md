@@ -20,6 +20,7 @@ Choose a [Home screen layout](docs/toolbox.md) in **Global Settings**. The carou
 
 | App                                                         | What you can do                                                                                                                             |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Playstyle Analyzer](docs/playstyle-analyzer.md)            | Inspect skills and supporting scores, check jump aim and compare confirmed tablet periods offline.                                          |
 | [Score Explorer](docs/score-explorer.md)                    | Filter plays by player, mode or collection. Find scores worth retrying, compare players and explore your plays on the Score Map.            |
 | [Tournament Client](docs/tournament-client.md)              | Run a best-of match offline and show a linked scoreboard in a separate capture window.                                                      |
 | [Medal Browser](docs/medal-browser.md)                      | Search medal hints, check earned dates and browse saved player progress offline.                                                            |

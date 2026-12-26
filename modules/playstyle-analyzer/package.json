@@ -1,0 +1,14 @@
+{
+  "name": "@osu-toolbox/module-playstyle-analyzer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/Program.svelte",
+  "dependencies": {
+    "@osu-toolbox/ui": "workspace:*",
+    "svelte": "catalog:",
+    "@osu-toolbox/api-bridge": "workspace:*",
+    "@osu-toolbox/score-queries": "workspace:*",
+    "@osu-toolbox/module-replay-viewer": "workspace:*"
+  }
+}

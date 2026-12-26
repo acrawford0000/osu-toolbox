@@ -3298,6 +3298,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "osu-toolbox-playstyle-analyzer"
+version = "0.1.0"
+dependencies = [
+ "api-bridge",
+ "score-bridge",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+]
+
+[[package]]
 name = "osu-toolbox-replay-manager"
 version = "0.1.0"
 dependencies = [

@@ -33,6 +33,7 @@ fn root(home: &Path, development: bool) -> PathBuf {
                         | "dev.acrawford.osu-toolbox.tournament-client"
                         | "dev.acrawford.osu-toolbox.skin-studio"
                         | "dev.acrawford.osu-toolbox.medal-browser"
+                        | "dev.acrawford.osu-toolbox.playstyle-analyzer"
                         | "dev.acrawford.osu-toolbox.score-downloader"
                 ) =>
         {
@@ -93,6 +94,7 @@ mod tests {
             "dev.acrawford.osu-toolbox.tournament-client",
             "dev.acrawford.osu-toolbox.skin-studio",
             "dev.acrawford.osu-toolbox.medal-browser",
+            "dev.acrawford.osu-toolbox.playstyle-analyzer",
             "dev.acrawford.osu-toolbox.score-downloader",
         ] {
             assert_eq!(root(&home.join(id), false), suite);
