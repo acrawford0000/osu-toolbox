@@ -21,7 +21,7 @@ Use `CollectionPicker` for grouped game and Toolbox filters. Supply the existing
 
 Use `LibrarySearch` for collection-aware searches in music, beatmaps and recordings. Pass the shared collection list and bind the selected ID. The optional `controls` snippet adds client and mode between the search and collection. Keep collection revisions and paging in the caller. Use `collectionChoices` for the same duplicate-name labels in specialized controls.
 
-Use `SearchPicker` for a long, locally available list where only one value can be applied. Pass the stable ID in `value`, a readable `label` and optional searchable `detail` on each option. Its `SearchField` filters all words using `matchWords`. Escape preserves the selection. Arrow keys navigate and Enter selects. Short, fixed lists continue to use `Select`.
+Use `SearchPicker` for a long, locally available list where only one value can be applied. Pass the stable ID in `value`, a readable `label` and optional searchable `detail` on each option. Its `SearchField` filters all words using `matchWords`. Escape preserves the selection. Arrow keys navigate and Enter selects. **Show more** focuses the first newly revealed choice. Escape and selection both return focus to the trigger. Short, fixed lists continue to use `Select`.
 
 Use `SearchField` for one-line searches in libraries, pickers and comparison panes. It uses `Field` and adds a clear button that returns focus. Enable `quick` for the one active search destination that owns the slash shortcut. Keep the query on the left, filters on the right and pagination below results. Search timing, cancellation and filters belong to the app.
 
@@ -120,7 +120,7 @@ Use the shared `AudioPlayer` with the per-window `playback` controller. The cont
 
 Use `Layout kind="field-action"` for a labeled field with a bottom-aligned action such as Refresh collections.
 
-Use `Modal` when many existing triggers share one controlled, scrollable detail view. Keep the original results mounted, return focus to the opener and support Escape. Use `Dialog` for a confirmation or a single dedicated trigger. Use `Layout kind="inset"` for modal forms, notices and actions. The sticky header provides its own spacing. Check alignment at both edges, including the bottom action row, in narrow and wide windows. See the History showcase.
+Use `Modal` when many existing triggers share one controlled, scrollable detail view. Keep the original results mounted, return focus to the opener and support Escape. Use `Dialog` for a confirmation or a single dedicated trigger. Shared dialogs fade in unless reduced motion is enabled. Closing is immediate so keyboard focus can return to the opener. Use `Layout kind="inset"` for modal forms, notices and actions. The sticky header provides its own spacing. Check alignment at both edges, including the bottom action row, in narrow and wide windows. See the History showcase.
 
 Use `EventTimeline` for elapsed milliseconds in an ordered recording. Supply sorted events, selection and a keyboard-accessible list alongside it. Dense locations form buttons that cycle through nearby events. Use `MediaCover` with size `banner` for selected media and actions. The responsive `Layout` variants `inspector`, `details`, `review`, `item`, `selected` and `search` place evidence beside a list, group review actions and stack content in compact windows.
 

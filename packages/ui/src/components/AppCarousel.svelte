@@ -170,6 +170,8 @@
     if (event.key === 'Escape' && query) {
       event.preventDefault();
       query = '';
+      // The clear button disappears along with the query.
+      if (search?.parentElement?.contains(target)) search.focus();
       return;
     }
     if (!active) return;
@@ -233,6 +235,16 @@
       node.removeEventListener('wheel', turn);
     };
   }
+  async function toggleFavorite(event: MouseEvent) {
+    if (!active) return;
+    const removingRow = favoritesOnly && pinned;
+    onfavorites(pinned ? favorites.filter((id) => id !== active.id) : [...favorites, active.id]);
+    if (!removingRow || event.detail) return;
+    await tick();
+    if (active) await select(index, true);
+    else search?.focus();
+  }
+
   function clear() {
     query = '';
     favoritesOnly = false;
@@ -301,7 +313,7 @@
             <div class={['track', { selected }]}>
               <Button
                 variant="ghost"
-                class="min-w-0 h-full flex-1 justify-start text-left bg-transparent hover:bg-transparent px-3 sm:px-5 gap-3 focus-visible:ring-inset"
+                class="min-w-0 h-full flex-1 justify-start text-left bg-transparent hover:bg-transparent px-3 sm:px-5 gap-3 focus-visible:-outline-offset-4"
                 aria-label={'Preview ' + app.title}
                 aria-pressed={selected}
                 tabindex={selected ? 0 : -1}
@@ -323,6 +335,7 @@
                 aria-label={'Open ' + app.title}
                 title={'Open ' + app.title}
                 data-home-app={app.id}
+                tabindex={selected ? 0 : -1}
                 onfocus={(event) => {
                   if (event.currentTarget.matches(':focus-visible')) void select(i);
                 }}
@@ -414,10 +427,7 @@
           aria-pressed={pinned}
           title={pinned ? 'Remove from favorites' : 'Add to favorites'}
           class="size-12 aria-pressed:text-primary"
-          onclick={() =>
-            onfavorites(
-              pinned ? favorites.filter((id) => id !== active.id) : [...favorites, active.id],
-            )}
+          onclick={toggleFavorite}
         >
           <Icon name="Star" size={20} />
         </Button>

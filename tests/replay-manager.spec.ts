@@ -440,6 +440,60 @@ for (const [host, url] of Object.entries(hosts)) {
     await button(page, 'Remove entries').click();
     await expect(page.getByText('This list is empty')).toBeVisible();
   });
+  test(host + ' keeps keyboard focus through destination list expansion', async ({ page }) => {
+    await page.addInitScript(() => {
+      sessionStorage.lists = JSON.stringify({
+        revision: '1',
+        lists: Array.from({ length: 48 }, (_, i) => ({
+          id: String(i + 1),
+          name: 'Practice ' + (i + 1),
+          keys: [],
+        })),
+      });
+    });
+    await start(page, url);
+    await button(page, 'Select page').press('Space');
+    const picker = button(page, 'Destination list');
+    await button(page, 'Clear selection').press('Tab');
+    await expect(picker).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('searchbox', { name: 'Find list' })).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(button(page, 'Show more (1 left)')).toBeFocused();
+    await page.keyboard.press('Enter');
+    const last = page.getByRole('dialog').getByRole('button', { name: /^Practice 48/ });
+    await expect(last).toBeFocused();
+    await expect(last).toBeInViewport();
+    await page.keyboard.press('Enter');
+    await expect(picker).toBeFocused();
+    await expect(picker).toHaveAccessibleDescription('Practice 48');
+    await page.keyboard.press('Tab');
+    await expect(button(page, 'Add to list')).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(picker).toBeFocused();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    await expect(picker).toBeFocused();
+    await expect(picker).toHaveAccessibleDescription('Practice 48');
+  });
+  test(host + ' returns focus through nested dialogs in the compact shell', async ({ page }) => {
+    await start(page, url);
+    await page.setViewportSize({ width: 640, height: 800 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const navigation = button(page, 'Open navigation');
+    await navigation.press('Enter');
+    const theme = button(page, /^Change theme,/);
+    await theme.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Choose a theme' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).not.toHaveCSS('animation-name', 'none');
+    await page.keyboard.press('Shift+Tab');
+    await expect(dialog.locator(':focus')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(theme).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(navigation).toBeFocused();
+  });
   test(host + ' handles long destinations in a narrow window', async ({ page }) => {
     await start(page, url);
     const long = 'W'.repeat(64);
