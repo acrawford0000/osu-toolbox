@@ -1,4 +1,5 @@
 import { clamp, position, type Scene, type Frame } from './view.ts';
+import type { dotLayer } from './gpu.ts';
 import { detailLayer } from './detail.ts';
 
 type Ctx = CanvasRenderingContext2D;
@@ -45,7 +46,7 @@ export function labelCandidates(scene: Scene, view: Frame): number[] {
   );
 }
 
-export function painter(scene: Scene) {
+export function painter(scene: Scene, gpu?: ReturnType<typeof dotLayer>) {
   const { data, counts, matches, visit } = scene;
   const coast = data.coast ? new Path2D(data.coast) : undefined;
   const paths = data.districts.map((d) => new Path2D(d.path));
@@ -96,7 +97,8 @@ export function painter(scene: Scene) {
     ctx.restore();
     // Each dot is drawn exactly once. Batch by palette and brightness to
     // avoid per-play style changes and allocation of individual UI nodes.
-    const pathsByTone = Array.from({ length: tones * 3 }, () => new Path2D());
+    const batches = Array.from({ length: tones * 3 }, (): number[] => []);
+    let count = 0;
     const radius = clamp((scale <= 2 ? 1.28 : 1) * Math.sqrt(scale) * density, 0.62, 5);
     const edge = radius * 1.16;
     visit(
@@ -108,18 +110,29 @@ export function painter(scene: Scene) {
         const x = left + data.x[i]! * scale,
           y = top + data.y[i]! * scale;
         if (x < -edge || x > w + edge || y < -edge || y > h + edge) return;
-        const tier = (Math.imul(i, 2654435761) >>> 16) % 3,
-          r = radius * (0.76 + tier * 0.2);
-        const p = pathsByTone[data.tone[i]! + tier * tones]!;
-        p.moveTo(x + r, y);
-        p.arc(x, y, r, 0, Math.PI * 2);
+        const tier = (Math.imul(i, 2654435761) >>> 16) % 3;
+        batches[data.tone[i]! + tier * tones]!.push(x, y);
+        count++;
       },
     );
-    for (let j = 0; j < pathsByTone.length; j++) {
+    const opacity = (j: number) =>
+      Math.min(1, 0.4 + Math.floor(j / tones) * 0.24 + (density - 1) * 0.12);
+    if (options.willReadFrequently && gpu?.draw(ctx, w, h, radius, count, batches, dots, opacity))
+      return;
+    batches.forEach((coords, j) => {
+      if (!coords.length) return;
+      const p = new Path2D();
+      const r = radius * (0.76 + Math.floor(j / tones) * 0.2);
+      for (let i = 0; i < coords.length; i += 2) {
+        const x = coords[i]!,
+          y = coords[i + 1]!;
+        p.moveTo(x + r, y);
+        p.arc(x, y, r, 0, Math.PI * 2);
+      }
       ctx.fillStyle = dots[j % tones]!;
-      ctx.globalAlpha = Math.min(1, 0.4 + Math.floor(j / tones) * 0.24 + (density - 1) * 0.12);
-      ctx.fill(pathsByTone[j]!);
-    }
+      ctx.globalAlpha = opacity(j);
+      ctx.fill(p);
+    });
     ctx.globalAlpha = 1;
   }
 
