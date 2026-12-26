@@ -692,7 +692,19 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await expect(button(page, 'Add Westbound')).toHaveCount(0);
     await page.setViewportSize({ width: 920, height: 540 });
     const browseTop = 640;
-    await page.evaluate((top) => window.scrollTo(0, top), browseTop);
+    await page.evaluate((top) => {
+      // Reproduce Back before the browser dispatches the next frame's scroll event.
+      const holdScroll = (event: Event) => event.stopImmediatePropagation();
+      window.addEventListener('scroll', holdScroll, true);
+      window.addEventListener(
+        'popstate',
+        () => window.removeEventListener('scroll', holdScroll, true),
+        {
+          once: true,
+        },
+      );
+      window.scrollTo(0, top);
+    }, browseTop);
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(browseTop);
     await page.goBack();
     await expect(button(page, 'Add beatmap')).toBeVisible();

@@ -42,10 +42,9 @@
   let back = previous.focus || previous.y ? { id: previous.focus, y: previous.y } : undefined;
   let searchInput = $state<HTMLInputElement | null>(null);
   $effect(() => {
-    let y = 0,
-      focus = '';
+    let focus = '';
     function remember() {
-      y = window.scrollY;
+      s.browser.y = window.scrollY;
     }
     function rememberFocus(e: FocusEvent) {
       if (e.target instanceof HTMLElement)
@@ -65,7 +64,7 @@
         page,
         size,
         selected,
-        y,
+        y: s.browser.y,
         focus,
       };
     };
