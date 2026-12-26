@@ -2,9 +2,7 @@
 
 use super::{Files, assets, installed, is_archive};
 use crate::managed::viewer::drops::{SkinInput, check_parent, studio_input};
-use crate::managed::{
-    LOCAL_ONLY, PICKER_BUSY, Reply, STORAGE, archive, blocking, folders, safe_error,
-};
+use crate::managed::{LOCAL_ONLY, PICKER_BUSY, Reply, archive, blocking, export, folders};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 use std::{
@@ -15,7 +13,7 @@ use std::{
     sync::Mutex,
     time::SystemTime,
 };
-use tauri::{Manager, Window};
+use tauri::Window;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 pub(super) const BAD: &str =
@@ -36,7 +34,7 @@ pub(in crate::managed) const MAX_SELECTION: usize = 128;
 const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "wav", "mp3", "ogg"];
 static READING: Mutex<()> = Mutex::new(());
 
-pub(super) fn asset_name(name: &str) -> Reply<String> {
+pub(in crate::managed) fn asset_name(name: &str) -> Reply<String> {
     if name.len() > 1024 || name.chars().any(char::is_control) {
         return Err(UNSAFE);
     }
@@ -441,19 +439,6 @@ fn encode_archive(writer: impl Write + Seek, files: &Files) -> Reply<()> {
     Ok(())
 }
 
-fn within(dir: &Path, root: &Path) -> bool {
-    dir.starts_with(root)
-        || root
-            .canonicalize()
-            .is_ok_and(|resolved| dir.starts_with(resolved))
-        || same_file::Handle::from_path(root).is_ok_and(|protected| {
-            dir.ancestors().any(|parent| {
-                osu_media::matches_directory(root, parent)
-                    || same_file::Handle::from_path(parent).is_ok_and(|actual| actual == protected)
-            })
-        })
-}
-
 #[derive(PartialEq, Eq)]
 struct Stamp {
     length: u64,
@@ -491,13 +476,7 @@ fn save(window: &Window, mut path: PathBuf, files: &Files, protected: &[PathBuf]
     }
     let directory = path.parent().ok_or(LOCAL_ONLY)?;
     let directory = osu_media::selected_directory(directory).map_err(|_| OUTPUT)?;
-    if protected.iter().any(|root| within(&directory, root))
-        || directory.ancestors().any(|path| {
-            ["osu!.db", "scores.db", "client.realm"]
-                .iter()
-                .any(|name| path.join(name).is_file())
-        })
-    {
+    if export::restricted(&directory, protected) {
         return Err(OUTPUT);
     }
     let destination = directory.join(name);
@@ -567,14 +546,7 @@ pub async fn studio_export(window: Window, name: String, files: Files) -> Reply<
         else {
             return Ok(false);
         };
-        let mut protected = Vec::new();
-        let home = window.path().app_local_data_dir().map_err(|_| STORAGE)?;
-        protected.push(toolbox_storage::shared_home(&home));
-        protected.push(home);
-        for source in registry.sources().map_err(safe_error(STORAGE))? {
-            protected.push(source.root.into());
-            protected.extend(source.songs.into_iter().map(PathBuf::from));
-        }
+        let protected = export::protected(registry, window)?;
         save(
             window,
             selection.into_path().map_err(|_| LOCAL_ONLY)?,
@@ -587,6 +559,7 @@ pub async fn studio_export(window: Window, name: String, files: Files) -> Reply<
 
 #[cfg(test)]
 mod tests {
+    use super::export::within;
     use super::*;
 
     #[test]

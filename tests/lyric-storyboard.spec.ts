@@ -66,6 +66,87 @@ for (const [host, port] of Object.entries({
 })) {
   const url = 'http://127.0.0.1:' + port + '/';
   const embedded = host === 'toolbox';
+  test(
+    host + ' handles native Save As cancellation, error and retry without downloads',
+    async ({ page }) => {
+      const packets: Buffer[] = [];
+      const downloads: string[] = [];
+      page.on('download', (d) => downloads.push(d.suggestedFilename()));
+      let complete: ((ok: boolean) => void) | undefined;
+      await page.exposeFunction('testNativeSave', async (encoded: string) => {
+        packets.push(Buffer.from(encoded, 'base64'));
+        if (packets.length % 3 === 1) return false;
+        if (packets.length % 3 === 2) throw Error('private destination');
+        return new Promise<boolean>((resolve) => {
+          complete = resolve;
+        });
+      });
+      await page.addInitScript(() => {
+        Object.assign(window, {
+          isTauri: true,
+          __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
+          __TAURI_INTERNALS__: {
+            transformCallback: () => 1,
+            unregisterCallback() {},
+            async invoke(command: string, args: Uint8Array) {
+              if (command === 'storyboard_save') {
+                if (!(args instanceof Uint8Array)) throw Error('Expected binary IPC');
+                return (
+                  window as unknown as { testNativeSave: (encoded: string) => Promise<boolean> }
+                ).testNativeSave(btoa(String.fromCharCode(...args)));
+              }
+              if (command === 'plugin:event|listen') return 1;
+              if (['score_sources', 'music_collections', 'viewer_attempts'].includes(command))
+                return [];
+              return null;
+            },
+          },
+        });
+      });
+      await page.goto(url + (embedded ? '#lyric-storyboard' : ''));
+      const source = page.getByLabel('Paste LRC or SRT');
+      await source.fill(lrc);
+      for (const kind of ['project', 'ZIP']) {
+        const button = page.getByRole('button', { name: 'Save ' + kind, exact: true });
+        await button.press('Enter');
+        await expect(page.getByText('Save cancelled.')).toBeVisible();
+        await expect(button).toBeFocused();
+        await button.click();
+        await expect(page.getByText(/Save failed/)).toBeVisible();
+        await expect(page.getByText(/private destination/)).toHaveCount(0);
+        await button.click();
+        const busy = page.getByRole('button', { name: 'Saving ' + kind + '…' });
+        await expect(busy).toBeDisabled();
+        await busy.press('Enter');
+        await expect.poll(() => typeof complete).toBe('function');
+        complete!(true);
+        complete = undefined;
+        await expect(
+          page.getByText(kind === 'ZIP' ? 'Storyboard ZIP saved.' : /Project saved\./),
+        ).toBeVisible();
+        await expect(button).toBeFocused();
+        await expect(source).toHaveValue(lrc.replaceAll('\r', ''));
+      }
+      expect(downloads).toHaveLength(0);
+      expect(packets).toHaveLength(6);
+      expect(JSON.parse(packets[0]!.toString())).toEqual({
+        ...defaults,
+        source: lrc.replaceAll('\r', ''),
+      });
+      const raw = packets[5]!;
+      const boundary = raw.indexOf(10);
+      const [y, cues, sizes] = JSON.parse(raw.subarray(0, boundary).toString());
+      expect(y).toBe(400);
+      expect(cues).toEqual([
+        [1, 1000, 2000, 200],
+        [2, 3000, 5000, 200],
+        [1, 5000, 8000, 200],
+      ]);
+      expect(sizes).toHaveLength(2);
+      expect(raw.length).toBe(boundary + 1 + sizes[0] + sizes[1]);
+      expect(raw.subarray(boundary + 1, boundary + 9).toString('hex')).toBe('89504e470d0a1a0a');
+    },
+  );
   test(host + ' edits, seeks, restores and exports complete assets', async ({ page }) => {
     await page.addInitScript(() =>
       localStorage.setItem('osu-toolbox.home.v1', '{"layout":"cards"}'),

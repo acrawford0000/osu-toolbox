@@ -8,11 +8,14 @@ pub mod copies;
 mod discovery;
 /// Public player scores and native replay exports.
 pub mod downloader;
+mod export;
 /// Native presentation windows and user-initiated color sampling.
 pub mod preview;
 pub mod recordings;
 /// User-selected skin assets for replay playback.
 pub mod skins;
+/// Native lyric project and storyboard Save As.
+pub mod storyboard;
 /// Score-independent verification of a selected stable or lazer mapset.
 pub mod verifier;
 /// Local and explicitly requested online replay playback.

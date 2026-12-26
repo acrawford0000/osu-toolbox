@@ -75,33 +75,46 @@ function event(c: Cue, p: Project, path: string) {
     : [' F,0,' + start + ',' + end + ',1,1'];
   return ['Sprite,Foreground,Centre,"' + path + '",320,' + y(p), ...commands];
 }
+function imagePath(id: number) {
+  return 'sb/lyrics/' + String(id).padStart(4, '0') + '.png';
+}
 export async function archive(
   cues: Cue[],
   p: Project,
   signal: AbortSignal,
   progress: (count: number) => void,
+  native = false,
 ) {
-  const paths = new Map<string, string>();
-  const files: Record<string, Uint8Array> = {};
+  const ids = new Map<string, number>();
+  const images: Uint8Array<ArrayBuffer>[] = [];
+  const timing: number[][] = [];
   const events = ['[Events]'];
   let bytes = 0;
   for (const [i, c] of cues.entries()) {
     signal.throwIfAborted();
-    let path = paths.get(c.text);
-    if (!path) {
-      path = 'sb/lyrics/' + String(paths.size + 1).padStart(4, '0') + '.png';
-      paths.set(c.text, path);
+    let id = ids.get(c.text);
+    if (!id) {
+      id = ids.size + 1;
+      ids.set(c.text, id);
       const canvas = sprite(c, p);
       const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/png'));
       if (!blob) throw Error('Image encoding failed. Try a smaller set of cues.');
       bytes += blob.size;
       if (bytes > 16 * 1024 * 1024) throw Error('Images exceed 16 MiB. Split the project.');
-      files[path] = new Uint8Array(await blob.arrayBuffer());
+      images.push(new Uint8Array(await blob.arrayBuffer()));
     }
-    events.push(...event(c, p, path));
+    if (native) timing.push([id, c.start, c.end, fade(c, p)]);
+    else events.push(...event(c, p, imagePath(id)));
     if (i % 10 === 0) progress(i + 1);
   }
   signal.throwIfAborted();
+  if (native) {
+    // The bridge accepts a numeric manifest followed by the exact PNG bytes.
+    const header = JSON.stringify([y(p), timing, images.map((image) => image.byteLength)]) + '\n';
+    return new Blob([header, ...images]);
+  }
+  const files: Record<string, Uint8Array> = {};
+  images.forEach((image, index) => (files[imagePath(index + 1)] = image));
   files['storyboard.osb'] = strToU8(events.join('\r\n') + '\r\n');
   return new Blob([zipSync(files, { level: 0 }).slice()], { type: 'application/zip' });
 }

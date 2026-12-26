@@ -4258,6 +4258,7 @@ dependencies = [
  "osu-scores",
  "osu-source",
  "osu-stable",
+ "png",
  "rayon",
  "reqwest",
  "rosu-mods",

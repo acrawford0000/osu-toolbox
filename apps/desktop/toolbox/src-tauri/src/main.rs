@@ -94,6 +94,7 @@ fn main() -> tauri::Result<()> {
                 score_bridge::managed::auditor::auditor_page,
                 score_bridge::managed::auditor::auditor_cancel,
                 score_bridge::managed::auditor::auditor_progress,
+                score_bridge::managed::storyboard::storyboard_save,
                 score_bridge::managed::score_sources,
                 score_bridge::managed::score_add_source,
                 score_bridge::managed::score_detect_sources,

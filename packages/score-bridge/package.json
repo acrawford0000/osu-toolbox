@@ -2,7 +2,10 @@
   "name": "@osu-toolbox/score-bridge",
   "private": true,
   "type": "module",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./storyboard": "./src/storyboard.ts"
+  },
   "dependencies": {
     "@osu-toolbox/module-skin-studio": "workspace:*",
     "@osu-toolbox/module-replay-viewer": "workspace:*",

@@ -6,6 +6,7 @@ fn main() -> tauri::Result<()> {
         .plugin(tauri_plugin_dialog::init())
         .manage(score_bridge::managed::Managed::default())
         .invoke_handler(api_bridge::with_connection![
+            score_bridge::managed::storyboard::storyboard_save,
             score_bridge::managed::score_sources,
             score_bridge::managed::score_add_source,
             score_bridge::managed::score_detect_sources,
