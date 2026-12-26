@@ -1,3 +1,4 @@
+import { atlasMetrics } from './atlas-metrics';
 import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
@@ -612,3 +613,9 @@ for (const host of ['toolbox', 'standalone'] as const) {
       });
     });
 }
+
+atlasMetrics('Score', async (page) => {
+  await openScores(page, 'standalone', true);
+  await button(page, 'Score map').click();
+  return plot(page);
+});

@@ -1,3 +1,4 @@
+import { atlasMetrics } from './atlas-metrics';
 import { copies, exerciseCopy, append } from './copy-fixture';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -419,3 +420,8 @@ for (const host of ['standalone', 'toolbox'] as const) {
     await append(page, file);
   });
 }
+
+atlasMetrics('Beatmap', async (page) => {
+  await open(page, 'standalone');
+  return page.locator('canvas[aria-label="Beatmap atlas"]');
+});

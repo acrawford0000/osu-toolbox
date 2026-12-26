@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { devicePixelRatio } from 'svelte/reactivity/window';
+  import { onDestroy } from 'svelte';
+  import { dotLayer } from './atlas/gpu';
   import { startDraw, finishDraw } from '../meters';
   import { Button } from './ui/button';
   import Icon from './Icon.svelte';
@@ -49,7 +52,12 @@
   const instructions = $props.id();
   let over = $state(-1);
   const model = $derived(scene(data, matches));
-  const paint = $derived(painter(model));
+  let recovered = $state(false);
+  const gpu = dotLayer(() => {
+    recovered = true;
+  });
+  onDestroy(gpu.dispose);
+  const paint = $derived(painter(model, recovered ? undefined : gpu));
   $effect(() => {
     const active = paint;
     return () => active.dispose();
@@ -125,6 +133,7 @@
 
   function render(canvas: HTMLCanvasElement) {
     void annotations;
+    void devicePixelRatio.current;
     const draw = paint,
       viewport = view,
       point = marker,
