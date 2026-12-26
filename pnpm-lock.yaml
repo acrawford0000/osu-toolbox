@@ -157,6 +157,28 @@ importers:
         specifier: 'catalog:'
         version: 8.4.3(@types/node@26.6.12)(jiti@2.7.0)
 
+  apps/desktop/lyric-storyboard:
+    dependencies:
+      '@osu-toolbox/api-bridge':
+        specifier: workspace:*
+        version: link:../../../packages/api-bridge
+      '@osu-toolbox/module-lyric-storyboard':
+        specifier: workspace:*
+        version: link:../../../modules/lyric-storyboard
+      '@osu-toolbox/ui':
+        specifier: workspace:*
+        version: link:../../../packages/ui
+      svelte:
+        specifier: 'catalog:'
+        version: 5.61.0
+    devDependencies:
+      '@tauri-apps/cli':
+        specifier: 2.13.1
+        version: 2.13.1
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.3(@types/node@26.6.12)(jiti@2.7.0)
+
   apps/desktop/medal-browser:
     dependencies:
       '@osu-toolbox/api-bridge':
@@ -330,6 +352,9 @@ importers:
       '@osu-toolbox/module-collection-manager':
         specifier: workspace:*
         version: link:../../../modules/collection-manager
+      '@osu-toolbox/module-lyric-storyboard':
+        specifier: workspace:*
+        version: link:../../../modules/lyric-storyboard
       '@osu-toolbox/module-mapset-verifier':
         specifier: workspace:*
         version: link:../../../modules/mapset-verifier
@@ -428,6 +453,21 @@ importers:
       '@osu-toolbox/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      svelte:
+        specifier: 'catalog:'
+        version: 5.61.0
+
+  modules/lyric-storyboard:
+    dependencies:
+      '@osu-toolbox/api-bridge':
+        specifier: workspace:*
+        version: link:../../packages/api-bridge
+      '@osu-toolbox/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      fflate:
+        specifier: 0.8.2
+        version: 0.8.2
       svelte:
         specifier: 'catalog:'
         version: 5.61.0
@@ -1063,6 +1103,9 @@ packages:
       picomatch:
         optional: true
 
+  fflate@0.8.2:
+    resolution: {integrity: sha512-cPJU47OaAoCbg0pBvzsgpTPhmhqI5eJjh/JIu8tPj5q+T7iLvW/JAYUqmE7KOB4R1ZyEhzBaIQpQpardBF5z8A==}
+
   fsevents@2.3.3:
     resolution: {integrity: sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==}
     engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
@@ -1660,6 +1703,8 @@ snapshots:
   fdir@6.5.0(picomatch@4.0.7):
     optionalDependencies:
       picomatch: 4.0.7
+
+  fflate@0.8.2: {}
 
   fsevents@2.3.3:
     optional: true

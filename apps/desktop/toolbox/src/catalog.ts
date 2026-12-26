@@ -143,6 +143,19 @@ export const apps: (HomeApp & { summary: string; carouselOrder: number })[] = [
     caption: 'Check local files',
     group: 'Explore maps',
   },
+  {
+    summary: 'Turn timed text into storyboard sprites.',
+    title: 'Lyrics to Storyboard Generator',
+    icon: 'TextCursorInput',
+    illustration: 'studio',
+    description:
+      'Edit LRC or SRT timing, preview each line and export an osu! storyboard with its images.',
+    href: '#lyric-storyboard',
+    id: 'lyric-storyboard',
+    carouselOrder: 83,
+    caption: 'Create a lyric storyboard',
+    group: 'Create',
+  },
 ];
 export const homeLayouts = [
   { value: 'carousel', label: 'Carousel with app previews' },

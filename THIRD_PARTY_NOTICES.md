@@ -1,5 +1,7 @@
 # Third-party notices
 
+- Lyrics to Storyboard Generator bundles [fflate 0.8.2](https://github.com/101arrowz/fflate) under the [MIT license](licenses/fflate-0.8.2-MIT.txt).
+
 - Replay Viewer and Skin Studio bundle [country-flag-icons 1.6.20](https://github.com/catamphetamine/country-flag-icons) under the [MIT license](licenses/country-flag-icons-1.6.20-MIT.txt).
 
 - [Mapset Verifier 2.2.0](https://github.com/Naxesss/MapsetVerifier/tree/73662af6a97e44a1c68c808d063b69a670138a48) by Naxess and contributors, [GPL-3.0](licenses/GPL-3.0.txt). Modified December 2026. Toolbox adapts check behavior, check and criterion identifiers, difficulty interpretation and regression cases into Rust, a Svelte reference index and developer comparisons. The two taiko barline checks follow [2.3.0 beta 1](https://github.com/Naxesss/MapsetVerifier/tree/ba913235198ed7f4506af3ea7c8b9013104efe40). Keep notices and corresponding source with distributions. The upstream .NET application is not bundled.

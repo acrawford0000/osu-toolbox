@@ -1,5 +1,6 @@
 <script lang="ts">
   import UpdateHost from '@osu-toolbox/api-bridge/update-host';
+  import LyricStoryboard from '@osu-toolbox/module-lyric-storyboard';
   import BeatmapAuditor from '@osu-toolbox/module-beatmap-auditor';
   import { auditor } from '@osu-toolbox/score-bridge';
   import MedalBrowser from '@osu-toolbox/module-medal-browser';
@@ -245,6 +246,7 @@
         </AppShell>{/if}
     {/await}
   {/if}
+  <LyricStoryboard visible={hash === '#lyric-storyboard'} backToToolbox="#tools" />
   <BeatmapAuditor {auditor} visible={hash === '#beatmap-auditor'} backToToolbox="#tools" />
   <MedalBrowser {openNearby} visible={hash === '#medal-browser'} backToToolbox="#tools" />
   <ScoreDownloader

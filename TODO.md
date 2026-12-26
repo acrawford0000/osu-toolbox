@@ -148,7 +148,8 @@ Checked items have working code or a recorded review. Update this list when a ca
 
 ## Planned apps
 
-- [ ] **Lyrics to Storyboard Generator** — Turn timed lyrics into an osu! storyboard.
+- [x] [Lyrics to Storyboard Generator](docs/lyric-storyboard.md) — Edit and preview timed text offline, then download the storyboard and line images.
+- [ ] Verify project and storyboard downloads in packaged WebViews before release. Consider shifting selected cues and exporting corrected SRT.
 - [ ] **Tournament Client** — Keep live matches responsive with customizable layouts, scoreboards, and overlays. Explore hot reloading so theme edits appear immediately without interrupting a match.
 
 - [x] **Beatmap Explorer** — Browse installed difficulties on the full map with an on-demand inspector. Includes unplayed and untagged maps. [Design and Windows measurements](docs/beatmap-explorer.md).

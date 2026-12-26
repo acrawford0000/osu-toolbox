@@ -3274,6 +3274,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "osu-toolbox-lyric-storyboard"
+version = "0.1.0"
+dependencies = [
+ "api-bridge",
+ "score-bridge",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+]
+
+[[package]]
 name = "osu-toolbox-medal-browser"
 version = "0.1.0"
 dependencies = [

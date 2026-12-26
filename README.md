@@ -25,6 +25,7 @@ Choose a [Home screen layout](docs/toolbox.md) in **Global Settings**. The carou
 | [Score Downloader](docs/score-explorer.md#score-downloader) | Browse Best, Pinned and #1 scores, watch public replays or import compatible plays into a game.                                             |
 | [Replay Manager](docs/replay-manager.md)                    | Find local recordings, verify copies, favorite a play and open it in Replay Viewer.                                                         |
 | [Collection Manager](docs/collection-manager.md)            | Edit local copies of stable and lazer collections, preview difficulties and restore prior versions.                                         |
+| [Lyrics to Storyboard Generator](docs/lyric-storyboard.md)  | Turn timed text into an osu! storyboard and preview each cue offline.                                                                       |
 | [Beatmap Auditor](docs/beatmap-auditor.md)                  | Check indexed .osu files for missing copies, changed revisions and matching contents.                                                       |
 | [Beatmap Explorer](docs/beatmap-explorer.md)                | Explore every installed difficulty, including maps you haven’t played. Select a circle to inspect the mapset or press **/** to search.      |
 | [Replay Viewer](docs/replay-viewer.md)                      | Open a recording or watch Auto. Compare two cursors on the same standard map, stack taiko lanes or watch four games in a synchronized grid. |
