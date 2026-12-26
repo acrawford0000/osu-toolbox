@@ -381,6 +381,8 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await expect(page.getByRole('searchbox')).toHaveValue('glow');
       await expect(page.getByRole('alert')).toHaveCount(0);
       await open.click();
+      // Wait for the imported workspace before changing its layout.
+      await expect(page.getByRole('button', { name: /^Inspect TTT/ })).toBeVisible();
       await button(page, 'Table').click();
       const table = page.getByRole('table', { name: 'Matching scores' });
       await expect(table).toContainText('osu!mania');
@@ -646,6 +648,8 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await player.selectOption('id:42');
       await button(page, 'Rescan').click();
       await button(page, 'Rescan now').click();
+      // This player's two cards are present before and after the async rescan.
+      await expect(page.getByText('1 new scores · 1 folders scanned')).toBeVisible();
       await expect(cards).toHaveCount(2);
       await settings.click();
       await unlink.click();
