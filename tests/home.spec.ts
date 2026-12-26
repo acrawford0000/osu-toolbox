@@ -73,9 +73,11 @@ test('Home · keyboard, search, favorites and selection survive an app visit', a
   await page.keyboard.press('/');
   const query = page.getByRole('searchbox', { name: 'Find an app or task' });
   await query.fill('zzz no app');
+  await expect(page.getByText('0 apps', { exact: true })).toBeVisible();
   await button(page, 'Show all apps').click();
   await expect(query).toBeFocused();
   await query.fill('chart');
+  await expect(page.getByText('1 app', { exact: true })).toBeVisible();
   await query.press('ArrowLeft');
   expect(await query.evaluate((el: HTMLInputElement) => el.selectionStart)).toBe(4);
   await query.press('ArrowRight');
@@ -89,6 +91,7 @@ test('Home · keyboard, search, favorites and selection survive an app visit', a
   await expect(query).toHaveValue('');
   await page.keyboard.press('ArrowDown');
   await expect(button(page, 'Preview Beatmap Auditor')).toBeFocused();
+  await expect(page.getByText(`1 of ${appIds.length} apps`, { exact: true })).toBeVisible();
   await page.keyboard.press('ArrowLeft');
   await expect(button(page, 'Preview osu! Chart')).toBeFocused();
   await page.keyboard.press('ArrowRight');

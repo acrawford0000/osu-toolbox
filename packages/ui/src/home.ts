@@ -1,6 +1,10 @@
 import type { IconName } from './components/Icon.svelte';
 export type ToolIllustration =
   | 'scores'
+  | 'skills'
+  | 'download'
+  | 'lyrics'
+  | 'tournament'
   | 'chart'
   | 'timing'
   | 'atlas'

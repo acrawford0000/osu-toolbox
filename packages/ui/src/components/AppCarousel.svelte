@@ -280,9 +280,11 @@
           A–Z
         </Button>
         <span aria-live="polite" class="ml-auto font-semibold tabular-nums">
-          {#if filtered.length > 1}{index + 1} of
-          {/if}{filtered.length}
-          {filtered.length === 1 ? 'app' : 'apps'}
+          {filtered.length > 1
+            ? `${index + 1} of ${filtered.length} apps`
+            : filtered.length === 1
+              ? '1 app'
+              : '0 apps'}
         </span>
       </div>
     </div>

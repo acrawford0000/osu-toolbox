@@ -27,6 +27,79 @@
       />
       <path d="M177 229h68" stroke-width="7" opacity=".6" />
     </g>
+  {:else if illustration === 'skills'}
+    <g
+      transform="translate(212 151)"
+      stroke="currentColor"
+      stroke-linejoin="round"
+      stroke-width="4"
+    >
+      {#each [1, 0.68, 0.35] as scale (scale)}
+        <path
+          transform={'scale(' + scale + ')'}
+          d="M0-137 119-68V68L0 137-119 68V-68Z"
+          opacity=".55"
+        />
+      {/each}
+      <path d="M0-137V137M-119-68 119 68M-119 68 119-68" opacity=".4" />
+      <path
+        d="M0-117 64-37 113 65 0 86-99 57-48-28Z"
+        fill="currentColor"
+        fill-opacity=".23"
+        stroke-width="6"
+      />
+      {#each [[0, -117], [64, -37], [113, 65], [0, 86], [-99, 57], [-48, -28]] as point (point[1])}
+        <circle cx={point[0]} cy={point[1]} r="10" fill="var(--card)" />
+      {/each}
+    </g>
+  {:else if illustration === 'download'}
+    <g stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="5">
+      <g transform="rotate(-7 180 132)">
+        {#each [40, 113, 186] as y (y)}
+          <rect x="39" {y} width="256" height="58" rx="16" fill="var(--card)" />
+          <circle cx="75" cy={y + 29} r="13" fill="currentColor" fill-opacity=".4" />
+          <path d={'M110 ' + (y + 23) + 'h112m-112 15h67'} opacity=".8" />
+        {/each}
+      </g>
+      <circle cx="302" cy="182" r="89" fill="var(--card)" />
+      <circle cx="302" cy="182" r="76" fill="currentColor" fill-opacity=".15" opacity=".7" />
+      <path d="M302 130v91m-38-38 38 38 38-38" stroke-width="13" />
+    </g>
+  {:else if illustration === 'lyrics'}
+    <g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="5">
+      <g transform="rotate(-5 196 147)">
+        <rect x="35" y="49" width="308" height="196" rx="25" fill="var(--card)" />
+        <path d="M74 86h156M74 177h128M74 206h92" stroke-width="8" opacity=".45" />
+        <rect
+          x="54"
+          y="107"
+          width="239"
+          height="42"
+          rx="10"
+          fill="currentColor"
+          fill-opacity=".2"
+        />
+        <path d="M74 128h106m20 0h51" stroke-width="8" />
+      </g>
+      <path d="M257 226V118l113-26v109" stroke="var(--card)" stroke-width="27" />
+      <path d="M257 226V118l113-26v109M257 150l113-26" stroke-width="12" />
+      {#each [[223, 233], [336, 208]] as point (point[0])}
+        <ellipse cx={point[0]} cy={point[1]} rx="35" ry="25" fill="var(--card)" stroke-width="10" />
+      {/each}
+    </g>
+  {:else if illustration === 'tournament'}
+    <g stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="6">
+      <path d="M24 80h53v128H24m53-64h72M404 80h-53v128h53m-53-64h-72" opacity=".65" />
+      <path d="M155 76h-46q0 84 75 84M273 76h46q0 84-75 84" fill="var(--card)" />
+      <path d="M214 192v45m-59 23h118l-18-23h-82Z" fill="var(--card)" />
+      <path d="M139 42h150q0 147-75 151-75-4-75-151Z" fill="var(--card)" />
+      <path
+        d="M214 67l13 26 29 4-21 21 5 29-26-14-26 14 5-29-21-21 29-4Z"
+        fill="currentColor"
+        fill-opacity=".5"
+        stroke-width="4"
+      />
+    </g>
   {:else if illustration === 'medals'}
     <g stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="4">
       <path d="M151 160 101 277 151 262 177 296 219 184" fill="currentColor" fill-opacity=".16" />
