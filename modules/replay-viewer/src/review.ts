@@ -1087,10 +1087,16 @@ export function segments(r: Replay, time: number, count: number) {
   const start = time - 2000;
   const frames = r.frames;
   const first = Math.max(0, frameIndex(frames, start));
-  for (let i = first; i < Math.min(frames.length - 1, first + 4000); i++) {
+  // Standard Auto can emit several transitions per object in one
+  // millisecond. Keep the defensive scan budget for decoded recordings.
+  const end =
+    r.auto && r.mode === 0 ? frames.length - 1 : Math.min(frames.length - 1, first + 4000);
+  for (let i = first; i < end; i++) {
     const f = frames[i]!;
     if (f[0] > time + 2000) break;
+    if (frames[i + 1]![0] <= f[0]) continue;
     const mask = keys(f, r, i);
+    if (!mask) continue;
     const from = clamp((f[0] - start) / 4000) * 100,
       to = clamp((frames[i + 1]![0] - start) / 4000) * 100;
     if (to <= from) continue;
