@@ -1,0 +1,219 @@
+import AxeBuilder from '@axe-core/playwright';
+import { test, expect, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { parse, defaults, alpha, readProject } from '../modules/lyric-storyboard/src/timing';
+
+const lrc = '[offset: 100]\r\n[00:01.10][00:05.10]Lift 2\r\n[00:02.10]\r\n[00:03.10]Hall 東';
+const srt =
+  '1\n00:00:01,000 --> 00:00:01,100\nDoor\n二\n\n2\n00:00:02,000 --> 00:00:03,000\n../entry,"';
+test('line boundaries, offsets, gaps and rejected inputs', () => {
+  const cues = parse({ ...defaults, source: lrc, offset: '+250' }).cues;
+  expect(cues.map((c) => [c.start, c.end])).toEqual([
+    [1250, 2250],
+    [3250, 5250],
+    [5250, 8250],
+  ]);
+  const first = parse({ ...defaults, source: srt }).cues[0]!;
+  expect([999, 1000, 1025, 1050, 1099, 1100].map((t) => alpha(first, t, defaults))).toEqual([
+    0, 0, 0.5, 1, 0.02, 0,
+  ]);
+  expect(parse({ ...defaults, source: '[00:01]A\n[00:02]\n[00:02]B' }).cues[1]?.start).toBe(2000);
+  for (const source of [
+    srt.replace('02,000', '01,025'),
+    '[00:01]A\n[00:01]B',
+    '[00:61]Q',
+    '[00:01]'.repeat(501) + 'R',
+    'X'.repeat(131073),
+    '[00:01]<00:01.5>X',
+    srt.replace('01,100', '00,100'),
+  ])
+    expect(() => parse({ ...defaults, source })).toThrow();
+  expect(() => parse({ ...defaults, source: lrc, offset: '-1001' })).toThrow(/before zero/);
+  expect(() => readProject('{"version":2}')).toThrow();
+});
+
+// Read ZIP local headers independently of the writer. PNGs are already compressed.
+function entries(bytes: Buffer) {
+  const files = new Map<string, Buffer>();
+  let pos = 0;
+  while (bytes.readUInt32LE(pos) === 0x04034b50) {
+    expect(bytes.readUInt16LE(pos + 8)).toBe(0);
+    const size = bytes.readUInt32LE(pos + 18);
+    const end = pos + 30 + bytes.readUInt16LE(pos + 26);
+    const name = bytes.toString('ascii', pos + 30, end);
+    expect(name).toMatch(/^(storyboard\.osb|sb\/lyrics\/\d{4}\.png)$/);
+    expect(files.has(name)).toBeFalsy();
+    const start = end + bytes.readUInt16LE(pos + 28);
+    files.set(name, bytes.subarray(start, start + size));
+    pos = start + size;
+  }
+  expect(bytes.readUInt32LE(pos)).toBe(0x02014b50);
+  return files;
+}
+async function open(page: Page, name: string, buffer: Buffer) {
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Open file' }).press('Enter');
+  await (await chooser).setFiles({ name, buffer, mimeType: 'text/plain' });
+}
+async function download(page: Page, name: string) {
+  const event = page.waitForEvent('download');
+  await page.getByRole('button', { name }).click();
+  return readFile(await (await event).path());
+}
+for (const [host, port] of Object.entries({
+  toolbox: process.env.LYRIC_TOOLBOX_PORT ?? 4420,
+  standalone: process.env.LYRIC_APP_PORT ?? 4433,
+})) {
+  const url = 'http://127.0.0.1:' + port + '/';
+  const embedded = host === 'toolbox';
+  test(host + ' edits, seeks, restores and exports complete assets', async ({ page }) => {
+    await page.addInitScript(() =>
+      localStorage.setItem('osu-toolbox.home.v1', '{"layout":"cards"}'),
+    );
+    await page.goto(url);
+    const launch = page.getByRole('link', { name: /Open Lyrics to Storyboard Generator/ });
+    if (embedded) await launch.click();
+    const source = page.getByLabel('Paste LRC or SRT');
+    await expect(source).toHaveValue('');
+    await page.context().setOffline(true);
+    await open(page, 'test.lrc', Buffer.from(lrc));
+    await expect(source).toBeFocused();
+    await page.getByLabel('Offset (ms)').fill('250');
+    const time = page.getByRole('textbox', { name: /Time of/ });
+    await time.fill('1.249');
+    await time.press('Enter');
+    await expect(page.getByText('No text at this time.')).toBeVisible();
+    await page.getByRole('slider', { name: /Time of/ }).press('ArrowRight');
+    await expect(page.getByText('Cue 1 of 3')).toBeVisible();
+    await page.getByRole('button', { name: 'Next', exact: true }).press('Enter');
+    await expect(page.getByText('Cue 2 of 3')).toBeVisible();
+    await page.getByRole('button', { name: 'Play', exact: true }).press('Space');
+    await expect
+      .poll(async () => Number(await page.getByRole('slider', { name: /Time of/ }).inputValue()))
+      .toBeGreaterThan(3450);
+    const back = page.getByRole('link', { name: 'Back to Toolbox' });
+    if (embedded) {
+      await back.click();
+      await launch.click();
+    } else {
+      await expect(back).toHaveCount(0);
+      await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    }
+    await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+    await expect(page.getByLabel('Offset (ms)')).toHaveValue('250');
+    await open(page, 'bad.srt', Buffer.from('invalid'));
+    await expect(page.getByText(/File not opened/)).toBeVisible();
+    await expect(source).toHaveValue(lrc.replaceAll('\r', ''));
+    const project = await download(page, 'Save project');
+    expect(JSON.parse(project.toString()).offset).toBe('250');
+    const files = entries(await download(page, 'Download ZIP'));
+    expect(files.size).toBe(3);
+    const osb = files.get('storyboard.osb')!.toString();
+    expect(osb).toMatch(/^\[Events\]\r\nSprite,Foreground,Centre,"sb\/lyrics\/0001.png",320,400/);
+    expect(osb).toContain(' F,0,1250,1450,0,1\r\n F,0,2050,2250,1,0');
+    expect(osb).toContain(' F,0,8050,8250,1,0');
+    const paths = [...osb.matchAll(/Sprite,Foreground,Centre,"([^"]+)"/g)].map((m) => m[1]!);
+    expect(paths).toHaveLength(3);
+    expect(paths[2]).toBe(paths[0]);
+    for (const path of new Set(paths)) {
+      expect(
+        await page.evaluate(async (base64) => {
+          const bitmap = await createImageBitmap(
+            new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], {
+              type: 'image/png',
+            }),
+          );
+          const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+          ctx.drawImage(bitmap, 0, 0);
+          const pixels = ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
+          return (
+            bitmap.width <= 640 && pixels[3] === 0 && pixels.some((v, i) => i % 4 === 3 && v > 0)
+          );
+        }, files.get(path)!.toString('base64')),
+      ).toBeTruthy();
+    }
+    await open(page, 'next.srt', Buffer.from(srt));
+    await page.getByRole('dialog').waitFor();
+    await page.keyboard.press('Escape');
+    await expect(source).toHaveValue(lrc.replaceAll('\r', ''));
+    await open(page, 'next.srt', Buffer.from(srt));
+    await page.getByRole('button', { name: 'Replace draft' }).click();
+    await expect(source).toHaveValue(srt);
+    const second = entries(await download(page, 'Download ZIP'))
+      .get('storyboard.osb')!
+      .toString();
+    expect(second).toContain(' F,0,1000,1050,0,1\r\n F,0,1050,1100,1,0');
+    expect(second).not.toContain('../');
+    await open(page, 'project.json', project);
+    await page.getByRole('button', { name: 'Replace draft' }).click();
+    await page.context().setOffline(false);
+    await page.reload();
+    await expect(page.getByLabel('Offset (ms)')).toHaveValue('250');
+    await page.setViewportSize({ width: 480, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      480,
+    );
+    await page.getByRole('button', { name: 'Reset settings' }).click();
+    await page.getByRole('slider', { name: /Time of/ }).press('Home');
+    await source.fill('[00:00.00]' + 'W'.repeat(100));
+    await expect(page.getByText(/too wide/)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      480,
+    );
+    await source.fill('[00:00.00]Door');
+    await expect(page.getByRole('slider', { name: /Time of/ })).toHaveValue('200');
+    await page.emulateMedia({ colorScheme: 'light' });
+    const results = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .analyze();
+    expect(results.violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([]);
+    await page.getByLabel('Style', { exact: true }).selectOption('cut');
+    await page.getByLabel('Position', { exact: true }).selectOption('top');
+    const cut = entries(await download(page, 'Download ZIP'))
+      .get('storyboard.osb')!
+      .toString();
+    expect(cut).toContain('",320,80\r\n F,0,0,3000,1,1');
+    await source.fill('invalid');
+    await expect(page.getByRole('button', { name: 'Download ZIP' })).toBeDisabled();
+  });
+  test(host + ' cancels rendering and retries without losing edits', async ({ page }) => {
+    await page.goto(url + (embedded ? '#lyric-storyboard' : ''));
+    const source = page.getByLabel('Paste LRC or SRT');
+    await source.fill(srt);
+    await page.evaluate(() => {
+      const original = HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob = function (callback) {
+        HTMLCanvasElement.prototype.toBlob = original;
+        setTimeout(() => original.call(this, callback), 500);
+      };
+    });
+    const downloads: string[] = [];
+    page.on('download', (d) => downloads.push(d.suggestedFilename()));
+    const button = page.getByRole('button', { name: 'Download ZIP' });
+    await button.click();
+    await page.getByRole('button', { name: 'Cancel export' }).press('Enter');
+    await expect(button).toBeFocused();
+    await expect(page.getByText('Export cancelled.')).toBeVisible();
+    await expect(source).toHaveValue(srt);
+    await download(page, 'Download ZIP');
+    await page.waitForTimeout(550);
+    expect(downloads).toEqual(['lyric-storyboard.zip']);
+  });
+  test(host + ' survives corrupt storage and failed image encoding', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('lyric-storyboard.draft.v1', 'bad'));
+    await page.goto(url + (embedded ? '#lyric-storyboard' : ''));
+    await expect(page.getByText(/Local draft unavailable/)).toBeVisible();
+    await page.evaluate(() => {
+      HTMLCanvasElement.prototype.toBlob = (done) => done(null);
+      Storage.prototype.setItem = () => {
+        throw Error('blocked');
+      };
+    });
+    await page.getByLabel('Paste LRC or SRT').fill(srt);
+    await expect(page.getByText(/Draft could not be saved/)).toBeVisible();
+    await page.getByRole('button', { name: 'Download ZIP' }).click();
+    await expect(page.getByText(/Export failed/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Download ZIP' })).toBeFocused();
+    await expect(page.getByLabel('Paste LRC or SRT')).toHaveValue(srt);
+  });
+}

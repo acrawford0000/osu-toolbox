@@ -9,6 +9,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@osu-toolbox/module-lyric-storyboard": "workspace:*",
     "@osu-toolbox/module-skin-studio": "workspace:*",
     "@osu-toolbox/module-replay-viewer": "workspace:*",
     "@osu-toolbox/module-mapset-verifier": "workspace:*",

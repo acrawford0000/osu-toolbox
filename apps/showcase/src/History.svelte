@@ -1,4 +1,5 @@
 <script lang="ts">
+  let sourceEditor = $state<HTMLTextAreaElement>();
   let text = $state('[General]');
   let fraction = $state(0.5);
   import {
@@ -150,7 +151,15 @@
     <ContextAction label="Edit label" action={() => (text = 'New label')}>
       <Button variant="outline">Right-click to edit</Button>
     </ContextAction>
-    <AssetTile label="Sample" detail="HUD" kind="hud" onclick={() => (text = 'HUD')} />
+    <AssetTile
+      label="Sample"
+      detail="HUD"
+      kind="hud"
+      onclick={() => {
+        text = 'HUD';
+        sourceEditor?.focus();
+      }}
+    />
     <PreviewFrame
       label="Split preview"
       bind:split={fraction}
@@ -158,5 +167,5 @@
       actions={() => (open = true)}
     />
   </Layout>
-  <TextEditor label="Source text" bind:value={text} />
+  <TextEditor label="Source text" bind:value={text} bind:ref={sourceEditor} />
 </Layout>

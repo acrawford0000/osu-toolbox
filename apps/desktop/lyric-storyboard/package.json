@@ -1,0 +1,21 @@
+{
+  "name": "@osu-toolbox/lyric-storyboard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 1433 --strictPort",
+    "build": "vite build",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@osu-toolbox/ui": "workspace:*",
+    "svelte": "catalog:",
+    "@osu-toolbox/module-lyric-storyboard": "workspace:*",
+    "@osu-toolbox/api-bridge": "workspace:*"
+  },
+  "devDependencies": {
+    "vite": "catalog:",
+    "@tauri-apps/cli": "2.13.1"
+  }
+}

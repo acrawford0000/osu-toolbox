@@ -1,0 +1,21 @@
+# Lyrics to Storyboard Generator working brief
+
+**Stage** Integration handoff · **Owner** lyric-storyboard · 2026-12-26
+
+**Next action** Integrator to merge shared registrations, run workspace verification and check native downloads before packaging.
+
+## User goal and scope
+
+Edit supplied or original LRC/SRT offline, inspect silent playback, adjust style and timing and download a self-contained OSB and PNG archive outside game folders. Toolbox Create and standalone use the same editor. No client reads, game writes, lyrics service or bundled music.
+
+## Decisions
+
+- **Design** Selection delegated by the user. Independent visual review and implementer ranked **1 A**, side-by-side editing and silent 4:3 preview, then **2 C**, tabbed editing and direct jumps. Adopted A with C’s cue jump. B’s modal editor would obscure the preview. Private planning artifacts are `.toolbox-work/{A,B,C}.png`. [Populated view](../../apps/desktop/toolbox/public/previews/lyric-storyboard-dark.webp).
+- **Reuse** Component and workflow review led to AppShell, TextEditor with optional file selection and focus, PreviewFrame and MediaControl. Backend review confirmed no applicable storyboard or general download IPC. Canvas and fflate run locally.
+- **Research** [Storyboard commands](https://osu.ppy.sh/wiki/en/Storyboard/Scripting/Commands) informed bounded fades. [Aegisub](https://aegisub.org/docs/latest/shift_times/) informed reversible timing shifts. [LRCGET #270](https://github.com/tranxuanthang/lrcget/issues/270) motivated checking adjacent blank timestamps. [Storybrew](https://github.com/Damnae/storybrew/blob/master/editor/Storyboarding/Project.cs#L66-L87) and the local verifier informed rename guidance.
+
+## Current work and acceptance
+
+- Both frontend builds and standalone Cargo check passed. Independent review exercised both built hosts and checked ZIP CRCs, paths, PNGs and timings. Visual comparison found no material drift from A. Reviewed nine fictional home previews.
+- [Tests](../../tests/lyric-storyboard.spec.ts) cover offline import, keyboard seeking, preview, download, recovery and reopening. Review fixes cover the first visible frame, oversized pastes, keyboard focus during export, interrupted reads and wrapping long cues.
+- See the [app guide](../lyric-storyboard.md) for limits and [backlog](../../TODO.md#planned-apps) for follow-up. Native WebViews, client rendering, release registration and combined verification remain open.

@@ -27,6 +27,7 @@ export const hosts = {
   'collection-manager': 4428,
   'replay-manager': 4430,
   'beatmap-auditor': 4431,
+  'lyric-storyboard': 4433,
   'medal-browser': 4429,
 };
 export const hostNames = Object.keys(hosts);
