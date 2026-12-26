@@ -19,6 +19,7 @@
   } from '@osu-toolbox/ui';
   import GlobalSettings from '@osu-toolbox/api-bridge/global';
   import Results from './Results.svelte';
+  import { fillPictures, type Pictures } from './pictures';
   import type { Catalog, Progress } from './types';
 
   let { visible = true, backToToolbox }: { visible?: boolean; backToToolbox?: string } = $props();
@@ -33,6 +34,9 @@
   let progress = $derived(checking ? null : snapshot);
   let focusUsername = $state(false);
   let username = $state('');
+  let pictures = $state<Pictures>({});
+  let pictureMisses = $state(0);
+  let pictureRetry = $state(0);
   let loading = $state(true);
   let downloading = $state(false);
   let refreshing = $state(false);
@@ -135,7 +139,7 @@
       const value = await invoke<Catalog | null>('medal_catalog', { refresh });
       if (request !== catalogRequest) return;
       if (value) {
-        catalog = value;
+        if (refresh || catalog?.updated !== value.updated) catalog = value;
         if (!categories.some((option) => option.value === category)) category = '';
         if (selected !== null && !checking) resize(size);
       } else if (refresh) catalogError = 'No catalog returned. Try again.';
@@ -243,6 +247,23 @@
       readingProgress = false;
       checking = true;
     };
+  });
+  $effect(() => {
+    if (!visible || settings || !catalog) return;
+    const current = catalog;
+    const controller = new AbortController();
+    pictureMisses = 0;
+    void pictureRetry;
+    untrack(() => {
+      for (const id of Object.keys(pictures)) {
+        if (!current.medals.some((m) => m.id === Number(id) && m.picture === pictures[m.id]?.name))
+          delete pictures[Number(id)];
+      }
+      void fillPictures(current.medals, pictures, controller.signal).then((misses) => {
+        if (!controller.signal.aborted) pictureMisses = misses;
+      });
+    });
+    return () => controller.abort();
   });
   async function openReference() {
     linkError = '';
@@ -466,10 +487,30 @@
               </Button>
             </Layout>
           </Layout>
+          {#if !medals.some((m) => m.picture)}
+            <Note>
+              Refresh the catalog once to enable official medal pictures. Saved hints remain
+              available offline.
+            </Note>
+          {:else if pictureMisses}
+            <Layout kind="row">
+              <Note live>Some medal pictures are unavailable. Showing category icons.</Note>
+              <Button variant="outline" size="sm" onclick={() => pictureRetry++}>
+                Retry pictures
+              </Button>
+            </Layout>
+          {/if}
+          {#if Object.values(pictures).some((image) => image && !image.saved)}
+            <Note live>
+              Some pictures are available for this session only. Check local storage before
+              restarting.
+            </Note>
+          {/if}
           {#if linkError}<Note live>{linkError}</Note>{/if}
           {#if rows.length}
             <Results
               {rows}
+              {pictures}
               {gallery}
               {selected}
               select={(id) => {
@@ -497,7 +538,7 @@
           <StateView
             kind={catalogError ? 'error' : 'empty'}
             title="No saved medal catalog"
-            description="Download medal names, categories and hints from Osekai Inex for offline use. No player information is sent."
+            description="Download names, categories and hints from Osekai Inex. Missing pictures are saved automatically from osu! when you open Medal Browser. No username is sent for pictures."
           >
             {#snippet action()}<Button onclick={() => loadCatalog(true)}>
                 <Icon name="Download" />{catalogError ? 'Retry download' : 'Download catalog'}

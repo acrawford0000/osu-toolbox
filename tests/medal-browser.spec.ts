@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 
 const hosts = {
@@ -236,3 +237,159 @@ for (const [host, port] of Object.entries(hosts))
       await capture(page, 'unknown-player');
     },
   );
+
+// Optional external evidence comes from the native ignored round-trip test.
+// Normal CI uses only locally generated test pixels. Nothing is bundled with the app.
+type ArtFixture = {
+  catalog: {
+    updated: number;
+    medals: {
+      id: number;
+      name: string;
+      description: string;
+      category: string;
+      mode: string;
+      picture: string;
+    }[];
+  };
+  pictures: Record<number, string>;
+};
+for (const [host, port] of Object.entries(hosts)) {
+  test(
+    host + ' automatically fills missing pictures and reopens offline without player requests',
+    async ({ page, context }) => {
+      await page.setViewportSize({ width: 1520, height: 960 });
+      const sample = process.env.MEDAL_ART_PREVIEW;
+      const pixel = await page.evaluate(() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 32;
+        canvas.height = 34;
+        return canvas.toDataURL();
+      });
+      const art: ArtFixture = sample
+        ? JSON.parse(readFileSync(sample, 'utf8'))
+        : {
+            catalog: {
+              updated: 1798200000,
+              medals: medals
+                .slice(0, 12)
+                .map((m) => ({ ...m, picture: 'fixture-' + m.id + '.png' })),
+            },
+            pictures: Object.fromEntries(medals.slice(0, 12).map((m) => [m.id, pixel])),
+          };
+      const list = art.catalog.medals;
+      const first = list[0],
+        second = list[1];
+      if (!first || !second) throw Error('Need two sample medals');
+      const cache = new Map<number, string>();
+      const attempts: number[] = [];
+      const calls: string[] = [];
+      let offline = false,
+        fail = true;
+      const requests: string[] = [];
+      const pages = new Map<string, { body: Buffer; contentType: string }>();
+      await context.route('**/*', async (route) => {
+        const url = route.request().url();
+        if (!url.startsWith('http://127.0.0.1:' + port + '/')) {
+          requests.push(url);
+          return route.abort();
+        }
+        if (offline) {
+          const file = pages.get(url);
+          if (!file) return route.abort();
+          return route.fulfill(file);
+        }
+        const res = await route.fetch();
+        const body = await res.body();
+        pages.set(url, {
+          body,
+          contentType: res.headers()['content-type'] ?? 'application/octet-stream',
+        });
+        return route.fulfill({ response: res, body });
+      });
+      await page.exposeFunction(
+        'pictureFixture',
+        async (cmd: string, args: Record<string, unknown>) => {
+          calls.push(cmd);
+          if (cmd === 'default_username') return '';
+          if (cmd === 'medal_catalog') return art.catalog;
+          if (cmd === 'medal_picture') {
+            expect(Object.keys(args).sort()).toEqual(['download', 'id']);
+            const id = Number(args.id);
+            const name = list.find((m) => m.id === id)?.picture;
+            if (args.download) {
+              attempts.push(id);
+              const src = art.pictures[id];
+              if (offline || !src) throw Error('unavailable');
+              if (fail && list.slice(0, 4).some((m) => m.id === id)) return null;
+              cache.set(id, src);
+            }
+            return cache.has(id) ? { name, src: cache.get(id), saved: true } : null;
+          }
+          if (cmd === 'update_startup')
+            return { enabled: false, mode: 'manual', always: false, version: '0.1.0' };
+          return null;
+        },
+      );
+      await page.addInitScript(() => {
+        Object.assign(window, {
+          isTauri: true,
+          __TAURI_INTERNALS__: {
+            transformCallback: () => 1,
+            invoke: (cmd: string, args: unknown) =>
+              (
+                window as unknown as { pictureFixture: (c: string, a: unknown) => Promise<unknown> }
+              ).pictureFixture(cmd, args ?? {}),
+          },
+        });
+      });
+      await page.goto('http://127.0.0.1:' + port + '/');
+      if (host === 'toolbox') {
+        expect(calls).not.toContain('medal_picture');
+        await page.getByRole('link', { name: 'Open Medal Browser' }).click();
+      }
+      const images = page.locator('[data-medal-results] img');
+      await expect(button(page, 'Retry pictures')).toBeVisible();
+      await expect(images).toHaveCount(8);
+      await button(page, 'Inspect ' + first.name).click();
+      await expect(page.getByText(first.description, { exact: true })).toBeVisible();
+      fail = false;
+      await button(page, 'Retry pictures').click();
+      await expect(images).toHaveCount(13);
+      expect(attempts.filter((id) => id === first.id)).toHaveLength(2);
+      expect(attempts).toHaveLength(16);
+      async function verify(view: string, count: number) {
+        await expect(images).toHaveCount(count);
+        await expect
+          .poll(() =>
+            images.evaluateAll((nodes) =>
+              nodes.every(
+                (node) =>
+                  node instanceof HTMLImageElement && node.naturalWidth > 0 && node.clientWidth > 0,
+              ),
+            ),
+          )
+          .toBe(true);
+        expect(await images.first().getAttribute('src')).toBe(art.pictures[first!.id]);
+        await expect(
+          page.locator('[data-medal-results] img').filter({ visible: true }),
+        ).toHaveCount(count);
+        if (sample) await capture(page, host + '-official-' + view + (offline ? '-offline' : ''));
+      }
+      await verify('list', 13);
+      await button(page, 'Gallery').click();
+      await verify('gallery', 10);
+      offline = true;
+      await context.setOffline(true);
+      await page.reload();
+      await expect(button(page, 'Gallery')).toHaveAttribute('aria-pressed', 'true');
+      await button(page, 'Inspect ' + first.name).click();
+      await verify('gallery', 10);
+      await button(page, 'List').click();
+      await verify('list', 13);
+      expect(attempts).toHaveLength(16);
+      expect(calls).not.toContain('medal_progress');
+      expect(requests).toEqual([]);
+    },
+  );
+}

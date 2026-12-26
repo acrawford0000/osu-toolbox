@@ -1,6 +1,6 @@
 import { playback, type CollectionInfo } from '@osu-toolbox/ui';
 import type { Copy, Manager, Version, Difficulty, Source, SourcePage } from './desktop';
-import { Draft } from './draft.svelte';
+import { Draft, type Row } from './draft.svelte';
 type Screen = 'editor' | 'browse' | 'history' | 'sources' | 'settings';
 export class Session {
   constructor(readonly api: Manager) {}
@@ -26,6 +26,7 @@ export class Session {
   private generation = 0;
   private stopped = false;
   start = false;
+  replacing = $state.raw<Row>();
   browser = {
     query: '',
     installation: '',
@@ -126,13 +127,13 @@ export class Session {
   }
   async resolve(d: Draft) {
     try {
-      d.maps = await this.metadata(
-        d.rows.map((r) => r.hash),
-        d.version.source,
-      );
+      d.maps = await this.metadata(d.revisions, d.version.source);
       d.ready = true;
+      d.clampPage();
     } catch (e) {
       d.ready = false;
+      d.missingOnly = false;
+      d.clampPage();
       this.warning = 'Map details unavailable. Entries are preserved. ' + String(e);
     }
   }
@@ -315,6 +316,7 @@ export class Session {
         next.sort = d.sort;
         next.desc = d.desc;
         next.query = d.query;
+        next.missingOnly = d.missingOnly;
         next.size = d.size;
         next.collapsed = d.collapsed;
         next.page = Math.min(d.page, Math.max(0, Math.ceil(next.view.visible.length / d.size) - 1));

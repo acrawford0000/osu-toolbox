@@ -1,4 +1,5 @@
 //! Share the last verified medal catalog across trusted hosts.
+pub mod pictures;
 use crate::updates::storage;
 use osekai::{Catalog, LIMIT};
 use std::{

@@ -1,6 +1,6 @@
 import type { Copy, Difficulty } from './desktop';
 export type Row = { key: number; hash: string; original: number; moved?: boolean };
-type Change = { row: Row; from: number; to: number };
+type Change = { row: Row; from: number; to: number; replacement?: string };
 export const sorts = ['artist', 'title', 'difficulty'].map((value) => ({
   value,
   label: value.charAt(0).toUpperCase() + value.slice(1),
@@ -23,6 +23,12 @@ export class Draft {
   current = $derived(this.rows.findIndex((r) => r.key === this.selected));
   maps = $state.raw<Record<string, Difficulty>>({});
   ready = $state(false);
+  missingOnly = $state(false);
+  missingCount = $derived(this.rows.filter((row) => !this.maps[row.hash]).length);
+  get revisions() {
+    // Include removed and replaced occurrences that Undo can still restore.
+    return this.rows.map((r) => r.hash).concat(this.edits.map((e) => e.row.hash));
+  }
   query = $state('');
   sort = $state('grouped');
   desc = $state(false);
@@ -45,7 +51,7 @@ export class Draft {
       key: number;
       label: string;
       detail: string;
-      kind: 'added' | 'removed' | 'moved' | 'missing';
+      kind: 'added' | 'removed' | 'moved' | 'missing' | 'replaced';
     }[] = [];
     const seen = new Map<string, number>();
     this.rows.forEach((r, i) => {
@@ -55,6 +61,19 @@ export class Draft {
       retained.add(r.original);
       if (!r.original)
         changes.push({ key: r.key, label, kind: 'added', detail: 'Added at ' + (i + 1) });
+      else if (this.saved.hashes[r.original - 1] !== r.hash)
+        changes.push({
+          key: r.key,
+          label,
+          kind: 'replaced',
+          detail:
+            'Replaced ' +
+            short(this.saved.hashes[r.original - 1]!) +
+            ' at position ' +
+            (i + 1) +
+            ' · ' +
+            (this.maps[r.hash]?.difficulty ?? short(r.hash)),
+        });
       else if (r.moved && r.original !== i + 1)
         changes.push({
           key: r.key,
@@ -91,6 +110,7 @@ export class Draft {
     const all = this.rows
       .map((row, i) => ({ row, pos: i + 1, map: this.maps[row.hash] }))
       .filter(({ row, map }) => {
+        if (this.missingOnly && map) return false;
         const text = [
           row.hash,
           map?.artist,
@@ -148,6 +168,9 @@ export class Draft {
       if (group?.some((x) => x.row.key === this.selected)) this.selected = group[0]!.row.key;
     }
     this.collapsed = keys;
+    this.clampPage();
+  }
+  clampPage() {
     this.page = Math.min(
       this.page,
       Math.max(0, Math.ceil(this.view.visible.length / this.size) - 1),
@@ -157,10 +180,29 @@ export class Draft {
     const { row, from, to } = change;
     const rows = this.rows.slice();
     if (from >= 0) rows.splice(from, 1);
-    if (to >= 0) rows.splice(to, 0, undo ? row : { ...row, moved: from >= 0 });
+    if (to >= 0)
+      rows.splice(
+        to,
+        0,
+        undo
+          ? row
+          : change.replacement
+            ? { ...row, hash: change.replacement }
+            : { ...row, moved: from >= 0 },
+      );
     this.rows = rows;
     this.selected = (rows[to] ?? rows[Math.min(from, rows.length - 1)])?.key ?? 0;
     this.edits = undo ? this.edits.slice(0, -1) : [...this.edits, change];
+    if (change.replacement) {
+      const index = this.view.visible.findIndex((x) => x.row.key === row.key);
+      if (index >= 0) this.page = Math.floor(index / this.size);
+      else {
+        this.clampPage();
+        this.selected = this.view.visible[this.page * this.size]?.row.key ?? 0;
+      }
+      return;
+    }
+    this.missingOnly = false;
     this.collapsed = new Set();
     this.query = '';
     this.page = Math.max(
@@ -173,11 +215,21 @@ export class Draft {
     if (row && Number.isInteger(to) && to >= -1 && to < this.rows.length && to !== this.current)
       this.apply({ row, from: this.current, to });
   }
+  replace(row: Row, replacement: string) {
+    if (
+      this.rows[this.current] !== row ||
+      !this.ready ||
+      this.maps[row.hash] ||
+      !this.maps[replacement]
+    )
+      throw Error('Entry changed. Return to the copy and select it again.');
+    this.apply({ row, from: this.current, to: this.current, replacement });
+  }
   add(hash: string) {
     this.apply({ row: { hash, key: this.next++, original: 0 }, from: -1, to: this.rows.length });
   }
   undo() {
     const last = this.edits.at(-1);
-    if (last) this.apply({ row: last.row, from: last.to, to: last.from }, true);
+    if (last) this.apply({ ...last, from: last.to, to: last.from }, true);
   }
 }

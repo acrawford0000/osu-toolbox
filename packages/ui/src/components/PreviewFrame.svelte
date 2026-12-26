@@ -11,6 +11,7 @@
     points = [],
     select,
     inspect,
+    actions,
     move,
     resize,
     adjust,
@@ -41,6 +42,7 @@
       movable: boolean;
     }[];
     select?: (id: string) => void;
+    actions?: (id: string, trigger: HTMLButtonElement) => void;
     inspect?: (id: string) => void;
     move?: (id: string, x: number, y: number) => void;
     resize?: (id: string, x: number, y: number) => void;
@@ -178,8 +180,19 @@
       onpointerup={finish}
       onpointercancel={() => (drag = undefined)}
       onclick={() => select?.(point.id)}
+      aria-haspopup={actions ? 'dialog' : undefined}
+      oncontextmenu={(event) => {
+        if (!actions) return;
+        event.preventDefault();
+        actions(point.id, event.currentTarget);
+      }}
       ondblclick={() => inspect?.(point.id)}
       onkeydown={(e) => {
+        if (actions && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
+          e.preventDefault();
+          actions(point.id, e.currentTarget);
+          return;
+        }
         if (e.key === 'Enter' && e.shiftKey) {
           e.preventDefault();
           inspect?.(point.id);

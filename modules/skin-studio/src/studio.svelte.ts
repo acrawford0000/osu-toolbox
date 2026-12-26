@@ -1,5 +1,5 @@
 import { grades } from './results';
-import { shifted, identities, replacementIdentities } from './hud-identity';
+import { remapKeys, shifted, identities, replacementIdentities } from './hud-identity';
 import {
   Player,
   Linked,
@@ -229,12 +229,45 @@ export class Studio {
   }
   example = $state({ index: 0, step: 0 });
   selected = $state('');
-  layerLocked = $state('');
+  // Only HUD identities persist for favorites. Other scenes keep their addresses
+  // paired with the undo snapshots for the lifetime of this editor.
+  private sceneKeys = new WeakMap<Draft, Record<string, Record<string, string>>>();
+  private locks = $state.raw(new Set<string>());
+  resetLocks() {
+    this.locks = new Set();
+  }
+  private keyFor(id: string) {
+    const d = this.draft!;
+    const keys = this.scene === 'hud' ? d.hudKeys : this.sceneKeys.get(d)?.[this.scene];
+    return keys?.[id] ?? id;
+  }
+  toggleLock(id: string) {
+    const key = this.keyFor(id);
+    const next = new Set(this.locks);
+    if (!next.delete(key)) next.add(key);
+    this.locks = next;
+  }
+  protectedLayer(id: string) {
+    for (const lock of this.locked)
+      if (id === lock || id.startsWith(lock + '.') || lock.startsWith(id + '.')) return true;
+    return false;
+  }
+  canChange(id: string, action?: 'up' | 'down' | 'delete' | 'duplicate') {
+    if (this.busy || this.layoutReview || this.protectedLayer(id)) return false;
+    if (action !== 'up' && action !== 'down') return true;
+    const neighbor = shifted(id, { id, op: action });
+    return (
+      !!neighbor && this.stack.some((l) => l.id === neighbor) && !this.protectedLayer(neighbor)
+    );
+  }
   layerId = $state('');
   stack = $derived(
     this.draft?.client === 'lazer'
       ? layers(this.layoutReview?.files ?? this.draft.files, this.mode, this.scene)
       : [],
+  );
+  locked = $derived(
+    new Set(this.stack.filter((l) => this.locks.has(this.keyFor(l.id))).map((l) => l.id)),
   );
   layer = $derived(this.stack.find((l) => l.id === this.layerId) ?? this.stack[0]);
   issueList = $state.raw<Issue[]>();
@@ -573,7 +606,8 @@ export class Studio {
     disabled: Files | undefined = this.draft?.disabled,
   ) {
     const d = this.draft!;
-    const replaceHud = this.layoutReview?.files === files && this.scene === 'hud';
+    const replaceLayout = this.layoutReview?.files === files;
+    const replaceHud = replaceLayout && this.scene === 'hud';
     if (!combine) this.past = [...this.past.slice(-29), d];
     this.future = [];
     this.issueList = undefined;
@@ -585,9 +619,23 @@ export class Studio {
       disabled,
       hudKeys: replaceHud
         ? replacementIdentities(d, files, this.mode)
-        : identities(d, files, this.mode, move),
+        : identities(d, files, this.mode, this.scene === 'hud' ? move : undefined),
       name: name ?? d.name,
     };
+    const keys = this.sceneKeys.get(d);
+    if (this.scene !== 'hud' && (move || replaceLayout)) {
+      const current = layers(files, this.mode, this.scene);
+      const previous = replaceLayout ? [] : layers(d.files, this.mode, this.scene);
+      this.sceneKeys.set(this.draft, {
+        ...keys,
+        [this.scene]: remapKeys(
+          replaceLayout ? undefined : keys?.[this.scene],
+          previous,
+          current,
+          move,
+        ),
+      });
+    } else if (keys) this.sceneKeys.set(this.draft, keys);
     this.persist();
   }
   undo(redo = false) {
@@ -611,16 +659,17 @@ export class Studio {
   update(patch: Parameters<typeof changeLayer>[3], id = this.layer?.id) {
     if (this.layoutReview) return;
     if (!id || this.draft?.client !== 'lazer') return;
-    if (this.layerLocked === id || (this.layerLocked && typeof patch === 'string')) {
-      this.problem = 'Unlock the layer before changing its properties or reordering the stack.';
-      return;
-    }
+    if (!this.canChange(id, typeof patch === 'string' ? patch : undefined)) return;
     try {
       const files = changeLayer(this.draft.files, this.mode, id, patch, this.scene);
       if (files !== this.draft.files) {
         const move = typeof patch === 'string' ? { id, op: patch } : undefined;
-        this.edit(files, undefined, false, this.scene === 'hud' ? move : undefined);
-        this.layerId = shifted(id, move) ?? '';
+        const index = this.stack.findIndex((l) => l.id === id);
+        this.edit(files, undefined, false, move);
+        if (patch === 'duplicate') this.layerId = shifted(id, { id, op: 'down' })!;
+        else
+          this.layerId =
+            shifted(id, move) ?? this.stack[Math.min(index, this.stack.length - 1)]?.id ?? '';
       }
     } catch (e) {
       this.problem = message(e);

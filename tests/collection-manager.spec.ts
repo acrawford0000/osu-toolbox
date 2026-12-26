@@ -19,7 +19,7 @@ const kite = '5'.repeat(32);
 const saved = [blue, paper, missing, west, hard, blue];
 const edited = [blue, blue, paper, missing, west, hard, kite];
 
-async function open(page: Page, host: keyof typeof hosts) {
+async function open(page: Page, host: keyof typeof hosts, hashes = saved) {
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.addInitScript(
@@ -170,6 +170,14 @@ async function open(page: Page, host: keyof typeof hosts) {
             },
           ) {
             switch (command) {
+              case 'beatmap_refresh':
+                if (sessionStorage.installed)
+                  maps.push({
+                    ...maps[0]!,
+                    revision: sessionStorage.installed,
+                    title: 'Found again',
+                  });
+                return { warnings: 0 };
               case 'score_sources':
                 return sources;
               case 'music_collections':
@@ -239,6 +247,14 @@ async function open(page: Page, host: keyof typeof hosts) {
                     sessionStorage.dirty = String(r.dirty);
                     return;
                   case 'maps':
+                    if (sessionStorage.reappeared && r.hashes.includes(sessionStorage.reappeared)) {
+                      maps.push({
+                        ...maps[0]!,
+                        revision: sessionStorage.reappeared,
+                        title: 'Found again',
+                      });
+                      delete sessionStorage.reappeared;
+                    }
                     return maps.filter((m) => r.hashes.includes(m.revision));
                   case 'list':
                     return [current.version];
@@ -291,7 +307,7 @@ async function open(page: Page, host: keyof typeof hosts) {
         },
       });
     },
-    { beatmap: recording().beatmap, saved, kite },
+    { beatmap: recording().beatmap, saved: hashes, kite },
   );
   await page.goto(hosts[host]);
   await expect(button(page, 'Select 6 · Blue Hour')).toBeVisible();
@@ -310,6 +326,98 @@ async function capture(page: Page, host: string, name: string) {
 }
 
 for (const host of ['toolbox', 'standalone'] as const) {
+  test(
+    host + ' · replace one filtered missing occurrence and recheck the draft',
+    async ({ page }) => {
+      const other = '0'.repeat(32);
+      await open(page, host, [...saved, missing, other]);
+      const sort = page.getByLabel('Sort collection', { exact: true });
+      await sort.selectOption('order');
+      await button(page, 'Select 1 · Blue Hour').click();
+      await button(page, 'Down').click();
+      await button(page, 'Ascending').click();
+      const filter = button(page, 'Missing only · 3');
+      await filter.press('Space');
+      const find = page.getByLabel('Find an entry', { exact: true });
+      await find.fill('7f2a91');
+      const target = button(page, 'Select 7 · Missing difficulty');
+      await target.click();
+      await expect(button(page, 'Up')).toBeDisabled();
+      await expect(button(page, 'Select 8 · Missing difficulty')).toHaveCount(0);
+      await capture(page, host, 'filtered');
+      const replace = button(page, 'Replace…');
+      await replace.click();
+      const choose = button(page, 'Choose Kitefall');
+      await choose.click();
+      const dialog = page.getByRole('dialog', { name: 'Replace entry 7?' });
+      await expect(dialog).toContainText(missing);
+      await expect(dialog).toContainText(kite);
+      await capture(page, host, 'confirm');
+      await page.keyboard.press('Escape');
+      await expect(choose).toBeFocused();
+      await button(page, 'Back to copy').click();
+      await expect(target).toBeFocused();
+      await expect(find).toHaveValue('7f2a91');
+      await expect(filter).toHaveAttribute('aria-pressed', 'true');
+      async function confirm() {
+        await replace.click();
+        await choose.click();
+        await button(page, 'Replace entry').click();
+        await expect(button(page, 'Missing only · 2')).toBeVisible();
+        await expect(target).toHaveCount(0);
+        await expect(button(page, 'Select 3 · Missing difficulty')).toBeVisible();
+      }
+      await confirm();
+      await capture(page, host, 'replaced');
+      await button(page, 'Undo').click();
+      await expect(target).toBeFocused();
+      await expect(page.getByText(/Replaced entry 7 with/)).toHaveCount(0);
+      await expect(find).toHaveValue('7f2a91');
+      await expect(button(page, 'Descending')).toBeVisible();
+      await confirm();
+      await button(page, 'Game collections').click();
+      await page.evaluate((hash) => (sessionStorage.installed = hash), missing);
+      await button(page, 'Refresh all sources').click();
+      await expect(page.getByText('Library refreshed.')).toBeVisible();
+      await page
+        .getByRole('button', { name: /Night drive/ })
+        .first()
+        .click();
+      await expect(button(page, 'Missing only · 1')).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByText('No entries match')).toBeVisible();
+      await find.fill('');
+      await expect(button(page, 'Select 8 · Missing difficulty')).toBeVisible();
+      await button(page, 'Missing only · 1').click();
+      await expect(button(page, 'Select 3 · Found again')).toBeVisible();
+      await expect(button(page, 'Select 7 · Kitefall')).toBeVisible();
+      await capture(page, host, 'rechecked');
+      await button(page, 'Save local copy').click();
+      await expect
+        .poll(() => page.evaluate(() => JSON.parse(sessionStorage.history || '[]')[0]?.hashes))
+        .toEqual([paper, blue, missing, west, hard, blue, kite, other]);
+    },
+  );
+
+  test(host + ' · stop replacement when the original reappears', async ({ page }) => {
+    await open(page, host);
+    await button(page, 'Missing only · 1').click();
+    await button(page, 'Select 3 · Missing difficulty').click();
+    await button(page, 'Replace…').click();
+    await button(page, 'Choose Kitefall').click();
+    await button(page, 'Cancel').click();
+    await expect(button(page, 'Choose Kitefall')).toBeFocused();
+    await button(page, 'Choose Kitefall').click();
+    await page.evaluate((hash) => (sessionStorage.reappeared = hash), missing);
+    await button(page, 'Replace entry').click();
+    await expect(page.getByText(/original revision is now installed/)).toBeVisible();
+    await button(page, 'Back to copy').click();
+    await expect(button(page, 'Missing only · 0')).toBeFocused();
+    await expect(page.getByText('No missing difficulties')).toBeVisible();
+    await button(page, 'Missing only · 0').click();
+    await expect(button(page, 'Select 3 · Found again')).toBeVisible();
+    await expect(button(page, 'Undo')).toBeDisabled();
+    await expect(button(page, 'Collapse Paper Planets')).toBeVisible();
+  });
   test(host + ' · collect, play, preview and recover exact revisions', async ({ page }) => {
     await open(page, host);
     const select = (position: number, title: string) =>

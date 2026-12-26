@@ -1,5 +1,5 @@
 import type { Draft } from './draft';
-import { layers } from './layout';
+import { layers, type Layer } from './layout';
 import { skinPath } from './layout-text';
 import type { Files } from './desktop';
 
@@ -35,14 +35,22 @@ export function identities(d: Draft, files: Files, mode: number, move?: Move) {
   const hud = 'MainHUDComponents.json';
   if (!move && files[skinPath(files, hud) ?? hud] === d.files[skinPath(d.files, hud) ?? hud])
     return d.hudKeys;
-  const result = { ...d.hudKeys };
-  const previous = layers(d.files, mode);
+  return remapKeys(d.hudKeys, layers(d.files, mode), layers(files, mode), move);
+}
+
+export function remapKeys(
+  keys: Draft['hudKeys'],
+  previous: Layer[],
+  current: Layer[],
+  move?: Move,
+) {
+  const result = { ...keys };
   for (const l of previous) delete result[l.id];
   for (const l of previous) {
     const next = shifted(l.id, move);
-    if (next) result[next] = d.hudKeys?.[l.id] ?? l.id;
+    if (next) result[next] = keys?.[l.id] ?? l.id;
   }
-  for (const l of layers(files, mode)) result[l.id] ??= crypto.randomUUID();
+  for (const l of current) result[l.id] ??= crypto.randomUUID();
   return result;
 }
 

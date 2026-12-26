@@ -20,14 +20,18 @@ The transfer preserves plays, game-provided aliases, stable/lazer links, cached 
 
 For local Windows testing against an already imported library, run `pnpm build:desktop` and open `target/release/osu-toolbox.exe`. All optimized builds with the registered bundle IDs share the same production data regardless of the folder containing the executable. Debug executables, including Tauri builds made with `--debug`, deliberately use an isolated profile. If the installation list looks empty, check which executable is running before adding folders or starting a scan. A release build will not transfer edits made in a debug session.
 
-[The shared path resolver](../crates/toolbox-storage/src/lib.rs) maps the three known bundle IDs to a sibling of [Tauri’s app-specific data directory](https://v2.tauri.app/reference/javascript/api/namespacepath/#applocaldatadir). The existing directory name avoids moving the folder registry or catalog. On Windows the release root is `%LOCALAPPDATA%\dev.acrawford.osu-toolbox.folders`. Development builds use `dev.acrawford.osu-toolbox.development`. Unregistered identifiers stay isolated.
+[The shared path resolver](../crates/toolbox-storage/src/lib.rs) maps registered desktop bundle IDs to a sibling of [Tauri’s app-specific data directory](https://v2.tauri.app/reference/javascript/api/namespacepath/#applocaldatadir). The existing directory name avoids moving the folder registry or catalog. On Windows the release root is `%LOCALAPPDATA%\dev.acrawford.osu-toolbox.folders`. Development builds use `dev.acrawford.osu-toolbox.development`. Unregistered identifiers stay isolated.
 
-| Data                                                  | Owner                                                        |
-| ----------------------------------------------------- | ------------------------------------------------------------ |
-| Approved installations                                | `game-folders-v1.json` via `score_engine::FolderRegistry`    |
-| [Beatmaps, songs and collections](beatmap-catalog.md) | `beatmaps-v1.sqlite`                                         |
-| Shared history                                        | `score-explorer-v1/library.sqlite` via `Profile::open_suite` |
-| Update settings and product-specific staging          | `updates-v1` via `api_bridge::updates`                       |
+| Data                                                   | Owner                                                              |
+| ------------------------------------------------------ | ------------------------------------------------------------------ |
+| Approved installations                                 | `game-folders-v1.json` via `score_engine::FolderRegistry`          |
+| [Beatmaps, songs and collections](beatmap-catalog.md)  | `beatmaps-v1.sqlite`                                               |
+| [Versioned Toolbox collections](collection-manager.md) | `collection-copies-v1.sqlite` via `Profile::collection_copy`       |
+| Default player                                         | `username-v1.json` via `api_bridge::username`                      |
+| [Medal catalog and progress](medal-browser.md)         | `medals-catalog-v1.json` and per-player `medal-progress-v1-*.json` |
+| [Official medal pictures](medal-browser.md)            | `medal-pictures-v1` via `api_bridge::medals`                       |
+| Shared history                                         | `score-explorer-v1/library.sqlite` via `Profile::open_suite`       |
+| Update settings and product-specific staging           | `updates-v1` via `api_bridge::updates`                             |
 
 Use a native allowlist of bundle IDs and send only counts and opaque selection tokens for migration. Never accept database paths from a WebView. The [engine](../crates/score-engine/src/profile/suite.rs) serializes initialization and adoption. It rechecks the selected history while holding the private profile lock, copies a consistent [SQLite backup](https://www.sqlite.org/backup.html) to a staging directory on the same volume, and verifies database integrity, record counts, links, calculator settings and the bounded desktop projection before publishing the directory. A stale choice or invalid copy cannot overwrite the target. Shared ownership markers and schema version checks prevent private openers and incompatible writers. The shared root survives removal of individual app directories. Never delete it from a host uninstaller.
 

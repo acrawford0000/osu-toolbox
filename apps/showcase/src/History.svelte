@@ -151,7 +151,12 @@
       <Button variant="outline">Right-click to edit</Button>
     </ContextAction>
     <AssetTile label="Sample" detail="HUD" kind="hud" onclick={() => (text = 'HUD')} />
-    <PreviewFrame label="Split preview" bind:split={fraction} />
+    <PreviewFrame
+      label="Split preview"
+      bind:split={fraction}
+      points={[{ id: 'sample', name: 'Sample', x: 0.3, y: 0.5, selected: false, movable: false }]}
+      actions={() => (open = true)}
+    />
   </Layout>
   <TextEditor label="Source text" bind:value={text} />
 </Layout>

@@ -5,6 +5,8 @@
     Icon,
     Layout,
     LibrarySearch,
+    Modal,
+    LabelValue,
     Note,
     PageHeader,
     Pager,
@@ -14,7 +16,7 @@
   } from '@osu-toolbox/ui';
   import type { Session } from './session.svelte';
   import type { Difficulty } from './desktop';
-  import { sorts, sourceName, type Draft } from './draft.svelte';
+  import { short, sorts, sourceName, type Draft } from './draft.svelte';
   import Track from './Track.svelte';
   import { tick, untrack } from 'svelte';
   let {
@@ -151,15 +153,57 @@
       error = String(e);
     }
   }
-  async function add(map: Difficulty) {
-    await s.run('Adding difficulty', async () => {
-      const exact = (await s.api.maps([map.revision], d.version.source))[0];
-      if (!exact) throw Error('Map unavailable. Refresh the library and retry.');
-      d.maps = { ...d.maps, [map.revision]: exact };
+  const target = $derived(s.replacing);
+  let candidate = $state.raw<Difficulty>();
+  let confirming = $state(false);
+  let chooser: HTMLElement;
+  function backToCopy() {
+    if (s.busy) return;
+    s.go('editor');
+    if (target) focusEditor();
+  }
+  function focusEditor() {
+    void tick().then(() =>
+      (
+        document.getElementById('entry-' + (d.current + 1)) ??
+        document.getElementById('missing-only')
+      )?.focus(),
+    );
+  }
+  async function choose(map: Difficulty) {
+    const row = target;
+    const position = d.current + 1;
+    confirming = false;
+    await s.run(row ? 'Checking revisions' : 'Adding difficulty', async () => {
+      const maps = await s.metadata(
+        row ? [row.hash, map.revision] : [map.revision],
+        d.version.source,
+      );
+      if (row && maps[row.hash]) {
+        d.maps = { ...d.maps, ...maps };
+        d.clampPage();
+        throw Error('The original revision is now installed. Return to the copy to review it.');
+      }
+      if (!maps[map.revision]) throw Error('Map unavailable. Refresh the library and retry.');
       if (!(await s.protect())) return;
-      d.add(map.revision);
+      try {
+        d.maps = { ...d.maps, ...maps };
+        if (row) d.replace(row, map.revision);
+        else d.add(map.revision);
+      } finally {
+        if (!s.dirty) s.release();
+      }
       s.screen = 'editor';
-      s.note = map.title + ' added to ' + d.version.name + '.';
+      s.note = row
+        ? 'Replaced entry ' +
+          position +
+          ' with ' +
+          map.title +
+          ' · ' +
+          map.difficulty +
+          '. Undo to restore the previous revision.'
+        : map.title + ' added to ' + d.version.name + '.';
+      if (row) focusEditor();
       window.scrollTo(0, 0);
     });
   }
@@ -167,10 +211,12 @@
 
 {#if visible}
   <PageHeader
-    title="Add beatmap"
-    description={'Choose a difficulty for ' + d.version.name + '. Repeated entries are kept.'}
+    title={target ? 'Replace missing difficulty' : 'Add beatmap'}
+    description={target
+      ? 'Entry ' + (d.current + 1) + ' · ' + short(target.hash) + ' · ' + d.version.name
+      : 'Choose a difficulty for ' + d.version.name + '. Repeated entries are kept.'}
   >
-    {#snippet actions()}<Button variant="outline" onclick={() => s.go('editor')}>
+    {#snippet actions()}<Button variant="outline" disabled={!!s.busy} onclick={backToCopy}>
         <Icon name="ArrowLeft" />Back to copy
       </Button>{/snippet}
   </PageHeader>
@@ -277,11 +323,16 @@
         </Button>
         <Button
           size="sm"
-          aria-label={'Add ' + label}
+          aria-label={(target ? 'Choose ' : 'Add ') + label}
           disabled={!!s.busy || loading}
-          onclick={() => add(map)}
+          onclick={(event) => {
+            if (!target) return choose(map);
+            chooser = event.currentTarget;
+            candidate = map;
+            confirming = true;
+          }}
         >
-          <Icon name="Plus" />Add
+          {#if target}Choose{:else}<Icon name="Plus" />Add{/if}
         </Button>
       {/snippet}
     </Track>
@@ -308,4 +359,28 @@
       },
     }}
   />
+{/if}
+
+{#if visible && target && candidate}
+  <Modal
+    bind:open={confirming}
+    title={'Replace entry ' + (d.current + 1) + '?'}
+    description="Only this occurrence in the draft will change."
+    returnFocus={() => chooser}
+  >
+    <Layout kind="inset">
+      <LabelValue>Missing difficulty · MD5 {target.hash}</LabelValue>
+      <LabelValue>{candidate.artist} · {candidate.title} · {candidate.difficulty}</LabelValue>
+      <Note>
+        {candidate.mapper} · {sourceName(candidate, s.sources)} · MD5 {candidate.revision}
+      </Note>
+      <Note>Only this entry in {d.version.name} will change. You can undo before saving.</Note>
+      <Layout kind="row">
+        <Button variant="outline" onclick={() => (confirming = false)}>Cancel</Button>
+        <Button disabled={!!s.busy} onclick={() => candidate && choose(candidate)}>
+          Replace entry
+        </Button>
+      </Layout>
+    </Layout>
+  </Modal>
 {/if}

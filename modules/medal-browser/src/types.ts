@@ -4,6 +4,7 @@ export type Medal = {
   category: string;
   mode: string;
   description: string;
+  picture?: string;
 };
 export type Progress = {
   id: number;

@@ -15,6 +15,7 @@ fn main() -> tauri::Result<()> {
         .invoke_handler(score_bridge::managed::preview::restrict_preview_commands(
             api_bridge::with_connection![
                 api_bridge::medals::medal_catalog,
+                api_bridge::medals::pictures::medal_picture,
                 api_bridge::medals::open_medal_reference,
                 api_bridge::medal_progress::medal_progress,
                 score_bridge::managed::preview::open_preview_window,

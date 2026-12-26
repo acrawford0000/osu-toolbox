@@ -11,12 +11,13 @@ Search and inspect medals, track earned and remaining medals for the shared defa
 ## Decisions
 
 - **Approved by Dalton before scaffolding** B progress List by default and A Gallery with inspector, selectable at the top. Each host remembers the choice. Persist snapshots locally, superseding the early session-only proposal. References in `viewer-review/outputs/medal-browser` are B.png and A.png.
-- **Reuse** [App guide](../medal-browser.md), [shared UI](../../DESIGN_SYSTEM.md), native osu-api and shared settings. The anonymous [Osekai catalog](https://github.com/Osekai/legacy-api-docs/wiki/Medals) is explicitly downloaded. Local category icons replace preview artwork. No catalog distribution.
+- **Reuse** [App guide](../medal-browser.md), [shared UI](../../DESIGN_SYSTEM.md), native osu-api and shared settings. The anonymous [Osekai catalog](https://github.com/Osekai/legacy-api-docs/wiki/Medals) is explicitly downloaded. Dalton requested official osu! pictures in List, Gallery and details. Missing art loads automatically on open, with saved images available across restarts. Local category icons remain the fallback. No catalog or artwork distribution.
 - **Evidence** Compare toolbox-list.png and standalone-list.png with B, and toolbox-gallery.png and standalone-gallery.png with A. Compact versions and unknown-player.png use synthetic IPC fixtures.
 
 ## Current work
 
 - **Done** Both hosts, libraries, storage and tests. Project, workflow and component review prompted identity gating, focus and paging fixes. Backend review prompted bounded cache repair, directory checks and case-safe player isolation. Independent visual review found both layouts usable in both hosts.
+- **Pictures** Twelve public samples passed native download, validation, offline reuse and corruption recovery. Both hosts used those cached images in offline browser tests. See `*-official-*.png` in the evidence folder. Pre-artwork catalogs need one explicit Refresh catalog for filenames.
 - **Integration** Reserve preview 4429 and development 1429. Combine launcher, browser-builds, shared registration, lockfile and README changes with adjacent work. Keep the existing shared username prerequisite.
 - **Open** Live authenticated lookup, installed webviews and signed distribution remain unverified. No release work authorized.
 

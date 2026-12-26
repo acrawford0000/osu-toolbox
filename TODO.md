@@ -170,7 +170,7 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [ ] **Skin Studio — lazer results screens.** Review the latest osu!lazer skinning updates and support previewing and editing each newly skinnable results screen.
 - [x] **Skin Studio — reusable element groups.** Add [Player Info and Current Map Info](docs/skin-studio.md#add-a-hud-group) to the lazer gameplay HUD. Keep fields linked, move each group with its background and export native layers.
 - [ ] **Editor precision.** Fit selection boxes to rendered element bounds across scaling, rotation and aspect ratios. Support fullscreen editing.
-- [ ] **Editor commands.** Add context-sensitive right-click actions for editing, duplication, alignment, layering, locking and removal. Add a visible Help button explaining functions and keyboard shortcuts.
+- [x] **Editor commands.** Add context-sensitive right-click actions for editing, duplication, alignment, layering, locking and removal. Add a visible Help button explaining functions and keyboard shortcuts.
 - [ ] **Second monitor.** Pop out just the editor or viewer and allow fullscreen. Keep changes from the main workspace visible live in the detached window.
 - [ ] **Folder view.** Add a file-manager tab in the library editor for browsing a skin's folder tree, renaming and deleting files, and creating, renaming and deleting folders. Offer adjustable thumbnail sizes, file details on hover and double-click to open images in the system image viewer.
 - [ ] **Two-pane folder view.** Open a second skin alongside the first with independent navigation and previews. Copy files and folders between skins with clear destination and overwrite prompts.
@@ -187,7 +187,7 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [ ] **Playstyle Analyzer** — Explore playstyle patterns across scores and beatmap types.
 - [ ] **Beatmap Auditor/Maintenance** — Inspect the installed library for missing files, duplicate copies and other maintenance needs.
 - [ ] **Replay Manager** — Find and organize saved replays across installations.
-- [x] **[Medal Browser](docs/medal-browser.md)** — Browse the Osekai Inex catalog in List or Gallery and track earned and remaining medals for the shared default username. Keep verified snapshots available offline.
+- [x] **[Medal Browser](docs/medal-browser.md)** — Browse the Osekai Inex catalog in List or Gallery and track earned and remaining medals for the shared default username. Keep verified snapshots and official osu! medal pictures available offline.
 
 ## Additional programs and distribution
 

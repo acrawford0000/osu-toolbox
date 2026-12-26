@@ -8,6 +8,14 @@
 
 The preview decoder [prioritizes art for the active scene](../modules/replay-viewer/src/skin-priority.ts) within its 32 million pixel limit. A Studio working copy can include entire menu animations and alternate skins that Replay Viewer never requests. Reserve room for gameplay, custom fonts, mania lanes and referenced layout images before unrelated files. When adding gameplay filenames, update the native filter and the priority list together. Run [the projection tests](../tests/studio-skin-projection.spec.ts) and compare both previews at the same replay time, dim, resolution and quality. Decoding never changes the stored or exported files.
 
+## Layer commands
+
+In **Workspace → Edit**, select a lazer layer and choose **Actions**. You can also right-click its name or preview outline, or focus either and press **Shift+F10** or the **Menu** key. Press Escape to return. **Help** lists the shortcuts.
+
+- **Edit properties** opens the inspector. Align to the center or the midpoint of an edge. Nested layers align within their parent.
+- **Move up** and **Move down** swap adjacent layers in the same list. **Duplicate** selects the new copy. **Remove** and **Duplicate** include a group's nested layers. Use Ctrl+Z to undo or Ctrl+Y to redo.
+- **Lock layer** protects the layer, its children and any parent that would move or remove it. Reopen the marked layer's actions to unlock it. Locks are temporary and clear when leaving Workspace or changing skin, scene or mode.
+
 ## Add a HUD group
 
 Open a lazer working copy and choose **Workspace → Gameplay HUD → Edit**. At the top of **Layers**, use **+ Player Info** or **+ Current Map Info**. Each click adds one group to the global HUD across all modes. Stable skins use fixed HUD positions.

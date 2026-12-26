@@ -12,10 +12,12 @@
     MediaCard,
     Table,
   } from '@osu-toolbox/ui';
+  import type { Pictures } from './pictures';
   import type { Medal, Progress } from './types';
 
   let {
     rows,
+    pictures,
     gallery,
     selected,
     select,
@@ -24,6 +26,7 @@
     pagination,
   }: {
     rows: Medal[];
+    pictures: Pictures;
     gallery: boolean;
     selected: number | null;
     select: (id: number | null) => void;
@@ -32,6 +35,7 @@
     pagination?: Snippet;
   } = $props();
 
+  let failed = $state<Record<number, string>>({});
   const narrow = new MediaQuery('max-width: 719px');
   const dates = new Intl.DateTimeFormat('en-GB', {
     day: '2-digit',
@@ -75,6 +79,24 @@
 </script>
 
 <svelte:window onkeydown={escape} />
+
+{#snippet art(medal: Medal, width: number)}
+  {@const image = pictures[medal.id]}
+  {#if image && image.name === medal.picture && failed[medal.id] !== image.src}
+    <img
+      src={image.src}
+      alt=""
+      {width}
+      draggable={false}
+      decoding="async"
+      onerror={() => (failed[medal.id] = image.src)}
+    />
+  {:else}
+    <LabelValue tone="accent">
+      <Icon name={symbol(medal.category)} size={width < 32 ? 20 : 32} />
+    </LabelValue>
+  {/if}
+{/snippet}
 
 {#snippet status(id: number)}
   {#if earned.has(id)}
@@ -145,7 +167,7 @@
         </Button>
       </Layout>
       <Layout kind="center">
-        <LabelValue tone="accent"><Icon name={symbol(current.category)} size={32} /></LabelValue>
+        {@render art(current, 110)}
       </Layout>
       <Layout kind="center"><LabelValue size="headline">{current.name}</LabelValue></Layout>
       <Layout kind="center">{@render status(current.id)}</Layout>
@@ -168,9 +190,7 @@
         >
           <Layout kind="inset">
             <Layout kind="center">
-              <LabelValue tone="accent">
-                <Icon name={symbol(medal.category)} size={32} />
-              </LabelValue>
+              {@render art(medal, 68)}
             </Layout>
             <Layout kind="center"><LabelValue size="large">{medal.name}</LabelValue></Layout>
             <Layout kind="center">
@@ -217,9 +237,7 @@
                     onclick={() => toggle(medal.id)}
                   >
                     <Icon name={active ? 'ChevronUp' : 'ChevronDown'} size={14} />
-                    <LabelValue tone="accent">
-                      <Icon name={symbol(medal.category)} size={20} />
-                    </LabelValue>
+                    {@render art(medal, 28)}
                     <strong>{medal.name}</strong>
                   </Button>
                 </Table.Cell>
@@ -238,7 +256,9 @@
                     <Layout kind="pair">
                       <Layout kind="inset">
                         {#if narrow.current}{@render facts(medal)}{/if}
-                        {@render requirement(medal)}
+                        <Layout kind="line">
+                          {@render art(medal, 68)}{@render requirement(medal)}
+                        </Layout>
                       </Layout>
                       {@render reference()}
                     </Layout>

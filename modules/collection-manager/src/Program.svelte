@@ -209,7 +209,14 @@
             save={() => s.save(d)}
             reload={() => s.open(d.version, true)}
             history={() => s.history(d.version)}
-            browse={() => s.go('browse')}
+            browse={(row) => {
+              s.replacing = row;
+              s.go('browse');
+            }}
+            undoEdit={() => {
+              s.note = '';
+              d.undo();
+            }}
             edit={(action) => s.edit(action)}
           />
         {/key}

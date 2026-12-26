@@ -9,11 +9,12 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "adapter"
-capabilities = { medal-catalog = "osekai::download" }
-keywords = ["medal", "achievement", "osekai", "catalog"]
+capabilities = { medal-catalog = "osekai::download", medal-artwork = "osekai::Catalog::picture" }
+keywords = ["medal", "achievement", "osekai", "catalog", "artwork", "png"]
 
 [dependencies]
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "system-proxy"] }
+png = "=0.18.1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "system-proxy", "blocking"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

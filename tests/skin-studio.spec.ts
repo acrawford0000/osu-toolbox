@@ -169,6 +169,107 @@ async function create(page: Page, client: string, name: string) {
   await expect(page.getByText(/Working copy saved/)).toBeVisible();
 }
 for (const [host, url] of Object.entries({ toolbox: embedded, standalone })) {
+  test(host + ' keeps layer commands out of fixed stable layouts', async ({ page }) => {
+    await setup(page);
+    await page.goto(
+      host === 'toolbox'
+        ? (process.env.STUDIO_GROUP_TOOLBOX_URL ?? url) + '#skin-studio'
+        : (process.env.STUDIO_GROUP_URL ?? url),
+    );
+    await create(page, 'stable', 'Fixed');
+    await expect(button(page, 'Actions')).toHaveCount(0);
+    await button(page, 'Health bar').press('Shift+F10');
+    await expect(page.getByRole('dialog', { name: 'Layer actions' })).toHaveCount(0);
+    await button(page, 'Help').click();
+    await expect(page.getByText('Stable uses fixed positions')).toBeVisible();
+  });
+  test(host + ' opens layer commands and protects linked layers', async ({ page }) => {
+    await setup(page);
+    if (host === 'standalone') await page.emulateMedia({ colorScheme: 'light' });
+    await page.goto(
+      host === 'toolbox'
+        ? (process.env.STUDIO_GROUP_TOOLBOX_URL ?? url) + '#skin-studio'
+        : (process.env.STUDIO_GROUP_URL ?? url),
+    );
+    await create(page, 'lazer', 'Broadcast');
+    const player = button(page, 'Position Player Info');
+    const row = button(page, 'Player Info global');
+    const map = button(page, 'Current Map Info global');
+    const menu = page.getByRole('dialog', { name: 'Layer actions' });
+    const action = (name: string) => menu.getByRole('button', { name, exact: true });
+    await button(page, 'Add Player Info').click();
+    await button(page, 'Add Current Map Info').click();
+    await row.click({ button: 'right' });
+    await expect(menu).toBeVisible();
+    await expect(row).toHaveAttribute('aria-pressed', 'true');
+    await capture(page, host + '-actions');
+    await page.keyboard.press('Escape');
+    await expect(row).toBeFocused();
+    await player.press('Shift+F10');
+    await action('Center').press('Enter');
+    await expect(player).toBeFocused();
+    const x = page.getByLabel('X', { exact: true });
+    await expect(x).toHaveValue('0');
+    await page.keyboard.press('Control+z');
+    await expect(x).toHaveValue('24');
+    await page.keyboard.press('Control+y');
+    await expect(x).toHaveValue('0');
+    const nested = button(page, 'Player Name global · Nested');
+    await nested.press('Shift+F10');
+    await expect(menu.getByText('Align to parent')).toBeVisible();
+    await action('Lock layer').click();
+    await row.press('Shift+F10');
+    await expect(action('Remove')).toBeDisabled();
+    await expect(action('Edit properties')).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await player.press('ArrowRight');
+    await button(page, 'Player Name · Locked global · Nested').press('Shift+F10');
+    await action('Unlock layer').click();
+    await row.click();
+    await expect(x).toHaveValue('0');
+    await map.press('ContextMenu');
+    await expect(action('Move down')).toBeDisabled();
+    await action('Lock layer').click();
+    const locked = button(page, 'Current Map Info · Locked global');
+    await expect(locked).toBeFocused();
+    await expect(button(page, 'delete layer')).toBeDisabled();
+    await row.press('Shift+F10');
+    await expect(action('Move down')).toBeDisabled();
+    await action('Duplicate').press('Enter');
+    await expect(row).toHaveCount(2);
+    await expect(row.nth(1)).toBeFocused();
+    await expect(locked).toBeVisible();
+    await button(page, 'Undo').click();
+    await expect(row).toHaveCount(1);
+    await expect(locked).toBeVisible();
+    await button(page, 'Redo').click();
+    await expect(locked).toBeVisible();
+    await row.nth(1).press('Shift+F10');
+    await action('Remove').click();
+    await expect(locked).toBeFocused();
+    await locked.press('Shift+F10');
+    await action('Unlock layer').click();
+    await button(page, 'Actions').click();
+    await action('Move up').click();
+    await expect(map).toBeFocused();
+    await button(page, 'Collapse properties').click();
+    await map.press('Shift+F10');
+    await action('Edit properties').press('Enter');
+    await expect(button(page, 'Collapse properties')).toBeFocused();
+    await page.setViewportSize({ width: 560, height: 640 });
+    await row.press('Shift+F10');
+    await action('Remove').focus();
+    await expect(action('Remove')).toBeInViewport();
+    await capture(page, host + '-narrow');
+    await page.keyboard.press('Escape');
+    await expect(row).toBeFocused();
+    await button(page, 'Help').press('Enter');
+    await expect(page.getByText(/With either focused/)).toBeVisible();
+    await capture(page, host + '-help');
+    await page.keyboard.press('Escape');
+    await expect(button(page, 'Help')).toBeFocused();
+  });
+
   test(
     host + ' adds linked HUD groups as single edits and restores saved groups',
     async ({ page }) => {

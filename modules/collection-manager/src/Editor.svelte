@@ -18,7 +18,7 @@
     StateView,
   } from '@osu-toolbox/ui';
   import Track from './Track.svelte';
-  import { sorts, stamp, sourceName, type Draft } from './draft.svelte';
+  import { sorts, stamp, sourceName, type Row, type Draft } from './draft.svelte';
   import type { Manager, Source } from './desktop';
   let {
     api,
@@ -30,15 +30,17 @@
     busy,
     reload,
     edit,
+    undoEdit,
   }: {
     api: Manager;
     d: Draft;
     sources: Source[];
     save: () => void;
     history: () => void;
-    browse: () => void;
+    browse: (row?: Row) => void;
     busy: boolean;
     reload: () => void;
+    undoEdit: () => void;
     edit: (action: () => void) => Promise<void>;
   } = $props();
   let position = $state(''),
@@ -58,6 +60,7 @@
       onPage &&
       d.current >= 0 &&
       !d.query &&
+      !d.missingOnly &&
       d.sort === 'order' &&
       !d.desc &&
       !d.view.hidden,
@@ -81,7 +84,7 @@
     });
   }
   function undo() {
-    d.undo();
+    undoEdit();
     notice = 'Last change undone.';
     focus();
   }
@@ -149,7 +152,7 @@
           ? 'Descending'
           : 'Ascending'}
     </Button>
-    <Button variant="outline" disabled={busy || d.rows.length >= 100000} onclick={browse}>
+    <Button variant="outline" disabled={busy || d.rows.length >= 100000} onclick={() => browse()}>
       <Icon name="ListPlus" />Add beatmap
     </Button>
   </Layout>
@@ -165,6 +168,19 @@
       <LabelValue size="large">Collection preview</LabelValue><Badge variant="secondary">
         {d.rows.length} entries
       </Badge>
+      <Button
+        id="missing-only"
+        size="sm"
+        variant={d.missingOnly ? 'secondary' : 'outline'}
+        aria-pressed={d.missingOnly}
+        disabled={!d.ready || busy}
+        onclick={() => {
+          d.missingOnly = !d.missingOnly;
+          d.page = 0;
+        }}
+      >
+        Missing only · {d.ready ? d.missingCount : '—'}
+      </Button>
       {#if d.view.hidden}<Button
           variant="ghost"
           size="sm"
@@ -222,10 +238,16 @@
       {/snippet}
     </Track>
   {:else}<StateView
-      title={d.query ? 'No entries match' : 'Empty collection'}
-      description={d.query
-        ? 'Clear the search to see all entries.'
-        : 'Use Add beatmap to find an installed difficulty.'}
+      title={d.missingOnly && !d.missingCount
+        ? 'No missing difficulties'
+        : d.query
+          ? 'No entries match'
+          : 'Empty collection'}
+      description={d.missingOnly && !d.missingCount
+        ? 'Turn off Missing only to see installed entries.'
+        : d.query
+          ? 'Clear the search or change the filter.'
+          : 'Use Add beatmap to find an installed difficulty.'}
     />{/each}
   {#snippet footer()}
     {#if d.view.visible.length > 20}
@@ -286,12 +308,19 @@
               d.desc = false;
               d.collapsed = new Set();
               d.query = '';
+              d.missingOnly = false;
               d.page = Math.max(0, Math.floor(d.current / d.size));
               focus();
             }}
           >
             Show collection order
-          </Button>{/if}<Button
+          </Button>{/if}
+        {#if selected && onPage && !info && d.ready}
+          <Button size="sm" variant="outline" disabled={busy} onclick={() => browse(selected)}>
+            Replace…
+          </Button>
+        {/if}
+        <Button
           size="sm"
           variant="outline"
           disabled={!selected || busy || !onPage}
@@ -335,7 +364,7 @@
               <LabelValue>{change.label}</LabelValue>
             </Layout>
             <Note>
-              {change.detail}{change.kind === 'missing' ? ' · Original MD5 retained' : ''}
+              {change.detail}{change.kind === 'missing' ? ' · MD5 retained' : ''}
             </Note>
           </Layout>
         {:else}<Note>

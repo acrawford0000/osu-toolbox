@@ -1,4 +1,6 @@
-//! Explicit, anonymous catalog reads. No API credentials, remote assets or solutions.
+//! Anonymous catalog reads and validated public medal art. No player credentials or solutions.
+mod artwork;
+pub use artwork::Picture;
 
 use reqwest::{Client, redirect::Policy};
 use serde::{Deserialize, Serialize};
@@ -32,6 +34,9 @@ struct Entry {
     description: String,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     gamemode: Option<String>,
+    // A bad optional picture must not discard the public hint.
+    #[serde(default)]
+    link: serde_json::Value,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -41,6 +46,8 @@ struct Medal {
     category: String,
     description: String,
     mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    picture: Option<String>,
 }
 
 /// Validated public fields, shared between hosts for the current OS user.
@@ -95,7 +102,10 @@ impl Catalog {
         if bytes.len() > LIMIT {
             return Err(INVALID);
         }
-        let catalog = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+        let mut catalog: Self = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+        for medal in &mut catalog.medals {
+            medal.picture = medal.picture.take().filter(|name| artwork::valid(name));
+        }
         validate(&catalog)?;
         Ok(catalog)
     }
@@ -109,7 +119,7 @@ impl Catalog {
             return Err(INVALID);
         }
         let response: Response = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-        if !response.success {
+        if !response.success || !(353..=4096).contains(&response.content.len()) {
             return Err(INVALID);
         }
         let medals = response
@@ -130,10 +140,22 @@ impl Catalog {
                     description: entry.description,
                     category: entry.grouping,
                     mode: mode.into(),
+                    picture: entry
+                        .link
+                        .as_str()
+                        .filter(|name| artwork::valid(name))
+                        .map(str::to_owned),
                 })
             })
             .collect::<Reply<Vec<_>>>()?;
-        let catalog = Catalog { updated, medals };
+        let mut catalog = Catalog { updated, medals };
+        if let Some(old) = previous {
+            for entry in &mut catalog.medals {
+                if entry.picture.is_none() {
+                    entry.picture = old.picture(entry.id).map(|p| p.name().to_owned());
+                }
+            }
+        }
         let ids = validate(&catalog)?;
 
         if previous.is_some_and(|old| old.medals.iter().any(|m| !ids.contains(&m.id))) {

@@ -18,6 +18,7 @@
 ## Current work
 
 - **Done** Editor, source preview, sorting, playback, Auto return, verified version storage, restoration, both hosts and synthetic tests. Development port 1428 and registered browser preview 4428. Isolated runs use 16941 and 16942.
+- **Missing difficulties** The approved C editor now filters missing occurrences and confirms individual replacements in the existing browser. Shared catalog refresh includes pending edits and Undo history. No storage or bridge changes. Dedicated fixture ports 16961 and 16962, evidence in the external missing-difficulties folder.
 - **Open** Combined integration and platform-specific verification. No unapproved live game access.
 
 ## Acceptance and verification

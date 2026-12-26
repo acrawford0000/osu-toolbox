@@ -11,6 +11,14 @@ Open **Collection Manager** in Toolbox or run the standalone app. Both use the s
 5. **Add beatmap** searches exact installed revisions. Use **/** to focus search. Filter by installation or collection, sort before paging, play a song with the shared player or open the difficulty in [Replay Viewer](replay-viewer.md) with Auto. **Back to Collection Manager** restores the browser. Adding appends an occurrence to the draft even if it already exists.
 6. Review changes and choose **Save local copy**. Drafts stay in the window across launcher visits and copy switches. Closing with pending edits requests confirmation. While dirty, the native app holds a shared work lease that prevents an exclusive update install. Unsaved edits do not survive a crash.
 
+## Find and replace missing difficulties
+
+**Missing only** counts every missing occurrence in the copy, including repeats. Search narrows the visible rows while the count stays copy-wide. Numbers always show positions in the draft. If details could not be read, the count is unavailable.
+
+After installing a difficulty, choose **Game collections** → **Refresh all sources** and reopen the copy. The shared catalog checks exact MD5s across stable and lazer for open drafts and their Undo history. Finding the original restores its details without editing the copy. A different revision with the same title stays separate.
+
+To use a different difficulty, select the numbered missing entry and choose **Replace…**. Search installed beatmaps, choose a candidate and compare both MD5s and the position. **Cancel** returns to search. **Back to copy** leaves the draft untouched. **Replace entry** changes only that occurrence. If the original has returned or the candidate is unavailable, replacement stops. Review the change or **Undo** before saving.
+
 ## Backups and recovery
 
 **Copy history** opens the current copy. **Backups & restore** includes a copy picker. Choose a previous version by timestamp, inspect its ordered rows, then cancel or **Restore local copy**. Save or discard a draft first. Restore appends a new version and preserves the prior head, so you can restore it again. A stale version, failed write or damaged backup blocks replacement. Keep the draft open to retry a transient failure. Reloading a newer version from another window requires discarding your local changes.

@@ -7,6 +7,7 @@ fn main() -> tauri::Result<()> {
         .manage(score_bridge::managed::Managed::default())
         .invoke_handler(api_bridge::with_connection![
             api_bridge::medals::medal_catalog,
+            api_bridge::medals::pictures::medal_picture,
             api_bridge::medals::open_medal_reference,
             api_bridge::medal_progress::medal_progress,
             score_bridge::managed::score_sources,

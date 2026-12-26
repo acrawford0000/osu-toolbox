@@ -3076,6 +3076,7 @@ dependencies = [
 name = "osekai"
 version = "0.1.0"
 dependencies = [
+ "png",
  "reqwest",
  "serde",
  "serde_json",

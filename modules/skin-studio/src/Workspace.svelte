@@ -30,7 +30,7 @@
     nativeTypefaces,
     nativeWeights,
   } from '@osu-toolbox/module-replay-viewer/skin-layout';
-  import { addGroup, hudGroups, anchors, layers, type LayoutScene } from './layout';
+  import { addGroup, hudGroups, anchors, layers, type LayoutScene, type Layer } from './layout';
   import { readText, setText, patchIni, layerKey, matches } from './draft';
 
   import type { Studio } from './studio.svelte';
@@ -132,6 +132,13 @@
   );
   // Drag the whole group unless a nested field is selected in Layers.
   const groupIds = $derived(new Set(s.stack.filter((item) => item.group).map((item) => item.id)));
+  function layerName(item: Layer) {
+    if (item.parentId && groupIds.has(item.parentId) && item.attribute !== undefined)
+      return item.attribute === 2
+        ? 'Overall difficulty'
+        : (attributeLabels[item.attribute] ?? label(item.name));
+    return label(item.name);
+  }
   let points = $derived(
     editor
       ? placements
@@ -143,9 +150,9 @@
             const width = ratio * logicalHeight;
             return {
               id: item.layer.id,
-              name: label(item.layer.name),
+              name: layerName(item.layer),
               selected: item.layer.id === layer?.id,
-              movable: item.layer.movable,
+              movable: item.layer.movable && s.canChange(item.layer.id),
               x: item.topLeft[0] / width,
               y: item.topLeft[1] / logicalHeight,
               width: (item.bottomRight[0] - item.topLeft[0]) / width,
@@ -288,11 +295,43 @@
   }
   let help = $state(false);
   let context = $state(false);
+  let helpButton = $state<HTMLButtonElement | null>(null);
+  let addButton = $state<HTMLButtonElement | null>(null);
+  let inspector = $state<HTMLButtonElement | null>(null);
+  let opener: HTMLElement;
+  let destination: 'source' | 'properties' | 'row' = 'source';
+  function openActions(id: string, trigger: HTMLElement) {
+    if (!editor || stable || s.busy) return;
+    s.layerId = id;
+    opener = trigger;
+    destination = 'source';
+    context = true;
+  }
+  function restoreFocus() {
+    if (destination === 'source' && opener?.isConnected) return opener;
+    const target = destination === 'properties' ? inspector : (rows.get(s.layerId) ?? addButton);
+    target?.scrollIntoView({ block: 'nearest' });
+    return target ?? null;
+  }
+  const protectedSelection = $derived(layer && s.protectedLayer(layer.id));
+  const positions = [
+    ['Left', 'CentreLeft'],
+    ['Center', 'Centre'],
+    ['Right', 'CentreRight'],
+    ['Top', 'TopCentre'],
+    ['Bottom', 'BottomCentre'],
+  ] as const;
+  function command(action: 'up' | 'down' | 'duplicate' | 'delete') {
+    s.update(action);
+    destination = 'row';
+    context = false;
+  }
+  const draftId = $derived(s.draft?.id);
   $effect(() => {
-    void s.draft?.id;
+    void draftId;
     void s.scene;
     void s.mode;
-    s.layerLocked = '';
+    s.resetLocks();
   });
   async function fullscreen() {
     try {
@@ -304,68 +343,104 @@
   }
 </script>
 
-<Modal title="Workspace help" description="Edit the current working copy." bind:open={help}>
+<Modal
+  title="Workspace help"
+  description="Edit the current working copy."
+  bind:open={help}
+  returnFocus={() => helpButton}
+>
   <Layout kind="inset">
     <strong>Layers</strong>
     <Note>
-      Drag a lazer layer to move it. Use the arrow keys for small steps and Shift for larger steps.
-      Double-click for properties or right-click its name for actions. Stable uses fixed positions.
-      In the lazer gameplay HUD, add Player Info or Current Map Info from Layers. Drag the group
-      together or select a nested field to adjust it separately.
+      In Edit, right-click a lazer layer or its preview outline. With either focused, press
+      Shift+F10 or the Menu key. Tab to a command and press Enter. Escape closes the dialog. Stable
+      uses fixed positions.
     </Note>
-    <strong>Keyboard shortcuts</strong>
+    <strong>Position and order</strong>
     <Note>
-      Ctrl+S saves your copy. Ctrl+Z undoes the last edit and Ctrl+Y redoes it. Use Command on
-      macOS.
+      Drag an outline or focus it and use the arrow keys. Hold Shift for steps of ten. Double-click
+      or press Shift+Enter on an outline for properties. Alignment snaps to the chosen edge midpoint
+      or center of the parent. Move up or down changes sibling order.
+    </Note>
+    <strong>Groups and locks</strong>
+    <Note>
+      Add Player Info or Current Map Info to the lazer gameplay HUD. Select a nested field to edit
+      it separately. Duplicating or removing a group includes its children. A lock protects a layer
+      and its group from changes. Locks clear when you leave the workspace or change skin, scene or
+      mode.
+    </Note>
+    <strong>Working copy</strong>
+    <Note>
+      Ctrl+S opens save review. Ctrl+Z undoes an edit. Ctrl+Y or Ctrl+Shift+Z redoes it. Use Command
+      on macOS.
     </Note>
     <Button onclick={() => (help = false)}>Close help</Button>
   </Layout>
 </Modal>
 <Modal
   title="Layer actions"
-  description={layer ? label(layer.name) : 'Select a layer'}
+  description={layer ? layerName(layer) : 'Select a layer'}
+  returnFocus={restoreFocus}
   bind:open={context}
 >
   {#if layer}<Layout kind="inset">
-      <Button
-        onclick={() => {
-          context = false;
-          inspectLayer(layer!.id);
-        }}
-      >
-        Edit properties
-      </Button>
-      <Button
-        variant="outline"
-        onclick={() => {
-          s.layerLocked = s.layerLocked === layer!.id ? '' : layer!.id;
-          context = false;
-        }}
-      >
-        {s.layerLocked === layer.id ? 'Unlock' : 'Lock'} layer
-      </Button>
-      <Button
-        variant="outline"
-        disabled={!!s.layerLocked}
-        onclick={() => {
-          s.update({ anchor: anchors[4], origin: anchors[4], x: 0, y: 0 });
-          context = false;
-        }}
-      >
-        Center on canvas
-      </Button>
-      {#each ['up', 'down', 'duplicate', 'delete'] as const as action (action)}
+      <strong>{layerName(layer)} · {layer.parentId ? 'Nested' : layer.scope}</strong>
+      {#if protectedSelection && !s.locked.has(layer.id)}
+        <Note>Unlock the related layer in Layers to edit this group.</Note>
+      {/if}
+      <Layout kind="row">
         <Button
-          variant="outline"
-          disabled={!!s.layerLocked}
-          onclick={() => {
-            s.update(action);
+          disabled={!s.canChange(layer.id)}
+          onclick={async () => {
+            inspectLayer(layer!.id);
+            await tick();
+            destination = 'properties';
             context = false;
           }}
         >
-          {{ up: 'Move up', down: 'Move down', duplicate: 'Duplicate', delete: 'Remove' }[action]}
+          Edit properties
         </Button>
-      {/each}
+        <Button
+          variant="outline"
+          disabled={s.busy || (protectedSelection && !s.locked.has(layer.id))}
+          onclick={() => {
+            s.toggleLock(layer!.id);
+            context = false;
+          }}
+        >
+          {s.locked.has(layer.id) ? 'Unlock' : 'Lock'} layer
+        </Button>
+      </Layout>
+      <strong>
+        Align to {layer.parentId ? 'parent' : layer.scope === 'global' ? 'canvas' : 'frame'}
+      </strong>
+      <Layout kind="row">
+        {#each positions as [title, anchor] (anchor)}
+          <Button
+            variant="outline"
+            disabled={!layer.movable || !s.canChange(layer.id)}
+            onclick={() => {
+              s.update({ anchor, origin: anchor, x: 0, y: 0 });
+              context = false;
+            }}
+          >
+            {title}
+          </Button>
+        {/each}
+      </Layout>
+      <strong>Layer order</strong>
+      <Layout kind="row">
+        {#each ['up', 'down', 'duplicate', 'delete'] as const as action (action)}
+          <Button
+            variant={action === 'delete' ? 'destructive' : 'outline'}
+            disabled={!s.canChange(layer.id, action)}
+            onclick={() => command(action)}
+          >
+            {{ up: 'Move up', down: 'Move down', duplicate: 'Duplicate', delete: 'Remove' }[action]}
+          </Button>
+        {/each}
+      </Layout>
+      {#if layer.group}<Note>Duplicate and Remove include all nested layers.</Note>{/if}
     </Layout>{/if}
 </Modal>
 
@@ -469,13 +544,9 @@
     {#key [s.scene, s.mode, s.draft!.id].join('/')}<LayoutPresets {s} />{/key}
   {/if}
   <Layout kind="actions">
-    <Button variant="outline" size="sm" onclick={() => (help = true)}>Help</Button><Button
-      size="sm"
-      variant="outline"
-      onclick={fullscreen}
-    >
-      Fullscreen
-    </Button>
+    <Button variant="outline" size="sm" bind:ref={helpButton} onclick={() => (help = true)}>
+      Help
+    </Button><Button size="sm" variant="outline" onclick={fullscreen}>Fullscreen</Button>
     <Layout kind="group">
       {#each [['edit', 'Edit'], ['play', 'Preview'], ['compare', 'Compare'], ['wipe', 'Split wipe']] as option (option[0])}
         <Button
@@ -493,6 +564,7 @@
     <Button
       size="sm"
       variant="outline"
+      bind:ref={addButton}
       onclick={() => {
         s.page = 'elements';
         s.source = 'draft';
@@ -520,7 +592,20 @@
   <Layout kind={editor ? (properties ? 'editor' : 'editor-wide') : 'stack'}>
     {#if editor}
       <Layout kind="compact">
-        <Layout kind="row"><Icon name="Layers" /><strong>Layers</strong></Layout>
+        <Layout kind="row">
+          <Icon name="Layers" /><strong>Layers</strong>
+          {#if !stable}
+            <Button
+              size="sm"
+              variant="outline"
+              aria-haspopup="dialog"
+              disabled={!layer || s.busy}
+              onclick={(e) => openActions(layer!.id, e.currentTarget)}
+            >
+              Actions
+            </Button>
+          {/if}
+        </Layout>
         {#if !stable && s.scene === 'hud'}
           {#each hudGroups as title (title)}
             <Button
@@ -564,17 +649,19 @@
                 onclick={() => (s.layerId = item.id)}
                 oncontextmenu={(e) => {
                   e.preventDefault();
-                  s.layerId = item.id;
-                  context = true;
+                  openActions(item.id, e.currentTarget);
+                }}
+                aria-haspopup="dialog"
+                onkeydown={(e) => {
+                  if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+                    e.preventDefault();
+                    openActions(item.id, e.currentTarget);
+                  }
                 }}
                 ondblclick={() => inspectLayer(item.id)}
               >
                 <Layout kind="tight">
-                  {item.parentId && groupIds.has(item.parentId) && item.attribute !== undefined
-                    ? item.attribute === 2
-                      ? 'Overall difficulty'
-                      : attributeLabels[item.attribute]
-                    : label(item.name)}{s.layerLocked === item.id ? ' · Locked' : ''}<Note>
+                  {layerName(item)}{s.locked.has(item.id) ? ' · Locked' : ''}<Note>
                     {item.inherited ? 'Inherited' : item.scope}{item.parentId ? ' · Nested' : ''}
                   </Note>
                 </Layout>
@@ -656,6 +743,7 @@
               s.layerId = id;
               rows.get(id)?.scrollIntoView({ block: 'nearest' });
             }}
+            actions={editor && !stable ? openActions : undefined}
             inspect={inspectLayer}
             {move}
             {resize}
@@ -852,6 +940,7 @@
           <Button
             size="sm"
             variant="ghost"
+            bind:ref={inspector}
             aria-label="Collapse properties"
             aria-expanded={properties}
             onclick={() => (properties = false)}
@@ -898,112 +987,116 @@
           {#if layer.name === 'PlayerInfo' || layer.name === 'PlayerTeamFlag'}
             <Note>Team flags appear in lazer when available. Studio has no team artwork.</Note>
           {/if}
-          {#if layer.movable}
-            <Select
-              label="Anchor"
-              options={opts(anchors)}
-              bind:value={() => layer!.anchor, (v) => s.update({ anchor: v })}
-            />
-            <Select
-              label="Origin"
-              options={opts(anchors)}
-              bind:value={() => layer!.origin, (v) => s.update({ origin: v })}
-            />
-            <Checkbox
-              label="Lock native anchor"
-              bind:checked={() => layer!.fixed, (value) => s.update({ fixed: value })}
-            />
-            <Layout kind="small-grid">
-              {#each ['x', 'y'] as axis (axis)}
+          {#if protectedSelection}
+            <Note>Unlock the marked layer in Layers to edit properties.</Note>
+          {:else}
+            {#if layer.movable}
+              <Select
+                label="Anchor"
+                options={opts(anchors)}
+                bind:value={() => layer!.anchor, (v) => s.update({ anchor: v })}
+              />
+              <Select
+                label="Origin"
+                options={opts(anchors)}
+                bind:value={() => layer!.origin, (v) => s.update({ origin: v })}
+              />
+              <Checkbox
+                label="Lock native anchor"
+                bind:checked={() => layer!.fixed, (value) => s.update({ fixed: value })}
+              />
+              <Layout kind="small-grid">
+                {#each ['x', 'y'] as axis (axis)}
+                  <RangeField
+                    label={axis.toUpperCase()}
+                    min={-8192}
+                    max={8192}
+                    value={axis === 'x' ? layer.x : layer.y}
+                    change={(v) => v !== null && s.update({ [axis]: v })}
+                  />
+                {/each}
+                {#if layer.resizableWidth}<RangeField
+                    label="Width"
+                    max={8192}
+                    value={layer.width ?? null}
+                    change={(v) => v !== null && s.update({ width: v })}
+                  />{/if}
+                {#if layer.resizableHeight}<RangeField
+                    label="Height"
+                    max={8192}
+                    value={layer.height ?? null}
+                    change={(v) => v !== null && s.update({ height: v })}
+                  />{/if}
                 <RangeField
-                  label={axis.toUpperCase()}
-                  min={-8192}
-                  max={8192}
-                  value={axis === 'x' ? layer.x : layer.y}
-                  change={(v) => v !== null && s.update({ [axis]: v })}
+                  label="Scale"
+                  min={0.01}
+                  max={20}
+                  value={layer.scale}
+                  change={(v) => v !== null && s.update({ scale: v })}
                 />
-              {/each}
-              {#if layer.resizableWidth}<RangeField
-                  label="Width"
-                  max={8192}
-                  value={layer.width ?? null}
-                  change={(v) => v !== null && s.update({ width: v })}
-                />{/if}
-              {#if layer.resizableHeight}<RangeField
-                  label="Height"
-                  max={8192}
-                  value={layer.height ?? null}
-                  change={(v) => v !== null && s.update({ height: v })}
-                />{/if}
-              <RangeField
-                label="Scale"
+                <RangeField
+                  label="Rotation"
+                  min={-360}
+                  max={360}
+                  value={layer.rotation}
+                  change={(v) => v !== null && s.update({ rotation: v })}
+                />
+              </Layout>
+            {/if}
+            {#if layer.canEditColor}<MediaControl
+                label="Color"
+                bind:value={() => layer!.color, (v) => s.update({ color: String(v) })}
+              />{/if}
+            {#if layer.canEditOpacity}<MediaControl
+                label="Opacity"
                 min={0.01}
-                max={20}
-                value={layer.scale}
-                change={(v) => v !== null && s.update({ scale: v })}
+                bind:value={() => layer!.opacity, (v) => s.update({ opacity: Number(v) })}
+              />{/if}
+            {#if layer.name === 'TextElement'}<Field
+                label="Text"
+                bind:value={() => layer!.text, (v) => s.update({ text: v })}
+              />{/if}
+            {#if layer.name === 'BeatmapAttributeText'}
+              <Select
+                label="Beatmap attribute"
+                options={attributeLabels.map((label, i) => ({ label, value: String(i) }))}
+                bind:value={
+                  () => String(layer!.attribute ?? 4), (v) => s.update({ attribute: Number(v) })
+                }
               />
-              <RangeField
-                label="Rotation"
-                min={-360}
-                max={360}
-                value={layer.rotation}
-                change={(v) => v !== null && s.update({ rotation: v })}
+              <Field
+                label="Text template"
+                bind:value={() => layer!.template ?? '', (v) => s.update({ template: v })}
               />
-            </Layout>
-          {/if}
-          {#if layer.canEditColor}<MediaControl
-              label="Color"
-              bind:value={() => layer!.color, (v) => s.update({ color: String(v) })}
-            />{/if}
-          {#if layer.canEditOpacity}<MediaControl
-              label="Opacity"
-              min={0.01}
-              bind:value={() => layer!.opacity, (v) => s.update({ opacity: Number(v) })}
-            />{/if}
-          {#if layer.name === 'TextElement'}<Field
-              label="Text"
-              bind:value={() => layer!.text, (v) => s.update({ text: v })}
-            />{/if}
-          {#if layer.name === 'BeatmapAttributeText'}
-            <Select
-              label="Beatmap attribute"
-              options={attributeLabels.map((label, i) => ({ label, value: String(i) }))}
-              bind:value={
-                () => String(layer!.attribute ?? 4), (v) => s.update({ attribute: Number(v) })
-              }
-            />
-            <Field
-              label="Text template"
-              bind:value={() => layer!.template ?? '', (v) => s.update({ template: v })}
-            />
-            <Note>{'Use {Label} and {Value}, or a field such as {BPM} or {StarRating}.'}</Note>
-          {/if}
-          {#if layer.typography}
-            <Select
-              label="Font"
-              options={nativeTypefaces.map((label, index) => ({ label, value: String(index) }))}
-              bind:value={
-                () => String(layer!.font),
-                (value) => s.update({ font: +value, textWeight: value === '0' ? 700 : 400 })
-              }
-            />
-            <Select
-              label="Font weight"
-              options={Object.entries(nativeWeights)
-                .filter(([weight]) =>
-                  (layer!.font === 0
-                    ? ['300', '700', '900']
-                    : ['300', '400', '600', '700']
-                  ).includes(weight),
-                )
-                .map(([value, label]) => ({ label, value }))}
-              bind:value={
-                () => String(layer!.textWeight), (value) => s.update({ textWeight: +value })
-              }
-            />
-            <Note>
-              Exports the native osu!lazer typeface. The preview uses a local fallback if needed.
-            </Note>
+              <Note>{'Use {Label} and {Value}, or a field such as {BPM} or {StarRating}.'}</Note>
+            {/if}
+            {#if layer.typography}
+              <Select
+                label="Font"
+                options={nativeTypefaces.map((label, index) => ({ label, value: String(index) }))}
+                bind:value={
+                  () => String(layer!.font),
+                  (value) => s.update({ font: +value, textWeight: value === '0' ? 700 : 400 })
+                }
+              />
+              <Select
+                label="Font weight"
+                options={Object.entries(nativeWeights)
+                  .filter(([weight]) =>
+                    (layer!.font === 0
+                      ? ['300', '700', '900']
+                      : ['300', '400', '600', '700']
+                    ).includes(weight),
+                  )
+                  .map(([value, label]) => ({ label, value }))}
+                bind:value={
+                  () => String(layer!.textWeight), (value) => s.update({ textWeight: +value })
+                }
+              />
+              <Note>
+                Exports the native osu!lazer typeface. The preview uses a local fallback if needed.
+              </Note>
+            {/if}
           {/if}
           <Layout kind="row">
             {#each [['up', 'ArrowUp'], ['down', 'ArrowDown'], ['duplicate', 'Copy'], ['delete', 'Trash2']] as const as action (action[0])}
@@ -1011,6 +1104,7 @@
                 size="icon-sm"
                 variant="outline"
                 aria-label={action[0] + ' layer'}
+                disabled={!s.canChange(layer.id, action[0])}
                 onclick={() => s.update(action[0])}
               >
                 <Icon name={action[1]} />
