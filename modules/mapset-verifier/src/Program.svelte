@@ -24,7 +24,7 @@
   import type { ReviewState } from './report';
   import { choose, comparable, delta, describe, key, label, mode, rules, tiers } from './report';
   import { changeArchive, readArchive, snapshotKey, limit, type Archive } from './snapshots';
-  import { recordChanges } from './report';
+  import { recordChanges, stamp, type RecordChange } from './report';
   import { sample } from './example';
   import Picker from './Picker.svelte';
   import { createPickerState } from './picker-state.svelte';
@@ -130,17 +130,21 @@
     result && previous ? delta(visibleResult(previous, visibility), result) : null,
   );
   let edits = $derived.by(() => {
-    const rows: { file: string; kind: string; before: string; after: string }[] = [];
+    const rows: (RecordChange & { file: string })[] = [];
+    const limited: string[] = [];
     const missing: string[] = [];
     if (page === 'snapshots' && r && previous && changes?.comparableSet) {
       for (const map of r.maps) {
         const old = previous.report.maps.find((m) => m.file === map.file);
         const diff = old && recordChanges(old, map);
         if (!diff) missing.push(map.name);
-        else for (const row of diff) rows.push({ file: map.name, ...row });
+        else {
+          if (!old?.records?.details || !map.records?.details) limited.push(map.name);
+          for (const row of diff) rows.push({ file: map.name, ...row });
+        }
       }
     }
-    return { rows, missing };
+    return { rows, missing, limited };
   });
   let editPage = $state(0);
   let currentPage = $derived(
@@ -349,6 +353,15 @@
     if (tier) next[file] = tier;
     else delete next[file];
     recheck(next);
+  }
+  async function copyTime(time: number) {
+    const value = stamp(time);
+    try {
+      await navigator.clipboard.writeText(value);
+      notice = 'Copied ' + value + ' to the clipboard.';
+    } catch {
+      notice = 'Clipboard unavailable. Select ' + value + ' in the Current column to copy it.';
+    }
   }
   async function jump(issue: number) {
     const target = r?.issues[issue];
@@ -829,6 +842,11 @@
                   Object details unavailable for {edits.missing.join(', ')}. Finding comparisons are
                   shown below.
                 </Note>{/if}
+              {#if edits.limited.length}<Note>
+                  Slider paths, custom samples and section shifts are unavailable for {edits.limited.join(
+                    ', ',
+                  )}. Compare two new checks with complete object details.
+                </Note>{/if}
               {#if edits.rows.length}
                 <Table.Root aria-label="Object and timing changes">
                   <Table.Header>
@@ -841,12 +859,27 @@
                     </Table.Row>
                   </Table.Header>
                   <Table.Body>
-                    {#each edits.rows.slice(currentPage * 20, currentPage * 20 + 20) as row (row)}
+                    {#each edits.rows.slice(currentPage * 20, currentPage * 20 + 20) as row, index (row)}
+                      {@const continued =
+                        index > 0 &&
+                        row.section &&
+                        edits.rows[currentPage * 20 + index - 1]?.section === row.section}
                       <Table.Row>
                         <Table.Cell wrap>{row.file}</Table.Cell><Table.Cell wrap>
-                          {row.kind}
+                          {continued ? 'Shifted object' : (row.section ?? row.kind)}
                         </Table.Cell><Table.Cell wrap>{row.before}</Table.Cell><Table.Cell wrap>
                           {row.after}
+                          {#if row.time !== undefined}
+                            {@const time = row.time}
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              aria-label={'Copy time ' + stamp(time) + ' · ' + row.file}
+                              onclick={() => copyTime(time)}
+                            >
+                              Copy time
+                            </Button>
+                          {/if}
                         </Table.Cell>
                       </Table.Row>
                     {/each}

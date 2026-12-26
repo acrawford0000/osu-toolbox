@@ -107,17 +107,109 @@ type TimingRecord = (f64, f64, bool, i32, i32, i32, i32, i32);
 // tail never looks like removed objects.
 #[derive(Serialize)]
 struct Records {
+    // Aligned with hits. Null means defaults, an absent array means unavailable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    details: Option<Vec<Option<HitDetail>>>,
     hits: Vec<HitRecord>,
     points: Vec<TimingRecord>,
 }
 
+// Curve (including segment markers), sample settings, edge sounds and edge banks.
+type HitDetail = [String; 4];
+
+fn hit_detail(o: &parse::Object, budget: &mut usize) -> Option<Option<HitDetail>> {
+    let columns = match o.kind & 139 {
+        2 => 11,
+        8 => 7,
+        _ => 6,
+    };
+    if o.raw.len() > 16_384 {
+        return None;
+    }
+    let mut fields = o.raw.splitn(columns, ',').skip(5);
+    let mut next = || fields.next().map(str::trim);
+    let (mut path, mut sounds, mut banks) = ("", "", "");
+    let sample = match o.kind & 139 {
+        2 => {
+            path = next()?;
+            next();
+            next();
+            sounds = next().unwrap_or(if o.sound == 0 { "" } else { "inherit" });
+            banks = next().unwrap_or_default();
+            next()
+        }
+        8 => {
+            next();
+            next()
+        }
+        128 => next()?.split_once(':').map(|(_, s)| s),
+        _ => next(),
+    }
+    .unwrap_or_default();
+    *budget = budget.checked_sub(path.len() + sample.len() + sounds.len() + banks.len())?;
+    if o.kind & 2 != 0 && !matches!(path.split('|').next()?, "L" | "B" | "P" | "C") {
+        return None;
+    }
+    let mut parts = sample.splitn(5, ':');
+    let mut settings = [0; 4];
+    for value in &mut settings {
+        if let Some(field) = parts.next().filter(|v| !v.trim().is_empty()) {
+            *value = field.trim().parse::<i32>().ok()?;
+        }
+    }
+    let file = parts
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .trim_matches('"')
+        .replace('\\', "/");
+    let file = file.trim_start_matches("./");
+    if !file.is_empty() && !general::safe(file) {
+        return None;
+    }
+    let sample = if settings == [0; 4] && file.is_empty() {
+        String::new()
+    } else {
+        let [normal, addition, index, volume] = settings;
+        format!("{normal}:{addition}:{index}:{volume}:{file}")
+    };
+    if path.is_empty() && sample.is_empty() {
+        return Some(None);
+    }
+    if (sounds != "inherit" && !sounds.bytes().all(|b| b.is_ascii_digit() || b == b'|'))
+        || !banks
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b':' | b'|'))
+    {
+        return None;
+    }
+    let sounds = sounds.trim_end_matches("|0");
+    let banks = banks.trim_end_matches("|0:0");
+    Some(Some([
+        path.to_owned(),
+        sample,
+        if sounds == "0" { "" } else { sounds }.to_owned(),
+        if banks == "0:0" { "" } else { banks }.to_owned(),
+    ]))
+}
+
 impl Records {
-    fn capture(map: &parse::Map, remaining: &mut usize) -> Option<Self> {
+    fn capture(map: &parse::Map, remaining: &mut usize, detail_bytes: &mut usize) -> Option<Self> {
         if map.incomplete {
             return None;
         }
         *remaining = remaining.checked_sub(map.objects.len().checked_add(map.timing.len())?)?;
+        let mut budget = *detail_bytes;
+        let details = map
+            .objects
+            .iter()
+            .map(|o| hit_detail(o, &mut budget))
+            .collect::<Option<Vec<_>>>();
+        if details.is_some() {
+            *detail_bytes = budget;
+        }
         Some(Self {
+            details,
             hits: map
                 .objects
                 .iter()
@@ -340,6 +432,7 @@ pub fn verify_with_ratings(
     let mut maps = Vec::with_capacity(prepared.len());
     let mut ratings = BTreeMap::new();
     let mut remaining = 20_000;
+    let mut detail_bytes = 1024 * 1024;
     for (mut m, data, rating, inferred) in prepared {
         m.index = maps.len();
         if let Some(r) = rating {
@@ -353,7 +446,7 @@ pub fn verify_with_ratings(
         }
         let name = m.get("Version");
         diffs.push(Difficulty {
-            records: Records::capture(&m, &mut remaining),
+            records: Records::capture(&m, &mut remaining, &mut detail_bytes),
             stars: None,
             file: m.file.clone(),
             name: if name.is_empty() {

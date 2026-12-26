@@ -24,6 +24,8 @@ export type Hit = [
   spans: number,
   length: number,
 ];
+export type HitDetail =
+  [path: string, sample: string, edgeSounds: string, edgeBanks: string] | null;
 export type Point = [
   offset: number,
   beat: number,
@@ -35,7 +37,7 @@ export type Point = [
   effects: number,
 ];
 export type Difficulty = {
-  records?: { hits: Hit[]; points: Point[] };
+  records?: { hits: Hit[]; details?: HitDetail[]; points: Point[] };
   stars?: number | null;
   file: string;
   name: string;

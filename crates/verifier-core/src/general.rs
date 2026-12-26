@@ -92,7 +92,7 @@ fn path_key(path: &str) -> String {
         .to_lowercase()
 }
 
-fn safe(path: &str) -> bool {
+pub(crate) fn safe(path: &str) -> bool {
     !path.contains([':', '\0']) && !path.split('/').any(|c| matches!(c, "" | ".." | "."))
 }
 

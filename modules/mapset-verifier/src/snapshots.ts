@@ -27,6 +27,26 @@ function validMap(m: Difficulty) {
     !!rows &&
     Array.isArray(rows.hits) &&
     rows.hits.length === m.objects &&
+    (rows.details === undefined ||
+      (Array.isArray(rows.details) &&
+        rows.details.length === rows.hits.length &&
+        rows.details.every((detail, i) => {
+          const slider = !!((rows.hits[i]?.[4] ?? 0) & 2);
+          if (detail === null) return !slider;
+          if (
+            !Array.isArray(detail) ||
+            detail.length !== 4 ||
+            !detail.every((field) => string(field) && field.length <= 16384)
+          )
+            return false;
+          const [path, sample, sounds, banks] = detail;
+          return (
+            (slider ? /^[LBPC](?:\||$)/.test(path) : !path && !sounds && !banks) &&
+            (!sample || /^(?:-?\d+:){4}[^:]*$/.test(sample)) &&
+            (sounds === 'inherit' || /^[\d|]*$/.test(sounds)) &&
+            /^[\d:|]*$/.test(banks)
+          );
+        }))) &&
     Array.isArray(rows.points) &&
     rows.points.length === m.timing &&
     rows.hits.every(
