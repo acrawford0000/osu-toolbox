@@ -16,7 +16,7 @@ pub(crate) fn fixture(label: &str) -> (PathBuf, PathBuf, PathBuf) {
 pub(crate) fn map(title: &str) -> Vec<u8> {
     format!("osu file format v14\n[General]\nAudioFilename: audio.mp3\nMode:0\n[Metadata]\nTitle:{title}\nArtist:Artist\nCreator:Mapper\nVersion:Hard\nBeatmapID:10\nBeatmapSetID:5\n[Difficulty]\nHPDrainRate:5\nCircleSize:4\nOverallDifficulty:5\nApproachRate:5\nSliderMultiplier:1.4\nSliderTickRate:1\n[Events]\n0,0,\"bg.jpg\",0,0\nVideo,0,\"video.mp4\"\n[TimingPoints]\n0,500,4,2,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,1500,1,0,0:0:0:0:\n").into_bytes()
 }
-fn archive(entries: &[(&str, &[u8])]) -> Vec<u8> {
+pub(super) fn archive(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, bytes) in entries {
         out.start_file(*name, zip::write::SimpleFileOptions::default())
@@ -956,4 +956,24 @@ fn live_production_download_uses_bounded_concurrent_pipeline() {
         started.elapsed().as_secs_f64()
     );
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn game_import_downloads_one_complete_set_without_video() {
+    let chart = map("Replay");
+    let (base, requests, worker) = server(vec![(
+        200,
+        "Content-Type: application/octet-stream\r\n",
+        archive(&[("audio.mp3", b"dummy"), ("chart.osu", &chart)]),
+    )]);
+    let temp = tempfile::tempdir().unwrap();
+    let file = super::queue::one_set_with(
+        5,
+        temp.path(),
+        vec![osu_downloader::Mirror::custom(format!("{base}/{{id}}?noVideo=1")).unwrap()],
+    )
+    .unwrap();
+    worker.join().unwrap();
+    assert!(file.is_file());
+    assert!(requests.lock().unwrap()[0].contains("/5?noVideo=1"));
 }

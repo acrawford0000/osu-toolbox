@@ -620,3 +620,64 @@ pub fn manifest(
         Tables::open(reader::file(scratch)?, cancel)?.selected(id)
     })
 }
+
+/// Active membership of a replay's exact chart in a single installation.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ImportMap {
+    /// Candidate store digest. The caller must also verify the actual file.
+    Present(String),
+    /// No active set with that online ID.
+    Missing,
+    /// Importing a replacement could discard other local difficulties.
+    Conflict,
+}
+
+/// Probe a live game without taking ownership of its database.
+/// # Errors
+/// Rejects an unreadable, unsupported or changing Realm snapshot.
+pub fn import_map(root: &Path, md5: &str, set: Option<u32>) -> Result<ImportMap, Error> {
+    if !hash(md5, 32) {
+        return Err(Error::Invalid);
+    }
+    crate::snapshot::observe(root, |file| {
+        let mut db = Tables::open(file, || false)?;
+        let mut active = HashSet::new();
+        let mut conflict = false;
+        db.sets.scan(&mut db.reader, MAX_MAPS, |p| {
+            let deleted = p.flag("DeletePending")?;
+            let ids = p.numbers("OnlineID")?;
+            for (i, &key) in p.leaf.keys.iter().enumerate() {
+                if !deleted.flag(i)? {
+                    active.insert(key);
+                    conflict |= Some(ids.get(i)?) == set.map(i64::from);
+                }
+            }
+            Ok(())
+        })?;
+        let mut result = if conflict {
+            ImportMap::Conflict
+        } else {
+            ImportMap::Missing
+        };
+        db.maps.scan(&mut db.reader, MAX_MAPS, |p| {
+            let hashes = p.text("MD5Hash")?;
+            let links = p.link("BeatmapSet")?;
+            let digests = p.text("Hash")?;
+            for i in 0..p.leaf.len() {
+                if hashes
+                    .optional(i)?
+                    .is_some_and(|v| v.eq_ignore_ascii_case(md5))
+                    && links.link(i)?.is_some_and(|key| active.contains(&key))
+                {
+                    let sha = digests
+                        .optional(i)?
+                        .filter(|v| hash(v, 64))
+                        .ok_or(Error::Invalid)?;
+                    result = ImportMap::Present(sha.to_owned());
+                }
+            }
+            Ok(())
+        })?;
+        Ok(result)
+    })
+}

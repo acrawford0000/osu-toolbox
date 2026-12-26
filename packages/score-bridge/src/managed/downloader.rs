@@ -217,35 +217,46 @@ pub async fn downloader_authorize(
         let _picker = state.picker.try_lock().map_err(|_| PICKER_BUSY)?;
         let mut batch = state.downloader.batch.try_lock().map_err(|_| BUSY)?;
         *batch = None;
-        let mut destinations=Vec::new();
-        for target in std::iter::once(target).chain(secondary){
-        let mut destination = match profile.import_destination(&target) {
-            Ok(grant) => grant,
-            Err(err) => return Ok(Err(err)),
-        };
-        if destination.needs_launcher() {
-            let Some(chosen) = window
-                .dialog()
-                .file()
-                .set_parent(window)
-                .set_title("Choose your installed osu!lazer application for this batch")
-                .blocking_pick_file()
-            else {
-                return Ok(Ok(None));
+        let mut destinations = Vec::new();
+        for target in std::iter::once(target).chain(secondary) {
+            let mut destination = match profile.import_destination(&target) {
+                Ok(grant) => grant,
+                Err(err) => return Ok(Err(err)),
             };
-            let path = chosen.into_path().map_err(|_| super::LOCAL_ONLY)?;
-            if let Err(e) = destination.choose_launcher(&path) {
-                return Ok(Err(e));
+            if destination.needs_launcher() {
+                let Some(chosen) = window
+                    .dialog()
+                    .file()
+                    .set_parent(window)
+                    .set_title("Choose your installed osu!lazer application for this batch")
+                    .blocking_pick_file()
+                else {
+                    return Ok(Ok(None));
+                };
+                let path = chosen.into_path().map_err(|_| super::LOCAL_ONLY)?;
+                if let Err(e) = destination.choose_launcher(&path) {
+                    return Ok(Err(e));
+                }
             }
+            destinations.push(destination);
         }
-        destinations.push(destination);
+        destinations.sort_by_key(|g| !g.is_stable());
+        if destinations.len() == 2 && destinations[0].is_stable() == destinations[1].is_stable() {
+            return Err("Choose one installation per game.");
         }
-        destinations.sort_by_key(|g|!g.is_stable());
-        if destinations.len()==2 && destinations[0].is_stable()==destinations[1].is_stable(){return Err("Choose one installation per game.");}
-        let confirmed = window
+        // Count registered sources here too. An offline first installation
+        // must never silently redirect a batch to a second stable database.
+        let single = profile
+            .sources()
+            .map_err(super::safe_error(STORAGE))?
+            .iter()
+            .filter(|s| s.score_destination())
+            .count() == 1
+            && destinations.len() == 1;
+        let confirmed = single || window
             .dialog()
             .message(format!(
-                "Import up to {count} public replay(s)? Recover exact charts without audio for Viewer and selected stable folders. Lazer needs the matching set installed.\n\n{}",
+                "Import up to {count} public replay(s)? Download missing mapsets and install them before each replay. Lazer opens mapsets and replays through its launcher.\n\n{}",
                 destinations.iter().map(score_engine::ImportGrant::description).collect::<Vec<_>>().join("\n\n")
             ))
             .title("Confirm game import")
@@ -277,6 +288,8 @@ pub async fn downloader_authorize(
 pub struct ImportResult {
     message: String,
     failed: bool,
+    partial: bool,
+    retry: Option<&'static str>,
     pending: bool,
     ready: bool,
     recovered: bool,
@@ -308,6 +321,8 @@ pub async fn downloader_import(
         let result = ImportResult {
             message: play.message.clone(),
             failed: play.failed,
+            partial: play.partial,
+            retry: play.retry,
             pending: play.pending,
             ready: play.chart.is_some(),
             recovered: play.recovered,

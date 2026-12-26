@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    Checkbox,
     Button,
     Icon,
     Layout,
@@ -7,6 +8,7 @@
     LabelValue as Text,
     MediaControl,
     InputLights,
+    InputTimeline,
     WaveformAlign,
     Modal,
   } from '@osu-toolbox/ui';
@@ -21,7 +23,7 @@
   import { lights } from './input-display';
   import { sample } from './model';
   import EventList from './EventList.svelte';
-  import { eventData } from './panels.svelte';
+  import { eventData, inputRows } from './panels.svelte';
   import { stamp, modText } from './review';
   let {
     p,
@@ -38,15 +40,42 @@
     compareLink: () => void;
     actions?: import('svelte').Snippet;
   } = $props();
+  import { tick } from 'svelte';
+  async function floatInputs() {
+    p.floatingInputs = !p.floatingInputs;
+    await tick();
+    document
+      .querySelector<HTMLButtonElement>(
+        p.floatingInputs
+          ? '[aria-label="Move recorded inputs"]'
+          : '[aria-label="Float recorded inputs"]',
+      )
+      ?.focus();
+  }
   const quickPicks = new ReplayFilters();
   const events = $derived(eventData(p));
 </script>
+
+{#snippet floatControl()}
+  <Button
+    size="icon-sm"
+    variant="ghost"
+    aria-label={p.floatingInputs ? 'Dock recorded inputs' : 'Float recorded inputs'}
+    title={p.floatingInputs ? 'Dock recorded inputs' : 'Float recorded inputs'}
+    onclick={floatInputs}
+  >
+    <Icon name={p.floatingInputs ? 'PanelRightOpen' : 'ArrowUpRight'} />
+  </Button>
+{/snippet}
 
 {#snippet inputs(r: Replay, who: string)}
   {@const time = r === p.secondary ? p.secondTime : p.time}
   {@const f = sample(r, time)}
   <Layout kind="tight">
     <Layout kind="between">
+      {#if !who}
+        {@render floatControl()}
+      {/if}
       <strong>{who}{r.auto ? 'Auto inputs' : 'Recorded inputs'}</strong><Text
         size="tiny"
         tone="muted"
@@ -54,6 +83,22 @@
         {stamp(Math.max(0, time))}
       </Text>
     </Layout>
+    {#if f && !p.floatingInputs}
+      <InputLights
+        items={lights(
+          r,
+          r === p.secondary && p.secondMap ? p.secondMap : p.map!,
+          time,
+          r === p.secondary ? (p.secondSkin ?? p.skin) : p.skin,
+          p.inputs,
+        )}
+        paired={r.mode === 1 && p.inputs.layout === 'drums'}
+        compact={!!who}
+      />
+      {#if p.layout === 'study' && p.showInputHistory}
+        <InputTimeline lanes={inputRows(p)} position={time} format={stamp} />
+      {/if}
+    {/if}
     {#if !r.auto}
       {@const { status, pp, ur, simulatedFinal } = p.hudFor(r, time)}
       <Layout kind="between">
@@ -92,17 +137,6 @@
         {@const hp = p.hudFor(r, time).hp}
         {#if hp != null}<Note>{Math.round(hp * 100)}% HP · simulated</Note>{/if}
       {/if}
-      <InputLights
-        items={lights(
-          r,
-          r === p.secondary && p.secondMap ? p.secondMap : p.map!,
-          time,
-          r === p.secondary ? (p.secondSkin ?? p.skin) : p.skin,
-          p.inputs,
-        )}
-        paired={r.mode === 1 && p.inputs.layout === 'drums'}
-        compact={!!who}
-      />
       {#if r.mode === 2}<Text size="tiny" tone="muted">
           Left and right inferred from movement
         </Text>{/if}
@@ -157,6 +191,25 @@
       </Button>
     </Layout>
     <SessionRoster session={links.session} />
+    {#if links.session.timelineTracks.length > 1}
+      <Layout kind="row">
+        <Checkbox label="Comparison misses" bind:checked={links.session.partnerMisses} />
+        <Checkbox label="Tint misses" bind:checked={links.session.tintMisses} />
+      </Layout>
+      {#if links.session.partnerMisses}
+        <Layout kind="row">
+          {#each links.session.timelineTracks as track (track.id)}
+            <Checkbox
+              label={track.id + ' misses'}
+              bind:checked={
+                () => !links.session.hiddenMisses[track.id],
+                (v) => (links.session.hiddenMisses[track.id] = !v)
+              }
+            />
+          {/each}
+        </Layout>
+      {/if}
+    {/if}
     <Layout kind="tight">
       {#if !p.secondary && !links.session.rooms.length}
         <ReplaySearch {p} {viewer} filters={quickPicks} compare quick />
@@ -204,8 +257,10 @@
           </Layout>
         {/if}
         {#if p.secondMap}<Note>
-            A · {p.map?.version} / {p.secondId} · {p.secondMap.version} · Different difficulties use split
-            view.
+            A · {p.map?.version} / {p.secondId} · {p.secondMap.version} · {p.comparisonView ===
+            'overlay'
+              ? 'Experimental overlay.'
+              : 'Split view.'}
           </Note>
           <Button
             size="sm"
@@ -227,7 +282,7 @@
           <Button size="sm" variant="secondary" onclick={() => (p.hideSecond = !p.hideSecond)}>
             {p.hideSecond ? 'Show ' + p.secondId : 'Hide ' + p.secondId}
           </Button>
-          <Button size="sm" variant="secondary" onclick={() => p.swap()}>
+          <Button size="sm" variant="secondary" onclick={() => links.session.swapMain()}>
             Swap A/{p.secondId}
           </Button>
           <Button size="sm" variant="ghost" onclick={() => p.removeSecond()}>
@@ -241,7 +296,7 @@
               variant={p.comparisonView === view ? 'default' : 'secondary'}
               aria-pressed={p.comparisonView === view}
               disabled={view === 'overlay' && (!!p.secondMap || p.replay?.mode === 3)}
-              onclick={() => (p.comparisonView = view === 'split' ? 'split' : 'overlay')}
+              onclick={() => p.setView(view === 'split' ? 'split' : 'overlay')}
             >
               {view === 'split' ? 'Split view' : 'Overlay'}
             </Button>
@@ -258,7 +313,25 @@
             </Button>
           {/if}
         </Layout>
-        {#if p.comparisonView === 'split' && !p.hideSecond}
+        {#if p.secondMap && p.replay.mode === 0 && p.secondary.mode === 0}
+          <Checkbox
+            label="Experimental difficulty overlay"
+            bind:checked={
+              () => p.comparisonView === 'overlay',
+              (v) => (p.comparisonView = v ? 'overlay' : 'split')
+            }
+          />
+          {#if p.comparisonView === 'overlay'}<Checkbox
+              label="Tint hitcircles by player"
+              bind:checked={p.tintPatterns}
+            />{/if}
+        {/if}
+        {#if p.comparisonView === 'overlay' && p.replay.mode === 0}
+          <Checkbox label="Use each skin’s cursor and trail" bind:checked={p.distinctCursors} />
+        {:else if p.comparisonView === 'overlay' && p.replay.mode === 2}
+          <Checkbox label="Generic colored catchers" bind:checked={p.genericCatchers} />
+        {/if}
+        {#if p.comparisonView === 'split' && !p.hideSecond && !links.session.taikoStack}
           <Layout kind="row">
             <MediaControl
               label={p.replay.mode === 1 ? 'Lane divider' : 'View divider'}
@@ -269,11 +342,13 @@
             <Button size="sm" variant="ghost" onclick={() => (p.division = 0.5)}>Center</Button>
           </Layout>
         {/if}
-        <Note>
-          One map clock · {p.comparisonView === 'split'
-            ? 'Each view has its own HUD.'
-            : 'HUD follows A.'} Main audio and estimates follow A.
-        </Note>
+        <Layout kind="between">
+          <Note>
+            One map clock · {p.comparisonView === 'split'
+              ? 'Each view has its own HUD.'
+              : 'HUD follows A.'} Main audio and estimates follow A.
+          </Note>{@render floatControl()}
+        </Layout>
         <Layout kind="grid">
           {@render inputs(p.replay, 'A · ')}
           {@render inputs(p.secondary, p.secondId + ' · ')}

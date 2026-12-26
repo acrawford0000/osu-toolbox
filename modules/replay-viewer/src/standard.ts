@@ -395,14 +395,23 @@ function spinner(s: Scene, o: HitObject, color: string, alpha: number) {
   ctx.restore();
 }
 
-function judgement(s: Scene, o: HitObject, i: number, event: Outcome, atTail: boolean) {
+function judgement(
+  s: Scene,
+  o: HitObject,
+  i: number,
+  event: Outcome,
+  atTail: boolean,
+  player?: 0 | 1,
+) {
   const age = s.time - event.time;
   if (age < 0 || age >= 500) return;
   const [a, b] = o.kind === 'spinner' ? [256, 192] : atTail ? tail(o) : [o.x, o.y];
-  const x = s.field.x(a, i),
+  const x =
+      s.field.x(a, i) + (player === undefined ? 0 : (player ? 1 : -1) * s.field.radius * 0.48),
     y = s.field.y(b, i);
   const label = ['0', '50', '100', '300'][event.result]!;
-  const image = animated(s.skin, 'hit' + label, age, false);
+  const image =
+    player !== undefined && s.tintMisses ? undefined : animated(s.skin, 'hit' + label, age, false);
   if (!image && event.result === 3) return;
   const { ctx } = s;
   ctx.save();
@@ -418,7 +427,9 @@ function judgement(s: Scene, o: HitObject, i: number, event: Outcome, atTail: bo
       x,
       top,
       s.field.radius * (event.result ? 0.76 : 1.2) * scale,
-      ['#ff5274', '#fdd778', '#9cdc82'][event.result]!,
+      player !== undefined && s.tintMisses
+        ? s.colors[player]
+        : ['#ff5274', '#fdd778', '#9cdc82'][event.result]!,
     );
   ctx.restore();
 }
@@ -430,6 +441,7 @@ export function standard(s: Scene) {
   const fadeInTime = 400 * Math.min(1, preempt / 450);
   const decay = imported ? 240 : 175;
   const { heads, tails } = analysisFor(map, s.replay);
+  const other = s.second && !s.secondMap ? analysisFor(map, s.second) : undefined;
   const classic = classicSlider(s.replay);
   const visible = data.visible(time - 700, time + preempt);
   for (const i of visible) {
@@ -441,7 +453,7 @@ export function standard(s: Scene) {
     );
     const fadeOut = clamp(1 + (o.end - time) / decay);
     const alpha = fadeIn * fadeOut;
-    const color = comboColor(s, i);
+    const color = s.patternColor ?? comboColor(s, i);
     if (o.kind === 'spinner') {
       if (alpha > 0) spinner(s, o, color, alpha);
       continue;
@@ -477,9 +489,13 @@ export function standard(s: Scene) {
     ctx.globalAlpha = imported
       ? 0.9 * clamp((time - (o.time - preempt)) / Math.min(preempt, fadeInTime * 2))
       : 0.79 * clamp((1 - remaining) * 2);
-    if (!importedSprite(s, 'approachcircle', x, y, r / 64, 256, { tint: comboColor(s, i) })) {
+    if (
+      !importedSprite(s, 'approachcircle', x, y, r / 64, 256, {
+        tint: s.patternColor ?? comboColor(s, i),
+      })
+    ) {
       arc(ctx, x, y, r);
-      stroke(ctx, comboColor(s, i), isArgon(skin) ? radius * 0.055 : 1.9);
+      stroke(ctx, s.patternColor ?? comboColor(s, i), isArgon(skin) ? radius * 0.055 : 1.9);
     }
   }
   ctx.globalAlpha = 1;
@@ -487,6 +503,9 @@ export function standard(s: Scene) {
     const o = map.objects[i]!;
     const atTail = o.kind === 'slider' && classic;
     const event = atTail ? tails[i] : heads[i];
-    if (event) judgement(s, o, i, event, atTail);
+    const tailB = o.kind === 'slider' && !!s.second && classicSlider(s.second);
+    const b = tailB ? other?.tails[i] : other?.heads[i];
+    if (event) judgement(s, o, i, event, atTail, other && event.result === 0 ? 0 : undefined);
+    if (b?.result === 0) judgement({ ...s, time: time + (s.secondOffset ?? 0) }, o, i, b, tailB, 1);
   }
 }

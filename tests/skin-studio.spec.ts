@@ -957,6 +957,7 @@ test('Studio keeps its own display and audio choices and separate defaults for e
         title: 'Drums',
       }),
     );
+    localStorage.setItem('replay.rate', '"0.75"');
     localStorage.setItem('replay.dim', '0.17');
     localStorage.setItem('replay.cursorSize', '1.8');
     localStorage.setItem('replay.trails', 'true');
@@ -965,6 +966,7 @@ test('Studio keeps its own display and audio choices and separate defaults for e
   });
   await page.goto(embedded + '#skin-studio');
   await create(page, 'lazer', 'Settings');
+  await picker(page, 'Playback speed').selectOption('1.5');
   const mode = picker(page, 'Preview mode');
   await expect(mode).toHaveValue('1');
   await expect(page.getByText(/taiko default · Drums/i)).toBeVisible();
@@ -977,6 +979,9 @@ test('Studio keeps its own display and audio choices and separate defaults for e
   const trails = modal.getByRole('checkbox', { name: 'Cursor trails' });
   const music = modal.getByRole('slider', { name: 'Music' });
   await expect(modal.getByText(/compare|input layout|timeline order/i)).toHaveCount(0);
+  const previewColor = modal.getByLabel('Preview cursor color');
+  await previewColor.fill('#abcdef');
+  await modal.getByLabel('Hidden visuals').check();
   await dim.fill('0.65');
   await size.fill('1.3');
   await trails.uncheck();
@@ -990,6 +995,7 @@ test('Studio keeps its own display and audio choices and separate defaults for e
   await button(page, 'Set as default map').click();
   await expect(page.getByText(/mania default · Prism/i)).toBeVisible();
   await page.reload();
+  await expect(picker(page, 'Playback speed')).toHaveValue('1.5');
   await expect(mode).toHaveValue('3');
   await expect(picker(page, 'Aspect ratio')).toHaveValue('16:10');
   await mode.selectOption('1');
@@ -997,6 +1003,8 @@ test('Studio keeps its own display and audio choices and separate defaults for e
   await mode.selectOption('0');
   await expect(picker(page, 'Aspect ratio')).toHaveValue('4:3');
   await button(page, 'Viewer options').click();
+  await expect(previewColor).toHaveValue('#abcdef');
+  await expect(modal.getByLabel('Hidden visuals')).toBeChecked();
   await expect(dim).toHaveValue('0.65');
   await expect(size).toHaveValue('1.3');
   await expect(trails).not.toBeChecked();
@@ -1006,7 +1014,9 @@ test('Studio keeps its own display and audio choices and separate defaults for e
   await page.getByRole('link', { name: 'Back to Toolbox' }).click();
   await page.getByRole('link', { name: 'Open Replay Viewer' }).click();
   await button(page, 'Open replay').click();
+  await expect(picker(page, 'Playback speed')).toHaveValue('0.75');
   await button(page, 'Viewer options').click();
+  await expect(modal.getByLabel('Cursor A', { exact: true })).not.toHaveValue('#abcdef');
   await expect(dim).toHaveValue('0.17');
   await expect(size).toHaveValue('1.8');
   await expect(trails).toBeChecked();

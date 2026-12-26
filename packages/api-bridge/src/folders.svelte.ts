@@ -6,6 +6,7 @@ export type Source = SourceChoice & {
   id: string;
   path: string;
   songsPath: string | null;
+  scoreDestination?: boolean;
   available: boolean;
 };
 export type DetectedSource = Pick<Source, 'id' | 'kind' | 'path'> & { added: boolean };

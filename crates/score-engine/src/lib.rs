@@ -2,6 +2,7 @@
 //! The only writable library is a dedicated Toolbox profile.
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
+pub mod archive;
 mod game_import;
 pub use game_import::{ImportGrant, PreparedPlay, install_stable};
 mod audio;

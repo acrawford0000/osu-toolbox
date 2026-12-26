@@ -2,14 +2,15 @@ import { expect, test, type Page } from '@playwright/test';
 import { recording } from './replay-recording';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
-async function installReplays(page: Page, mania = false) {
+async function installReplays(page: Page, mania = false, drums = false, demo = false) {
   await page.addInitScript(
-    ({ beatmap, replay, mania }) => {
+    ({ beatmap, replay, mania, drums, demo }) => {
+      if (drums) beatmap.mode = replay.mode = 1;
       if (mania) {
         beatmap.mode = replay.mode = 3;
         beatmap.cs = 4;
       }
-      const rows = (mania ? [3, 3, 3, 3] : [1, 2, 3, 1]).map((mode, i) => ({
+      const rows = (demo ? [0, 1, 2, 3] : mania ? [3, 3, 3, 3] : [1, 2, 3, 1]).map((mode, i) => ({
         ...replay,
         id: String(i + 1),
         hash: String(i + 1).repeat(32),
@@ -19,7 +20,11 @@ async function installReplays(page: Page, mania = false) {
         filename: null,
         title: beatmap.title,
         artist: beatmap.artist,
-        difficulty: mania ? 'Keys ' + i : ['Oni', 'Salad', '4K', 'Inner Oni'][i],
+        difficulty: demo
+          ? ['Insane', 'Oni', 'Salad', '4K'][i]
+          : mania
+            ? 'Keys ' + i
+            : ['Oni', 'Salad', '4K', 'Inner Oni'][i],
         modsDisplay: 'HD',
         rawScore: 12345,
         n300: 300,
@@ -39,13 +44,25 @@ async function installReplays(page: Page, mania = false) {
           async invoke(
             command: string,
             args: {
+              hash?: string;
+              query?: { offset: number };
               scoreId?: string;
-              filters?: { mode?: number };
+              filters?: { mode?: number; hash?: string; offset?: number };
               id?: string;
               session?: string;
             } = {},
           ) {
             switch (command) {
+              case 'viewer_beatmap': {
+                const mode = Number(args.hash?.[0]) - 1;
+                return {
+                  ...beatmap,
+                  mode,
+                  cs: 4,
+                  version: rows[mode]?.difficulty,
+                  offset: [120, 0, 200, 120][mode],
+                };
+              }
               case 'viewer_open': {
                 const row = rows.find((x) => x.id === args.scoreId);
                 return row
@@ -56,21 +73,37 @@ async function installReplays(page: Page, mania = false) {
                   : { replay, beatmap };
               }
               case 'viewer_search':
+                if (demo && args.filters?.hash && !args.filters.offset)
+                  return { rows: [], next: 20, unavailable: false };
                 return {
                   rows: rows.filter(
-                    (row) => args.filters?.mode == null || args.filters.mode === row.mode,
+                    (row) =>
+                      (!demo || row.mode !== 2) &&
+                      (args.filters?.mode == null || args.filters.mode === row.mode),
                   ),
                   next: null,
+                  indexing: demo && args.filters?.mode === 1,
                   unavailable: false,
                   players: [],
                 };
               case 'viewer_installed_skins':
                 return { skins: [], unavailable: 0 };
               case 'viewer_same_audio':
-                return true;
+                return !localStorage.getItem('badAudio');
+              case 'viewer_waveform':
+                return [];
               case 'viewer_media':
                 return new ArrayBuffer(0);
               case 'beatmap_search':
+                if (demo) {
+                  const start = args.query?.offset ?? 0;
+                  return {
+                    items: rows
+                      .slice(start, start + 2)
+                      .map((row) => ({ ...row, revision: row.hash, installations: ['stable'] })),
+                    total: 4,
+                  };
+                }
                 return { items: [], total: 0 };
               case 'open_preview_window':
                 window.open('#preview-' + args.id + '-' + args.session, '_blank');
@@ -84,13 +117,77 @@ async function installReplays(page: Page, mania = false) {
         },
       });
     },
-    { ...recording(), mania },
+    { ...recording(), mania, drums, demo },
   );
 }
 for (const [host, url] of [
   ['toolbox', 'http://127.0.0.1:4420/#replay-viewer'],
   ['standalone', 'http://127.0.0.1:4425/'],
 ] as const) {
+  test(
+    host + ' · four-mode local demonstration verifies offsets and fills missing recordings',
+    async ({ page, context }) => {
+      await page.setViewportSize({ width: 1560, height: 980 });
+      await installReplays(page, false, false, true);
+      await page.goto(url);
+      await button(page, 'Search replays').click();
+      await button(page, 'Four-mode demo').click();
+      await page.evaluate(() => localStorage.setItem('badAudio', '1'));
+      await button(page, 'Find song').click();
+      await expect(page.getByText(/Could not verify four playable/)).toBeVisible();
+      await expect(button(page, 'Open synchronized windows')).toHaveCount(0);
+      expect(context.pages()).toHaveLength(1);
+      await page.evaluate(() => localStorage.removeItem('badAudio'));
+      await button(page, 'Find song').click();
+      await expect(page.getByText(/Identical audio.*120/)).toBeVisible();
+      await expect(page.getByText(/Identical audio.*80/)).toBeVisible();
+      await expect(page.getByText(/Auto · No usable/)).toHaveCount(1);
+      await expect(page.getByRole('checkbox', { name: /Use Auto for/ })).toHaveCount(3);
+      const folder = process.env.REPLAY_CAPTURE;
+      if (folder)
+        await page.screenshot({ path: folder + '/' + host + '-demo.png', animations: 'disabled' });
+      await button(page, 'Open synchronized windows').click();
+      await expect(button(page, 'Hide players · 4/10')).toBeVisible({ timeout: 16000 });
+      expect(context.pages()).toHaveLength(4);
+    },
+  );
+  test(
+    host + ' · ten attempts in stacked taiko with removal and skin access',
+    async ({ page, context }) => {
+      test.setTimeout(90000);
+      await page.setViewportSize({ width: 1680, height: 1050 });
+      await installReplays(page, false, true);
+      await page.goto(url);
+      await button(page, 'Open replay').click();
+      await button(page, 'Compare').click();
+      for (const [i, id] of [...'BCDEFGHIJ'].entries()) {
+        await button(page, 'Add replay').click();
+        const parent = String.fromCharCode(65 + i);
+        if (i % 2 === 0) await page.getByLabel('Placement', { exact: true }).selectOption(parent);
+        await page.getByLabel('Mode', { exact: true }).selectOption('1');
+        const child = i % 2 ? context.waitForEvent('page') : null;
+        await page
+          .getByRole('button', {
+            name: new RegExp('^' + (child ? 'Pop out ' + id : 'Split with ' + parent) + ' .*Oni'),
+          })
+          .first()
+          .click();
+        if (child) await expect(button(await child, 'Skin for ' + id)).toBeVisible();
+        await expect(button(page, 'Hide players · ' + (i + 2) + '/10')).toBeVisible();
+      }
+      await expect(button(page, 'Add replay')).toBeDisabled();
+      await page.getByRole('slider', { name: 'Replay position' }).fill('25000');
+      const folder = process.env.REPLAY_CAPTURE;
+      if (folder) await page.screenshot({ path: folder + '/' + host + '-ten.png' });
+      await button(page, 'Manage comparison skins').click();
+      await expect(button(page, 'Skin for J')).toBeVisible();
+      if (folder) await page.screenshot({ path: folder + '/' + host + '-ten-skins.png' });
+      await button(page, 'Back to viewer').click();
+      await page.getByRole('button', { name: /^Remove F ·/ }).click();
+      await expect(button(page, 'Hide players · 9/10')).toBeVisible();
+      await expect(button(page, 'Add replay')).toBeEnabled();
+    },
+  );
   test(
     host +
       ' keeps search destinations, skins and cross-mode inputs separate through split and rejoin',
@@ -135,6 +232,10 @@ for (const [host, url] of [
         .click();
       await expect(button(drums, 'Skin for E')).toBeVisible();
       await expect(drums.getByRole('region', { name: /^D · Ivy/ })).toBeVisible();
+      await drums.getByLabel('E misses', { exact: true }).check();
+      await drums.getByLabel('B misses', { exact: true }).uncheck();
+      await drums.getByLabel('Tint misses', { exact: true }).check();
+      await expect(fruit.getByLabel('E misses', { exact: true })).toHaveCount(0);
       await button(drums, 'Skin for E').click();
       await expect(drums.getByRole('searchbox', { name: 'Search skins' })).toBeFocused();
       await button(drums, 'Sunset').click();
@@ -146,6 +247,9 @@ for (const [host, url] of [
       await button(drums, 'Pop out E').click();
       const other = await detached;
       await button(other, 'Join B').click();
+      await expect(drums.getByLabel('E misses', { exact: true })).toBeChecked();
+      await expect(drums.getByLabel('B misses', { exact: true })).not.toBeChecked();
+      await expect(drums.getByLabel('Tint misses', { exact: true })).toBeChecked();
       await expect(drums.getByRole('region', { name: /^D · Ivy/ })).toBeVisible();
       await expect(button(drums, 'Skin for E')).toBeVisible();
       await expect(button(drums, 'Skin for E')).toHaveText('Sunset');

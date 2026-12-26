@@ -28,6 +28,9 @@
   const group = $derived(selected ? s.slotsFor(selected.id) : []);
   const a = $derived(group[0]);
   const b = $derived(group[1]);
+  $effect(() => {
+    if (p.highlightSkins) document.querySelector<HTMLElement>('[aria-label="Skin for A"]')?.focus();
+  });
   let canvas = $state<HTMLCanvasElement>();
   let size = $state(0);
   $effect(() => {
@@ -43,12 +46,16 @@
       map: a.map,
       skin,
       second: b?.replay ?? null,
-      secondMap: b?.map,
+      secondMap: room ? b?.map : p.secondMap,
       secondSkin: b?.skin ?? p.skin,
       labels: [a.id, b?.id ?? 'B'],
       time: p.time + a.shift,
       secondOffset: (b?.shift ?? 0) - a.shift,
-      comparisonView: 'split',
+      comparisonView: room ? 'split' : p.comparisonView,
+      distinctCursors: p.distinctCursors,
+      genericCatchers: p.genericCatchers,
+      tintPatterns: p.tintPatterns,
+      tintMisses: s.tintMisses,
       division: room?.pair.division ?? p.division,
       colors: [a.color, b?.color ?? p.colors[1]],
       trails: p.trails,
@@ -98,7 +105,26 @@
     </Panel>
   {/each}
 {:else if selected && a}
-  <GridControls grids={s.grids} />
+  {#if p.highlightSkins}
+    <Layout kind="selected">
+      <Layout kind="between">
+        <strong>Comparison skins</strong><Button
+          size="sm"
+          variant="ghost"
+          onclick={() => (p.highlightSkins = false)}
+        >
+          Done
+        </Button>
+      </Layout>
+      <Layout kind="row">
+        {#each s.tracks as track (track.id)}
+          <Layout kind="tight">
+            <Note>{track.replay.player}</Note><TrackSkin session={s} {track} grid />
+          </Layout>
+        {/each}
+      </Layout>
+    </Layout>
+  {:else}<GridControls grids={s.grids} />{/if}
   <Layout kind="mixer">
     <Panel title="Windows" icon="Monitor">
       {#each s.groups as first (first.id)}
@@ -130,9 +156,9 @@
       <Layout kind="between">
         <strong>{modes[a.replay.mode]} · {group.map((t) => t.id).join(' + ')}</strong>
         <Layout kind="row">
-          <Layout kind={p.highlightSkins ? 'selected' : 'tight'}>
-            {#each group as t (t.id)}<TrackSkin session={s} track={t} />{/each}
-          </Layout>
+          {#if !p.highlightSkins}<Layout kind="tight">
+              {#each group as t (t.id)}<TrackSkin session={s} track={t} />{/each}
+            </Layout>{/if}
           <MediaControl
             label="Window hitsounds"
             bind:value={
@@ -205,7 +231,7 @@
               Split in main
             </Button>{/if}
           {#if b}
-            <Button size="sm" variant="ghost" onclick={() => (room ? s.swap(room) : p.swap())}>
+            <Button size="sm" variant="ghost" onclick={() => (room ? s.swap(room) : s.swapMain())}>
               Swap sides
             </Button>
             <Button

@@ -78,7 +78,9 @@ export type Beatmap = {
   sliderMultiplier?: number;
   objects: HitObject[];
 };
+export type OverlayArt = 'cursor' | 'catcher';
 export type Skin = {
+  overlayArt?: OverlayArt;
   client?: 'stable' | 'lazer';
   proposed?: string;
   sceneFiles?: SkinFiles;
@@ -97,6 +99,12 @@ export type Skin = {
 export type ComparisonView = 'overlay' | 'split';
 export type PaintView = {
   secondSkin?: Skin;
+  distinctCursors?: boolean;
+  genericCatchers?: boolean;
+  tintMisses?: boolean;
+  tintPatterns?: boolean;
+  patternColor?: string;
+  stack?: { id: string; replay: Replay; map: Beatmap; shift: number; skin?: Skin; color: string }[];
   labels?: [string, string];
   maniaSpeed?: number;
   secondManiaSpeed?: number;
@@ -240,7 +248,7 @@ export type Viewer = {
   discard: (token: number) => Promise<void>;
   skinDrop: (token: number) => Promise<SkinFiles>;
   installed: () => Promise<{ skins: InstalledSkin[]; unavailable: number }>;
-  installedSkin: (id: string) => Promise<SkinFiles>;
+  installedSkin: (id: string, art?: 'cursor' | 'catcher') => Promise<SkinFiles>;
   search: (search: Search) => Promise<SearchPage>;
   skin: (folder: boolean) => Promise<SkinFiles | null>;
   open: (scoreId?: string, client?: Attempt['source']) => Promise<Loaded | null>;

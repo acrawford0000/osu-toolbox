@@ -4173,6 +4173,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "md5",
+ "memchr",
  "opener",
  "osu-api",
  "osu-db",

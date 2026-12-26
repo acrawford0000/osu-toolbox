@@ -4,8 +4,11 @@
   import type { Viewer } from './model';
   import type { Player } from './player.svelte';
   import type { ReplayFilters } from './library.svelte';
+  import Demonstration from './Demonstration.svelte';
+  import type { Session } from './session.svelte';
   import ReplaySearch from './ReplaySearch.svelte';
   let {
+    session,
     viewer,
     p,
     filters,
@@ -14,6 +17,7 @@
     targetLabel,
     aside,
   }: {
+    session?: Session;
     viewer: Viewer;
     p: Player;
     filters: ReplayFilters;
@@ -30,6 +34,7 @@
 >
   {#snippet actions()}
     <Layout kind="row">
+      {#if session}<Demonstration {session} />{/if}
       <Button disabled={p.pending} onclick={() => p.load(() => viewer.open())}>
         <Icon name="FolderOpen" />Open replay
       </Button>

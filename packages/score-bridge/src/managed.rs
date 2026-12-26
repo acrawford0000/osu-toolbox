@@ -202,6 +202,7 @@ pub struct Source {
     songs_path: Option<String>,
     kind: Client,
     custom_songs: bool,
+    score_destination: bool,
     available: bool,
 }
 
@@ -255,6 +256,7 @@ fn sources(list: Vec<score_engine::GameSource>) -> Reply<Vec<Source>> {
                 id: source.id(),
                 kind,
                 custom_songs: source.songs.is_some(),
+                score_destination: source.score_destination(),
                 available: source.is_readable(),
                 path: source.root,
                 songs_path: source.songs,
@@ -1010,7 +1012,7 @@ mod tests {
         let saved = &standalone.sources()?[0];
         assert_eq!(
             serde_json::to_value(sources(profile.sources()?)?)?,
-            json!([{"id": saved.id(),"kind":"stable","path":saved.root,"customSongs":true,"songsPath":saved.songs,"available":true}])
+            json!([{"id": saved.id(),"kind":"stable","path":saved.root,"customSongs":true,"songsPath":saved.songs,"available":true,"scoreDestination":true}])
         );
         let report = profile.scan(Scan::Incremental)?;
         assert_eq!(report.completed, 1);

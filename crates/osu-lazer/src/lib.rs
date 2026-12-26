@@ -25,8 +25,8 @@ mod snapshot;
 pub use collection::Collection;
 pub use export::{Audio, Map, Media, Replay, Score, Scores, store_file};
 pub use realm::mapsets::{
-    Difficulty, Manifest, Mapset, MapsetPreview, NamedFile, manifest, mapset_catalog, mapset_page,
-    mapsets,
+    Difficulty, ImportMap, Manifest, Mapset, MapsetPreview, NamedFile, import_map, manifest,
+    mapset_catalog, mapset_page, mapsets,
 };
 pub use realm::skins::{SkinInfo, skin_manifest, skin_manifests, skins};
 pub use snapshot::revision;
@@ -83,6 +83,20 @@ pub fn scores(root: &Path, cancelled: impl FnMut() -> bool) -> Result<Scores, Er
 pub fn media(root: &Path, cancelled: impl FnMut() -> bool) -> Result<Media, Error> {
     reader::snapshot(root, cancelled, |scratch, cancel| {
         realm::game::media(root, reader::file(scratch)?, cancel)
+    })
+}
+
+/// Check for a linked replay during a game-managed import. Only call once
+/// the corresponding file in the selected store has been verified.
+/// # Errors
+/// Rejects unstable snapshots and unreadable Realm data.
+pub fn import_replay(root: &Path, digest: &str) -> Result<bool, Error> {
+    snapshot::observe(root, |file| {
+        let media = realm::game::media(root, file, &mut || false)?;
+        Ok(media.rows.iter().any(|r| {
+            r.path.as_deref().and_then(|s| Path::new(s).file_name())
+                == Some(std::ffi::OsStr::new(digest))
+        }))
     })
 }
 

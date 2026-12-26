@@ -35,7 +35,7 @@ type Layout = 'study' | 'theater' | 'compare';
 export type Page = 'viewer' | 'recent' | 'skins' | 'bookmarks' | 'settings' | 'windows' | 'inputs';
 type Mark = { time: number; label: string };
 const defaults: [string, string] = ['#ffd368', '#63e8fc'];
-function stored<T>(key: string, fallback: T): T {
+export function stored<T>(key: string, fallback: T): T {
   try {
     return JSON.parse(localStorage.getItem('replay.' + key) ?? 'null') ?? fallback;
   } catch {
@@ -56,6 +56,29 @@ export function message(e: unknown) {
       ? e.message
       : 'This action needs the desktop app.';
 }
+// Existing releases store individual JSON values. Keep those keys compatible
+// and migrate only validated values, leaving other apps and future keys alone.
+function migratePreferences() {
+  const version = stored<number>('preferencesVersion', 0);
+  if (version >= 1) return;
+  const colors = stored<unknown>('colors', null);
+  for (const [i, id] of ['A', 'B'].entries()) {
+    const legacy = Array.isArray(colors) ? colors[i] : undefined;
+    const slot = stored<unknown>('slotColor.' + id, null);
+    if (
+      !(typeof slot === 'string' && /^#[0-9a-f]{6}$/i.test(slot)) &&
+      typeof legacy === 'string' &&
+      /^#[0-9a-f]{6}$/i.test(legacy)
+    )
+      save('slotColor.' + id, legacy);
+  }
+  for (const key of ['master', 'music', 'hits', 'quality', 'cursorSize', 'dim', 'maniaSpeed']) {
+    const value = stored<unknown>(key, null);
+    if (typeof value === 'string' && value.trim() && Number.isFinite(Number(value)))
+      save(key, Number(value));
+  }
+  save('preferencesVersion', 1);
+}
 function level(key: string, fallback: number) {
   const n = stored(key, fallback);
   return Number.isFinite(n) && n >= 0 && n <= 1 ? n : fallback;
@@ -70,6 +93,23 @@ export class Player {
     this.graphics = v;
     save(this.prefix + 'acceleration', v);
   }
+  floatingInputs = $state(stored<boolean>('floatingInputs', false) === true);
+  inputX = $state(level('inputX', 0.6));
+  inputY = $state(level('inputY', 0.65));
+  showLanes = $state(stored<boolean>('showLanes', false) === true);
+  secondSpeed = $state<number>();
+  preferredView(mode: number): ComparisonView {
+    if (mode === 3) return 'split';
+    const choice = stored<string>('view.' + mode, '');
+    return choice === 'split' || choice === 'overlay' ? choice : mode === 1 ? 'split' : 'overlay';
+  }
+  setView(value: ComparisonView) {
+    this.comparisonView = value;
+    if (!this.secondMap && this.replay) save('view.' + this.replay.mode, value);
+  }
+  tintPatterns = $state(stored<boolean>('tintPatterns', true) !== false);
+  distinctCursors = $state(stored<boolean>('distinctCursors', false) === true);
+  genericCatchers = $state(stored<boolean>('genericCatchers', false) === true);
   highlightSkins = $state(false);
   page = $state<Page>('viewer');
   private view = $state<Layout>('study');
@@ -97,10 +137,10 @@ export class Player {
     save(this.prefix + 'maniaSpeed', this.scrollSpeed ?? null);
   }
   inputs = $state({
-    order: stored('taikoOrder', 'original'),
-    layout: stored('taikoLayout', 'original'),
-    taiko: stored('taikoColors', false),
-    mania: stored('maniaColors', false),
+    order: 'original',
+    layout: 'original',
+    taiko: false,
+    mania: false,
   });
   secondOffset = $state(0);
   time = $state(0);
@@ -218,6 +258,14 @@ export class Player {
   waveform = $state.raw<number[] | null>(null);
   readingWave = $state(false);
   showWave = $state(false);
+  private inputHistory = $state(stored<boolean>('inputHistory', true) !== false);
+  get showInputHistory() {
+    return this.inputHistory;
+  }
+  set showInputHistory(value: boolean) {
+    this.inputHistory = value;
+    save('inputHistory', value);
+  }
   private compact = $state(stored<boolean>('compactTimeline', false) === true);
   get compactTimeline() {
     return this.compact;
@@ -305,8 +353,26 @@ export class Player {
     this.cursorTrails = v;
     save(this.prefix + 'trails', v);
   }
-  showHidden = $state(false);
-  showFlashlight = $state(false);
+  private hidden = $state(false);
+  private flashlight = $state(false);
+  get showHidden() {
+    return this.hidden;
+  }
+  set showHidden(value: boolean) {
+    this.hidden = value;
+    if (!this.manageSkins) save(this.prefix + 'hidden', value);
+  }
+  get showFlashlight() {
+    return this.flashlight;
+  }
+  set showFlashlight(value: boolean) {
+    this.flashlight = value;
+    if (!this.manageSkins) save(this.prefix + 'flashlight', value);
+  }
+  setCursorColor(value: string) {
+    this.colors[0] = value;
+    save(this.prefix + 'colors', this.colors);
+  }
   private cursorScale = $state(1);
   get cursorSize() {
     return this.cursorScale;
@@ -316,7 +382,11 @@ export class Player {
     this.cursorScale = Math.min(2, Math.max(0.4, v));
     save(this.prefix + 'cursorSize', this.cursorScale);
   }
-  colors = $state<[string, string]>(stored('colors', defaults).slice() as [string, string]);
+  colors = $state<[string, string]>([...defaults]);
+  slotColor(id: string, fallback: string) {
+    const color = stored(this.prefix + 'slotColor.' + id, '');
+    return typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color) ? color : fallback;
+  }
   skins = $state.raw<Skin[]>(builtins);
   skinId = $state('0');
   skin = $derived(this.skins[Number(this.skinId)] ?? builtins[0]!);
@@ -412,6 +482,33 @@ export class Player {
   ) {
     this.viewer = viewer;
     this.prefix = manageSkins ? '' : 'studio.';
+    if (manageSkins) {
+      migratePreferences();
+      const division = level('division', 0.5);
+      if (division >= 0.3 && division <= 0.7) this.division = division;
+      const rate = String(stored('rate', '1'));
+      if (['0.1', '0.25', '0.5', '0.75', '1', '1.25', '1.5', '1.75', '2'].includes(rate))
+        this.rate = rate;
+      const second = stored<number>('secondSpeed', 0);
+      if (Number.isFinite(second) && second >= 1 && second <= 40) this.secondSpeed = second;
+    }
+    const order = stored<string>(this.prefix + 'taikoOrder', 'original');
+    const layout = stored<string>(this.prefix + 'taikoLayout', 'original');
+    if (['original', 'ddkk', 'kddk'].includes(order)) this.inputs.order = order;
+    if (['original', 'ddkk', 'kddk', 'drums', 'line'].includes(layout)) this.inputs.layout = layout;
+    this.inputs.taiko = stored<boolean>(this.prefix + 'taikoColors', false) === true;
+    this.inputs.mania = stored<boolean>(this.prefix + 'maniaColors', false) === true;
+    const colors = stored<unknown>(this.prefix + 'colors', defaults);
+    if (Array.isArray(colors))
+      for (const i of [0, 1] as const)
+        if (typeof colors[i] === 'string' && /^#[0-9a-f]{6}$/i.test(colors[i]))
+          this.colors[i] = colors[i];
+    if (manageSkins) {
+      this.colors[0] = this.slotColor('A', this.colors[0]);
+      this.colors[1] = this.slotColor('B', this.colors[1]);
+    }
+    this.hidden = manageSkins || stored<boolean>(this.prefix + 'hidden', false) === true;
+    this.flashlight = manageSkins || stored<boolean>(this.prefix + 'flashlight', false) === true;
     this.graphics =
       stored<string>(this.prefix + 'acceleration', 'auto') === 'canvas' ? 'canvas' : 'auto';
     this.cursorTrails = stored<boolean>(this.prefix + 'trails', true) !== false;
@@ -434,11 +531,11 @@ export class Player {
   // the same archive repeatedly when several tracks open together.
   private readonly modeSkins: (Promise<Skin | undefined> | undefined)[] = [];
   private readonly snapshots = new WeakMap<Skin, SavedSkin>();
-  async decodeSkin(saved: SavedSkin) {
+  async decodeSkin(saved: SavedSkin, art?: import('./model').OverlayArt) {
     const skin = await profileTask('Skin decode', () => parseSkin(saved.files, this.audio.audio));
     skin.installed = saved.installed;
     if (saved.installed) skin.client = saved.installed.source;
-    this.snapshots.set(skin, saved);
+    if (!art) this.snapshots.set(skin, saved);
     return skin;
   }
   modeSkin(mode: number) {
@@ -464,7 +561,7 @@ export class Player {
   }
   rememberSkin(mode: number, source: string, skin?: Skin) {
     // Following the primary or previewing a Studio reference is a local override.
-    if (!this.manageSkins || !skin || source === 'reference') return;
+    if (!this.manageSkins || !skin || skin.overlayArt || source === 'reference') return;
     const id = source.startsWith('builtin:') ? source.slice(8) : String(builtins.length);
     const snapshot = this.snapshots.get(skin);
     if (!builtins[Number(id)] && !snapshot) return;
@@ -550,6 +647,7 @@ export class Player {
   }
   resetColors() {
     this.colors = [...defaults];
+    for (const id of 'CDEFGHIJ') save('slotColor.' + id, null);
   }
   cancel() {
     this.cancelAlignment();
@@ -592,6 +690,10 @@ export class Player {
     this.reconcileDuration(duration);
   }
   removeSecond() {
+    if (this.secondId !== 'B') {
+      this.colors[1] = this.slotColor('B', '#63e8fc');
+      this.secondId = 'B';
+    }
     const duration = this.end;
     this.secondary = this.otherOriginal = null;
     this.secondSource = 'main';
@@ -728,12 +830,13 @@ export class Player {
         this.secondSource = 'main';
         this.secondSkin = undefined;
         // Viewer overrides are local to the attempt. Studio has independent visibility controls.
-        if (this.manageSkins) this.showHidden = this.showFlashlight = true;
+
         this.secondary = this.otherOriginal = null;
         this.secondMap = null;
         this.secondOffset = 0;
-        this.comparisonView = replay.mode === 1 || replay.mode === 3 ? 'split' : 'overlay';
-        this.division = 0.5;
+        // Recorded mods follow each new play. Only Studio exposes these as preview preferences.
+        if (this.manageSkins) this.hidden = this.flashlight = true;
+        this.comparisonView = this.preferredView(replay.mode);
       }
       this.map = same ? (oldMap ?? beatmap) : beatmap;
       this.time = keep ? Math.min(this.time, this.end) : playbackStart(this.map, replay);

@@ -140,7 +140,32 @@
       untrack(() => p.pause());
   });
   $effect(() => p.audio.volumes(p.volume, p.music));
-  $effect(() => save('colors', [p.colors[0], p.colors[1]]));
+  $effect(() => {
+    save('floatingInputs', p.floatingInputs);
+    save('inputX', p.inputX);
+    save('inputY', p.inputY);
+    save('rate', p.rate);
+    save('division', p.division);
+    save('secondSpeed', p.secondSpeed ?? null);
+    save('showLanes', p.showLanes);
+    save('partnerMisses', session.partnerMisses);
+    save('hiddenMisses', session.hiddenMisses);
+    save('tintMisses', session.tintMisses);
+
+    save('tintPatterns', p.tintPatterns);
+    save('distinctCursors', p.distinctCursors);
+    save('genericCatchers', p.genericCatchers);
+    if (p.page !== 'windows' && p.highlightSkins) {
+      p.highlightSkins = false;
+      document.querySelector<HTMLButtonElement>('[aria-label="Manage comparison skins"]')?.focus();
+    }
+  });
+  $effect(() => {
+    save('slotColor.A', p.colors[0]);
+    if (p.secondary) save('slotColor.' + p.secondId, p.colors[1]);
+    else if (!session.find('B')) save('slotColor.B', p.colors[1]);
+    save('colors', [p.colors[0], p.secondId === 'B' ? p.colors[1] : p.slotColor('B', '#63e8fc')]);
+  });
   const skinName = $derived(
     p.skin.installed ? p.skin.installed.name + ' · osu!' + p.skin.installed.source : p.skin.name,
   );
@@ -342,7 +367,10 @@
           ' plays · One soundtrack'}
       >
         {#snippet actions()}<Layout kind="row">
-            <Button disabled={session.busy || p.pending} onclick={() => session.openSearch()}>
+            <Button
+              disabled={session.full || session.busy || p.pending}
+              onclick={() => session.openSearch()}
+            >
               <Icon name="Plus" />Add replay
             </Button>
             {@render back()}
@@ -353,6 +381,7 @@
       <PageHeader title="Global Settings" actions={back} /><GlobalSettings />
     {:else if p.page === 'recent'}
       <ReplayBrowser
+        {session}
         {p}
         {viewer}
         {filters}

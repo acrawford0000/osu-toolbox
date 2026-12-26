@@ -54,13 +54,27 @@ pub async fn viewer_installed_skins(window: Window) -> Reply<InstalledSkins> {
     installed::list(window).await
 }
 
+/// Optional subset of installed artwork for a shared replay playfield.
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OverlayArt {
+    /// Standard cursor, center and trail.
+    Cursor,
+    /// Catcher animation states.
+    Catcher,
+}
+
 /// Load an installed skin by its path-free choice ID.
 ///
 /// # Errors
 /// Rejects unknown or stale identities, missing or changed data and oversized assets.
 #[tauri::command]
-pub async fn viewer_installed_skin(window: Window, id: String) -> Reply<Files> {
-    installed::load_id(window, id).await
+pub async fn viewer_installed_skin(
+    window: Window,
+    id: String,
+    art: Option<OverlayArt>,
+) -> Reply<Files> {
+    installed::load_id(window, id, art).await
 }
 
 /// Decode one already selected skin sound when the webview codec cannot.
@@ -102,7 +116,7 @@ pub(super) fn load(path: &Path, folder: bool) -> Reply<Files> {
         let root = osu_media::selected_directory(path).map_err(|_| BAD)?;
         load_folder(&root)
     } else if is_archive(path) {
-        load_archive(path)
+        load_archive(path, None)
     } else {
         Err(BAD)
     }
@@ -125,6 +139,10 @@ fn unique<T>(entries: impl Iterator<Item = (String, T)>) -> Reply<BTreeMap<Strin
 }
 
 pub(super) fn load_folder(root: &Path) -> Reply<Files> {
+    folder_assets(root, None)
+}
+
+fn folder_assets(root: &Path, art: Option<OverlayArt>) -> Reply<Files> {
     let mut directories = vec![(root.to_path_buf(), String::new())];
     let mut entries = Vec::new();
     let mut visited = 0;
@@ -158,7 +176,7 @@ pub(super) fn load_folder(root: &Path) -> Reply<Files> {
             }
         }
     }
-    assets::load(unique(entries.into_iter())?, |path, limit| {
+    assets::load(art, unique(entries.into_iter())?, |path, limit| {
         let Some(path) = osu_media::safe_file(root, &path) else {
             return Ok(assets::Asset::Missing);
         };
@@ -197,7 +215,7 @@ fn archive_prefix(entries: &[(String, usize, u64)]) -> Reply<&str> {
     }
 }
 
-fn load_archive(path: &Path) -> Reply<Files> {
+fn load_archive(path: &Path, art: Option<OverlayArt>) -> Reply<Files> {
     let mut zip = archive::open(path, 256 << 20, ENTRIES)?;
     let mut entries = Vec::new();
     for i in 0..zip.len() {
@@ -218,7 +236,7 @@ fn load_archive(path: &Path) -> Reply<Files> {
         Some((relative.to_owned(), (*i, *size)))
     }))?;
     let mut compressed = 0u64;
-    assets::load(selected, |(i, size), limit| {
+    assets::load(art, selected, |(i, size), limit| {
         if zip.by_index_raw(i).map_err(|_| BAD)?.size() > limit as u64 {
             return Ok(assets::Asset::Oversized);
         }

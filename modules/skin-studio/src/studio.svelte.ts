@@ -132,6 +132,10 @@ export class Studio {
   get home() {
     return this.homes[this.mode];
   }
+  setPlaybackRate(value: string) {
+    this.p.rate = value;
+    this.write('previewSpeed', value);
+  }
   async switchMode(mode: number, startup = false) {
     if (!Number.isInteger(mode) || mode < 0 || mode > 3) return;
     const source = this.homes[mode] ?? (!startup ? this.bookmarks[mode] : undefined);
@@ -142,6 +146,9 @@ export class Studio {
       await this.preview(fallback);
       this.notice = 'The saved map is unavailable. Using the built-in preview. ' + error;
     }
+    // Explicit checkpoint loads keep their recorded speed.
+    const rate = read('previewSpeed', '');
+    if (['0.25', '0.5', '0.75', '1', '1.25', '1.5', '2'].includes(rate)) this.p.rate = rate;
   }
   get mode() {
     return this.p.replay?.mode ?? 0;

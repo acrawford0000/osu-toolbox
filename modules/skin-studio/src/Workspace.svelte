@@ -404,7 +404,18 @@
           <MediaControl label="Master volume" bind:value={p.volume} />
           <PlaybackLevels {p} />
         </Layout>
-        <DisplayOptions {p} />
+        <Layout kind="compact">
+          <DisplayOptions {p} />
+          {#if p.replay?.mode === 0 || p.replay?.mode === 2}
+            <MediaControl
+              compactColor
+              label="Preview cursor color"
+              bind:value={() => p.colors[0], (color) => p.setCursorColor(String(color))}
+            />
+          {/if}
+          <Checkbox label="Hidden visuals" bind:checked={p.showHidden} />
+          <Checkbox label="Flashlight visuals" bind:checked={p.showFlashlight} />
+        </Layout>
       </Layout>
       {#if p.replay?.mode === 3 && p.map}
         <ManiaSpeed replay={p.replay} map={p.map} time={p.time} bind:value={p.maniaSpeed} />
@@ -712,7 +723,7 @@
                 value,
                 label: value + '×',
               }))}
-              bind:value={p.rate}
+              bind:value={() => p.rate, (v) => s.setPlaybackRate(v)}
             />
           </Layout>
           <Button size="sm" variant="outline" onclick={() => s.changeReplay()}>

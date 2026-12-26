@@ -4,7 +4,7 @@
 
 ## Preview preferences
 
-**Viewer options** uses the same audio and display controls as Replay Viewer. Studio saves its own volume, background dim, cursor size, trails, mania scroll override, render quality and graphics settings. Comparisons, input layouts and timeline controls stay outside this dialog. Changes apply to the live preview and its shared display settings travel to linked windows.
+**Viewer options** uses the same audio and display controls as Replay Viewer. Studio saves its own volume, background dim, cursor size, preview cursor color, trails, Hidden and Flashlight visuals, mania scroll override, render quality and graphics settings. Comparisons, input layouts and timeline controls stay outside this dialog. Changes apply to the live preview and its shared display settings travel to linked windows.
 
 The preview decoder [prioritizes art for the active scene](../modules/replay-viewer/src/skin-priority.ts) within its 32 million pixel limit. A Studio working copy can include entire menu animations and alternate skins that Replay Viewer never requests. Reserve room for gameplay, custom fonts, mania lanes and referenced layout images before unrelated files. When adding gameplay filenames, update the native filter and the priority list together. Run [the projection tests](../tests/studio-skin-projection.spec.ts) and compare both previews at the same replay time, dim, resolution and quality. Decoding never changes the stored or exported files.
 

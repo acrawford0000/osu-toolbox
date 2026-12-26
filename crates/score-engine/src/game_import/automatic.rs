@@ -1,6 +1,6 @@
 //! A single verified download shared by both client imports and the viewer.
 use super::{BUSY, Client, ImportGrant, Profile, UNSAFE, WRITE, replay_actions, stage};
-use crate::{catalog, downloads};
+use crate::downloads;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -21,6 +21,10 @@ pub struct PreparedPlay {
     pub message: String,
     /// At least one requested import failed.
     pub failed: bool,
+    /// Some selected clients succeeded and others failed.
+    pub partial: bool,
+    /// Restrict retries to the failed half of a combined batch.
+    pub retry: Option<&'static str>,
     /// Waiting for a game to finish indexing.
     pub pending: bool,
     /// Rebuild the catalog once after a batch that prepared missing charts.
@@ -53,37 +57,48 @@ fn chart_from_archive(path: &Path, hash: &str) -> Result<Vec<u8>, String> {
     }
     Ok(chart)
 }
-fn linked(root: &Path, bytes: &[u8], map: bool, timeout: Duration) -> bool {
+
+fn linked_replay(root: &Path, bytes: &[u8], timeout: Duration) -> bool {
     let digest = format!("{:x}", Sha256::digest(bytes));
     let start = Instant::now();
-    let mut last = None;
     loop {
         if let Some(path) = osu_lazer::store_file(root, &digest)
-            && let Ok(revision) = osu_lazer::revision(root)
-            && last.as_ref() != Some(&revision)
             && osu_media::read_file(&path, bytes.len()).is_ok_and(|v| v == bytes)
-            && let Ok(media) = osu_lazer::media(root, || false)
+            && osu_lazer::import_replay(root, &digest).unwrap_or(false)
         {
-            if if map {
-                media.maps.iter().any(|m| {
-                    Path::new(&m.path).file_name() == Some(std::ffi::OsStr::new(&digest))
-                        && !m.delete_pending
-                        && m.set_id.is_some()
-                })
-            } else {
-                media.rows.iter().any(|r| {
-                    r.path.as_deref().and_then(|s| Path::new(s).file_name())
-                        == Some(std::ffi::OsStr::new(&digest))
-                })
-            } {
-                return true;
-            }
-            last = Some(revision);
+            return true;
         }
         if start.elapsed() >= timeout {
             return false;
         }
-        std::thread::sleep(Duration::from_millis(350));
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+const LAZER_BUSY: &str = "Cannot verify the active lazer library. Close lazer and retry.";
+fn active_chart(root: &Path, hash: &str, set: Option<u32>) -> Result<Option<Vec<u8>>, String> {
+    match osu_lazer::import_map(root,hash,set).map_err(|_|LAZER_BUSY)?{
+        osu_lazer::ImportMap::Missing=>Ok(None),
+        osu_lazer::ImportMap::Conflict=>Err("A different revision of this set is installed. Restore the exact difficulty in lazer to avoid replacing local maps.".into()),
+        osu_lazer::ImportMap::Present(sha)=>{
+            let path=osu_lazer::store_file(root,&sha).ok_or(LAZER_BUSY)?;
+            let data=osu_media::read_map(&path).map_err(|_|LAZER_BUSY)?;
+            if !crate::lazer::matches_map(&data,&sha,hash){return Err("The installed lazer chart has changed. Repair the set and retry.".into())}
+            Ok(Some(data))
+        }
+    }
+}
+// The game imports asynchronously. Wait for both its file and active Realm
+// membership. The replay must never be opened on a launcher result alone.
+fn wait_for_chart(timeout: Duration, mut confirmed: impl FnMut() -> bool) -> Result<(), String> {
+    let start = Instant::now();
+    loop {
+        if confirmed() {
+            return Ok(());
+        }
+        if start.elapsed() >= timeout {
+            return Err("Mapset sent to lazer. Replay withheld until the map is confirmed. Check the game, then retry.".into());
+        }
+        std::thread::sleep(Duration::from_millis(500));
     }
 }
 impl Profile {
@@ -131,34 +146,53 @@ impl Profile {
         let hash = header.beatmap_hash.ok_or(UNSAFE)?.to_ascii_lowercase();
         let mut chart = self.beatmap_bytes(&hash).ok().flatten();
         let mut package = None;
+        let mut recovered = false;
         let mut messages = Vec::new();
         let mut failed = false;
         let mut pending = false;
+        let mut retry = None;
+        let mut successes = 0;
+        let lazer_only = osu_replay::decode(&bytes).map_err(|_| UNSAFE)?.version >= 30_000_000;
         for grant in grants {
             let result = (|| -> Result<String, String> {
                 self.recheck(grant)?;
                 let stable = grant.is_stable();
-                let db = self.read_published(false).map_err(|_| UNSAFE)?;
-                let installed = catalog::read_md5(&db, &[grant.media.clone()].into(), &hash, None)?;
-                let known_active=!stable && installed.is_some() && db.query_row("SELECT EXISTS(SELECT 1 FROM catalog_sets WHERE installation=?1 AND hash=?2)",rusqlite::params![&grant.target,&hash], |row|row.get::<_,bool>(0)).unwrap_or(false);
-                drop(db);
+                if stable && lazer_only {
+                    return Err("This recording requires lazer.".into());
+                }
+                #[cfg(windows)]
+                let check_closed = || {
+                    super::closed_except(
+                        grants
+                            .iter()
+                            .find_map(|g| g.launcher.as_deref())
+                            .map(|l| (l, grant.game.as_path())),
+                    )
+                };
+                let installed = if stable {
+                    #[cfg(windows)]
+                    check_closed()?;
+                    let db = self.music_reader().map_err(|_| UNSAFE)?;
+                    downloads::installed_chart(&db, &grant.media, &hash)?
+                } else {
+                    active_chart(&grant.game, &hash, set)?
+                };
                 let missing = installed.is_none();
                 if let Some(data) = installed {
                     chart = Some(data);
                 }
-                if missing && (stable || chart.is_none()) && package.is_none() {
-                    let archive = if let Some(data) = &chart {
-                        downloads::pack_chart(data, &hash)?
-                    } else {
-                        downloads::fetch_set(set.ok_or("Missing beatmap set ID.")?, &hash)?
-                    };
-                    chart = Some(chart_from_archive(&archive, &hash)?);
-                    package = Some(archive);
+                if missing {
+                    let id = set.ok_or("No online mapset ID. Locate the exact map and retry.")?;
+                    let bundle = package
+                        .get_or_insert_with(|| downloads::Bundle::fetch(id, &hash))
+                        .as_ref()
+                        .map_err(Clone::clone)?;
+                    chart = Some(bundle.chart.clone());
                 }
-                if stable && osu_replay::decode(&bytes).map_err(|_| UNSAFE)?.version >= 30_000_000 {
-                    return Err("This recording requires lazer.".into());
-                }
-                let archive = package.as_deref().filter(|_| missing);
+                let archive = package
+                    .as_ref()
+                    .and_then(|result| result.as_ref().ok())
+                    .filter(|_| missing);
                 if stable {
                     if !cfg!(windows) {
                         return Err(UNSAFE.into());
@@ -167,16 +201,19 @@ impl Profile {
                     self.sync_folders_locked().map_err(|_| UNSAFE)?;
                     self.recheck(grant)?;
                     #[cfg(windows)]
-                    super::closed()?;
+                    check_closed()?;
                     let publish_map = || -> Result<(), String> {
-                        if let Some(path) = archive {
-                            downloads::install_set(
-                                self.database(),
-                                path,
-                                &grant.media,
-                                set.ok_or("Missing beatmap set ID.")?,
-                                &hash,
-                            )?;
+                        if let Some(bundle) = archive {
+                            bundle.install(self.database(), &grant.media)?;
+                            recovered = true;
+                        } else if downloads::installed_chart(
+                            &self.music_reader().map_err(|_| UNSAFE)?,
+                            &grant.media,
+                            &hash,
+                        )?
+                        .is_none()
+                        {
+                            return Err("The stable map changed. Retry to check it again.".into());
                         }
                         Ok(())
                     };
@@ -187,7 +224,7 @@ impl Profile {
                             &grant.game,
                             &root.join("score-backups"),
                             &bytes,
-                            super::closed,
+                            check_closed,
                             &mut backup,
                             publish_map,
                         );
@@ -209,47 +246,62 @@ impl Profile {
                 if !osu_media::pinned_directory(&inbox) {
                     return Err(UNSAFE.into());
                 }
-                // A single-difficulty archive can displace a full set with the
-                // same online ID. Only the viewer and stable use recovered charts.
-                // Windows can deny read access while the game holds Realm.
-                // Only trust a previously active set for this exact installation
-                // when the indexed file itself was just read and verified.
-                let busy = osu_lazer::revision(&grant.game).is_err();
-                if busy && !known_active {
-                    return Err("Close lazer to verify the beatmap and retry.".into());
-                }
-                if !busy
-                    && !linked(
-                        &grant.game,
-                        chart.as_deref().ok_or(UNSAFE)?,
-                        true,
-                        Duration::ZERO,
-                    )
-                {
-                    return Err("Install the complete matching set in lazer and retry. A single chart could replace the full set.".into());
+                if active_chart(&grant.game, &hash, set)?.is_none() {
+                    let bundle =
+                        archive.ok_or("The active map changed. Retry to verify it again.")?;
+                    let file = bundle.stage(&inbox)?;
+                    self.recheck(grant)?;
+                    replay_actions::launch_explicit(
+                        &settings,
+                        Client::Lazer,
+                        &replay_actions::shell_path(file.to_path_buf()),
+                    )?;
+                    recovered = true;
+                    let digest = format!("{:x}", Sha256::digest(&bundle.chart));
+                    wait_for_chart(Duration::from_secs(45), || {
+                        osu_lazer::store_file(&grant.game, &digest).is_some()
+                            && matches!(active_chart(&grant.game, &hash, set), Ok(Some(_)))
+                    })?;
+                    drop(file);
                 }
                 self.recheck(grant)?;
-                if linked(&grant.game, &bytes, false, Duration::ZERO) {
+                if linked_replay(&grant.game, &bytes, Duration::ZERO) {
                     return Ok("Already installed in lazer".into());
                 }
                 let file = staged(&inbox, &format!("score-{id}.osr"), &bytes)?;
                 replay_actions::launch_explicit(&settings, Client::Lazer, &file)?;
-                if linked(&grant.game, &bytes, false, Duration::from_secs(8)) {
+                if linked_replay(&grant.game, &bytes, Duration::from_secs(8)) {
                     return Ok("Installed in lazer".into());
                 }
                 pending = true;
                 Ok("Sent to lazer · awaiting game confirmation".into())
             })();
             match result {
-                Ok(msg) => messages.push(msg),
+                Ok(msg) => {
+                    successes += 1;
+                    messages.push(msg);
+                }
                 Err(e) => {
                     failed = true;
+                    retry = Some(if grant.is_stable() {
+                        if lazer_only { "none" } else { "stable" }
+                    } else {
+                        "lazer"
+                    });
                     messages.push(format!("{}: {e}", grant.kind));
                 }
             }
         }
-        if package.is_some() {
-            messages.push("Chart only · audio may be unavailable".into());
+        // Preserve Viewer access even when the game rejects the play or a
+        // historical set is unavailable. Never send this fallback to a game.
+        if chart.is_none()
+            && let Some(set) = set
+            && let Ok(archive) = downloads::fetch_set(set, &hash)
+        {
+            chart = chart_from_archive(&archive, &hash).ok();
+        }
+        if successes == 0 && grants.len() == 2 && !lazer_only {
+            retry = None;
         }
         Ok(PreparedPlay {
             bytes,
@@ -257,7 +309,9 @@ impl Profile {
             chart,
             message: messages.join(" · "),
             pending,
-            recovered: package.is_some(),
+            recovered,
+            partial: failed && successes > 0,
+            retry,
             failed,
         })
     }
@@ -266,6 +320,47 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "Requires the synthetic --store Realm fixture"]
+    fn active_import_uses_exact_map_and_live_replay_links() {
+        let root = PathBuf::from(std::env::var_os("OSU_TOOLBOX_LAZER_FIXTURE").unwrap());
+        let media = osu_lazer::media(&root, || false).unwrap();
+        let data = osu_media::read_map(Path::new(&media.maps[0].path)).unwrap();
+        let hash = format!("{:x}", md5::compute(&data));
+        // A writer handle must not prevent observing a committed game state.
+        let _game = fs::OpenOptions::new()
+            .write(true)
+            .open(root.join("client.realm"))
+            .unwrap();
+        assert_eq!(active_chart(&root, &hash, None).unwrap(), Some(data));
+        assert!(
+            active_chart(&root, &"0".repeat(32), Some(11))
+                .unwrap()
+                .is_none()
+        );
+        assert!(active_chart(&root, &"0".repeat(32), Some(1)).is_err());
+        let digest = media.rows.iter().find_map(|r| r.path.as_ref()).unwrap();
+        assert!(
+            osu_lazer::import_replay(
+                &root,
+                Path::new(digest).file_name().unwrap().to_str().unwrap()
+            )
+            .unwrap()
+        );
+        assert!(!osu_lazer::import_replay(&root, &"0".repeat(64)).unwrap());
+    }
+    #[test]
+    fn unconfirmed_map_never_advances_to_the_replay() {
+        assert!(wait_for_chart(Duration::ZERO, || false).is_err());
+        let mut checks = 0;
+        wait_for_chart(Duration::from_secs(2), || {
+            checks += 1;
+            checks == 2
+        })
+        .unwrap();
+        assert_eq!(checks, 2);
+    }
+
     #[test]
     fn verified_staging_reuses_files_but_refuses_conflicts() {
         let temp = tempfile::tempdir().unwrap();

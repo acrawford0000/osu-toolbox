@@ -1,6 +1,6 @@
 //! Discover custom skins through the same installation grants as replay playback.
 
-use super::{Files, assets, load};
+use super::{Files, OverlayArt, assets};
 use crate::managed::{Reply, STORAGE, folders, safe_error};
 use score_engine::GameSource;
 use serde::Serialize;
@@ -101,8 +101,11 @@ pub(super) async fn list(window: Window) -> Reply<InstalledSkins> {
     .await
 }
 
-pub(super) async fn load_id(window: Window, id: String) -> Reply<Files> {
-    resolve_id(window, id, load_registered).await
+pub(super) async fn load_id(window: Window, id: String, art: Option<OverlayArt>) -> Reply<Files> {
+    resolve_id(window, id, move |source, key| {
+        load_registered(source, key, art)
+    })
+    .await
 }
 
 pub(super) async fn load_studio_id(window: Window, id: String) -> Reply<Files> {
@@ -149,7 +152,7 @@ async fn resolve_id(
     .await
 }
 
-fn load_registered(source: &GameSource, key: &str) -> Reply<Files> {
+fn load_registered(source: &GameSource, key: &str, art: Option<OverlayArt>) -> Reply<Files> {
     let root = Path::new(&source.root);
     if !osu_media::pinned_directory(root) {
         return Err(STALE);
@@ -158,11 +161,11 @@ fn load_registered(source: &GameSource, key: &str) -> Reply<Files> {
         "stable" => {
             let entry = stable_entry(root, key)?;
             if entry.folder {
-                return super::load_folder(&entry.path);
+                return super::folder_assets(&entry.path, art);
             }
-            load(&entry.path, false)
+            super::load_archive(&entry.path, art)
         }
-        "lazer" => load_lazer(root, manifest(root, key)?),
+        "lazer" => load_lazer(root, manifest(root, key)?, art),
         _ => Err(STALE),
     }
 }
@@ -189,7 +192,11 @@ fn manifest(root: &Path, key: &str) -> Reply<Vec<osu_lazer::NamedFile>> {
         .ok_or(STALE)
 }
 
-fn load_lazer(root: &Path, manifest: Vec<osu_lazer::NamedFile>) -> Reply<Files> {
+fn load_lazer(
+    root: &Path,
+    manifest: Vec<osu_lazer::NamedFile>,
+    art: Option<OverlayArt>,
+) -> Reply<Files> {
     if !osu_media::pinned_directory(root) {
         return Err(STALE);
     }
@@ -198,7 +205,7 @@ fn load_lazer(root: &Path, manifest: Vec<osu_lazer::NamedFile>) -> Reply<Files> 
             .into_iter()
             .filter_map(|file| Some((assets::name(&file.name)?, file.hash?))),
     )?;
-    assets::load(entries, |hash, limit| {
+    assets::load(art, entries, |hash, limit| {
         let Some(path) = osu_lazer::store_file(root, &hash) else {
             return Ok(assets::Asset::Missing);
         };
@@ -287,11 +294,11 @@ mod tests {
             songs: None,
         };
         assert_eq!(
-            load_registered(&source, &key)?["skin.ini"],
+            load_registered(&source, &key, None)?["skin.ini"],
             "TmFtZTogU2tpbg=="
         );
         fs::rename(&folder, folder.with_file_name("Other skin"))?;
-        assert_eq!(load_registered(&source, &key), Err(STALE));
+        assert_eq!(load_registered(&source, &key, None), Err(STALE));
         Ok(())
     }
 
@@ -310,11 +317,11 @@ mod tests {
             hash: Some(digest),
         }];
         assert_eq!(
-            load_lazer(&root, rows.clone())?["mainhudcomponents.json"],
+            load_lazer(&root, rows.clone(), None)?["mainhudcomponents.json"],
             "W10="
         );
         fs::write(path, b"[ ]")?;
-        assert!(load_lazer(&root, rows).is_err());
+        assert!(load_lazer(&root, rows, None).is_err());
         Ok(())
     }
 }

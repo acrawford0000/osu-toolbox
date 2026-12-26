@@ -449,13 +449,37 @@ pub(super) fn read_file(path: &std::path::Path, limit: usize) -> Reply<Asset> {
 
 // A skin uses logical filenames for all sources. Select config first so it can
 // opt additional sprites in without sending unused menu art or unrelated files.
+use super::OverlayArt;
+
+fn overlay_asset(key: &str, art: OverlayArt) -> bool {
+    if key == "skin.ini" {
+        return matches!(art, OverlayArt::Cursor);
+    }
+    let Some((base, ext)) = stem(key) else {
+        return false;
+    };
+    if !is_image(ext) {
+        return false;
+    }
+    let name = family(base).0;
+    match art {
+        OverlayArt::Cursor => matches!(name, "cursor" | "cursormiddle" | "cursortrail"),
+        OverlayArt::Catcher => matches!(
+            name,
+            "fruit-catcher-idle" | "fruit-catcher-kiai" | "fruit-catcher-fail" | "fruit-ryuuta"
+        ),
+    }
+}
+
 pub(super) fn load<T>(
+    art: Option<OverlayArt>,
     entries: BTreeMap<String, T>,
     mut read: impl FnMut(T, usize) -> Reply<Asset>,
 ) -> Reply<Files> {
     let mut assets = Assets::default();
     let (configs, media): (Vec<_>, Vec<_>) = entries
         .into_iter()
+        .filter(|(key, _)| art.is_none_or(|a| overlay_asset(key, a)))
         .partition(|(key, _)| config(key).is_some());
     for (key, entry) in configs.into_iter().chain(media) {
         let Some(limit) = config(&key)
@@ -471,12 +495,54 @@ pub(super) fn load<T>(
             Asset::Oversized => assets.limited = true,
         }
     }
+    if art.is_some() && assets.files.is_empty() && assets.textures.is_empty() && !assets.limited {
+        return Ok(Files::new());
+    }
     assets.finish(PIXELS)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scoped_reads_skip_unrelated_assets_before_io() -> Reply<()> {
+        for (art, expected) in [
+            (
+                OverlayArt::Cursor,
+                vec!["cursor-0@2x.png", "cursormiddle.png", "cursortrail.png"],
+            ),
+            (
+                OverlayArt::Catcher,
+                vec!["fruit-catcher-kiai-2.png", "fruit-ryuuta.png"],
+            ),
+        ] {
+            let entries = [
+                "cursor-0@2x.png",
+                "cursortrail.png",
+                "cursormiddle.png",
+                "fruit-catcher-kiai-2.png",
+                "fruit-ryuuta.png",
+                "fruit-apple.png",
+                "cursorbait.png",
+                "normal-hitnormal.wav",
+                "hitcircle.png",
+                "playfield.json",
+                "folder/cursor.png",
+            ]
+            .into_iter()
+            .map(|key| (key.to_owned(), key))
+            .collect();
+            let mut reads = Vec::new();
+            let files = load(Some(art), entries, |key, _| {
+                reads.push(key);
+                Ok(Asset::Missing)
+            })?;
+            assert!(files.is_empty());
+            assert_eq!(reads, expected);
+        }
+        Ok(())
+    }
 
     #[test]
     fn recognizes_animations_taiko_and_skin_config() {
@@ -576,14 +642,14 @@ mod tests {
             ("cursor@2x.png".into(), "oversized"),
             ("skin.ini".into(), "config"),
         ]);
-        let files = load(entries, |entry, _| match entry {
+        let files = load(None, entries, |entry, _| match entry {
             "config" => Ok(Asset::Bytes(b"Name: Example".to_vec())),
             "oversized" => Ok(Asset::Oversized),
             _ => Err("unexpected read"),
         })?;
         assert!(files.contains_key("skin.ini") && files.contains_key("viewer-limited"));
         assert_eq!(
-            load(BTreeMap::from([("skin.ini".into(), ())]), |(), _| Ok(
+            load(None, BTreeMap::from([("skin.ini".into(), ())]), |(), _| Ok(
                 Asset::Oversized
             )),
             Err(LARGE)

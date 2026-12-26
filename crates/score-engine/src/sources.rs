@@ -14,6 +14,14 @@ pub struct GameSource {
     pub songs: Option<String>,
 }
 impl GameSource {
+    /// Exclude known music-only roots from game import choices. Keep
+    /// disconnected drives in their original position until they return.
+    #[must_use]
+    pub fn score_destination(&self) -> bool {
+        self.kind != "stable"
+            || !music_only(Path::new(&self.root), self.songs.as_deref().map(Path::new))
+    }
+
     /// Check for a readable database or music-only stable installation.
     /// An unavailable installation remains configured for a future retry.
     #[must_use]

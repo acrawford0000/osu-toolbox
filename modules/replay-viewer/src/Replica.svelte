@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { stored, save } from './player.svelte';
   import GridPreview from './GridPreview.svelte';
   import { GridReceiver } from './grid-receiver.svelte';
   import { decodeVisual, type Batch } from './preview-skin';
@@ -9,6 +10,7 @@
   let panel = $state.raw<PanelMessage>();
   let initial = $state.raw<PanelMessage>();
   import ManiaSpeed from './ManiaSpeed.svelte';
+  let secondSpeed = $state<number>();
   let maniaSpeed = $state<number>();
   import { observeSurface } from './render-size';
   import { applyReplicaFlag } from './flags';
@@ -34,7 +36,7 @@
   import { paint } from './paint';
   import { channelName, type Payload } from './linked.svelte';
   import type { Skin, Beatmap, Replay } from './model';
-  import { modes, modText, stamp } from './review';
+  import { adjacentIssue, modes, modText, stamp } from './review';
   let {
     stage,
   }: {
@@ -140,12 +142,53 @@
   let channel: BroadcastChannel;
   const quality = $derived(tick?.quality ?? 1);
   const chartShift = $derived(tick?.chartOffset ?? 0);
-  const issues = $derived(
-    chartShift
-      ? (map?.issues.map((m) => ({ ...m, time: m.time - chartShift })).filter((m) => m.time >= 0) ??
-          [])
-      : (map?.issues ?? []),
-  );
+  let localMisses = $state(true);
+  let partnerMisses = $state(false);
+  let tint = $state(false);
+  let timelineKey = $state('');
+  function savedSpeed(key: string) {
+    const speed = stored<number>(key, 0);
+    return Number.isFinite(speed) && speed >= 1 && speed <= 40 ? speed : undefined;
+  }
+  function restoreTimeline(next: Extract<Payload, { type: 'tracks' }>) {
+    const key = 'linked.' + next.first + '.' + (next.second ?? 'solo') + '.';
+    if (key === timelineKey) return;
+    timelineKey = key;
+    localMisses = stored<boolean>(key + 'localMisses', true) !== false;
+    partnerMisses = stored<boolean>(key + 'partnerMisses', false) === true;
+    tint = stored<boolean>(key + 'tint', false) === true;
+    maniaSpeed = savedSpeed(key + 'maniaSpeed');
+    secondSpeed = savedSpeed(key + 'secondSpeed');
+  }
+  $effect(() => {
+    if (!timelineKey) return;
+    save(timelineKey + 'localMisses', localMisses);
+    save(timelineKey + 'partnerMisses', partnerMisses);
+    save(timelineKey + 'tint', tint);
+    save(timelineKey + 'maniaSpeed', maniaSpeed ?? null);
+    save(timelineKey + 'secondSpeed', secondSpeed ?? null);
+  });
+  const secondShift = $derived(tick?.secondOffset ?? 0);
+  const firstColor = $derived(tick?.colors[0]);
+  const secondColor = $derived(tick?.colors[1]);
+  const issues = $derived.by(() => {
+    const local = (map?.issues ?? [])
+      .filter((m) => localMisses || m.kind === 'break')
+      .map((m) => ({
+        ...m,
+        time: m.time - chartShift,
+        color: tint && m.kind === 'miss' ? firstColor : undefined,
+      }));
+    const others = partnerMisses
+      ? (map?.partnerIssues ?? []).map((m) => ({
+          ...m,
+          name: m.name + ' · ' + (tracks?.second ?? 'B'),
+          time: m.time - secondShift,
+          color: tint ? secondColor : undefined,
+        }))
+      : [];
+    return [...local, ...others].filter((m) => m.time >= 0).sort((a, b) => a.time - b.time);
+  });
   const lastFrame = $derived(
     Math.max(
       (map?.replay.frames.at(-1)?.[0] ?? 0) - (tick?.chartOffset ?? 0),
@@ -186,7 +229,10 @@
         return;
       }
       if (data.type === 'choices') choices = data.choices;
-      if (data.type === 'tracks') tracks = data;
+      if (data.type === 'tracks') {
+        restoreTimeline(data);
+        tracks = data;
+      }
       if (data.type === 'inputs') inputs = data.rows;
       if (data.type === 'selection') selection = data;
       if (data.type === 'roster') roster = data;
@@ -239,6 +285,7 @@
   });
   $effect(() => {
     const speedOverride = maniaSpeed;
+    const otherSpeed = map?.replay.mode === 3 ? secondSpeed : maniaSpeed;
     const ctx = canvas?.getContext('2d'),
       state = tick,
       selection = map,
@@ -263,6 +310,7 @@
         time: time + state.chartOffset,
         secondOffset: state.secondOffset - state.chartOffset,
         maniaSpeed: speedOverride,
+        secondManiaSpeed: otherSpeed,
         previewHud: !!state.scene,
       });
       finishDraw(start);
@@ -470,6 +518,13 @@
           </Layout>
         {/if}
       {/if}
+      {#if !tick?.scene && map?.partnerIssues}
+        <Layout kind="row">
+          <Checkbox label={(tracks?.first ?? 'A') + ' misses'} bind:checked={localMisses} />
+          <Checkbox label={(tracks?.second ?? 'B') + ' misses'} bind:checked={partnerMisses} />
+          <Checkbox label="Tint misses" bind:checked={tint} />
+        </Layout>
+      {/if}
       {#if tracks?.own && split}
         <Layout kind="line">
           <MediaControl
@@ -537,6 +592,16 @@
           bind:value={maniaSpeed}
         />
       {/if}
+      {#if !fixed && map?.replay.mode === 3 && map.second?.mode === 3 && tick}
+        <ManiaSpeed
+          grid
+          label="Second mania scroll speed"
+          replay={map.second}
+          map={map.secondMap ?? map.map}
+          time={tick.time + tick.secondOffset}
+          bind:value={secondSpeed}
+        />
+      {/if}
       <ReplayTransport
         playing={!!tick!.rate}
         auto={map!.replay.auto}
@@ -550,7 +615,11 @@
         step={(dir) => command('step', dir)}
         previous={tick!.time > 0}
         next={tick!.time < lastFrame}
-        move={(dir) => command('event', dir)}
+        move={(dir) => {
+          if (!map?.partnerIssues) return command('event', dir);
+          const event = adjacentIssue(issues, tick!.time, dir);
+          if (event) command('seek', event.time);
+        }}
       />
     {/snippet}
   </PreviewWindow>

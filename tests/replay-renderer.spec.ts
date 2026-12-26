@@ -613,6 +613,53 @@ test('layout-only skins load and paint embedded assets at the ruleset anchor', a
   expect(result.standard).not.toEqual(result.taiko);
 });
 
+test('standard comparison uses matched round cursors and fading player-colored trails', async ({
+  page,
+}) => {
+  await page.addScriptTag({
+    content: await browserBundle('modules/replay-viewer/src/paint.ts', 'ReplayRenderer'),
+  });
+  const result = await page.evaluate((view) => {
+    const { paint } = Reflect.get(
+      window,
+      'ReplayRenderer',
+    ) as typeof import('../modules/replay-viewer/src/paint.ts');
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 480;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+    view.map.objects = [];
+    view.replay.frames = [
+      [0, 40, 100, 0],
+      [1000, 440, 100, 0],
+    ];
+    view.second.frames = [
+      [0, 40, 260, 0],
+      [1000, 440, 260, 0],
+    ];
+    const draw = (trails: boolean) =>
+      paint(ctx, { ...view, time: 1000, colors: ['#ff0000', '#0000ff'], trails });
+    // Stable field origin is (64, 56) at this canvas size.
+    const pixel = (x: number, y: number) => Array.from(ctx.getImageData(64 + x, 56 + y, 1, 1).data);
+    draw(true);
+    const rim = [pixel(445, 100), pixel(445, 260)];
+    const tail = [pixel(340, 100), pixel(340, 260)];
+    const fade = [pixel(303, 100)[3], pixel(410, 100)[3]];
+    const centers = [pixel(440, 100), pixel(440, 260)];
+    draw(false);
+    return { rim, tail, fade, centers, off: pixel(340, 100)[3] };
+  }, fixture(0));
+  expect(result.rim).toEqual([
+    [255, 0, 0, 255],
+    [0, 0, 255, 255],
+  ]);
+  expect(result.centers[0]).toEqual(result.centers[1]);
+  expect(result.tail[0]![0]).toBe(255);
+  expect(result.tail[1]![2]).toBe(255);
+  expect(result.fade[0]!).toBeLessThan(result.fade[1]!);
+  expect(result.off).toBe(0);
+});
+
 // Exercise the real canvas without desktop I/O, external fonts or a running host.
 test('all modes reproduce the same pixels after a seek and respect each recording’s bounds', async ({
   page,

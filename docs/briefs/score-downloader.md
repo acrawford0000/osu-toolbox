@@ -17,7 +17,7 @@ Find a player, choose osu!, taiko, catch or mania, inspect Best, Pinned or #1s a
 ## Current work
 
 - **Done** Implemented B in Toolbox and standalone. Shared score lookup, batch controls, map lookup and Viewer return use the existing bridge. Tested one public stable-format play on an installed map. Backed up both live databases first, verified the original replay in both stores and observed both source records in Score Explorer. No personal fixtures are checked in.
-- **Automation** Save & watch pins one destination per client, shares the verified recording with Viewer, recovers missing charts without media and schedules a scan. Lazer receives the replay only for verified active maps. Chart-only packages never enter lazer because its importer can replace the whole set. Both host tests cover cancellation and the combined grant.
+- **Automation** Choose the first stable database, lazer or both. One registered score location skips the destination prompts. Save & watch uses the same selection path. Missing sets go through the shared mirror queue and bounded ZIP checks. Stable verifies its backup and map before publishing a replay. Lazer imports the set through the launcher and must confirm active membership and exact bytes before receiving the recording. Partial results keep the successful half on retry. Viewer-only fallback charts stay out of the game.
 - **Open** A missing historical revision can require manual location. Lazer handoff is asynchronous and targets the configured launcher. Stable database import is Windows only. In-game playback and non-Windows launcher tests remain open. See [Replay Viewer](replay-viewer.md).
 
 ## Acceptance and verification

@@ -30,7 +30,12 @@ export function eventData(p: Player) {
 }
 export type EventData = ReturnType<typeof eventData>;
 export function inputRows(p: Player) {
-  if (!p.replay || !p.map || p.layout !== 'compare') return [];
+  if (!p.replay || !p.map) return [];
+  if (p.layout !== 'compare') {
+    return p.showInputHistory
+      ? lanes(p.replay, p.map, p.time, p.inputs.order, 'A', p.colors[0], false)
+      : [];
+  }
   const b = p.visibleSecond,
     separate = !!b && b.mode !== p.replay.mode;
   return [
@@ -73,10 +78,10 @@ function inputs(p: Player) {
     ];
   });
 }
-function transport(p: Player) {
+function transport(p: Player, active: number) {
   return {
     time: p.time,
-    active: p.active,
+    active,
     playing: p.playing,
     auto: !!p.replay?.auto,
     duration: p.end,
@@ -89,10 +94,13 @@ function transport(p: Player) {
     rows: inputRows(p),
   };
 }
-function rail(p: Player) {
+function rail(p: Player, markers: Player['markers']) {
   return {
-    markers: p.markers,
-    summary: p.summary,
+    markers,
+    summary:
+      markers === p.markers
+        ? p.summary
+        : markers.filter((m) => m.kind === 'miss').length + ' visible estimated misses',
     waveform: p.showWave,
     density: p.showWave && p.waveform ? p.waveform : p.density,
   };
@@ -137,7 +145,12 @@ export class Panels {
     });
     $effect(() => {
       const port = this.ready('timeline');
-      if (port) this.post(port, { type: 'panel', panel: 'timeline', rail: rail(p) });
+      if (port)
+        this.post(port, {
+          type: 'panel',
+          panel: 'timeline',
+          rail: rail(p, links.session.timeline),
+        });
     });
     $effect(() => {
       const port = this.ready('inspector');
@@ -161,7 +174,12 @@ export class Panels {
             inputs: inputs(p),
             compare: p.layout === 'compare',
           });
-        if (t) this.post(t, { type: 'panel', panel: 'timeline', transport: transport(p) });
+        if (t)
+          this.post(t, {
+            type: 'panel',
+            panel: 'timeline',
+            transport: transport(p, links.session.timelineIndex),
+          });
       };
       const stop = $effect.root(() => {
         $effect(() => {
@@ -179,6 +197,8 @@ export class Panels {
             p.layout,
             p.hideSecond,
             p.compactTimeline,
+            p.showInputHistory,
+            links.session.timelineIndex,
             p.hudRevision,
             p.skin,
             p.inputs.order,
@@ -305,7 +325,10 @@ export class Panels {
         if (Number.isFinite(a.value)) p.section(Math.min(p.end, Math.max(0, a.value)));
         break;
       case 'jump':
-        if (Number.isInteger(a.value)) p.jump(a.value);
+        if (Number.isInteger(a.value)) {
+          if (k === 'timeline') this.links.session.jumpTimeline(a.value);
+          else p.jump(a.value);
+        }
         break;
       case 'scrub':
         if (typeof a.value === 'boolean') {
@@ -314,7 +337,10 @@ export class Panels {
         }
         break;
       case 'move':
-        if (Math.abs(a.value) === 1) p.moveEvent(Math.sign(a.value));
+        if (Math.abs(a.value) === 1) {
+          if (k === 'timeline') this.links.session.moveTimeline(a.value);
+          else p.moveEvent(a.value);
+        }
         break;
       case 'step':
         if (Math.abs(a.value) === 1) p.step(Math.sign(a.value));

@@ -129,6 +129,7 @@ Use the chevron to switch between the density or waveform plot and the compact p
 Choose **Compare** for quick attempts on the current difficulty. **Search replays** opens the full picker. **Add replay** starts a separate window. The search icon beside a name replaces that letter. A is the main play and supplies the soundtrack. Starting a different primary replay clears the comparison session. Each additional letter can represent a recording or Auto. The folder and score-link actions remain available.
 
 - **Placement** can choose the first compatible split, a separate window or a specific available play. For example, add Taiko B, Catch C and Mania D. In B choose **+ Split** or select **Split with B** in the picker for a second Taiko difficulty. Use **Pop out** to separate the second play. **Join** returns it to a free split. Closing a dedicated window removes its plays. A maximum of ten additional preview windows is shared with Skin Studio.
+- In the main viewer, the four-second input history under the key lights shows hold lengths around the playhead. Hide or restore it under **Viewer options → Show input hold history in the main viewer**. The viewer remembers this setting. When the inspector is closed, the lanes follow the replay timeline. Compare keeps its paired lanes.
 - Use the **Linked windows** sidebar page to manage groups, skins, offsets and hitsounds. **Inputs from** in a popout independently chooses any combination of session inputs. **All inputs** collects them on one page. The main comparison shows the selected group's inputs. **Show input lanes** reveals the detailed timeline when several windows are open.
 - The [session controller](../modules/replay-viewer/src/session.svelte.ts) tracks plays separately from native window numbers. A pending detach reserves capacity before switching ownership. In [linked playback](../modules/replay-viewer/src/linked.svelte.ts), map and skin changes are sent separately from clock updates. Selected input rows are sampled in the host. Skin Studio shares the transport and preview components with its own session. It does not join Replay Viewer comparisons.
 
@@ -136,8 +137,8 @@ Choose **Compare** for quick attempts on the current difficulty. **Search replay
 
 Same-revision comparisons check ruleset and playfield geometry. Both use map time. A controls speed, the main mix and the inspector estimates. The timeline extends to the later ending, including while B is hidden. Each recording stops providing inputs and hitsounds at its own last frame. Leaving Compare restores A's range. The inspector distinguishes unavailable simulated health from 0% HP.
 
-- **Overlay** is the default for standard and catch. Standard uses a circle and diamond. Catch has two offset catchers with separate dash indicators. The skin HUD belongs to A.
-- **Split view** stacks taiko lanes and places mania fields side by side by default. Each mode supports either view on the same revision. Different difficulties always use split view. Adjust the divider, or use **Center** to restore equal space. Each field uses its own ruleset inputs, name, health and supported skin HUD. A single composited canvas also records both fields in an A–B clip. An ended field clears while the other plays.
+- **Overlay** is the default for standard and catch. Standard uses the same round cursor and a 360 ms fading trail in each player's color. Letter labels stay visible when paths cross. Catch has two offset catchers with separate dash indicators. The skin HUD belongs to A.
+- **Split view** stacks taiko lanes and places mania fields side by side by default. Mania always uses separate fields. Different standard difficulties start in split view and offer an experimental overlay. Adjust the divider, or use **Center** to restore equal space. Each field uses its own ruleset inputs, name, health and supported skin HUD. A single composited canvas also records both fields in an A–B clip. An ended field clears while the other plays.
 - Input rows pair A and B by key. Colors follow the attempts on swap. For converted mania the viewer derives stage size using [lazer’s legacy converter](https://github.com/ppy/osu/blob/master/osu.Game.Rulesets.Mania/Beatmaps/ManiaBeatmapConverter.cs#L67-L103) and key modifiers. Matching the number of keys does not reproduce every generated pattern.
 - For a mirror, expand **Linked windows** above the playfield and choose **Follow viewer**, A or B for each window. A slot keeps its letter when attempts swap. A dedicated B window remains visible when the main viewer hides B and follows the main view when B is removed. Each window can change its source and skin, adjust its own hitsounds or control the shared playhead. A B-only window uses B's inputs and hitsounds. All new windows start muted.
 
@@ -241,4 +242,27 @@ One host can have up to ten simultaneous previews across both apps. The shared b
 
 The recorded result and simulated points are displayed separately. Simulation uses chart events reconstructed from replay frames. Slider tails, spinner motion, quantized catch positions and mania releases can differ from the original client. Supported recordings display simulated health. Performance is sampled locally on supported maps. Use Check online to request the status of the exact map revision.
 
-Use the palette beside Compare attempts to find comparison skins. The roster shows play dates and removal actions. Mania uses separate playfields. Alt and the mouse wheel opens temporary volume controls. Hover Music or Hitsounds to adjust that channel.
+## Four-mode demo
+
+Open **Search replays** and select **Four-mode demo**. Search by song or artist, or leave the field blank to search the local beatmap library. The viewer looks for native Standard, Taiko, Catch and Mania maps with matching artist and title across configured installations. It prefers identical audio and checks map offsets against Standard. For different audio files it requires a confident waveform match. An unverified set cannot launch.
+
+Check the offsets and player names before opening. Each mode uses a playable recording for that exact revision or Auto. You can also switch an available recording to Auto. If recording lookup was incomplete, retry after the local index finishes. **Open synchronized windows** replaces the current comparison after three linked windows connect. Standard supplies the clock and audio. Discovery stays local.
+
+## Comparing attempts
+
+Use **Compare** and **Add replay** to follow up to ten plays across the main viewer, linked windows and grids. Choose a split or a separate window. Each comparison partner has a date and a remove button. A owns the soundtrack. Use **Hide players** to collapse the roster. The viewer remembers that choice. The palette beside **Compare attempts** reveals all skin pickers in **Linked windows**.
+
+- **Standard** shares the first playfield. Choose **Use each skin’s cursor and trail** for separate cursor art. A second installed skin on a shared difficulty supplies only cursor and trail artwork and its cursor settings. The default uses matching player-colored cursors on both shared and different difficulties. On two different standard difficulties, enable **Experimental difficulty overlay** to draw both patterns with their own skins. Optional hitcircle colors distinguish the players. The HUD follows A.
+- **Catch** uses the first field and translucent catchers. Only catcher artwork is requested from an additional installed skin on the shared field. Select **Generic colored catchers** to use translucent player-colored plates instead. Split views load full skins.
+- **Taiko** stacks same-mode tracks on the main comparison when linked tracks are present. Mixed-mode splits retain separate views.
+- **Mania** keeps separate playfields with individual speed controls.
+
+Enable **Comparison misses** for same-mode partners on the main timeline. Select letters to filter players and **Tint misses** to match their colors. Linked pairs have their own choices. The event inspector stays on A. Separate rulesets do not contribute markers even when the clock is shared.
+
+Use **Float recorded inputs** beside the lights. Drag anywhere in the app window, or focus the panel and use arrow keys. Shift moves in larger steps. **Dock recorded inputs** returns it to the inspector. Solo hold history covers four seconds and can be disabled in **Viewer options**. Alt and the mouse wheel opens temporary volume controls. Hover Music or Hitsounds to adjust that channel.
+
+## Saved preferences
+
+Viewer remembers playback speed, volume levels, background dim, rendering quality, cursor and trail controls, player colors, catchers, input display and floating position, miss filters, compatible comparison views and divider positions. Linked timeline miss filters and Mania speed overrides are stored by player slots. Skin Studio keeps its own playback speed and display options. Temporary replay overrides such as Hidden and Flashlight reset with the recording.
+
+Existing local settings migrate in place. Valid per-player colors take precedence over the old two-color list. Numeric text settings are converted individually. An invalid setting falls back independently. Partial overlay artwork never replaces a saved full skin.

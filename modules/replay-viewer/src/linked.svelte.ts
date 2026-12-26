@@ -39,6 +39,7 @@ export type Payload =
       replay: Replay;
       second: Replay | null;
       background: string;
+      partnerIssues?: import('./review').ReplayIssue[];
       issues: import('./review').ReplayIssue[];
     }
   | {
@@ -62,6 +63,10 @@ export type Payload =
       colors: [string, string];
       cursorSize: number;
       trails: boolean;
+      distinctCursors?: boolean;
+      genericCatchers?: boolean;
+      tintPatterns?: boolean;
+      tintMisses?: boolean;
       showHidden: boolean;
       showFlashlight: boolean;
       dim?: number;
@@ -182,7 +187,8 @@ export class Linked {
       this.p.end,
     ]),
   );
-  full = $derived(capacity.used >= maximumPreviews);
+  available = $derived(maximumPreviews - capacity.used);
+  full = $derived(this.available <= 0);
   slots = $state.raw<Slot[]>([]);
   destination = $state('main');
   target = $state('follow');
@@ -234,6 +240,7 @@ export class Linked {
       detail: s.author || undefined,
     })),
   ]);
+  private skinReads: Promise<unknown> = Promise.resolve();
   private loading = new Map<string, Promise<Skin>>();
   private timer?: number;
   readonly session: Session;
@@ -362,6 +369,10 @@ export class Linked {
         p.quality,
         p.acceleration,
         this.gridSettings,
+        p.distinctCursors,
+        p.genericCatchers,
+        p.tintPatterns,
+        this.session.tintMisses,
         p.trails,
         p.showHidden,
         p.showFlashlight,
@@ -429,6 +440,12 @@ export class Linked {
           replay,
           second,
           background,
+          partnerIssues:
+            !this.scene && second && second.mode === replay.mode
+              ? reviewIssues(analysisFor(pair?.second?.map ?? p.secondMap ?? map, second)).filter(
+                  (m) => m.kind === 'miss',
+                )
+              : undefined,
           issues: this.scene
             ? []
             : pair
@@ -540,6 +557,10 @@ export class Linked {
             ? [p.colors[1], p.colors[0]]
             : [p.colors[0], p.colors[1]],
         cursorSize: p.cursorSize,
+        distinctCursors: p.distinctCursors,
+        genericCatchers: p.genericCatchers,
+        tintPatterns: p.tintPatterns,
+        tintMisses: this.session.tintMisses,
         trails: p.trails,
         showHidden: p.showHidden,
         showFlashlight: p.showFlashlight,
@@ -806,7 +827,7 @@ export class Linked {
         problem,
       });
   }
-  async resolveSkin(source: string) {
+  async resolveSkin(source: string, art?: import('./model').OverlayArt) {
     if (source === 'main') return undefined;
     if (source === 'reference' && this.p.reference) return this.p.reference;
     if (source.startsWith('builtin:')) {
@@ -814,19 +835,31 @@ export class Linked {
       if (skin) return { ...skin, client: 'stable' as const };
     }
     // Only resolve installation IDs from the host's current approved catalog.
-    const restored = this.session.tracks.find((t) => t.source === source && t.skin)?.skin;
+    const restored = this.session.tracks.find(
+      (t) => t.source === source && t.skin && (!t.skin.overlayArt || t.skin.overlayArt === art),
+    )?.skin;
     if (restored) return restored;
     const installed = this.installed.find((s) => s.id === source);
     if (!installed) throw Error('That skin is no longer available.');
-    const cached = this.slots.find((s) => s.source === source && s.skin)?.skin;
+    const cached = this.slots.find(
+      (s) => s.source === source && s.skin && !s.skin.overlayArt,
+    )?.skin;
     if (cached) return cached;
-    let task = this.loading.get(source);
+    const key = JSON.stringify([source, art]);
+    let task = this.loading.get(key);
     if (!task) {
-      task = this.viewer
-        .installedSkin(installed.id)
-        .then((files) => this.p.decodeSkin({ files, installed }))
-        .finally(() => this.loading.delete(source));
-      this.loading.set(source, task);
+      const read = this.skinReads.then(() => this.viewer.installedSkin(installed.id, art));
+      this.skinReads = read.catch(() => undefined);
+      task = read
+        .then(async (files) => {
+          if (!art) return this.p.decodeSkin({ files, installed });
+          const base = Object.keys(files).length
+            ? await this.p.decodeSkin({ files, installed }, art)
+            : { ...builtins[0]!, installed, name: installed.name };
+          return { ...base, overlayArt: art };
+        })
+        .finally(() => this.loading.delete(key));
+      this.loading.set(key, task);
     }
     return task;
   }

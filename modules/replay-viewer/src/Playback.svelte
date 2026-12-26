@@ -18,6 +18,7 @@
     Note,
     ReplayWorkspace,
     InputLights,
+    InputTimeline,
     ReplayTransport,
     startDraw,
     finishDraw,
@@ -49,16 +50,21 @@
     compareLink: () => void;
   } = $props();
   let canvas = $state<HTMLCanvasElement>();
-  let secondSpeed = $state<number>();
+
   let bookmark = $state('');
   let target = $state('');
   let replay = $derived(p.replay!);
   let map = $derived(p.map!);
   const session = $derived(panels.links.session);
-  let showLanes = $state(false);
+
   const comparingWindows = $derived(p.layout === 'compare' && session.rooms.length > 0);
   const lanes = $derived(
-    panels.open.includes('timeline') || (comparingWindows && !showLanes) ? [] : inputRows(p),
+    (p.floatingInputs && p.layout !== 'compare') ||
+      panels.open.includes('timeline') ||
+      (p.layout === 'study' && !panels.open.includes('inspector')) ||
+      (comparingWindows && !p.showLanes)
+      ? []
+      : inputRows(p),
   );
   $effect(() => {
     if (p.searchB || p.waves || p.proposal) panels.dock('inspector');
@@ -93,11 +99,16 @@
       replay,
       second: p.visibleSecond,
       secondSkin: p.secondSkin,
+      distinctCursors: p.distinctCursors,
+      genericCatchers: p.genericCatchers,
+      tintMisses: session.tintMisses,
+      tintPatterns: p.tintPatterns,
+      stack: session.taikoStack,
       labels: ['A', p.secondId],
       secondMap: p.secondMap,
       secondOffset: p.secondOffset,
       maniaSpeed: p.maniaSpeed,
-      secondManiaSpeed: replay.mode === 3 ? secondSpeed : p.maniaSpeed,
+      secondManiaSpeed: replay.mode === 3 ? p.secondSpeed : p.maniaSpeed,
       comparisonView: p.comparisonView,
       division: p.division,
       time: p.time,
@@ -233,10 +244,10 @@
         if (!e.repeat) p.toggleAuto();
         break;
       case 'KeyM':
-        p.moveEvent(e.shiftKey ? -1 : 1, true);
+        session.moveTimeline(e.shiftKey ? -1 : 1, true);
         break;
       case 'KeyE':
-        p.moveEvent(e.shiftKey ? -1 : 1);
+        session.moveTimeline(e.shiftKey ? -1 : 1);
         break;
       case 'KeyB':
         p.bookmark('');
@@ -282,7 +293,7 @@
     replay={p.visibleSecond}
     map={p.secondMap ?? map}
     time={p.secondTime}
-    bind:value={secondSpeed}
+    bind:value={p.secondSpeed}
   />
 {/if}
 <VolumeOverlay
@@ -291,6 +302,17 @@
   active={!!canvas?.getClientRects().length}
 />
 <ReplayWorkspace
+  floating={p.floatingInputs
+    ? {
+        label: 'recorded inputs',
+        x: p.inputX,
+        y: p.inputY,
+        move: (x, y) => {
+          p.inputX = x;
+          p.inputY = y;
+        },
+      }
+    : undefined}
   hideTimeline={panels.open.includes('timeline')}
   hideSide={panels.open.includes('inspector')}
   bind:canvas
@@ -302,22 +324,40 @@
   playing={p.playing}
   position={p.time}
   duration={p.end}
-  markers={p.markers}
-  selected={p.active}
+  markers={session.timeline}
+  selected={session.timelineIndex}
   density={p.showWave && p.waveform ? p.waveform : p.density}
   waveform={p.showWave}
   bind:compact={p.compactTimeline}
   format={stamp}
   seek={(t) => p.seek(t)}
   scrub={(v) => p.scrub(v)}
-  jump={(i) => p.jump(i)}
+  jump={(i) => session.jumpTimeline(i)}
   bind:volume={p.volume}
   loopStart={p.a}
   loopEnd={p.b}
   looping={p.loop}
   {lanes}
-  summary={p.summary}
+  summary={session.timeline === p.markers
+    ? p.summary
+    : session.timeline.filter((m) => m.kind === 'miss').length + ' visible estimated misses'}
 >
+  {#snippet readout()}
+    <Layout kind="tight">
+      {#each [session.primary, p.visibleSecond ? session.secondary : undefined] as t, i (i)}
+        {#if t}
+          {@const line = session.input(t)}
+          <Text size="small" truncate>
+            {t.id} · {t.replay.player} · {stamp(Math.max(0, p.time + t.shift))}
+          </Text>
+          <InputLights items={line.items} paired={line.paired} compact />
+        {/if}
+      {/each}
+      {#if p.layout !== 'compare' && p.showInputHistory}
+        <InputTimeline lanes={inputRows(p)} position={p.time} format={stamp} />
+      {/if}
+    </Layout>
+  {/snippet}
   {#snippet timelineAction()}<Detach {panels} name="timeline" />{/snippet}
   {#snippet inputStrip()}
     {#if comparingWindows && session.selected}
@@ -334,10 +374,10 @@
           <Button
             size="sm"
             variant="ghost"
-            aria-pressed={showLanes}
-            onclick={() => (showLanes = !showLanes)}
+            aria-pressed={p.showLanes}
+            onclick={() => (p.showLanes = !p.showLanes)}
           >
-            {showLanes ? 'Hide input lanes' : 'Show input lanes'}
+            {p.showLanes ? 'Hide input lanes' : 'Show input lanes'}
           </Button>
         {/if}
         <Button size="sm" variant="outline" onclick={() => (p.page = 'inputs')}>
@@ -349,7 +389,7 @@
   {#snippet fullActions()}<ReplayMods {p} />{/snippet}
   {#snippet overlay()}
     <Layout kind="row">
-      {#if p.layout !== 'study'}
+      {#if p.layout !== 'study' && !p.floatingInputs}
         <InputLights items={lights(replay, map, p.time, p.skin, p.inputs)} />
       {/if}
       <Text tone="accent" size="large">
@@ -375,11 +415,11 @@
       position={p.time}
       duration={p.end}
       format={stamp}
-      markers={p.markers}
+      markers={session.timeline}
       seek={(n) => p.seek(n)}
       toggle={() => p.toggle()}
       step={(dir) => p.step(dir)}
-      move={(dir) => p.moveEvent(dir)}
+      move={(dir) => session.moveTimeline(dir)}
     />
     <Layout kind="row">
       {#if p.layout === 'theater'}<Button
@@ -459,6 +499,10 @@
       </Layout>
       <DisplayOptions {p} />
     </Layout>
+    <Checkbox
+      label="Show input hold history in the main viewer"
+      bind:checked={p.showInputHistory}
+    />
     {#if replay.mode === 1 || p.secondary?.mode === 1}
       <Layout kind="compact">
         <TaikoInputs bind:order={p.inputs.order} bind:layout={p.inputs.layout} />

@@ -46,6 +46,8 @@ export interface Downloader {
   ): Promise<{
     message: string;
     failed: boolean;
+    partial?: boolean;
+    retry?: 'stable' | 'lazer' | 'none' | null;
     pending: boolean;
     ready: boolean;
     recovered: boolean;

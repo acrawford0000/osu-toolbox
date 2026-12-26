@@ -4,8 +4,8 @@ import { untrack } from 'svelte';
 import { alignment, type Alignment } from './alignment';
 import type { Linked, Slot } from './linked.svelte';
 import type { Comparison } from './player.svelte';
-import { message } from './player.svelte';
-import { modes } from './review';
+import { message, save, stored } from './player.svelte';
+import { modes, adjacentIssue, analysisFor, reviewIssues, nearby } from './review';
 import type { Skin } from './model';
 import { lights } from './input-display';
 import { flagCode, identity, updateFlag } from './flags';
@@ -45,7 +45,18 @@ export const caption = (t: Track) =>
   t.id + ' · ' + t.replay.player + ' · ' + modes[t.replay.mode] + ' · ' + t.map.version;
 export const offsetText = (n: number) => (n > 0 ? '+' : '') + Math.round(n) + ' ms';
 const pairTracks = (pair: Pair) => (pair.second ? [pair.first, pair.second] : [pair.first]);
-const palette = ['#ffd368', '#63e8fc', '#c8a6ff', '#88e1aa', '#ffa891'];
+const palette = [
+  '#ffd368',
+  '#63e8fc',
+  '#c8a6ff',
+  '#88e1aa',
+  '#ffa891',
+  '#fa91cd',
+  '#99adff',
+  '#b5e96c',
+  '#ff7777',
+  '#41d9b2',
+];
 // Track identity is independent of the native window number. Split/rejoin moves
 // references without copying a replay or decoding its audio again.
 export class Session {
@@ -69,6 +80,10 @@ export class Session {
           if (t.id !== 'A' && t.source === 'main' && !t.skin) void this.restoreSkin(t);
         }
       });
+    });
+    $effect(() => {
+      const t = this.secondary;
+      if (t?.skin?.overlayArt && !this.scope(t)) void untrack(() => this.completeSkin(t));
     });
     p.onCompare = (track) => this.accept(track);
     p.onReset = () => this.reset();
@@ -145,6 +160,82 @@ export class Session {
       };
   });
   tracks = $derived([this.primary, this.secondary, ...this.remote].filter((t): t is Track => !!t));
+  partnerMisses = $state(stored<boolean>('partnerMisses', false) === true);
+  tintMisses = $state(stored<boolean>('tintMisses', false) === true);
+  hiddenMisses = $state<Record<string, boolean>>(
+    Object.fromEntries(
+      Object.entries(stored<Record<string, boolean>>('hiddenMisses', {})).filter(
+        ([key, value]) => /^[A-J]$/.test(key) && value === true,
+      ),
+    ),
+  );
+  timelineTracks = $derived(this.tracks.filter((t) => t.replay.mode === this.primary?.replay.mode));
+  taikoStack = $derived.by(() => {
+    if (
+      this.primary?.replay.mode !== 1 ||
+      this.p.layout !== 'compare' ||
+      (this.p.visibleSecond && this.p.visibleSecond.mode !== 1)
+    )
+      return;
+    const tracks = this.timelineTracks.filter(
+      (t) => t !== this.secondary || !!this.p.visibleSecond,
+    );
+    if (tracks.some((t) => this.remote.includes(t))) return tracks;
+  });
+  timeline = $derived.by(() => {
+    const p = this.p;
+    if (
+      this.timelineTracks.length < 2 ||
+      p.layout !== 'compare' ||
+      (!this.partnerMisses && !this.tintMisses)
+    )
+      return p.markers;
+    return this.timelineTracks
+      .flatMap((t) => {
+        const local = t.id === 'A';
+        if (!local && !this.partnerMisses) return [];
+        const events = local ? p.markers : reviewIssues(analysisFor(t.map, t.replay));
+        return events.flatMap((m) => {
+          if (m.kind === 'break') return local ? [m] : [];
+          const time = m.time - t.shift;
+          if (time < 0 || time > p.end || (this.partnerMisses && this.hiddenMisses[t.id]))
+            return [];
+          return [
+            {
+              ...m,
+              time,
+              name: m.name + ' · ' + t.id + ' · ' + t.replay.player,
+              color: this.tintMisses ? t.color : undefined,
+            },
+          ];
+        });
+      })
+      .sort((a, b) => a.time - b.time);
+  });
+  timelineIndex = $derived(
+    this.timeline === this.p.markers
+      ? this.p.active
+      : Math.min(nearby(this.timeline, this.p.time - 0.001), this.timeline.length - 1),
+  );
+  moveTimeline(direction: number, missesOnly = false) {
+    if (this.timeline === this.p.markers) return this.p.moveEvent(direction, missesOnly);
+    const event = adjacentIssue(
+      missesOnly ? this.timeline.filter((m) => m.kind === 'miss') : this.timeline,
+      this.p.time,
+      direction,
+    );
+    if (event) this.p.seek(event.time);
+  }
+  jumpTimeline(i: number) {
+    if (this.timeline === this.p.markers) this.p.jump(i);
+    else if (this.timeline[i]) this.p.seek(this.timeline[i]!.time);
+  }
+  full = $derived(this.tracks.length >= 10);
+  collapsed = $state(stored<boolean>('rosterCollapsed', false) === true);
+  toggleRoster() {
+    this.collapsed = !this.collapsed;
+    save('rosterCollapsed', this.collapsed);
+  }
   next = $derived.by(() => {
     let code = 66;
     while (this.tracks.some((t) => t.id === String.fromCharCode(code))) code++;
@@ -183,13 +274,63 @@ export class Session {
     this.p.audio.stopHits();
     this.links.refresh();
   }
+  private staged = new Set<Slot>();
+  async demonstrate(plays: Comparison[], valid: () => boolean) {
+    const primary = plays[0];
+    if (!primary || plays.length !== 4 || this.links.available < 3 || this.busy || this.p.pending)
+      throw Error('Close other previews to make room for three linked windows.');
+    this.busy = true;
+    const opened: Slot[] = [];
+    let committed = false;
+    try {
+      for (const [i, play] of plays.slice(1).entries()) {
+        const id = String.fromCharCode(66 + i);
+        const first = new WindowTrack({
+          ...play,
+          id,
+          source: 'main',
+          color: this.p.slotColor(id, palette[i + 1]!),
+        });
+        const slot = await this.links.open('main', { first, division: 0.5 });
+        if (!slot) throw Error('A demonstration window was closed.');
+        opened.push(slot);
+        if (!valid()) return;
+      }
+      const deadline = Date.now() + 12000;
+      while (!opened.every((w) => w.ready)) {
+        if (!valid()) return;
+        if (Date.now() > deadline || opened.some((w) => !this.links.slots.includes(w)))
+          throw Error('A demonstration window could not connect. Try again.');
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (!valid() || opened.some((w) => !this.links.slots.includes(w))) return;
+      this.staged = new Set(opened);
+      await this.p.load(async () => ({ beatmap: primary.map, replay: primary.replay }));
+      if (this.p.problem || this.p.replay?.hash !== primary.replay.hash)
+        throw Error(this.p.problem || 'The active replay changed.');
+      for (const slot of opened) {
+        slot.starting = false;
+        void this.background(slot.pair!.first);
+      }
+      this.p.layout = 'compare';
+      this.focus = 'A';
+      committed = true;
+      this.changed();
+    } finally {
+      this.staged.clear();
+      if (!committed)
+        for (const slot of opened) if (this.links.slots.includes(slot)) this.links.close(slot.id);
+      this.busy = false;
+    }
+  }
   reset() {
+    this.p.colors[1] = this.p.slotColor('B', '#63e8fc');
     this.epoch++;
     this.grids.reset();
     this.adjusting = undefined;
     this.work.clear();
     this.busy = false;
-    for (const s of this.links.slots) if (s.pair) this.links.close(s.id);
+    for (const s of this.links.slots) if (s.pair && !this.staged.has(s)) this.links.close(s.id);
     this.focus = 'A';
     this.replacing = '';
     this.placement = 'auto';
@@ -219,7 +360,7 @@ export class Session {
   }
   openSearch(replace = '', placement = 'auto') {
     const p = this.p;
-    if (p.pending || this.busy) return;
+    if (p.pending || this.busy || (!replace && this.full)) return;
     p.cancelAlignment();
     this.adjusting = undefined;
     if (!p.searchB) this.before = p.page;
@@ -270,13 +411,12 @@ export class Session {
     const target = p.searchB ? this.route(data.replay.mode) : 'A';
     const id = p.searchB ? this.target : (this.secondary?.id ?? this.next);
     const old = this.find(id);
+
     const sameMode = old?.replay.mode === data.replay.mode;
     const t: Track = {
       ...data,
       id,
-      color:
-        old?.color ??
-        (id === 'B' ? p.colors[1] : palette[(id.charCodeAt(0) - 65) % palette.length]!),
+      color: old?.color ?? this.p.slotColor(id, palette[(id.charCodeAt(0) - 65) % palette.length]!),
       skin: sameMode ? old.skin : undefined,
       source: sameMode ? old.source : 'main',
     };
@@ -285,6 +425,7 @@ export class Session {
       p.cancelAlignment();
       return true;
     };
+    if (!old && this.full) return fail('Remove a replay before adding another.');
     if (target === 'replace' && !old)
       return fail('That replay was closed. Choose another destination.');
     if (target.startsWith('grid/') || (old && this.grids.isExtra(old))) {
@@ -328,6 +469,7 @@ export class Session {
     p.secondSource = t.source;
     p.secondSkin = t.skin;
     if (this.placement === 'A') p.comparisonView = 'split';
+    else if (p.secondMap || !p.secondary) p.comparisonView = p.preferredView(data.replay.mode);
     const sameMap = data.map === p.map && data.replay.mode === p.replay?.mode;
     const manager = p.searchB && this.before === 'windows';
     p.showPair(data.replay, sameMap ? null : data.map, data.shift, data.same);
@@ -375,7 +517,9 @@ export class Session {
       if (token === this.epoch) this.busy = false;
     }
   }
-  detach(id: string) {
+  async detach(id: string) {
+    const initial = this.find(id);
+    if (initial?.skin?.overlayArt && !(await this.completeSkin(initial))) return;
     const track = this.find(id),
       room = this.room(id);
     if (!track || this.busy || this.p.pending || this.p.searchB) return;
@@ -421,6 +565,15 @@ export class Session {
     this.changed();
   }
   remove(t: Track) {
+    if (t.id === 'A' || this.busy) return;
+    if (this.grids.isExtra(t)) {
+      for (const w of this.grids.windows)
+        w.grid = { ...w.grid, ids: w.grid.ids.map((id) => (id === t.id ? '' : id)) };
+      this.grids.prune();
+      this.grids.changed();
+      this.focus = 'A';
+      return;
+    }
     const s = this.room(t.id);
     if (!s) {
       if (t === this.secondary) this.p.removeSecond();
@@ -456,6 +609,44 @@ export class Session {
         this.p.problem = message(e);
     }
   }
+  private scope(t: Track) {
+    if (
+      t !== this.secondary ||
+      this.p.secondMap ||
+      this.p.comparisonView !== 'overlay' ||
+      this.grids.windows.some((w) => w.grid.ids.includes(t.id)) ||
+      this.links.slots.some((w) => !w.pair && !w.grid && w.attempt === 'b')
+    )
+      return;
+    return t.replay.mode === 0 ? 'cursor' : t.replay.mode === 2 ? 'catcher' : undefined;
+  }
+  private async completeSkin(t: Track) {
+    const req = ++this.serial;
+    this.work.set(t.id, req);
+    try {
+      const skin = await this.links.resolveSkin(t.source);
+      if (
+        this.work.get(t.id) !== req ||
+        this.secondary?.replay !== t.replay ||
+        this.p.secondSkin !== t.skin
+      )
+        return false;
+      this.applySkin(t, t.source, skin, true);
+      return true;
+    } catch (e) {
+      if (this.work.get(t.id) === req && this.p.secondSkin === t.skin) {
+        this.p.secondSkin = undefined;
+        this.p.secondSource = 'main';
+        this.p.problem = message(e);
+      }
+      return false;
+    }
+  }
+  async swapMain() {
+    const t = this.secondary;
+    if (t?.skin?.overlayArt && !(await this.completeSkin(t))) return;
+    this.p.swap();
+  }
   async choose(t: Track, source: string, fromGrid = false) {
     if (!this.links.choices.some((c) => c.value === source)) return;
     const req = ++this.serial;
@@ -476,7 +667,7 @@ export class Session {
         }
         return;
       }
-      const skin = await this.links.resolveSkin(source);
+      const skin = await this.links.resolveSkin(source, this.scope(t));
       if (this.work.get(t.id) !== req || this.find(t.id)?.replay !== t.replay) return;
       this.p.rememberSkin(t.replay.mode, source, skin);
       this.applySkin(t, source, skin, fromGrid);
@@ -496,12 +687,14 @@ export class Session {
     } else {
       this.p.secondSkin = skin;
       this.p.secondSource = source;
-      if (!fromGrid) this.p.comparisonView = 'split';
+      if (!fromGrid && this.p.secondMap) this.p.comparisonView = 'split';
     }
     this.grids.changed();
   }
   setColor(t: Track, color: string) {
     if (this.room(t.id) || this.grids.isExtra(t)) {
+      save('slotColor.' + t.id, color);
+      if (t.id === 'B' && !this.secondary) this.p.colors[1] = color;
       t.color = color;
       this.changed();
     } else this.p.colors[t.id === 'A' ? 0 : 1] = color;

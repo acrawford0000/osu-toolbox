@@ -122,6 +122,8 @@ function singleCursorTrail(s: Scene) {
 function secondaryCursor(view: PaintView, field: ReturnType<typeof playfield>) {
   const other = view.second!;
   const b = playfield(view.secondMap ?? view.map, other);
+  if (view.secondMap && other.mode === 0)
+    return (at: number) => sample(other, at + (view.secondOffset ?? 0));
   const flipX = other.mode === 0 && b.flipX !== field.flipX;
   const flipY = other.mode === 0 && b.flipY !== field.flipY;
   return (at: number): ReturnType<typeof sample> => {
@@ -135,10 +137,45 @@ function secondaryCursor(view: PaintView, field: ReturnType<typeof playfield>) {
     ];
   };
 }
+// Sample the map clock, including on paused seeks. Both players use the same
+// width and fade curve so the trail describes movement, not the player slot.
+function comparisonTrail(
+  s: Scene,
+  player: Player,
+  at: (time: number) => ReturnType<typeof sample>,
+) {
+  const { ctx, time, cursorSize } = s;
+  const color = s.colors[player];
+  const duration = 360;
+  const steps = 45;
+  ctx.save();
+  let a = at(time - duration);
+  for (let i = 1; i <= steps; i++) {
+    const b = at(time - duration * (1 - i / steps));
+    if (a && b && (a[1] !== b[1] || a[2] !== b[2])) {
+      const weight = i / steps;
+      const width = cursorSize * (1.5 + 5 * weight);
+      ctx.beginPath();
+      ctx.moveTo(a[1], a[2]);
+      ctx.lineTo(b[1], b[2]);
+      ctx.globalAlpha = 0.13 * weight;
+      stroke(ctx, color, width * 2.4);
+      ctx.globalAlpha = 0.78 * weight ** 1.5;
+      stroke(ctx, color, width);
+    }
+    a = b;
+  }
+  ctx.restore();
+}
 function trail(s: Scene, player: Player, other?: ReturnType<typeof secondaryCursor>) {
-  const { ctx, frames, colors, time, skin } = s;
+  const { ctx, frames, colors, time } = s;
+  const skin = player && s.distinctCursors ? (s.secondSkin ?? s.skin) : s.skin;
   const replay = player ? s.second : s.replay;
   if (!replay || !frames[player]) return;
+  if (s.second && replay.mode === 0 && !s.distinctCursors) {
+    comparisonTrail(s, player, other ?? ((t) => sample(replay, t)));
+    return;
+  }
   if (!s.second && replay.mode === 0 && singleCursorTrail(s)) return;
   const catcher = replay.mode === 2;
   const argon = !s.second && replay.mode === 0 && isArgon(skin);
@@ -149,12 +186,11 @@ function trail(s: Scene, player: Player, other?: ReturnType<typeof secondaryCurs
     const a = previous,
       b = other ? other(time - 10 * (i - 1)) : sample(replay, time - 10 * (i - 1));
     previous = b;
-    // A wider broken trail leaves the other visible even when paths coincide.
-    if (player && i % 3 === 0) continue;
+    if (catcher && player && i % 3 === 0) continue;
     if (!a || !b) continue;
     const weight = (19 - i) / 18;
     ctx.globalAlpha = argon ? weight ** 4 : 0.11 + weight * 0.64;
-    const width = (player ? 5.2 : 2.9) * (0.7 + weight * 0.55) * s.cursorSize;
+    const width = (catcher && player ? 5.2 : 2.9) * (0.7 + weight * 0.55) * s.cursorSize;
     ctx.beginPath();
     ctx.moveTo(a[1], catcher ? y : a[2]);
     ctx.lineTo(b[1], catcher ? y : b[2]);
@@ -180,21 +216,25 @@ function cursorExpand(s: Scene) {
 }
 
 function marker(s: Scene, player: Player, x: number, y: number, r: number) {
-  const { ctx, skin, colors } = s;
+  const { ctx, colors } = s;
+  const skin = player && s.distinctCursors ? (s.secondSkin ?? s.skin) : s.skin;
   const color = colors[player];
-  const cursor = animated(skin, 'cursor', s.time);
-  if (!s.second && !player && s.replay.mode === 0 && cursor) {
+  const owner =
+    player && s.second ? { ...s, skin, replay: s.second, time: s.time + (s.secondOffset ?? 0) } : s;
+  const cursor = animated(skin, 'cursor', owner.time);
+  if ((!s.second || s.distinctCursors) && s.replay.mode === 0 && cursor) {
     ctx.save();
     ctx.translate(x, y);
-    if (skin.legacy?.cursorRotate !== false) ctx.rotate(((s.time % 10_000) / 10_000) * 2 * Math.PI);
+    if (skin.legacy?.cursorRotate !== false)
+      ctx.rotate(((owner.time % 10_000) / 10_000) * 2 * Math.PI);
     const scale = s.cursorSize / 1.6;
     const centred = skin.legacy?.cursorCentre !== false;
-    importedSprite(s, 'cursor', 0, 0, scale * cursorExpand(s), Infinity, {
+    importedSprite(owner, 'cursor', 0, 0, scale * cursorExpand(owner), Infinity, {
       image: cursor,
       centred,
     });
     ctx.restore();
-    importedSprite(s, 'cursormiddle', x, y, scale, Infinity, { centred });
+    importedSprite(owner, 'cursormiddle', x, y, scale, Infinity, { centred });
     return;
   }
   if (!s.second && !player && s.replay.mode === 0 && isArgon(skin)) {
@@ -221,37 +261,13 @@ function marker(s: Scene, player: Player, x: number, y: number, r: number) {
     fill(ctx, glow);
     ctx.globalAlpha = 1;
   }
-  if (player) {
-    const d = r * 1.88;
-    ctx.beginPath();
-    ctx.moveTo(x, y - d);
-    ctx.lineTo(x + d, y);
-    ctx.lineTo(x, y + d);
-    ctx.lineTo(x - d, y);
-    ctx.closePath();
-    stroke(ctx, ink, 5);
-    stroke(ctx, light, 4);
-    stroke(ctx, color, 2.7);
-    arc(ctx, x, y, r * 0.47);
-    fill(ctx, color);
-    stroke(ctx, light, 1.1);
-  } else {
-    arc(ctx, x, y, r);
-    fill(ctx, color);
-    ctx.save();
-    ctx.translate(x, y);
-    if (skin.legacy?.cursorRotate) ctx.rotate(((s.time % 10_000) / 10_000) * 2 * Math.PI);
-    const custom = sprite(ctx, animated(skin, 'cursor', s.time), 0, 0, r * 2.5);
-    ctx.restore();
-    if (!custom) {
-      arc(ctx, x, y, r * 0.34);
-      fill(ctx, light);
-    }
-    sprite(ctx, skin.images.cursormiddle, x, y, r);
-    arc(ctx, x, y, r);
-    stroke(ctx, ink, 2.1);
-    stroke(ctx, light, 1.55);
-  }
+  // A common circular cursor keeps the color and letter as the identity cues.
+  arc(ctx, x, y, r);
+  fill(ctx, color);
+  stroke(ctx, ink, 2.6);
+  stroke(ctx, light, 1.3);
+  arc(ctx, x, y, r * 0.36);
+  fill(ctx, light);
 }
 
 function drawCatcher(
@@ -262,7 +278,9 @@ function drawCatcher(
   y: number,
   dash: boolean,
 ) {
-  const { ctx, map, time, skin, colors } = s;
+  const { ctx, map, colors } = s;
+  const time = s.time + (player ? (s.secondOffset ?? 0) : 0);
+  const skin = player ? (s.secondSkin ?? s.skin) : s.skin;
   const field = player ? playfield(map, replay) : s.field;
   const width = catchWidth(field);
   const objects = catchObjects(map, replay);
@@ -301,6 +319,7 @@ function drawCatcher(
   const elapsed = time - (changedAt ?? 0);
   let drawn = false;
   for (const name of ['fruit-catcher-' + state, 'fruit-catcher-idle', 'fruit-ryuuta']) {
+    if (s.second && s.genericCatchers) break;
     const art = animated(skin, name, elapsed);
     if (!art?.naturalWidth) continue;
     const density = skin.density?.[name] ?? skin.density?.[name + '-0'] ?? 1;
@@ -348,8 +367,6 @@ function cursors(s: Scene, other?: ReturnType<typeof secondaryCursor>) {
     trail(s, 1, other);
     trail(s, 0);
   }
-  // Paint B's larger hollow diamond first. Both outlines are visible at
-  // exactly the same coordinate, including when A and B have the same color.
   for (const p of [1, 0] as const) {
     const f = frames[p];
     if (!f) continue;
@@ -357,7 +374,10 @@ function cursors(s: Scene, other?: ReturnType<typeof secondaryCursor>) {
       y = catcher ? catchLine(s.viewport) + p * 15 : f[2];
     const pressed = catcher ? f[3] === 1 : !!(f[3] & 15);
     const r = (pressed ? 10.25 : 8.8) * s.cursorSize * (catcher ? 0.72 : 1);
+    ctx.save();
+    if (catcher && s.second) ctx.globalAlpha *= 0.68;
     const half = catcher ? drawCatcher(s, p ? s.second! : replay, p, x, y, pressed) : 0;
+    ctx.restore();
     if (!catcher) marker(s, p, x, y, r);
     if (s.second) {
       // Keep both tags outside the pair as the paths cross.
@@ -382,7 +402,37 @@ export function hasPlaybackHud(skin: Skin, mode: number): boolean {
 export function paint(ctx: CanvasRenderingContext2D, view: PaintView): void {
   const { width, height } = ctx.canvas;
   if (!width || !height) return;
-  if (view.comparisonView === 'split' && view.second) {
+  if (view.stack && view.stack.length > 1) {
+    const h = height / view.stack.length;
+    const unit = clamp(Math.min(width / 850, h / 110), 0.8, 2);
+    view.stack.forEach((t, i) => {
+      const y = Math.round(i * h);
+      panel(
+        ctx,
+        {
+          ...view,
+          stack: undefined,
+          second: null,
+          replay: t.replay,
+          map: t.map,
+          skin: t.skin ?? view.skin,
+          time: view.time + t.shift,
+          colors: [t.color, view.colors[0]],
+        },
+        t.id,
+        0,
+        y,
+        width,
+        Math.round((i + 1) * h) - y,
+        unit,
+      );
+    });
+    return;
+  }
+  if (
+    (view.comparisonView === 'split' || view.replay.mode === 3 || view.second?.mode === 3) &&
+    view.second
+  ) {
     // Share the output canvas so a captured clip contains both playfields.
     const stacked = view.replay.mode === 1 || view.second.mode === 1;
     const boundary = Math.round((stacked ? height : width) * clamp(view.division ?? 0.5, 0.3, 0.7));
@@ -436,7 +486,8 @@ function panel(
         : hp === undefined
           ? ''
           : Math.round(hp * 100) + '% HP';
-  const header = Math.min(Math.round(unit * 27), height);
+  const compact = height < ctx.canvas.height / 2 && replay.mode === 1;
+  const header = Math.min(Math.round(unit * (compact ? 21 : 27)), height);
   ctx.save();
   ctx.resetTransform();
   ctx.beginPath();
@@ -445,7 +496,8 @@ function panel(
   ctx.clearRect(x, y, width, height);
   ctx.fillStyle = '#0b0e18e8';
   ctx.fillRect(x, y, width, header);
-  ctx.fillStyle = view.colors[0];
+  // Inactive recordings retain their label without a live player accent.
+  ctx.fillStyle = ended || time < replay.frames[0]![0] ? light : view.colors[0];
   ctx.fillRect(x, y, 4 * unit, header);
   ctx.font = '600 ' + 13 * unit + 'px system-ui, sans-serif';
   ctx.textBaseline = 'middle';
@@ -458,7 +510,9 @@ function panel(
       24 * unit -
       (status ? Math.min(width * 0.38, ctx.measureText(status).width) + 8 * unit : 0),
   );
-  const full = name + ' · ' + details;
+  const full = compact
+    ? slot + ' · ' + replay.player + ' · ' + view.map.version
+    : name + ' · ' + details;
   ctx.fillText(
     ctx.measureText(full).width <= available ? full : name,
     x + 11 * unit,
@@ -545,7 +599,34 @@ function fieldFrame(
         mania(scene);
         break;
       default:
-        standard(scene);
+        if (second?.mode === 0 && view.secondMap) {
+          const otherTime = time + (view.secondOffset ?? 0);
+          const otherField = playfield(view.secondMap, second);
+          const otherSkin = view.secondSkin ?? view.skin;
+
+          ctx.save();
+          standard({
+            ...scene,
+            second: null,
+            patternColor: view.tintPatterns ? view.colors[0] : undefined,
+          });
+          ctx.restore();
+          ctx.save();
+          standard({
+            ...scene,
+            second: null,
+            replay: second,
+            map: view.secondMap,
+            skin: otherSkin,
+            time: otherTime,
+            field: otherField,
+            data: chart(view.secondMap),
+            hidden: view.showHidden && otherField.hidden,
+            frames: [sample(second, otherTime), null],
+            patternColor: view.tintPatterns ? view.colors[1] : undefined,
+          });
+          ctx.restore();
+        } else standard(scene);
     }
     if (field.flashlight && view.showFlashlight) flashlight(scene, shift);
     if (replay.mode === 0 || replay.mode === 2) cursors(scene, sampleB);

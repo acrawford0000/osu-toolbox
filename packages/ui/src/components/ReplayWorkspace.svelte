@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import FloatingReadout from './FloatingReadout.svelte';
   import Icon from './Icon.svelte';
   import RangeValue from './RangeValue.svelte';
   import { Button } from './ui/button';
@@ -12,6 +13,8 @@
     controls,
     timelineAction,
     inputStrip,
+    floating,
+    readout,
     timelineOnly = false,
     hideTimeline = false,
     hideSide = false,
@@ -45,6 +48,8 @@
     controls: Snippet;
     timelineAction?: Snippet;
     inputStrip?: Snippet;
+    floating?: { label: string; x: number; y: number; move: (x: number, y: number) => void };
+    readout?: Snippet;
     hideTimeline?: boolean;
     hideSide?: boolean;
     timelineOnly?: boolean;
@@ -133,10 +138,16 @@
   data-view={mode}
   class={['replay-workspace', hideTimeline && 'roomy', full && 'fullscreen', skinHud && 'skin-hud']}
 >
+  {#if floating && readout}
+    <div class="fixed inset-0 pointer-events-none z-30">
+      <FloatingReadout opaque {...floating}>{@render readout()}</FloatingReadout>
+    </div>
+  {/if}
   {#if !timelineOnly}<div class="workspace-row">
       <div class="replay-stage">
         {#if background}<img src={background} alt="" style:opacity={1 - dim} />{/if}
         <canvas bind:this={canvas} aria-label="Replay playfield"></canvas>
+
         <div
           class="absolute inset-3 flex flex-col justify-between gap-2 pointer-events-none sm:inset-4"
         >
@@ -301,7 +312,17 @@
                         !compact && 'translate-y-1/3',
                       ],
                 ]}
-                style={'left:' + (markers[first]!.time / duration) * 100 + '%'}
+                style={'left:' +
+                  (markers[first]!.time / duration) * 100 +
+                  '%' +
+                  (marker.color
+                    ? ';border-color:' +
+                      marker.color +
+                      ';' +
+                      (current ? 'background' : 'color') +
+                      ':' +
+                      marker.color
+                    : '')}
                 aria-pressed={current}
                 tabindex={current ? 0 : -1}
                 aria-label={hint}

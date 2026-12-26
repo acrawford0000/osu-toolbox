@@ -19,6 +19,24 @@ fn stage(dir: &Path, bytes: &[u8]) -> Result<NamedTempFile, String> {
 }
 #[cfg(windows)]
 fn closed() -> Result<(), String> {
+    closed_except(None)
+}
+
+#[cfg(windows)]
+fn known_lazer(exe: &Path, launcher: &Path, stable: &Path) -> bool {
+    // A custom application can also be named osu!.exe. A launcher choice
+    // alone cannot establish that this process isn't the selected stable.
+    let Some(directory) = exe.parent() else {
+        return false;
+    };
+    same_file::is_same_file(exe, launcher).unwrap_or(false)
+        && matches!(same_file::is_same_file(directory, stable), Ok(false))
+        && directory.join("osu.Game.dll").is_file()
+        && directory.join("osu.Framework.dll").is_file()
+}
+
+#[cfg(windows)]
+fn closed_except(approved: Option<(&Path, &Path)>) -> Result<(), String> {
     let mut system = sysinfo::System::new().map_err(|_| BUSY)?;
     system.refresh_processes_specifics(
         sysinfo::ProcessesToUpdate::All,
@@ -26,6 +44,18 @@ fn closed() -> Result<(), String> {
         sysinfo::ProcessRefreshKind::nothing().with_exe(sysinfo::UpdateKind::Always),
     );
     if system.processes().values().any(|p| {
+        if !matches!(
+            p.name().to_string_lossy().to_ascii_lowercase().as_str(),
+            "osu!.exe" | "osu!" | "osu" | "osu.exe"
+        ) {
+            return false;
+        }
+        if let Some((launcher, stable)) = approved
+            && let Some(exe) = p.exe()
+            && known_lazer(exe, launcher, stable)
+        {
+            return false;
+        }
         if let Some(base) =
             std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("osulazer"))
             && let Some(exe) = p.exe()
@@ -38,10 +68,7 @@ fn closed() -> Result<(), String> {
         {
             return false;
         }
-        matches!(
-            p.name().to_string_lossy().to_ascii_lowercase().as_str(),
-            "osu!.exe" | "osu!" | "osu" | "osu.exe"
-        )
+        true
     }) {
         return Err(BUSY.into());
     }
@@ -283,8 +310,9 @@ impl ImportGrant {
     pub fn description(&self) -> String {
         match &self.launcher {
             Some(exe) => format!(
-                "Open the original recordings with the configured lazer launcher {}? Lazer chooses the active installation.",
-                exe.display()
+                "Open mapsets and original recordings with {}. Verify the launcher uses the selected lazer installation at {}.",
+                exe.display(),
+                self.game.display()
             ),
             None if self.kind == "lazer" => "Choose the osu!lazer launcher.".into(),
             None => format!(
@@ -314,12 +342,18 @@ impl Profile {
     /// # Errors
     /// Refuses unavailable or unregistered clients and unsupported platforms.
     pub fn import_destination(&self, target: &str) -> Result<ImportGrant, String> {
-        let source = self
-            .sources()
-            .map_err(|_| UNSAFE)?
+        let sources = self.sources().map_err(|_| UNSAFE)?;
+        let mut seen_stable = false;
+        let source = sources
             .into_iter()
-            .find(|s| s.id() == target)
-            .ok_or(UNSAFE)?;
+            .filter(crate::GameSource::score_destination)
+            .find(|s| {
+                if s.kind == "stable" && std::mem::replace(&mut seen_stable, true) {
+                    return false;
+                }
+                s.id() == target
+            })
+            .ok_or("Import to the first registered stable database or choose lazer.")?;
         source.check().map_err(|_| UNSAFE)?;
         let game = PathBuf::from(source.root);
         let launcher = match source.kind.as_str() {
@@ -375,6 +409,22 @@ mod tests {
         (home, root, backup, db, play)
     }
 
+    #[test]
+    fn only_verified_custom_lazer_is_exempt_from_stable_process_check() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let stable = dir.join("stable");
+        fs::create_dir(&stable).unwrap();
+        let exe = dir.join("osu!.exe");
+        fs::write(&exe, b"fixture").unwrap();
+        assert!(!known_lazer(&exe, &exe, &stable));
+        for name in ["osu.Game.dll", "osu.Framework.dll"] {
+            fs::write(dir.join(name), b"fixture").unwrap();
+        }
+        assert!(known_lazer(&exe, &exe, &stable));
+        assert!(!known_lazer(&exe, &exe, dir));
+        assert!(!known_lazer(&exe, &stable.join("osu!.exe"), &stable));
+    }
     #[test]
     fn stable_publish_checks_original_snapshot_and_duplicate_identity() {
         let (_home, root, backup, original, play) = setup();

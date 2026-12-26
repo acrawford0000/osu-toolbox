@@ -93,6 +93,7 @@
       (queue.items.some((i) => i.status === 'Sent')
         ? queue.items.filter((i) => i.status === 'Sent').length + ' sent · '
         : '') +
+      (queue.partial ? queue.partial + ' partial · ' : '') +
       queue.failed +
       ' failed · ' +
       queue.pending +
@@ -214,7 +215,9 @@
       .then((local) => {
         if (!active) return;
         if (local?.rating) rating = { id: selectedScore.id, value: local.rating };
-        mapStatus = local ? 'Beatmap installed' : 'Save & watch will look for the exact chart';
+        mapStatus = local
+          ? 'Beatmap available in Toolbox'
+          : 'Save & watch will look for the exact chart';
       })
       .catch(() => {
         if (active) mapStatus = 'Check map in Replay Viewer';
@@ -227,23 +230,29 @@
   let pendingBatch = $state.raw<Score[]>([]);
   let destinations = $state.raw<Source[]>([]);
   let target = $state('');
+  let autoplayRequested = $state(false);
+  let opener: HTMLElement | null = null;
   let choosing = $state(false);
   let loadingGames = $state(false);
   const stable = $derived(destinations.find((s) => s.kind === 'stable'));
   const lazer = $derived(destinations.find((s) => s.kind === 'lazer'));
-  const both = $derived(stable && lazer);
+  const both = $derived(stable?.available && lazer?.available);
+  const selectedStable = $derived(target === 'both' || target === stable?.id);
+  const selectedLazer = $derived(target === 'both' || target === lazer?.id);
   async function choose(batch: Score[], autoplay = false) {
     if (!folders || busy || loadingGames) return;
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const request = generation;
     loadingGames = true;
     try {
-      destinations = (await folders.sources())
-        .filter(
-          (s) => s.available && (s.kind !== 'stable' || navigator.userAgent.includes('Windows')),
-        )
-        .filter(
-          (s, i, list) => s.kind !== 'lazer' || i === list.findIndex((x) => x.kind === 'lazer'),
-        );
+      const sources = (await folders.sources()).filter((s) => s.scoreDestination !== false);
+      // Preserve registry order, including an offline first database. Never
+      // silently switch writes to an archive when the main drive is missing.
+      destinations = sources.filter(
+        (s, i) =>
+          (s.kind === 'lazer' || navigator.userAgent.includes('Windows')) &&
+          i === sources.findIndex((item) => item.kind === s.kind),
+      );
       if (
         !visible ||
         screen !== 'scores' ||
@@ -252,11 +261,15 @@
         (autoplay && current?.id !== batch[0]?.id)
       )
         return;
-      if (!(target === 'both' && both) && !destinations.some((s) => s.id === target))
-        target = both ? 'both' : (destinations[0]?.id ?? '');
+      target = stable?.available ? stable.id : lazer?.available ? lazer.id : '';
       pendingBatch = batch;
-      if (autoplay && target) install(true);
-      else choosing = true;
+      autoplayRequested = autoplay;
+      if (sources.length !== 1) choosing = true;
+      else if (target) install(autoplay);
+      else
+        queue.error = destinations.length
+          ? 'Your game installation is unavailable. Reconnect the drive or check Settings.'
+          : 'Importing into stable requires Windows.';
     } catch {
       queue.error = 'Cannot read game installations. Check Settings.';
     } finally {
@@ -265,7 +278,7 @@
   }
   function install(autoplay = false) {
     const dest = target === 'both' ? stable : destinations.find((s) => s.id === target);
-    if (!dest || !downloader) return;
+    if (!dest?.available || !downloader || (target === 'both' && !both)) return;
     choosing = false;
     const score = pendingBatch[0];
     void queue.start(
@@ -346,7 +359,9 @@
           >
             Clear pending
           </Button>
-        {:else if queue.failed}<Button onclick={() => downloader && queue.resume(downloader, true)}>
+        {:else if queue.retryable}<Button
+            onclick={() => downloader && queue.resume(downloader, true)}
+          >
             Retry failed
           </Button>{/if}
       {/if}
@@ -372,7 +387,7 @@
         {#each queue.items as item (item.score.id)}
           <Layout kind="list-row">
             <strong>{item.score.title} · {item.score.version}</strong><LabelValue
-              tone={item.status === 'Failed' ? 'negative' : 'normal'}
+              tone={item.status === 'Failed' || item.status === 'Partial' ? 'negative' : 'normal'}
             >
               {item.status}
               {item.detail}
@@ -393,33 +408,43 @@
         title="Import replays"
         description={'Keep original player names on ' + pendingBatch.length + ' scores.'}
         bind:open={choosing}
+        returnFocus={() => opener}
       >
         <Layout kind="inset">
-          {#if destinations.length}
+          {#if stable && !stable.available}
+            <Note>
+              Your first stable installation is unavailable. Reconnect {stable.path} or check Settings.
+              Other stable databases will be left alone.
+            </Note>
+          {/if}
+          {#if stable?.available || lazer?.available}
             <Select
               label="Game installation"
               options={[
-                ...(both
-                  ? [{ label: 'Both games · ' + stable?.path + ' + lazer', value: 'both' }]
-                  : []),
-                ...destinations.map((s) => ({
-                  label:
-                    s.kind === 'lazer' ? 'lazer · configured launcher' : s.kind + ' · ' + s.path,
-                  value: s.id,
-                })),
+                ...(stable?.available ? [{ label: 'osu!stable', value: stable.id }] : []),
+                ...(lazer?.available ? [{ label: 'osu!lazer', value: lazer.id }] : []),
+                ...(both ? [{ label: 'Both games', value: 'both' }] : []),
               ]}
               bind:value={target}
             />
-            <Note>
-              {target === 'both' || destinations.find((s) => s.id === target)?.kind === 'stable'
-                ? 'Close osu!stable. Toolbox backs up scores.db before importing compatible plays and their replays. Lazer-only files are skipped.'
-                : 'The configured lazer launcher opens each recording. Lazer manages its own database. Check that the launcher uses this installation.'}
-            </Note>
-            <Note>
-              Chart recovery excludes audio. Lazer needs the matching set installed. Score Explorer
-              refreshes automatically.
-            </Note>
-            <Button onclick={() => install()}>Import {pendingBatch.length} into game</Button>
+            {#if selectedStable && stable}
+              <Note>Stable · {stable.path}{stable.path.includes('\\') ? '\\' : '/'}scores.db</Note>
+              <Note>
+                Close osu!stable first. Toolbox backs up scores.db. Lazer-only replays cannot be
+                added to stable.
+              </Note>
+            {/if}
+            {#if selectedLazer && lazer}
+              <Note>Lazer · {lazer.path}</Note>
+              <Note>
+                Use the launcher for this installation. Toolbox waits for lazer to confirm the map
+                before sending the replay.
+              </Note>
+            {/if}
+            <Note>Missing mapsets download first. Score Explorer refreshes after import.</Note>
+            <Button onclick={() => install(autoplayRequested)}>
+              Import {pendingBatch.length} into game
+            </Button>
           {:else}<Note>Add a game folder in Settings first.</Note><Button
               onclick={() => {
                 choosing = false;
@@ -461,7 +486,14 @@
         </Layout>
       </form>
       {#if queue.error}<Note live>{queue.error}</Note>{/if}
-      {#if queue.items.length}{@render progress()}{/if}
+      {#if queue.items.length}
+        {@render progress()}
+        {#if queue.items.length > 1 && queue.issue}
+          <Note live>
+            {queue.issue.score.title} · {queue.issue.detail} Open Downloads for individual results.
+          </Note>
+        {/if}
+      {/if}
       <Layout kind="between">
         <Layout kind="row">
           {#if player}<strong>{player.username}</strong>{/if}
@@ -479,6 +511,13 @@
         {:else if scores.length}
           <Layout kind="row">
             <Note>{scores.length - eligible.length} unavailable</Note>
+            <Button
+              variant="ghost"
+              disabled={busy || (!chosen.length && (!eligible.length || offset !== null))}
+              onclick={() => download(chosen.length ? chosen : eligible)}
+            >
+              {chosen.length ? 'Export selected .osr' : 'Export all .osr'}
+            </Button>
             <Button
               variant="outline"
               disabled={busy || !eligible.length || offset !== null}

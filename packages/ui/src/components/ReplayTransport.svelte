@@ -134,7 +134,10 @@
                   ? 'top-0 text-warning aria-pressed:bg-warning'
                   : 'bottom-0 text-destructive aria-pressed:bg-destructive',
               ]}
-              style={'left:' + (100 * markers[first]!.time) / Math.max(duration, 1) + '%'}
+              style={'left:' +
+                (100 * markers[first]!.time) / Math.max(duration, 1) +
+                '%' +
+                (marker.color ? ';color:' + marker.color : '')}
               onclick={() => {
                 last = { index, markers };
                 seek(marker.time);

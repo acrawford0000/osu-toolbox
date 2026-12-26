@@ -186,7 +186,7 @@
           map: t.map,
           skin: t.skin,
           second: other?.replay ?? null,
-          secondMap: other?.map,
+          secondMap: combined === 'overlay' ? null : other?.map,
           secondSkin: other?.skin,
           secondOffset: other ? other.shift - t.shift : 0,
           comparisonView: combined,

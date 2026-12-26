@@ -210,7 +210,7 @@ function replayBridge(studio: boolean): Viewer {
     skinDrop: (token) => invoke('viewer_skin_drop', { token }),
     installed: () =>
       isTauri() ? invoke('viewer_installed_skins') : Promise.resolve({ skins: [], unavailable: 0 }),
-    installedSkin: (id) => invoke('viewer_installed_skin', { id }),
+    installedSkin: (id, art) => invoke('viewer_installed_skin', { id, art }),
     search: (filters) =>
       isTauri()
         ? invoke('viewer_search', { studio, filters })

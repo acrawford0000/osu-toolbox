@@ -1,14 +1,17 @@
 //! Recover a single revision for a recording. Never request a set archive or
 //! fetch referenced media. Preserve the exact bytes of the original difficulty.
-use super::{Controller, Install, publish, valid_hash};
+use super::valid_hash;
+#[cfg(test)]
+use super::{Controller, Install, publish};
 use std::{
-    io::{Cursor, Read, Write},
+    io::{Read, Write},
     path::Path,
     time::Duration,
 };
 use tempfile::TempPath;
 
 const MAX_CHART: usize = 8 << 20;
+#[cfg(test)]
 const MAX_PACKAGE: usize = MAX_CHART + 1024;
 const INVALID: &str = "The beatmap revision is invalid or unavailable.";
 pub(super) const MISMATCH: &str = "This beatmap revision does not match the replay.";
@@ -76,6 +79,7 @@ fn limited(input: impl Read) -> Result<Vec<u8>, String> {
 
 /// Package a verified installed difficulty for a client handoff without copying
 /// artwork, video, storyboard, samples or music from the source installation.
+#[cfg(test)]
 pub(crate) fn pack_chart(bytes: &[u8], hash: &str) -> Result<TempPath, String> {
     if !valid_hash(hash) {
         return Err(INVALID.into());
@@ -85,7 +89,7 @@ pub(crate) fn pack_chart(bytes: &[u8], hash: &str) -> Result<TempPath, String> {
 
 // Preserve the revision byte-for-byte. A path cannot be rewritten safely
 // without changing the recording's revision, so reject unsafe asset references.
-fn asset(name: &str) -> Result<(), String> {
+pub(super) fn asset(name: &str) -> Result<(), String> {
     let relative = osu_media::relative_asset(name).ok_or(FORMAT)?;
     for component in relative.components() {
         let part = component.as_os_str().to_str().ok_or(FORMAT)?;
@@ -107,7 +111,7 @@ fn asset(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn references(bytes: &[u8]) -> Result<(), String> {
+pub(super) fn references(bytes: &[u8]) -> Result<(), String> {
     let text = std::str::from_utf8(bytes).map_err(|_| FORMAT)?;
     let mut section = "";
     for line in text.lines().map(str::trim) {
@@ -183,7 +187,7 @@ fn references(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn verify(set: Option<u32>, hash: &str, bytes: &[u8]) -> Result<(), String> {
+pub(super) fn verify(set: Option<u32>, hash: &str, bytes: &[u8]) -> Result<(), String> {
     if bytes.len() > MAX_CHART {
         return Err(FORMAT.into());
     }
@@ -222,21 +226,15 @@ fn package(set: Option<u32>, hash: &str, bytes: &[u8]) -> Result<TempPath, Strin
     Ok(output.into_temp_path())
 }
 
-/// Install only a chart into the confirmed stable library under its writer lease.
-/// Stage only the verified in-memory bytes, never reopen an untrusted archive.
-pub(crate) fn install_set(
+pub(super) fn registered_library(
     db: &Path,
-    archive: &Path,
     songs: &Path,
-    set: u32,
-    hash: &str,
-) -> Result<(), String> {
-    let hash = revision(set, hash)?;
+) -> Result<(rusqlite::Connection, std::path::PathBuf), String> {
     let destination = "Choose a registered stable Songs folder without links.";
     if !songs.is_absolute() || !osu_media::pinned_directory(songs) || songs.to_str().is_none() {
         return Err(destination.into());
     }
-    let mut library =
+    let library =
         rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
             .map_err(|_| STORAGE)?;
     crate::catalog::overlay::attach(&library, db).map_err(|_| STORAGE)?;
@@ -258,9 +256,24 @@ pub(crate) fn install_set(
                 && same_file::Handle::from_path(p).is_ok_and(|seen| seen == selected)
         })
         .ok_or(destination)?;
+    Ok((library, registered))
+}
+
+/// Install only a chart into the confirmed stable library under its writer lease.
+/// Stage only the verified in-memory bytes, never reopen an untrusted archive.
+#[cfg(test)]
+pub(crate) fn install_set(
+    db: &Path,
+    archive: &Path,
+    songs: &Path,
+    set: u32,
+    hash: &str,
+) -> Result<(), String> {
+    let hash = revision(set, hash)?;
+    let (mut library, registered) = registered_library(db, songs)?;
     let songs = registered.as_path();
     let body = osu_media::read_file(archive, MAX_PACKAGE).map_err(|_| FORMAT)?;
-    let mut zip = zip::ZipArchive::new(Cursor::new(body)).map_err(|_| FORMAT)?;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(body)).map_err(|_| FORMAT)?;
     if zip.len() != 1 {
         return Err(FORMAT.into());
     }

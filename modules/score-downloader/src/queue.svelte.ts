@@ -1,8 +1,10 @@
 import { message, type Downloader, type Folder, type Score } from './model';
 type Item = {
   score: Score;
-  status: 'Pending' | 'Saving' | 'Saved' | 'Sent' | 'Failed';
+  status: 'Pending' | 'Saving' | 'Saved' | 'Sent' | 'Partial' | 'Failed';
   detail: string;
+  retry?: 'stable' | 'lazer' | 'none' | null;
+  previous?: string;
 };
 export class Downloads {
   items = $state<Item[]>([]);
@@ -13,6 +15,12 @@ export class Downloads {
   wait = $state(0);
   finished = $derived(this.items.filter((i) => i.status === 'Saved' || i.status === 'Sent').length);
   failed = $derived(this.items.filter((i) => i.status === 'Failed').length);
+  partial = $derived(this.items.filter((i) => i.status === 'Partial').length);
+  issue = $derived(this.items.find((i) => i.status === 'Partial' || i.status === 'Failed'));
+  retryable = $derived(this.items.some((i) => this.canRetry(i)));
+  private canRetry(item: Item) {
+    return (item.status === 'Failed' || item.status === 'Partial') && item.retry !== 'none';
+  }
   pending = $derived(this.items.filter((i) => i.status === 'Pending').length);
   private next = 0;
   private wake?: () => void;
@@ -49,15 +57,26 @@ export class Downloads {
     this.running = true;
     try {
       const items = this.items.filter(
-        (i) => i.status === 'Pending' || (failed && i.status === 'Failed'),
+        (i) => i.status === 'Pending' || (failed && this.canRetry(i)),
       );
       if (!items.length) return;
-      const token = this.folder.game
-        ? await api.authorize(this.folder.token, items.length, this.folder.secondary)
-        : this.folder.token;
-      if (!token || this.stopping) return;
-      for (const item of items) item.status = 'Pending';
-      await this.run(api, token);
+      // Authorize each distinct outstanding destination once. A successful
+      // or already-sent half of a pair must never be launched again.
+      const folder = this.folder;
+      for (const key of new Set(items.map((item) => item.retry ?? 'all'))) {
+        const group = items.filter((item) => (item.retry ?? 'all') === key);
+        const target = key === 'lazer' ? (folder.secondary ?? folder.token) : folder.token;
+        const token = folder.game
+          ? await api.authorize(target, group.length, key === 'all' ? folder.secondary : undefined)
+          : target;
+        if (!token || this.stopping) return;
+        for (const item of group) {
+          if (item.status === 'Partial') item.previous ??= item.detail;
+          item.status = 'Pending';
+        }
+        await this.run(api, token, undefined, group);
+        if (this.stopping) break;
+      }
     } catch (e) {
       this.error = message(e);
     } finally {
@@ -79,12 +98,12 @@ export class Downloads {
     }
     this.wait = 0;
   }
-  private async run(api: Downloader, token: string, ready?: () => void) {
+  private async run(api: Downloader, token: string, ready?: () => void, items = this.items) {
     this.error = '';
     let recovered = false;
     let pendingGame = false;
     try {
-      for (const item of this.items) {
+      for (const item of items) {
         if (item.status !== 'Pending') continue;
         let retries = 0;
         while (!this.stopping) {
@@ -101,7 +120,16 @@ export class Downloads {
               item.detail =
                 (result.failed && result.ready ? 'Replay ready · Check import · ' : '') +
                 result.message;
-              item.status = result.failed ? 'Failed' : result.pending ? 'Sent' : 'Saved';
+              item.retry = result.retry ?? item.retry;
+              item.status =
+                result.partial || (item.previous && result.failed)
+                  ? 'Partial'
+                  : result.failed
+                    ? 'Failed'
+                    : result.pending
+                      ? 'Sent'
+                      : 'Saved';
+              if (item.previous) item.detail = item.previous + ' · Retry: ' + item.detail;
               if (result.ready && !this.stopping) ready?.();
             } else {
               item.detail = await api.save(token, item.score.id);
@@ -117,14 +145,15 @@ export class Downloads {
                 continue;
               }
             }
-            item.status = 'Failed';
+            item.status = item.previous ? 'Partial' : 'Failed';
+            if (item.previous) item.detail = item.previous + ' · Retry: ' + item.detail;
           }
           break;
         }
         if (this.stopping) return;
       }
     } finally {
-      if (this.folder?.game && (this.finished || this.failed))
+      if (this.folder?.game && (this.finished || this.failed || this.partial))
         try {
           if (pendingGame) {
             // Lazer may still be importing when the handoff times out. Recheck

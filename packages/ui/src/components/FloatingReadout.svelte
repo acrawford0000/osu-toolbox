@@ -2,12 +2,14 @@
   import type { Snippet } from 'svelte';
 
   let {
+    opaque = false,
     label,
     x,
     y,
     move,
     children,
   }: {
+    opaque?: boolean;
     label: string;
     x: number;
     y: number;
@@ -52,7 +54,14 @@
   }
 </script>
 
-<div bind:this={panel} class="panel" style:left style:top style:translate={'-' + left + ' -' + top}>
+<div
+  bind:this={panel}
+  class="panel"
+  class:opaque
+  style:left
+  style:top
+  style:translate={'-' + left + ' -' + top}
+>
   <div class="content">
     {@render children()}
     <button
@@ -70,6 +79,7 @@
 
 <style>
   .panel {
+    pointer-events: auto;
     position: absolute;
     z-index: 1;
     width: min(18rem, 48%);
@@ -77,6 +87,11 @@
     overflow: auto;
     background: color-mix(in srgb, var(--card) 88%, transparent);
     border-radius: var(--radius);
+  }
+  .panel.opaque {
+    background: var(--card);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-md);
   }
   .panel:focus-within {
     z-index: 2;

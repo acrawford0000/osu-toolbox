@@ -189,7 +189,7 @@ fn resolve_file(root: &Path, path: &Path) -> Option<(PathBuf, fs::File)> {
 ///
 /// Rejects inaccessible files, non-regular files, and linked file entries.
 pub fn open_file(path: &Path) -> io::Result<fs::File> {
-    open_regular(path, false)
+    open_regular(path, Access::Exclusive)
 }
 
 /// Check an installation's database type and size without reading any bytes.
@@ -198,12 +198,27 @@ pub fn open_file(path: &Path) -> io::Result<fs::File> {
 /// # Errors
 /// Returns an error for an inaccessible, linked or non-regular file.
 pub fn database_size(path: &Path) -> io::Result<u64> {
-    open_regular(path, true)?.metadata().map(|m| m.len())
+    open_regular(path, Access::Metadata)?
+        .metadata()
+        .map(|m| m.len())
 }
 
-fn open_regular(path: &Path, metadata_only: bool) -> io::Result<fs::File> {
+enum Access {
+    Exclusive,
+    Metadata,
+    Observe,
+}
+/// Read a live database without blocking the game. The caller must reject
+/// changes to the file identity and commit marker across the observation.
+/// # Errors
+/// Rejects links, aliases and non-regular files as for [open_file].
+pub fn observe_file(path: &Path) -> io::Result<fs::File> {
+    open_regular(path, Access::Observe)
+}
+
+fn open_regular(path: &Path, access: Access) -> io::Result<fs::File> {
     #[cfg(not(windows))]
-    let _ = metadata_only;
+    let _ = access;
     let reject = || io::Error::new(ErrorKind::InvalidInput, "expected an unlinked regular file");
     let metadata = path.symlink_metadata()?;
     if !metadata.is_file()
@@ -221,10 +236,12 @@ fn open_regular(path: &Path, metadata_only: bool) -> io::Result<fs::File> {
         use std::os::windows::fs::OpenOptionsExt;
         // FILE_SHARE_READ and FILE_FLAG_OPEN_REPARSE_POINT. A concurrent
         // writer, deletion or replacement by a link must not redirect a read.
-        if metadata_only {
+        if matches!(access, Access::Metadata) {
             // No data access. Registration may coexist with the game. Actual
             // imports below still require exclusive access against writers.
             options.access_mode(0).share_mode(7);
+        } else if matches!(access, Access::Observe) {
+            options.share_mode(7);
         } else {
             options.share_mode(1);
         }

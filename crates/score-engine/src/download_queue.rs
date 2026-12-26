@@ -462,3 +462,70 @@ pub(super) fn run_with(
     });
     Ok(())
 }
+
+// Reuse the same mirror fallback, size watchdog and spacing as map recovery.
+// Run on a separate thread even when the bridge is inside a Tokio runtime.
+pub(super) fn one_set(id: u32, dir: &Path) -> Result<PathBuf, String> {
+    one_set_with(id, dir, sources())
+}
+pub(super) fn one_set_with(id: u32, dir: &Path, mirrors: Vec<Mirror>) -> Result<PathBuf, String> {
+    const ERROR: &str = "Could not download this mapset. Check your connection and retry.";
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|_| ERROR)?;
+                runtime.block_on(async {
+                    let routes = routes(mirrors, SchedulerHandle::new()).map_err(|_| ERROR)?;
+                    let ctl = Controller::default();
+                    let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+                    let run = async {
+                        if transfer(
+                            routes.primary.clone(),
+                            id,
+                            dir,
+                            &ctl,
+                            &sender,
+                            routes.fallback.is_some(),
+                        )
+                        .await
+                        .is_err()
+                            && !ctl.pause.load(Ordering::Acquire)
+                            && let Some(other) = &routes.fallback
+                        {
+                            let _ = transfer(other.clone(), id, dir, &ctl, &sender, false).await;
+                        }
+                        drop(sender);
+                    };
+                    let receive = async {
+                        let mut result = None;
+                        while let Some(event) = events.recv().await {
+                            if let Event::BeatmapsetCompleted {
+                                beatmapset_id,
+                                filename,
+                                ..
+                            } = event
+                                && beatmapset_id == id
+                            {
+                                result = Some(filename);
+                            }
+                        }
+                        result
+                    };
+                    let (_, name) = tokio::join!(run, receive);
+                    if ctl.pause.load(Ordering::Acquire) {
+                        return Err("Mapset exceeds the download limit.".into());
+                    }
+                    crate::maps::safe_file(
+                        &dir.join(id.to_string()),
+                        Path::new(&name.ok_or(ERROR)?),
+                    )
+                    .ok_or_else(|| ERROR.into())
+                })
+            })
+            .join()
+            .map_err(|_| ERROR)?
+    })
+}

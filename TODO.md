@@ -6,7 +6,7 @@
 - [x] Download one, selected or all available replays with deduplication, progress, cancellation and retry through the shared osu! connection.
 - [x] Open a score in Replay Viewer. Resolve the exact map across stable and lazer, offer recovery for missing maps and restore the player list on return. Test both hosts.
 
-- [x] Save & watch with one native confirmation, exact chart recovery, game imports and an incremental score refresh.
+- [x] Import into the first stable scores.db, lazer or both. Skip destination prompts for a single database, verify the exact map before each replay and retry only unfinished destinations.
 
 ## High priority — automatic and incremental score updates
 
@@ -34,29 +34,29 @@
 
 ## Replay Viewer follow-up
 
-- [ ] **Demonstration** — Find a song across the local installations with native difficulties in all four modes. Prefer identical audio, check offsets before opening synchronized windows and offer Auto for missing recordings. Keep all discovery local.
+- [x] **Demonstration** — Find a song across the local installations with native difficulties in all four modes. Prefer identical audio, check offsets before opening synchronized windows and offer Auto for missing recordings. Keep all discovery local.
 
 ### Comparison controls and recorded inputs
 
-- [ ] Add one **Manage comparison skins** icon in the **Compare attempts** header. Open **Linked windows** and reveal and highlight the skin dropdowns for all comparison replays.
-- [ ] Compare up to **10 replays** at once. In **Compare attempts**, show each replay's date and give it an accessible **×** button to remove it directly without opening a separate window.
-- [ ] Keep **Compare attempts** manageable at ten players. Consider collapsible sections and remember expanded or collapsed states when navigating away and back.
-- [ ] Let **Recorded inputs** float and dock back in its original position.
-- [ ] Make comparison misses optional per timeline. Show the local replay's misses and optionally those of its comparison partners, with optional player-color tinting and per-player visibility. A separate mode in a linked window keeps its misses on its own timeline, even when playback is synchronized.
+- [x] Add one **Manage comparison skins** icon in the **Compare attempts** header. Open **Linked windows** and reveal and highlight the skin dropdowns for all comparison replays.
+- [x] Compare up to **10 replays** at once. In **Compare attempts**, show each replay's date and give it an accessible **×** button to remove it directly without opening a separate window.
+- [x] Keep **Compare attempts** manageable at ten players. Consider collapsible sections and remember expanded or collapsed states when navigating away and back.
+- [x] Let **Recorded inputs** float and dock back in its original position.
+- [x] Make comparison misses optional per timeline. Show the local replay's misses and optionally those of its comparison partners, with optional player-color tinting and per-player visibility. A separate mode in a linked window keeps its misses on its own timeline, even when playback is synchronized.
 
 ### Comparison rendering by ruleset
 
-- [ ] **Standard, same difficulty.** Use the first skin for the shared playfield. Default to a shared cursor style with player-colored cursors and trails. Optionally load just the cursor and trail assets from each player's selected skin for distinct cursor styles.
-- [ ] **Standard, different difficulties.** Offer an experimental overlay that loads each replay's full skin. Add an optional hitcircle tint matching each player's cursor color so overlapping patterns are easier to distinguish.
-- [ ] **Standard overlays.** Show misses for every player on the playfield and consider tinting each miss in that player's color.
-- [ ] **Catch.** Use the first skin for shared assets and load only the catcher from each additional skin. Offer generic player-colored catchers as an alternative. Make catchers semi-transparent in both styles so overlapping players stay visible.
-- [ ] **Mania.** Keep playfields separate with independent scroll speeds for each replay. Disable overlay mode.
-- [ ] **Taiko.** Extend the existing stacked layout with one track below the previous one for every added replay, up to ten.
+- [x] **Standard, same difficulty.** Use the first skin for the shared playfield. Default to a shared cursor style with player-colored cursors and trails. Optionally load just the cursor and trail assets from each player's selected skin for distinct cursor styles.
+- [x] **Standard, different difficulties.** Offer an experimental overlay that loads each replay's full skin. Add an optional hitcircle tint matching each player's cursor color so overlapping patterns are easier to distinguish.
+- [x] **Standard overlays.** Show misses for every player on the playfield and consider tinting each miss in that player's color.
+- [x] **Catch.** Use the first skin for shared assets and load only the catcher from each additional skin. Offer generic player-colored catchers as an alternative. Make catchers semi-transparent in both styles so overlapping players stay visible.
+- [x] **Mania.** Keep playfields separate with independent scroll speeds for each replay. Disable overlay mode.
+- [x] **Taiko.** Extend the existing stacked layout with one track below the previous one for every added replay, up to ten.
 
 ### Viewer preferences and audio
 
-- [ ] Persist all Viewer options across restarts and updates, including player colors, cursor size, music and hitsound volumes, and background dim. Migrate saved preferences and reset only values that can no longer be resolved.
-- [ ] Share applicable Viewer options and persistence behavior with the Skin Studio preview while keeping its saved preferences separate.
+- [x] Persist all Viewer options across restarts and updates, including player colors, cursor size, music and hitsound volumes, and background dim. Migrate saved preferences and reset only values that can no longer be resolved.
+- [x] Share applicable Viewer options and persistence behavior with the Skin Studio preview while keeping its saved preferences separate.
 - [x] Support **Alt + mouse wheel** anywhere on the viewer page to open a temporary music and hitsound volume panel. Scroll over either slider to adjust it independently. Keep the panel visible while hovered and dismiss it shortly after the pointer leaves.
 
 Checked items have working code or a recorded review. Update this list when a capability moves, and link its owner from Cargo metadata.

@@ -63,6 +63,39 @@ pub fn revision(root: &Path) -> Result<Vec<u8>, Error> {
     Ok(marker)
 }
 
+// Only for import confirmation. Use independent file positions for each
+// header read. Scans and persistent indexing retain writer exclusion.
+pub(crate) fn observe<T>(
+    root: &Path,
+    read: impl FnOnce(File) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let path = osu_media::directory(root)
+        .ok_or(Error::Source)?
+        .join("client.realm");
+    let open = || osu_media::observe_file(&path).map_err(|_| Error::Source);
+    let anchor = Handle::from_file(open()?).map_err(|_| Error::Source)?;
+    let marker = || {
+        let file = open()?;
+        let handle = Handle::from_file(file.try_clone().map_err(|_| Error::Source)?)
+            .map_err(|_| Error::Source)?;
+        if handle != anchor {
+            return Err(Error::Changed);
+        }
+        let meta = file.metadata().map_err(|_| Error::Source)?;
+        Ok((
+            size(meta.len())?,
+            meta.modified().map_err(|_| Error::Source)?,
+            crate::realm::revision(file)?,
+        ))
+    };
+    let before = marker()?;
+    let result = read(anchor.as_file().try_clone().map_err(|_| Error::Source)?)?;
+    if marker()? != before {
+        return Err(Error::Changed);
+    }
+    Ok(result)
+}
+
 pub(crate) struct Source {
     path: PathBuf,
     handle: Handle,

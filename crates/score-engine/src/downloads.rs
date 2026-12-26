@@ -1,7 +1,11 @@
 //! Persistent missing-map recovery with concurrent downloads and one installation writer.
 use crate::{library::Score, sources};
 mod chart;
-pub(crate) use chart::{fetch_set, install_set, pack_chart};
+pub(crate) use chart::fetch_set;
+#[cfg(test)]
+pub(crate) use chart::pack_chart;
+mod bundle;
+pub(crate) use bundle::{Bundle, installed_chart};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -379,10 +383,15 @@ fn install(
 
 #[derive(Clone, Copy)]
 enum Install<'a> {
+    ReplaySet {
+        archive: &'a Path,
+        hash: &'a str,
+    },
     Batch {
         archive: &'a Path,
         requested: &'a [String],
     },
+    #[cfg(test)]
     Exact {
         hash: &'a str,
         bytes: &'a [u8],
@@ -404,13 +413,14 @@ fn publish(
         .tempdir_in(root)
         .map_err(|e| e.to_string())?;
     let maps = match purpose {
-        Install::Batch { archive, .. } => {
+        Install::Batch { archive, .. } | Install::ReplaySet { archive, .. } => {
             let archive = osu_media::open_file(archive).map_err(|e| e.to_string())?;
             if archive.metadata().map_err(|e| e.to_string())?.len() > MAX_ARCHIVE {
                 return Err("Archive exceeds the 300 MiB installation limit".into());
             }
             extract(archive, stage.path(), ctl)?
         }
+        #[cfg(test)]
         Install::Exact { bytes, .. } => {
             use std::io::Write;
             let name = PathBuf::from(chart::NAME);
@@ -440,6 +450,12 @@ fn publish(
     // A legitimate set can lack a historical revision. Report mismatch separately
     // from a corrupt archive, without publishing anything or committing any rows.
     match purpose {
+        Install::ReplaySet { hash, .. } => {
+            if !hashes.contains(hash) {
+                return Err(chart::MISMATCH.into());
+            }
+        }
+        #[cfg(test)]
         Install::Exact { hash: expected, .. } => {
             if hashes.len() != 1 || !hashes.contains(expected) {
                 return Err(chart::MISMATCH.into());

@@ -17,6 +17,16 @@ async function edit(page: Page, author: string) {
   await expect(page.getByText(/Working copy saved for recovery/)).toBeVisible();
 }
 
+async function restoreSkylight(page: Page) {
+  await button(page, 'Switch skin').click();
+  await button(page, 'Restore saved edits').click();
+  await button(page, 'Restore saved version').click();
+  // The sidebar remains clickable while IndexedDB restores the draft.
+  // Activation returns to the workspace before the editor can be reopened.
+  await expect(page.getByRole('heading', { name: 'Skylight', exact: true })).toBeVisible();
+  await button(page, 'skin.ini').click();
+}
+
 async function mockDesktop(page: Page) {
   await page.addInitScript(() => {
     Object.assign(window, {
@@ -77,20 +87,14 @@ for (const [host, url] of Object.entries({ standalone, toolbox })) {
     await page.reload();
     await button(page, 'skin.ini').click();
     await expect(source(page)).toHaveValue(/Portable/);
-    await button(page, 'Switch skin').click();
-    await button(page, 'Restore saved edits').click();
-    await button(page, 'Restore saved version').click();
-    await button(page, 'skin.ini').click();
+    await restoreSkylight(page);
     await expect(source(page)).toHaveValue(/Original/);
     await edit(page, 'New save');
     await button(page, 'Save edits').click();
     await button(page, 'Confirm overwrite').click();
     await expect(page.getByText('Saved “Skylight” in Skin Studio.')).toBeVisible();
     await edit(page, 'Unfinished');
-    await button(page, 'Switch skin').click();
-    await button(page, 'Restore saved edits').click();
-    await button(page, 'Restore saved version').click();
-    await button(page, 'skin.ini').click();
+    await restoreSkylight(page);
     await expect(source(page)).toHaveValue(/New save/);
     expect(await page.evaluate(() => localStorage.getItem('exported'))).toContain('Portable');
   });

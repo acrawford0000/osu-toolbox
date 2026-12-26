@@ -56,6 +56,7 @@ async function open(
           async invoke(
             command: string,
             args: {
+              art?: string;
               request?: { progress: { samples: { passed: number }[] } };
               input?: { events: unknown[] };
               filters?: Record<string, unknown>;
@@ -357,6 +358,21 @@ async function open(
                   unavailable: 0,
                 };
               case 'viewer_installed_skin':
+                calls.push('installed:' + args.id + ':' + (args.art ?? 'full'));
+                if (args.art === 'catcher') {
+                  const sprite = document.createElement('canvas');
+                  sprite.width = 144;
+                  sprite.height = 100;
+                  const ctx = sprite.getContext('2d')!;
+                  ctx.fillStyle = '#77f9ee';
+                  ctx.beginPath();
+                  ctx.roundRect(5, 5, 134, 70, 32);
+                  ctx.fill();
+                  ctx.fillStyle = '#163555';
+                  ctx.fillRect(42, 23, 10, 22);
+                  ctx.fillRect(92, 23, 10, 22);
+                  return { 'fruit-catcher-idle.png': sprite.toDataURL().split(',')[1] };
+                }
                 return {
                   'skin.ini': btoa('[General]\nName: Cloud\n[Colours]\nCombo1: 55,211,117'),
                 };
@@ -422,7 +438,9 @@ async function open(
                     beatmap: {
                       ...beatmap,
                       version: ok ? 'Expert' : 'Edited',
-                      objects: beatmap.objects.filter((_, i) => i % 2 === 0),
+                      objects: beatmap.objects
+                        .filter((_, i) => i % 2 === 0)
+                        .map((o) => ({ ...o, x: 512 - o.x, y: 384 - o.y })),
                     },
                   };
                 }
@@ -697,6 +715,13 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await expect(heading).toHaveCount(0);
       await expect(button(page, 'Split view')).toHaveAttribute('aria-pressed', 'true');
       await expect(button(page, 'Overlay')).toBeDisabled();
+      const experimental = page.getByLabel('Experimental difficulty overlay');
+      await experimental.check();
+      await button(page, 'Hidden visuals').click();
+      await snapshot(page, host, 'difficulty-overlay');
+      await expect(button(page, 'Overlay')).toHaveAttribute('aria-pressed', 'true');
+      await page.getByLabel('Tint hitcircles by player').uncheck();
+      await experimental.uncheck();
       await expect(compare).toContainText('A · Beyond / B · Expert');
       await expect(seek(page)).toHaveValue('25000');
       await button(page, 'Auto for B').click();
@@ -1481,6 +1506,89 @@ for (const [mode, grades] of [
   );
 }
 
+for (const host of ['toolbox', 'standalone'] as const) {
+  test(host + ' · comparison roster, markers and skin shortcuts', async ({ page }) => {
+    await open(page, host);
+    await button(page, 'Compare').click();
+    await button(page, 'Open second replay').click();
+    await seek(page).fill('25000');
+    await page.getByLabel('Comparison misses', { exact: true }).check();
+    await page.getByLabel('Tint misses', { exact: true }).check();
+    const rail = page.getByRole('region', { name: 'Replay timeline' });
+    await page.getByLabel('A misses', { exact: true }).uncheck();
+    await expect(rail.getByRole('button', { name: /miss .* · b · kira/i }).first()).toBeVisible();
+    await page.getByLabel('A misses', { exact: true }).check();
+    await snapshot(page, host, 'roster');
+    await button(page, 'Hide players · 2/10').click();
+    await button(page, 'Manage comparison skins').click();
+    await expect(button(page, 'Skin for A')).toBeFocused();
+    await expect(button(page, 'Skin for B')).toBeVisible();
+    await snapshot(page, host, 'skins');
+    await button(page, 'Back to viewer').click();
+    await expect(button(page, 'Show players · 2/10')).toBeVisible();
+    await button(page, 'Show players · 2/10').click();
+    await button(page, 'Remove B · Kira').click();
+    await expect(button(page, 'Hide players · 1/10')).toBeVisible();
+  });
+  test(host + ' · single replay shows recorded taiko holds before Compare', async ({ page }) => {
+    await open(page, host, false, false, false, 1);
+    const history = page
+      .getByRole('complementary', { name: 'Replay inspector' })
+      .getByRole('group', { name: 'Inputs · 4 seconds' });
+    await expect(history).toBeVisible();
+    await seek(page).fill('25000');
+    for (const label of ['Don L', 'Don R', 'Rim L', 'Rim R'])
+      await expect(history.getByRole('group', { name: label, exact: true })).toBeInViewport({
+        ratio: 1,
+      });
+    await expect(history.locator('i[style*="width"]').first()).toBeVisible();
+    await snapshot(page, host, 'taiko-holds');
+    await button(page, 'Float recorded inputs').click();
+    const move = button(page, 'Move recorded inputs');
+    await expect(move).toBeFocused();
+    await expect(history).toHaveCount(0);
+    const start = await move.boundingBox();
+    await move.press('Shift+ArrowLeft');
+    await expect.poll(async () => (await move.boundingBox())!.x).toBeLessThan(start!.x);
+    await move.hover();
+    await page.mouse.down();
+    await page.mouse.move(12, 940, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(async () => (await move.boundingBox())!.x).toBeLessThan(20);
+    await move.hover();
+    await page.mouse.down();
+    await page.mouse.move(1330, 660, { steps: 8 });
+    await page.mouse.up();
+    const field = await page.getByLabel('Replay playfield').boundingBox();
+    await expect
+      .poll(async () => (await move.boundingBox())!.x)
+      .toBeGreaterThan(field!.x + field!.width);
+    await snapshot(page, host, 'floating');
+    await button(page, 'Full screen').click();
+    await expect(move).toBeVisible();
+    await button(page, 'Exit full screen').click();
+    await button(page, 'Dock recorded inputs').click();
+    await expect(history).toBeVisible();
+    const hold = history.locator('i[style*="width"]').first();
+    const before = await hold.getAttribute('style');
+    await seek(page).fill('25040');
+    await expect(hold).not.toHaveAttribute('style', before!);
+    await button(page, 'Viewer options').click();
+    await page
+      .getByRole('checkbox', { name: 'Show input hold history in the main viewer' })
+      .uncheck();
+    await page.keyboard.press('Escape');
+    await expect(history).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('replay.inputHistory'))).toBe('false');
+    await button(page, 'Compare').click();
+    await expect(
+      page
+        .getByRole('region', { name: 'Replay timeline' })
+        .getByRole('group', { name: 'Inputs · 4 seconds' }),
+    ).toBeVisible();
+  });
+}
+
 test('taiko · four paired input rows fit without scrolling and the compact playhead retains misses', async ({
   page,
 }) => {
@@ -1826,3 +1934,81 @@ test('Two linked replay windows follow their own slots through swap, hide and re
     await child.close();
   }
 });
+
+for (const host of ['toolbox', 'standalone'] as const) {
+  for (const mode of [0, 2]) {
+    test(host + ' · selective overlay art for mode ' + mode, async ({ page }) => {
+      await open(page, host, false, false, false, mode);
+      await button(page, 'Compare').click();
+      await button(page, 'Open second replay').click();
+      await seek(page).fill('25000');
+      const toggle = page.getByLabel(
+        mode ? 'Generic colored catchers' : 'Use each skin’s cursor and trail',
+      );
+      await expect(toggle).not.toBeChecked();
+      if (!mode) await toggle.check();
+      await button(page, 'Skin for B').click();
+      const search = page.getByRole('searchbox', { name: 'Search skins' });
+      await search.fill('CLOUD editor lazer');
+      await search.press('Enter');
+      await expect
+        .poll(() => recordedCalls(page))
+        .toContain('installed:test:' + (mode ? 'catcher' : 'cursor'));
+      expect(await recordedCalls(page)).not.toContain('installed:test:full');
+      if (mode) {
+        await expect(button(page, 'Skin for B')).toContainText('Cloud');
+        await page.setViewportSize({ width: 1680, height: 1120 });
+        await button(page, 'Hide players · 2/10').click();
+        await toggle.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        const catcherPixels = () =>
+          page
+            .locator('canvas[aria-label="Replay playfield"]')
+            .evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+        await page.evaluate(
+          () =>
+            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        );
+        const custom = await catcherPixels();
+        await snapshot(page, host, 'catch-skin');
+        await toggle.check();
+        await expect.poll(catcherPixels).not.toBe(custom);
+        await snapshot(page, host, 'catch');
+      }
+      await button(page, 'Split view').click();
+      await expect.poll(() => recordedCalls(page)).toContain('installed:test:full');
+    });
+  }
+  test(
+    host + ' · migrate viewer values independently and remember options after restart',
+    async ({ page }) => {
+      await page.addInitScript(() => {
+        if (localStorage.getItem('replay.preferencesVersion')) return;
+        Object.assign(localStorage, {
+          'replay.colors': '["#ffee44","bad"]',
+          'replay.slotColor.B': '"#ff2233"',
+          'replay.music': '"0.42"',
+          'replay.studio.dim': '0.7',
+        });
+      });
+      await open(page, host);
+      await expect
+        .poll(() => page.evaluate(() => localStorage.getItem('replay.preferencesVersion')))
+        .toBe('1');
+      await button(page, 'Compare').click();
+      await button(page, 'Open second replay').click();
+      await page.getByLabel('Use each skin’s cursor and trail').check();
+      await page.reload();
+      await button(page, 'Open replay').click();
+      await button(page, 'Compare').click();
+      await button(page, 'Open second replay').click();
+      await expect(page.getByLabel('Use each skin’s cursor and trail')).toBeChecked();
+      expect(
+        await page.evaluate(() =>
+          ['slotColor.A', 'slotColor.B', 'music', 'studio.dim'].map((k) =>
+            JSON.parse(localStorage.getItem('replay.' + k)!),
+          ),
+        ),
+      ).toEqual(['#ffee44', '#ff2233', 0.42, 0.7]);
+    },
+  );
+}

@@ -1,4 +1,4 @@
-export type ReplayMarker = { time: number; kind: 'miss' | 'break'; name: string };
+export type ReplayMarker = { time: number; kind: 'miss' | 'break'; name: string; color?: string };
 
 // Group close events by type so a miss can't cover a break on short tracks.
 export function groupMarkers(markers: ReplayMarker[], duration: number, width: number) {

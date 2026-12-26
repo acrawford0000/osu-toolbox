@@ -1,119 +1,166 @@
 import { recording } from './replay-recording';
 import { test, expect, type Page } from '@playwright/test';
 
-async function install(page: Page) {
-  await page.addInitScript((data) => {
-    Object.defineProperty(navigator, 'userAgent', { value: 'Windows' });
-    const requests: string[] = [];
-    let failure = true;
-    let firstGrant = true;
-    Object.assign(window, {
-      isTauri: true,
-      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
-      requests,
-      __TAURI_INTERNALS__: {
-        transformCallback: () => 1,
-        unregisterCallback: () => {},
-        invoke: async (name: string, args: Record<string, string | number>) => {
-          if (name.startsWith('downloader_') || name === 'viewer_online')
-            requests.push(name + ' ' + JSON.stringify(args));
-          switch (name) {
-            case 'downloader_scores': {
-              const { username, mode, category, offset } = args;
-              if (username === 'missing') throw 'Player not found';
-              if (category === 'pinned' && failure) {
-                failure = false;
-                throw 'Connection lost';
-              }
-              const names = [
-                'Glass Horizon',
-                'Amber Lights',
-                'Signal Bloom',
-                'After the Rain',
-                'Paper Moons',
-                'Orbit Shift',
-                'In Transit',
-                'Violet Hour',
-                'Cloud Atlas',
-              ];
-              const scores = Array.from({ length: category === 'best' ? 100 : 3 }, (_, i) => {
-                const n = Number(offset) + i;
+async function install(
+  page: Page,
+  scenario: 'normal' | 'stable' | 'lazer' | 'partial' | 'offline' | 'disconnected' = 'normal',
+) {
+  await page.addInitScript(
+    ({ data, scenario }) => {
+      Object.defineProperty(navigator, 'userAgent', { value: 'Windows' });
+      const requests: string[] = [];
+      let failure = true;
+      let firstGrant = scenario === 'normal';
+      Object.assign(window, {
+        isTauri: true,
+        __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
+        requests,
+        __TAURI_INTERNALS__: {
+          transformCallback: () => 1,
+          unregisterCallback: () => {},
+          invoke: async (name: string, args: Record<string, string | number>) => {
+            if (name.startsWith('downloader_') || name === 'viewer_online')
+              requests.push(name + ' ' + JSON.stringify(args));
+            switch (name) {
+              case 'downloader_scores': {
+                const { username, mode, category, offset } = args;
+                if (username === 'missing') throw 'Player not found';
+                if (category === 'pinned' && failure) {
+                  failure = false;
+                  throw 'Connection lost';
+                }
+                const names = [
+                  'Glass Horizon',
+                  'Amber Lights',
+                  'Signal Bloom',
+                  'After the Rain',
+                  'Paper Moons',
+                  'Orbit Shift',
+                  'In Transit',
+                  'Violet Hour',
+                  'Cloud Atlas',
+                ];
+                const scores = Array.from({ length: category === 'best' ? 100 : 3 }, (_, i) => {
+                  const n = Number(offset) + i;
+                  return {
+                    id: String(875000000 + n),
+                    beatmapsetId: null,
+                    beatmapId: 1200 + n,
+                    checksum: 'a'.repeat(32),
+                    title: names[n] ?? 'Track ' + (n + 1),
+                    artist: ['Anzu', 'Kite', 'Mika', 'Somni'][n] ?? 'Melo',
+                    version: ['Prism', 'Extra', 'Barrage', 'Insane'][n] ?? 'Nightfall',
+                    rank: 'S',
+                    accuracy: 0.9962 - i / 1000,
+                    pp: 542 - n,
+                    score: 985310,
+                    combo: 1482,
+                    misses: 0,
+                    stars: 6.81,
+                    endedAt: '2025-09-01T09:35:00Z',
+                    hasReplay: n % 17 !== 3,
+                    mods: i === 0 ? ['HD', 'DT'] : ['HR'],
+                  };
+                });
                 return {
-                  id: String(875000000 + n),
-                  beatmapsetId: null,
-                  beatmapId: 1200 + n,
-                  checksum: 'a'.repeat(32),
-                  title: names[n] ?? 'Track ' + (n + 1),
-                  artist: ['Anzu', 'Kite', 'Mika', 'Somni'][n] ?? 'Melo',
-                  version: ['Prism', 'Extra', 'Barrage', 'Insane'][n] ?? 'Nightfall',
-                  rank: 'S',
-                  accuracy: 0.9962 - i / 1000,
-                  pp: 542 - n,
-                  score: 985310,
-                  combo: 1482,
-                  misses: 0,
-                  stars: 6.81,
-                  endedAt: '2025-09-01T09:35:00Z',
-                  hasReplay: n % 17 !== 3,
-                  mods: i === 0 ? ['HD', 'DT'] : ['HR'],
+                  scores,
+                  player: { username, id: 125 },
+                  nextOffset: category === 'best' && offset === 0 ? 100 : null,
                 };
-              });
-              return {
-                scores,
-                player: { username, id: 125 },
-                nextOffset: category === 'best' && offset === 0 ? 100 : null,
-              };
-            }
-            case 'downloader_map':
-              return {
-                rating:
-                  args.scoreId === '875000001'
-                    ? {
-                        stars: 7.2,
-                        mode: 0,
-                        mods: 16,
-                        rate: 1,
-                        base: { mode: 0, cs: 4, ar: 9, od: 7, hp: 5 },
-                      }
-                    : null,
-              };
-            case 'downloader_folder':
-              return { token: 'testGrant', name: 'Replays' };
-            case 'downloader_save':
-              return 'score-' + args.id + '.osr';
-            case 'viewer_online':
-              return data;
-            case 'viewer_installed_skins':
-              return [];
-            case 'score_sources':
-              return [
-                { kind: 'stable', path: 'Test installation', available: true, id: 'game1' },
-                { kind: 'lazer', path: 'Test lazer', available: true, id: 'game2' },
-              ];
-            case 'downloader_authorize':
-              if (firstGrant) {
-                firstGrant = false;
-                return null;
               }
-              return args.target === 'game1' && args.secondary === 'game2' ? 'nativeGrant' : null;
-            case 'downloader_import':
-              if (args.target !== 'nativeGrant') throw 'Invalid destination';
-              return { message: 'Installed in stable', failed: false, pending: false, ready: true };
-            case 'score_storage':
-              return { ready: false, choices: [] };
-            case 'score_progress':
-              return { scan: { phase: 'idle' }, calculation: { running: false, updates: [] } };
-            case 'update_startup':
-              return { enabled: false, installed: false, mode: 'manual', configured: false };
-            case 'window_fullscreen':
-              return false;
-            default:
-              return null;
-          }
+              case 'downloader_map':
+                return {
+                  rating:
+                    args.scoreId === '875000001'
+                      ? {
+                          stars: 7.2,
+                          mode: 0,
+                          mods: 16,
+                          rate: 1,
+                          base: { mode: 0, cs: 4, ar: 9, od: 7, hp: 5 },
+                        }
+                      : null,
+                };
+              case 'downloader_folder':
+                return { token: 'testGrant', name: 'Replays' };
+              case 'downloader_save':
+                return 'score-' + args.id + '.osr';
+              case 'viewer_online':
+                return data;
+              case 'viewer_installed_skins':
+                return [];
+              case 'score_sources':
+                if (scenario === 'disconnected')
+                  return [{ kind: 'lazer', path: 'Offline drive', available: false, id: 'game2' }];
+                if (scenario === 'stable' || scenario === 'lazer')
+                  return [
+                    {
+                      kind: scenario,
+                      path: 'Single installation',
+                      available: true,
+                      id: scenario === 'stable' ? 'game1' : 'game2',
+                    },
+                  ];
+                return [
+                  {
+                    kind: 'stable',
+                    path: 'Test installation',
+                    available: scenario !== 'offline',
+                    id: 'game1',
+                  },
+                  { kind: 'stable', path: 'Old archive', available: true, id: 'archive' },
+                  { kind: 'lazer', path: 'Test lazer', available: true, id: 'game2' },
+                ];
+              case 'downloader_authorize':
+                if (firstGrant) {
+                  firstGrant = false;
+                  return null;
+                }
+                if (args.target === 'game1' && (!args.secondary || args.secondary === 'game2'))
+                  return 'nativeGrant';
+                if (args.target === 'game2' && !args.secondary) return 'lazerGrant';
+                throw 'Unexpected installation';
+              case 'downloader_import':
+                if (args.target === 'lazerGrant')
+                  return {
+                    message: 'Installed in lazer',
+                    failed: false,
+                    pending: false,
+                    ready: true,
+                  };
+                if (args.target !== 'nativeGrant') throw 'Invalid destination';
+                if (scenario === 'partial')
+                  return {
+                    message: 'Installed in stable · lazer: mapset not confirmed',
+                    failed: true,
+                    partial: true,
+                    retry: 'lazer',
+                    pending: false,
+                    ready: true,
+                  };
+                return {
+                  message: 'Installed in stable',
+                  failed: false,
+                  pending: false,
+                  ready: true,
+                };
+              case 'score_storage':
+                return { ready: false, choices: [] };
+              case 'score_progress':
+                return { scan: { phase: 'idle' }, calculation: { running: false, updates: [] } };
+              case 'update_startup':
+                return { enabled: false, installed: false, mode: 'manual', configured: false };
+              case 'window_fullscreen':
+                return false;
+              default:
+                return null;
+            }
+          },
         },
-      },
-    });
-  }, recording());
+      });
+    },
+    { data: recording(), scenario },
+  );
 }
 for (const host of ['standalone', 'toolbox']) {
   test(host + ' downloads, retains selection and opens a score by URL', async ({ page }) => {
@@ -159,6 +206,19 @@ for (const host of ['standalone', 'toolbox']) {
     // Export and installation share the same six-second online throttle.
     await expect(page.getByText(/1 saved/)).toBeVisible({ timeout: 12000 });
     await button('Save & watch').click();
+    await expect(page.getByLabel('Game installation')).toHaveValue('game1');
+    await expect(page.getByText(/Test installation.*scores.db/)).toBeVisible();
+    await page.getByLabel('Game installation').selectOption('both');
+    await button('Import 1 into game').click();
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          (window as unknown as { requests: string[] }).requests
+            .filter((r) => r.startsWith('downloader_authorize'))
+            .at(-1),
+        ),
+      )
+      .toContain('"secondary":"game2"');
     await expect
       .poll(
         () => page.evaluate(() => (window as unknown as { requests: string[] }).requests.join(' ')),
@@ -188,4 +248,59 @@ for (const host of ['standalone', 'toolbox']) {
     );
     expect(errors).toEqual([]);
   });
+}
+
+for (const host of ['standalone', 'toolbox']) {
+  for (const scenario of ['stable', 'lazer', 'partial', 'offline', 'disconnected'] as const) {
+    test(host + ' destination and retry · ' + scenario, async ({ page }) => {
+      await install(page, scenario);
+      await page.goto(host === 'standalone' ? 'http://127.0.0.1:4427' : 'http://127.0.0.1:4420');
+      if (host === 'toolbox')
+        await page.getByRole('link', { name: 'Open Score Downloader' }).click();
+      const player = page.getByRole('searchbox', { name: 'Player name' });
+      await player.fill('NoriSky');
+      await player.press('Enter');
+      const button = (name: string) => page.getByRole('button', { name, exact: true });
+      const grants = () =>
+        page.evaluate(() =>
+          (window as unknown as { requests: string[] }).requests
+            .filter((r) => r.startsWith('downloader_authorize'))
+            .map((r) => JSON.parse(r.slice(r.indexOf('{')))),
+        );
+      await button('Import into game').click();
+      if (scenario === 'disconnected') {
+        await expect(page.getByText(/Your game installation is unavailable/i)).toBeVisible();
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        expect(await grants()).toEqual([]);
+        return;
+      }
+      if (scenario === 'offline') {
+        await expect(page.getByText(/first stable installation is unavailable/i)).toBeVisible();
+        await expect(page.getByLabel('Game installation')).toHaveValue('game2');
+        await expect(page.getByRole('option', { name: /archive/i })).toHaveCount(0);
+        await page.keyboard.press('Escape');
+        expect(await grants()).toEqual([]);
+        return;
+      }
+      if (scenario === 'partial') {
+        const select = page.getByLabel('Game installation');
+        await expect(select).toHaveValue('game1');
+        await select.selectOption('both');
+        await button('Import 1 into game').click();
+        await expect(page.getByText(/1 partial/)).toBeVisible();
+        await button('Retry failed').click();
+        await expect(page.getByText(/1 saved/)).toBeVisible({ timeout: 12000 });
+        expect(await grants()).toEqual([
+          { target: 'game1', secondary: 'game2', count: 1 },
+          { target: 'game2', count: 1 },
+        ]);
+      } else {
+        await expect(page.getByText(/1 saved/)).toBeVisible();
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        expect(await grants()).toEqual([
+          { target: scenario === 'stable' ? 'game1' : 'game2', count: 1 },
+        ]);
+      }
+    });
+  }
 }
