@@ -210,10 +210,7 @@ async function playback({ plays, targets, count }) {
   };
 }
 
-export async function gridMetrics(environment, forceSynthetic) {
-  const { plays, targets } = workload(forceSynthetic);
-  environment.fixture = createHash('sha256').update(JSON.stringify(plays)).digest('hex');
-  environment.targets = targets;
+export async function viewerBrowser(environment) {
   const built = await build({
     root: resolve('apps/desktop/replay-viewer'),
     logLevel: 'error',
@@ -227,31 +224,42 @@ export async function gridMetrics(environment, forceSynthetic) {
     args: ['--enable-gpu', '--disable-background-timer-throttling'],
   });
   environment.browser = browser.version();
+  async function open(viewport) {
+    const page = await browser.newPage({ viewport, serviceWorkers: 'block' });
+    await page.route('**/*', (route) => {
+      const url = new URL(route.request().url());
+      const body = assets.get(url.pathname === '/' ? '/index.html' : url.pathname);
+      if (url.origin !== 'http://localhost' || body == null) return route.abort();
+      const contentType = url.pathname.endsWith('.js')
+        ? 'text/javascript'
+        : url.pathname.endsWith('.css')
+          ? 'text/css'
+          : url.pathname === '/'
+            ? 'text/html'
+            : 'application/octet-stream';
+      return route.fulfill({
+        body: typeof body === 'string' ? body : Buffer.from(body),
+        contentType,
+      });
+    });
+    return page;
+  }
+  return { browser, open };
+}
+
+export async function gridMetrics(environment, forceSynthetic) {
+  const { plays, targets } = workload(forceSynthetic);
+  environment.fixture = createHash('sha256').update(JSON.stringify(plays)).digest('hex');
+  environment.targets = targets;
+  const { browser, open } = await viewerBrowser(environment);
   const samples = {},
     csv = ['tiles,target_ms,trial,tile,width,height,updates_per_s,p95_ms,worst_ms,gaps_over_33ms'];
   try {
     for (const count of [1, 4]) {
       const scene = count === 1 ? 'solo' : 'grid';
-      const page = await browser.newPage({
-        viewport: count === 1 ? { width: 1124, height: 632 } : { width: 1920, height: 1080 },
-        serviceWorkers: 'block',
-      });
-      await page.route('**/*', (route) => {
-        const url = new URL(route.request().url());
-        const body = assets.get(url.pathname === '/' ? '/index.html' : url.pathname);
-        if (url.origin !== 'http://localhost' || body == null) return route.abort();
-        const contentType = url.pathname.endsWith('.js')
-          ? 'text/javascript'
-          : url.pathname.endsWith('.css')
-            ? 'text/css'
-            : url.pathname === '/'
-              ? 'text/html'
-              : 'application/octet-stream';
-        return route.fulfill({
-          body: typeof body === 'string' ? body : Buffer.from(body),
-          contentType,
-        });
-      });
+      const page = await open(
+        count === 1 ? { width: 1124, height: 632 } : { width: 1920, height: 1080 },
+      );
       await page.addInitScript(() => {
         localStorage.setItem('replay.grid.inputs.dock', '"float"');
         const channel = new BroadcastChannel('osu-toolbox.preview.' + location.hash.slice(9));

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { main, workDir, git, read } from './work-files.mjs';
 
-const suites = ['replay', 'cards', 'database', 'atlas', 'skins', 'windows', 'grid'];
+const suites = ['replay', 'cards', 'database', 'atlas', 'skins', 'windows', 'grid', 'auto'];
 const cargo = (...args) => execFileSync('cargo', args, { encoding: 'utf8', stdio: 'pipe' });
 export function median(samples) {
   const a = [...samples].sort((x, y) => x - y);
@@ -140,8 +140,8 @@ async function run() {
       synthetic: { type: 'boolean' },
     },
   });
-  if ((values.csv || values.synthetic) && action !== 'grid')
-    throw Error('Use grid --csv or grid --synthetic');
+  if ((values.csv || values.synthetic) && !['grid', 'auto'].includes(action))
+    throw Error('Use --csv or --synthetic with grid or auto');
   const dir = workDir('benchmarks');
   if (action === 'compare') {
     const history = readdirSync(dir)
@@ -189,6 +189,9 @@ async function run() {
   if (action === 'grid') {
     const { gridMetrics } = await import('./grid-metrics.mjs');
     ({ samples, csv } = await gridMetrics(environment, values.synthetic));
+  } else if (action === 'auto') {
+    const { autoMetrics } = await import('./auto-metrics.mjs');
+    ({ samples, csv } = await autoMetrics(environment, values.synthetic));
   } else if (action === 'replay' || action === 'database' || action === 'cards') {
     environment.rust = execFileSync('rustc', ['--version'], { encoding: 'utf8' }).trim();
     samples = action === 'replay' ? replay() : action === 'cards' ? cards() : database();
@@ -197,9 +200,9 @@ async function run() {
     samples = await browserMetrics(action, action === 'windows' ? count : 1, environment);
   }
   const result = { suite: action, commit, date: new Date().toISOString(), environment, samples };
-  if (action === 'grid') {
+  if (action === 'grid' || action === 'auto') {
     console.log('Median of 3 · target ms | updates/s | p95 ms | worst ms | gaps >33 ms');
-    for (const scene of ['solo', 'grid']) {
+    for (const scene of action === 'auto' ? ['auto'] : ['solo', 'grid']) {
       for (const target of environment.targets) {
         const key = scene + '-' + target;
         const columns = ['updates-per-s', 'p95-ms', 'worst-ms', 'gaps-over-33ms'];

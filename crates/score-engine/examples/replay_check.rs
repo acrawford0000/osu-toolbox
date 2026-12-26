@@ -30,6 +30,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let input = serde_json::from_reader(io::stdin().take(16 << 20))?;
             serde_json::to_writer(io::stdout(), &osu_replay::score_curve(&input)?)?;
         }
+        Some("auto") => {
+            // The production beatmap parser enforces an 8 MiB input limit.
+            let mut chart = Vec::new();
+            io::stdin().take((8 << 20) + 1).read_to_end(&mut chart)?;
+            serde_json::to_writer(io::stdout(), &osu_replay::beatmap(&chart)?)?;
+        }
         Some("decode") => {
             let mut input = io::stdin();
             let mut size = [0; 4];

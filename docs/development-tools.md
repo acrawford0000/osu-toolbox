@@ -38,10 +38,14 @@ pnpm benchmark cards
 pnpm benchmark atlas
 pnpm benchmark skins
 pnpm benchmark windows --windows 4
+pnpm benchmark auto --csv
+pnpm benchmark compare auto
 pnpm benchmark grid --csv
 pnpm benchmark compare grid
 pnpm benchmark compare replay
 ```
+
+**Standalone Auto.** `pnpm benchmark auto` runs the actual Replay Viewer search and playback UI in offline Chromium. It measures playfield updates with the input history visible, including the cost of updating the rest of the window. The default map has 4,800 synthetic circles in 1.6 seconds. To check a copied osu!standard map, set `.toolbox-work/benchmarks/auto.local.json` to `{"chart":"stress.osu","targets":[43500,55000,64000]}`. Chart paths are relative to the settings file. Use one to eight window starts in milliseconds with 500 ms of lead-in and 1.5 seconds of objects remaining. Each trial plays the window at 1× with the default skin. Audio and native performance curves are disabled. Results measure canvas updates, not display presentation. Use `--csv` for all three trials or `--synthetic` to ignore local settings.
 
 **Replay grids.** `pnpm benchmark grid` exercises the production linked preview in offline Chromium. It runs solo and four independent workers at 1× with floating inputs, a generated legacy skin and silent playback. Three trials per timestamp measure canvas updates during a 1.94-second window after 500 ms of playback. The summary uses the slowest tile for each metric per trial, then the median across trials. Use `--csv` for individual tiles and pauses. These timings include canvas work and worker delivery. They do not measure monitor presentation or native WebView2 performance.
 
