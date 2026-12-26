@@ -166,7 +166,7 @@ impl Profile {
     /// # Errors
     /// Rejects invalid or stale filters, changed catalogs and storage errors.
     pub fn beatmap_matches(&self, token: &str, q: &AtlasFilter) -> Result<Vec<u8>, Error> {
-        if q.search.len() > 1024 || q.installation.len() > 128 || q.collection.len() > 32 {
+        if q.search.len() > 1024 || q.installation.len() > 128 || q.collection.len() > 64 {
             return Err(Error::Unmanaged);
         }
         let terms: Vec<_> = q.search.split_whitespace().map(str::to_lowercase).collect();
@@ -174,12 +174,27 @@ impl Profile {
             return Err(Error::Unmanaged);
         }
         let db = self.atlas_reader(token)?;
+        let copy = self.copy_filter(&q.collection, None)?;
+        let game = if copy.is_some() {
+            ""
+        } else {
+            q.collection.as_str()
+        };
+        if game.len() > 32 {
+            return Err(Error::Unmanaged);
+        }
+        let members = copy
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|_| Error::Unmanaged)?;
         let mut stmt=db.prepare("SELECT terms,
           (?1='' OR EXISTS(SELECT 1 FROM catalog_members m WHERE m.installation=?1 AND m.title=r.title AND m.hash=r.hash))
           AND (?2='' OR r.hash IN (SELECT lower(hex(hash)) FROM collection_entries WHERE list=?2))
+          AND (?3 IS NULL OR r.hash IN (SELECT value FROM json_each(?3)))
           FROM catalog_revisions r ORDER BY title,hash").map_err(sql)?;
         let mut rows = stmt
-            .query(params![q.installation, q.collection])
+            .query(params![q.installation, game, members])
             .map_err(sql)?;
         let mut result = Vec::new();
         while let Some(row) = rows.next().map_err(sql)? {

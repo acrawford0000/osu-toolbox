@@ -8,6 +8,8 @@ export interface ConnectionState {
   message: string;
 }
 
+export const defaultUsername = () => invoke<string>('default_username');
+
 // Session tokens and saved secrets stay behind the native API boundary.
 export const api = isTauri()
   ? {

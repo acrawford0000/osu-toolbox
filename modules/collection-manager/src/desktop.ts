@@ -53,6 +53,10 @@ export interface Manager {
   page(id: string, revision: string, offset: number): Promise<SourcePage>;
   maps(hashes: string[], source: string): Promise<Difficulty[]>;
   create(id: string, revision: string, name: string): Promise<Copy>;
+  createFromHashes(name: string, hashes: string[]): Promise<Copy>;
+  previewOsdb(): Promise<{ name: string; hashes: string[] }[] | null>;
+  exportOsdb(id: string, version: number): Promise<string | null>;
+  cancelOsdb(): Promise<void>;
   save(id: string, expected: number, name: string, hashes: string[]): Promise<Copy>;
   restore(id: string, expected: number, version: number): Promise<Copy>;
   guard(dirty: boolean): Promise<void>;

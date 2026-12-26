@@ -265,6 +265,39 @@ impl Profile {
         if format!("{:x}", state.finalize()) != revision {
             return Err(damaged());
         }
+        self.insert_copy(
+            name,
+            &page.hashes,
+            Some((page.source, page.origin, id, revision)),
+        )
+    }
+
+    /// Create an independent Toolbox copy, including empty or unresolved collections.
+    ///
+    /// # Errors
+    /// Rejects invalid names, malformed hashes, capacity and storage failures.
+    pub fn create_collection_from_hashes(
+        &self,
+        name: &str,
+        hashes: &[String],
+    ) -> Result<Copy, Error> {
+        if !valid_name(name)
+            || hashes.len() > MAX_ENTRIES as usize
+            || hashes.iter().any(|hash| !valid_id(hash))
+        {
+            return Err(Error::Operation(
+                "Invalid collection name, size or hash".into(),
+            ));
+        }
+        self.insert_copy(name, hashes, None)
+    }
+
+    fn insert_copy(
+        &self,
+        name: &str,
+        hashes: &[String],
+        game: Option<(String, String, &str, &str)>,
+    ) -> Result<Copy, Error> {
         let mut copies = store(self)?;
         let tx = copies
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -275,21 +308,25 @@ impl Profile {
         if count >= MAX_ROWS {
             return Err(Error::Operation("Too many local copies".into()));
         }
-        let key = tx
+        let key: String = tx
             .query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))
             .map_err(sql)?;
+        // Local copies have no installation. Use the fresh identity for both
+        // opaque provenance fields, never a fabricated game reference.
+        let (source, origin, id, revision) =
+            game.unwrap_or_else(|| (String::new(), "Toolbox".into(), &key, &key));
         let info = Version {
-            id: key,
+            id: key.clone(),
             version: 0,
             name: name.to_owned(),
             count: 0,
             saved_at: 0,
-            source: page.source,
-            origin: page.origin,
+            source,
+            origin,
             collection: id.to_owned(),
             revision: revision.to_owned(),
         };
-        let saved = publish(&tx, info, &page.hashes)?;
+        let saved = publish(&tx, info, hashes)?;
         tx.commit().map_err(sql)?;
         Ok(saved)
     }

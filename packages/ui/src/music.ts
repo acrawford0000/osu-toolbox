@@ -16,7 +16,41 @@ export type SongQuery = {
 };
 export type SongPage = { total: number; revision?: string; tracks: Song[] };
 export type MusicFolders = { total: number; available: number };
+export type CopyHead = { id: string; version: number; count: number; name: string; source: string };
+type Snapshot = { version: CopyHead; hashes: string[] };
+export interface CopyLibrary {
+  list(): Promise<CopyHead[]>;
+  read(id: string, version: number): Promise<Snapshot>;
+  maps(hashes: string[], source: string): Promise<{ title: string; difficulty: string }[]>;
+  create(name: string, hashes: string[]): Promise<Snapshot>;
+  save(id: string, expected: number, name: string, hashes: string[]): Promise<Snapshot>;
+}
+
+export function copyKey(head: CopyHead) {
+  return 'copy:' + head.id + ':' + head.version;
+}
+
+export function copyPin(key: string) {
+  const parts = /^copy:([0-9a-f]{32}):([1-9]\d{0,4})$/.exec(key);
+  return parts ? { id: parts[1]!, version: parts[2]! } : undefined;
+}
+
+export function copyOptions(heads: CopyHead[]) {
+  return heads.map((head) => ({
+    value: copyKey(head),
+    label:
+      head.name +
+      ' · v' +
+      head.version +
+      ' · ' +
+      head.count.toLocaleString() +
+      (head.count === 1 ? ' entry · ' : ' entries · ') +
+      head.id.slice(0, 6),
+  }));
+}
+
 export interface MusicLibrary {
+  copies?: CopyLibrary;
   demo?: boolean;
   /** Shared installations, independent of this app's music index. */
   folders?(): Promise<MusicFolders>;

@@ -2,6 +2,8 @@
   import {
     AtlasWorkspace,
     Button,
+    CollectionPicker,
+    copyPin,
     Checkbox,
     ComparisonPanel,
     Dialog,
@@ -96,8 +98,7 @@
       bind:open={filters}
       description="Filters apply to the map and the list."
     >
-      <Select
-        label="Collection"
+      <CollectionPicker
         options={collections}
         bind:value={() => map.filters.collection, (collection) => map.patch({ collection })}
       />
@@ -121,7 +122,8 @@
           size="sm"
           onclick={() => map.patch({ collection: '' })}
         >
-          {collections.find((c) => c.value === map.filters.collection)?.label}<Icon name="X" />
+          {collections.find((c) => c.value === map.filters.collection)?.label ??
+            'Toolbox copy · v' + copyPin(map.filters.collection)?.version}<Icon name="X" />
         </Button>{/if}
       {#if map.filters.tag}<Button
           variant="secondary"

@@ -38,3 +38,7 @@ Display PP and UR at each attempt's current time in the HUD and inspectors. Keep
 
 - [ ] Compare timing, judgements, combo, score, HP and failures for eight client and ruleset combinations including rate changes, seeking and linked windows.
 - [ ] Verify HUD, input and playback on desktop in both hosts. Use synthetic fixtures in repo, no live game writes. Record any missing reference evidence.
+
+## Shared Toolbox copies
+
+The approved incremental collection filter uses the [shared picker](../../packages/ui/src/components/CollectionPicker.svelte) and existing version database. Filter by immutable ID and version, preserve all ordered entries when appending and require a deliberate retry on conflict. See the [app guide](../replay-viewer.md) and both-host cases in [Playwright](../../tests/replay-viewer.spec.ts). Integration should run the native collection_copies and beatmap_atlas tests with the exchange workstream's create-from-hashes API.

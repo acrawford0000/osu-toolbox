@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { awardHistory } from '../modules/medal-browser/src/comparison';
 
 const hosts = {
   toolbox: process.env.MEDAL_TOOLBOX_PORT ?? '4420',
@@ -45,6 +46,8 @@ async function fixture(page: Page, port: string, empty = false) {
   const state = {
     user: empty ? '' : progress.username,
     offline: false,
+    next: progress,
+    saved: new Map([[progress.username, progress]]),
     hasCatalog: !empty,
     calls: [] as string[],
     delay: false,
@@ -72,7 +75,8 @@ async function fixture(page: Page, port: string, empty = false) {
         await new Promise<void>((resolve) => {
           finish = resolve;
         });
-      return args.username === progress.username ? progress : null;
+      if (args.refresh) state.saved.set(String(args.username), state.next);
+      return state.saved.get(String(args.username)) ?? null;
     }
     if (cmd === 'open_medal_reference') {
       expect(args).toEqual({});
@@ -393,3 +397,103 @@ for (const [host, port] of Object.entries(hosts)) {
     },
   );
 }
+
+for (const [host, port] of Object.entries(hosts)) {
+  test(host + ' compares verified accounts and explores new awards offline', async ({ page }) => {
+    const { state } = await fixture(page, port);
+    const refresh = button(page, 'Refresh progress');
+    const newly = button(page, '2 new in catalog');
+    const mode = page.getByLabel('Ruleset', { exact: true });
+    const sort = page.getByLabel('Sort medals');
+    const status = page.getByLabel('Status', { exact: true });
+    const rows = page.getByRole('button', { name: /^Inspect / });
+    const changeName = async (name: string) => {
+      state.user = name;
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect(page.getByText(name, { exact: true })).toBeVisible();
+      await expect(refresh).toBeEnabled();
+    };
+    await expect(page.getByText('184 earned', { exact: true })).toBeVisible();
+    await expect(newly).toHaveCount(0);
+    await changeName('Renamed');
+    await expect(sort).toBeDisabled();
+    await mode.selectOption('osu!mania');
+    await expect(button(page, 'Inspect Starlight')).toBeVisible();
+    await expect(button(page, 'Inspect Star Trail')).toHaveCount(0);
+    state.offline = true;
+    await refresh.click();
+    await expect(page.getByText(/Could not load player progress/)).toBeVisible();
+    state.offline = false;
+    state.next = {
+      ...progress,
+      username: state.user,
+      updated: progress.updated + 1,
+      awards: [
+        ...progress.awards,
+        { id: 2, earned: '2026-12-01T01:00:00+02:00' },
+        { id: 196, earned: '2026-11-30T23:30:00Z' },
+        { id: 400, earned: '2026-11-30T23:40:00Z' },
+      ],
+    };
+    await refresh.click();
+    await expect(page.getByText('1 award is outside this catalog, including 1 new')).toBeVisible();
+    await newly.press('Enter');
+    await expect(newly).toHaveAttribute('aria-pressed', 'true');
+    await expect(mode).toHaveValue('');
+    await expect(rows).toHaveCount(2);
+    await sort.selectOption('newest');
+    await expect(rows.first()).toHaveAttribute('id', 'medal-196');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await capture(page, host + '-new');
+    await button(page, 'Gallery').click();
+    await sort.selectOption('oldest');
+    await expect(rows.first()).toHaveAttribute('id', 'medal-2');
+    await mode.selectOption('osu!');
+    await expect(rows).toHaveCount(2);
+    await mode.selectOption('osu!mania');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toHaveAttribute('id', 'medal-196');
+    await page.setViewportSize({ width: 490, height: 840 });
+    await page.emulateMedia({ colorScheme: 'light' });
+    await capture(page, host + '-new-gallery');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      490,
+    );
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(newly).toHaveAttribute('aria-pressed', 'true');
+    state.offline = true;
+    await refresh.click();
+    await expect(page.getByText(/Showing saved progress/)).toBeVisible();
+    await expect(newly).toHaveAttribute('aria-pressed', 'true');
+    state.offline = false;
+    await refresh.click();
+    await expect(page.getByText(/No newly earned medals/)).toBeVisible();
+    await expect(status).toHaveValue('');
+    await button(page, 'Reset filters').click();
+    await expect(sort).toHaveValue('');
+    await expect(mode).toHaveValue('');
+    await changeName('Other');
+    state.next = {
+      ...progress,
+      id: 202,
+      username: 'Other',
+      awards: [{ id: 6, earned: '2026-11-01T00:00:00Z' }],
+    };
+    await refresh.click();
+    await expect(page.getByText('1 earned', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /newly earned|new in catalog/i })).toHaveCount(0);
+    for (const order of ['oldest', 'newest']) {
+      await sort.selectOption(order);
+      await expect(rows.first()).toHaveAttribute('id', 'medal-6');
+      await expect(rows.nth(1)).toHaveAttribute('id', 'medal-1');
+    }
+  });
+}
+
+test('a partial snapshot under a new name cannot reannounce known awards', () => {
+  const compare = awardHistory();
+  expect(compare(progress, false)).toBeNull();
+  const renamed = { ...progress, username: 'Renamed', updated: progress.updated + 1 };
+  expect(compare({ ...renamed, awards: progress.awards.slice(1) }, true)).toBeNull();
+  expect(compare(renamed, true)).toEqual(new Set());
+});

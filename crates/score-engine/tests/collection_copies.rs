@@ -77,6 +77,14 @@ fn collection_copy_preserves_occurrences_across_hosts_restart_and_offline_restor
         peer.collection_copies()?,
         std::slice::from_ref(&first.version)
     );
+    let pin = format!("copy:{id}:1");
+    let original_members = peer.collection_members(&entry.id, &entry.revision)?;
+    assert_eq!(peer.collection_members(&pin, "1")?, original_members);
+    assert!(peer.collection_members(&pin, "2").is_err());
+    assert!(
+        peer.collection_members(&format!("copy:{id}:01"), "01")
+            .is_err()
+    );
     let mut edited = hashes.clone();
     edited[1..].rotate_right(1);
     edited.push("ef".repeat(16));
@@ -110,6 +118,7 @@ fn collection_copy_preserves_occurrences_across_hosts_restart_and_offline_restor
     drop(profile);
     drop(peer);
     let restarted = Profile::open_shared(&tmp.path().join("third"), &shared)?;
+    assert_eq!(restarted.collection_members(&pin, "1")?, original_members);
     assert_eq!(restarted.collection_copy(id, 2)?, second);
     assert_eq!(restarted.collection_history(id)?.len(), 2);
     let restored = restarted.restore_collection_copy(id, 2, 1)?;
@@ -141,6 +150,11 @@ fn corruption_and_failed_publication_cannot_advance_a_copy() -> Test {
     let first = profile.create_collection_copy(&entry.id, &entry.revision, "Copy")?;
     let id = &first.version.id;
     let second = profile.save_collection_copy(id, 1, "Cleared", &[])?;
+    assert!(
+        profile
+            .collection_members(&format!("copy:{id}:2"), "2")?
+            .is_empty()
+    );
     let db = rusqlite::Connection::open(shared.join("collection-copies-v1.sqlite"))?;
     db.execute_batch(
         "CREATE TRIGGER simulate_disk_failure BEFORE UPDATE ON heads

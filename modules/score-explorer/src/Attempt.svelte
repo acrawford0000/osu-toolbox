@@ -3,6 +3,7 @@
   import {
     BeatmapStats,
     Button,
+    CopyAction,
     Icon,
     Layout,
     LabelValue as Text,
@@ -168,6 +169,10 @@
 <Layout kind="inset">
   <Layout kind="between">
     <Layout kind="row">
+      {#if !view.sample}<CopyAction
+          hash={s.mapHash ?? ''}
+          label={s.title + ' [' + s.difficulty + ']'}
+        />{/if}
       {#if view.desktop || view.sample}
         <Button size="sm" onclick={playSong} disabled={pending}>
           <Icon name={playing ? 'Pause' : 'Play'} />{pending

@@ -13,7 +13,7 @@
     Table,
   } from '@osu-toolbox/ui';
   import type { Pictures } from './pictures';
-  import type { Medal, Progress } from './types';
+  import type { Medal, Progress, OpenNearby } from './types';
 
   let {
     rows,
@@ -23,6 +23,7 @@
     select,
     progress,
     openReference,
+    openNearby,
     pagination,
   }: {
     rows: Medal[];
@@ -32,6 +33,7 @@
     select: (id: number | null) => void;
     progress: Progress | null;
     openReference: () => void;
+    openNearby?: OpenNearby;
     pagination?: Snippet;
   } = $props();
 
@@ -140,8 +142,24 @@
   </Layout>
 {/snippet}
 
-{#snippet reference()}
+{#snippet reference(medal: Medal)}
   <Layout kind="tight">
+    {#if openNearby && progress && earned.has(medal.id)}
+      {@const date = earned.get(medal.id)}
+      {#if date && /(?:Z|[+-]\d\d:\d\d)$/i.test(date) && Number.isFinite(Date.parse(date)) && Number.isSafeInteger(progress.id) && progress.id > 1}
+        {@const award = {
+          medal: medal.name,
+          username: progress.username,
+          playerId: progress.id,
+          earned: date,
+        }}
+        <Button onclick={() => openNearby?.(award)}>
+          View nearby plays <Icon name="ArrowRight" />
+        </Button>
+      {:else}
+        <LabelValue tone="muted">Refresh progress to check the account and award time.</LabelValue>
+      {/if}
+    {/if}
     <Button variant="outline" onclick={() => openReference()} aria-describedby="medal-spoilers">
       Open Osekai Inex <Icon name="ExternalLink" size={14} />
     </Button>
@@ -173,7 +191,7 @@
       <Layout kind="center">{@render status(current.id)}</Layout>
       {@render facts(current)}
       {@render requirement(current)}
-      {@render reference()}
+      {@render reference(current)}
     </Layout>
   {/if}
 {/snippet}
@@ -260,7 +278,7 @@
                           {@render art(medal, 68)}{@render requirement(medal)}
                         </Layout>
                       </Layout>
-                      {@render reference()}
+                      {@render reference(medal)}
                     </Layout>
                   </Table.Cell>
                 </Table.Row>

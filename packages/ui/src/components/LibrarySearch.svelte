@@ -3,6 +3,7 @@
   import { collectionChoices, type CollectionInfo } from '../music';
   import Layout from './Layout.svelte';
   import SearchField from './SearchField.svelte';
+  import CollectionPicker from './CollectionPicker.svelte';
   import Select from './Select.svelte';
 
   let {
@@ -11,6 +12,7 @@
     value = $bindable(''),
     ref = $bindable(null),
     collections,
+    copies = false,
     collection = $bindable(''),
     all = 'All collections',
     quick = false,
@@ -24,6 +26,7 @@
     ref?: HTMLInputElement | null;
     collection?: string;
     collections?: CollectionInfo[];
+    copies?: boolean;
     all?: string;
     quick?: boolean;
     disabled?: boolean;
@@ -51,7 +54,8 @@
   <SearchField {label} {placeholder} {disabled} {quick} bind:ref bind:value />
 {/snippet}
 {#snippet collectionPicker()}
-  <Select label="Collection" {options} {disabled} bind:value={collection} />
+  {#if copies}<CollectionPicker {options} {disabled} bind:value={collection} />
+  {:else}<Select label="Collection" {options} {disabled} bind:value={collection} />{/if}
 {/snippet}
 {#if additional}
   <div class="@container grid min-w-0 grid-cols-1 gap-3 rounded-[0.875rem] border bg-card p-4">

@@ -348,6 +348,38 @@ export class ScoreStore {
     );
   }
 
+  // Display groups can combine different accounts. Match the local account assignment only.
+  nearby(playerId: number, from: number, to: number, page: number) {
+    if (
+      !Number.isSafeInteger(playerId) ||
+      playerId <= 1 ||
+      !Number.isFinite(from) ||
+      !Number.isFinite(to) ||
+      from > to
+    )
+      throw new Error('Invalid account or time range.');
+    const matches: { score: Score; time: number }[] = [];
+    let known = false;
+    for (const score of this.scores) {
+      if (score.playerId !== playerId) continue;
+      known = true;
+      if (!/(?:Z|[+-]\d\d:\d\d)$/i.test(score.date)) continue;
+      const time = Date.parse(score.date);
+      if (time >= from && time <= to) matches.push({ score, time });
+    }
+    matches.sort((a, b) => b.time - a.time);
+    const size = 12;
+    const total = matches.length;
+    page = clampPage(page, total, size);
+    return {
+      known,
+      total,
+      page,
+      size,
+      rows: matches.slice(page * size, (page + 1) * size).map(({ score }) => score),
+    };
+  }
+
   lookup(ids: string[]) {
     return ids.flatMap((id) => {
       const index = this.positions.get(id);

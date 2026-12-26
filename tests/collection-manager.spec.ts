@@ -79,6 +79,9 @@ async function open(page: Page, host: keyof typeof hosts, hashes = saved) {
       };
       const readHistory = (): Copy[] =>
         JSON.parse(sessionStorage.history || JSON.stringify([first]));
+      window.addEventListener('toolbox-copies-changed', () => {
+        sessionStorage.changes = String(Number(sessionStorage.changes || 0) + 1);
+      });
       // Use a silent, unsigned 8-bit PCM stream to exercise the real shared player.
       function silence() {
         const bytes = new Uint8Array(44 + 8000 * 180).fill(128, 44);
@@ -246,6 +249,37 @@ async function open(page: Page, host: keyof typeof hosts, hashes = saved) {
                     }
                     sessionStorage.dirty = String(r.dirty);
                     return;
+                  case 'exportOsdb':
+                    sessionStorage.exported = JSON.stringify([r.id, r.version]);
+                    return 'collection-test.osdb';
+                  case 'previewOsdb':
+                    if (sessionStorage.waitForCancel) {
+                      while (sessionStorage.waitForCancel)
+                        await new Promise((resolve) => setTimeout(resolve, 10));
+                      return null;
+                    }
+                    if (sessionStorage.corrupt) throw Error('Damaged .osdb file.');
+                    return [
+                      { name: 'Night drive', hashes: saved },
+                      { name: 'Night drive', hashes: [] },
+                    ];
+                  case 'cancelOsdb':
+                    sessionStorage.removeItem('waitForCancel');
+                    return;
+                  case 'createFromHashes':
+                    if (sessionStorage.failSave) throw Error('Check free space.');
+                    sessionStorage.imported = JSON.stringify(r);
+                    return {
+                      version: {
+                        ...first.version,
+                        id: 'portable',
+                        name: r.name,
+                        count: r.hashes.length,
+                        origin: 'Toolbox',
+                        source: '',
+                      },
+                      hashes: r.hashes,
+                    };
                   case 'maps':
                     if (sessionStorage.reappeared && r.hashes.includes(sessionStorage.reappeared)) {
                       maps.push({
@@ -257,10 +291,14 @@ async function open(page: Page, host: keyof typeof hosts, hashes = saved) {
                     }
                     return maps.filter((m) => r.hashes.includes(m.revision));
                   case 'list':
-                    return [current.version];
+                    if (sessionStorage.noCopies) return [];
+                    return sessionStorage.extra
+                      ? [current.version, JSON.parse(sessionStorage.extra).version]
+                      : [current.version];
                   case 'history':
                     return versions.map((c) => c.version);
                   case 'read':
+                    if (r.id === 'extra') return JSON.parse(sessionStorage.extra);
                     return versions.find((c) => c.version.version === r.version);
                   case 'page':
                   case 'create':
@@ -324,6 +362,76 @@ async function capture(page: Page, host: string, name: string) {
     animations: 'disabled',
   });
 }
+
+test('toolbox · return to new copies and keep edits when another app saves', async ({ page }) => {
+  await open(page, 'toolbox');
+  const leave = page.getByRole('link', { name: 'Back to Toolbox' });
+  const enter = page.getByRole('link', { name: 'Open Collection Manager' });
+  const extra = page.getByRole('button', { name: /^Warmup/ });
+  await leave.click();
+  await page.evaluate(
+    ({ saved, kite }) => {
+      const version = {
+        id: 'night',
+        version: 2,
+        name: 'Night drive',
+        count: 7,
+        savedAt: Date.now(),
+        origin: 'Toolbox',
+        source: '',
+        collection: '',
+        revision: '',
+      };
+      sessionStorage.history = JSON.stringify([{ version, hashes: [...saved, kite] }]);
+      sessionStorage.extra = JSON.stringify({
+        version: { ...version, id: 'extra', name: 'Warmup', version: 1, count: 1 },
+        hashes: [kite],
+      });
+    },
+    { saved, kite },
+  );
+  await enter.click();
+  await expect(extra).toBeVisible();
+  await expect(button(page, 'Select 7 · Kitefall')).toBeVisible();
+  await button(page, 'Select 7 · Kitefall').click();
+  await button(page, 'Remove').click();
+  await expect.poll(() => guard(page)).toBe('true');
+  await leave.click();
+  await page.evaluate(
+    ({ edited }) => {
+      const [current] = JSON.parse(sessionStorage.history) as Copy[];
+      sessionStorage.history = JSON.stringify([
+        { version: { ...current!.version, version: 3 }, hashes: edited },
+        current,
+      ]);
+    },
+    { edited },
+  );
+  await enter.click();
+  await expect(page.getByText(/Version 3 is available/)).toBeVisible();
+  await expect(button(page, 'Select 7 · Kitefall')).toHaveCount(0);
+  await extra.click();
+  await expect(button(page, 'Select 1 · Kitefall')).toBeVisible();
+  await page.getByRole('button', { name: /^Night drive/ }).click();
+  await expect(button(page, 'Undo')).toBeEnabled();
+  await button(page, 'Discard and reload…').click();
+  await button(page, 'Discard changes').click();
+  await expect(button(page, 'Select 7 · Kitefall')).toBeVisible();
+  await expect.poll(() => guard(page)).toBe('false');
+  await expect(page.getByText(/Version 3 is available/)).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.changes)).toBeUndefined();
+  await page.evaluate(() => {
+    sessionStorage.removeItem('extra');
+    window.dispatchEvent(new Event('toolbox-copies-changed'));
+  });
+  await expect(extra).toHaveCount(0);
+  await page.evaluate(() => {
+    sessionStorage.noCopies = 'yes';
+    window.dispatchEvent(new Event('focus'));
+  });
+  await expect(page.getByText('This copy is no longer available.')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Night drive/ })).toHaveCount(0);
+});
 
 for (const host of ['toolbox', 'standalone'] as const) {
   test(
@@ -417,6 +525,102 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await expect(button(page, 'Select 3 · Found again')).toBeVisible();
     await expect(button(page, 'Undo')).toBeDisabled();
     await expect(button(page, 'Collapse Paper Planets')).toBeVisible();
+  });
+  test(host + ' · first backup can create an empty copy', async ({ page }) => {
+    await open(page, host);
+    await page.evaluate(() => {
+      sessionStorage.noCopies = 'yes';
+      sessionStorage.corrupt = 'yes';
+    });
+    await page.reload();
+    await button(page, 'Backups & restore').click();
+    await button(page, 'Import .osdb').click();
+    await button(page, 'Dismiss').click();
+    await page.evaluate(() => sessionStorage.removeItem('corrupt'));
+    await button(page, 'Import .osdb').click();
+    await button(page, 'Collection in backup').click();
+    await page.getByRole('button', { name: /2 · Night drive/ }).click();
+    await expect(page.getByText('This collection has no entries.')).toBeVisible();
+    await button(page, 'Create new Toolbox copy').click();
+    await expect(page.getByText(/New Toolbox copy created/)).toBeVisible();
+    expect(await page.evaluate(() => sessionStorage.changes)).toBe('1');
+    expect(await page.evaluate(() => JSON.parse(sessionStorage.imported).hashes)).toEqual([]);
+  });
+  test(host + ' · portable backups preserve ordered occurrences', async ({ page }) => {
+    await open(page, host);
+    await page.emulateMedia({ colorScheme: host === 'standalone' ? 'dark' : 'light' });
+    await button(page, 'Select 6 · Blue Hour').click();
+    await button(page, 'Remove').click();
+    await button(page, 'Save local copy').click();
+    await button(page, 'Copy history').click();
+    const exportOld = button(page, 'Export .osdb · Version 1');
+    await exportOld.press('Enter');
+    await expect(page.getByRole('dialog')).toContainText('6 MD5 hashes');
+    await expect(page.getByRole('dialog')).toContainText('remove repeats');
+    await capture(page, host, 'export');
+    await page.keyboard.press('Escape');
+    await expect(exportOld).toBeFocused();
+    expect(await page.evaluate(() => sessionStorage.exported)).toBeUndefined();
+    await page.setViewportSize({ width: 510, height: 780 });
+    await exportOld.click();
+    await expect(button(page, 'Choose folder')).toBeInViewport();
+    await capture(page, host, 'export-compact');
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await button(page, 'Choose folder').click();
+    await expect(page.getByText(/Backup saved as/)).toBeVisible();
+    expect(await page.evaluate(() => JSON.parse(sessionStorage.exported))).toEqual(['night', 1]);
+    const pick = button(page, 'Import .osdb');
+    await page.evaluate(() => {
+      sessionStorage.waitForCancel = 'yes';
+    });
+    await pick.click();
+    await button(page, 'Cancel').click();
+    await expect(pick).toBeEnabled();
+    await page.evaluate(() => {
+      sessionStorage.corrupt = 'yes';
+    });
+    await pick.click();
+    await expect(page.getByText('Damaged .osdb file.')).toBeVisible();
+    await page.evaluate(() => sessionStorage.removeItem('corrupt'));
+    await pick.press('Enter');
+    const field = page.getByLabel('New copy name');
+    await expect(field).toBeFocused();
+    await expect(
+      page.getByText('6 entries · 1 repeat · 1 unresolved', { exact: true }),
+    ).toBeVisible();
+    await capture(page, host, 'import');
+    await button(page, 'Collection in backup').click();
+    await page.getByRole('button', { name: /2 · Night drive/ }).click();
+    await expect(page.getByText('This collection has no entries.')).toBeVisible();
+    await button(page, 'Cancel import').click();
+    await expect(pick).toBeFocused();
+    expect(await page.evaluate(() => sessionStorage.imported)).toBeUndefined();
+    await page.setViewportSize({ width: 510, height: 780 });
+    await pick.click();
+    await expect(field).toBeFocused();
+    await capture(page, host, 'import-compact');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      510,
+    );
+    const create = button(page, 'Create new Toolbox copy');
+    await field.fill(' ');
+    await expect(create).toBeDisabled();
+    await field.fill('Night drive');
+    await page.evaluate(() => {
+      sessionStorage.failSave = 'yes';
+    });
+    await create.click();
+    await expect(page.getByText('Check free space.')).toBeVisible();
+    await expect(field).toHaveValue('Night drive');
+    await page.evaluate(() => sessionStorage.removeItem('failSave'));
+    await create.click();
+    await expect(page.getByText(/New Toolbox copy created/)).toBeVisible();
+    expect(await page.evaluate(() => JSON.parse(sessionStorage.imported))).toEqual({
+      op: 'createFromHashes',
+      name: 'Night drive',
+      hashes: saved,
+    });
+    await expect(button(page, 'Select 6 · Blue Hour')).toBeVisible();
   });
   test(host + ' · collect, play, preview and recover exact revisions', async ({ page }) => {
     await open(page, host);
@@ -560,6 +764,7 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await page.evaluate(() => sessionStorage.removeItem('failSave'));
     await save.click();
     await expect.poll(versions).toEqual([edited, saved]);
+    expect(await page.evaluate(() => sessionStorage.changes)).toBe('1');
     await expect.poll(() => guard(page)).toBe('false');
     await page.reload();
     await expect(select(7, 'Kitefall')).toBeVisible();
@@ -574,6 +779,7 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await button(page, 'Preview version 1').click();
     await restore.click();
     await expect.poll(versions).toEqual([saved, edited, saved]);
+    await expect.poll(() => page.evaluate(() => sessionStorage.changes)).toBe('2');
     await expect(select(6, 'Blue Hour')).toBeVisible();
     await button(page, 'Copy history').click();
     await button(page, 'Preview version 2').click();
@@ -669,6 +875,7 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await button(page, 'Create local copy').click();
     await expect(button(page, 'Select 6 · Blue Hour')).toBeVisible();
     await expect(page.getByText(/Local copy created/)).toBeVisible();
+    expect(await page.evaluate(() => sessionStorage.changes)).toBe('1');
     expect(await page.evaluate(() => sessionStorage.created)).toBe('Night drive · Practice');
   });
 }

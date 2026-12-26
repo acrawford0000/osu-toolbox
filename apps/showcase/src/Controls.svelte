@@ -5,6 +5,8 @@
     Dialog,
     Field,
     LibrarySearch,
+    CollectionPicker,
+    CopyAction,
     SearchField,
     SearchPicker,
     Icon,
@@ -155,6 +157,8 @@
     options={rows.map(([label, detail]) => ({ label, value: label, detail }))}
     bind:value={choice}
   />
+  <CollectionPicker options={[{ label: 'All collections', value: '' }]} />
+  <CopyAction label="Afterglow [Hard]" hash={'a'.repeat(32)} />
   <LibrarySearch
     label="Search beatmaps"
     placeholder="Title, artist or difficulty"

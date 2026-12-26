@@ -1,3 +1,4 @@
+import { copyPin } from '@osu-toolbox/ui';
 import type { AtlasData, AtlasCamera, CollectionInfo } from '@osu-toolbox/ui';
 import { playback } from '@osu-toolbox/ui';
 import type { Explorer, MapInfo, Source, SetPage } from './desktop';
@@ -110,7 +111,11 @@ export class Catalog {
       if (this.run !== run) return;
       this.collections = collections;
       if (!sources.some((s) => s.id === this.filters.installation)) this.filters.installation = '';
-      if (!collections.some((c) => c.id === this.filters.collection)) this.filters.collection = '';
+      if (
+        !copyPin(this.filters.collection) &&
+        !collections.some((c) => c.id === this.filters.collection)
+      )
+        this.filters.collection = '';
       this.strip = undefined;
       this.set = undefined;
       this.selected = -1;

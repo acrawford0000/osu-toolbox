@@ -16,6 +16,9 @@
     pending = true;
     status = '';
     try {
+      const filter = view.filters.collection;
+      status = await view.collections.exportWarning(filter);
+      if (status || filter !== view.filters.collection || !canExport) return;
       if (copy) {
         const result = formatTable(
           'Score Explorer',
@@ -145,13 +148,13 @@
     description="Export all filtered plays as CSV, or copy this page as a text table."
     disabled={!canExport}
   >
+    <Note live>{pending ? 'Preparing export…' : status}</Note>
     <Button disabled={pending || !canExport} onclick={() => output(false)}>
       <Icon name="Download" />Export CSV
     </Button>
     <Button variant="outline" disabled={pending || !canExport} onclick={() => output(true)}>
       <Icon name="Copy" />Copy page
     </Button>
-    <Note live>{pending ? 'Preparing export…' : status}</Note>
   </Dialog>
   <Layout kind="group">
     <Button

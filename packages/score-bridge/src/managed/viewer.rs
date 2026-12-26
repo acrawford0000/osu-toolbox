@@ -808,7 +808,7 @@ pub struct ReplaySearch {
     hash: Option<Revision>,
     mapset: Option<Revision>,
     origin: Option<String>,
-    collection: Option<(Revision, Revision)>,
+    collection: Option<(String, String)>,
     offset: usize,
     refresh: Option<bool>,
 }
@@ -837,10 +837,19 @@ pub async fn viewer_search(
         offset,
         refresh,
     } = filters;
+    let collection = match collection {
+        Some((key, revision)) if !key.starts_with("copy:") => {
+            Some((Revision::try_from(key)?.0, Revision::try_from(revision)?.0))
+        }
+        other => other,
+    };
     if hash.is_some() && mapset.is_some() {
         return Err("Choose either a single difficulty or the whole mapset.");
     }
     if query.len() > 256
+        || collection
+            .as_ref()
+            .is_some_and(|(key, version)| key.len() > 64 || version.len() > 32)
         || player.as_ref().is_some_and(|name| name.len() > 256)
         || mode.is_some_and(|m| m > 3)
         || !matches!(kind.as_deref(), None | Some("stable" | "lazer"))
@@ -887,7 +896,7 @@ pub async fn viewer_search(
                     mapset: mapset.as_ref().map(|s| s.0.as_str()),
                     collection: collection
                         .as_ref()
-                        .map(|(id, revision)| (id.0.as_str(), revision.0.as_str())),
+                        .map(|(id, revision)| (id.as_str(), revision.as_str())),
                 },
                 origin.as_deref(),
                 offset,

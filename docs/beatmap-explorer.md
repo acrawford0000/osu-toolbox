@@ -1,5 +1,11 @@
 # Beatmap Explorer
 
+## Toolbox copies
+
+Open **Filters → Collection** and select a saved version under **Toolbox copies**. Use the list-plus button beside Collection to create an empty copy. Choose **Add to copy** on the difficulty inspector to append the exact revision, including a repeat, or start a copy with that difficulty.
+
+The atlas and list show each matching installed difficulty once. Installation, mode, search and tag filters still apply. Missing and duplicate entries stay in [Collection Manager](collection-manager.md). Returning to the window refreshes available versions. Choose a newer version explicitly to change the filter. A conflicting save requires reloading the choices and confirming the destination again. Game collections and playback stay separate.
+
 See [Map layout and pan performance](atlas.md) for how tags get their positions, what changes between libraries and how to reproduce the drag benchmarks.
 
 The December 19 decision pairs [A’s full map](beatmap-explorer-design/A.png) with [B’s difficulty inspector](beatmap-explorer-design/B.png) in an on-demand dialog. Those two images are design previews using fictional data. The implemented [workspace](../modules/beatmap-explorer/src/Workspace.svelte) is shared by Toolbox and the [standalone host](../apps/desktop/beatmap-explorer).

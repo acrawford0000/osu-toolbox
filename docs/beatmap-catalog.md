@@ -4,7 +4,7 @@ Use this database for installed difficulties in every desktop app. One local SQL
 
 ## Choosing a collection source
 
-Use `Profile::collections` for game collections. Use [`Profile::collection_copies`](../crates/score-engine/src/collection_copies/store.rs) for the latest saved Toolbox versions. These are separate identifiers. A game collection filter does not accept a Toolbox copy ID.
+Use `Profile::collections` for game collections. Use [`Profile::collection_copies`](../crates/score-engine/src/collection_copies/store.rs) for the latest saved Toolbox versions. For the shared picker, use [`copyKey(head)`](../packages/ui/src/music.ts) to pin the version. The engine resolves `copy:<id>:<version>` before applying filters in Score Explorer, Beatmap Explorer and Replay Viewer. Do not pass a bare Toolbox ID as a game collection. Repeated hashes count once for filtering.
 
 For a repeatable read, keep both the copy ID and version, then call `Profile::collection_copy(id, version)`. Use [`Profile::collection_maps`](../crates/score-engine/src/collection_copies.rs) to resolve exact hashes against the current catalog. Join results back to the original sequence so repeated entries and missing difficulties survive. The [copy database](collection-manager.md) is user data. Never discard it when refreshing the catalog.
 

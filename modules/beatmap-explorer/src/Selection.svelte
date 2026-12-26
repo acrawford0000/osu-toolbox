@@ -2,6 +2,7 @@
   import {
     BeatmapStats,
     Button,
+    CopyAction,
     Icon,
     LabelValue,
     Layout,
@@ -129,6 +130,10 @@
         tag={map.mode(map.selected)}
       />
       {#if inspecting}
+        <CopyAction
+          hash={current.revision}
+          label={current.title + ' [' + current.difficulty + ']'}
+        />
         <BeatmapStats revision={current.revision} load={map.details} />
       {/if}
       <Layout kind="between">

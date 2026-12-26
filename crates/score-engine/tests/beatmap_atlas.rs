@@ -103,6 +103,42 @@ fn point_order_and_word_masks_match_catalog_rows_and_exact_membership() -> Test 
     let (token, points) = atlas(&p)?;
     let page = p.beatmaps(&Query::default())?;
     assert_eq!((page.total, points.len()), (4, 4));
+    let saved = p.create_collection_from_hashes(
+        "Practice",
+        &[keys.clone(), rain.clone(), keys.clone(), "ff".repeat(16)],
+    )?;
+    let id = saved.version.id;
+    p.save_collection_copy(&id, 1, "Cleared", &[])?;
+    for (version, total) in [(1, 2), (2, 0)] {
+        let collection = format!("copy:{id}:{version}");
+        let masks = p.beatmap_matches(
+            &token,
+            &AtlasFilter {
+                collection: collection.clone(),
+                ..Default::default()
+            },
+        )?;
+        let eligible: Vec<_> = masks
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|mask| u32::from_le_bytes(*mask) & ELIGIBLE != 0)
+            .collect();
+        assert_eq!(eligible, [version == 1, false, false, version == 1]);
+        let auto = p.beatmaps(&Query {
+            collection,
+            collection_revision: Some(version.to_string()),
+            limit: 1,
+            offset: 1,
+            ..Default::default()
+        })?;
+        assert_eq!(auto.total, total);
+        if version == 1 {
+            assert_eq!(auto.items[0].revision, keys);
+        } else {
+            assert!(auto.items.is_empty());
+        }
+    }
     assert_eq!(points[0].hash, rain);
     assert_eq!(points[3].hash, keys);
     assert!(points[1].hash < points[2].hash);

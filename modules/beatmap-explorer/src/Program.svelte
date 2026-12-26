@@ -11,6 +11,7 @@
     RailGroup,
     RailItem,
     StateView,
+    playback,
     screenHistory,
   } from '@osu-toolbox/ui';
   import GlobalSettings from '@osu-toolbox/api-bridge/global';
@@ -107,7 +108,7 @@
     >
       All beatmaps
     </RailItem>
-    {#if map?.collections.length && !settings}
+    {#if map?.snapshot?.count && (map.collections.length || playback.library?.copies) && !settings}
       <RailItem icon="Layers" current={!!map.filters.collection} onclick={() => (filters = true)}>
         Collections
       </RailItem>

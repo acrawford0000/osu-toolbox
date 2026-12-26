@@ -18,6 +18,7 @@ const methods = {
   mapMatches: true,
   mapAttempts: true,
   query: true,
+  nearby: true,
   lookup: true,
   rank: true,
   attempts: true,

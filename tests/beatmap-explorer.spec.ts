@@ -1,3 +1,4 @@
+import { copies, exerciseCopy, append } from './copy-fixture';
 import { expect, test, type Page } from '@playwright/test';
 
 const captures = process.env.BEATMAP_CAPTURE;
@@ -117,6 +118,8 @@ async function open(page: Page, host: keyof typeof routes, count = 64000) {
                       { id: 'stable', kind: 'stable', available: true },
                       { id: 'lazer', kind: 'lazer', available: true },
                     ];
+              case 'collection_manager':
+                return Reflect.get(window, 'copyFixture')?.(Reflect.get(args, 'request')) ?? [];
               case 'music_collections':
                 return [
                   { id: 'short', name: 'Favorites', source: 'stable', count: 5, revision: 'v1' },
@@ -168,7 +171,7 @@ async function open(page: Page, host: keyof typeof routes, count = 64000) {
                 for (let i = 0; i < (count || 5); i++) {
                   const row = info(i);
                   if (
-                    (scope.collection && i >= 5) ||
+                    (scope.collection.startsWith('copy:') ? i > 0 : scope.collection && i >= 5) ||
                     (scope.installation && !row.installations.includes(scope.installation))
                   )
                     continue;
@@ -402,3 +405,17 @@ test('Missing folders open Global Settings, with Back to the empty explorer', as
   await button(page, 'Back to beatmaps').click();
   await expect(page.getByText('Choose your game folders')).toBeVisible();
 });
+
+for (const host of ['standalone', 'toolbox'] as const) {
+  test(host + ' · shared Toolbox copies', async ({ page }) => {
+    const file = host + '-beatmap-explorer';
+    await copies(page);
+    await open(page, host, 120);
+    await button(page, 'Collections').click();
+    await exerciseCopy(page, file);
+    await page.keyboard.press('Escape');
+    await expect(page.getByText('1 of 120 installed difficulty revisions')).toBeVisible();
+    await button(page, '5 difficulties').click();
+    await append(page, file);
+  });
+}

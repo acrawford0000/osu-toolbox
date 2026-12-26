@@ -18,11 +18,17 @@
     StateView,
   } from '@osu-toolbox/ui';
   import GlobalSettings from '@osu-toolbox/api-bridge/global';
+  import MedalOptions from './MedalOptions.svelte';
+  import { awardHistory, byEarnedDate } from './comparison';
   import Results from './Results.svelte';
   import { fillPictures, type Pictures } from './pictures';
-  import type { Catalog, Progress } from './types';
+  import type { Catalog, Progress, OpenNearby } from './types';
 
-  let { visible = true, backToToolbox }: { visible?: boolean; backToToolbox?: string } = $props();
+  let {
+    visible = true,
+    backToToolbox,
+    openNearby,
+  }: { visible?: boolean; backToToolbox?: string; openNearby?: OpenNearby } = $props();
   const key = 'medal-browser.view.v1';
   let settings = $state(false);
   let gallery = $state(false);
@@ -53,12 +59,18 @@
   let playerRequest = 0;
   let nameRequest = 0;
   let catalogRequest = 0;
-  const statuses = [
+  const compare = awardHistory();
+  let added = $state.raw<Set<number> | null>(null);
+  let mode = $state('');
+  let order = $state('');
+  let medals = $derived(catalog?.medals ?? []);
+  let newCount = $derived(medals.filter((m) => added?.has(m.id)).length);
+  let statuses = $derived([
     { value: '', label: 'All statuses' },
     { value: 'earned', label: 'Earned' },
     { value: 'remaining', label: 'Remaining' },
-  ];
-  let medals = $derived(catalog?.medals ?? []);
+    ...(newCount ? [{ value: 'new', label: 'Newly earned' }] : []),
+  ]);
   let categories = $derived([
     { value: '', label: 'All categories' },
     ...Array.from(new Set(medals.map((m) => m.category)))
@@ -69,11 +81,18 @@
   let count = $derived(medals.filter((m) => earned.has(m.id)).length);
   let matches = $derived.by(() => {
     const match = matchWords(query);
-    return medals.filter(
-      (m) =>
-        (!category || m.category === category) &&
-        (!progress || !status || earned.has(m.id) === (status === 'earned')) &&
-        match([m.name, m.description, m.mode, m.category].join(' ')),
+    return byEarnedDate(
+      medals.filter(
+        (m) =>
+          (!category || m.category === category) &&
+          (!mode || m.mode === 'Any' || m.mode === mode) &&
+          (!progress ||
+            !status ||
+            (status === 'new' ? added?.has(m.id) : earned.has(m.id) === (status === 'earned'))) &&
+          match([m.name, m.description, m.mode, m.category].join(' ')),
+      ),
+      progress,
+      order,
     );
   });
   let shownPage = $derived(Math.min(page, Math.max(0, Math.ceil(matches.length / size) - 1)));
@@ -95,7 +114,7 @@
     resetPage();
   }
   function reset() {
-    query = category = '';
+    query = category = mode = order = '';
     filter('');
     search?.focus();
   }
@@ -159,6 +178,9 @@
     readingProgress = false;
     username = name;
     snapshot = null;
+    added = null;
+    if (order) resetPage();
+    order = '';
     playerError = '';
     if (status) filter('');
   }
@@ -180,7 +202,9 @@
         return;
       }
       if (value && value.username === player) {
+        added = compare(value, refresh);
         snapshot = value;
+        if (status === 'new' && !newCount) filter('');
         if (selected !== null && !matches.some((m) => m.id === selected)) selected = null;
         else if (selected !== null) resize(size);
       } else if (refresh || value)
@@ -327,7 +351,7 @@
     page={shownPage}
     {size}
     total={matches.length}
-    noun="medals"
+    noun={matches.length === 1 ? 'medal' : 'medals'}
     change={async (index) => {
       page = index;
       selected = null;
@@ -400,6 +424,23 @@
                 <LabelValue tone="positive" size="large">{count} earned</LabelValue>
                 <LabelValue size="large">{medals.length - count} remaining</LabelValue>
                 <LabelValue tone="muted">{medals.length} total</LabelValue>
+                {#if newCount}
+                  <Button
+                    size="sm"
+                    variant={status === 'new' ? 'default' : 'outline'}
+                    aria-pressed={status === 'new'}
+                    onclick={() => {
+                      if (status === 'new') filter('');
+                      else {
+                        query = category = mode = '';
+                        filter('new');
+                      }
+                    }}
+                  >
+                    {newCount}
+                    {added && added.size > newCount ? 'new in catalog' : 'newly earned'}
+                  </Button>
+                {/if}
               </Layout>
             {/if}
             {#if username}
@@ -413,13 +454,25 @@
               </Layout>
             {/if}
           </Layout>
+          {#if progress && (added || (catalog && earned.size > count))}
+            <Note live>
+              {#if added}
+                {added.size
+                  ? added.size + ' newly earned since the previous refresh.'
+                  : 'No newly earned medals.'}
+              {/if}
+              {#if catalog && earned.size > count}
+                {earned.size - count}
+                {earned.size - count === 1 ? 'award is' : 'awards are'} outside this catalog{added &&
+                added.size > newCount
+                  ? ', including ' + (added.size - newCount) + ' new'
+                  : ''}. Refresh the catalog to check for additions.
+              {/if}
+            </Note>
+          {/if}
           {#if playerError}<Note live>
               {playerError}
               {progress ? 'Showing saved progress.' : 'Progress unknown.'}
-            </Note>{/if}
-          {#if catalog && progress && earned.size > count}<Note live>
-              {earned.size - count} earned medals outside this catalog. Refresh the catalog to check for
-              additions.
             </Note>{/if}
         {/if}
         {#if catalogError}<Note live>
@@ -427,12 +480,12 @@
             {catalog ? 'Showing the saved catalog.' : ''}
           </Note>{/if}
         {#if catalog}
-          <Layout kind="atlas-controls">
+          <Layout kind="filters">
             <SearchField
               compact
               quick
               label="Search medals"
-              placeholder="Search medals and hints"
+              placeholder="Search medals"
               bind:ref={search}
               bind:value={
                 () => query,
@@ -461,11 +514,29 @@
                 }
               }
             />
+            <MedalOptions
+              known={!!progress}
+              bind:mode={
+                () => mode,
+                (v) => {
+                  mode = v;
+                  resetPage();
+                }
+              }
+              bind:order={
+                () => order,
+                (v) => {
+                  order = v;
+                  resetPage();
+                }
+              }
+            />
             <Button variant="outline" size="sm" onclick={reset}>Reset filters</Button>
           </Layout>
           <Layout kind="between">
             <Note live>
-              {matches.length} matches{progress
+              {matches.length}
+              {matches.length === 1 ? 'match' : 'matches'}{progress
                 ? ' · ' +
                   matchedEarned +
                   ' earned · ' +
@@ -519,6 +590,7 @@
               }}
               {progress}
               {openReference}
+              {openNearby}
               {pagination}
             />
           {:else}

@@ -139,12 +139,12 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Show saved folder availability while browsing music and update the song list after Score Explorer scans.
 - [x] Search the entire indexed song library from the Toolbox player and start playback without opening a score.
 - [x] Use one paged queue and one player per window. Keep navigation, a temporary selection from a score, deterministic shuffle and previous/next working together.
+- [x] Share pinned Toolbox copies across [Score Explorer](docs/score-explorer.md#filter-by-collection), Replay Viewer and Beatmap Explorer. Create empty copies and append exact revisions through the shared version store.
 - [x] Read stable and lazer [collections](docs/music.md), refresh them independently and support including or excluding exact difficulties in Score Explorer. Keep last-known-good membership on failure.
 - [x] Adapt the [native Realm format 24 reader](runtime/lazer/COLLECTIONS.md) for collection-only reads and validate against generated JS and .NET fixtures.
 - [x] Read [lazer scores, media and replay references](runtime/lazer/README.md) in Rust, compare the generated Realm .NET fixtures with the old reader and remove the release dependency on Node.
 - [x] Share [approved stable and lazer folders](docs/score-explorer.md) across desktop apps, offer bounded installation detection and pin the destinations of user-selected junctions and symlinks.
 - [ ] Benchmark an authorized large, closed game profile. Verify real lazer schema variants, duplicate installations, missing media and long shuffle sessions. Include Linux and macOS.
-- [ ] Evaluate Collection Manager `.osdb` import/export for sharing and recovery, preserving missing maps and original membership order.
 
 ## Planned apps
 
@@ -153,6 +153,8 @@ Checked items have working code or a recorded review. Update this list when a ca
 
 - [x] **Beatmap Explorer** — Browse installed difficulties on the full map with an on-demand inspector. Includes unplayed and untagged maps. [Design and Windows measurements](docs/beatmap-explorer.md).
 - [x] Show revision-specific map settings and lazer no-mod SS PP on demand in [difficulty details](docs/beatmap-catalog.md#using-it-from-another-app).
+- [x] Filter unresolved difficulties, recheck after a refresh and replace one selected occurrence with confirmation and Undo.
+- [x] Preview portable .osdb collections and export verified [saved versions](docs/collection-manager.md) without changing game data.
 - [x] [Collection Manager](docs/collection-manager.md) — Edit ordered Toolbox copies with read-only game discovery, grouped difficulties, playback, Auto preview and tested version recovery.
 - [x] **Map and play details** — Use the shared beatmap panel in expanded details. Show no-mod SS PP in Beatmap Explorer and open the selected local or verified online replay from Score Explorer and Score Map in Toolbox.
 - [x] **Replay Viewer** — Open a replay against its matching beatmap, scrub and compare two attempts. See [viewer coverage](docs/replay-viewer.md).
@@ -187,6 +189,7 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [ ] **Playstyle Analyzer** — Explore playstyle patterns across scores and beatmap types.
 - [ ] **Beatmap Auditor/Maintenance** — Inspect the installed library for missing files, duplicate copies and other maintenance needs.
 - [ ] **Replay Manager** — Find and organize saved replays across installations.
+- [x] Compare successful medal refreshes for one account, filter by ruleset and sort by earned date in both views. Open [nearby local plays](docs/score-explorer.md#nearby-plays) from a dated medal in Toolbox.
 - [x] **[Medal Browser](docs/medal-browser.md)** — Browse the Osekai Inex catalog in List or Gallery and track earned and remaining medals for the shared default username. Keep verified snapshots and official osu! medal pictures available offline.
 
 ## Additional programs and distribution

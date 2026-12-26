@@ -2,6 +2,8 @@
   import { tick } from 'svelte';
   import {
     Button,
+    CollectionPicker,
+    copyPin,
     Dialog,
     Field,
     Icon,
@@ -28,9 +30,11 @@
   let open = $state(false);
   let collections = $derived(view.collections);
   let selection = $derived(
-    collections.items.find(
-      (item) => item.id === f.collection?.id && item.revision === f.collection.revision,
-    ),
+    f.collection && copyPin(f.collection.id)
+      ? f.collection
+      : collections.items.find(
+          (item) => item.id === f.collection?.id && item.revision === f.collection.revision,
+        ),
   );
   let options = $derived([
     { value: '', label: 'All beatmaps' },
@@ -168,12 +172,19 @@
         }
       />
       <Layout kind={collections.canRefresh ? 'field-action' : 'tight'}>
-        <Select
-          label="Collection"
+        <CollectionPicker
+          enabled={!view.sample}
+          onpick={(id, label) =>
+            view.patch({
+              collection: {
+                id,
+                label,
+                revision: copyPin(id)!.version,
+                exclude: f.collection?.exclude ?? false,
+              },
+            })}
           {options}
-          disabled={collections.refreshing ||
-            collections.loading ||
-            (!collections.items.length && !f.collection)}
+          disabled={collections.refreshing || collections.loading}
           bind:value={() => selection?.id ?? (f.collection ? 'unavailable' : ''), selectCollection}
         />
         {#if collections.canRefresh}
@@ -218,7 +229,7 @@
       </Layout>
     {:else if !collections.items.length}
       <Note>
-        No collections found. Add an osu!stable or osu!lazer installation and refresh the music
+        No game collections found. Add an osu!stable or osu!lazer installation and refresh the music
         library.
       </Note>
     {:else if f.collection && !collections.refreshMessage}

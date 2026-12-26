@@ -35,6 +35,7 @@
   import CollectionManager from '@osu-toolbox/module-collection-manager';
   import MapsetVerifier from '@osu-toolbox/module-mapset-verifier';
   import Chart from '@osu-toolbox/module-chart';
+  import type { NearbyAward } from '@osu-toolbox/module-score-explorer/model';
   import ScoreExplorer from '@osu-toolbox/module-score-explorer';
   import GlobalSettings from '@osu-toolbox/api-bridge/global';
   import { version } from '../package.json';
@@ -69,6 +70,11 @@
     edit = { ...skin };
     location.hash = '#skin-studio';
   }
+  let nearby = $state<NearbyAward>();
+  function openNearby(award: Omit<NearbyAward, 'minutes' | 'page'>) {
+    nearby = { ...award, minutes: '15', page: 0 };
+    location.hash = '#score-explorer';
+  }
   let watch = $state<{ id: string; online?: boolean; url?: string } | { revision: string }>();
   function watchReplay(id: string, online = false) {
     watch = { id, online };
@@ -81,10 +87,11 @@
   async function navigate() {
     positions[hash] = window.scrollY;
     hash = currentRoute();
+    if (hash !== '#score-explorer') nearby = undefined;
     if (hash === '#skin-studio') studioModule ??= loadStudio();
     await tick();
     document.getElementById('main')?.focus({ preventScroll: true });
-    window.scrollTo(0, positions[hash] ?? 0);
+    window.scrollTo(0, nearby ? 0 : (positions[hash] ?? 0));
   }
 </script>
 
@@ -243,7 +250,7 @@
         </AppShell>{/if}
     {/await}
   {/if}
-  <MedalBrowser visible={hash === '#medal-browser'} backToToolbox="#tools" />
+  <MedalBrowser {openNearby} visible={hash === '#medal-browser'} backToToolbox="#tools" />
   <ScoreDownloader
     {downloader}
     visible={hash === '#score-downloader'}
@@ -271,6 +278,7 @@
     backToToolbox="#tools"
   />
   <ScoreExplorer
+    bind:nearby
     {watchReplay}
     {library}
     visible={hash === '#score-explorer'}

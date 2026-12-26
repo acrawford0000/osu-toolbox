@@ -1,5 +1,11 @@
 # Replay Viewer
 
+## Toolbox copies
+
+Open **Search replays → More filters → Collection** and select a saved version under **Toolbox copies**. Use the list-plus button beside Collection to create an empty copy. Choose **Add to copy** on a recording or Auto result to append the exact revision, including a repeat, or start a copy with that difficulty.
+
+The same exact revisions restrict recordings and Auto before paging. Mapset comparisons intersect the copy with the chosen set. Missing and duplicate entries stay in [Collection Manager](collection-manager.md). Returning to the window refreshes available versions. Choose a newer version explicitly to change the filter. A conflicting save requires reloading the choices and confirming the destination again. Game collections and playback stay separate.
+
 ## Approved session design
 
 The user selected all three [session studies](replay-viewer-design/session/A.png). Open on **A**, keeping the basic viewer and inspector for a single play. Use [B](replay-viewer-design/session/B.png) to manage linked windows and [C](replay-viewer-design/session/C.png) for the shared replay picker. The workflow and component reviews favored reusing the full search controls with an explicit destination. Preserve the original split, overlay, drop confirmation, Auto, player colors, independent controls and waveform alignment. Viewer options finishes the header. File opening belongs in Search. Omit health when absent.

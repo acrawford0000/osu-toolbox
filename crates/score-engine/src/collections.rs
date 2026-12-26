@@ -240,11 +240,41 @@ impl Profile {
         Ok(out)
     }
 
+    // The atlas has a single collection field. Carry the immutable version in
+    // this key and cross-check it when a consumer also supplies a revision.
+    pub(crate) fn copy_filter(
+        &self,
+        key: &str,
+        expected: Option<&str>,
+    ) -> Result<Option<Vec<String>>, Error> {
+        let Some(pin) = key.strip_prefix("copy:") else {
+            return Ok(None);
+        };
+        let (id, number) = pin.split_once(':').ok_or(Error::Unmanaged)?;
+        let version = number.parse::<u32>().map_err(|_| Error::Unmanaged)?;
+        if osu_source::revision_md5(id).is_none()
+            || number != version.to_string()
+            || expected.is_some_and(|revision| revision != number)
+        {
+            return Err(Error::Unmanaged);
+        }
+        Ok(Some(self.collection_copy(id, version)?.hashes))
+    }
+
     /// Selected, sorted, unique MD5s packed in network byte order for a query worker.
     ///
     /// # Errors
     /// Rejects a removed collection, stale revision or invalid row/count.
     pub fn collection_members(&self, id: &str, revision: &str) -> Result<Vec<u8>, Error> {
+        if let Some(mut hashes) = self.copy_filter(id, Some(revision))? {
+            hashes.sort_unstable();
+            hashes.dedup();
+            let mut bytes = Vec::with_capacity(hashes.len() * 16);
+            for hash in hashes {
+                bytes.extend_from_slice(&osu_source::revision_md5(&hash).ok_or(Error::Unmanaged)?);
+            }
+            return Ok(bytes);
+        }
         if osu_source::revision_md5(id).is_none() || osu_source::revision_md5(revision).is_none() {
             return Err("Invalid collection".to_string().into());
         }

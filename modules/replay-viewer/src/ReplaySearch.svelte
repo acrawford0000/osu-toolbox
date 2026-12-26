@@ -4,6 +4,8 @@
     BeatmapStats,
     type BeatmapDetails,
     Button,
+    CopyAction,
+    copyPin,
     Checkbox,
     Icon,
     Layout,
@@ -86,7 +88,10 @@
     },
     maps: auto !== 'off' ? filters.cursor.maps : null,
     recordings: auto !== 'only' ? filters.cursor.recordings : null,
-    missing: !!filters.collection && !root.choices?.some((c) => c.id === filters.collection),
+    missing:
+      !!filters.collection &&
+      !copyPin(filters.collection) &&
+      !root.choices?.some((c) => c.id === filters.collection),
   });
   const signature = $derived(JSON.stringify(criteria));
   const page = $derived(filters.response?.key === signature ? filters.response : undefined);
@@ -394,6 +399,7 @@
     quick
     bind:ref={input}
     bind:value={() => filters.query, (value) => filters.update('query', value)}
+    copies
     collections={root.choices}
     bind:collection={() => filters.collection, (v) => filters.update('collection', v)}
   >
@@ -518,6 +524,7 @@
                 forceRefresh = true;
                 filters.first();
                 filters.refresh++;
+                window.dispatchEvent(new Event('toolbox-copies-changed'));
                 void root.collections(viewer);
               }}
             >
@@ -725,6 +732,7 @@
                       {/if}
                     {/snippet}
                     {#snippet actions()}
+                      <CopyAction {hash} {label} />
                       {#if map}
                         <Button
                           size="sm"

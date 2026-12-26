@@ -319,25 +319,30 @@ impl Profile {
             filter.push_str(" AND +r.hash IN (SELECT hash FROM catalog_modes WHERE mode=?)");
             args.push(mode.to_string());
         }
-        if let Some(expected) = &q.collection_revision {
-            let current: bool = db
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM game_collections WHERE id=?1 AND revision=?2)",
-                    [revision(&q.collection)?, revision(expected)?],
-                    |row| row.get(0),
-                )
-                .map_err(sql)?;
-            if !current {
-                return Err("The selected collection changed. Refresh collections."
-                    .to_owned()
-                    .into());
+        if let Some(hashes) = self.copy_filter(&q.collection, q.collection_revision.as_deref())? {
+            filter.push_str(" AND r.hash IN (SELECT value FROM json_each(?))");
+            args.push(serde_json::to_string(&hashes).map_err(|_| Error::Unmanaged)?);
+        } else {
+            if let Some(expected) = &q.collection_revision {
+                let current: bool = db
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM game_collections WHERE id=?1 AND revision=?2)",
+                        [revision(&q.collection)?, revision(expected)?],
+                        |row| row.get(0),
+                    )
+                    .map_err(sql)?;
+                if !current {
+                    return Err("The selected collection changed. Refresh collections."
+                        .to_owned()
+                        .into());
+                }
             }
-        }
-        if !q.collection.is_empty() {
-            filter.push_str(
-                " AND r.hash IN (SELECT lower(hex(hash)) FROM collection_entries WHERE list=?)",
-            );
-            args.push(revision(&q.collection)?);
+            if !q.collection.is_empty() {
+                filter.push_str(
+                    " AND r.hash IN (SELECT lower(hex(hash)) FROM collection_entries WHERE list=?)",
+                );
+                args.push(revision(&q.collection)?);
+            }
         }
         for term in q.search.split_whitespace() {
             filter.push_str(" AND instr(terms,?)>0");

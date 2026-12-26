@@ -15,6 +15,7 @@
 //! }
 //! # Ok(()) }
 //! ```
+pub mod exchange;
 mod store;
 
 use crate::{

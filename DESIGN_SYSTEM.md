@@ -17,6 +17,8 @@ For Score Explorer migrations, review and reuse suitable Rust logic. Rebuild the
 
 ## Collection workspaces
 
+Use `CollectionPicker` for grouped game and Toolbox filters. Supply the existing game options, including the reset choice. The picker preserves the selected copy version when the head changes. Place `CopyAction` beside an exact revision to append it or start a named copy. Without a hash it creates an empty copy. Both use the host’s shared library provider. Keep music queues and game-only browsers on the default `LibrarySearch` path.
+
 Use `LibrarySearch` for collection-aware searches in music, beatmaps and recordings. Pass the shared collection list and bind the selected ID. The optional `controls` snippet adds client and mode between the search and collection. Keep collection revisions and paging in the caller. Use `collectionChoices` for the same duplicate-name labels in specialized controls.
 
 Use `SearchPicker` for a long, locally available list where only one value can be applied. Pass the stable ID in `value`, a readable `label` and optional searchable `detail` on each option. Its `SearchField` filters all words using `matchWords`. Escape preserves the selection. Arrow keys navigate and Enter selects. Short, fixed lists continue to use `Select`.

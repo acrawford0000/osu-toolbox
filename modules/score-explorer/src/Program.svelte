@@ -22,14 +22,18 @@
   import type { Score } from '@osu-toolbox/score-queries';
   import LibrarySettings from './LibrarySettings.svelte';
   import ScanStatus from './ScanStatus.svelte';
+  import NearbyPlays from './NearbyPlays.svelte';
+  import type { NearbyAward } from './model';
   import Results from './Results.svelte';
   let {
     library,
     watchReplay,
+    nearby = $bindable(),
     visible = true,
     backToToolbox,
   }: {
     library?: Desktop;
+    nearby?: NearbyAward;
     watchReplay?: (id: string, online?: boolean) => void;
     visible?: boolean;
     backToToolbox?: string;
@@ -46,16 +50,20 @@
   const restoreScreen = screenHistory({
     active: () => visible,
     read: () => ({
-      page: session.settings
-        ? 'settings'
-        : view?.details
-          ? 'details'
-          : view?.section === 'map' && view.map.overlay
-            ? view.map.overlay
-            : view && view.section !== 'scores'
-              ? view.section
-              : 'scores-' + scoresTab,
-      overlay: (!!view?.details || !!view?.map.overlay) && !session.settings,
+      nearby,
+      settings: session.settings,
+      page: nearby
+        ? 'nearby'
+        : session.settings
+          ? 'settings'
+          : view?.details
+            ? 'details'
+            : view?.section === 'map' && view.map.overlay
+              ? view.map.overlay
+              : view && view.section !== 'scores'
+                ? view.section
+                : 'scores-' + scoresTab,
+      overlay: !nearby && (!!view?.details || !!view?.map.overlay) && !session.settings,
       scoresTab,
       library: session.libraryId,
       section: view?.section,
@@ -76,6 +84,11 @@
     }),
     replace: (from, to) => from.library !== to.library && from.page !== 'settings',
     restore: (screen) => {
+      nearby = screen.nearby;
+      if (nearby) {
+        session.settings = screen.settings;
+        return;
+      }
       if (screen.page === 'settings') {
         if (!session.settings) void session.showSettings();
         return;
@@ -119,6 +132,7 @@
     },
   });
   let started = false;
+  let starting = $state(true);
   async function play(s: Score) {
     const current = view;
     if (!current || !visible) return false;
@@ -144,7 +158,7 @@
   $effect(() => {
     if (visible && !started) {
       started = true;
-      void session.start();
+      void session.start().finally(() => (starting = false));
     }
   });
   function scoresUpdated() {
@@ -158,7 +172,12 @@
   onDestroy(() => {
     session.dispose();
   });
+  function showSettings() {
+    nearby = undefined;
+    void session.showSettings();
+  }
   function navigate(to: Section, preset?: string) {
+    nearby = undefined;
     session.settings = false;
     if (!view) {
       void session.focus();
@@ -184,7 +203,8 @@
   <RailGroup label="Library">
     <RailItem
       icon="Disc3"
-      current={!session.settings &&
+      current={!nearby &&
+        !session.settings &&
         (!view || (view.section === 'scores' && view.filters.preset === 'all'))}
       count={view?.summary.count.toLocaleString()}
       onclick={() => navigate('scores', 'all')}
@@ -194,7 +214,7 @@
     {#if view}
       <RailItem
         icon="ChartNoAxesCombined"
-        current={!session.settings && view.section === 'progress'}
+        current={!nearby && !session.settings && view.section === 'progress'}
         onclick={() => navigate('progress')}
       >
         Progression
@@ -202,21 +222,21 @@
       <RailItem
         icon="ListRestart"
         count={view.pins.length ? String(view.pins.length) : undefined}
-        current={!session.settings && view.section === 'retry'}
+        current={!nearby && !session.settings && view.section === 'retry'}
         onclick={() => navigate('retry')}
       >
         Retry list
       </RailItem>
       <RailItem
         icon="Map"
-        current={!session.settings && view.section === 'map'}
+        current={!nearby && !session.settings && view.section === 'map'}
         onclick={() => navigate('map')}
       >
         Score map
       </RailItem>
       <RailItem
         icon="Users"
-        current={!session.settings && view.section === 'compare'}
+        current={!nearby && !session.settings && view.section === 'compare'}
         onclick={() => navigate('compare')}
       >
         Compare players
@@ -228,7 +248,8 @@
       {#each presets as p (p.value)}
         <RailItem
           icon={p.icon}
-          current={!session.settings &&
+          current={!nearby &&
+            !session.settings &&
             view.section === 'scores' &&
             view.filters.preset === p.value}
           onclick={() => navigate('scores', p.value)}
@@ -327,11 +348,22 @@
     {footer}
     {backToToolbox}
     settings={{
-      current: session.settings,
+      current: !nearby && session.settings,
       label: 'Library & settings',
-      onclick: () => session.showSettings(),
+      onclick: showSettings,
     }}
   >
-    {@render body()}
+    {#if nearby}
+      <NearbyPlays
+        award={nearby}
+        change={(next) => (nearby = next)}
+        {session}
+        {starting}
+        librarySettings={showSettings}
+        explore={() => navigate('scores', 'all')}
+      />
+    {:else}
+      {@render body()}
+    {/if}
   </AppShell>
 {/if}

@@ -1,5 +1,11 @@
 import { readNameLinks } from '@osu-toolbox/score-queries';
-import { matchWords, profileTask, type BeatmapDetails, type CollectionInfo } from '@osu-toolbox/ui';
+import {
+  copyPin,
+  matchWords,
+  profileTask,
+  type BeatmapDetails,
+  type CollectionInfo,
+} from '@osu-toolbox/ui';
 import type { MapChoice, ReplayOrder, ReplaySort, Search, SearchPage, Viewer } from './model';
 
 /** Session preferences live with the app, never the transient list or skin files. */
@@ -261,7 +267,7 @@ export class ReplayFilters {
       if (job !== this.listing) return;
       this.issue = '';
       const selected = items.find((c) => c.id === this.collection);
-      if (this.collection && !selected) {
+      if (this.collection && !selected && !copyPin(this.collection)) {
         this.issue =
           'The selected collection is no longer available. Choose another or reset the filters.';
         this.first();
@@ -293,6 +299,7 @@ export class ReplayFilters {
     }
   }
   request(hash?: string, mode?: number, choices = this.choices): Search {
+    const pin = copyPin(this.collection);
     const selected = choices?.find((c) => c.id === this.collection);
     return {
       query: this.query.trim(),
@@ -301,7 +308,11 @@ export class ReplayFilters {
       order: this.order,
       player: this.player || null,
       nameLinks: replayLinks(),
-      collection: selected ? [selected.id, selected.revision] : undefined,
+      collection: pin
+        ? [this.collection, pin.version]
+        : selected
+          ? [selected.id, selected.revision]
+          : undefined,
       mode: mode ?? (this.mode ? Number(this.mode) : null),
       offset: this.cursor.recordings ?? 0,
       hash: hash ?? null,

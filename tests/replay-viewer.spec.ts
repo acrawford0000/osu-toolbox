@@ -1,3 +1,4 @@
+import { copies, exerciseCopy, append, key } from './copy-fixture';
 import { expect, test, type Page } from '@playwright/test';
 import { sample as scores } from '../modules/score-explorer/src/sample';
 import { recording } from './replay-recording';
@@ -113,6 +114,8 @@ async function open(
                 return { mode: 'manual', always: false, configured: true };
               case 'score_sources':
                 return [];
+              case 'collection_manager':
+                return Reflect.get(window, 'copyFixture')?.(Reflect.get(args, 'request')) ?? [];
               case 'music_collections':
                 return [
                   { id: 'list-a', revision: 'v1', name: 'Favourites', source: 'stable', count: 25 },
@@ -123,7 +126,11 @@ async function open(
               case 'beatmap_search': {
                 const query = args.query as unknown as Record<string, unknown>;
                 calls.push('maps:' + JSON.stringify(query));
-                if (query.collection && query.collection_revision !== 'v1')
+                if (
+                  query.collection &&
+                  query.collection_revision !== 'v1' &&
+                  query.collection_revision !== '1'
+                )
                   throw Error('Stale collection.');
                 const offset = Number(query.offset);
                 return {
@@ -1239,12 +1246,22 @@ test('recorded visibility mods, numeric dim and the effects preview use live vie
     hd = button(page, 'Hidden visuals');
   await expect(fl).toHaveAttribute('aria-pressed', 'true');
   await expect(hd).toHaveAttribute('aria-pressed', 'true');
+  await expect(seek(page)).toHaveValue('84375');
+  // The paused playfield is transparent outside the objects until Flashlight shades it.
+  await expect
+    .poll(() =>
+      canvas.evaluate((el: HTMLCanvasElement) =>
+        Array.from(el.getContext('2d')!.getImageData(el.width - 4, el.height - 4, 1, 1).data),
+      ),
+    )
+    .toEqual([0, 0, 0, 255]);
   const initial = await pixels();
   await fl.click();
   await expect(fl).toHaveAttribute('aria-pressed', 'false');
-  expect((await pixels()) !== initial).toBe(true);
+  await expect.poll(async () => (await pixels()) !== initial).toBe(true);
   await fl.click();
-  expect((await pixels()) === initial).toBe(true);
+  await expect(fl).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => (await pixels()) === initial).toBe(true);
   await hd.click();
   await expect(hd).toHaveAttribute('aria-pressed', 'false');
   await expect(seek(page)).toHaveValue('84375');
@@ -2011,4 +2028,24 @@ for (const host of ['toolbox', 'standalone'] as const) {
       ).toEqual(['#ffee44', '#ff2233', 0.42, 0.7]);
     },
   );
+}
+
+for (const host of ['standalone', 'toolbox'] as const) {
+  test(host + ' · shared Toolbox copies', async ({ page }) => {
+    const file = host + '-replay-viewer';
+    await copies(page);
+    await open(page, host);
+    await page.goto(routes[host]);
+    await button(page, 'Search replays').click();
+    await button(page, 'More filters').click();
+    await exerciseCopy(page, file);
+    await expect.poll(() => recordedCalls(page)).toContain('scope:' + JSON.stringify([key, '1']));
+    await page.getByRole('checkbox', { name: 'Auto only' }).click();
+    await expect
+      .poll(async () =>
+        (await recordedCalls(page)).some((call) => call.startsWith('maps:') && call.includes(key)),
+      )
+      .toBe(true);
+    await append(page, file);
+  });
 }

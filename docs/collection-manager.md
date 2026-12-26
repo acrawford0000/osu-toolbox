@@ -23,7 +23,21 @@ To use a different difficulty, select the numbered missing entry and choose **Re
 
 **Copy history** opens the current copy. **Backups & restore** includes a copy picker. Choose a previous version by timestamp, inspect its ordered rows, then cancel or **Restore local copy**. Save or discard a draft first. Restore appends a new version and preserves the prior head, so you can restore it again. A stale version, failed write or damaged backup blocks replacement. Keep the draft open to retry a transient failure. Reloading a newer version from another window requires discarding your local changes.
 
-The dedicated shared database `collection-copies-v1.sqlite` stores immutable snapshots with metadata, ordered 16-byte hashes and a SHA-256 checksum. A SQLite immediate transaction checks the expected head and verifies the previous and new snapshots before committing. The history protects against editing mistakes. It cannot recover a lost database, missing audio, deleted beatmap files or identity-free null slots. No game export, synchronization or .osdb interchange is included.
+The dedicated shared database `collection-copies-v1.sqlite` stores immutable snapshots with metadata, ordered 16-byte hashes and a SHA-256 checksum. A SQLite immediate transaction checks the expected head and verifies the previous and new snapshots before committing. The history protects against editing mistakes. It cannot recover a lost database, missing audio, deleted beatmap files or identity-free null slots. There is no game write or synchronization.
+
+## Portable backups
+
+In **Backups & restore**, choose **Import .osdb** even on a new PC without a game installation. Pick a CollectionManager v8 full or minimal file. For a file with multiple collections, choose one by position and name. Inspect the ordered entries and edit the proposed name if needed. **Create new Toolbox copy** starts a separate history at version 1, even if another copy has the same name. The original, existing copies and unsaved drafts are untouched. Repeat for additional collections. Missing hashes remain in the copy. Without a catalog, map details may be unavailable.
+
+Use **Export .osdb** beside any saved version. Review the name, version and entry count, then **Choose folder** outside osu!. Toolbox creates a new file and reports its filename. If it already exists, choose another folder. Export includes one saved name and all MD5 occurrences in order. It excludes draft changes, history, installation links, comments, metadata, online IDs, beatmap files and audio. Toolbox preserves repeated and unresolved hashes in the file. Other apps can reorder or collapse them when loading or resaving. Keep the original backup.
+
+Cancel the picker, stop file processing or cancel the preview before confirming creation. The final SQLite transaction is atomic. Errors never replace an existing copy or backup. A malformed hash rejects the file. Limits are 16 MiB on disk, 32 MiB expanded, 1,000 collections and 100,000 entries across the file, 64 KiB per string and 1,024 bytes per source name. Older formats require conversion to v8 before import.
+
+### Compatibility
+
+The [v8 reader and writer](https://github.com/Piotrekol/CollectionManager/blob/d3b2bf6c080783c5d4d9d6556da215b78d88e980/CollectionManager.Core/Modules/FileIO/FileCollections/OsdbCollectionHandler.cs) define the repeated version marker, gzip body, .NET strings, optional full map metadata, trailing hash list and footer. The upstream writer uses a set for hash-only entries. Toolbox writes every occurrence in the v8 minimal hash list. The existing stable collection.db reader uses another format. No compatible bounded .osdb reader surfaced in the workspace, Score Explorer or Rust package search. The [exchange module](../crates/score-engine/src/collection_copies/exchange.rs) uses the workspace’s locked flate2 for gzip and the shared revision validator. No upstream implementation was copied.
+
+Run `cargo test --locked -p score-engine --test collection_exchange` for independent .NET BinaryWriter and GZipStream samples with duplicate names, mixed map records and hashes, a multi-byte comment length, Unicode and an empty collection. The export comparison normalizes only the save timestamp against an independent uncompressed .NET body. This checks wire compatibility. A third-party app’s own collection model can still discard repeats.
 
 ## Owners and limits
 

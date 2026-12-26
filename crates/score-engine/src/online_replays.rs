@@ -47,7 +47,7 @@ pub fn replay_from_link(link: &str) -> Result<Vec<u8>, ReplayDownloadError> {
 /// A native directory selection bound to the original folder's file identity.
 /// No score library or game installation is required.
 pub struct ReplayDestination {
-    path: PathBuf,
+    pub(crate) path: PathBuf,
     identity: same_file::Handle,
 }
 
@@ -64,7 +64,7 @@ impl ReplayDestination {
         Ok(destination)
     }
 
-    fn check(&self, registry: &crate::FolderRegistry) -> Result<(), String> {
+    pub(crate) fn check(&self, registry: &crate::FolderRegistry) -> Result<(), String> {
         let sources = registry.sources().map_err(|_| FOLDER_ERROR)?;
         if !replays::outside_game(&self.path, &sources)
             || same_file::Handle::from_path(&self.path).map_err(|_| FOLDER_ERROR)? != self.identity

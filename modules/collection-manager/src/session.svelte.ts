@@ -11,6 +11,15 @@ export class Session {
   drafts = $state.raw<Record<string, Draft>>({});
   draft = $state<Draft>();
   dirty = $derived(Object.values(this.drafts).some((d) => d.dirty));
+  currentHead = $derived(this.heads.find((head) => head.id === this.draft?.version.id));
+  rail = $derived.by(() => {
+    const saved = new Set(this.heads.map((head) => head.id));
+    const missing = Object.values(this.drafts).filter((d) => d.dirty && !saved.has(d.version.id));
+    return [...this.heads, ...missing.map((d) => d.version)];
+  });
+  copyWarning = $state('');
+  private checkingHeads = false;
+  private checkAgain = false;
   chosen = $state('');
   source = $state.raw<SourcePage>();
   name = $state('');
@@ -24,7 +33,13 @@ export class Session {
   refreshing = $state(false);
   progress = $state('');
   private generation = 0;
-  private stopped = false;
+  stopped = false;
+  exchanging = false;
+  backup = $state.raw<{ name: string; hashes: string[] }[]>();
+  backupIndex = $state('0');
+  backupName = $state('');
+  backupMaps = $state.raw<Record<string, Difficulty>>();
+  backupReady = $state(false);
   start = false;
   replacing = $state.raw<Row>();
   browser = {
@@ -91,6 +106,7 @@ export class Session {
   }
   async run(message: string, job: () => Promise<void>) {
     if (this.busy) return;
+    if (this.checkingHeads) this.checkAgain = true;
     this.busy = message;
     this.note = '';
     this.error = '';
@@ -102,11 +118,20 @@ export class Session {
     } finally {
       this.busy = '';
       this.progress = '';
+      this.exchanging = false;
       this.refreshing = false;
+      if (this.checkAgain) void this.refreshHeads();
     }
   }
   async cancel() {
-    if (this.refreshing) {
+    if (this.exchanging) {
+      this.stopped = true;
+      try {
+        await this.api.cancelOsdb();
+      } catch (e) {
+        this.error = String(e);
+      }
+    } else if (this.refreshing) {
       try {
         await this.api.cancel();
       } catch (e) {
@@ -114,23 +139,26 @@ export class Session {
       }
     } else this.stopped = true;
   }
-  async metadata(hashes: string[], source: string) {
+  async metadata(hashes: string[], source: string, background = false) {
     const distinct = Array.from(new Set(hashes));
     const maps: Record<string, Difficulty> = {};
     for (let i = 0; i < distinct.length; i += 100) {
-      if (this.stopped) throw Error('Reading stopped. Your saved copy is unchanged.');
-      if (distinct.length > 100) this.progress = i + ' / ' + distinct.length;
+      if (background && this.checkAgain) break;
+      if (!background && this.stopped)
+        throw Error('Reading stopped. Your saved copy is unchanged.');
+      if (!background && distinct.length > 100) this.progress = i + ' / ' + distinct.length;
       for (const map of await this.api.maps(distinct.slice(i, i + 100), source))
         maps[map.revision] = map;
     }
     return maps;
   }
-  async resolve(d: Draft) {
+  async resolve(d: Draft, background = false) {
     try {
-      d.maps = await this.metadata(d.revisions, d.version.source);
+      d.maps = await this.metadata(d.revisions, d.version.source, background);
       d.ready = true;
       d.clampPage();
     } catch (e) {
+      if (background && this.checkAgain) return;
       d.ready = false;
       d.missingOnly = false;
       d.clampPage();
@@ -188,6 +216,54 @@ export class Session {
       if (first) await this.read(first);
     });
   }
+  async refreshHeads() {
+    if (this.busy || this.checkingHeads) {
+      this.checkAgain = true;
+      return;
+    }
+    this.checkingHeads = true;
+    this.checkAgain = false;
+    try {
+      const heads = await this.api.list();
+      if (this.checkAgain) return;
+      this.heads = heads;
+      this.copyWarning = '';
+      const d = this.draft;
+      if (!d) return;
+      const head = this.currentHead;
+      if (!head) {
+        this.past = [];
+        this.snapshot = undefined;
+        if (!d.dirty) this.forget(d);
+        return;
+      }
+      if (this.screen === 'history' && this.past[0]?.version !== head.version) {
+        const past = await this.api.history(head.id);
+        if (!this.checkAgain) this.past = past;
+      }
+      if (d.dirty || head.version === d.version.version || this.screen !== 'editor') return;
+      const next = new Draft(await this.api.read(head.id, head.version));
+      if (this.checkAgain) return;
+      await this.resolve(next, true);
+      if (this.checkAgain || d.dirty || this.screen !== 'editor') return;
+      this.drafts = { ...this.drafts, [head.id]: next };
+      this.draft = next;
+    } catch (e) {
+      if (!this.checkAgain) this.copyWarning = 'Could not refresh Toolbox copies. ' + String(e);
+    } finally {
+      this.checkingHeads = false;
+      if (this.checkAgain && !this.busy) void this.refreshHeads();
+    }
+  }
+  private forget(d: Draft) {
+    const drafts = { ...this.drafts };
+    delete drafts[d.version.id];
+    this.drafts = drafts;
+    this.draft = undefined;
+    this.replacing = undefined;
+    if (this.screen === 'editor' || this.screen === 'browse') this.screen = 'sources';
+    this.note = 'This copy is no longer available.';
+  }
   async refresh() {
     await this.run('Refreshing all sources', async () => {
       this.refreshing = true;
@@ -219,9 +295,10 @@ export class Session {
   async read(version: Version) {
     const d = new Draft(await this.api.read(version.id, version.version));
     await this.resolve(d);
-    this.install(d);
+    this.install(d, false);
   }
-  install(d: Draft) {
+  // Creation, import, save and restore all arrive here after a successful write.
+  install(d: Draft, written = true) {
     this.drafts = {
       ...Object.fromEntries(Object.entries(this.drafts).filter(([, value]) => value.dirty)),
       [d.version.id]: d,
@@ -231,17 +308,23 @@ export class Session {
     this.screen = 'editor';
     this.snapshot = undefined;
     window.scrollTo(0, 0);
+    if (written)
+      window.dispatchEvent(
+        new CustomEvent('toolbox-copies-changed', { detail: 'collection-manager' }),
+      );
   }
   open(version: Version, reload = false) {
     return this.run('Opening collection', async () => {
       const existing = this.drafts[version.id];
-      if (!reload && existing) {
+      if (!reload && existing && (existing.dirty || existing.version.version === version.version)) {
         this.draft = existing;
         this.screen = 'editor';
         return;
       }
       const heads = await this.api.list();
+      this.heads = heads;
       const latest = heads.find((x) => x.id === version.id);
+      if (!latest && reload && existing) return this.forget(existing);
       if (!latest) throw Error('Copy unavailable. Reload the collection list.');
       await this.read(latest);
     });
@@ -298,6 +381,8 @@ export class Session {
   save(d: Draft, restore?: Version) {
     return this.run(restore ? 'Restoring local copy' : 'Backing up and saving', async () => {
       const v = d.version;
+      if (this.currentHead?.version !== v.version)
+        throw Error('Copy changed. Reload before saving.');
       if (restore && restore.id !== v.id) throw Error('Select a backup from this copy.');
       if (restore && d.dirty) throw Error('Save or discard the open draft before restoring.');
       const result = restore

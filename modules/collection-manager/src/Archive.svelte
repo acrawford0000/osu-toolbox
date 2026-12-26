@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     Button,
+    Dialog,
     Field,
     Icon,
     LabelValue,
@@ -15,6 +16,7 @@
   } from '@osu-toolbox/ui';
   import { stamp } from './draft.svelte';
   import type { Session } from './session.svelte';
+  import Exchange from './Exchange.svelte';
   import Track from './Track.svelte';
   let { s }: { s: Session } = $props();
   let page = $state(0);
@@ -37,7 +39,7 @@
 <PageHeader
   title={history ? 'Backups & restore' : 'Game collections'}
   description={history
-    ? 'Restore a verified Toolbox version. Game files are never changed.'
+    ? 'Import a backup, export a saved version or restore a copy. Game files are never changed.'
     : 'Read-only stable and lazer sources. Refresh indexes approved installations without importing scores.'}
 >
   {#snippet actions()}
@@ -63,67 +65,95 @@
     Retry sources
   </Button>{/if}
 {#if history}
-  {#if current}
-    <SearchPicker
-      label="Local copy"
-      searchLabel="Find a copy"
-      options={s.heads.map((h) => ({
-        value: h.id,
-        label: h.name + ' · ' + h.origin,
-        detail: stamp(h.savedAt),
-      }))}
-      disabled={!!s.busy}
-      bind:value={
-        () => current.id,
-        (id) => {
-          page = 0;
-          const head = s.heads.find((h) => h.id === id);
-          if (head) void s.history(head);
+  <Exchange {s} />
+  {#if !s.backup}
+    {#if current}
+      <SearchPicker
+        label="Local copy"
+        searchLabel="Find a copy"
+        options={s.heads.map((h) => ({
+          value: h.id,
+          label: h.name + ' · ' + h.origin,
+          detail: stamp(h.savedAt),
+        }))}
+        disabled={!!s.busy}
+        bind:value={
+          () => current.id,
+          (id) => {
+            page = 0;
+            const head = s.heads.find((h) => h.id === id);
+            if (head) void s.history(head);
+          }
         }
-      }
-    />
-    <Layout kind="scroll">
-      {#each s.past as v (v.version)}
-        <Layout kind="review">
-          <LabelValue>Version {v.version} · {stamp(v.savedAt)} · {v.count} entries</LabelValue>
-          {#if v.version === s.past[0]?.version}<Note>Current save</Note>{:else}
-            <Button
-              variant="outline"
-              disabled={!!s.busy}
-              onclick={() => {
-                page = 0;
-                void s.inspect(v);
-              }}
-            >
-              Preview version {v.version}
-            </Button>{/if}
-        </Layout>
-      {/each}
-    </Layout>
-    {#if s.past.length <= 1}<Note>
-        Save a change to make the previous version available for restore.
-      </Note>{/if}
-    {#if chosen && s.draft}
-      {@const d = s.draft}
-      <Panel compact title={'Restore ' + chosen.name + ' · Version ' + chosen.version}>
-        <Note>
-          {stamp(chosen.savedAt)} · {current.count} → {chosen.count} entries. Toolbox backs up the current
-          local copy before restoring. {d.dirty ? 'Save or discard the open draft first.' : ''}
-        </Note>
-        <Layout kind="row">
-          <Button disabled={!!s.busy || d.dirty} onclick={() => s.save(d, chosen)}>
-            Restore local copy
-          </Button>
-          <Button variant="outline" disabled={!!s.busy} onclick={() => (s.snapshot = undefined)}>
-            Cancel
-          </Button>
-        </Layout>
-      </Panel>
-    {/if}
-  {:else}<StateView
-      title="No backups yet"
-      description="Create a local copy in Game collections, then save an edit."
-    />{/if}
+      />
+      <Layout kind="scroll">
+        {#each s.past as v (v.version)}
+          <Layout kind="review">
+            <LabelValue>Version {v.version} · {stamp(v.savedAt)} · {v.count} entries</LabelValue>
+            <Layout kind="row">
+              <Dialog
+                trigger="Export .osdb"
+                triggerLabel={'Export .osdb · Version ' + v.version}
+                variant="outline"
+                title={'Export ' + v.name + ' · Version ' + v.version + '?'}
+                description={'This v8 minimal backup keeps the saved name and all ' +
+                  v.count +
+                  ' MD5 hashes in order, including repeats and missing maps. Other apps may remove repeats or reorder entries.'}
+                disabled={!!s.busy}
+                confirm="Choose folder"
+                onconfirm={() =>
+                  s.run('Exporting version ' + v.version, async () => {
+                    s.progress = 'Preparing .osdb';
+                    s.exchanging = true;
+                    const file = await s.api.exportOsdb(v.id, v.version);
+                    if (file) s.note = 'Backup saved as ' + file + '.';
+                  })}
+              >
+                <Note>
+                  Unsaved changes, version history, map files, metadata and source links are
+                  excluded. Choose a folder outside osu! to create a new file.
+                </Note>
+              </Dialog>
+              {#if v.version === s.past[0]?.version}<Note>Current save</Note>{:else}
+                <Button
+                  variant="outline"
+                  disabled={!!s.busy}
+                  onclick={() => {
+                    page = 0;
+                    void s.inspect(v);
+                  }}
+                >
+                  Preview version {v.version}
+                </Button>{/if}
+            </Layout>
+          </Layout>
+        {/each}
+      </Layout>
+      {#if s.past.length <= 1}<Note>
+          Save a change to make the previous version available for restore.
+        </Note>{/if}
+      {#if chosen && s.draft}
+        {@const d = s.draft}
+        <Panel compact title={'Restore ' + chosen.name + ' · Version ' + chosen.version}>
+          <Note>
+            {stamp(chosen.savedAt)} · {current.count} → {chosen.count} entries. Toolbox backs up the current
+            local copy before restoring. {d.dirty ? 'Save or discard the open draft first.' : ''}
+          </Note>
+          <Layout kind="row">
+            <Button disabled={!!s.busy || d.dirty} onclick={() => s.save(d, chosen)}>
+              Restore local copy
+            </Button>
+            <Button variant="outline" disabled={!!s.busy} onclick={() => (s.snapshot = undefined)}>
+              Cancel
+            </Button>
+          </Layout>
+        </Panel>
+      {/if}
+    {:else}<StateView
+        title="No backups yet"
+        description="Import a backup or create a local copy in Game collections."
+      />{/if}
+  {/if}
 {:else if !s.sources.length}
   <StateView
     title="Choose your game folders"
@@ -180,7 +210,7 @@
     </Panel>
   {/if}
 {/if}
-{#if hashes}
+{#if hashes && !(history && s.backup)}
   {@const offset = history ? page * 20 : (page * 20) % 500}
   {#each hashes.slice(offset, offset + 20) as hash, i (i)}
     {@const pos = page * 20 + i}

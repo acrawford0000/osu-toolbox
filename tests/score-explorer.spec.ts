@@ -1,3 +1,4 @@
+import { copies, exerciseCopy, append, capture } from './copy-fixture';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { sample } from '../modules/score-explorer/src/sample';
@@ -773,9 +774,7 @@ for (const host of ['toolbox', 'standalone'] as const) {
   );
 }
 
-test('score collections use packed revisions once, reject stale saved filters and recover after a scan', async ({
-  page,
-}) => {
+async function importedScores(page: Page) {
   await page.addInitScript((base) => {
     const scores = [1, 2, 3].map((hash, i) => ({
       ...base,
@@ -841,6 +840,11 @@ test('score collections use packed revisions once, reject stale saved filters an
               if (++refreshes === 1) throw Error('Fixture refresh failed');
               revision = 'v3';
               return { warnings: 1 };
+            case 'score_save_csv':
+              sessionStorage.setItem('copyCsv', Reflect.get(args!, 'csv'));
+              return true;
+            case 'collection_manager':
+              return Reflect.get(window, 'copyFixture')?.(Reflect.get(args!, 'request')) ?? [];
             case 'music_collections':
               return [
                 { id: 'a', name: 'Practice', source: 'osu!stable', revision, count: 1 },
@@ -850,6 +854,12 @@ test('score collections use packed revisions once, reject stale saved filters an
                   : []),
               ];
             case 'music_members': {
+              if (args?.id.startsWith('copy:')) {
+                const bytes = new Uint8Array(32);
+                bytes[15] = 1;
+                bytes.fill(255, 16);
+                return bytes.buffer;
+              }
               if (args?.revision !== revision) throw Error('Old revision');
               const members = new Uint8Array(16);
               members[15] = args.id === 'b' ? 2 : args.id === 'c' || revision === 'v2' ? 3 : 1;
@@ -866,6 +876,12 @@ test('score collections use packed revisions once, reject stale saved filters an
       },
     });
   }, sample()[0]!);
+}
+
+test('score collections use packed revisions once, reject stale saved filters and recover after a scan', async ({
+  page,
+}) => {
+  await importedScores(page);
   await start(page, 'standalone');
   await button(page, 'Open imported scores').click();
   const cards = page.getByRole('article');
@@ -1108,4 +1124,38 @@ for (const host of ['toolbox', 'standalone'] as const) {
       }
     },
   );
+}
+
+for (const host of ['standalone', 'toolbox'] as const) {
+  test(host + ' · shared Toolbox copies', async ({ page }) => {
+    const file = host + '-score-explorer';
+    await copies(page);
+    await importedScores(page);
+    await start(page, host);
+    await button(page, 'Open imported scores').click();
+    await button(page, 'Filters').click();
+    await exerciseCopy(page, file);
+    await button(page, 'Done').click();
+    await expect(page.getByRole('article')).toHaveCount(1);
+    await page.getByRole('button', { name: /Inspect Song 1/ }).click();
+    await append(page, file);
+    await page.keyboard.press('Escape');
+    await button(page, 'Export').click();
+    for (const action of ['Export CSV', 'Copy page']) {
+      await button(page, action).click();
+      await expect(page.getByText(/Filtering v1. Version 4/)).toBeVisible();
+    }
+    await capture(page, file + '-export');
+    expect(await page.evaluate(() => sessionStorage.getItem('copyCsv'))).toBeNull();
+    await page.keyboard.press('Escape');
+    await button(page, 'Filters').click();
+    const picker = page.getByLabel('Collection', { exact: true });
+    await picker.selectOption('copy:' + 'a'.repeat(32) + ':4');
+    await button(page, 'Done').click();
+    await button(page, 'Export').click();
+    await button(page, 'Export CSV').click();
+    await expect
+      .poll(() => page.evaluate(() => sessionStorage.getItem('copyCsv')))
+      .toContain('Song 1');
+  });
 }

@@ -1,5 +1,14 @@
 // Adapted from osu-score-explorer src/lib/model.ts (GPL-3.0). See THIRD_PARTY_NOTICES.md.
 
+export type NearbyAward = {
+  medal: string;
+  username: string;
+  playerId: number;
+  earned: string;
+  minutes: string;
+  page: number;
+};
+
 type Client = 'stable' | 'lazer';
 
 /** Wire format of osu_scores::Score. The dialog never returns a filesystem path. */

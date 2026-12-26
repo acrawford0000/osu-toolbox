@@ -2,12 +2,12 @@
 
 **Updated** 2026-12-25 · **Stage** Integration handoff · **Owner** Collection Manager
 
-**Next action** Integrate the isolated changes and run combined verification. The integration owner handles shared launcher baselines.
+**Next action** Check copy visibility across windows after import, replacement and restore. Keep dirty drafts intact when a newer version exists.
 
 ## User goal and scope
 
 - Manage offline Toolbox copies from read-only stable and lazer collections. Keep missing revisions and repeats. Restore verified versions without writing to game files.
-- Support both desktop hosts with shared storage, player and Replay Viewer Auto handoff. No .osdb interchange, game sync, signing or release in this change.
+- Support both desktop hosts with shared storage, player and Replay Viewer Auto handoff. Portable .osdb v8 exchange is available from Backups & restore. No game sync, signing or release.
 
 ## Decisions
 
@@ -19,6 +19,7 @@
 
 - **Done** Editor, source preview, sorting, playback, Auto return, verified version storage, restoration, both hosts and synthetic tests. Development port 1428 and registered browser preview 4428. Isolated runs use 16941 and 16942.
 - **Missing difficulties** The approved C editor now filters missing occurrences and confirms individual replacements in the existing browser. Shared catalog refresh includes pending edits and Undo history. No storage or bridge changes. Dedicated fixture ports 16961 and 16962, evidence in the external missing-difficulties folder.
+- **Portable exchange** Reuse the immutable copy database and shared folder checks. Preview one collection at a time, create a fresh identity with `createFromHashes(name, hashes)`, and export a verified saved version. See [compatibility and limits](../collection-manager.md#portable-backups) and [.NET fixture checks](../../crates/score-engine/tests/collection_exchange.rs). Isolated browser ports 16976 and 16977.
 - **Open** Combined integration and platform-specific verification. No unapproved live game access.
 
 ## Acceptance and verification

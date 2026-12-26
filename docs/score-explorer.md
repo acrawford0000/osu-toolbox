@@ -33,6 +33,16 @@ Capitalization variants and names already associated with the same account are g
 
 Manual links affect browsing, progression, comparisons, retry lists and replay searches in Replay Viewer and Skin Studio within the same Toolbox profile. They preserve original play records, account IDs, replay ownership and CSV names. Links stay in this app's managed history. Sample data and external read-only libraries stay separate. Links follow the exact selected entries. If a later import replaces a name-only entry with a known ID, the old link becomes inactive. Select the new entry explicitly to group it.
 
+## Nearby plays
+
+In Toolbox, open an earned medal in [Medal Browser](medal-browser.md#find-plays-near-an-award) and choose **View nearby plays**. Check the award time, player and numeric osu! ID. The list shows candidate plays from all modes in the shared local history, newest first. Both UTC endpoints are included. Change **Time before and after** from 5 minutes to 12 hours on each side. **Back to medal** returns to the selected medal.
+
+This search uses the account ID assigned by the local score engine. That assignment may come from historical names. Display links under Player names do not expand the search. Unassigned plays, including some stable imports, and sample scores are excluded. A nearby play cannot prove what earned the medal.
+
+If no scores are open, choose **Open imported scores** or use **Library & settings** to add installations and scan. If several saved histories are available, choose which one to copy first. Return with browser Back. If the account has no local matches, check your installations. For an empty interval try a wider range.
+
+The [worker query](../packages/score-queries/src/scoreStore.ts) uses the existing snapshot and keeps regular Explore filters separate. Run `node --test packages/score-queries/tests/nearby.test.ts` and `pnpm test:affected --spec tests/nearby-plays.spec.ts` for synthetic account, time and navigation checks.
+
 ## Compare attempts
 
 Choose Cards or Table and open a play. The popup contains the cover, difficulty, judgments, PP, FC estimate, retry and available replay actions, and the attempt comparison. Go to another play using the controls at the top or select an earlier attempt in the history. The comparison can include a play outside the current filters. Escape or Close returns focus to the opener without rearranging the page.
@@ -58,6 +68,10 @@ The map groups by mode and the first available gameplay tag. Secondary tags rema
 Open **Gameplay tags** above the imported score results. Select a player and mode. **Analyze local maps** checks all four modes and saves results for every player. Turn off **Include estimates** to see only community labels. Select a circle to explore related tags, then **Filter scores** to browse the plays with the center tag. [How counts, sources and estimates work](gameplay-tags.md).
 
 ## Filter by collection
+
+In **Filters → Collection**, choose **Toolbox copies** to include or exclude a saved version. The list-plus button beside Collection creates an empty copy. In **Play details**, choose **Add to copy** to append this difficulty or create a copy with it. Copies are shared with [Replay Viewer](replay-viewer.md) and [Beatmap Explorer](beatmap-explorer.md).
+
+Saved filters keep the copy ID and version. Returning to the window refreshes the choices while the filter stays pinned. Repeated entries match a play once. A missing file can still match a known score hash. Both **Copy page** and **Export CSV** check for newer versions. Select the latest version in Filters or clear the collection to resume export. If a save conflicts, reload the list and confirm the destination again. See [copy storage and recovery](collection-manager.md).
 
 Open **Filters → Collection**. Choose the list and include or exclude its exact difficulty revisions. The client and folder number distinguish duplicate names. The same selection applies to counts, searches, pages, summaries and export. Use **Refresh collections** to pick up edits without rescanning songs or scores. A saved selection whose contents changed must be reselected or cleared before export. Filtering leaves the music queue alone.
 

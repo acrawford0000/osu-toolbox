@@ -43,7 +43,12 @@
     focused = '';
   $effect(() => {
     if (!visible || !s) return;
+    const refresh = (event?: Event) => {
+      if (event instanceof CustomEvent && event.detail === 'collection-manager') return;
+      void s.refreshHeads();
+    };
     untrack(() => {
+      if (returning) refresh();
       if (!s.start) {
         s.start = true;
         void s.launch();
@@ -69,10 +74,14 @@
     };
     window.addEventListener('scroll', remember);
     window.addEventListener('focusin', focus);
+    window.addEventListener('focus', refresh);
+    window.addEventListener('toolbox-copies-changed', refresh);
     return () => {
       returning = true;
       window.removeEventListener('scroll', remember);
       window.removeEventListener('focusin', focus);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('toolbox-copies-changed', refresh);
     };
   });
   $effect(() => {
@@ -90,7 +99,7 @@
 {#snippet rail()}
   {#if s}
     <RailGroup label="Toolbox copies">
-      {#each s.heads as head (head.id)}
+      {#each s.rail as head (head.id)}
         {@const copy = s.drafts[head.id]}
         <RailItem
           icon="Layers"
@@ -178,13 +187,26 @@
             variant="outline"
             onclick={() => {
               s.error = '';
-              if (!s.draft) void s.launch();
+              if (!s.draft && s.screen !== 'history') void s.launch();
             }}
           >
-            {s.draft ? 'Dismiss' : 'Retry'}
+            {s.draft || s.screen === 'history' ? 'Dismiss' : 'Retry'}
           </Button>
         </Layout>{/if}
       {#if s.warning}<Note live>{s.warning}</Note>{/if}
+      {#if s.copyWarning}<Note live>{s.copyWarning}</Note>{/if}
+      {#if s.draft && ['editor', 'browse', 'history'].includes(s.screen)}
+        {#if !s.currentHead}
+          <Note live>This copy is unavailable. Your unsaved changes are still open.</Note>
+        {:else if s.currentHead.version !== s.draft.version.version}
+          <Note live>
+            Version {s.currentHead.version} is available.
+            {s.draft.dirty
+              ? 'Your unsaved changes are preserved. Discard and reload to use the newer version.'
+              : 'Reload the copy in the editor to see the latest entries.'}
+          </Note>
+        {/if}
+      {/if}
       {#if s.note}<Note live>{s.note}</Note>{/if}
       {#if s.screen === 'settings'}
         <PageHeader title="Global Settings">

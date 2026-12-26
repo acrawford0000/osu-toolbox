@@ -1,6 +1,7 @@
 import type { CollectionFilter, ScoreClient } from '@osu-toolbox/score-queries';
 import {
   collectionChoices,
+  copyPin,
   playback,
   type MusicLibrary,
   type CollectionInfo,
@@ -46,6 +47,7 @@ export class ScoreCollections {
   async refresh() {
     const source = this.source;
     if (!source?.refreshCollections || this.refreshing) return;
+    window.dispatchEvent(new Event('toolbox-copies-changed'));
     this.refreshing = true;
     this.refreshError = this.refreshMessage = '';
     try {
@@ -98,10 +100,34 @@ export class ScoreCollections {
     }
   }
 
+  async exportWarning(filter?: CollectionFilter | null) {
+    const pin = filter && copyPin(filter.id);
+    if (!pin) return '';
+    try {
+      const latest = (await this.source?.copies?.list())?.find((head) => head.id === pin.id);
+      if (latest && String(latest.version) === pin.version) return '';
+      if (latest)
+        return (
+          'Filtering v' +
+          pin.version +
+          '. Version ' +
+          latest.version +
+          ' is available. Select the latest copy or clear the collection in Filters before exporting.'
+        );
+    } catch {
+      /* Do not export without checking the current head. */
+    }
+    return 'Could not verify the Toolbox copy. Retry or clear the filter before exporting.';
+  }
+
   async prepare(filter: CollectionFilter) {
     await this.list();
     const source = this.source;
-    const item = this.items.find((row) => row.id === filter.id && row.revision === filter.revision);
+    const pin = copyPin(filter.id);
+    const item =
+      pin && source?.copies && pin.version === filter.revision
+        ? { ...filter, name: filter.label, source: 'Toolbox', count: 0 }
+        : this.items.find((row) => row.id === filter.id && row.revision === filter.revision);
     if (!source || !item || this.outdated || typeof filter.exclude !== 'boolean') {
       throw new Error(
         this.problem ||
@@ -132,7 +158,13 @@ export class ScoreCollections {
     if (job !== this.installing) return;
     const bytes = await source.members(item.id, item.revision);
     if (job !== this.installing) return;
-    await this.client.request('setCollection', bytes, item.id, item.revision, item.count);
+    await this.client.request(
+      'setCollection',
+      bytes,
+      item.id,
+      item.revision,
+      copyPin(item.id) ? bytes.byteLength / 16 : item.count,
+    );
   }
 
   dispose() {

@@ -18,6 +18,7 @@ fn main() -> tauri::Result<()> {
             score_bridge::managed::atlas::beatmap_progress,
             score_bridge::managed::atlas::beatmap_cancel,
             score_bridge::managed::music_collections,
+            score_bridge::managed::copies::collection_manager,
             score_bridge::managed::music_members,
             score_bridge::managed::music_songs,
             score_bridge::managed::music_track,

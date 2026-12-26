@@ -2,7 +2,7 @@
 
 **Updated** 2026-12-25 · **Stage** Combined integration · **Owner** Medal Browser
 
-**Next action** Integrate the isolated changes with the parallel app additions and shared username work. Combined verification and launcher baselines belong to the integration owner.
+**Next action** Verify the combined artwork, award filters and nearby plays in both hosts.
 
 ## User goal and scope
 
@@ -17,7 +17,9 @@ Search and inspect medals, track earned and remaining medals for the shared defa
 ## Current work
 
 - **Done** Both hosts, libraries, storage and tests. Project, workflow and component review prompted identity gating, focus and paging fixes. Backend review prompted bounded cache repair, directory checks and case-safe player isolation. Independent visual review found both layouts usable in both hosts.
+- **Nearby plays** Dalton approved the incremental Toolbox shortcut in both detail views. [Score Explorer](../score-explorer.md#nearby-plays) reads the shared managed snapshot by local account ID and UTC instant. Keep the optional callback when merging filters and artwork. Verify with `tests/nearby-plays.spec.ts` alongside the original medal fixtures.
 - **Pictures** Twelve public samples passed native download, validation, offline reuse and corruption recovery. Both hosts used those cached images in offline browser tests. See `*-official-*.png` in the evidence folder. Pre-artwork catalogs need one explicit Refresh catalog for filenames.
+- **Newly earned** Dalton approved the incremental feature. Compare verified snapshots by numeric account ID in memory, including in-session renames. Reuse the shared saved progress and catalog commands. No change to storage or Results. Both views share filtering and date order.
 - **Integration** Reserve preview 4429 and development 1429. Combine launcher, browser-builds, shared registration, lockfile and README changes with adjacent work. Keep the existing shared username prerequisite.
 - **Open** Live authenticated lookup, installed webviews and signed distribution remain unverified. No release work authorized.
 

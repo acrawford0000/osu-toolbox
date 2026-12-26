@@ -27,6 +27,7 @@ fn main() -> tauri::Result<()> {
             score_bridge::managed::score_prioritize,
             score_bridge::managed::score_artwork,
             score_bridge::managed::music_collections,
+            score_bridge::managed::copies::collection_manager,
             score_bridge::managed::music_members,
             score_bridge::managed::beatmap_search,
             score_bridge::managed::atlas::beatmap_details,

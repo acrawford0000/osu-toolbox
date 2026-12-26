@@ -13,6 +13,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 pub(super) struct Guard {
     lease: std::sync::Mutex<Option<tokio::sync::RwLockReadGuard<'static, ()>>>,
     asking: AtomicBool,
+    exchange: std::sync::Mutex<std::sync::Weak<AtomicBool>>,
 }
 
 impl Guard {
@@ -84,6 +85,24 @@ pub enum Request {
         /// Local copy name.
         name: String,
     },
+    /// Create a fresh identity without a game source or existing head.
+    CreateFromHashes {
+        /// User-confirmed name.
+        name: String,
+        /// Exact ordered occurrences.
+        hashes: Vec<String>,
+    },
+    /// Select and validate a local backup.
+    PreviewOsdb,
+    /// Export a checked snapshot to a new file.
+    ExportOsdb {
+        /// Opaque copy ID.
+        id: String,
+        /// Immutable version number.
+        version: u32,
+    },
+    /// Stop the current file operation before publication.
+    CancelOsdb,
     /// Back up and replace a verified head.
     Save {
         /// Opaque identity of the selected collection or local copy.
@@ -118,6 +137,10 @@ pub enum Output {
     Entries(Page),
     /// Resolve exact installed revisions.
     Maps(Vec<Map>),
+    /// Validated imported collections.
+    Preview(Vec<score_engine::collection_copies::exchange::Preview>),
+    /// Published filename without the selected folder.
+    Filename(String),
     /// Verified local snapshot.
     Saved(Copy),
 }
@@ -149,7 +172,32 @@ pub async fn collection_manager(window: Window, request: Request) -> Reply<Outpu
         window.state::<Managed>().copies.set(dirty)?;
         return Ok(Output::Guard);
     }
-    media_library(window, move |p, _, _| {
+    let token = if matches!(
+        request,
+        Request::CancelOsdb | Request::PreviewOsdb | Request::ExportOsdb { .. }
+    ) {
+        let managed = window.state::<Managed>();
+        let mut slot = managed
+            .copies
+            .exchange
+            .lock()
+            .map_err(|_| super::PICKER_BUSY)?;
+        if matches!(request, Request::CancelOsdb) {
+            if let Some(active) = slot.upgrade() {
+                active.store(true, Ordering::Relaxed);
+            }
+            return Ok(Output::Guard);
+        }
+        if slot.upgrade().is_some() {
+            return Err(super::PICKER_BUSY);
+        }
+        let active = std::sync::Arc::new(AtomicBool::new(false));
+        *slot = std::sync::Arc::downgrade(&active);
+        Some(active)
+    } else {
+        None
+    };
+    media_library(window, move |p, state, window| {
         match request {
             Request::Guard { .. } => Ok(Output::Guard),
             Request::List => p.collection_copies().map(Output::Versions),
@@ -168,6 +216,46 @@ pub async fn collection_manager(window: Window, request: Request) -> Reply<Outpu
             Request::Create { id, revision, name } => p
                 .create_collection_copy(&id, &revision, &name)
                 .map(Output::Saved),
+            Request::CreateFromHashes { name, hashes } => p
+                .create_collection_from_hashes(&name, &hashes)
+                .map(Output::Saved),
+            Request::CancelOsdb => Ok(Output::Guard),
+            Request::PreviewOsdb | Request::ExportOsdb { .. } => {
+                let _picker = state.picker.try_lock().map_err(|_| super::PICKER_BUSY)?;
+                let stop = token.as_deref().ok_or(super::PICKER_BUSY)?;
+                if stop.load(Ordering::Relaxed) {
+                    return Ok(Output::Guard);
+                }
+                if let Request::ExportOsdb { id, version } = request {
+                    let Some(folder) =
+                        super::folder(window, "Choose a backup folder outside osu!")?
+                    else {
+                        return Ok(Output::Guard);
+                    };
+                    let home = window
+                        .path()
+                        .app_local_data_dir()
+                        .map_err(|_| super::STORAGE)?;
+                    let registry = score_engine::FolderRegistry::open(&super::shared_home(&home))
+                        .map_err(|_| super::STORAGE)?;
+                    return p
+                        .export_osdb(&registry, &folder, &id, version, stop)
+                        .map(Output::Filename);
+                }
+                let Some(file) = window
+                    .dialog()
+                    .file()
+                    .set_parent(window)
+                    .set_title("Preview a collection backup")
+                    .add_filter("CollectionManager", &["osdb"])
+                    .blocking_pick_file()
+                else {
+                    return Ok(Output::Guard);
+                };
+                let path = file.into_path().map_err(|_| super::LOCAL_ONLY)?;
+                return score_engine::collection_copies::exchange::preview(&path, stop)
+                    .map(Output::Preview);
+            }
             Request::Save {
                 id,
                 expected,
