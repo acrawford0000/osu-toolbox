@@ -210,7 +210,7 @@
       e.ctrlKey ||
       e.metaKey ||
       e.defaultPrevented ||
-      document.querySelector('[role="dialog"]') ||
+      document.querySelector('[role="dialog"][data-state="open"]') ||
       (e.target instanceof Element && e.target.closest('input,select,textarea,[contenteditable]'))
     )
       return;

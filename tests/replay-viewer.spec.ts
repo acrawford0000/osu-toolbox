@@ -688,6 +688,24 @@ for (const host of ['toolbox', 'standalone'] as const) {
         .toBeLessThanOrEqual(420);
     },
   );
+  test(host + ' · compact Escape dismisses navigation before replay B search', async ({ page }) => {
+    await open(page, host);
+    await button(page, 'Compare').click();
+    const comparison = page.getByRole('complementary', { name: 'Replay comparison' });
+    await comparison.getByRole('button', { name: 'Search replays' }).click();
+    const chooser = page.getByRole('heading', { name: 'Choose replay · B' });
+    await expect(chooser).toBeVisible();
+    await page.setViewportSize({ width: 1024, height: 800 });
+    const navigation = button(page, 'Open navigation');
+    await navigation.press('Enter');
+    await expect(page.getByRole('dialog', { name: 'Navigation' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(navigation).toBeFocused();
+    await expect(chooser).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(chooser).toHaveCount(0);
+    await expect(comparison).toBeVisible();
+  });
   test(
     host + ' · add replay B from search and compare a different difficulty on one clock',
     async ({ page }) => {

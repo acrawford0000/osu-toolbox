@@ -97,10 +97,11 @@
   });
   function escape(e: KeyboardEvent) {
     if (
+      visible &&
       e.key === 'Escape' &&
       p.searchB &&
       !linkOpen &&
-      !document.querySelector('[role="dialog"]') &&
+      !document.querySelector('[role="dialog"][data-state="open"]') &&
       !e.defaultPrevented
     ) {
       if (p.proposal) p.cancelAlignment();

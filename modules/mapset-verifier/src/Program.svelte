@@ -381,10 +381,11 @@
       !visible ||
       page !== 'report' ||
       e.key !== 'F5' ||
+      e.defaultPrevented ||
       e.ctrlKey ||
       e.metaKey ||
       e.altKey ||
-      document.querySelector('[role="dialog"]') ||
+      document.querySelector('[role="dialog"][data-state="open"]') ||
       (e.target instanceof Element && e.target.closest('input,select,textarea,[contenteditable]'))
     )
       return;

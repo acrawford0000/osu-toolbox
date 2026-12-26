@@ -52,6 +52,26 @@ test('a single selection follows the mapper through all three views and back', a
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test('compact Timeline shortcuts pause while navigation is open', async ({ page }) => {
+  await enter(page);
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await button(page, 'Try example').click();
+  await button(page, 'Timeline').click();
+  const first = page.getByText('Line 43', { exact: true });
+  await expect(first).toBeVisible();
+  const navigation = button(page, 'Open navigation');
+  await navigation.press('Enter');
+  await expect(page.getByRole('dialog', { name: 'Navigation' })).toBeVisible();
+  await page.keyboard.press(']');
+  await page.keyboard.press('Escape');
+  await expect(navigation).toBeFocused();
+  await expect(first).toBeVisible();
+  await page.keyboard.press(']');
+  await expect(page.getByRole('heading', { name: 'Kiai timing' })).toBeVisible();
+  await page.keyboard.press('[');
+  await expect(first).toBeVisible();
+});
+
 test('saved sets, severity totals, hidden results, safe editor jumps and incomplete rechecks', async ({
   page,
 }) => {
@@ -197,6 +217,8 @@ test('saved sets, severity totals, hidden results, safe editor jumps and incompl
   await button(page, 'Snapshots').click();
   await expect(page.getByText(/2 could not be compared reliably/)).toBeVisible();
   await button(page, 'Back to findings').click();
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await expect(button(page, 'Open navigation')).toBeVisible();
   await page.keyboard.press('F5');
   await expect(page.getByText(/Cancelled by test/)).toBeVisible();
   await expect(button(page, 'Matrix')).toHaveAttribute('aria-pressed', 'true');
