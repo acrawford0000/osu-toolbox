@@ -6,6 +6,8 @@ export { default as ReplayBrowser } from './ReplayBrowser.svelte';
 export { default as ScoreLink } from './ScoreLink.svelte';
 export { default as DropPrompt } from './DropPrompt.svelte';
 export { paint } from './paint';
+export { skinLayer } from './skin-hud';
+export { chart, playfield } from './playfield';
 export { createHudSampler } from './hud-sample';
 export { autoReplay } from './auto';
 export { stamp, modes } from './review';

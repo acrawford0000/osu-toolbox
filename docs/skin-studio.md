@@ -16,6 +16,14 @@ In **Workspace → Edit**, select a lazer layer and choose **Actions**. You can 
 - **Move up** and **Move down** swap adjacent layers in the same list. **Duplicate** selects the new copy. **Remove** and **Duplicate** include a group's nested layers. Use Ctrl+Z to undo or Ctrl+Y to redo.
 - **Lock layer** protects the layer, its children and any parent that would move or remove it. Reopen the marked layer's actions to unlock it. Locks are temporary and clear when leaving Workspace or changing skin, scene or mode.
 
+## Edit in fullscreen
+
+Choose **Fullscreen** in Workspace, or press **F11** or **Alt+Enter**. The editor keeps the working copy, tools, playback position, zoom and undo history in the same window. **Exit fullscreen** stays above the workspace as you scroll. Press **Escape** outside a dialog or input to exit, or use the same shortcut again.
+
+In **Edit**, choose **Fit**, **150%** or **200%** under **Preview zoom**. Scroll the magnified preview to reach another edge. Zoom leaves exported coordinates unchanged. Hover or select a lazer layer to see its outline. Drag it to move, or focus the outline and use the arrow keys. Hold **Shift** for ten-unit steps. Focus the corner handle to resize with the same keys. Use **Layers** to reach tiny, overlapping or offscreen elements.
+
+The outline follows rotation, mirroring and parent transforms. Studio ignores transparent sprite margins when it finds visible pixels. Pause to measure a changing counter at the current frame. Hidden or unsupported widgets can retain approximate layout bounds.
+
 ## Add a HUD group
 
 Open a lazer working copy and choose **Workspace → Gameplay HUD → Edit**. At the top of **Layers**, use **+ Player Info** or **+ Current Map Info**. Each click adds one group to the global HUD across all modes. Stable skins use fixed HUD positions.
@@ -131,4 +139,4 @@ Verify the OS picker, physical file drops, overwrite confirmation and actual gam
 
 Choose Skin 2 and open Folders to copy individual files or subfolders into the current working copy. Navigate to the destination on the left before choosing Copy left. Review replacements and confirm. Empty folders are temporary until populated. Click an image for a preview. Undo restores prior working files.
 
-In Workspace, right-click a lazer layer name to edit, center, duplicate, lock, reorder or remove it. Unlock the layer to resume structural changes. Help lists shortcuts. Fullscreen expands the current window.
+In Workspace, right-click a lazer layer name to edit, center, duplicate, lock, reorder or remove it. Unlock the layer to resume structural changes. Help lists shortcuts. See [Edit in fullscreen](#edit-in-fullscreen).

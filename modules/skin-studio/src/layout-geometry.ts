@@ -1,5 +1,6 @@
 import type { Skin, Replay } from '@osu-toolbox/module-replay-viewer/desktop';
 import { drawFlag } from '@osu-toolbox/module-replay-viewer/flags';
+import { spriteBounds } from './painted-bounds';
 import { maps, examples } from './song-data';
 import { beatmapText, progressSize, skinFont } from '@osu-toolbox/module-replay-viewer/skin-layout';
 import { anchorPoint, type Layer, type LayoutScene } from './layout';
@@ -16,6 +17,7 @@ export type Placement = {
   parent: Matrix;
   size: Point;
   anchor: Point;
+  corner: Point;
   topLeft: Point;
   bottomRight: Point;
   handle: Point;
@@ -133,10 +135,14 @@ export function scenePlacements(
   ctx?: CanvasRenderingContext2D,
   title = '',
   grade = '',
+  measure?: (layer: Layer, width: number, height: number) => Omit<Area, 'unit'> | undefined,
+  shift = 0,
 ): Placement[] {
   const results = new Map<string, Placement>();
   const containers = new Set(layers.map((layer) => layer.parentId));
   const area = stageArea(logicalHeight * ratio, scene, mode);
+  if (scene === 'playfield' && mode === 0) area.y += (shift * area.width) / 512;
+  const gameplay = scene === 'hud' || scene === 'playfield';
   for (const layer of layers) {
     const parent = layer.parentId ? results.get(layer.parentId) : undefined;
     const frame = parent?.area ?? area;
@@ -157,11 +163,15 @@ export function scenePlacements(
     // Native text sizes describe a line box. Use the same cap height for
     // fallback measurement, the editor hit rectangle and the painted label.
     const fontSize = size === 40 ? 32 : size;
+    let metrics: TextMetrics | undefined;
     let measured = text ? Math.max(24, text.length * 12) : 132;
     if (text && ctx) {
       ctx.save();
       ctx.font = skinFont(layer.font, layer.textWeight, fontSize);
-      measured = Math.max(24, ctx.measureText(text).width);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      metrics = ctx.measureText(text);
+      measured = Math.max(24, metrics.width);
       ctx.restore();
     }
     const progress = progressSize(
@@ -170,25 +180,86 @@ export function scenePlacements(
       layer.settings ?? {},
       frame.width / frame.unit,
     );
-    const innerWidth =
+    const region = frame.width / frame.unit;
+    const health = gameplay && ['DefaultHealthDisplay', 'ArgonHealthDisplay'].includes(layer.name);
+    const relative = layer.settings?.use_relative_size !== false;
+    const bar = layer.settings?.bar_height;
+    const box = gameplay && layer.name === 'BoxElement';
+    const wedge = gameplay && layer.name === 'ArgonWedgePiece';
+    const ink =
+      !health && !containers.has(layer.id)
+        ? measure?.(layer, region, frame.height / frame.unit)
+        : undefined;
+    const layoutWidth =
+      ink?.width ??
+      (health
+        ? relative
+          ? Math.min(2, Math.max(0, layer.width ?? 0.98)) * region
+          : (layer.width ?? 300)
+        : undefined) ??
       progress?.width ??
       layer.width ??
-      (layer.name === 'PlayerFlag' ? 40 : undefined) ??
+      (box || wedge
+        ? 400
+        : layer.name === 'PlayerAvatar'
+          ? 48
+          : layer.name === 'PlayerFlag'
+            ? 40
+            : undefined) ??
       texture?.width ??
       (containers.has(layer.id) ? frame.width / frame.unit : measured);
-    const innerHeight =
+    const layoutHeight =
+      ink?.height ??
+      (health ? (typeof bar === 'number' ? Math.max(0, Math.min(64, bar)) : 20) : undefined) ??
       progress?.height ??
       layer.height ??
-      (layer.name === 'PlayerFlag' ? innerWidth / 1.4 : undefined) ??
+      (box
+        ? 80
+        : wedge
+          ? 100
+          : layer.name === 'PlayerAvatar'
+            ? layoutWidth
+            : layer.name === 'PlayerFlag'
+              ? layoutWidth / 1.4
+              : undefined) ??
       (texture
-        ? (texture.height * innerWidth) / texture.width
+        ? (texture.height * layoutWidth) / texture.width
         : containers.has(layer.id)
           ? frame.height / frame.unit
           : layer.name.includes('Health')
             ? 12
             : size);
-    const left = -ox * innerWidth,
-      top = -oy * innerHeight;
+    const areaLocal = {
+      x: -ox * layoutWidth,
+      y: -oy * layoutHeight,
+      width: layoutWidth,
+      height: layoutHeight,
+      unit: 1,
+    };
+    let { x: left, y: top, width: innerWidth, height: innerHeight } = ink ?? areaLocal;
+    if (texture && ctx && layer.name === 'SkinnableSprite') {
+      const bounds = spriteBounds(texture.image);
+      if (bounds) {
+        left += bounds.x * layoutWidth;
+        top += bounds.y * layoutHeight;
+        innerWidth *= bounds.width;
+        innerHeight *= bounds.height;
+      }
+    } else if (
+      !gameplay &&
+      metrics &&
+      metrics.actualBoundingBoxRight + metrics.actualBoundingBoxLeft > 0
+    ) {
+      left -= metrics.actualBoundingBoxLeft;
+      top += layoutHeight / 2 - metrics.actualBoundingBoxAscent;
+      innerWidth = metrics.actualBoundingBoxRight + metrics.actualBoundingBoxLeft;
+      innerHeight = metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent;
+    }
+    if (wedge) {
+      const shear = layer.settings?.invert_shear === true ? 0.8 : -0.8;
+      transform[2] += shear * transform[0];
+      transform[3] += shear * transform[1];
+    }
     // Use the corner farthest from the origin so resizing works with any anchor,
     // including artwork whose origin is its bottom-right corner.
     const right = apply(transform, [left + innerWidth, top + innerHeight]);
@@ -212,13 +283,34 @@ export function scenePlacements(
       size: [innerWidth, innerHeight],
       anchor: pivot,
       handle,
+      corner: corners[0]!,
       topLeft: [Math.min(...corners.map((p) => p[0])), Math.min(...corners.map((p) => p[1]))],
       bottomRight: [Math.max(...corners.map((p) => p[0])), Math.max(...corners.map((p) => p[1]))],
-      area: { x: left, y: top, width: innerWidth, height: innerHeight, unit: 1 },
+      area: areaLocal,
       image: texture?.image,
     });
   }
   return [...results.values()];
+}
+
+/** CSS applies translation in screen space, then the local basis around this corner. */
+export function previewBounds(item: Placement, ratio: number, displayRatio = ratio) {
+  const width = ratio * logicalHeight;
+  const [a, b, c, d] = item.matrix;
+  return {
+    x: item.corner[0] / width,
+    y: item.corner[1] / logicalHeight,
+    width: item.size[0] / width,
+    height: item.size[1] / logicalHeight,
+    matrix: [a, (b * ratio) / displayRatio, (c * displayRatio) / ratio, d] as [
+      number,
+      number,
+      number,
+      number,
+    ],
+    handleX: item.handle[0] / width,
+    handleY: item.handle[1] / logicalHeight,
+  };
 }
 
 function closeDelta(
@@ -285,7 +377,8 @@ export function snapOffset(
 
 export function movePatch(item: Placement, x: number, y: number): Partial<Layer> {
   const [dx, dy] = inverseDelta(item.parent, x, y);
-  return { x: Math.round(item.layer.x + dx), y: Math.round(item.layer.y + dy) };
+  // Keep sub-unit nudges in scaled and rotated containers.
+  return { x: +(item.layer.x + dx).toFixed(4), y: +(item.layer.y + dy).toFixed(4) };
 }
 
 export function resizePatch(item: Placement, x: number, y: number): Partial<Layer> {
@@ -297,14 +390,19 @@ export function resizePatch(item: Placement, x: number, y: number): Partial<Laye
     h = Math.max(1, height + dy / ((oy > 0.5 ? 0 : 1) - oy));
   if (layer.resizableWidth || layer.resizableHeight) {
     return {
-      ...(layer.resizableWidth ? { width: Math.round(w) } : {}),
-      ...(layer.resizableHeight ? { height: Math.round(h) } : {}),
+      ...(layer.resizableWidth ? { width: +w.toFixed(4) } : {}),
+      ...(layer.resizableHeight ? { height: +h.toFixed(4) } : {}),
     };
   }
-  const factor = Math.max(
-    0.05,
-    Math.abs(dx) / width >= Math.abs(dy) / height ? w / width : h / height,
+  // A trimmed sprite or text run need not start at the layer origin.
+  const [hx, hy] = inverseDelta(
+    item.matrix,
+    item.handle[0] - item.anchor[0],
+    item.handle[1] - item.anchor[1],
   );
+  const fx = hx ? dx / hx : 0;
+  const fy = hy ? dy / hy : 0;
+  const factor = Math.max(0.05, 1 + (Math.abs(fx) >= Math.abs(fy) ? fx : fy));
   return { scaleX: layer.scaleX * factor, scaleY: layer.scaleY * factor };
 }
 

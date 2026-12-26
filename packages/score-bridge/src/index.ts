@@ -238,9 +238,11 @@ export { replayManager, selectedRecording } from './recordings';
 export const viewer = replayBridge(false);
 export const studioViewer = replayBridge(true);
 
+import { nativeFullscreen } from './fullscreen';
 import type { StudioBridge } from '@osu-toolbox/module-skin-studio/desktop';
 export const studio: StudioBridge | undefined = isTauri()
   ? {
+      fullscreen: nativeFullscreen,
       open: (id, folder = false) => invoke('studio_import', { id, folder }),
       catalog: (ids) => invoke('studio_catalog', { ids }),
       members: (id, names) => invoke('studio_members', { id, names }),

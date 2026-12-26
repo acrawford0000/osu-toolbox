@@ -5,6 +5,7 @@ export type SkinCatalogEntry = {
   fps?: number;
 };
 export type StudioBridge = {
+  fullscreen?: (action: 'toggle' | 'exit') => Promise<boolean>;
   open(id: string | null, folder?: boolean): Promise<Files | null>;
   catalog(ids: string[]): Promise<SkinCatalogEntry[]>;
   members(id: string, names: string[]): Promise<Files>;

@@ -1,5 +1,20 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 
+let pending = Promise.resolve();
+export function nativeFullscreen(action: 'read' | 'toggle' | 'exit') {
+  const result = pending.then(async () => {
+    const active = await invoke<boolean>('window_fullscreen', { action });
+    if (typeof active !== 'boolean') throw Error('Window fullscreen unavailable');
+    document.documentElement.toggleAttribute('data-window-fullscreen', active);
+    return active;
+  });
+  pending = result.then(
+    () => {},
+    () => {},
+  );
+  return result;
+}
+
 /** Install once per host window, before mounting either the app or a detached preview. */
 export function installWindowFullscreen() {
   const native = isTauri();
@@ -9,15 +24,9 @@ export function installWindowFullscreen() {
 
   // Keep a late read from undoing a newer shortcut. The OS owns the previous
   // bounds and maximized state, including windows on a secondary monitor.
-  let pending = Promise.resolve();
   function nativeAction(action: 'read' | 'toggle' | 'exit') {
-    pending = pending.then(async () => {
-      try {
-        reflect(await invoke<boolean>('window_fullscreen', { action }));
-      } catch {
-        // Keep the last confirmed state if the window is closing or unavailable.
-      }
-    });
+    // Keep the last confirmed state if the window is closing or unavailable.
+    void nativeFullscreen(action).catch(() => {});
   }
 
   if (native) {
@@ -46,7 +55,9 @@ export function installWindowFullscreen() {
       if (
         escape &&
         ((document.fullscreenElement && document.fullscreenElement !== root) ||
-          document.querySelector('dialog[open],[role="dialog"],[role="alertdialog"]') ||
+          document.querySelector(
+            'dialog[open],:is([role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]):not([data-state="closed"])',
+          ) ||
           (native &&
             event.target instanceof Element &&
             event.target.closest('input,select,textarea,[contenteditable]')))

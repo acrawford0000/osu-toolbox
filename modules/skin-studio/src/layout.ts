@@ -309,10 +309,12 @@ const opacitySettings = new Set(['BoxElement', 'SkinnableSprite']);
 const fontAdjustable = new Set(['TextElement', 'BeatmapAttributeText', 'ScoreAttributeText']);
 
 function canResizeWidth(name: string, value: Json): boolean {
-  // Relative progress widths are fractions of a parent. Resize by scale
+  // Relative progress and health widths are fractions of a parent. Resize by scale
   // rather than writing a pixel count over the source fraction.
   if (
-    name.endsWith('SongProgress') &&
+    (name.endsWith('SongProgress') ||
+      name === 'DefaultHealthDisplay' ||
+      name === 'ArgonHealthDisplay') &&
     (!object(value.Settings) || value.Settings.use_relative_size !== false)
   )
     return false;
@@ -335,6 +337,7 @@ function canResizeHeight(name: string, value: Json): boolean {
     name.endsWith('Text') ||
     name === 'TextElement' ||
     name === 'ArgonHealthDisplay' ||
+    name === 'DefaultHealthDisplay' ||
     name.endsWith('SongProgress')
   )
     return false;
