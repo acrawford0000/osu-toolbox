@@ -550,7 +550,18 @@ for (const embedded of [true, false]) {
     async ({ page }) => {
       let send!: (msg: object) => void;
       await page.routeWebSocket('ws://127.0.0.1:24050/websocket/v2', (ws) => {
-        send = (msg) => ws.send(JSON.stringify(msg));
+        // Live tosu continues sending packets between score changes. Silence for five
+        // seconds deliberately takes the scene off air, even on a slow test runner.
+        let latest = '';
+        send = (msg) => {
+          latest = JSON.stringify(msg);
+          ws.send(latest);
+        };
+        const beat = setInterval(() => {
+          if (latest) ws.send(latest);
+        }, 500);
+        ws.onClose(() => clearInterval(beat));
+        page.once('close', () => clearInterval(beat));
       });
       await enterViewer(page, url);
       await page.evaluate(() => (document.documentElement.dataset.pick = 'window'));
