@@ -37,7 +37,12 @@ export const defaults = {
   client: '',
   mode: '',
 };
-export type Section = (typeof sections)[number];
+export type Section =
+  (typeof sections)[number] | { value: `list-${string}`; label: string; id: string };
+
+export function listSection({ id, name }: { id: string; name: string }): Section {
+  return { value: `list-${id}`, label: name, id };
+}
 export type Filters = typeof defaults;
 
 export function sourceLabel(copy: Copy) {
@@ -57,10 +62,16 @@ export function accuracy(value: number | null) {
   return value === null ? 'Unknown' : value.toFixed(2) + '%';
 }
 
-export function results(rows: Recording[], filters: Filters, section: Section) {
+export function results(
+  rows: Recording[],
+  filters: Filters,
+  section: Section,
+  members?: ReadonlySet<string>,
+) {
   const { order, mode } = filters;
   const find = matchingCopy(filters);
   const selected = rows.filter((row) => {
+    if (members && !members.has(row.key)) return false;
     if (section.value === 'favorites' && !row.favorite) return false;
     if (section.value === 'copies' && row.copies.length < 2) return false;
     if (section.value === 'missing' && row.mapAvailable !== false) return false;

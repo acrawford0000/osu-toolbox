@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
 import { copies, key } from './copy-fixture';
 import { recording } from './replay-recording';
-import type { Recording } from '../modules/replay-manager/src/desktop';
+import type { Recording, RecordingLists, ListEdit } from '../modules/replay-manager/src/desktop';
 
 test('both Manager hosts register the playback and collection picker commands', () => {
   function commands(host: string) {
@@ -11,7 +11,7 @@ test('both Manager hosts register the playback and collection picker commands', 
   }
   const required = [
     ...commands('replay-viewer'),
-    ...['inventory', 'open', 'cancel', 'favorite'].map(
+    ...['inventory', 'open', 'cancel', 'favorite', 'lists'].map(
       (op) => 'score_bridge::managed::recordings::replay_manager_' + op,
     ),
   ];
@@ -120,6 +120,7 @@ async function start(page: Page, url: string) {
         async invoke(
           command: string,
           args: {
+            edit?: ListEdit;
             cursor?: string;
             key: string;
             copy: string;
@@ -212,6 +213,30 @@ async function start(page: Page, url: string) {
                 revision: sessionStorage.revision || '0',
                 favoriteCount: rows.filter((r) => r.favorite).length,
               };
+            case 'replay_manager_lists': {
+              if (sessionStorage.failLists) throw Error('Unavailable');
+              const state: RecordingLists = JSON.parse(
+                sessionStorage.lists ?? '{"revision":"0","lists":[]}',
+              );
+              const edit = args.edit;
+              if (!edit) return state;
+              if (sessionStorage.blockListWrite) throw Error('Read-only');
+              if (args.revision !== state.revision) throw 'Lists changed. Reload lists.';
+              state.revision = String(Number(state.revision) + 1);
+              if (edit.kind === 'create')
+                state.lists.push({ id: state.revision, name: edit.name, keys: edit.keys });
+              else {
+                const list = state.lists.find((list) => list.id === edit.id)!;
+                if (edit.kind === 'rename') list.name = edit.name;
+                if (edit.kind === 'delete')
+                  state.lists = state.lists.filter((item) => item.id !== edit.id);
+                if (edit.kind === 'add') list.keys = [...new Set([...list.keys, ...edit.keys])];
+                if (edit.kind === 'remove')
+                  list.keys = list.keys.filter((key) => !edit.keys.includes(key));
+              }
+              sessionStorage.lists = JSON.stringify(state);
+              return state;
+            }
             case 'replay_manager_favorite': {
               if (args.revision !== (sessionStorage.revision || '0'))
                 throw Error('Favorites changed. Refresh recordings.');
@@ -271,6 +296,172 @@ async function snap(page: Page, name: string) {
   }
 }
 for (const [host, url] of Object.entries(hosts)) {
+  test(
+    host + ' organizes recordings across pages and views with retry and restart',
+    async ({ page }) => {
+      await start(page, url);
+      const mark = button(page, /^Select Sea of Glass by Mica/);
+      const add = button(page, 'Add to list');
+      const name = page.getByLabel('List name', { exact: true });
+      const search = page.getByRole('searchbox', { name: 'Search beatmap or player' });
+      await mark.first().press('Space');
+      await expect(mark.first()).toHaveAttribute('aria-pressed', 'true');
+      await expect(button(page, 'Favorite')).toHaveCount(0);
+      await button(page, 'Next page').click();
+      await expect(page.getByText('1 selected · 1 on other pages')).toBeVisible();
+      await search.fill('Amber');
+      await expect(add).toHaveCount(0);
+      await search.fill('');
+      await mark.first().press('Space');
+      await mark.nth(1).click();
+      await button(page, 'Cards').click();
+      await expect(mark.first()).toHaveAttribute('aria-pressed', 'true');
+      await add.click();
+      await name.fill(' Practice ');
+      await page.evaluate(() => (sessionStorage.blockListWrite = 'yes'));
+      await button(page, 'Create and add').click();
+      await expect(page.getByRole('dialog')).toContainText('Could not save');
+      await expect(name).toHaveValue(' Practice ');
+      await page.evaluate(() => sessionStorage.removeItem('blockListWrite'));
+      await name.press('Enter');
+      await expect(page.getByText(/Added 2 to/)).toBeVisible();
+      await expect(add).toHaveCount(0);
+      await page.reload();
+      await button(page, /^Practice 2$/).click();
+      await expect(page.getByRole('article')).toHaveCount(2);
+      await button(page, 'Rename list').click();
+      await name.fill('Finals');
+      await button(page, 'Save name').click();
+      await expect(button(page, /^Finals 2$/)).toBeVisible();
+      await button(page, 'All recordings').click();
+      await mark.first().click();
+      await button(page, /^Select Midnight Relay/)
+        .first()
+        .click();
+      await button(page, 'Destination list').click();
+      await page.getByRole('searchbox', { name: 'Find list' }).fill('Final');
+      await page.keyboard.press('Enter');
+      if (capture) await page.screenshot({ path: capture + '/' + host + '-lists-cards.png' });
+      await button(page, 'Table').click();
+      if (capture) await page.screenshot({ path: capture + '/' + host + '-lists-table.png' });
+      await add.click();
+      await expect(page.getByText(/Already in list: 1/)).toBeVisible();
+      await button(page, /^Finals 3$/).click();
+      await page.getByLabel('Order', { exact: true }).selectOption('accuracy');
+      await expect(page.locator('#replay-row-0')).toHaveAccessibleName(/Sea of Glass/);
+      await search.fill('Midnight');
+      await expect(page.locator('[id^="replay-row-"]')).toHaveCount(1);
+      await expect(button(page, 'Remove unavailable…')).toHaveCount(0);
+      await search.fill('');
+      await page.evaluate(() => (sessionStorage.revoked = 'yes'));
+      await button(page, 'Refresh exports').click();
+      await expect(button(page, 'Remove unavailable…')).toBeVisible();
+      await button(page, 'Remove unavailable…').click();
+      await expect(page.getByRole('dialog')).toContainText('Remove 2 unavailable entries');
+      await button(page, 'Cancel').click();
+      await page.evaluate(() => sessionStorage.removeItem('revoked'));
+      await button(page, 'Refresh exports').click();
+      await expect(page.locator('[id^="replay-row-"]')).toHaveCount(3);
+      await button(page, 'Cards').click();
+      await mark.first().click();
+      await mark.nth(1).click();
+      await button(page, 'Remove from list').click();
+      await page.keyboard.press('Escape');
+      await expect(button(page, 'Remove from list')).toBeFocused();
+      await button(page, 'Remove from list').click();
+      await button(page, 'Remove entries').click();
+      await expect(page.getByRole('article')).toHaveCount(1);
+      await button(page, 'Delete list').click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Delete list' }).click();
+      await expect(page.getByRole('heading', { name: 'All recordings' })).toBeVisible();
+      await expect(page.getByRole('article')).toHaveCount(12);
+      await page.goBack();
+      await expect(page.getByRole('heading', { name: 'All recordings' })).toBeVisible();
+    },
+  );
+  test(
+    host + ' keeps list failures separate and resolves conflicts before removal',
+    async ({ page }) => {
+      await start(page, url);
+      await page.evaluate(() => (sessionStorage.failLists = 'yes'));
+      await page.reload();
+      await expect(button(page, 'Reload lists')).toBeVisible();
+      await expect(inspect(page).first()).toBeVisible();
+      await expect(button(page, /^Select Sea of Glass/).first()).toBeDisabled();
+      await page.evaluate(() => sessionStorage.removeItem('failLists'));
+      await button(page, 'Reload lists').click();
+      await button(page, 'New list').click();
+      await page.getByLabel('List name', { exact: true }).fill('Review');
+      await button(page, 'Create list').click();
+      await expect(page.getByText('This list is empty')).toBeVisible();
+      await button(page, 'All recordings').first().click();
+      await button(page, 'Select page').click();
+      await button(page, 'Add to list').click();
+      await button(page, /^Review 12$/).click();
+      await button(page, 'Select page').click();
+      await button(page, 'Remove from list').click();
+      await page.evaluate(() => {
+        const state = JSON.parse(sessionStorage.lists);
+        state.revision = '5';
+        state.lists[0].name = 'Updated';
+        sessionStorage.lists = JSON.stringify(state);
+      });
+      await button(page, 'Remove entries').click();
+      await expect(page.getByRole('dialog')).toContainText('Lists changed');
+      await button(page, 'Reload lists').click();
+      await expect(page.getByRole('dialog')).toContainText('Updated');
+      await button(page, 'Remove entries').click();
+      await expect(page.getByText('This list is empty')).toBeVisible();
+    },
+  );
+  test(host + ' browses late scan members and restores a list after Viewer', async ({ page }) => {
+    await start(page, url);
+    await page.evaluate(() => (sessionStorage.large = '1'));
+    await button(page, 'Refresh exports').click();
+    await expect(page.locator('#replay-row-0')).toHaveAccessibleName(/Last Arrival/);
+    await button(page, /^Select Last Arrival/).click();
+    await button(page, 'Add to list').click();
+    await page.getByLabel('List name', { exact: true }).fill('Late');
+    await button(page, 'Create and add').click();
+    await button(page, /^Late 1$/).click();
+    await expect(page.locator('[id^="replay-row-"]')).toHaveCount(1);
+    await button(page, /^Inspect Last Arrival/).click();
+    await button(page, 'Open in Replay Viewer').click();
+    await button(page, 'Back to Replay Manager').click();
+    await expect(button(page, 'Open in Replay Viewer')).toBeFocused({ timeout: 15000 });
+    await expect(button(page, /^Late 1$/)).toHaveAttribute('aria-current', 'page');
+    await page.evaluate(() => {
+      sessionStorage.removeItem('large');
+      sessionStorage.revoked = 'yes';
+    });
+    await button(page, 'Refresh exports').click();
+    await expect(page.getByText('No available recordings')).toBeVisible();
+    await button(page, 'Remove unavailable…').click();
+    await button(page, 'Remove entries').click();
+    await expect(page.getByText('This list is empty')).toBeVisible();
+  });
+  test(host + ' handles long destinations in a narrow window', async ({ page }) => {
+    await start(page, url);
+    const long = 'W'.repeat(64);
+    await button(page, 'New list').click();
+    await page.getByLabel('List name', { exact: true }).fill(long);
+    await button(page, 'Create list').click();
+    await button(page, 'All recordings').first().click();
+    await page.setViewportSize({ width: 480, height: 800 });
+    await page.emulateMedia({ colorScheme: 'light' });
+    await button(page, 'Select page').click();
+    await button(page, 'Destination list').click();
+    await expect(page.getByRole('searchbox', { name: 'Find list' })).toBeVisible();
+    if (capture) await page.screenshot({ path: capture + '/' + host + '-lists-picker.png' });
+    await page.keyboard.press('Escape');
+    await expect(button(page, 'Destination list')).toBeFocused();
+    await button(page, 'Cards').click();
+    await expect(page.getByRole('article')).toHaveCount(12);
+    await expect(page.getByText('12 selected')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      480,
+    );
+  });
   test(host + ' ignores a late continuation after cancellation and retry', async ({ page }) => {
     await start(page, url);
     await page.evaluate(() => (sessionStorage.hold = 'yes'));

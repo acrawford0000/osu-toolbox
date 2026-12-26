@@ -8,11 +8,13 @@
     rows,
     selected,
     inspect,
+    mark,
     details,
     order,
   }: {
     rows: Recording[];
     selected: string;
+    mark: Snippet<[Recording]>;
     inspect: (row: Recording) => void;
     details: Snippet<[Recording]>;
     order: string;
@@ -50,6 +52,7 @@
       <Table.Row data-state={active ? 'selected' : undefined}>
         <Table.Cell wrap>
           <Layout kind="line">
+            {@render mark(row)}
             {#if row.favorite}<LabelValue tone="accent">
                 <Icon name="Star" size={14} />
               </LabelValue>{/if}
@@ -70,7 +73,7 @@
           {/if}
           {#if tiny.current}
             <LabelValue size="tiny" tone="muted">
-              {play.player} · {play.date.slice(0, 10) || 'Unknown date'}
+              {play.player} · {play.date.slice(0, 16).replace('T', ' ') || 'Unknown date'}
             </LabelValue>
           {/if}
         </Table.Cell>

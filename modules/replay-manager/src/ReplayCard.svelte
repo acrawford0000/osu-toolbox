@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { Badge, Button, Icon, LabelValue, Layout, MediaCard, MediaCover } from '@osu-toolbox/ui';
   import type { Manager, Recording } from './desktop';
   import { artwork } from './artwork.svelte';
@@ -9,11 +10,13 @@
     manager,
     selected,
     inspect,
+    mark,
     index,
   }: {
     row: Recording;
     manager: Manager;
     selected: boolean;
+    mark: Snippet<[Recording]>;
     inspect: (row: Recording) => void;
     index: number;
   } = $props();
@@ -53,6 +56,7 @@
     </Layout>
   </Layout>
   {#snippet footer()}
+    {@render mark(row)}
     <Layout kind="row">
       {#if row.favorite}<LabelValue tone="accent" size="tiny">
           <Icon name="Star" size={14} /> Favorite

@@ -25,6 +25,7 @@ fn main() -> tauri::Result<()> {
                 score_bridge::managed::recordings::replay_manager_inventory,
                 score_bridge::managed::recordings::replay_manager_cancel,
                 score_bridge::managed::recordings::replay_manager_favorite,
+                score_bridge::managed::recordings::replay_manager_lists,
                 score_bridge::managed::recordings::replay_manager_open,
                 score_bridge::managed::viewer::viewer_search,
                 score_bridge::managed::viewer_player_flag,
