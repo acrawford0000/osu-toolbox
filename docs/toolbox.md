@@ -1,10 +1,10 @@
 # Toolbox Home
 
-In the carousel, use the scroll wheel over the app list or the Up and Down keys to browse. Left moves up one app and Right moves down one. In the search field, Left and Right move the text cursor. Select a row to see the app, then press Enter or choose Open. The arrow on a row opens that app directly. Select the screenshot to enlarge it. Press / to search by name or task and Escape to clear the search. The star beside Open adds or removes a favorite.
+In the carousel, use the scroll wheel over the app list or the Up and Down keys to browse. Left moves up one app and Right moves down one. In the search field, Left and Right move the text cursor. Select a row to preview the app. Double-click the row, press Enter or choose Open to launch it. The arrow on a row opens that app directly. Select the screenshot to enlarge it. Press / to search by name or task and Escape to clear the search. The star beside Open adds or removes a favorite.
 
 The carousel is the default. Under **Global Settings → Home layout** choose one of the following.
 
-- **Carousel with app previews** shows a screenshot in the current theme. The screenshot expands as an app opens and shrinks on return. The system reduced-motion preference skips these transitions.
+- **Carousel with app previews** shows a screenshot in the current theme. The carousel scrolls the selected app into the center. You can change direction mid-scroll. The screenshot expands as an app opens and shrinks on return. The system reduced-motion preference skips these transitions.
 - **Compact cards by task** groups apps into four collapsible branches. Arrow keys move between cards and branches.
 - **Compact cards** shows descriptions and individual Open links in a grid.
 - **Four shortcuts** starts with Score Explorer, Replay Viewer, Skin Studio and Mapset Verifier. Select **Edit shortcuts** to choose one to four apps. Number keys 1–4 open the corresponding shortcuts. The other apps appear below in alphabetical order.

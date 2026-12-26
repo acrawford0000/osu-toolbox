@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
   import { activePalette } from '../theme';
   import { matchWords } from '../search';
   import type { HomeApp } from '../home';
@@ -54,24 +55,95 @@
   let preview = $derived(
     active && previewRoot ? previewRoot + '/' + active.id + '-' + $activePalette + '.webp' : '',
   );
+  let displayed = $state('');
+  let previous = $state('');
+  let backdrop = $derived(displayed === preview ? previous : displayed);
   let pinned = $derived(!!active && favorites.includes(active.id));
+
+  function reveal(image: Element) {
+    const src = image.getAttribute('src');
+    if (!image.isConnected || !src || src !== preview || displayed === src) return;
+    previous = displayed;
+    displayed = src;
+    if (previous && !prefersReducedMotion.current) {
+      image.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 155, easing: 'ease-out' });
+    }
+  }
+
+  let movement: 'step' | 'wrap-up' | 'wrap-down' | undefined;
+  let firstClick: { id: string; x: number; y: number; time: number } | undefined;
+
+  function previewRow(event: MouseEvent, i: number) {
+    if (event.detail) {
+      firstClick = {
+        id: filtered[i]!.id,
+        x: event.clientX,
+        y: event.clientY,
+        time: event.timeStamp,
+      };
+    }
+    void select(i, true);
+  }
 
   function center(current: number, activeId: string | undefined) {
     return (list: HTMLDivElement) => {
       const row = list.children[current] as HTMLElement | undefined;
       if (!row || !activeId) return;
+      const direction = movement;
+      movement = undefined;
+      const centerTop = () => row.offsetTop - (list.clientHeight - row.offsetHeight) / 2;
+      let target = centerTop();
+      let frame = 0;
+      let wrap: Animation[] = [];
+      function stop() {
+        cancelAnimationFrame(frame);
+        for (const animation of wrap) animation.cancel();
+      }
+      if (!direction || prefersReducedMotion.current) {
+        list.scrollTop = target;
+      } else if (direction === 'step') {
+        // Interrupted turns start at the visible position, even when reversing.
+        const from = list.scrollTop;
+        const start = performance.now();
+        function advance(now: number) {
+          const progress = Math.max(0, Math.min(1, (now - start) / 220));
+          list.scrollTop = target + (from - target) * (1 - progress) ** 3;
+          if (progress < 1) frame = requestAnimationFrame(advance);
+        }
+        frame = requestAnimationFrame(advance);
+      } else {
+        // Enter from the requested side without scrolling through the entire catalog.
+        list.scrollTop = target;
+        const offset = direction === 'wrap-up' ? '-50%' : '50%';
+        wrap = Array.from(list.children, (item) =>
+          item.animate(
+            [
+              { transform: `translateY(${offset})`, opacity: 0.35 },
+              { transform: 'none', opacity: 1 },
+            ],
+            { duration: 200, easing: 'cubic-bezier(0.2, 0.8, 0.3, 1)' },
+          ),
+        );
+      }
       const resize = new ResizeObserver(() => {
-        list.scrollTop = row.offsetTop - (list.clientHeight - row.offsetHeight) / 2;
+        const next = centerTop();
+        if (next === target) return;
+        stop();
+        target = next;
+        list.scrollTop = target;
       });
       resize.observe(list);
       resize.observe(row);
-      list.scrollTop = row.offsetTop - (list.clientHeight - row.offsetHeight) / 2;
-      return () => resize.disconnect();
+      return () => {
+        stop();
+        resize.disconnect();
+      };
     };
   }
   async function select(i: number, focus = false) {
     if (!filtered.length) return;
     const next = (i + filtered.length) % filtered.length;
+    if (next !== index) movement = i < 0 ? 'wrap-up' : i >= filtered.length ? 'wrap-down' : 'step';
     selection = filtered[next]!.id;
     if (focus) {
       await tick();
@@ -82,6 +154,7 @@
     }
   }
   function keydown(event: KeyboardEvent) {
+    firstClick = undefined;
     if (
       event.defaultPrevented ||
       event.ctrlKey ||
@@ -118,17 +191,47 @@
       location.hash = active.href;
     }
   }
-  function wheel(node: HTMLElement) {
+  function browseReel(node: HTMLElement) {
     let last = -Infinity;
+    let direction = 0;
     function turn(event: WheelEvent) {
+      firstClick = undefined;
       if (event.ctrlKey || event.altKey || !event.deltaY || filtered.length < 2) return;
       event.preventDefault();
-      if (event.timeStamp - last < 105) return;
+      const step = Math.sign(event.deltaY);
+      if (direction === step && event.timeStamp - last < 105) return;
+      direction = step;
       last = event.timeStamp;
-      void select(index + Math.sign(event.deltaY), node.contains(document.activeElement));
+      void select(index + step, document.activeElement !== search);
     }
+    // The first click starts centering immediately, so the next click can hit a different row.
+    function secondClick(event: MouseEvent) {
+      const first = firstClick;
+      firstClick = undefined;
+      if (
+        !first ||
+        !event.detail ||
+        active?.id !== first.id ||
+        !(event.target instanceof Element && node.contains(event.target))
+      )
+        return;
+      const sameRow =
+        event.detail === 2 && event.target.closest('[data-carousel-row]') === node.children[index];
+      const sameSpot =
+        event.timeStamp - first.time <= 500 &&
+        Math.hypot(event.clientX - first.x, event.clientY - first.y) <= 6;
+      if (!sameRow && !sameSpot) return;
+      event.preventDefault();
+      event.stopPropagation();
+      location.hash = active.href;
+    }
+    window.addEventListener('click', secondClick, true);
     node.addEventListener('wheel', turn, { passive: false });
-    return () => node.removeEventListener('wheel', turn);
+    return () => {
+      firstClick = undefined;
+      window.removeEventListener('click', secondClick, true);
+      node.removeEventListener('wheel', turn);
+    };
   }
   function clear() {
     query = '';
@@ -176,14 +279,15 @@
         >
           A–Z
         </Button>
-        <span aria-live="polite" class="ml-auto font-semibold">
-          {filtered.length}
+        <span aria-live="polite" class="ml-auto font-semibold tabular-nums">
+          {#if filtered.length > 1}{index + 1} of
+          {/if}{filtered.length}
           {filtered.length === 1 ? 'app' : 'apps'}
         </span>
       </div>
     </div>
     {#if active}
-      <div class="reel" id={reelId} {@attach center(index, active?.id)} {@attach wheel}>
+      <div class="reel" id={reelId} {@attach center(index, active?.id)} {@attach browseReel}>
         {#each filtered as app, i (app.id)}
           {@const selected = app === active}
           {@const distance = Math.abs(i - index)}
@@ -201,7 +305,7 @@
                 aria-label={'Preview ' + app.title}
                 aria-pressed={selected}
                 tabindex={selected ? 0 : -1}
-                onclick={() => select(i, true)}
+                onclick={(event) => previewRow(event, i)}
               >
                 <span class="glyph"><Icon name={app.icon} size={24} /></span>
                 <span class="min-w-0">
@@ -262,14 +366,21 @@
                   class="shot"
                   aria-label={'Enlarge ' + active.title + ' preview'}
                 >
-                  <img
-                    src={preview}
-                    data-app-preview={active.id}
-                    alt={active.title + ' preview'}
-                    width="1440"
-                    height="900"
-                    onerror={(event) => (failed = event.currentTarget.getAttribute('src') ?? '')}
-                  />
+                  {#if backdrop}
+                    <img src={backdrop} alt="" width="1440" height="900" />
+                  {/if}
+                  {#key preview}
+                    <img
+                      src={preview}
+                      data-app-preview={active.id}
+                      alt={active.title + ' preview'}
+                      class={{ pending: preview !== displayed }}
+                      width="1440"
+                      height="900"
+                      onload={(event) => reveal(event.currentTarget)}
+                      onerror={(event) => (failed = event.currentTarget.getAttribute('src') ?? '')}
+                    />
+                  {/key}
                   <span><Icon name="Maximize2" /></span>
                 </button>
               {/snippet}
@@ -302,7 +413,7 @@
           aria-label={pinned ? 'Remove from favorites' : 'Add to favorites'}
           aria-pressed={pinned}
           title={pinned ? 'Remove from favorites' : 'Add to favorites'}
-          class="size-12 aria-pressed:text-primary aria-pressed:[&_svg]:fill-current"
+          class="size-12 aria-pressed:text-primary"
           onclick={() =>
             onfavorites(
               pinned ? favorites.filter((id) => id !== active.id) : [...favorites, active.id],
@@ -314,9 +425,13 @@
     </section>
   {/if}
   <footer>
-    <span><kbd>↑</kbd><kbd>↓</kbd> Browse</span><span><kbd>Enter</kbd> Open</span><span>
-      <kbd>/</kbd> Search
+    <span>
+      <kbd>↑</kbd><kbd>↓</kbd><kbd class="horizontal">←</kbd><kbd class="horizontal">→</kbd>
+      Browse
     </span>
+    <span><kbd>Enter</kbd> Open</span>
+    <span class="double-click">Double-click an app to open</span>
+    <span><kbd>/</kbd> Search</span>
   </footer>
 </div>
 
@@ -407,7 +522,8 @@
   }
   .shot {
     position: relative;
-    display: block;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
     width: 100%;
     overflow: hidden;
     border-radius: 0.875rem;
@@ -417,9 +533,13 @@
     cursor: zoom-in;
   }
   .shot img {
+    grid-area: 1/1;
     width: 100%;
     max-height: 44vh;
     object-fit: contain;
+  }
+  .shot img.pending {
+    opacity: 0;
   }
   .shot span {
     position: absolute;
@@ -445,6 +565,12 @@
   .actions :global(span),
   .actions :global(svg) {
     transform: skewX(9deg);
+  }
+  .actions :global(button[aria-pressed='false'] svg) {
+    fill: none;
+  }
+  .actions :global(button[aria-pressed='true'] svg) {
+    fill: currentColor;
   }
   .catalog {
     grid-area: 1/2;
@@ -699,6 +825,16 @@
     .actions :global(a) {
       font-size: 0.875rem;
       padding-inline: 0.875rem;
+    }
+  }
+  @media (max-width: 700px) {
+    .double-click {
+      display: none;
+    }
+  }
+  @media (max-width: 480px) {
+    .horizontal {
+      display: none;
     }
   }
   @media (max-width: 860px) {

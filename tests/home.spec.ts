@@ -85,6 +85,124 @@ test('Home · keyboard, search, favorites and selection survive an app visit', a
   await expect(page.locator('[data-launch-motion]')).toHaveCount(0);
 });
 
+test('Home · wheel and keys scroll the carousel through intermediate positions and settle on the selected row', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(url);
+  const selected = page.locator('[data-carousel-row] button[aria-pressed="true"]');
+  await expect(selected).toBeVisible();
+  const initial = await selected.getAttribute('aria-label');
+  const centered = () =>
+    selected.evaluate((button) => {
+      const row = button.closest('[data-carousel-row]')!;
+      const reel = row.parentElement!.getBoundingClientRect();
+      const bounds = row.getBoundingClientRect();
+      return Math.abs(bounds.top + bounds.height / 2 - reel.top - reel.height / 2) < 2;
+    });
+  await expect.poll(centered).toBe(true);
+
+  // Measure vertical movement of the next row, independently of the
+  // horizontal emphasis and the preview's launch/return animation.
+  const positions = await selected.evaluate(async (button) => {
+    const row = button.closest('[data-carousel-row]')!;
+    const next = row.nextElementSibling!;
+    const before = next.getBoundingClientRect().top;
+    const target = row.getBoundingClientRect().top;
+    button.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 100 }));
+    const samples = [];
+    for (let i = 0; i < 60; i++) {
+      await new Promise(requestAnimationFrame);
+      const y = next.getBoundingClientRect().top;
+      if (Math.abs(y - target) < 2) break;
+      if (y < before - 1 && y > target + 1) samples.push(y);
+    }
+    return samples;
+  });
+  expect(positions.length).toBeGreaterThan(0);
+  await expect(selected).not.toHaveAttribute('aria-label', initial!);
+  await expect.poll(centered).toBe(true);
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowLeft');
+  await expect(selected).toHaveAttribute('aria-label', initial!);
+  await expect(selected).toBeFocused();
+  await expect.poll(centered).toBe(true);
+
+  const rows = page.locator('[data-carousel-row]');
+  const first = rows.first().getByRole('button').first();
+  const last = rows.last().getByRole('button').first();
+  await first.click();
+  await expect(first).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(centered).toBe(true);
+  await page.keyboard.press('ArrowUp');
+  await expect(last).toBeFocused();
+  await expect.poll(centered).toBe(true);
+  await page.keyboard.press('ArrowRight');
+  await expect(first).toBeFocused();
+  await expect.poll(centered).toBe(true);
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.keyboard.press('ArrowDown');
+  await expect(first).toHaveAttribute('aria-pressed', 'false');
+  expect(await centered()).toBe(true);
+});
+
+test('Home · Enter immediately launches the current choice after wheel, click and keyboard navigation', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(url);
+  const back = link(page, 'Back to Toolbox');
+  const open = async (id: string) => {
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(url + '#' + id);
+    await back.click();
+    await expect(page.locator('[data-app-preview]')).toHaveAttribute('data-app-preview', id);
+    await expect(page.getByRole('main')).toBeFocused();
+  };
+  await button(page, 'All apps').click();
+  await button(page, 'Preview Replay Viewer').dispatchEvent('wheel', { deltaY: 100 });
+  await expect(button(page, 'Preview Replay Manager')).toBeFocused();
+  await open('replay-manager');
+  await button(page, 'Preview Replay Viewer').click();
+  await open('replay-viewer');
+  await page.keyboard.press('ArrowLeft');
+  await open('score-explorer');
+  await page.keyboard.press('/');
+  const search = page.getByRole('searchbox', { name: 'Find an app or task' });
+  await expect(search).toBeFocused();
+  await button(page, 'Preview Score Explorer').dispatchEvent('wheel', { deltaY: 100 });
+  await expect(search).toBeFocused();
+  await open('replay-viewer');
+});
+
+test('Home · double-click launches the original app even as its row moves away', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(url);
+  const selected = button(page, 'Preview Replay Viewer');
+  await selected.dblclick();
+  await expect(page).toHaveURL(url + '#replay-viewer');
+  await link(page, 'Back to Toolbox').click();
+  await expect(page.getByRole('main')).toBeFocused();
+
+  const row = button(page, 'Preview Skin Studio');
+  await expect(row).toBeVisible();
+  // A physical double-click stays at the original pointer coordinates.
+  const rect = (await row.boundingBox())!;
+  const x = rect.x + rect.width / 2;
+  const y = rect.y + rect.height / 2;
+  // Keep the interval independent of locator and assertion round trips.
+  await page.mouse.click(x, y);
+  await page.waitForTimeout(110);
+  await page.mouse.click(x, y);
+  await expect(page).toHaveURL(url + '#skin-studio');
+  await link(page, 'Back to Toolbox').click();
+  await expect(row).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('Home · expand the preview to launch and shrink back, with immediate reversal and reduced motion', async ({
   page,
 }) => {
