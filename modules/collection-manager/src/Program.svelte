@@ -42,6 +42,9 @@
     }),
     restore: ({ page, copy, replacing }) => {
       if (!s || s.busy) return;
+      // Back can precede the next scroll event. Read the list while it is
+      // still mounted so Forward can restore it once search results arrive.
+      if (visible && s.screen === 'browse') s.browser.y = window.scrollY;
       // Never resurrect a discarded copy or apply an old replacement to a different draft.
       if (page !== 'settings' && page !== 'sources' && copy !== s.draft?.version.id) {
         s.screen = 'sources';
