@@ -154,12 +154,89 @@ fn override_reorders_the_spread_and_repeat_runs_are_deterministic() {
 #[test]
 fn snapshot_records_preserve_positions_and_skip_over_budget_maps_atomically() {
     let map = parse(0, "a.osu", &format!("{BASE}{END}"));
+    let mut detail_bytes = 1024;
     let mut remaining = 2;
-    assert!(Records::capture(&map, &mut remaining).is_none());
+    assert!(Records::capture(&map, &mut remaining, &mut detail_bytes).is_none());
     assert_eq!(remaining, 2);
     remaining = 3;
-    let records = Records::capture(&map, &mut remaining).unwrap();
+    let records = Records::capture(&map, &mut remaining, &mut detail_bytes).unwrap();
     assert_eq!(remaining, 0);
     assert_eq!(records.hits[0], (52000., 52000., 128., 96., 5, 0, 0, 0.));
     assert_eq!(records.points[0], (0., 500., true, 4, 2, 0, 70, 0));
+}
+
+#[test]
+fn snapshot_details_preserve_curve_segments_edges_and_each_sample_location() {
+    let map = parse(
+        0,
+        "a.osu",
+        &format!(
+            "{BASE}[HitObjects]\n\
+        10,20,100,1,0,0:0:0:0:\n\
+        10,20,200,5,0,1:2:3:45:fx\\hit,1.wav\n\
+        10,20,300,2,0,B|20:30|L|40:50,1,50,0|4,0:0|1:2,2:0:0:0:slide.wav\n\
+        10,20,600,8,0,700,0:0:0:0:spin.wav\n\
+        10,20,800,128,0,900:0:0:0:0:hold.wav\n"
+        ),
+    );
+    let mut bytes = 1024;
+    let details = Records::capture(&map, &mut 6, &mut bytes)
+        .unwrap()
+        .details
+        .unwrap();
+    assert_eq!(details[0], None);
+    assert_eq!(details[1].as_ref().unwrap()[1], "1:2:3:45:fx/hit,1.wav");
+    assert_eq!(
+        details[2].as_ref().unwrap(),
+        &["B|20:30|L|40:50", "2:0:0:0:slide.wav", "0|4", "0:0|1:2"]
+    );
+    assert!(details[3].as_ref().unwrap()[1].ends_with("spin.wav"));
+    assert!(details[4].as_ref().unwrap()[1].ends_with("hold.wav"));
+    let mut bytes = 10;
+    let limited = Records::capture(&map, &mut 6, &mut bytes).unwrap();
+    assert!(limited.details.is_none());
+    assert_eq!(limited.hits.len(), 5);
+    assert_eq!(bytes, 10);
+}
+
+#[test]
+fn snapshot_details_exclude_unsafe_sample_paths() {
+    for name in [
+        "../outside.wav",
+        "X:\\private.wav",
+        "/root.wav",
+        "\\\\host\\share.wav",
+    ] {
+        let map = parse(
+            0,
+            "a.osu",
+            &format!("{BASE}[HitObjects]\n10,20,100,1,0,0:0:0:0:{name}\n"),
+        );
+        assert!(
+            Records::capture(&map, &mut 2, &mut 1024)
+                .unwrap()
+                .details
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn snapshot_distinguishes_inherited_slider_sounds_and_limits_raw_fields() {
+    let map = parse(
+        0,
+        "a.osu",
+        &format!(
+            "{BASE}[HitObjects]\n\
+        10,20,100,2,4,L|30:20,1,20\n\
+        10,20,200,2,4,L|30:20,1,20,0|0\n"
+        ),
+    );
+    let records = Records::capture(&map, &mut 3, &mut 1024).unwrap();
+    let details = records.details.unwrap();
+    assert_eq!(details[0].as_ref().unwrap()[2], "inherit");
+    assert_eq!(details[1].as_ref().unwrap()[2], "");
+    let mut object = map.objects[0].clone();
+    object.raw.push_str(&"0".repeat(16_385));
+    assert!(hit_detail(&object, &mut 100_000).is_none());
 }

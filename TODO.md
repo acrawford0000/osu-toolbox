@@ -119,7 +119,8 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Add a repeatable [synthetic comparison](tooling/verifier-oracle/README.md) against the pinned 2.2.0 release and [record evidence for each check](docs/mapset-verifier-parity.csv).
 - [ ] Before declaring parity, test editor seeking and client selection on supported systems, compare object selectors, secondary timestamps, criteria, thresholds and evidence on broader maps, and verify Vorbis and video fixtures. Review every exception and eligibility difference.
 - [x] Save bounded local snapshots and compare findings, hit objects and timing points after reopening the same source.
-- [ ] Extend object comparisons to slider paths, custom samples and grouped section shifts. Add detailed media inspection. Measure cold and warm rechecks on large sets before adding incremental caches.
+- [x] Extend object comparisons to slider paths, custom samples and grouped section shifts.
+- [ ] Add detailed media inspection. Measure cold and warm rechecks on large sets before adding incremental caches.
 - [ ] Evaluate the 45 additional beta checks and later ranking criteria separately. Revisit standalone packaging after Toolbox workflows are verified.
 
 ## [osu! Chart migration](docs/osu-chart.md)
