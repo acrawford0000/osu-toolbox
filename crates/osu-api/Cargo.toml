@@ -9,8 +9,8 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "adapter"
-capabilities = { osu-api = "osu_api::OsuApi", osu-credentials = "osu_api::OsuApi::connect", beatmap-lookup = "osu_api::OsuApi::beatmap", user-profile = "osu_api::OsuApi::user", player-scores = "osu_api::OsuApi::user_scores" }
-keywords = ["toolbox", "oauth", "api key", "keyring", "credentials", "token", "replays", "beatmap", "checksum", "username", "player", "country", "avatar", "cover"]
+capabilities = { osu-api = "osu_api::OsuApi", osu-credentials = "osu_api::OsuApi::connect", beatmap-lookup = "osu_api::OsuApi::beatmap", user-profile = "osu_api::OsuApi::user", player-scores = "osu_api::OsuApi::user_scores", player-achievements = "osu_api::OsuApi::user_medals" }
+keywords = ["toolbox", "oauth", "api key", "keyring", "credentials", "token", "replays", "beatmap", "checksum", "username", "player", "country", "avatar", "cover", "medals", "achievements", "awards"]
 
 [features]
 test-helpers = []

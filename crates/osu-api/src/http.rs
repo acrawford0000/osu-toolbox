@@ -10,7 +10,7 @@ use std::{
     io::Read,
     time::{Duration, Instant, SystemTime},
 };
-pub use user::UserProfile;
+pub use user::{Medal, PlayerMedals, UserProfile};
 use zeroize::Zeroizing;
 
 const JSON_LIMIT: u64 = 2 * 1024 * 1024;

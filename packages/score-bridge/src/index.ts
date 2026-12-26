@@ -260,3 +260,29 @@ export const downloader: Downloader | undefined = isTauri()
       map: (checksum, scoreId) => invoke('downloader_map', { checksum, scoreId }),
     }
   : undefined;
+
+function copies<T>(op: string, fields: Record<string, unknown> = {}) {
+  return invoke<T>('collection_manager', { request: { op, ...fields } });
+}
+export const collectionManager:
+  import('@osu-toolbox/module-collection-manager/desktop').Manager | undefined =
+  explorer && beatmaps
+    ? {
+        sources: explorer.sources,
+        collections: explorer.collections,
+        refresh: explorer.refresh,
+        cancel: explorer.cancel,
+        progress: explorer.progress,
+        cover: explorer.cover,
+        search: beatmaps.search,
+        list: () => copies('list'),
+        history: (id) => copies('history', { id }),
+        read: (id, version) => copies('read', { id, version }),
+        page: (id, revision, offset) => copies('page', { id, revision, offset }),
+        maps: (hashes, source) => copies('maps', { hashes, source }),
+        create: (id, revision, name) => copies('create', { id, revision, name }),
+        save: (id, expected, name, hashes) => copies('save', { id, expected, name, hashes }),
+        restore: (id, expected, version) => copies('restore', { id, expected, version }),
+        guard: (dirty) => copies('guard', { dirty }),
+      }
+    : undefined;

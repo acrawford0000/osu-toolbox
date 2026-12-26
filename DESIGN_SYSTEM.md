@@ -42,7 +42,7 @@ Use `ComparisonRow` for a single subject with two independently inspectable side
 
 For a split inspector between search controls and a selection bar, use `inset` to reserve vertical space. A compact `MediaRow` can use `leading` for a checkbox and `selected` for the inspected row. Keep those two states independent.
 
-Use `SplitCollection` for related lists with their own headings and scroll areas, such as recommendations and pins. Pass `resetKey` to reset only the main list on a filter or page change. In a panel with its own height, use `compact`. Use `MediaRow` for horizontal artwork with a title, byline, optional metrics and separate actions. For a tall results footer that combines a pager and a selection, set `stickyPager` to false on `ComparisonPanel` so it cannot cover table rows. The optional `open` control covers only the media area. Keep secondary buttons outside it. `MediaCover` size `tile` fills an existing frame with artwork or its fallback.
+Use `SplitCollection` for related lists with their own headings and scroll areas, such as recommendations and pins. Pass a per-session plain `positions` object with numeric `main` and `side` offsets to preserve the two scroll areas across navigation. Pass `resetKey` to reset only the main list on a filter or page change. In a panel with its own height, use `compact`. Use `MediaRow` for horizontal artwork with a title, byline, optional metrics and separate actions. For a tall results footer that combines a pager and a selection, set `stickyPager` to false on `ComparisonPanel` so it cannot cover table rows. The optional `open` control covers only the media area. Keep secondary buttons outside it. `MediaCover` size `tile` fills an existing frame with artwork or its fallback.
 
 ## Public inventory
 

@@ -1,6 +1,8 @@
 <script lang="ts">
+  let { focusUsername = false }: { focusUsername?: boolean } = $props();
   import { onMount, tick } from 'svelte';
   import { Badge, Button, Dialog, Field, Icon, Layout, Note, Panel } from '@osu-toolbox/ui';
+  import UsernameSettings from './UsernameSettings.svelte';
   import { api, type ConnectionState } from './api';
 
   type Operation = 'status' | 'connect' | 'disconnect' | 'forget' | 'register';
@@ -129,6 +131,8 @@
     onconfirm={() => run('forget')}
   />
 {/snippet}
+
+{#if api}<UsernameSettings {focusUsername} />{/if}
 
 <Panel title="osu! API connection" icon="KeyRound">
   {#snippet action()}

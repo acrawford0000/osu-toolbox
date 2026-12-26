@@ -7,6 +7,9 @@ const button = (p: Page, name: string) => p.getByRole('button', { name, exact: t
 
 async function desktop(context: BrowserContext, installed = false) {
   const model = {
+    username: '',
+    failRead: false,
+    failSave: false,
     peerBusy: false,
     interrupted: false,
     failScan: false,
@@ -37,6 +40,14 @@ async function desktop(context: BrowserContext, installed = false) {
           return 11;
         case 'plugin:event|unlisten':
           return;
+        case 'default_username':
+          if (model.failRead) throw Error('Unavailable');
+          return model.username;
+        case 'save_default_username':
+          if (model.failSave) throw Error('Busy');
+          if (args.expected !== model.username) return model.username;
+          model.username = String(args.username);
+          return null;
         case 'osu_api_status':
           return { connected: false, enabled: false, saved: false, clientId: '', message: '' };
         case 'score_storage':
@@ -317,4 +328,97 @@ test('a busy peer leaves results readable and retry keeps the interrupted scan m
     'resume',
     'resume',
   ]);
+});
+
+test('default username persists offline across Toolbox, Explorer and Chart without linking', async ({
+  context,
+  page,
+}, info) => {
+  const model = await desktop(context);
+  model.ready = model.saved = true;
+  const field = (host: Page) => host.getByLabel('Default osu! username', { exact: true });
+  await page.goto(toolbox + '#api');
+  await expect(field(page)).toBeEnabled();
+  await expect(field(page)).toHaveValue('');
+  for (const bad of ['   ', 'https://osu.ppy.sh/users/1', 'x'.repeat(65)]) {
+    await field(page).fill(bad);
+    await field(page).press('Enter');
+    await expect(field(page)).toBeFocused();
+    await expect(field(page)).toHaveAttribute('aria-invalid', 'true');
+  }
+  expect(model.calls.some((c) => c.name === 'save_default_username')).toBe(false);
+  await field(page).fill('  [Test] Player  ');
+  await field(page).press('Enter');
+  await expect(page.getByText('Username saved.')).toBeVisible();
+  await expect(field(page)).toHaveValue('[Test] Player');
+  await page.screenshot({ path: info.outputPath('toolbox.png') });
+  const solo = await context.newPage();
+  await solo.emulateMedia({ colorScheme: 'dark' });
+  await solo.goto(explorer);
+  await button(solo, 'Library & settings').click();
+  await expect(field(solo)).toHaveValue('[Test] Player');
+  await field(solo).fill('Test_2');
+  await button(solo, 'Save username').click();
+  await expect(solo.getByText('Username saved.')).toBeVisible();
+  await field(solo).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await solo.screenshot({ path: info.outputPath('explorer.png') });
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(field(page)).toHaveValue('Test_2');
+  await page.reload();
+  await expect(field(page)).toHaveValue('Test_2');
+  await button(page, 'Clear default osu! username').click();
+  await expect(field(page)).toBeFocused();
+  expect(model.username).toBe('Test_2');
+  await button(page, 'Clear username').click();
+  await expect(page.getByText('Default username cleared.')).toBeVisible();
+  await page.reload();
+  await expect(field(page)).toBeEnabled();
+  await expect(field(page)).toHaveValue('');
+  await solo.goto(chart);
+  await button(solo, 'Settings').click();
+  await expect(field(solo)).toBeEnabled();
+  await expect(field(solo)).toHaveValue('');
+  expect(
+    model.calls.filter((c) => /^(osu_api_(?!status)|score_link|chart_add|score_scan)/.test(c.name)),
+  ).toEqual([]);
+});
+
+test('default username keeps drafts through read, write and concurrent edit failures', async ({
+  page,
+  context,
+}, info) => {
+  const model = await desktop(context);
+  model.username = 'Initial';
+  model.failRead = true;
+  await page.goto(toolbox + '#api');
+  await expect(button(page, 'Retry loading username')).toBeVisible();
+  model.failRead = false;
+  await button(page, 'Retry loading username').click();
+  const field = page.getByLabel('Default osu! username', { exact: true });
+  await expect(field).toHaveValue('Initial');
+  await field.fill('Draft');
+  model.failSave = true;
+  await field.press('Enter');
+  await expect(page.getByText(/Could not save the username/)).toBeVisible();
+  await expect(field).toHaveValue('Draft');
+  model.failSave = false;
+  model.username = 'Other';
+  await field.press('Enter');
+  await expect(page.getByText(/Another app saved/)).toBeVisible();
+  expect(model.username).toBe('Other');
+  await expect(field).toHaveValue('Draft');
+  await button(page, 'Discard edit').click();
+  await expect(field).toHaveValue('Other');
+  await field.fill('');
+  model.username = 'Newer'.padEnd(64, 'x');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByText(/Another app saved/)).toBeVisible();
+  await expect(field).toHaveValue('');
+  await page.setViewportSize({ width: 390, height: 760 });
+  await page.emulateMedia({ colorScheme: 'light' });
+  await field.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('conflict.png') });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await button(page, 'Clear saved name').click();
+  await expect.poll(() => model.username).toBe('');
 });

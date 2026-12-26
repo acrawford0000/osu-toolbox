@@ -198,3 +198,22 @@ fn installer_excludes_in_process_work_through_launch() -> TestResult {
     assert!(work().is_ok());
     Ok(())
 }
+
+#[test]
+fn username_and_update_preferences_can_change_concurrently() -> TestResult {
+    let home = tempfile::tempdir()?;
+    let root = home.path();
+    let updates = storage::directory(&root.join("updates-v1"))?;
+    storage::save(&updates, true, Mode::Automatic, true)?;
+    std::thread::scope(|scope| {
+        let policy = scope.spawn(|| storage::save(&updates, false, Mode::Notify, false));
+        let name = scope.spawn(|| crate::username::save(root, "", "Test-Player"));
+        assert_eq!(policy.join().expect("policy thread"), Ok(()));
+        assert_eq!(name.join().expect("username thread"), Ok(None));
+    });
+    assert_eq!(crate::username::read(root)?, "Test-Player");
+    let saved = storage::preferences(&updates, true)?;
+    assert_eq!(saved.mode, Mode::Notify);
+    assert!(saved.always);
+    Ok(())
+}

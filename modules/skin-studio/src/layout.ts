@@ -31,6 +31,7 @@ export type Layer = {
   readonly settings?: Readonly<Json>;
   id: string;
   parentId?: string;
+  group?: boolean;
   name: string;
   x: number;
   y: number;
@@ -276,8 +277,9 @@ export function layers(files: SkinAssets, mode: number, scene: LayoutScene = 'hu
         image: string(settings.sprite_name) || undefined,
         fixed: value.UsesFixedAnchor === true,
         movable: name !== 'ArgonResultsFooter',
-        resizableWidth: canResizeWidth(name, value),
-        resizableHeight: canResizeHeight(name, value),
+        group: isGroup(value),
+        resizableWidth: !isGroup(value) && canResizeWidth(name, value),
+        resizableHeight: !isGroup(value) && canResizeHeight(name, value),
         canEditColor: Object.hasOwn(colorSettings, name),
         canEditOpacity: opacitySettings.has(name),
         scope,
@@ -314,7 +316,13 @@ function canResizeWidth(name: string, value: Json): boolean {
     (!object(value.Settings) || value.Settings.use_relative_size !== false)
   )
     return false;
-  if (name === 'SkinnableSprite' || name.endsWith('Text') || name === 'TextElement') return false;
+  if (
+    name === 'SkinnableSprite' ||
+    name.endsWith('Text') ||
+    name === 'TextElement' ||
+    name === 'PlayerName'
+  )
+    return false;
   return (
     ['BoxElement', 'ArgonWedgePiece', 'ArgonHealthDisplay'].includes(name) ||
     typeof value.Width === 'number'
@@ -479,8 +487,19 @@ export function addLayer(
   const data = readLayout(files, scene);
   const { draws } = sequence(files, scene, data.entries, scope);
   if (draws.length >= 2048) throw Error('This skin layer contains too many elements.');
-  const value: Json = {
-    Type: candidate,
+  const value = drawable(candidate);
+  const patch: Partial<Layer> = { x: options.x ?? 0, y: options.y ?? 0 };
+  if (image !== undefined) patch.image = image;
+  if (name === 'BoxElement') {
+    patch.width = 160;
+    patch.height = 48;
+  }
+  return saveLayout(files, data, scope, [...draws, applyPatch(value, patch)]);
+}
+
+function drawable(type: string): Json {
+  return {
+    Type: type,
     Position: { X: 0, Y: 0 },
     Rotation: 0,
     Scale: { X: 1, Y: 1 },
@@ -490,13 +509,131 @@ export function addLayer(
     Settings: {},
     Children: [],
   };
-  const patch: Partial<Layer> = { x: options.x ?? 0, y: options.y ?? 0 };
-  if (image !== undefined) patch.image = image;
-  if (name === 'BoxElement') {
-    patch.width = 160;
-    patch.height = 48;
+}
+
+export const hudGroups = ['Player Info', 'Current Map Info'] as const;
+type Group = (typeof hudGroups)[number];
+
+function isGroup(value: Json) {
+  return value.Type === 'Studio.PlayerInfo' || value.Type === 'Studio.CurrentMapInfo';
+}
+
+/** A Studio-only transform keeps the native children editable as a unit. */
+export function addGroup(files: SkinAssets, title: Group) {
+  const data = readLayout(files, 'hud');
+  if (Object.hasOwn(data.entries, 'global') && !Array.isArray(data.entries.global))
+    throw Error('Repair the global HUD before adding a group.');
+  const { draws } = sequence(files, 'hud', data.entries, 'global');
+  const player = title === 'Player Info';
+  const type = player ? 'Studio.PlayerInfo' : 'Studio.CurrentMapInfo';
+  const width = player ? 340 : 440;
+  const height = player ? 64 : 118;
+  const n = draws.filter((d) => object(d) && d.Type === type).length;
+  const item = (name: string, x: number, y: number, scale = 1, patch: Partial<Layer> = {}) => {
+    const ns = name.endsWith('Flag') ? 'Screens.Play.HUD' : 'Skinning.Components';
+    const base = drawable('osu.Game.' + ns + '.' + name + ', osu.Game');
+    if (name === 'PlayerName') base.Width = 218;
+    if (name === 'PlayerTeamFlag') {
+      base.Width = 48;
+      base.Height = 24;
+    }
+    if (name === 'BeatmapAttributeText') {
+      const fullRow = patch.attribute === 5 || patch.attribute === 7;
+      base.Width = Math.floor((fullRow ? width - 32 : 126) / scale);
+    }
+    return applyPatch(base, {
+      anchor: 'TopLeft',
+      origin: 'TopLeft',
+      x,
+      y,
+      scale,
+      ...patch,
+    });
+  };
+  const field = (attribute: number, template: string, x: number, y: number, scale = 0.7) =>
+    item('BeatmapAttributeText', x, y, scale, {
+      attribute,
+      template,
+      textWeight: attribute === 5 ? 700 : 400,
+    });
+  const children = [
+    item('BoxElement', 0, 0, 1, { width, height, color: '#0b1424', opacity: 0.86 }),
+    ...(player
+      ? [
+          item('PlayerFlag', 14, 17),
+          item('PlayerName', 68, 18, 0.9),
+          item('PlayerTeamFlag', 276, 20),
+        ]
+      : [
+          field(5, '{Title}', 16, 10, 0.88),
+          field(7, '{DifficultyName}', 16, 46),
+          field(4, '★ {StarRating}', 16, 82),
+          field(9, '{Length}', 162, 82),
+          field(2, 'OD {Accuracy}', 298, 82),
+        ]),
+  ];
+  if (draws.length + children.length + 1 > 2048)
+    throw Error('This HUD contains too many elements.');
+  const group = {
+    ...applyPatch(drawable(type), {
+      anchor: 'TopLeft',
+      origin: 'TopLeft',
+      x: 24 + (n % 5) * 24,
+      y: (player ? 102 : 190) + (n % 5) * 24,
+    }),
+    Width: width,
+    Height: height,
+    Children: children,
+  };
+  return {
+    files: saveLayout(files, data, 'global', [...draws, group]),
+    id: 'global:' + draws.length,
+  };
+}
+
+// Lazer constructs individual components. Bake the group's transform into each
+// child in paint order, leaving unrelated native containers and scopes alone.
+export function exportHud(files: SkinAssets) {
+  let data: ReturnType<typeof readLayout>;
+  try {
+    data = readLayout(files, 'hud');
+  } catch {
+    return files;
   }
-  return saveLayout(files, data, scope, [...draws, applyPatch(value, patch)]);
+  const draws = data.entries.global;
+  if (!Array.isArray(draws) || !draws.some((d) => object(d) && isGroup(d))) return files;
+  const result = draws.flatMap((group) => {
+    if (!object(group) || !isGroup(group)) return [group];
+    if (!Array.isArray(group.Children)) throw Error('Repair the HUD group before exporting.');
+    const [x, y] = vector(group.Position, 0);
+    const [sx, sy] = vector(group.Scale, 1);
+    const [ox, oy] = anchorPoint(anchorKey(group.Origin));
+    const rotation = finite(group.Rotation, 0);
+    const radians = (rotation * Math.PI) / 180;
+    return group.Children.map((child: Json) => {
+      const [ax, ay] = anchorPoint(anchorKey(child.Anchor));
+      const [cx, cy] = vector(child.Position, 0);
+      const [scaleX, scaleY] = vector(child.Scale, 1);
+      const dx = (cx + (ax - ox) * finite(group.Width, 0)) * sx;
+      const dy = (cy + (ay - oy) * finite(group.Height, 0)) * sy;
+      // Lazer auto-sizes these two text components. Their width only limits
+      // preview text in Studio, and is not a native resize setting.
+      const native = { ...child };
+      if (['PlayerName', 'BeatmapAttributeText'].includes(drawableName(child))) delete native.Width;
+      return {
+        ...native,
+        Anchor: group.Anchor,
+        UsesFixedAnchor: group.UsesFixedAnchor,
+        Position: {
+          X: x + dx * Math.cos(radians) - dy * Math.sin(radians),
+          Y: y + dx * Math.sin(radians) + dy * Math.cos(radians),
+        },
+        Scale: { X: scaleX * sx, Y: scaleY * sy },
+        Rotation: rotation + finite(child.Rotation, 0),
+      };
+    });
+  });
+  return saveLayout(files, data, 'global', result);
 }
 
 function layerBranch(draws: unknown[], indices: number[], depth = 0): Json | undefined {

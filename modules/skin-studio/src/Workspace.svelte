@@ -7,7 +7,8 @@
     ManiaSpeed,
     PlayerFlag,
   } from '@osu-toolbox/module-replay-viewer/studio';
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
   import {
     PreviewFrame,
     startDraw,
@@ -29,7 +30,7 @@
     nativeTypefaces,
     nativeWeights,
   } from '@osu-toolbox/module-replay-viewer/skin-layout';
-  import { anchors, layers, type LayoutScene } from './layout';
+  import { addGroup, hudGroups, anchors, layers, type LayoutScene } from './layout';
   import { readText, setText, patchIni, layerKey, matches } from './draft';
 
   import type { Studio } from './studio.svelte';
@@ -89,6 +90,16 @@
   function label(name: string) {
     return name.replace(/^(Default|Legacy|Argon)/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
   }
+  const rows = new SvelteMap<string, HTMLElement>();
+  async function insertGroup(title: (typeof hudGroups)[number]) {
+    if (stable || s.layoutReview || s.scene !== 'hud' || !s.draft) return;
+    const next = addGroup(s.draft.files, title);
+    s.edit(next.files);
+    inspectLayer(next.id);
+    s.notice = 'Added ' + title + ' to the global HUD. Move the group or edit its nested layers.';
+    await tick();
+    rows.get(next.id)?.focus();
+  }
   let sampleTitle = $state(song.sampleTitle);
   const title = $derived(songSelect ? sampleTitle : (p.map?.title ?? ''));
   const placements = $derived(
@@ -119,23 +130,30 @@
         )
       : [],
   );
+  // Drag the whole group unless a nested field is selected in Layers.
+  const groupIds = $derived(new Set(s.stack.filter((item) => item.group).map((item) => item.id)));
   let points = $derived(
     editor
-      ? placements.map((item) => {
-          const width = ratio * logicalHeight;
-          return {
-            id: item.layer.id,
-            name: label(item.layer.name),
-            selected: item.layer.id === layer?.id,
-            movable: item.layer.movable,
-            x: item.topLeft[0] / width,
-            y: item.topLeft[1] / logicalHeight,
-            width: (item.bottomRight[0] - item.topLeft[0]) / width,
-            height: (item.bottomRight[1] - item.topLeft[1]) / logicalHeight,
-            handleX: item.handle[0] / width,
-            handleY: item.handle[1] / logicalHeight,
-          };
-        })
+      ? placements
+          .filter(
+            ({ layer: item }) =>
+              !item.parentId || item.id === layer?.id || !groupIds.has(item.parentId),
+          )
+          .map((item) => {
+            const width = ratio * logicalHeight;
+            return {
+              id: item.layer.id,
+              name: label(item.layer.name),
+              selected: item.layer.id === layer?.id,
+              movable: item.layer.movable,
+              x: item.topLeft[0] / width,
+              y: item.topLeft[1] / logicalHeight,
+              width: (item.bottomRight[0] - item.topLeft[0]) / width,
+              height: (item.bottomRight[1] - item.topLeft[1]) / logicalHeight,
+              handleX: item.handle[0] / width,
+              handleY: item.handle[1] / logicalHeight,
+            };
+          })
       : [],
   );
   function inspectLayer(id: string) {
@@ -292,7 +310,8 @@
     <Note>
       Drag a lazer layer to move it. Use the arrow keys for small steps and Shift for larger steps.
       Double-click for properties or right-click its name for actions. Stable uses fixed positions.
-      Select a group to edit its images.
+      In the lazer gameplay HUD, add Player Info or Current Map Info from Layers. Drag the group
+      together or select a nested field to adjust it separately.
     </Note>
     <strong>Keyboard shortcuts</strong>
     <Note>
@@ -502,6 +521,19 @@
     {#if editor}
       <Layout kind="compact">
         <Layout kind="row"><Icon name="Layers" /><strong>Layers</strong></Layout>
+        {#if !stable && s.scene === 'hud'}
+          {#each hudGroups as title (title)}
+            <Button
+              size="auto"
+              variant="row"
+              aria-label={'Add ' + title}
+              disabled={s.busy}
+              onclick={() => s.run(() => insertGroup(title))}
+            >
+              <Icon name="Plus" />{title}
+            </Button>
+          {/each}
+        {/if}
         <Layout kind="scroll">
           {#if stable}
             {#each s.scene === 'song-select' ? [['Song banner', 'songselect-'], ['Mode graphics', 'mode-'], ['Mod buttons', 'selection-mod']] : s.scene === 'results' ? [['Result panels', 'ranking-'], ['Score digits', 'score-']] : [['Health bar', 'scorebar'], ['Score digits', 'score-'], ['Combo digits', 'combo-'], ['Cursor', 'cursor'], ['Hit objects', 'hitcircle'], ['Input overlay', 'inputoverlay']] as [name, query] (name)}
@@ -522,6 +554,12 @@
               <Button
                 variant="row"
                 size="auto"
+                {@attach (node: HTMLElement) => {
+                  rows.set(item.id, node);
+                  return () => {
+                    rows.delete(item.id);
+                  };
+                }}
                 aria-pressed={item.id === layer?.id}
                 onclick={() => (s.layerId = item.id)}
                 oncontextmenu={(e) => {
@@ -532,7 +570,11 @@
                 ondblclick={() => inspectLayer(item.id)}
               >
                 <Layout kind="tight">
-                  {label(item.name)}{s.layerLocked === item.id ? ' · Locked' : ''}<Note>
+                  {item.parentId && groupIds.has(item.parentId) && item.attribute !== undefined
+                    ? item.attribute === 2
+                      ? 'Overall difficulty'
+                      : attributeLabels[item.attribute]
+                    : label(item.name)}{s.layerLocked === item.id ? ' · Locked' : ''}<Note>
                     {item.inherited ? 'Inherited' : item.scope}{item.parentId ? ' · Nested' : ''}
                   </Note>
                 </Layout>
@@ -610,7 +652,10 @@
             {ratio}
             bind:canvas
             {points}
-            select={(id) => (s.layerId = id)}
+            select={(id) => {
+              s.layerId = id;
+              rows.get(id)?.scrollIntoView({ block: 'nearest' });
+            }}
             inspect={inspectLayer}
             {move}
             {resize}
@@ -850,6 +895,9 @@
           </Layout><Note>
             {layer.image || layer.scope} · {layer.inherited ? 'Inherited' : 'Custom layout'}
           </Note>
+          {#if layer.name === 'PlayerInfo' || layer.name === 'PlayerTeamFlag'}
+            <Note>Team flags appear in lazer when available. Studio has no team artwork.</Note>
+          {/if}
           {#if layer.movable}
             <Select
               label="Anchor"

@@ -150,3 +150,16 @@ fn override_reorders_the_spread_and_repeat_runs_are_deterministic() {
         serde_json::to_string(&run()).unwrap()
     );
 }
+
+#[test]
+fn snapshot_records_preserve_positions_and_skip_over_budget_maps_atomically() {
+    let map = parse(0, "a.osu", &format!("{BASE}{END}"));
+    let mut remaining = 2;
+    assert!(Records::capture(&map, &mut remaining).is_none());
+    assert_eq!(remaining, 2);
+    remaining = 3;
+    let records = Records::capture(&map, &mut remaining).unwrap();
+    assert_eq!(remaining, 0);
+    assert_eq!(records.hits[0], (52000., 52000., 128., 96., 5, 0, 0, 0.));
+    assert_eq!(records.points[0], (0., 500., true, 4, 2, 0, 70, 0));
+}

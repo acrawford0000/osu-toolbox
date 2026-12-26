@@ -8,6 +8,7 @@ pub use game_import::{ImportGrant, PreparedPlay, install_stable};
 mod audio;
 pub use audio::{MAX_TRACK_BYTES, is_track};
 pub mod catalog;
+pub mod collection_copies;
 mod collections;
 mod music;
 pub use collections::CollectionInfo;

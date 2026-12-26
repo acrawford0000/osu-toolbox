@@ -3,6 +3,7 @@
 mod archive;
 /// Shared score-independent atlas commands.
 pub mod atlas;
+pub mod copies;
 mod discovery;
 /// Public player scores and native replay exports.
 pub mod downloader;
@@ -39,6 +40,7 @@ const LOCAL_ONLY: &str = "Choose a local file or folder.";
 /// Per-application profile and limits on concurrent native dialogs and media reads.
 #[derive(Default)]
 pub struct Managed {
+    copies: copies::Guard,
     profile: Mutex<Option<Arc<Profile>>>,
     pattern_cancel: AtomicUsize,
     atlas_cancel: AtomicUsize,

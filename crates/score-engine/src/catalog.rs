@@ -2,15 +2,15 @@
 //! Private score scans may be interrupted between batches. Publish only complete
 //! snapshots here and use the private profile for recovery and score history.
 use crate::{Error, Profile, collections, maps, music, sources};
-mod atlas;
+pub(super) mod atlas;
 mod details;
 mod identity;
 pub(crate) mod overlay;
 pub use atlas::{AtlasFilter, DifficultySet};
 pub use details::BeatmapDetails;
-mod query;
+pub(super) mod query;
 mod tags;
-pub use query::{Beatmap, Page, Query};
+pub use query::{Beatmap, Page, Query, Sort};
 pub(crate) use query::{read_md5, set_members};
 use rusqlite::{Connection, OpenFlags, params};
 use std::{
@@ -79,7 +79,11 @@ pub(super) fn database_path(home: &Path, file: &str) -> Result<PathBuf, Error> {
 }
 
 pub(crate) fn connect(home: &Path) -> Result<Connection, Error> {
-    let path = checked_path(home)?;
+    connect_file(home, FILE)
+}
+
+pub(super) fn connect_file(home: &Path, file: &str) -> Result<Connection, Error> {
+    let path = database_path(home, file)?;
     let db = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -96,7 +100,7 @@ pub(crate) fn connect(home: &Path) -> Result<Connection, Error> {
 }
 
 impl Profile {
-    fn catalog_home(&self) -> Result<&Path, Error> {
+    pub(super) fn catalog_home(&self) -> Result<&Path, Error> {
         self.shared_folders
             .as_ref()
             .map(|s| s.home.as_path())
@@ -282,7 +286,11 @@ impl Profile {
                     .map_err(collections::sql)?
                 || !tx
                     .table_exists(None, "catalog_sets")
-                    .map_err(collections::sql)?;
+                    .map_err(collections::sql)?
+                || !tx
+                    .table_exists(None, "catalog_order")
+                    .map_err(collections::sql)?
+                || sources::checked_value(&tx, "catalog_order_commit")? != commit;
             if !same || upgrade || overlay::detached(&local)? || commit.as_ref() != Some(&identity)
             {
                 let private = has_private_roots(&local)?;
@@ -297,7 +305,8 @@ impl Profile {
                     music::rebuild(&tx, &crate::scan::Session::new(&control)?)?;
                 }
                 tx.execute(
-                    "INSERT OR REPLACE INTO metadata VALUES('catalog_commit',?1)",
+                    "INSERT OR REPLACE INTO metadata VALUES('catalog_commit',?1),
+                     ('catalog_order_commit',?1)",
                     [identity],
                 )
                 .map_err(collections::sql)?;

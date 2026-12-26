@@ -39,7 +39,7 @@ fn lock_file(root: &Path, name: &str) -> Reply<File> {
     Ok(file)
 }
 
-fn exclusive(root: &Path, name: &str, busy: &'static str) -> Reply<File> {
+pub(crate) fn exclusive(root: &Path, name: &str, busy: &'static str) -> Reply<File> {
     let file = lock_file(root, name)?;
     file.try_lock().map_err(|_| busy)?;
     Ok(file)

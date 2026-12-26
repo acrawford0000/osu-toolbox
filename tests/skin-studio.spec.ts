@@ -93,9 +93,18 @@ async function setup(page: Page) {
                 'preview-' + args.id + '-' + args.session,
               );
               return;
+            case 'viewer_player_flag':
+              return localStorage.getItem('groupFixture') === 'first' ? { cached: 'JP' } : null;
             case 'viewer_open':
               if (args.scoreId === 'studio-recording' && !args.studio)
                 throw Error('Expected Studio playback');
+              if (localStorage.getItem('groupFixture') === 'second')
+                return {
+                  beatmap: { ...play.beatmap, title: 'Daybreak', version: 'Normal', od: 5 },
+                  replay: { ...play.replay, player: 'Rin', hash: 'b'.repeat(32) },
+                };
+              if (localStorage.getItem('groupFixture'))
+                return { ...play, replay: { ...play.replay, stars: 5.6 } };
               return play;
             case 'viewer_search':
               if (!localStorage.getItem('studioSearch'))
@@ -160,6 +169,105 @@ async function create(page: Page, client: string, name: string) {
   await expect(page.getByText(/Working copy saved/)).toBeVisible();
 }
 for (const [host, url] of Object.entries({ toolbox: embedded, standalone })) {
+  test(
+    host + ' adds linked HUD groups as single edits and restores saved groups',
+    async ({ page }) => {
+      await setup(page);
+      await page.addInitScript(() => {
+        localStorage.setItem('studioSearch', '1');
+        localStorage.setItem('groupFixture', 'first');
+        const paint = CanvasRenderingContext2D.prototype.fillText;
+        CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+          if (this.canvas.getAttribute?.('aria-label') === 'Gameplay preview') {
+            const recent = JSON.parse(this.canvas.dataset.painted ?? '[]') as string[];
+            this.canvas.dataset.painted = JSON.stringify([...recent.slice(-40), text]);
+          }
+          paint.call(this, text, ...args);
+        };
+      });
+      await page.goto(
+        host === 'toolbox'
+          ? (process.env.STUDIO_GROUP_TOOLBOX_URL ?? url) + '#skin-studio'
+          : (process.env.STUDIO_GROUP_URL ?? url),
+      );
+      await create(page, 'lazer', 'Broadcast');
+      const player = button(page, 'Position Player Info');
+      const map = button(page, 'Position Current Map Info');
+      const x = page.getByLabel('X', { exact: true });
+      await button(page, 'Add Player Info').press('Enter');
+      await expect(player).toHaveAttribute('aria-pressed', 'true');
+      await expect(
+        page.getByRole('button', { name: 'Player Info global', exact: true }),
+      ).toBeFocused();
+      await player.press('Shift+ArrowRight');
+      await expect(x).toHaveValue('34');
+      await button(page, 'Undo').click();
+      await expect(x).toHaveValue('24');
+      await button(page, 'Redo').click();
+      await expect(x).toHaveValue('34');
+      await button(page, 'Add Current Map Info').click();
+      await expect(map).toHaveAttribute('aria-pressed', 'true');
+      await button(page, 'Undo').click();
+      await expect(map).toHaveCount(0);
+      await expect(player).toBeVisible();
+      await button(page, 'Redo').click();
+      await expect(map).toBeVisible();
+      await button(page, 'Save edits').click();
+      await button(page, 'Save in Studio').click();
+      await expect(page.getByText('Saved “Broadcast” in Skin Studio.')).toBeVisible();
+      await button(page, 'Undo').click();
+      await button(page, 'Switch skin').click();
+      await button(page, 'Restore saved edits').click();
+      await button(page, 'Restore saved version').click();
+      await expect(map).toBeVisible();
+      await player.click();
+      await expect(x).toHaveValue('34');
+      const watch = async () => {
+        await button(page, 'Change map or replay').click();
+        await page.getByRole('button', { name: /^Watch .*Afterglow/ }).click();
+      };
+      await watch();
+      const canvas = page.locator('canvas[aria-label="Gameplay preview"]');
+      const painted = () => canvas.getAttribute('data-painted').then((s) => JSON.parse(s ?? '[]'));
+      await expect
+        .poll(painted)
+        .toEqual(
+          expect.arrayContaining(['Nori', 'Afterglow', 'Beyond', '★ 5.60', '2:58', 'OD 7.0']),
+        );
+      await button(page, 'Player flag').click();
+      await expect(picker(page, 'Flag country').locator('option:checked')).toContainText('Japan');
+      await page.keyboard.press('Escape');
+      await map.click();
+      await expect(
+        page.getByRole('button', { name: 'Current Map Info global', exact: true }),
+      ).toBeInViewport();
+      await page.mouse.move(0, 0);
+      await expect(page.getByRole('button', { name: 'Add Current Map Info' })).toBeVisible();
+      await capture(page, host + '-editor');
+      await button(page, 'Preview').click();
+      await capture(page, host + '-preview');
+      await page.evaluate(() => localStorage.setItem('groupFixture', 'second'));
+      await watch();
+      await expect
+        .poll(painted)
+        .toEqual(expect.arrayContaining(['Rin', 'Daybreak', 'Normal', '★ —', 'OD 5.0']));
+      await button(page, 'Player flag').click();
+      await expect(picker(page, 'Flag country').locator('option:checked')).toContainText(
+        'No saved country',
+      );
+      await page.keyboard.press('Escape');
+      await capture(page, host + '-unavailable');
+      await button(page, 'Export skin').click();
+      await button(page, 'Export .osk').click();
+      await expect(page.getByText('Skin archive exported.')).toBeVisible();
+      const raw = await page.evaluate(() =>
+        atob(JSON.parse(localStorage.getItem('exported')!)['MainHUDComponents.json']),
+      );
+      expect(raw).toContain('PlayerTeamFlag');
+      expect(raw).toContain('{DifficultyName}');
+      expect(raw).not.toMatch(/Studio[.]|Nori|Afterglow|Daybreak/);
+    },
+  );
   test(
     host + ' opens the full replay cards in Studio and watches without changing the draft',
     async ({ page }) => {

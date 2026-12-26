@@ -8,6 +8,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Indexed sort columns. All use the catalog's normalized display strings.
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Sort {
+    /// Order by artist, then revision.
+    Artist,
+    /// Order by title, retaining the original catalog order.
+    #[default]
+    Title,
+    /// Order by the saved difficulty label, then revision.
+    Difficulty,
+}
+
 /// Empty fields mean all songs, installations and collections. Each row is an
 /// exact difficulty revision, even when several installations contain a copy.
 #[derive(Debug, Deserialize)]
@@ -31,6 +44,10 @@ pub struct Query {
     pub mapset: Option<String>,
     /// First result, zero based.
     pub offset: u32,
+    /// Sort before paging. Defaults to title.
+    pub sort: Sort,
+    /// Reverse the entire order including revision tie-breaks.
+    pub descending: bool,
     /// Page size, between 1 and 100.
     pub limit: u32,
 }
@@ -47,6 +64,8 @@ impl Default for Query {
             revision: String::new(),
             mapset: None,
             offset: 0,
+            sort: Sort::default(),
+            descending: false,
             limit: 40,
         }
     }
@@ -85,7 +104,7 @@ pub struct Page {
     pub items: Vec<Beatmap>,
 }
 
-pub(super) fn revision(hash: &str) -> Result<String, Error> {
+pub(crate) fn revision(hash: &str) -> Result<String, Error> {
     osu_source::revision_md5(hash)
         .map(|_| hash.to_ascii_lowercase())
         .ok_or_else(|| Error::Operation("Expected a beatmap MD5".into()))
@@ -149,7 +168,7 @@ fn scoped_set_members(
     Ok(out)
 }
 
-pub(super) fn lookup(db: &Connection, hash: &str) -> Result<Option<Beatmap>, Error> {
+pub(crate) fn lookup(db: &Connection, hash: &str) -> Result<Option<Beatmap>, Error> {
     let mut q = db
         .prepare_cached(
             "SELECT b.data,r.installation FROM beatmap_files b
@@ -217,18 +236,39 @@ impl Profile {
         }
         self.check_folders()?;
         let db = self.read_published(false)?;
-        if sources::checked_value(&db, "catalog_commit")?.is_none() {
+        let commit = sources::checked_value(&db, "catalog_commit")?;
+        if commit.is_none() {
             return Err("Refresh the beatmap catalog before searching."
                 .to_owned()
                 .into());
         }
-        let mut filter = String::from(if q.installation.is_empty() {
-            " FROM catalog_revisions r WHERE 1"
+        let from = if q.installation.is_empty() {
+            " FROM catalog_revisions r"
         } else if q.search.trim().is_empty() {
-            " FROM catalog_members r WHERE 1"
+            " FROM catalog_members r"
         } else {
-            " FROM catalog_members r JOIN catalog_revisions d USING(title,hash) WHERE 1"
-        });
+            " FROM catalog_members r JOIN catalog_revisions d USING(title,hash)"
+        };
+        let column = match q.sort {
+            Sort::Title => None,
+            Sort::Artist => Some("artist"),
+            Sort::Difficulty => Some("difficulty"),
+        };
+        let direction = if q.descending { "DESC" } else { "ASC" };
+        let mut filter = from.to_owned();
+        if column.is_some() {
+            // Older hosts can still publish a new title index without rebuilding
+            // this projection. Never join against an earlier generation's keys.
+            if sources::checked_value(&db, "catalog_order_commit")? != commit
+                || !db.table_exists(None, "catalog_order").map_err(sql)?
+            {
+                return Err(Error::Operation(
+                    "Refresh beatmaps to enable this order.".into(),
+                ));
+            }
+            filter.push_str(" JOIN catalog_order sorting ON sorting.hash=r.hash");
+        }
+        filter.push_str(" WHERE 1");
         let mut args = Vec::new();
         if !q.revision.is_empty() {
             filter.push_str(" AND r.hash=?");
@@ -310,9 +350,13 @@ impl Profile {
                 |row| row.get(0),
             )
             .map_err(sql)?;
+        let order = match column {
+            Some(key) => format!("sorting.{key} {direction},sorting.hash {direction}"),
+            None => format!("r.title {direction},r.hash {direction}"),
+        };
         let mut stmt = db
             .prepare(&format!(
-                "SELECT r.hash{filter} ORDER BY r.title,r.hash LIMIT ? OFFSET ?"
+                "SELECT r.hash{filter} ORDER BY {order} LIMIT ? OFFSET ?"
             ))
             .map_err(sql)?;
         args.push(q.limit.to_string());

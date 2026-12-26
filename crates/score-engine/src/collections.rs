@@ -18,6 +18,15 @@ pub struct CollectionInfo {
     pub revision: String,
 }
 
+pub(super) fn origin(kind: &str, index: usize, ordinal: u32) -> String {
+    format!(
+        "osu!{} {} · #{}",
+        kind,
+        index + 1,
+        ordinal.saturating_add(1)
+    )
+}
+
 pub(crate) fn schema(db: &Connection) -> Result<(), String> {
     db.execute_batch(
         "
@@ -217,12 +226,7 @@ impl Profile {
                         },
                         count: r.get(2)?,
                         revision: r.get(3)?,
-                        source: format!(
-                            "osu!{} {} · #{}",
-                            src.kind,
-                            i + 1,
-                            ordinal.saturating_add(1)
-                        ),
+                        source: origin(&src.kind, i, ordinal),
                     })
                 })
                 .map_err(sql)?;

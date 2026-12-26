@@ -1,0 +1,13 @@
+{
+  "name": "@osu-toolbox/module-medal-browser",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/Program.svelte",
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "@osu-toolbox/ui": "workspace:*",
+    "svelte": "catalog:",
+    "@osu-toolbox/api-bridge": "workspace:*"
+  }
+}

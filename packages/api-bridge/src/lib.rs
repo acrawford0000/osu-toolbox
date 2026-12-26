@@ -3,8 +3,11 @@
 use osu_api::{Error, OsuApi, State};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub mod medal_progress;
+pub mod medals;
 pub mod performance;
 pub mod updates;
+pub mod username;
 
 /// Register the shared connection and updates alongside a host's own typed commands.
 /// The invoking desktop target depends on both `tauri` and `api-bridge`.
@@ -15,6 +18,8 @@ macro_rules! with_connection {
             api_bridge::performance::performance_preferences,
             api_bridge::performance::save_performance_preferences,
             api_bridge::performance::performance_sample,
+            api_bridge::username::default_username,
+            api_bridge::username::save_default_username,
             api_bridge::osu_api_status,
             api_bridge::osu_api_restore,
             api_bridge::osu_api_connect,

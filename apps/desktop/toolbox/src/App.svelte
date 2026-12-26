@@ -1,5 +1,6 @@
 <script lang="ts">
   import UpdateHost from '@osu-toolbox/api-bridge/update-host';
+  import MedalBrowser from '@osu-toolbox/module-medal-browser';
   import ScoreDownloader from '@osu-toolbox/module-score-downloader';
   import { downloader, startScoreUpdates } from '@osu-toolbox/score-bridge';
   import { onMount, tick } from 'svelte';
@@ -25,11 +26,13 @@
     music,
     verifier,
     explorer,
+    collectionManager,
     viewer,
     studio,
     studioViewer,
   } from '@osu-toolbox/score-bridge';
   import BeatmapExplorer from '@osu-toolbox/module-beatmap-explorer';
+  import CollectionManager from '@osu-toolbox/module-collection-manager';
   import MapsetVerifier from '@osu-toolbox/module-mapset-verifier';
   import Chart from '@osu-toolbox/module-chart';
   import ScoreExplorer from '@osu-toolbox/module-score-explorer';
@@ -39,6 +42,7 @@
   onMount(startScoreUpdates);
   playback.configure(music);
   const titles = {
+    '#medal-browser': 'Medal Browser · osu! Toolbox',
     '#score-downloader': 'Score Downloader · osu! Toolbox',
     '#skin-studio': 'Skin Studio · osu! Toolbox',
     '#tools': 'osu! Toolbox',
@@ -47,6 +51,7 @@
     '#score-explorer': 'Score Explorer · osu! Toolbox',
     '#chart': 'osu! Chart · osu! Toolbox',
     '#beatmap-explorer': 'Beatmap Explorer · osu! Toolbox',
+    '#collection-manager': 'Collection Manager · osu! Toolbox',
     '#mapset-verifier': 'Mapset Verifier · osu! Toolbox',
   };
   type Route = keyof typeof titles;
@@ -64,7 +69,7 @@
     edit = { ...skin };
     location.hash = '#skin-studio';
   }
-  let watch = $state<{ id: string; online?: boolean; url?: string } | undefined>();
+  let watch = $state<{ id: string; online?: boolean; url?: string } | { revision: string }>();
   function watchReplay(id: string, online = false) {
     watch = { id, online };
     location.hash = '#replay-viewer';
@@ -102,7 +107,7 @@
       {#if hash === '#api'}
         <PageHeader
           title="Global Settings"
-          description="Manage game folders, updates, your osu! connection and performance across Toolbox apps."
+          description="Manage game folders, updates, your default player, API connection and performance across apps."
         />
         <GlobalSettings {library} />
       {:else}
@@ -193,6 +198,28 @@
                 Open Skin Studio<Icon name="ArrowRight" />
               </Button>{/snippet}
           </ToolCard>
+          <ToolCard
+            title="Collection Manager"
+            icon="List"
+            illustration="collections"
+            description="Organize local copies of stable and lazer collections. Preview maps, review changes and restore backups."
+          >
+            {#snippet actions()}
+              <Button href="#collection-manager">
+                Open Collection Manager<Icon name="ArrowRight" />
+              </Button>
+            {/snippet}
+          </ToolCard>
+          <ToolCard
+            title="Medal Browser"
+            icon="Trophy"
+            illustration="medals"
+            description="Browse medals, check earned dates and find the next challenge for your default player."
+          >
+            {#snippet actions()}<Button href="#medal-browser">
+                Open Medal Browser<Icon name="ArrowRight" />
+              </Button>{/snippet}
+          </ToolCard>
         </Layout>
       {/if}
     </AppShell>
@@ -216,6 +243,7 @@
         </AppShell>{/if}
     {/await}
   {/if}
+  <MedalBrowser visible={hash === '#medal-browser'} backToToolbox="#tools" />
   <ScoreDownloader
     {downloader}
     visible={hash === '#score-downloader'}
@@ -226,7 +254,12 @@
     }}
   />
   <ReplayViewer
-    returnToScores={watch?.url
+    returnToCollections={watch && 'revision' in watch
+      ? () => {
+          location.hash = '#collection-manager';
+        }
+      : undefined}
+    returnToScores={watch && 'url' in watch && watch.url
       ? () => {
           location.hash = '#score-downloader';
         }
@@ -244,6 +277,15 @@
     backToToolbox="#tools"
   />
   <BeatmapExplorer {explorer} visible={hash === '#beatmap-explorer'} backToToolbox="#tools" />
+  <CollectionManager
+    manager={collectionManager}
+    preview={(revision) => {
+      watch = { revision };
+      location.hash = '#replay-viewer';
+    }}
+    visible={hash === '#collection-manager'}
+    backToToolbox="#tools"
+  />
   <Chart {chart} visible={hash === '#chart'} backToToolbox="#tools" />
   <MapsetVerifier {verifier} visible={hash === '#mapset-verifier'} backToToolbox="#tools" />
 </UpdateHost>

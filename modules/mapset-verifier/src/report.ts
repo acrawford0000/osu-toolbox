@@ -1,4 +1,4 @@
-import catalog from './catalog.json';
+import catalog from './catalog.json' with { type: 'json' };
 export type ReviewState = {
   view: 'Findings' | 'Timeline' | 'Matrix';
   id: number;
@@ -138,42 +138,178 @@ export function delta(previous: Result, current: Result) {
       to.get(cellKey(row.check, m)) === null
     );
   };
-  const remaining = new Map<string, Issue[]>();
-  for (const item of before.issues) {
-    const id = key(before, item);
-    const bucket = remaining.get(id) ?? [];
-    bucket.push(item);
-    remaining.set(id, bucket);
-  }
+  const matches = pair(before.issues, after.issues, [
+    (i, old) => JSON.stringify([key(old ? before : after, i), i.level, i.evidence]),
+    (i, old) => JSON.stringify([key(old ? before : after, i), i.evidence]),
+    (i, old) => key(old ? before : after, i),
+    (i, old) => {
+      const object = i.message.match(/\bObject #?(\d+)\b/i)?.[1];
+      if (i.time === null && !object && !i.file) return null;
+      return JSON.stringify([
+        i.check,
+        i.file ?? null,
+        (old ? before : after).maps[i.map ?? -1]?.file,
+        object ?? i.time,
+      ]);
+    },
+  ]);
   const resolved: Issue[] = [],
     added: Issue[] = [],
     unverified: Issue[] = [],
     changed: Issue[] = [],
     improved: Issue[] = [],
     worse: Issue[] = [];
+  const originals = new Map<Issue, Issue>();
   let unchanged = 0;
-  for (const item of after.issues) {
-    const was = remaining.get(key(after, item))?.pop();
-    if (!safe(item, after, before, now, prior)) unverified.push(item);
-    else if (!was) added.push(item);
-    else if (was.level === item.level) {
-      if (JSON.stringify(was.evidence) === JSON.stringify(item.evidence)) unchanged++;
-      else changed.push(item);
-    } else (levels.indexOf(was.level) < levels.indexOf(item.level) ? improved : worse).push(item);
-  }
-  for (const group of remaining.values())
-    for (const item of group) {
-      if (safe(item, before, after, prior, now)) resolved.push(item);
-      else
-        unverified.push({
-          ...item,
-          map:
-            item.map === null
-              ? null
-              : after.maps.findIndex((x) => x.file === before.maps[item.map!]?.file),
-        });
+  for (const [was, item] of matches) {
+    if (!item && was) {
+      if (safe(was, before, after, prior, now)) resolved.push(was);
+      else unverified.push(was);
+    } else if (item) {
+      if (!safe(item, after, before, now, prior)) unverified.push(item);
+      else if (!was) added.push(item);
+      else if (
+        was.level === item.level &&
+        key(before, was) === key(after, item) &&
+        JSON.stringify(was.evidence) === JSON.stringify(item.evidence)
+      )
+        unchanged++;
+      else {
+        originals.set(item, was);
+        if (was.level === item.level) changed.push(item);
+        else (levels.indexOf(was.level) < levels.indexOf(item.level) ? improved : worse).push(item);
+      }
     }
-  return { resolved, added, unverified, improved, worse, changed, unchanged };
+  }
+  return {
+    resolved,
+    added,
+    unverified,
+    improved,
+    worse,
+    changed,
+    unchanged,
+    originals,
+    comparableSet,
+  };
+}
+
+// Reserve exact occurrences before pairing edits. Each pass consumes a multiset
+// once, including simultaneous notes, duplicate lines and reordered findings.
+function pair<T>(before: T[], after: T[], keys: ((item: T, old: boolean) => string | null)[]) {
+  const used = new Set<number>();
+  const matched = new Map<number, number>();
+  for (const identity of keys) {
+    const buckets = new Map<string, number[]>();
+    for (let i = before.length - 1; i >= 0; i--) {
+      if (used.has(i)) continue;
+      const k = identity(before[i]!, true);
+      if (k === null) continue;
+      const ids = buckets.get(k) ?? [];
+      ids.push(i);
+      buckets.set(k, ids);
+    }
+    after.forEach((item, i) => {
+      if (matched.has(i)) return;
+      const k = identity(item, false);
+      if (k === null) return;
+      const index = buckets.get(k)?.pop();
+      if (index !== undefined) {
+        used.add(index);
+        matched.set(i, index);
+      }
+    });
+  }
+  const pairs: [T | undefined, T | undefined][] = after.map((item, i) => [
+    before[matched.get(i) ?? -1],
+    item,
+  ]);
+  before.forEach((item, i) => {
+    if (!used.has(i)) pairs.push([item, undefined]);
+  });
+  return pairs;
+}
+
+function preciseTime(ms: number) {
+  return Number.isInteger(ms) ? stamp(ms) : stamp(ms) + ' (' + ms + ' ms)';
+}
+
+function objectType(flags: number) {
+  const names: Record<number, string> = { 1: 'Circle', 2: 'Slider', 8: 'Spinner', 128: 'Hold' };
+  const type = names[flags & 139] ?? 'Unknown object';
+  return (
+    type +
+    (flags & 4 ? ' · new combo' : '') +
+    (flags > 255 ? ' · unknown flags' : '') +
+    ' (' +
+    flags +
+    ')'
+  );
+}
+
+function hitSound(flags: number) {
+  const names = ['Normal', 'Whistle', 'Finish', 'Clap'].filter((_, i) => flags & (1 << i));
+  if (flags === 0) names.push('Normal');
+  if (flags > 15) names.push('Unknown sound flags');
+  return names.join(' + ') + ' (' + flags + ')';
+}
+
+export function recordChanges(old: Difficulty, current: Difficulty) {
+  if (
+    !old.records ||
+    !current.records ||
+    old.incomplete ||
+    current.incomplete ||
+    old.mode !== current.mode
+  )
+    return null;
+  const rows: { kind: string; before: string; after: string }[] = [];
+  for (const name of ['hits', 'points'] as const) {
+    const hit = name === 'hits';
+    type Row = (number | boolean)[];
+    const pairs = pair<Row>(old.records[name], current.records[name], [
+      (row) => JSON.stringify(row),
+      (row) => JSON.stringify(hit ? [row[0], row[2], row[3]] : [row[0], row[2]]),
+      (row) => (hit ? JSON.stringify([row[0], row[4]]) : null),
+      (row) =>
+        hit
+          ? JSON.stringify([row[2], row[3], row[4], row[5], row[6], row[7]])
+          : JSON.stringify(row.slice(1)),
+    ]);
+    function describeRow(r: Row | undefined) {
+      if (!r) return '—';
+      const start = preciseTime(Number(r[0]));
+      if (hit)
+        return [
+          start,
+          objectType(Number(r[4])),
+          '(' + r[2] + ', ' + r[3] + ')',
+          hitSound(Number(r[5])),
+          r[1] !== r[0] ? 'end ' + preciseTime(Number(r[1])) : '',
+          r[6] || r[7] ? r[6] + ' spans · ' + r[7] + ' px' : '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+      return [
+        start,
+        r[2] ? 'Red' : 'Green',
+        'beat ' + r[1],
+        'meter ' + r[3],
+        'bank ' + r[4] + ' #' + r[5],
+        r[6] + '%',
+        'effects ' + r[7],
+      ].join(' · ');
+    }
+    for (const [a, b] of pairs) {
+      if (a && b && a.every((n, i) => n === b[i])) continue;
+      rows.push({
+        kind: (!a ? 'Added' : !b ? 'Removed' : 'Changed') + (hit ? ' object' : ' timing point'),
+        before: describeRow(a),
+        after: describeRow(b),
+      });
+    }
+  }
+  return rows;
 }
 export function choose(r: Report) {
   const sorted = r.issues

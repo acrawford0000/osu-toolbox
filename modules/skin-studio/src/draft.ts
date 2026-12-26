@@ -2,6 +2,7 @@ import type { InstalledSkin } from '@osu-toolbox/module-replay-viewer/desktop';
 import { isSkinSidecar } from '@osu-toolbox/module-replay-viewer/skin-layout';
 import type { Files } from './desktop';
 import { skinPath, encodeSkinText, decodeSkinText } from './layout-text';
+import { exportHud } from './layout';
 import { family } from './catalog';
 export type Client = 'stable' | 'lazer';
 export type Reference = {
@@ -37,7 +38,10 @@ export function unwrap(files: Files) {
 }
 export function archive(d: Draft) {
   return Object.fromEntries(
-    Object.entries(d.files).map(([file, data]) => [d.wrapper + file, data]),
+    Object.entries(d.client === 'lazer' ? exportHud(d.files) : d.files).map(([file, data]) => [
+      d.wrapper + file,
+      data,
+    ]),
   );
 }
 

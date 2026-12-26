@@ -26,8 +26,10 @@ fn root(home: &Path, development: bool) -> PathBuf {
                     id,
                     "dev.acrawford.osu-toolbox.chart"
                         | "dev.acrawford.osu-toolbox.beatmap-explorer"
+                        | "dev.acrawford.osu-toolbox.collection-manager"
                         | "dev.acrawford.osu-toolbox.replay-viewer"
                         | "dev.acrawford.osu-toolbox.skin-studio"
+                        | "dev.acrawford.osu-toolbox.medal-browser"
                         | "dev.acrawford.osu-toolbox.score-downloader"
                 ) =>
         {
@@ -81,8 +83,10 @@ mod tests {
             SCORE_HOSTS[1],
             "dev.acrawford.osu-toolbox.chart",
             "dev.acrawford.osu-toolbox.beatmap-explorer",
+            "dev.acrawford.osu-toolbox.collection-manager",
             "dev.acrawford.osu-toolbox.replay-viewer",
             "dev.acrawford.osu-toolbox.skin-studio",
+            "dev.acrawford.osu-toolbox.medal-browser",
             "dev.acrawford.osu-toolbox.score-downloader",
         ] {
             assert_eq!(root(&home.join(id), false), suite);

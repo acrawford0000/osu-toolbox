@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
 import {
+  addGroup,
+  exportHud,
   addLayer,
   anchorPoint,
   changeLayer,
@@ -243,4 +245,68 @@ test('a conflicting sprite family is isolated and copying a nested layer keeps i
     'Studio Art 2/ART/Glow@2x.PNG': 'BAUG',
   });
   expect(combined['ART/Glow.PNG']).toBeUndefined();
+});
+
+test('HUD groups preserve siblings and flatten only at export with composed transforms', () => {
+  const original = { global: [{ Type: 'Existing', Custom: true }], mania: [{ Type: 'Other' }] };
+  const files = {
+    [hudFile]: encodeSkinText(JSON.stringify({ Version: 1, DrawableInfo: original })),
+  };
+  const player = addGroup(files, 'Player Info');
+  const map = addGroup(player.files, 'Current Map Info');
+  const edited = changeLayer(map.files, 0, player.id, {
+    anchor: 'BottomRight',
+    origin: 'Centre',
+    x: -320,
+    y: -160,
+    scale: 2,
+    rotation: 90,
+  });
+  const native = nativeLayout(exportHud(edited)).DrawableInfo;
+  expect(native.mania).toEqual(original.mania);
+  expect(native.global[0]).toEqual(original.global[0]);
+  const exported = layers(exportHud(edited), 0).filter((l) => l.scope === 'global');
+  expect(exported.map((l) => l.name)).toEqual([
+    'Existing',
+    'BoxElement',
+    'PlayerFlag',
+    'PlayerName',
+    'PlayerTeamFlag',
+    'BoxElement',
+    ...Array(5).fill('BeatmapAttributeText'),
+  ]);
+  expect(exported[1]).toMatchObject({
+    anchor: 'BottomRight',
+    scale: 2,
+    rotation: 90,
+    opacity: 0.86,
+    width: 340,
+    height: 64,
+  });
+  expect(exported[1]!.x).toBeCloseTo(-256);
+  expect(exported[1]!.y).toBeCloseTo(-500);
+  expect(exported[2]!.x).toBeCloseTo(-290);
+  expect(exported[2]!.y).toBeCloseTo(-472);
+  expect(exported[3]!.width).toBeUndefined();
+  expect(exported[6]!.width).toBeUndefined();
+  expect(exported.slice(-5).map((l) => l.attribute)).toEqual([5, 7, 4, 9, 2]);
+  expect(layers(edited, 3).filter((l) => l.group)).toHaveLength(2);
+  const removed = changeLayer(edited, 0, player.id, 'delete');
+  expect(layers(removed, 0).some((l) => l.name === 'PlayerName')).toBe(false);
+  expect(layers(removed, 0).filter((l) => l.name === 'BeatmapAttributeText')).toHaveLength(5);
+  expect(nativeLayout(files).DrawableInfo).toEqual(original);
+});
+
+test('repeat HUD groups are independent and invalid HUD data cannot be overwritten', () => {
+  const one = addGroup(newLazer('Test'), 'Current Map Info');
+  const two = addGroup(one.files, 'Current Map Info');
+  const changed = changeLayer(two.files, 0, two.id, { x: 300 });
+  expect(
+    layers(changed, 0)
+      .filter((l) => l.group)
+      .map((l) => l.x),
+  ).toEqual([24, 300]);
+  expect(() =>
+    addGroup({ [hudFile]: encodeSkinText('{"DrawableInfo":{"global":{}}}') }, 'Player Info'),
+  ).toThrow(/Repair/);
 });

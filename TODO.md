@@ -67,7 +67,7 @@ Checked items have working code or a recorded review. Update this list when a ca
 
 - [x] Publish a [universal beatmap catalog](docs/beatmap-catalog.md) from score and music scans. Share indexed revisions, collection memberships, song lookups, verifier discovery and compatible difficulty calculations across Toolbox hosts.
 - [x] Share Global Settings across Toolbox, standalone Score Explorer and Chart, including game installations and [update preferences](docs/updates.md).
-- [ ] Let users set or change their default osu! username once in Global Settings. Share it across Toolbox and standalone apps so features like Medal Browser can track the selected player's progress.
+- [x] Let users set or change their default osu! username once in Global Settings. Share it across Toolbox and standalone apps so features like Medal Browser can track the selected player's progress.
 - [ ] Before publishing, provision each product's signing key and feed, then verify installed upgrades on Windows, both restart choices, a metered connection and preservation of shared data on uninstall.
 - [x] Compact the private scan index, publish changed map rows incrementally, share verified map statistics and batch replay previews. See [cache measurements](docs/card-benchmark.md).
 - [ ] Investigate sharing entire staging rows across independently published snapshots while retaining offline history, private recovery and interrupted scans.
@@ -118,7 +118,8 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Check saved folders and shared stable and lazer installations without importing any scores. Recheck with F5, compare recent results, copy findings and hand validated times to the system osu! handler.
 - [x] Add a repeatable [synthetic comparison](tooling/verifier-oracle/README.md) against the pinned 2.2.0 release and [record evidence for each check](docs/mapset-verifier-parity.csv).
 - [ ] Before declaring parity, test editor seeking and client selection on supported systems, compare object selectors, secondary timestamps, criteria, thresholds and evidence on broader maps, and verify Vorbis and video fixtures. Review every exception and eligibility difference.
-- [ ] Extend session history to persistent saved snapshots, object-level comparisons and detailed media inspection. Measure cold and warm rechecks on large sets before adding incremental caches.
+- [x] Save bounded local snapshots and compare findings, hit objects and timing points after reopening the same source.
+- [ ] Extend object comparisons to slider paths, custom samples and grouped section shifts. Add detailed media inspection. Measure cold and warm rechecks on large sets before adding incremental caches.
 - [ ] Evaluate the 45 additional beta checks and later ranking criteria separately. Revisit standalone packaging after Toolbox workflows are verified.
 
 ## [osu! Chart migration](docs/osu-chart.md)
@@ -152,7 +153,7 @@ Checked items have working code or a recorded review. Update this list when a ca
 
 - [x] **Beatmap Explorer** — Browse installed difficulties on the full map with an on-demand inspector. Includes unplayed and untagged maps. [Design and Windows measurements](docs/beatmap-explorer.md).
 - [x] Show revision-specific map settings and lazer no-mod SS PP on demand in [difficulty details](docs/beatmap-catalog.md#using-it-from-another-app).
-- [ ] **Collection Manager** — Reuse the stable and lazer readers and shared beatmap lookup. Preview edits, back up before writes and test restore.
+- [x] [Collection Manager](docs/collection-manager.md) — Edit ordered Toolbox copies with read-only game discovery, grouped difficulties, playback, Auto preview and tested version recovery.
 - [x] **Map and play details** — Use the shared beatmap panel in expanded details. Show no-mod SS PP in Beatmap Explorer and open the selected local or verified online replay from Score Explorer and Score Map in Toolbox.
 - [x] **Replay Viewer** — Open a replay against its matching beatmap, scrub and compare two attempts. See [viewer coverage](docs/replay-viewer.md).
 - [x] Show exact matching score details and map backgrounds in replay search. Support saved account flags in Replay Viewer and Skin Studio. Include slider and hold breaks in timeline, inspector and linked-window navigation.
@@ -167,7 +168,7 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Search the shared catalog and collections from Replay Viewer, return to a previous search and watch generated Auto previews in all four native modes.
 - [x] **Skin Studio** — [Edit and compare working copies](docs/skin-studio.md), mix assets, audition sounds, save favorites and open the exact installed client from Replay Viewer.
 - [ ] **Skin Studio — lazer results screens.** Review the latest osu!lazer skinning updates and support previewing and editing each newly skinnable results screen.
-- [ ] **Skin Studio — reusable element groups.** Let users add a premade group to a skin in one step, preserving the layout and background layering. Consider shipping **Player Info** (username, country flag and team over a background box) and **Current Map Info** (song title, difficulty name, star rating, length and OD over a background box). Keep the fields linked to the active player and map.
+- [x] **Skin Studio — reusable element groups.** Add [Player Info and Current Map Info](docs/skin-studio.md#add-a-hud-group) to the lazer gameplay HUD. Keep fields linked, move each group with its background and export native layers.
 - [ ] **Editor precision.** Fit selection boxes to rendered element bounds across scaling, rotation and aspect ratios. Support fullscreen editing.
 - [ ] **Editor commands.** Add context-sensitive right-click actions for editing, duplication, alignment, layering, locking and removal. Add a visible Help button explaining functions and keyboard shortcuts.
 - [ ] **Second monitor.** Pop out just the editor or viewer and allow fullscreen. Keep changes from the main workspace visible live in the detached window.
@@ -186,7 +187,7 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [ ] **Playstyle Analyzer** — Explore playstyle patterns across scores and beatmap types.
 - [ ] **Beatmap Auditor/Maintenance** — Inspect the installed library for missing files, duplicate copies and other maintenance needs.
 - [ ] **Replay Manager** — Find and organize saved replays across installations.
-- [ ] **Medal Browser** — Browse osu! medals and use the username from Global Settings to track earned and remaining medals. Use [Osekai Inex](https://inex.osekai.net/medals) as a reference.
+- [x] **[Medal Browser](docs/medal-browser.md)** — Browse the Osekai Inex catalog in List or Gallery and track earned and remaining medals for the shared default username. Keep verified snapshots available offline.
 
 ## Additional programs and distribution
 

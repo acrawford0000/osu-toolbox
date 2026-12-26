@@ -6,6 +6,25 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::Path};
 
+pub(crate) fn set_context(
+    db: &Connection,
+    hash: &str,
+    installation: &str,
+) -> Result<Option<(String, String)>, Error> {
+    if !super::has_set_projection(db)? {
+        return Ok(None);
+    }
+    db.query_row(
+        "SELECT installation,min(set_key) FROM catalog_sets
+         WHERE hash=?1 AND (?2='' OR installation=?2)
+         GROUP BY installation HAVING COUNT(*)=1 ORDER BY installation LIMIT 1",
+        params![hash, installation],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()
+    .map_err(sql)
+}
+
 const LIMIT: usize = maps::MAX_MAPS;
 
 /// The shared text, installation and collection scope. Mode and tag filters
@@ -220,13 +239,7 @@ impl Profile {
             return Err(Error::Unmanaged);
         }
         let db = self.atlas_reader(token)?;
-        let context = if super::has_set_projection(&db)? {
-            db.query_row("SELECT installation,min(set_key) FROM catalog_sets WHERE hash=?1 AND (?2='' OR installation=?2)
-                GROUP BY installation HAVING COUNT(*)=1 ORDER BY installation LIMIT 1",
-                params![hash,installation],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional().map_err(sql)?
-        } else {
-            None
-        };
+        let context = set_context(&db, hash, installation)?;
         let Some((source, key)) = context else {
             let item = lookup(&db, hash)?.ok_or(Error::Unmanaged)?;
             return Ok(DifficultySet {

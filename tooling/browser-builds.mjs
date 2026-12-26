@@ -24,6 +24,8 @@ export const hosts = {
   'replay-viewer': 4425,
   'skin-studio': 4426,
   'score-downloader': 4427,
+  'collection-manager': 4428,
+  'medal-browser': 4429,
 };
 export const hostNames = Object.keys(hosts);
 export const hostPath = (host) => (host === 'showcase' ? 'apps/showcase' : 'apps/desktop/' + host);

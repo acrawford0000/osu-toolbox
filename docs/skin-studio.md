@@ -8,6 +8,17 @@
 
 The preview decoder [prioritizes art for the active scene](../modules/replay-viewer/src/skin-priority.ts) within its 32 million pixel limit. A Studio working copy can include entire menu animations and alternate skins that Replay Viewer never requests. Reserve room for gameplay, custom fonts, mania lanes and referenced layout images before unrelated files. When adding gameplay filenames, update the native filter and the priority list together. Run [the projection tests](../tests/studio-skin-projection.spec.ts) and compare both previews at the same replay time, dim, resolution and quality. Decoding never changes the stored or exported files.
 
+## Add a HUD group
+
+Open a lazer working copy and choose **Workspace → Gameplay HUD → Edit**. At the top of **Layers**, use **+ Player Info** or **+ Current Map Info**. Each click adds one group to the global HUD across all modes. Stable skins use fixed HUD positions.
+
+- **Player Info** shows the replay name and country flag. Use **Player flag** to set or look up a country. A globe indicates an unresolved country. Studio has no team artwork, so the dash reserves space for lazer’s player team flag.
+- **Current Map Info** follows the playing map’s title, difficulty, stars, length and overall difficulty (OD). Missing values show a dash.
+
+Drag the group, focus its outline and use the arrow keys (Shift for larger steps), or set **X** and **Y** in Properties. Choose a nested layer in **Layers** to adjust it separately. The first nested rectangle sits behind the fields. Undo or redo an insertion in one step.
+
+**Save edits** keeps the group together in Studio. To reuse the HUD on another skin, use **Saved layouts**. Exporting an .osk converts each group into positioned lazer elements with live bindings. Reimporting that archive gives you individual layers.
+
 ## Inspect HUD elements
 
 In **Element library**, select **Lazer layers** or search for a name such as **Song Progress**. Thumbnails and the selected preview use the gameplay renderer with a small, independent Auto map. Click the preview to change the backdrop or move **Sample position** to see the indicator change. The sampler never seeks the workspace replay. Example health is limited to Auto. Recordings use the same simulated health as Replay Viewer. An unavailable simulation leaves the track empty.

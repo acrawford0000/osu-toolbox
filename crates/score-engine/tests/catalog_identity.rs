@@ -151,6 +151,19 @@ fn explicit_upgrade_backfills_modes_without_invalidating_unchanged_scores() -> T
     app.refresh_beatmaps()?;
     assert!(set(&db, &app.sources()?[0].id(), &hash)?.is_some());
     assert_eq!(generation()?, before);
+
+    // An older host can change the title projection without publishing the
+    // artist and difficulty sort keys. A refresh repairs only the projection.
+    db.execute_batch("DELETE FROM metadata WHERE key='catalog_order_commit'")?;
+    let artist = Query {
+        sort: score_engine::catalog::Sort::Artist,
+        ..Default::default()
+    };
+    assert!(app.beatmaps(&artist).is_err());
+    assert_eq!(app.beatmaps(&Query::default())?.total, 2);
+    app.refresh_beatmaps()?;
+    assert_eq!(app.beatmaps(&artist)?.total, 2);
+    assert_eq!(generation()?, before);
     Ok(())
 }
 

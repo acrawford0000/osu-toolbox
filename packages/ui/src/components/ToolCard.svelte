@@ -12,7 +12,8 @@
     title: string;
     description: string;
     icon: IconName;
-    illustration?: 'scores' | 'chart' | 'timing' | 'atlas' | 'replay' | 'studio';
+    illustration?:
+      'scores' | 'chart' | 'timing' | 'atlas' | 'replay' | 'studio' | 'collections' | 'medals';
     actions: Snippet;
   } = $props();
 </script>
@@ -38,7 +39,43 @@
     fill="none"
     class="hidden w-[36%] max-w-md shrink-0 self-stretch text-primary @min-[26rem]:block"
   >
-    {#if illustration === 'studio'}
+    {#if illustration === 'collections'}
+      <g stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="4">
+        <path
+          d="M34 237V50Q34 28 56 28H141L175 66H340Q362 66 362 88V237Z"
+          fill="currentColor"
+          fill-opacity=".12"
+        />
+        <g transform="rotate(-6 207 157)">
+          <rect x="80" y="63" width="258" height="180" rx="16" fill="var(--card)" />
+          {#each [89, 130, 171] as y (y)}
+            <circle cx="117" cy={y} r="16" stroke-width="3" />
+            <circle cx="117" cy={y} r="7" fill="currentColor" />
+            <path d={'M150 ' + y + 'h145'} stroke-width="6" opacity=".75" />
+            <path d={'M150 ' + (y + 12) + 'h86'} opacity=".4" />
+          {/each}
+        </g>
+        <path
+          d="M34 237 45 214Q52 199 71 199H371Q393 199 385 219L374 244Q367 259 348 259H56Q34 259 34 237Z"
+          fill="var(--card)"
+        />
+        <path d="M177 229h68" stroke-width="7" opacity=".6" />
+      </g>
+    {:else if illustration === 'medals'}
+      <g stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="4">
+        <path d="M151 160 101 277 151 262 177 296 219 184" fill="currentColor" fill-opacity=".16" />
+        <path d="M263 160 313 277 263 262 237 296 195 184" fill="currentColor" fill-opacity=".16" />
+        <circle cx="207" cy="119" r="112" stroke-width="2" stroke-dasharray="3 9" opacity=".4" />
+        <circle cx="207" cy="119" r="94" stroke-width="5" fill="var(--card)" />
+        <circle cx="207" cy="119" r="77" fill="currentColor" fill-opacity=".1" />
+        <path
+          d="M207 67 222 100 259 105 232 131 239 168 207 150 175 168 182 131 155 105 192 100Z"
+          fill="currentColor"
+          stroke-width="6"
+        />
+        <path d="M56 85v26m-13-13h26M355 145v26m-13-13h26M337 45v16m-8-8h16M80 182v16m-8-8h16" />
+      </g>
+    {:else if illustration === 'studio'}
       <g transform="rotate(-12 220 150)" stroke="currentColor">
         {#each [0, 1, 2] as i (i)}
           <rect

@@ -1,0 +1,196 @@
+<script lang="ts">
+  import {
+    Button,
+    Field,
+    Icon,
+    LabelValue,
+    Layout,
+    Note,
+    PageHeader,
+    Pager,
+    Panel,
+    SearchPicker,
+    StateView,
+    collectionChoices,
+  } from '@osu-toolbox/ui';
+  import { stamp } from './draft.svelte';
+  import type { Session } from './session.svelte';
+  import Track from './Track.svelte';
+  let { s }: { s: Session } = $props();
+  let page = $state(0);
+  const history = $derived(s.screen === 'history');
+  const chosen = $derived(s.snapshot?.version);
+  const hashes = $derived(history ? s.snapshot?.hashes : s.source?.hashes);
+  const options = $derived(
+    collectionChoices(s.lists).map((c) => ({ label: c.label, value: c.id })),
+  );
+  const current = $derived(s.draft?.version);
+  const total = $derived(history ? (hashes?.length ?? 0) : (s.source?.total ?? 0));
+  const valid = $derived(!!s.name.trim() && new TextEncoder().encode(s.name.trim()).length <= 256);
+  async function change(n: number) {
+    if (!history && Math.floor(n / 25) * 500 !== s.sourceOffset)
+      await s.previewSource(Math.floor(n / 25) * 500);
+    page = n;
+  }
+</script>
+
+<PageHeader
+  title={history ? 'Backups & restore' : 'Game collections'}
+  description={history
+    ? 'Restore a verified Toolbox version. Game files are never changed.'
+    : 'Read-only stable and lazer sources. Refresh indexes approved installations without importing scores.'}
+>
+  {#snippet actions()}
+    <Layout kind="row">
+      {#if s.draft}<Button variant="outline" disabled={!!s.busy} onclick={() => s.go('editor')}>
+          <Icon name="ArrowLeft" />Back to copy
+        </Button>{/if}
+      {#if !history}<Button
+          variant="outline"
+          disabled={!!s.busy || !s.sources.some((x) => x.available)}
+          onclick={() => s.refresh()}
+        >
+          <Icon name="RefreshCw" />Refresh all sources
+        </Button>{/if}
+    </Layout>
+  {/snippet}
+</PageHeader>
+{#if s.stale && !history}<Button
+    variant="outline"
+    disabled={!!s.busy}
+    onclick={() => s.run('Checking sources', () => s.library())}
+  >
+    Retry sources
+  </Button>{/if}
+{#if history}
+  {#if current}
+    <SearchPicker
+      label="Local copy"
+      searchLabel="Find a copy"
+      options={s.heads.map((h) => ({
+        value: h.id,
+        label: h.name + ' · ' + h.origin,
+        detail: stamp(h.savedAt),
+      }))}
+      disabled={!!s.busy}
+      bind:value={
+        () => current.id,
+        (id) => {
+          page = 0;
+          const head = s.heads.find((h) => h.id === id);
+          if (head) void s.history(head);
+        }
+      }
+    />
+    <Layout kind="scroll">
+      {#each s.past as v (v.version)}
+        <Layout kind="review">
+          <LabelValue>Version {v.version} · {stamp(v.savedAt)} · {v.count} entries</LabelValue>
+          {#if v.version === s.past[0]?.version}<Note>Current save</Note>{:else}
+            <Button
+              variant="outline"
+              disabled={!!s.busy}
+              onclick={() => {
+                page = 0;
+                void s.inspect(v);
+              }}
+            >
+              Preview version {v.version}
+            </Button>{/if}
+        </Layout>
+      {/each}
+    </Layout>
+    {#if s.past.length <= 1}<Note>
+        Save a change to make the previous version available for restore.
+      </Note>{/if}
+    {#if chosen && s.draft}
+      {@const d = s.draft}
+      <Panel compact title={'Restore ' + chosen.name + ' · Version ' + chosen.version}>
+        <Note>
+          {stamp(chosen.savedAt)} · {current.count} → {chosen.count} entries. Toolbox backs up the current
+          local copy before restoring. {d.dirty ? 'Save or discard the open draft first.' : ''}
+        </Note>
+        <Layout kind="row">
+          <Button disabled={!!s.busy || d.dirty} onclick={() => s.save(d, chosen)}>
+            Restore local copy
+          </Button>
+          <Button variant="outline" disabled={!!s.busy} onclick={() => (s.snapshot = undefined)}>
+            Cancel
+          </Button>
+        </Layout>
+      </Panel>
+    {/if}
+  {:else}<StateView
+      title="No backups yet"
+      description="Create a local copy in Game collections, then save an edit."
+    />{/if}
+{:else if !s.sources.length}
+  <StateView
+    title="Choose your game folders"
+    description="Add a stable or lazer installation in Global Settings. You can use both offline."
+  >
+    {#snippet action()}<Button onclick={() => s.go('settings')}>
+        Manage game folders
+      </Button>{/snippet}
+  </StateView>
+{:else if !s.lists.length}
+  <StateView
+    title={s.indexed ? 'No game collections found' : 'Index your game collections'}
+    description={s.indexed
+      ? 'The indexed installations have no collections. Add another installation or refresh after creating one in game.'
+      : 'Refresh all sources to read game collections and installed beatmaps.'}
+  />
+{:else}
+  <Layout kind="field-action">
+    <SearchPicker
+      label="Game collection"
+      searchLabel="Find a game collection"
+      disabled={!!s.busy}
+      {options}
+      bind:value={
+        () => s.chosen,
+        (v) => {
+          s.chosen = v;
+          s.source = undefined;
+        }
+      }
+    />
+    <Button
+      variant="outline"
+      disabled={!s.chosen || !!s.busy || s.stale}
+      onclick={() => {
+        page = 0;
+        void s.previewSource();
+      }}
+    >
+      Preview collection
+    </Button>
+  </Layout>
+  {#if s.source}
+    <Panel title={s.source.name + ' · ' + s.source.total + ' entries'} compact>
+      <Note>{s.source.origin} · Repeats and missing difficulty hashes will be kept in order.</Note>
+      <Layout kind="field-action">
+        <Field
+          label="Local copy name"
+          bind:value={s.name}
+          error={valid ? undefined : 'Enter a name up to 256 UTF-8 bytes.'}
+        />
+        <Button disabled={!valid || !!s.busy} onclick={() => s.create()}>Create local copy</Button>
+      </Layout>
+    </Panel>
+  {/if}
+{/if}
+{#if hashes}
+  {@const offset = history ? page * 20 : (page * 20) % 500}
+  {#each hashes.slice(offset, offset + 20) as hash, i (i)}
+    {@const pos = page * 20 + i}
+    <Track
+      api={s.api}
+      {hash}
+      pos={pos + 1}
+      map={s.inspecting[hash]}
+      detail={history && s.draft?.saved.hashes[pos] !== hash ? 'Changed position' : ''}
+    />
+  {:else}<Note>This collection has no entries.</Note>{/each}
+  {#if total > 20}<Pager {page} {total} size={20} {change} />{/if}
+{/if}

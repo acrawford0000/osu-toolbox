@@ -6,6 +6,8 @@
     Button,
     Checkbox,
     Field,
+    Dialog,
+    Pager,
     Icon,
     Layout,
     MediaCover,
@@ -21,6 +23,8 @@
   import type { Request, Result, Selection, Verifier } from './desktop';
   import type { ReviewState } from './report';
   import { choose, comparable, delta, describe, key, label, mode, rules, tiers } from './report';
+  import { changeArchive, readArchive, snapshotKey, limit, type Archive } from './snapshots';
+  import { recordChanges } from './report';
   import { sample } from './example';
   import Picker from './Picker.svelte';
   import { createPickerState } from './picker-state.svelte';
@@ -82,9 +86,65 @@
   let r = $derived(result?.report);
   let current = $derived(r?.maps[focus.scope]);
   let skipped = $derived(r?.states.filter(([, , reason]) => !!reason) ?? []);
-  let previous = $derived(compare ?? history[0]);
+  let archive = $state.raw<Archive>({ items: [], damaged: false, unavailable: false });
+  let baseline = $state('');
+  let matching = $derived(archive.items.filter((item) => saved && comparable(saved, item.data)));
+  let selected = $derived(matching.find((item) => item.id === baseline));
+  let previous = $derived(selected?.data ?? compare ?? history[0]);
+  function reloadArchive() {
+    archive = readArchive();
+    if (!selected) baseline = '';
+  }
+  function updateArchive(action: Parameters<typeof changeArchive>[0]) {
+    try {
+      archive = changeArchive(action);
+      editPage = 0;
+      if (typeof action === 'object' && 'report' in action) {
+        baseline = archive.items[0]!.id;
+        compare = null;
+        notice = 'Snapshot saved on this device and selected for comparison.';
+      } else {
+        if (!selected) baseline = '';
+        notice = action === 'repair' ? 'Unreadable snapshots removed.' : 'Saved snapshots updated.';
+        void tick().then(() =>
+          (document.getElementById('save-snapshot') ?? document.getElementById('main'))?.focus(),
+        );
+      }
+    } catch (e) {
+      notice = e instanceof Error ? e.message : 'Could not update snapshots.';
+    }
+  }
+  function storage(event: StorageEvent) {
+    if (
+      (event.key === null || event.key === snapshotKey) &&
+      (archive.items.length || page === 'snapshots' || page === 'settings')
+    )
+      reloadArchive();
+  }
+  function selectSession(value: Result | null) {
+    editPage = 0;
+    baseline = '';
+    compare = value;
+  }
   let changes = $derived(
     result && previous ? delta(visibleResult(previous, visibility), result) : null,
+  );
+  let edits = $derived.by(() => {
+    const rows: { file: string; kind: string; before: string; after: string }[] = [];
+    const missing: string[] = [];
+    if (page === 'snapshots' && r && previous && changes?.comparableSet) {
+      for (const map of r.maps) {
+        const old = previous.report.maps.find((m) => m.file === map.file);
+        const diff = old && recordChanges(old, map);
+        if (!diff) missing.push(map.name);
+        else for (const row of diff) rows.push({ file: map.name, ...row });
+      }
+    }
+    return { rows, missing };
+  });
+  let editPage = $state(0);
+  let currentPage = $derived(
+    Math.min(editPage, Math.max(0, Math.ceil(edits.rows.length / 20) - 1)),
   );
   let checks = $derived(
     rules.filter(
@@ -122,17 +182,20 @@
         focus.view = next;
         page = 'report';
       } else page = next;
+      if (page === 'settings' || page === 'snapshots') reloadArchive();
       pending = null;
       if (
         next !== 'open' &&
         destination &&
         (destination.selection.id !== saved?.selection.id ||
+          destination.selection.client !== saved.selection.client ||
           destination.selection.installation !== saved.selection.installation)
       ) {
         pending = destination;
         saved = null;
         history = [];
         compare = pinned = null;
+        baseline = '';
         reopen();
       }
     },
@@ -142,6 +205,7 @@
     navigation++;
     pending = null;
     page = p;
+    if (p === 'settings' || p === 'snapshots') reloadArchive();
     notice = '';
     await tick();
     if (visible) {
@@ -206,7 +270,11 @@
     };
     history =
       same && next.run && saved ? [{ ...saved, artwork: null }, ...history].slice(0, 5) : [];
-    if (!same) pinned = null;
+    if (!same) {
+      pinned = null;
+      baseline = '';
+    }
+    editPage = 0;
     compare = null;
     saved = incoming;
     overrides = choices;
@@ -325,7 +393,7 @@
   }
 </script>
 
-<svelte:window onkeydown={keyboard} onpopstate={restoreScreen} />
+<svelte:window onstorage={storage} onkeydown={keyboard} onpopstate={restoreScreen} />
 {#snippet rail()}
   <RailGroup label="Mapset">
     <RailItem
@@ -355,6 +423,96 @@
   <Button variant="outline" onclick={() => visit(result ? 'report' : 'open')}>
     <Icon name="ArrowLeft" />{result ? 'Back to findings' : 'Choose set'}
   </Button>
+{/snippet}
+{#snippet archivePanel(all: boolean)}
+  <Panel title={all ? 'Saved snapshots on this device' : 'Saved snapshots'}>
+    <Layout kind="between">
+      <Note>
+        {archive.items.length} of {limit} saved across all mapsets · 2 million characters total. Saves
+        include findings and object data. No artwork or audio.
+      </Note>
+      {#if !all && saved}
+        <Button
+          id="save-snapshot"
+          disabled={busy || archive.unavailable || archive.damaged}
+          onclick={() => saved && updateArchive(saved)}
+        >
+          Save snapshot
+        </Button>
+      {:else if archive.items.length}
+        <Dialog
+          trigger="Clear all"
+          title="Clear all saved snapshots?"
+          description="This permanently removes every saved comparison on this device. Map files and session checks stay unchanged."
+          confirm="Clear all"
+          destructive
+          onconfirm={() => updateArchive('clear')}
+        />
+      {/if}
+    </Layout>
+    {#if archive.unavailable}
+      <Note live>Local storage is unavailable. Session comparisons still work.</Note>
+      <Button variant="outline" onclick={reloadArchive}>Retry storage</Button>
+    {:else if archive.damaged}
+      <Note live>Some saved data is unreadable. Valid snapshots are still available.</Note>
+      <Dialog
+        trigger="Repair storage"
+        title="Remove unreadable snapshots?"
+        description="This permanently discards damaged data and keeps the readable snapshots."
+        confirm="Repair"
+        destructive
+        onconfirm={() => updateArchive('repair')}
+      />
+    {/if}
+    {#each all ? archive.items : matching as item (item.id)}
+      {@const date = new Date(item.date).toLocaleString()}
+      {@const name =
+        item.data.report.title +
+        ' · ' +
+        item.data.selection.client +
+        ' · ' +
+        date +
+        ' · ' +
+        item.id.slice(0, 6)}
+      <Layout kind="between">
+        <Note>{name} · {item.data.report.issues.length} findings including negligible</Note>
+        <Layout kind="row">
+          {#if !all}
+            <Button
+              size="sm"
+              aria-label={'Compare ' + name}
+              aria-pressed={baseline === item.id}
+              variant={baseline === item.id ? 'secondary' : 'outline'}
+              onclick={() => {
+                baseline = item.id;
+                compare = null;
+                editPage = 0;
+              }}
+            >
+              {baseline === item.id ? 'Selected' : 'Compare'}
+            </Button>
+          {/if}
+          <Dialog
+            trigger="Delete"
+            triggerLabel={'Delete ' + name}
+            variant="ghost"
+            title="Delete saved snapshot?"
+            description={name + ' will be permanently removed. Map files stay unchanged.'}
+            confirm="Delete"
+            destructive
+            disabled={archive.damaged}
+            onconfirm={() => updateArchive({ remove: item.id })}
+          />
+        </Layout>
+      </Layout>
+    {:else}
+      <Note>
+        {all
+          ? 'No saved snapshots yet.'
+          : 'Save this check, then reopen the same mapset from the same source to compare after restarting. Manage all saves in Settings.'}
+      </Note>
+    {/each}
+  </Panel>
 {/snippet}
 {#if visible}
   <AppShell
@@ -421,10 +579,11 @@
           again.
         </Note>
         <Note>
-          Reports, pinned snapshots and difficulty overrides last for this session. No map files are
-          changed.
+          Recent checks, pins and difficulty overrides last for this session. Saved snapshots remain
+          on this device until deleted.
         </Note>
       </Panel>
+      {@render archivePanel(true)}
     {:else if page === 'checks'}
       <PageHeader title="Checks & criteria">
         {#snippet actions()}{@render back()}{/snippet}
@@ -556,7 +715,9 @@
         <Layout kind="review">
           <Button size="sm" variant="ghost" onclick={() => visit('snapshots')}>
             <Icon name="History" />{changes
-              ? changes.resolved.length + ' resolved · Compare last check'
+              ? changes.resolved.length +
+                ' resolved · ' +
+                (selected ? 'Compare saved snapshot' : 'Compare last check')
               : 'Check history'}
           </Button>
           <Button
@@ -627,7 +788,7 @@
       {:else}
         <PageHeader
           title="Snapshots"
-          description="Compare reports and saved file revisions in this session."
+          description="Compare the current report with a session check or a saved snapshot."
         >
           {#snippet actions()}{@render back()}{/snippet}
         </PageHeader>
@@ -649,27 +810,87 @@
         <Layout kind="row">
           {#each history as snapshot (snapshot.run)}<Button
               variant={previous === snapshot ? 'secondary' : 'outline'}
-              onclick={() => (compare = snapshot)}
+              onclick={() => selectSession(snapshot)}
             >
               Check {snapshot.run || 'example'}
             </Button>{/each}
           {#if pinned && pinned.run !== result.run}<Button
               variant="outline"
-              onclick={() => (compare = pinned)}
+              onclick={() => selectSession(pinned)}
             >
               Pinned · {pinned.run}
             </Button>{/if}
         </Layout>
+        {@render archivePanel(false)}
         {#if previous && changes}
+          {#if changes.comparableSet}
+            <Panel title={'Object and timing changes · ' + edits.rows.length}>
+              {#if edits.missing.length}<Note>
+                  Object details unavailable for {edits.missing.join(', ')}. Finding comparisons are
+                  shown below.
+                </Note>{/if}
+              {#if edits.rows.length}
+                <Table.Root aria-label="Object and timing changes">
+                  <Table.Header>
+                    <Table.Row>
+                      {#each ['Difficulty', 'Change', 'Before', 'Current'] as heading (heading)}<Table.Head
+                          scope="col"
+                        >
+                          {heading}
+                        </Table.Head>{/each}
+                    </Table.Row>
+                  </Table.Header>
+                  <Table.Body>
+                    {#each edits.rows.slice(currentPage * 20, currentPage * 20 + 20) as row (row)}
+                      <Table.Row>
+                        <Table.Cell wrap>{row.file}</Table.Cell><Table.Cell wrap>
+                          {row.kind}
+                        </Table.Cell><Table.Cell wrap>{row.before}</Table.Cell><Table.Cell wrap>
+                          {row.after}
+                        </Table.Cell>
+                      </Table.Row>
+                    {/each}
+                  </Table.Body>
+                </Table.Root>
+                {#if edits.rows.length > 20}<Pager
+                    page={currentPage}
+                    total={edits.rows.length}
+                    size={20}
+                    noun="changes"
+                    change={async (index) => {
+                      editPage = index;
+                    }}
+                  />{/if}
+              {:else if !edits.missing.length}<Note>
+                  No changes to the recorded object or timing values.
+                </Note>{/if}
+            </Panel>
+          {:else}
+            <Note live>
+              Object comparison unavailable. Check for partial data, changed tiers, modes or
+              different difficulty files.
+            </Note>
+          {/if}
           <Panel title="Since the selected check">
             <Note>
               {changes.unchanged} unchanged · {changes.unverified.length} could not be compared reliably.
               Missing data and skipped checks never count as fixes.
             </Note>
-            {#each [{ name: 'New', list: changes.added }, { name: 'Resolved', list: changes.resolved }, { name: 'Changed evidence', list: changes.changed }, { name: 'Improved', list: changes.improved }, { name: 'Worsened', list: changes.worse }] as block (block.name)}
+            {#each [{ name: 'New', list: changes.added }, { name: 'Resolved', list: changes.resolved }, { name: 'Changed', list: changes.changed }, { name: 'Improved', list: changes.improved }, { name: 'Worsened', list: changes.worse }] as block (block.name)}
               <strong>{block.name} · {block.list.length}</strong>
-              {#each block.list.slice(0, 80) as item, i (i)}<Note>
-                  {describe(block.name === 'Resolved' ? previous.report : r, item)}
+              {#if block.list.length > 80}<Note>Showing the first 80 findings.</Note>{/if}
+              {#each block.list.slice(0, 80) as item (item)}
+                {@const original = changes.originals.get(item)}
+                {#if original}<Note>
+                    Before · {describe(previous.report, original)}
+                    {original.evidence.flat().join(' · ')}
+                  </Note>{/if}
+                <Note>
+                  {original ? 'Current · ' : ''}{describe(
+                    block.name === 'Resolved' ? previous.report : r,
+                    item,
+                  )}
+                  {item.evidence.flat().join(' · ')}
                 </Note>{/each}
             {/each}
           </Panel>

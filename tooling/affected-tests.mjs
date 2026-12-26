@@ -7,13 +7,16 @@ import { changedFiles } from './verify-changed.mjs';
 // Browser specs may compute URLs or navigate through fixtures. Keep their preview
 // hosts explicit. Any unclassified browser suite receives all preview servers.
 const hosted = {
+  'medal-browser': ['toolbox', 'medal-browser'],
   'api-settings': ['toolbox', 'score-explorer'],
   'beatmap-explorer': ['toolbox', 'beatmap-explorer'],
+  'collection-manager': ['toolbox', 'collection-manager'],
   'file-drops': ['toolbox', 'replay-viewer', 'skin-studio'],
   foundation: ['toolbox', 'showcase'],
   fullscreen: ['toolbox', 'replay-viewer', 'skin-studio'],
   'global-settings': ['toolbox', 'chart', 'score-explorer'],
   'mapset-verifier': ['toolbox'],
+  'mapset-verifier-history': ['toolbox'],
   'osu-chart': ['toolbox', 'chart'],
   patterns: ['toolbox', 'score-explorer'],
   playback: ['toolbox', 'score-explorer'],

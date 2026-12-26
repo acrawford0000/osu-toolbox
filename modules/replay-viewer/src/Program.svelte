@@ -45,14 +45,16 @@
     backToToolbox,
     watch,
     returnToScores,
+    returnToCollections,
     editSkin,
   }: {
     viewer: Viewer;
     visible?: boolean;
     backToToolbox?: string;
     editSkin?: (skin: InstalledSkin) => void;
-    watch?: { id: string; online?: boolean; url?: string };
+    watch?: { id: string; online?: boolean; url?: string } | { revision: string };
     returnToScores?: () => void;
+    returnToCollections?: () => void;
   } = $props();
   const p = new Player(untrack(() => viewer));
   const links = new Linked(
@@ -120,6 +122,11 @@
         }
         if (current && current !== consumed) {
           consumed = current;
+          if ('revision' in current) {
+            go('viewer');
+            void p.preview(current.revision);
+            return;
+          }
           p.page = 'viewer';
           void p.load(() =>
             current.url
@@ -196,6 +203,9 @@
 <svelte:window onkeydown={escape} onpopstate={restore} />
 {#snippet rail()}
   <RailGroup label="Playback">
+    {#if returnToCollections}
+      <RailItem icon="ArrowLeft" onclick={returnToCollections}>Back to Collection Manager</RailItem>
+    {/if}
     {#if returnToScores}<RailItem icon="ArrowLeft" onclick={returnToScores}>
         Back to scores
       </RailItem>{/if}

@@ -596,3 +596,71 @@ fn simultaneous_cold_profile_lookups_reuse_a_single_grant() {
         2
     );
 }
+
+#[test]
+fn medal_lookup_requires_a_complete_matching_player_and_preserves_unknown_ids() {
+    let valid = r#"{"id":12,"username":"test player","private":"ignored",
+        "user_achievements":[{"achievement_id":990001,"achieved_at":"2021-03-24T21:05:00+00:00"}]}"#;
+    let empty = r#"{"id":12,"username":"007","user_achievements":[]}"#;
+    let (api, _, _, worker) = hosts(vec![
+        (200, GRANT),
+        (200, valid),
+        (200, empty),
+        (206, empty),
+        (404, "ignored"),
+        (429, "ignored"),
+    ]);
+    let lookup = |name| api.user_medals(name, || false);
+    assert_eq!(lookup("Test Player"), Err(Error::Disconnected));
+    api.connect("1", "fixture-secret".into()).unwrap();
+    assert_eq!(api.user_medals("007", || true), Err(Error::Paused));
+    let player = lookup("Test Player").unwrap();
+    assert_eq!(
+        serde_json::to_value(player).unwrap(),
+        serde_json::json!({
+            "id":12, "username":"Test Player", "awards":[{"id":990001, "earned":"2021-03-24T21:05:00+00:00"}]
+        })
+    );
+    assert!(lookup("007").unwrap().awards.is_empty());
+    assert_eq!(lookup("007"), Err(Error::Http(206)));
+    assert_eq!(lookup("Missing"), Err(Error::Http(404)));
+    assert!(matches!(lookup("007"), Err(Error::RateLimited(_))));
+    let requests = worker.join().unwrap();
+    assert!(requests[1].starts_with("GET /api/v2/users/@Test%20Player/osu "));
+    assert!(requests[2].starts_with("GET /api/v2/users/@007/osu "));
+}
+
+#[test]
+fn medal_lookup_rejects_aliases_missing_lists_and_bad_awards() {
+    let award = r#"{"achievement_id":4,"achieved_at":"2025-01-01T00:00:00Z"}"#;
+    let duplicate = format!("[{award},{award}]");
+    let excessive = format!("[{}]", vec![award; 4097].join(","));
+    let mut bodies = vec![
+        r#"{"id":12,"username":"demo"}"#.to_owned(),
+        r#"{"id":12,"username":"changed","user_achievements":[]}"#.to_owned(),
+        r#"{"id":0,"username":"demo","user_achievements":[]}"#.to_owned(),
+        r#"{"id":12,"username":"demo","user_achievements":["#.to_owned(),
+    ];
+    for list in [
+        "null",
+        "[{}]",
+        "[null]",
+        &duplicate,
+        &excessive,
+        r#"[{"achievement_id":0,"achieved_at":"2025-01-01T00:00:00Z"}]"#,
+        r#"[{"achievement_id":1,"achieved_at":"invalid"}]"#,
+        r#"[{"achievement_id":1,"achieved_at":"2999-01-01T00:00:00Z"}]"#,
+    ] {
+        bodies.push(format!(
+            r#"{{"id":12,"username":"demo","user_achievements":{list}}}"#
+        ));
+    }
+    let mut responses = vec![(200, GRANT)];
+    responses.extend(bodies.iter().map(|s| (200, s.as_str())));
+    let (api, _, _, worker) = hosts(responses);
+    api.connect("1", "fixture-secret".into()).unwrap();
+    for _ in bodies {
+        assert_eq!(api.user_medals("demo", || false), Err(Error::Response));
+    }
+    worker.join().unwrap();
+}

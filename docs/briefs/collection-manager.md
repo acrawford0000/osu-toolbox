@@ -1,0 +1,28 @@
+# Collection Manager working brief
+
+**Updated** 2026-12-25 · **Stage** Integration handoff · **Owner** Collection Manager
+
+**Next action** Integrate the isolated changes and run combined verification. The integration owner handles shared launcher baselines.
+
+## User goal and scope
+
+- Manage offline Toolbox copies from read-only stable and lazer collections. Keep missing revisions and repeats. Restore verified versions without writing to game files.
+- Support both desktop hosts with shared storage, player and Replay Viewer Auto handoff. No .osdb interchange, game sync, signing or release in this change.
+
+## Decisions
+
+- **Dalton approved [C · Change review](collection-manager-C.png) before scaffolding.** Follow-up requests put expanded mapsets first, preserve true positions, offer presentation sorting, and prioritize Play and Preview over manual movement. The [guide](../collection-manager.md) records the workflow and limits.
+- **Reuse** AppShell, SplitCollection, MediaRow, LibrarySearch, player and Replay Viewer. Use a separate ordered read and checked version history in score-engine. A native shared work lease protects dirty drafts while hidden.
+- **Reviews** Project, product, backend, workflow, components, design and visual coverage informed the implementation. Follow-up fixes pin ambiguous mapsets to the copy source, prevent off-page edits, serialize the initial draft lock, restore pane positions, and expose compact save failures.
+
+## Current work
+
+- **Done** Editor, source preview, sorting, playback, Auto return, verified version storage, restoration, both hosts and synthetic tests. Development port 1428 and registered browser preview 4428. Isolated runs use 16941 and 16942.
+- **Open** Combined integration and platform-specific verification. No unapproved live game access.
+
+## Acceptance and verification
+
+- [x] Group two distinct Paper Planets difficulties while keeping both Blue Hour occurrences and an unknown revision. Exercise keyboard collapse and true-order editing. Add Kitefall from the other installation and restore 6 → 7 → 6 → 7.
+- [x] Exercise stale import, failed backup, corruption, concurrent writes, an abandoned edit during a delayed lock and hidden update exclusion on fixtures.
+- **Evidence** [Browser cases](../../tests/collection-manager.spec.ts) and [engine cases](../../crates/score-engine/tests/collection_copies.rs). The external collection-manager evidence folder has both hosts’ PNGs and verification notes.
+- **Unverified** Installed app dialogs, actual updater operations, platform webviews, large libraries and real game snapshots. The integration owner runs the full suite.

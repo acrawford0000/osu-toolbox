@@ -1,0 +1,23 @@
+{
+  "name": "@osu-toolbox/collection-manager",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 1428 --strictPort",
+    "build": "vite build",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@osu-toolbox/ui": "workspace:*",
+    "svelte": "catalog:",
+    "@osu-toolbox/module-collection-manager": "workspace:*",
+    "@osu-toolbox/module-replay-viewer": "workspace:*",
+    "@osu-toolbox/api-bridge": "workspace:*",
+    "@osu-toolbox/score-bridge": "workspace:*"
+  },
+  "devDependencies": {
+    "vite": "catalog:",
+    "@tauri-apps/cli": "2.13.1"
+  }
+}

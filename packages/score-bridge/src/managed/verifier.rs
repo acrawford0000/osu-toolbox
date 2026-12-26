@@ -141,7 +141,7 @@ struct Payload<'a> {
     run: u64,
     selection: &'a mapsets::Summary,
     report: &'a Report,
-    artwork: Option<String>,
+    artwork: Option<&'a str>,
 }
 
 fn artwork(files: &[Asset]) -> Option<String> {
@@ -267,7 +267,7 @@ pub async fn verifier_run(
             .as_deref()
             .map(ratings::Cache::open)
             .unwrap_or_default();
-        let report = verifier_core::verify_with_ratings(
+        let mut report = verifier_core::verify_with_ratings(
             &files,
             set.warnings,
             &overrides,
@@ -276,14 +276,22 @@ pub async fn verifier_run(
         )?;
         let mut slot = state.current.lock().map_err(|_| STALE)?;
         let run = slot.as_ref().map_or(1, |r| r.run.saturating_add(1));
-        let payload = Payload {
-            selection: &set.summary,
-            run,
-            report: &report,
-            artwork: artwork(&files),
+        let image = artwork(&files);
+        let encode = |report: &Report| {
+            serde_json::to_string(&Payload {
+                selection: &set.summary,
+                run,
+                report,
+                artwork: image.as_deref(),
+            })
+            .map_err(|_| "Unable to encode the verification report.")
         };
-        let json = serde_json::to_string(&payload)
-            .map_err(|_| "Unable to encode the verification report.")?;
+        let mut json = encode(&report)?;
+        if json.len() > 16 * 1024 * 1024 {
+            drop(json);
+            report.omit_records();
+            json = encode(&report)?;
+        }
         if json.len() > 16 * 1024 * 1024 {
             return Err("This verification report exceeds the 16 MiB limit.".into());
         }

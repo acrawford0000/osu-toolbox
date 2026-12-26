@@ -4,6 +4,12 @@ Install Toolbox or standalone Score Explorer first. Import once from **Library &
 
 **Global Settings** in Toolbox, **Library & settings** in Explorer and **Settings** in Chart use the [same installation panel](../packages/api-bridge/src/Installations.svelte). Adding or removing a folder affects future scans in every app. Removing a folder keeps saved plays. Scanning scores is an Explorer action. [App updates](updates.md) share one policy. Each app verifies its own package.
 
+## Default osu! username
+
+Open **Global Settings** in Toolbox, **Library & settings** in Score Explorer or **Settings** in a standalone app. Enter a name under **Default player** and choose **Save username**. Clear the field and save to remove it everywhere. Return to another window to refresh its saved name. If another app changed the name while you were editing, review its value before replacing it or discard your draft.
+
+The optional name starts blank, even with imported scores. It stays on this device in the shared folder as `username-v1.json`, separate from update preferences and credentials. Saving works offline and never looks up an account or links scores.
+
 ## First launch after an upgrade
 
 Close previous versions of both apps before transferring a history. The new version checks only managed profiles from the Toolbox generation. If it finds saved scores, it shows the originating app and linked play count. Pick the history to **copy**. When both are populated, compare the counts before choosing. The app preserves both originals and uses the selected copy going forward. Older binaries still write their own private stores. Changes made with an older binary after the copy are separate.

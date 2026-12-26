@@ -98,8 +98,52 @@ impl Output {
     }
 }
 
+// Start (ms), end (ms), x, y, type flags, hitsound flags, span count, pixel length.
+type HitRecord = (f64, f64, f64, f64, u32, u32, u32, f64);
+// Offset (ms), beat length, red point flag, meter, sample bank, sample index, volume, effects.
+type TimingRecord = (f64, f64, bool, i32, i32, i32, i32, i32);
+
+// Omit an entire difficulty when the set budget is exhausted, so an absent
+// tail never looks like removed objects.
+#[derive(Serialize)]
+struct Records {
+    hits: Vec<HitRecord>,
+    points: Vec<TimingRecord>,
+}
+
+impl Records {
+    fn capture(map: &parse::Map, remaining: &mut usize) -> Option<Self> {
+        if map.incomplete {
+            return None;
+        }
+        *remaining = remaining.checked_sub(map.objects.len().checked_add(map.timing.len())?)?;
+        Some(Self {
+            hits: map
+                .objects
+                .iter()
+                .map(|o| {
+                    (
+                        o.time, o.end, o.x, o.y, o.kind, o.sound, o.repeats, o.length,
+                    )
+                })
+                .collect(),
+            points: map
+                .timing
+                .iter()
+                .map(|p| {
+                    (
+                        p.time, p.beat, p.red, p.meter, p.sample, p.index, p.volume, p.effects,
+                    )
+                })
+                .collect(),
+        })
+    }
+}
+
 #[derive(Serialize)]
 struct Difficulty {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    records: Option<Records>,
     stars: Option<f64>,
     file: String,
     name: String,
@@ -136,6 +180,13 @@ pub struct Report {
     warnings: Vec<String>,
 }
 impl Report {
+    /// Drop optional comparison data when the host cannot fit it in the reply.
+    pub fn omit_records(&mut self) {
+        for map in &mut self.maps {
+            map.records = None;
+        }
+    }
+
     /// Only allow a launcher to dispatch a time present in this saved report.
     pub fn time(&self, index: usize) -> Option<String> {
         timestamp(self.issues.get(index)?.time?)
@@ -288,6 +339,7 @@ pub fn verify_with_ratings(
     let source_partial = !warnings.is_empty();
     let mut maps = Vec::with_capacity(prepared.len());
     let mut ratings = BTreeMap::new();
+    let mut remaining = 20_000;
     for (mut m, data, rating, inferred) in prepared {
         m.index = maps.len();
         if let Some(r) = rating {
@@ -301,6 +353,7 @@ pub fn verify_with_ratings(
         }
         let name = m.get("Version");
         diffs.push(Difficulty {
+            records: Records::capture(&m, &mut remaining),
             stars: None,
             file: m.file.clone(),
             name: if name.is_empty() {

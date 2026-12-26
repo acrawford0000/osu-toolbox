@@ -2,7 +2,103 @@
 use super::{Error, OsuApi};
 use osu_scores::Ruleset;
 use serde::{Deserialize, Serialize};
-use std::num::NonZeroU32;
+use std::{collections::HashSet, num::NonZeroU32, time::SystemTime};
+
+const AWARD_LIMIT: usize = 4096;
+
+/// One medal and the official RFC 3339 time it was earned.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Medal {
+    /// Achievement ID. New IDs can precede catalog updates.
+    pub id: NonZeroU32,
+    /// Award time, including the source time zone.
+    pub earned: String,
+}
+
+/// Only the identity and achievement fields of an official public profile.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerMedals {
+    /// Stable account ID.
+    pub id: NonZeroU32,
+    /// Requested name, preserving its spelling in settings.
+    pub username: String,
+    /// The complete reported list. An empty list means zero earned medals.
+    #[serde(deserialize_with = "bounded_awards")]
+    pub awards: Vec<Medal>,
+}
+
+impl PlayerMedals {
+    /// Check both fresh and saved data against the selected name and fetch time.
+    ///
+    /// # Errors
+    /// Returns [Error::Response] for mismatched names, duplicate IDs or invalid dates.
+    pub fn validate(&self, username: &str, updated: u64) -> Result<(), Error> {
+        if !is_valid_username(username)
+            || self.username != username
+            || self.awards.len() > AWARD_LIMIT
+        {
+            return Err(Error::Response);
+        }
+        let mut seen = HashSet::with_capacity(self.awards.len());
+        for award in &self.awards {
+            if !seen.insert(award.id) || award.earned.len() > 40 {
+                return Err(Error::Response);
+            }
+            let earned = chrono::DateTime::parse_from_rfc3339(&award.earned)
+                .map_err(|_| Error::Response)?
+                .timestamp();
+            // Allow a small clock skew, but reject dates before osu! existed.
+            if earned < 1_167_609_600 || earned as u64 > updated.saturating_add(300) {
+                return Err(Error::Response);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+struct Achievements {
+    id: NonZeroU32,
+    username: String,
+    #[serde(deserialize_with = "bounded_awards")]
+    user_achievements: Vec<Achievement>,
+}
+
+#[derive(Deserialize)]
+struct Achievement {
+    achievement_id: NonZeroU32,
+    achieved_at: String,
+}
+
+// Parse at most one extra entry. The client also caps the entire response at 2 MiB.
+fn bounded_awards<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct Awards<T>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Awards<T> {
+        type Value = Vec<T>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a bounded array of medal awards")
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
+            let mut awards = Vec::new();
+            while let Some(award) = seq.next_element()? {
+                if awards.len() == AWARD_LIMIT {
+                    return Err(serde::de::Error::custom("too many awards"));
+                }
+                awards.push(award);
+            }
+            Ok(awards)
+        }
+    }
+    deserializer.deserialize_seq(Awards(std::marker::PhantomData))
+}
 
 const USERNAME_BYTES: usize = 64;
 const ASSET_URL_BYTES: usize = 2048;
@@ -136,6 +232,61 @@ impl OsuApi {
         mode: Ruleset,
         cancelled: impl Fn() -> bool,
     ) -> Result<UserProfile, Error> {
+        let body = self.profile_body(username, mode, cancelled)?;
+        let user: User = serde_json::from_slice(&body).map_err(|_| Error::Response)?;
+        user.try_into()
+    }
+
+    /// Fetch public account-wide medals, refusing matches via old aliases.
+    /// As with [Self::user_until], cancellation stops queued work only.
+    ///
+    /// # Examples
+    /// ```no_run
+    /// # fn main() -> Result<(), osu_api::Error> {
+    /// let api = osu_api::OsuApi::default();
+    /// let medals = api.user_medals("Example Player", || false)?;
+    /// assert_eq!(medals.username, "Example Player");
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// As for [Self::user_until], including [Error::Response] for absent or
+    /// malformed achievements or an unexpected player.
+    pub fn user_medals(
+        &self,
+        username: &str,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<PlayerMedals, Error> {
+        let body = self.profile_body(username, Ruleset::Osu, cancelled)?;
+        let user: Achievements = serde_json::from_slice(&body).map_err(|_| Error::Response)?;
+        if !user.username.eq_ignore_ascii_case(username) {
+            return Err(Error::Response);
+        }
+        let medals = PlayerMedals {
+            id: user.id,
+            username: username.into(),
+            awards: user
+                .user_achievements
+                .into_iter()
+                .map(|award| Medal {
+                    id: award.achievement_id,
+                    earned: award.achieved_at,
+                })
+                .collect(),
+        };
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_err(|_| Error::Response)?;
+        medals.validate(username, now.as_secs())?;
+        Ok(medals)
+    }
+
+    fn profile_body(
+        &self,
+        username: &str,
+        mode: Ruleset,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Vec<u8>, Error> {
         if !is_valid_username(username) {
             return Err(Error::InvalidRequest);
         }
@@ -148,15 +299,14 @@ impl OsuApi {
         // The v2 Get User endpoint now prefers @name over the deprecated key query.
         let response = self.get(["users", &format!("@{name}"), mode], &[], false, cancelled)?;
         match response.status {
-            200..=299 => {}
+            200 => {}
             429 => return Err(Error::RateLimited(self.retry_after().unwrap_or(60))),
             code => return Err(Error::Http(code)),
         }
         if !response.body.trim_ascii_start().starts_with(b"{") {
             return Err(Error::Response);
         }
-        let user: User = serde_json::from_slice(&response.body).map_err(|_| Error::Response)?;
-        user.try_into()
+        Ok(response.body)
     }
 }
 

@@ -1,0 +1,566 @@
+import { expect, test, type Page } from '@playwright/test';
+import type { Copy, Version } from '../modules/collection-manager/src/desktop';
+import { recording } from './replay-recording';
+
+const hosts = {
+  toolbox:
+    'http://127.0.0.1:' + (process.env.COLLECTION_TOOLBOX_PORT || 4420) + '/#collection-manager',
+  standalone: 'http://127.0.0.1:' + (process.env.COLLECTION_STANDALONE_PORT || 4428) + '/',
+};
+const captures = process.env.COLLECTION_CAPTURE;
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const guard = (page: Page) => page.evaluate(() => sessionStorage.dirty);
+const blue = '1'.repeat(32);
+const paper = '2'.repeat(32);
+const missing = '7f2a91' + '0'.repeat(22) + '3bc8';
+const west = '3'.repeat(32);
+const hard = '4'.repeat(32);
+const kite = '5'.repeat(32);
+const saved = [blue, paper, missing, west, hard, blue];
+const edited = [blue, blue, paper, missing, west, hard, kite];
+
+async function open(page: Page, host: keyof typeof hosts) {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.addInitScript(
+    ({ beatmap, saved, kite }) => {
+      const sources = ['stable', 'lazer'].map((kind, i) => ({
+        id: kind + ' ' + (i + 1),
+        kind,
+        available: true,
+      }));
+      const source = {
+        id: 'stable-3',
+        source: 'osu!stable 1 · collection 3',
+        revision: 'r1',
+        name: 'Night drive',
+        count: saved.length,
+      };
+      const maps = [
+        ['Blue Hour', 'Mira Sol', 'Insane', 'Yuna'],
+        ['Paper Planets', 'Faint Signal', 'Extra', 'Lumen'],
+        ['Westbound', 'Tomo Vale', 'Hard', 'Mocha'],
+        ['Paper Planets', 'Faint Signal', 'Hard', 'Lumen'],
+        ['Kitefall', 'Rin North', 'Expert', 'Sera'],
+        ['Amber Sky', 'June Lake', 'Another', 'Niko'],
+        ['Breakwater', 'Haru', 'Rain', 'Mei'],
+        ['City Lights', 'Yumi', 'Expert', 'Toru'],
+        ['Daylight', 'Kiri & Day', 'Skyline', 'Nora'],
+        ['Frostline', 'Noon', 'Insane', 'Kite'],
+        ['Glass Ocean', 'Cirrus', 'Normal', 'Ren'],
+        ['Horizons', 'Sea Line', 'Insane', 'Lumen'],
+        ['Icebound', 'Signal Fire', 'Extra', 'Moss'],
+        ['Jigsaw', 'Moonbird', 'Hard', 'Ryu'],
+      ].map(([title, artist, difficulty, mapper]: string[], i) => ({
+        title: title!,
+        artist: artist!,
+        difficulty: difficulty!,
+        mapper,
+        mode: 0,
+        revision: (i + 1).toString(16).repeat(32),
+        installations: [i === 4 ? 'lazer 2' : 'stable 1'],
+        setKey: 'set-' + (i === 3 ? 1 : i),
+        hasAudio: true,
+        hasBackground: true,
+      }));
+      const first: Copy = {
+        version: {
+          id: 'night',
+          version: 1,
+          name: 'Night drive',
+          count: saved.length,
+          savedAt: Date.UTC(2026, 11, 24, 18, 42),
+          source: 'stable 1',
+          origin: 'stable 01, collection #3',
+          collection: source.id,
+          revision: source.revision,
+        },
+        hashes: saved,
+      };
+      const readHistory = (): Copy[] =>
+        JSON.parse(sessionStorage.history || JSON.stringify([first]));
+      // Use a silent, unsigned 8-bit PCM stream to exercise the real shared player.
+      function silence() {
+        const bytes = new Uint8Array(44 + 8000 * 180).fill(128, 44);
+        const data = new DataView(bytes.buffer);
+        const write = (offset: number, text: string) =>
+          bytes.set(new TextEncoder().encode(text), offset);
+        write(0, 'RIFF');
+        data.setUint32(4, bytes.length - 8, true);
+        write(8, 'WAVEfmt ');
+        data.setUint32(16, 16, true);
+        data.setUint16(20, 1, true);
+        data.setUint16(22, 1, true);
+        data.setUint32(24, 8000, true);
+        data.setUint32(28, 8000, true);
+        data.setUint16(32, 1, true);
+        data.setUint16(34, 8, true);
+        write(36, 'data');
+        data.setUint32(40, bytes.length - 44, true);
+        return bytes.buffer;
+      }
+
+      // Deterministic dusk landscapes. Both Paper Planets difficulties share artwork.
+      async function cover(revision: string) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 640;
+        canvas.height = 360;
+        const ctx = canvas.getContext('2d')!;
+        const index = maps.findIndex((row) => row.revision === revision);
+        const hue =
+          [232, 332, 194, 332, 283, 22, 208, 250, 185, 222, 177, 18, 235, 298][index] ?? 260;
+        const sky = ctx.createLinearGradient(0, 0, 0, 260);
+        sky.addColorStop(0, 'hsl(' + hue + ' 52% 29%)');
+        sky.addColorStop(1, 'hsl(' + (hue + 50) + ' 94% 80%)');
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, 640, 360);
+        ctx.fillStyle = '#fff8d8';
+        for (let i = 0; i < 90; i++) ctx.fillRect((i * 167) % 638, (i * i * 37) % 154, 3, 3);
+        ctx.beginPath();
+        ctx.arc(295 + 85 * Math.sin(hue), 154, 70, 0, Math.PI * 2);
+        ctx.fill();
+        for (let layer = 0; layer < 3; layer++) {
+          ctx.fillStyle = 'hsl(' + hue + ' 44% ' + (43 - layer * 13) + '%)';
+          ctx.beginPath();
+          ctx.moveTo(0, 360);
+          for (let x = 0; x <= 640; x += 40) {
+            ctx.lineTo(
+              x,
+              178 + layer * 51 + 45 * Math.sin(x / 70 + hue + layer * 5) + 12 * Math.cos(x / 13),
+            );
+          }
+          ctx.lineTo(640, 360);
+          ctx.fill();
+        }
+        const blob = await new Promise<Blob>((done) => canvas.toBlob((b) => done(b!)));
+        return blob.arrayBuffer();
+      }
+
+      Object.assign(window, {
+        isTauri: true,
+        __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
+        __TAURI_INTERNALS__: {
+          transformCallback: () => 1,
+          unregisterCallback() {},
+          async invoke(
+            command: string,
+            args: {
+              request: {
+                op: string;
+                hashes: string[];
+                id: string;
+                expected: number;
+                version: number;
+                name: string;
+                dirty: boolean;
+                revision: string;
+              };
+              query: {
+                sort: 'artist' | 'title' | 'difficulty';
+                descending: boolean;
+                search: string;
+                offset: number;
+                limit: number;
+                installation: string;
+                revision?: string;
+              };
+              id: string;
+              hash: string;
+              kind: string;
+            },
+          ) {
+            switch (command) {
+              case 'score_sources':
+                return sources;
+              case 'music_collections':
+                return [source];
+              case 'beatmap_cover':
+                return cover(args.id);
+              case 'beatmap_search': {
+                const {
+                  search = '',
+                  offset = 0,
+                  limit = 24,
+                  installation,
+                  revision,
+                  sort = 'title',
+                  descending,
+                } = args.query;
+                const items = maps
+                  .filter(
+                    (m) =>
+                      (!revision || m.revision === revision) &&
+                      (!installation || m.installations.includes(installation)) &&
+                      [m.title, m.artist, m.mapper, m.difficulty]
+                        .join(' ')
+                        .toLowerCase()
+                        .includes(search.toLowerCase()),
+                  )
+                  .sort((a, b) => (descending ? -1 : 1) * a[sort].localeCompare(b[sort]));
+                return { total: items.length, items: items.slice(offset, offset + limit) };
+              }
+              case 'music_track':
+                sessionStorage.track = args.id;
+                return silence();
+              case 'viewer_beatmap':
+                if (args.hash !== kite) throw Error('Unexpected revision');
+                sessionStorage.preview = args.hash;
+                return {
+                  ...beatmap,
+                  title: 'Kitefall',
+                  artist: 'Rin North',
+                  version: 'Expert',
+                  creator: 'Sera',
+                };
+              case 'viewer_media':
+                return args.kind === 'audio' ? silence() : cover(args.hash);
+              case 'viewer_installed_skins':
+                return { skins: [], unavailable: 0 };
+              case 'viewer_attempts':
+              case 'viewer_waveform':
+                return [];
+              case 'viewer_search':
+                return { rows: [], next: null, unavailable: false };
+              case 'viewer_health_curve':
+                return { initial: 1, points: [] };
+              case 'viewer_ranked_status':
+                return null;
+              case 'collection_manager': {
+                const r = args.request;
+                const versions = readHistory();
+                const current = versions[0]!;
+                switch (r.op) {
+                  case 'guard':
+                    if (r.dirty && sessionStorage.delay) {
+                      sessionStorage.requested = 'yes';
+                      while (sessionStorage.delay)
+                        await new Promise((resolve) => setTimeout(resolve, 10));
+                    }
+                    sessionStorage.dirty = String(r.dirty);
+                    return;
+                  case 'maps':
+                    return maps.filter((m) => r.hashes.includes(m.revision));
+                  case 'list':
+                    return [current.version];
+                  case 'history':
+                    return versions.map((c) => c.version);
+                  case 'read':
+                    return versions.find((c) => c.version.version === r.version);
+                  case 'page':
+                  case 'create':
+                    if (r.id !== source.id || r.revision !== source.revision)
+                      throw Error('Source changed');
+                    if (r.op === 'page')
+                      return {
+                        source: first.version.source,
+                        name: source.name,
+                        origin: first.version.origin,
+                        hashes: saved,
+                        total: saved.length,
+                      };
+                    if (sessionStorage.stale)
+                      throw Error('Source changed. Preview the collection again.');
+                    sessionStorage.created = r.name;
+                    return { ...first, version: { ...first.version, id: 'copy', name: r.name } };
+                  case 'save':
+                  case 'restore': {
+                    if (r.id !== current.version.id || r.expected !== current.version.version)
+                      throw Error('Stale version');
+                    if (sessionStorage.failSave) throw Error('Backup failed. Check free space.');
+                    const old = versions.find((c) => c.version.version === r.version);
+                    const hashes = r.op === 'restore' ? old!.hashes : r.hashes;
+                    const version: Version = {
+                      ...current.version,
+                      version: r.expected + 1,
+                      name: old?.version.name ?? r.name,
+                      count: hashes.length,
+                      savedAt: Date.now(),
+                    };
+                    const next = { version, hashes };
+                    sessionStorage.history = JSON.stringify([next, ...versions]);
+                    return next;
+                  }
+                  default:
+                    throw Error('Unexpected copy operation ' + r.op);
+                }
+              }
+              default:
+                return null;
+            }
+          },
+        },
+      });
+    },
+    { beatmap: recording().beatmap, saved, kite },
+  );
+  await page.goto(hosts[host]);
+  await expect(button(page, 'Select 6 · Blue Hour')).toBeVisible();
+}
+
+async function capture(page: Page, host: string, name: string) {
+  if (!captures) return;
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.all(Array.from(document.images, (img) => img.decode().catch(() => {})));
+  });
+  await page.screenshot({
+    path: captures + '/' + host + '-' + name + '.png',
+    animations: 'disabled',
+  });
+}
+
+for (const host of ['toolbox', 'standalone'] as const) {
+  test(host + ' · collect, play, preview and recover exact revisions', async ({ page }) => {
+    await open(page, host);
+    const select = (position: number, title: string) =>
+      button(page, 'Select ' + position + ' · ' + title);
+    const paperToggle = button(page, 'Collapse Paper Planets');
+    const paperExpand = button(page, 'Expand Paper Planets');
+    const sort = page.getByLabel('Sort collection', { exact: true });
+    const versions = () =>
+      page.evaluate(() =>
+        (JSON.parse(sessionStorage.history || '[]') as Copy[]).map((copy) => copy.hashes),
+      );
+    await expect(button(page, 'Collapse Blue Hour')).toHaveCount(0);
+    await expect(select(2, 'Paper Planets')).toBeVisible();
+    await expect(select(5, 'Paper Planets')).toBeVisible();
+    await paperToggle.press('Space');
+    await expect(paperExpand).toBeFocused();
+    await expect(paperExpand).toHaveAttribute('aria-expanded', 'false');
+    await expect(select(5, 'Paper Planets')).toHaveCount(0);
+    await paperExpand.press('Enter');
+    await expect(select(5, 'Paper Planets')).toBeVisible();
+
+    await expect(sort).toHaveValue('grouped');
+    await expect(page.getByRole('button', { name: /^Select / }).nth(2)).toHaveAccessibleName(
+      'Select 5 · Paper Planets',
+    );
+    await capture(page, host, 'first-open');
+    await sort.selectOption('order');
+    await expect(page.getByRole('button', { name: /^Select / }).nth(2)).toHaveAccessibleName(
+      'Select 3 · Missing difficulty',
+    );
+    await select(6, 'Blue Hour').click();
+    await button(page, 'Move to…').click();
+    await page.getByLabel('New position').fill('2');
+    await button(page, 'Move entry').click();
+    await expect(select(2, 'Blue Hour')).toBeVisible();
+    await expect(select(3, 'Paper Planets')).toBeVisible();
+    expect(await guard(page)).toBe('true');
+    await capture(page, host, 'order');
+    await sort.selectOption('title');
+    await button(page, 'Ascending').click();
+    await expect(button(page, 'Descending')).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Select / }).first()).toHaveAccessibleName(
+      'Select 5 · Westbound',
+    );
+    const displayed = page.getByRole('button', { name: /^Select / });
+    await expect(displayed.nth(1)).toHaveAccessibleName('Select 6 · Paper Planets');
+    await expect(displayed.nth(2)).toHaveAccessibleName('Select 3 · Paper Planets');
+    await button(page, 'Descending').click();
+    await sort.selectOption('grouped');
+    await button(page, 'Add beatmap').click();
+    const search = page.getByLabel('Search beatmaps', { exact: true });
+    const browseSort = page.getByLabel('Sort beatmaps', { exact: true });
+    const firstResult = page.getByRole('button', { name: /^Preview / }).first();
+    await expect(firstResult).toHaveAccessibleName('Preview Amber Sky');
+    await browseSort.selectOption('artist');
+    await expect(firstResult).toHaveAccessibleName('Preview Glass Ocean');
+    await button(page, 'Ascending').click();
+    await expect(button(page, 'Descending')).toBeVisible();
+    await expect(firstResult).toHaveAccessibleName('Preview City Lights');
+    await button(page, 'Descending').click();
+    await browseSort.selectOption('title');
+    await expect(firstResult).toHaveAccessibleName('Preview Amber Sky');
+    await expect(page.getByRole('button', { name: /^Add Paper Planets · Extra/ })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: /^Add Paper Planets · Hard/ })).toHaveCount(1);
+    await capture(page, host, 'browse');
+    await browseSort.selectOption('difficulty');
+    await search.fill('i');
+    await expect(button(page, 'Add Westbound')).toHaveCount(0);
+    await button(page, 'Play Kitefall').click();
+    await expect(button(page, 'Pause audio')).toBeVisible();
+    await capture(page, host, 'playing');
+    await expect(page.getByRole('region', { name: 'Music player' })).toContainText('Kitefall');
+    expect(await page.evaluate(() => sessionStorage.track)).toBe(kite);
+    await button(page, 'Pause Kitefall').click();
+    const preview = button(page, 'Preview Kitefall');
+    await preview.scrollIntoViewIfNeeded();
+    const position = await page.evaluate(() => window.scrollY);
+    await preview.click();
+    await expect(page.getByText(/Auto preview · Generated inputs/).first()).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Kitefall [Expert]' })).toBeVisible();
+    expect(await guard(page)).toBe('true');
+    expect(await page.evaluate(() => sessionStorage.preview)).toBe(kite);
+    await capture(page, host, 'auto');
+    await button(page, 'Back to Collection Manager').click();
+    await expect(search).toHaveValue('i');
+    await expect(browseSort).toHaveValue('difficulty');
+    await expect(preview).toBeFocused();
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(position);
+    await expect(button(page, 'Add Westbound')).toHaveCount(0);
+    await button(page, 'Add Kitefall').click();
+    await expect(select(7, 'Kitefall')).toBeVisible();
+    await expect(select(2, 'Blue Hour')).toBeVisible();
+    await expect(select(7, 'Kitefall')).toHaveAttribute('aria-pressed', 'true');
+    if (host === 'toolbox') {
+      await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+      await expect(page.getByRole('link', { name: 'Open Collection Manager' })).toBeVisible();
+      expect(await guard(page)).toBe('true');
+      await page.getByRole('link', { name: 'Open Collection Manager' }).click();
+      await expect(select(7, 'Kitefall')).toHaveAttribute('aria-pressed', 'true');
+    } else {
+      await expect(page.getByRole('link', { name: 'Back to Toolbox' })).toHaveCount(0);
+    }
+    await select(2, 'Blue Hour').click();
+    await page.mouse.move(0, 0);
+    await expect(sort).toHaveValue('grouped');
+    await expect(displayed.nth(2)).toHaveAccessibleName('Select 3 · Paper Planets');
+    await expect(displayed.nth(3)).toHaveAccessibleName('Select 6 · Paper Planets');
+    await capture(page, host, 'expanded');
+    await paperToggle.click();
+    await expect(select(6, 'Paper Planets')).toHaveCount(0);
+    await capture(page, host, 'collapsed');
+    await button(page, 'Inspect entry 4').click();
+    await expect(page.getByRole('dialog')).toContainText(missing);
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 900, height: 780 });
+    await expect(paperExpand).toBeVisible();
+    await expect(button(page, 'Save local copy')).toBeEnabled();
+    await capture(page, host, 'compact');
+    await button(page, 'Save local copy').scrollIntoViewIfNeeded();
+    await expect(button(page, 'Save local copy')).toBeInViewport();
+    await capture(page, host, 'compact-review');
+    await paperExpand.press('Enter');
+    await expect(paperToggle).toBeFocused();
+    await expect(select(6, 'Paper Planets')).toBeVisible();
+    await page.keyboard.press('Tab');
+    await expect(button(page, 'Inspect entry 3')).toBeFocused();
+    await paperToggle.press('Space');
+    await expect(paperExpand).toBeFocused();
+    await sort.selectOption('artist');
+    const save = button(page, 'Save local copy');
+    await page.evaluate(() => {
+      sessionStorage.failSave = 'yes';
+    });
+    await save.click();
+    await expect(page.getByText(/Backup failed/)).toBeInViewport();
+    await expect(button(page, 'Dismiss')).toBeFocused();
+    await page.setViewportSize({ width: 1440, height: 960 });
+    expect(await guard(page)).toBe('true');
+    expect(await versions()).toHaveLength(0);
+    await page.evaluate(() => sessionStorage.removeItem('failSave'));
+    await save.click();
+    await expect.poll(versions).toEqual([edited, saved]);
+    await expect.poll(() => guard(page)).toBe('false');
+    await page.reload();
+    await expect(select(7, 'Kitefall')).toBeVisible();
+    await button(page, 'Copy history').click();
+    await button(page, 'Preview version 1').click();
+    const restore = button(page, 'Restore local copy');
+    await expect(restore).toBeEnabled();
+    await capture(page, host, 'restore');
+    await button(page, 'Cancel').click();
+    await expect(restore).toHaveCount(0);
+    expect(await versions()).toEqual([edited, saved]);
+    await button(page, 'Preview version 1').click();
+    await restore.click();
+    await expect.poll(versions).toEqual([saved, edited, saved]);
+    await expect(select(6, 'Blue Hour')).toBeVisible();
+    await button(page, 'Copy history').click();
+    await button(page, 'Preview version 2').click();
+    await restore.click();
+    await expect.poll(versions).toEqual([edited, saved, edited, saved]);
+    await expect(select(7, 'Kitefall')).toBeVisible();
+  });
+
+  test(host + ' · delayed guard cannot remove a different selection', async ({ page }) => {
+    await open(page, host);
+    await page.evaluate(() => {
+      sessionStorage.delay = 'yes';
+    });
+    await button(page, 'Remove').click();
+    await expect.poll(() => page.evaluate(() => sessionStorage.requested)).toBe('yes');
+    await button(page, 'Select 6 · Blue Hour').click();
+    await page.evaluate(() => sessionStorage.removeItem('delay'));
+    await expect.poll(() => guard(page)).toBe('false');
+    await expect(button(page, 'Select 6 · Blue Hour')).toHaveAttribute('aria-pressed', 'true');
+    await expect(button(page, 'Save local copy')).toBeDisabled();
+  });
+  test(host + ' · paging cannot remove or move an offscreen occurrence', async ({ page }) => {
+    await open(page, host);
+    await page.evaluate(
+      ({ saved }) => {
+        sessionStorage.history = JSON.stringify([
+          {
+            version: {
+              id: 'test',
+              version: 1,
+              name: 'Paged copy',
+              origin: 'stable 1',
+              source: 'stable',
+              savedAt: 1,
+              count: 24,
+            },
+            hashes: Array(4).fill(saved).flat(),
+          },
+        ]);
+      },
+      { saved },
+    );
+    await page.reload();
+    await page.getByLabel('Sort collection').selectOption('order');
+    if (host === 'toolbox') {
+      const row = button(page, 'Select 18 · Blue Hour');
+      await row.click();
+      await expect(row).toBeInViewport();
+      await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+      await page.getByRole('link', { name: 'Open Collection Manager' }).click();
+      await expect(row).toBeInViewport();
+      await expect(row).toBeFocused();
+    }
+    await button(page, 'Select 6 · Blue Hour').click();
+    await button(page, 'Next page').click();
+    await expect(button(page, 'Select 24 · Blue Hour')).toBeVisible();
+    for (const label of ['Remove', 'Up', 'Down', 'Move to…'])
+      await expect(button(page, label)).toBeDisabled();
+    await button(page, 'Select 24 · Blue Hour').click();
+    await expect(button(page, 'Remove')).toBeEnabled();
+    await button(page, 'Previous page').click();
+    await expect(button(page, 'Remove')).toBeDisabled();
+  });
+  test(host + ' · undo a filtered repeat and import a read-only source', async ({ page }) => {
+    await open(page, host);
+    const filter = page.getByLabel('Find an entry', { exact: true });
+    await page.getByLabel('Sort collection').selectOption('order');
+    await filter.fill('Blue Hour');
+    await button(page, 'Select 6 · Blue Hour').click();
+    await expect(button(page, 'Move to…')).toBeDisabled();
+    await button(page, 'Remove').click();
+    await expect(button(page, 'Select 1 · Blue Hour')).toBeVisible();
+    await expect(button(page, 'Select 6 · Blue Hour')).toHaveCount(0);
+    expect(await guard(page)).toBe('true');
+    await button(page, 'Undo').click();
+    await expect(button(page, 'Select 6 · Blue Hour')).toBeFocused();
+    await expect.poll(() => guard(page)).toBe('false');
+    await expect(button(page, 'Save local copy')).toBeDisabled();
+    await button(page, 'Game collections').click();
+    await button(page, 'Preview collection').click();
+    await expect(button(page, 'Create local copy')).toBeEnabled();
+    await page.getByLabel('Local copy name').fill('Night drive · Practice');
+    await capture(page, host, 'source');
+    await page.evaluate(() => {
+      sessionStorage.stale = 'yes';
+    });
+    await button(page, 'Create local copy').click();
+    await expect(page.getByText(/Source changed/)).toBeVisible();
+    expect(await page.evaluate(() => sessionStorage.created)).toBeUndefined();
+    await page.evaluate(() => sessionStorage.removeItem('stale'));
+    await button(page, 'Preview collection').click();
+    await page.getByLabel('Local copy name').fill('Night drive · Practice');
+    await button(page, 'Create local copy').click();
+    await expect(button(page, 'Select 6 · Blue Hour')).toBeVisible();
+    await expect(page.getByText(/Local copy created/)).toBeVisible();
+    expect(await page.evaluate(() => sessionStorage.created)).toBe('Night drive · Practice');
+  });
+}

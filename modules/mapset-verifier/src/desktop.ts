@@ -14,7 +14,28 @@ export type Issue = {
   message: string;
   evidence: string[][];
 };
+export type Hit = [
+  start: number,
+  end: number,
+  x: number,
+  y: number,
+  kind: number,
+  sound: number,
+  spans: number,
+  length: number,
+];
+export type Point = [
+  offset: number,
+  beat: number,
+  red: boolean,
+  meter: number,
+  bank: number,
+  index: number,
+  volume: number,
+  effects: number,
+];
 export type Difficulty = {
+  records?: { hits: Hit[]; points: Point[] };
   stars?: number | null;
   file: string;
   name: string;

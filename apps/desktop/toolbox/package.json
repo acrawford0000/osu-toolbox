@@ -20,6 +20,8 @@
     "@osu-toolbox/module-score-explorer": "workspace:*",
     "@osu-toolbox/score-bridge": "workspace:*",
     "@osu-toolbox/module-beatmap-explorer": "workspace:*",
+    "@osu-toolbox/module-collection-manager": "workspace:*",
+    "@osu-toolbox/module-medal-browser": "workspace:*",
     "@osu-toolbox/module-score-downloader": "workspace:*"
   },
   "devDependencies": {

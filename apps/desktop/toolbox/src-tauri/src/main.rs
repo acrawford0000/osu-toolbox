@@ -8,11 +8,15 @@ fn main() -> tauri::Result<()> {
         .manage(score_bridge::managed::verifier::Session::default())
         .manage(chart_bridge::Session::default())
         .on_window_event(|window, event| {
+            score_bridge::managed::copies::guard_close(window, event);
             score_bridge::managed::viewer::on_window_event(window, event);
             score_bridge::managed::preview::on_window_event(window, event);
         })
         .invoke_handler(score_bridge::managed::preview::restrict_preview_commands(
             api_bridge::with_connection![
+                api_bridge::medals::medal_catalog,
+                api_bridge::medals::open_medal_reference,
+                api_bridge::medal_progress::medal_progress,
                 score_bridge::managed::preview::open_preview_window,
                 score_bridge::managed::preview::close_preview_window,
                 score_bridge::managed::preview::studio_sample_color,
@@ -100,6 +104,7 @@ fn main() -> tauri::Result<()> {
                 score_bridge::managed::music_collections,
                 score_bridge::managed::music_members,
                 score_bridge::managed::beatmap_search,
+                score_bridge::managed::copies::collection_manager,
                 score_bridge::managed::music_songs,
                 score_bridge::managed::music_track,
                 score_bridge::managed::music_refresh,

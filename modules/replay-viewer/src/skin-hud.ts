@@ -702,13 +702,17 @@ function local(
     paintText(
       s,
       d,
-      name === 'PlayerName' ? replay.player : string(d.settings.text),
+      player ? replay.player?.trim() || '—' : string(d.settings.text),
       player ? 30 : 26,
+      d.width,
     );
   } else if (name === 'PlayerFlag') {
     const width = d.width ?? 40;
     const height = d.height ?? width / 1.4;
     drawFlag(ctx, replay, -d.origin[0] * width, -d.origin[1] * height, width, height);
+  } else if (name === 'PlayerTeamFlag') {
+    // Recordings have no team artwork. Never substitute another player's flag.
+    paintText(s, d, '—', 22, d.width);
   } else if (name === 'PlayerAvatar') {
     const size = d.width ?? 48;
     const radius = clamp(finite(d.settings.corner_radius, 0.25), 0, 0.5) * size;
@@ -786,21 +790,23 @@ function local(
       [
         stats?.cs.toFixed(1) ?? '—',
         stats?.hp?.toFixed(1) ?? '—',
-        stats?.od.toFixed(1) ?? '—',
+        Number.isFinite(stats?.od) ? stats!.od.toFixed(1) : '—',
         stats?.ar.toFixed(1) ?? '—',
-        replay.stars?.toFixed(2) ?? '—',
-        map.title,
+        Number.isFinite(replay.stars) ? replay.stars!.toFixed(2) : '—',
+        map.title?.trim() || '—',
         map.artist,
-        map.version,
+        map.version?.trim() || '—',
         map.creator,
-        clock(end / replay.rate),
+        end > 0 && replay.rate > 0 && Number.isFinite(end / replay.rate)
+          ? clock(end / replay.rate)
+          : '—',
         replay.rankedStatus ?? 'Unknown',
         String(bpmAt(s)),
         map.source ?? '—',
         '—',
       ],
     );
-    paintText(s, d, label, 32);
+    paintText(s, d, label, 32, d.width);
   } else if (name.endsWith('AccuracyCounter')) {
     // Lazer uses this setting for accuracy projections, not for the suffix.
     // Achievable min/max require the full scoring state during playback.

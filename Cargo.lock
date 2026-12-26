@@ -56,11 +56,13 @@ dependencies = [
  "base64 0.23.1",
  "minisign-verify",
  "opener",
+ "osekai",
  "osu-api",
  "osu-media",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sysinfo",
  "tauri",
  "tauri-plugin-updater",
@@ -3071,6 +3073,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "osekai"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "osu-api"
 version = "0.1.0"
 dependencies = [
@@ -3230,6 +3241,30 @@ version = "0.1.0"
 dependencies = [
  "api-bridge",
  "chart-bridge",
+ "score-bridge",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+]
+
+[[package]]
+name = "osu-toolbox-collection-manager"
+version = "0.1.0"
+dependencies = [
+ "api-bridge",
+ "score-bridge",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+]
+
+[[package]]
+name = "osu-toolbox-medal-browser"
+version = "0.1.0"
+dependencies = [
+ "api-bridge",
  "score-bridge",
  "serde_json",
  "tauri",

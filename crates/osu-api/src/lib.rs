@@ -7,7 +7,9 @@
 mod http;
 mod vault;
 
-pub use http::{Beatmap, PublicScore, ScoreCategory, ScorePage, ScoreResponse, UserProfile};
+pub use http::{
+    Beatmap, Medal, PlayerMedals, PublicScore, ScoreCategory, ScorePage, ScoreResponse, UserProfile,
+};
 use http::{Budget, Token};
 use serde::Serialize;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};

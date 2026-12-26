@@ -604,6 +604,7 @@ export class Studio {
     this.proposal = undefined;
     this.layoutProposal = undefined;
     this.draft = next;
+    this.notice = '';
     this.issueList = undefined;
     this.persist();
   }

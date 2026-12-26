@@ -17,7 +17,9 @@
   };
   let {
     library,
+    focusUsername = false,
   }: {
+    focusUsername?: boolean;
     library?: {
       scan(mode: 'incremental' | 'force'): Promise<Report>;
       importFile?(): Promise<Report | null>;
@@ -73,5 +75,5 @@
     <AppUpdates settings />
   </Layout>
 {/if}
-<ApiSettings />
+<ApiSettings {focusUsername} />
 <PerformanceSettings />

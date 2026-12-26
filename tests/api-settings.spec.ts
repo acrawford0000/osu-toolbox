@@ -73,6 +73,7 @@ async function installBridge(context: BrowserContext) {
             };
           if (command === 'update_preferences')
             return { mode: 'manual', always: false, configured: true };
+          if (command === 'default_username') return '';
           if (command === 'performance_preferences') return null;
           if (command === 'score_update') return null;
           if (command === 'score_storage') return { ready: false, choices: [] };

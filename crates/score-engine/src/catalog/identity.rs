@@ -54,12 +54,21 @@ pub(super) fn publish(tx: &Connection) -> Result<(), Error> {
              PRIMARY KEY(installation,set_key,hash)
          ) WITHOUT ROWID;
          CREATE INDEX IF NOT EXISTS catalog_sets_by_hash ON catalog_sets(hash,installation,set_key);
+         CREATE TABLE IF NOT EXISTS catalog_order(
+            hash TEXT PRIMARY KEY, artist TEXT NOT NULL, difficulty TEXT NOT NULL
+         ) WITHOUT ROWID;
+         CREATE INDEX IF NOT EXISTS by_catalog_artist ON catalog_order(artist,hash);
+         CREATE INDEX IF NOT EXISTS by_catalog_difficulty ON catalog_order(difficulty,hash);
+         DELETE FROM catalog_order;
          DELETE FROM catalog_modes;
          DELETE FROM catalog_sets;
          DELETE FROM catalog_revisions;
          DELETE FROM catalog_members;",
     )
     .map_err(sql)?;
+    let mut order = tx
+        .prepare("INSERT INTO catalog_order VALUES(?1,?2,?3)")
+        .map_err(sql)?;
     let mut revision = tx
         .prepare("INSERT INTO catalog_revisions VALUES(?1,?2,?3)")
         .map_err(sql)?;
@@ -116,6 +125,13 @@ pub(super) fn publish(tx: &Connection) -> Result<(), Error> {
                 hash
             )
             .to_lowercase();
+            order
+                .execute(params![
+                    hash,
+                    map.artist.to_lowercase(),
+                    map.difficulty.to_lowercase()
+                ])
+                .map_err(sql)?;
             item.hash = hash.to_owned();
             item.title = map.title.to_lowercase();
             item.mode = map.mode;

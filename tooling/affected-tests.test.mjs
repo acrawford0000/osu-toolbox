@@ -25,8 +25,10 @@ test('preview coverage is known for current specs and includes computed ports', 
   for (const path of specs)
     assert.notEqual(specHosts(path, readFileSync(path, 'utf8')), null, path);
   for (const [path, expected] of [
+    ['collection-manager', ['toolbox', 'collection-manager']],
     ['fullscreen', ['toolbox', 'replay-viewer', 'skin-studio']],
     ['playback', ['toolbox', 'score-explorer']],
+    ['medal-browser', ['toolbox', 'medal-browser']],
     ['replay-preview', ['toolbox', 'replay-viewer']],
     ['skin-studio-workspace', ['skin-studio']],
   ]) {
