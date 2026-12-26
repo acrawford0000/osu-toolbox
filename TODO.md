@@ -174,7 +174,7 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] **Skin Studio** — [Edit and compare working copies](docs/skin-studio.md), mix assets, audition sounds, save favorites and open the exact installed client from Replay Viewer.
 - [ ] **Skin Studio — lazer results screens.** Review the latest osu!lazer skinning updates and support previewing and editing each newly skinnable results screen.
 - [x] **Skin Studio — reusable element groups.** Add [Player Info and Current Map Info](docs/skin-studio.md#add-a-hud-group) to the lazer gameplay HUD. Keep fields linked, move each group with its background and export native layers.
-- [ ] **Editor precision.** Fit selection boxes to rendered element bounds across scaling, rotation and aspect ratios. Support fullscreen editing.
+- [x] **Editor precision.** Fit selection boxes to rendered element bounds across scaling, rotation and aspect ratios. Support [fullscreen editing](docs/skin-studio.md#edit-in-fullscreen).
 - [x] **Editor commands.** Add context-sensitive right-click actions for editing, duplication, alignment, layering, locking and removal. Add a visible Help button explaining functions and keyboard shortcuts.
 - [ ] **Second monitor.** Pop out just the editor or viewer and allow fullscreen. Keep changes from the main workspace visible live in the detached window.
 - [ ] **Folder view.** Add a file-manager tab in the library editor for browsing a skin's folder tree, renaming and deleting files, and creating, renaming and deleting folders. Offer adjustable thumbnail sizes, file details on hover and double-click to open images in the system image viewer.

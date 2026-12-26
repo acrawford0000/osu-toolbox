@@ -25,6 +25,7 @@ async function setup(page: Page) {
       'cursor.png':
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
     };
+    let fullscreen = false;
     let token = 0;
     Object.assign(window, {
       isTauri: true,
@@ -35,6 +36,7 @@ async function setup(page: Page) {
         async invoke(
           command: string,
           args: {
+            action?: string;
             scoreId?: string;
             studio?: boolean;
             filters?: { player?: string };
@@ -48,6 +50,10 @@ async function setup(page: Page) {
           },
         ) {
           switch (command) {
+            case 'window_fullscreen':
+              if (args.action === 'toggle') fullscreen = !fullscreen;
+              if (args.action === 'exit') fullscreen = false;
+              return fullscreen;
             case 'plugin:event|listen':
               if (args.event === 'studio-drop')
                 Object.assign(window, {
@@ -143,6 +149,12 @@ async function setup(page: Page) {
                 await new Promise<void>((resolve) => {
                   Object.assign(window, { completeImport: resolve });
                 });
+              if (localStorage.getItem('geometry'))
+                return {
+                  ...files,
+                  'MainHUDComponents.json': btoa(localStorage.getItem('geometry')!),
+                  'sample.png': localStorage.getItem('geometrySprite')!,
+                };
               return files;
             case 'viewer_installed_skin':
               return files;
@@ -169,6 +181,187 @@ async function create(page: Page, client: string, name: string) {
   await expect(page.getByText(/Working copy saved/)).toBeVisible();
 }
 for (const [host, url] of Object.entries({ toolbox: embedded, standalone })) {
+  test(
+    host + ' fits transformed targets and keeps fullscreen edits reversible',
+    async ({ page }) => {
+      await setup(page);
+      if (host === 'standalone') await page.emulateMedia({ colorScheme: 'light' });
+      await page.goto(
+        host === 'toolbox'
+          ? (process.env.STUDIO_GROUP_TOOLBOX_URL ?? url) + '#skin-studio'
+          : (process.env.STUDIO_GROUP_URL ?? url),
+      );
+      await page.evaluate(() =>
+        localStorage.setItem(
+          'geometry',
+          JSON.stringify({
+            Version: 1,
+            DrawableInfo: {
+              global: [
+                {
+                  Type: 'BoxElement',
+                  Width: 200,
+                  Height: 12,
+                  Rotation: 30,
+                  Scale: { X: -1.5, Y: 0.75 },
+                  Anchor: 18,
+                  Origin: 18,
+                  Settings: { accent_colour: '#00ff00', corner_radius: 0 },
+                },
+                {
+                  Type: 'DefaultHealthDisplay',
+                  Width: 0.6,
+                  Anchor: 17,
+                  Origin: 17,
+                  Settings: { bar_height: 8 },
+                },
+                { Type: 'DefaultScoreCounter', Anchor: 17, Origin: 17, Position: { X: 0, Y: 36 } },
+                {
+                  Type: 'SkinnableSprite',
+                  Anchor: 20,
+                  Origin: 20,
+                  Position: { X: 0, Y: -20 },
+                  Settings: { sprite_name: 'sample.png' },
+                },
+              ],
+              osu: [],
+            },
+          }),
+        ),
+      );
+      await page.evaluate(() => {
+        const image = document.createElement('canvas');
+        image.width = 100;
+        image.height = 80;
+        image.getContext('2d')!.fillRect(10, 20, 60, 24);
+        localStorage.setItem('geometrySprite', image.toDataURL().split(',')[1]!);
+      });
+      await page.getByRole('button', { name: /^Sky · Nori · osu!lazer/ }).click();
+      const box = button(page, 'Position Box Element');
+      const canvas = page.locator('canvas[aria-label="Gameplay preview"]');
+      const exit = button(page, 'Exit fullscreen');
+      const x = page.getByLabel('X', { exact: true });
+      await expect(box).toBeVisible();
+      await button(page, 'Fullscreen').press('Enter');
+      await expect(exit).toBeInViewport();
+      await expect(page.locator('html[data-window-fullscreen]')).toHaveCount(1);
+      for (const ratio of ['4:3', '21:9', '9:16']) {
+        await picker(page, 'Aspect ratio').selectOption(ratio);
+        await canvas.scrollIntoViewIfNeeded();
+        await expect
+          .poll(async () => {
+            const c = (await canvas.boundingBox())!;
+            const b = (await box.boundingBox())!;
+            const bar = (await button(page, 'Position Health Display').boundingBox())!;
+            const sprite = (await button(page, 'Position Skinnable Sprite').boundingBox())!;
+            const score = (await button(page, 'Position Score Counter').boundingBox())!;
+            const unit = c.height / 768;
+            return Math.max(
+              Math.abs(b.width - (300 * Math.cos(Math.PI / 6) + 4.5) * unit),
+              Math.abs(b.height - (150 + 9 * Math.cos(Math.PI / 6)) * unit),
+              Math.abs(b.x + b.width / 2 - c.x - c.width / 2),
+              Math.abs(sprite.width - 60 * unit),
+              Math.abs(sprite.height - 24 * unit),
+              Math.abs(sprite.x - (c.x + c.width / 2 - 40 * unit)),
+              Math.abs(score.x + score.width / 2 - c.x - c.width / 2),
+              Math.abs(bar.height - 8 * unit),
+              Math.abs(bar.width - c.width * 0.6),
+            );
+          })
+          .toBeLessThan(1.5);
+        const c = (await canvas.boundingBox())!;
+        // Compare the DOM box with the painted green pixels, independently
+        // of the editor's transform math and the backing store resolution.
+        const paint = await canvas.evaluate((element: HTMLCanvasElement) => {
+          const { width, height } = element;
+          const pixels = element.getContext('2d')!.getImageData(0, 0, width, height).data;
+          let left = width,
+            right = 0,
+            top = height,
+            bottom = 0;
+          for (let i = 0; i < pixels.length; i += 4) {
+            if (pixels[i]! > 32 || pixels[i + 1]! < 220 || pixels[i + 2]! > 32) continue;
+            const x = (i / 4) % width,
+              y = Math.floor(i / 4 / width);
+            left = Math.min(left, x);
+            right = Math.max(right, x + 1);
+            top = Math.min(top, y);
+            bottom = y + 1;
+          }
+          return {
+            left: left / width,
+            top: top / height,
+            width: (right - left) / width,
+            height: (bottom - top) / height,
+          };
+        });
+        const target = (await box.boundingBox())!;
+        expect(Math.abs(target.x - c.x - c.width * paint.left)).toBeLessThan(3);
+        expect(Math.abs(target.y - c.y - c.height * paint.top)).toBeLessThan(3);
+        expect(Math.abs(target.width - c.width * paint.width)).toBeLessThan(4);
+        expect(Math.abs(target.height - c.height * paint.height)).toBeLessThan(4);
+        await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2);
+        await expect.poll(() => box.evaluate((b) => b.matches(':hover'))).toBe(true);
+        await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2 + 25);
+        await expect.poll(() => box.evaluate((b) => b.matches(':hover'))).toBe(false);
+      }
+      await picker(page, 'Aspect ratio').selectOption('16:9');
+      await canvas.scrollIntoViewIfNeeded();
+      const beforeZoom = (await canvas.boundingBox())!;
+      await picker(page, 'Preview zoom').selectOption('1.5');
+      await expect
+        .poll(async () => (await canvas.boundingBox())!.width / beforeZoom.width)
+        .toBeCloseTo(1.5, 1);
+      await box.scrollIntoViewIfNeeded();
+      await box.click();
+      const b = (await box.boundingBox())!;
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(b.x + b.width / 2 + 34, b.y + b.height / 2 + 16);
+      await expect.poll(async () => (await box.boundingBox())!.x - b.x).toBeCloseTo(34, 0);
+      await page.mouse.up();
+      await expect(x).not.toHaveValue('0');
+      const moved = await x.inputValue();
+      await page.keyboard.press('Control+z');
+      await expect(x).toHaveValue('0');
+      await page.keyboard.press('Control+y');
+      await expect(x).toHaveValue(moved);
+      await box.press('Shift+F10');
+      await page.keyboard.press('Escape');
+      await expect(box).toBeFocused();
+      await expect(exit).toBeInViewport();
+      await picker(page, 'Preview zoom').selectOption('1');
+      await capture(page, host + '-precision');
+      await picker(page, 'Preview zoom').selectOption('1.5');
+      await page.setViewportSize({ width: 820, height: 670 });
+      await page.mouse.wheel(0, 1200);
+      await expect(exit).toBeInViewport();
+      await exit.click();
+      await expect(button(page, 'Fullscreen')).toBeFocused();
+      await page.keyboard.press('Alt+Enter');
+      await expect(exit).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(exit).toHaveCount(0);
+      await expect(x).toHaveValue(moved);
+      await expect(picker(page, 'Preview zoom')).toHaveValue('1.5');
+    },
+  );
+
+  test(host + ' restores browser fullscreen after external exit', async ({ page }) => {
+    await page.goto(
+      host === 'toolbox'
+        ? (process.env.STUDIO_GROUP_TOOLBOX_URL ?? url) + '#skin-studio'
+        : (process.env.STUDIO_GROUP_URL ?? url),
+    );
+    await create(page, 'lazer', 'Window');
+    await button(page, 'Fullscreen').click();
+    await expect(button(page, 'Exit fullscreen')).toBeInViewport();
+    await expect
+      .poll(() => page.evaluate(() => document.fullscreenElement === document.documentElement))
+      .toBe(true);
+    await page.evaluate(() => document.exitFullscreen());
+    await expect(button(page, 'Fullscreen')).toBeVisible();
+  });
   test(host + ' keeps layer commands out of fixed stable layouts', async ({ page }) => {
     await setup(page);
     await page.goto(

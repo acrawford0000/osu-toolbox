@@ -7,7 +7,7 @@
     ManiaSpeed,
     PlayerFlag,
   } from '@osu-toolbox/module-replay-viewer/studio';
-  import { tick, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import {
     PreviewFrame,
@@ -38,6 +38,7 @@
   import { SongScene } from './song';
   import { grades, drawResults, type Grade } from './results';
   import {
+    previewBounds,
     scenePlacements,
     drawSceneLayers,
     logicalHeight,
@@ -46,6 +47,7 @@
     snapOffset,
     type Snap,
   } from './layout-geometry';
+  import { hudBoundsReader } from './hud-bounds';
   import SkinControls from './SkinControls.svelte';
   import LayoutPresets from './LayoutPresets.svelte';
   import PreviewAudio from './PreviewAudio.svelte';
@@ -102,18 +104,39 @@
   }
   let sampleTitle = $state(song.sampleTitle);
   const title = $derived(songSelect ? sampleTitle : (p.map?.title ?? ''));
+  const renderRatio = $derived.by(() => {
+    // The backing store rounds each dimension independently at fractional DPI.
+    if (size && canvas?.height) return canvas.width / canvas.height;
+    return ratio;
+  });
+  const readBounds = hudBoundsReader();
+  // Bound readback during playback. A paused frame always measures at its exact time.
+  const sampleTime = $derived(p.playing ? Math.floor(p.time / 100) : p.time);
+  function measurement() {
+    if (!editor || stable || songSelect || results || !p.map || !p.replay) return;
+    void sampleTime;
+    void p.hudRevision;
+    return readBounds(
+      p.skin,
+      p.map,
+      p.replay,
+      untrack(() => p.time),
+    );
+  }
   const placements = $derived(
     stable
       ? []
       : scenePlacements(
           s.stack,
-          ratio,
+          renderRatio,
           s.scene,
           s.mode,
           p.skin,
           canvas?.getContext('2d') ?? undefined,
           title,
           grade,
+          measurement(),
+          p.replay && !p.replay.auto && p.replay.version < 30_000_000 ? 8 : 0,
         ),
   );
   const otherPlacements = $derived(
@@ -147,18 +170,12 @@
               !item.parentId || item.id === layer?.id || !groupIds.has(item.parentId),
           )
           .map((item) => {
-            const width = ratio * logicalHeight;
             return {
               id: item.layer.id,
               name: layerName(item.layer),
               selected: item.layer.id === layer?.id,
               movable: item.layer.movable && s.canChange(item.layer.id),
-              x: item.topLeft[0] / width,
-              y: item.topLeft[1] / logicalHeight,
-              width: (item.bottomRight[0] - item.topLeft[0]) / width,
-              height: (item.bottomRight[1] - item.topLeft[1]) / logicalHeight,
-              handleX: item.handle[0] / width,
-              handleY: item.handle[1] / logicalHeight,
+              ...previewBounds(item, renderRatio, ratio),
             };
           })
       : [],
@@ -173,22 +190,36 @@
     const [dx, dy] = snapOffset(
       item,
       placements,
-      x * logicalHeight,
+      (x * logicalHeight * renderRatio) / ratio,
       y * logicalHeight,
-      ratio,
+      renderRatio,
       snap,
     );
-    return [dx / logicalHeight, dy / logicalHeight];
+    return [((dx / logicalHeight) * ratio) / renderRatio, dy / logicalHeight];
   }
-  function move(id: string, x: number, y: number) {
+  function move(id: string, x: number, y: number, keyboard = false) {
     const target = placements.find((p) => p.layer.id === id);
     if (!target?.layer.movable) return;
-    s.update(movePatch(target, x * logicalHeight, y * logicalHeight), id);
+    s.update(
+      movePatch(
+        target,
+        x * logicalHeight * (keyboard ? 1 : renderRatio / ratio),
+        y * logicalHeight,
+      ),
+      id,
+    );
   }
-  function resize(id: string, x: number, y: number) {
+  function resize(id: string, x: number, y: number, keyboard = false) {
     const target = placements.find((p) => p.layer.id === id);
     if (!target?.layer.movable) return;
-    s.update(resizePatch(target, x * logicalHeight, y * logicalHeight), id);
+    s.update(
+      resizePatch(
+        target,
+        x * logicalHeight * (keyboard ? 1 : renderRatio / ratio),
+        y * logicalHeight,
+      ),
+      id,
+    );
   }
   $effect(() => {
     const elements = [canvas, other].filter((el): el is HTMLCanvasElement => !!el);
@@ -287,7 +318,7 @@
     return [];
   });
   function menuKey(e: KeyboardEvent) {
-    if (!songSelect || !stable) return;
+    if (!songSelect || !stable || e.defaultPrevented) return;
     const key = song.shortcut(e);
     if (!e.defaultPrevented) return;
     sample(key);
@@ -333,12 +364,66 @@
     void s.mode;
     s.resetLocks();
   });
-  async function fullscreen() {
+  let zoom = $state('1');
+  let full = $state(false);
+  let exitButton = $state<HTMLButtonElement | null>(null);
+  let fullButton = $state<HTMLButtonElement | null>(null);
+  let changing = false;
+  let owned = false;
+  let mounted = false;
+  onMount(() => {
+    mounted = true;
+    const root = document.documentElement;
+    const attribute = 'data-window-fullscreen';
+    const sync = () => {
+      full = root.hasAttribute(attribute) || document.fullscreenElement === root;
+      if (!full) {
+        owned = false;
+        if (document.activeElement === exitButton) void tick().then(() => fullButton?.focus());
+      }
+    };
+    const observer = new MutationObserver(sync);
+    observer.observe(root, { attributeFilter: [attribute] });
+    document.addEventListener('fullscreenchange', sync);
+    sync();
+    return () => {
+      mounted = false;
+      observer.disconnect();
+      document.removeEventListener('fullscreenchange', sync);
+      if (owned) void leaveFullscreen();
+    };
+  });
+  async function leaveFullscreen() {
     try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await document.documentElement.requestFullscreen();
+      if (document.fullscreenElement === document.documentElement) await document.exitFullscreen();
+      else await s.bridge?.fullscreen?.('exit');
+    } catch {
+      if (mounted) s.problem = 'Unable to exit fullscreen. Try F11.';
+    }
+  }
+  async function fullscreen() {
+    if (changing) return;
+    changing = true;
+    try {
+      if (full) {
+        await leaveFullscreen();
+        await tick();
+        fullButton?.focus();
+        fullButton?.scrollIntoView({ block: 'nearest' });
+      } else {
+        if (s.bridge?.fullscreen) owned = await s.bridge.fullscreen('toggle');
+        else {
+          await document.documentElement.requestFullscreen();
+          owned = true;
+        }
+        if (!mounted && owned) await leaveFullscreen();
+        await tick();
+        exitButton?.focus({ preventScroll: true });
+      }
     } catch {
       s.problem = 'Fullscreen is unavailable in this window.';
+    } finally {
+      changing = false;
     }
   }
 </script>
@@ -350,6 +435,11 @@
   returnFocus={() => helpButton}
 >
   <Layout kind="inset">
+    <strong>Fullscreen</strong>
+    <Note>
+      Press F11 or Alt+Enter to toggle fullscreen. Use Exit fullscreen or Escape to return. Ctrl+Z
+      undoes an edit and Ctrl+Y redoes it.
+    </Note>
     <strong>Layers</strong>
     <Note>
       In Edit, right-click a lazer layer or its preview outline. With either focused, press
@@ -445,6 +535,21 @@
 </Modal>
 
 <svelte:window onkeydown={menuKey} />
+
+{#if full}
+  <Layout kind="sticky-actions">
+    <Note>{s.ratio} · {editor ? 'Edit' : previewLabel}</Note>
+    <Button
+      size="sm"
+      variant="outline"
+      bind:ref={exitButton}
+      onclick={fullscreen}
+      aria-keyshortcuts="Escape F11 Alt+Enter"
+    >
+      Exit fullscreen
+    </Button>
+  </Layout>
+{/if}
 
 <Layout kind="strip">
   <Select
@@ -546,7 +651,17 @@
   <Layout kind="actions">
     <Button variant="outline" size="sm" bind:ref={helpButton} onclick={() => (help = true)}>
       Help
-    </Button><Button size="sm" variant="outline" onclick={fullscreen}>Fullscreen</Button>
+    </Button>{#if !full}
+      <Button
+        size="sm"
+        variant="outline"
+        bind:ref={fullButton}
+        onclick={fullscreen}
+        aria-keyshortcuts="F11 Alt+Enter"
+      >
+        Fullscreen
+      </Button>
+    {/if}
     <Layout kind="group">
       {#each [['edit', 'Edit'], ['play', 'Preview'], ['compare', 'Compare'], ['wipe', 'Split wipe']] as option (option[0])}
         <Button
@@ -687,7 +802,19 @@
           </strong>
         </Layout>
         <Layout kind="row">
-          <Note>{busy ? 'Preparing assets…' : s.ratio + ' · Fit'}</Note>
+          {#if editor}
+            <Select
+              compact
+              label="Preview zoom"
+              options={[
+                { label: 'Fit', value: '1' },
+                { label: '150%', value: '1.5' },
+                { label: '200%', value: '2' },
+              ]}
+              bind:value={zoom}
+            />
+          {/if}
+          <Note>{busy ? 'Preparing assets…' : s.ratio}</Note>
           {#if editor && !properties}<Button
               size="sm"
               variant="outline"
@@ -739,9 +866,19 @@
             {ratio}
             bind:canvas
             {points}
+            zoom={editor ? Number(zoom) : 1}
             select={(id) => {
               s.layerId = id;
-              rows.get(id)?.scrollIntoView({ block: 'nearest' });
+              // Scroll only the layer list. On narrow screens it sits below the canvas.
+              const row = rows.get(id);
+              const list = row?.parentElement;
+              if (row && list) {
+                const bounds = row.getBoundingClientRect(),
+                  viewport = list.getBoundingClientRect();
+                if (bounds.top < viewport.top) list.scrollTop += bounds.top - viewport.top;
+                else if (bounds.bottom > viewport.bottom)
+                  list.scrollTop += bounds.bottom - viewport.bottom;
+              }
             }}
             actions={editor && !stable ? openActions : undefined}
             inspect={inspectLayer}

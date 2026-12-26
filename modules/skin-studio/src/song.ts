@@ -344,7 +344,7 @@ export class SongScene {
       e.ctrlKey ||
       e.metaKey ||
       e.altKey ||
-      document.querySelector('[role="dialog"]') ||
+      document.querySelector('[role="dialog"]:not([data-state="closed"])') ||
       (e.target instanceof Element &&
         e.target.closest('select,input,textarea,[contenteditable=true]'))
     )

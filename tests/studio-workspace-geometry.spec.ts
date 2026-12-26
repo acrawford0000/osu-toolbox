@@ -3,6 +3,7 @@ import type { Skin } from '../modules/replay-viewer/src/model.ts';
 import { encodeSkinText } from '../modules/skin-studio/src/layout-text.ts';
 import { addLayer, changeLayer, layers, newLazer } from '../modules/skin-studio/src/layout.ts';
 import {
+  previewBounds,
   movePatch,
   resizePatch,
   scenePlacements,
@@ -75,6 +76,12 @@ test('nested layer transforms keep movement in parent space', () => {
   const child = scenePlacements(nodes, 16 / 9, 'song-select', 0, emptySkin)[1]!;
   expect(child.anchor[0]).toBeCloseTo(80 * unit);
   expect(child.anchor[1]).toBeCloseTo(40 + 370 * unit);
+  const point = previewBounds(child, 16 / 9);
+  expect(point.matrix[1]).toBeCloseTo(2 * unit);
+  expect(point.matrix[2]).toBeCloseTo(-2 * unit);
+  expect(movePatch(child, 1, 0).y).toBeCloseTo(-1 / (2 * unit), 4);
+  // Centre origin moves both edges, doubling the width delta.
+  expect(resizePatch(child, 0, 1).width).toBeCloseTo(64 + 1 / unit, 4);
   expect(movePatch(child, -6 * unit, 20 * unit)).toEqual({ x: 20, y: 3 });
   expect(resizePatch(child, -20 * unit, 32 * unit)).toEqual({ width: 96, height: 50 });
 });
