@@ -2,6 +2,7 @@
   let text = $state('[General]');
   let fraction = $state(0.5);
   import {
+    Scoreboard,
     ContextAction,
     PreviewFrame,
     TextEditor,
@@ -160,3 +161,18 @@
   </Layout>
   <TextEditor label="Source text" bind:value={text} />
 </Layout>
+
+<Scoreboard
+  board={{
+    teams: [
+      { id: 0, name: 'North', points: 1, total: '520,400' },
+      { id: 1, name: 'South', points: 0, total: '418,900' },
+    ],
+    phase: 'Live',
+    next: 'Map 2',
+    best: '3',
+    target: 2,
+    detail: 'Map 1 · North won',
+    layout: 'Horizontal',
+  }}
+/>

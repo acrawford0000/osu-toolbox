@@ -30,7 +30,7 @@
 </script>
 
 <div class="grid gap-2 min-w-0">
-  <label for={id} class={compact ? 'sr-only' : 'text-sm font-medium'}>{label}</label>
+  <label for={id} class={compact ? 'sr-only' : 'text-sm font-medium wrap-anywhere'}>{label}</label>
   <div class="relative min-w-0">
     {#if type === 'search'}
       <span

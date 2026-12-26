@@ -17,6 +17,7 @@ import { workDir } from './work-files.mjs';
 
 export const hosts = {
   toolbox: 4420,
+  'tournament-client': 4434,
   showcase: 4421,
   'score-explorer': 4422,
   chart: 4423,

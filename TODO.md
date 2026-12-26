@@ -149,7 +149,8 @@ Checked items have working code or a recorded review. Update this list when a ca
 ## Planned apps
 
 - [ ] **Lyrics to Storyboard Generator** — Turn timed lyrics into an osu! storyboard.
-- [ ] **Tournament Client** — Keep live matches responsive with customizable layouts, scoreboards, and overlays. Explore hot reloading so theme edits appear immediately without interrupting a match.
+- [x] **[Tournament Client](docs/tournament-client.md)** — Record offline series, correct results and show a live scoreboard with saved layouts and immediate palette changes.
+- [ ] Tournament Client follow-up — Evaluate confirmed warmups and local results export. Verify native capture on shipping platforms before release.
 
 - [x] **Beatmap Explorer** — Browse installed difficulties on the full map with an on-demand inspector. Includes unplayed and untagged maps. [Design and Windows measurements](docs/beatmap-explorer.md).
 - [x] Show revision-specific map settings and lazer no-mod SS PP on demand in [difficulty details](docs/beatmap-catalog.md#using-it-from-another-app).

@@ -30,6 +30,7 @@ fn root(home: &Path, development: bool) -> PathBuf {
                         | "dev.acrawford.osu-toolbox.collection-manager"
                         | "dev.acrawford.osu-toolbox.replay-manager"
                         | "dev.acrawford.osu-toolbox.replay-viewer"
+                        | "dev.acrawford.osu-toolbox.tournament-client"
                         | "dev.acrawford.osu-toolbox.skin-studio"
                         | "dev.acrawford.osu-toolbox.medal-browser"
                         | "dev.acrawford.osu-toolbox.score-downloader"
@@ -89,6 +90,7 @@ mod tests {
             "dev.acrawford.osu-toolbox.collection-manager",
             "dev.acrawford.osu-toolbox.replay-manager",
             "dev.acrawford.osu-toolbox.replay-viewer",
+            "dev.acrawford.osu-toolbox.tournament-client",
             "dev.acrawford.osu-toolbox.skin-studio",
             "dev.acrawford.osu-toolbox.medal-browser",
             "dev.acrawford.osu-toolbox.score-downloader",

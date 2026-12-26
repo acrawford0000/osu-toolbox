@@ -22,6 +22,7 @@
     "@osu-toolbox/module-beatmap-auditor": "workspace:*",
     "@osu-toolbox/module-beatmap-explorer": "workspace:*",
     "@osu-toolbox/module-collection-manager": "workspace:*",
+    "@osu-toolbox/module-tournament-client": "workspace:*",
     "@osu-toolbox/module-medal-browser": "workspace:*",
     "@osu-toolbox/module-score-downloader": "workspace:*",
     "@osu-toolbox/module-replay-manager": "workspace:*"

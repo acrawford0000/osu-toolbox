@@ -2,6 +2,19 @@ import { defaultShortcuts, type HomeApp } from '@osu-toolbox/ui';
 
 export const apps: (HomeApp & { summary: string; carouselOrder: number })[] = [
   {
+    summary: 'Run a match and show a live scoreboard.',
+    title: 'Tournament Client',
+    icon: 'Trophy',
+    illustration: 'chart',
+    description:
+      'Record map scores, manage a best-of series and open a separate scoreboard for your stream.',
+    href: '#tournament-client',
+    id: 'tournament-client',
+    carouselOrder: 88,
+    caption: 'Run a live match',
+    group: 'Create',
+  },
+  {
     summary: 'Find near misses and compare personal bests.',
     title: 'Score Explorer',
     icon: 'ChartNoAxesCombined',

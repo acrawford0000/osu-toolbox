@@ -1,0 +1,22 @@
+{
+  "name": "@osu-toolbox/tournament-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 1434 --strictPort",
+    "build": "vite build",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@osu-toolbox/score-bridge": "workspace:*",
+    "@osu-toolbox/ui": "workspace:*",
+    "svelte": "catalog:",
+    "@osu-toolbox/module-tournament-client": "workspace:*",
+    "@osu-toolbox/api-bridge": "workspace:*"
+  },
+  "devDependencies": {
+    "vite": "catalog:",
+    "@tauri-apps/cli": "2.13.1"
+  }
+}

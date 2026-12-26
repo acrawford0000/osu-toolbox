@@ -2,6 +2,7 @@
   import UpdateHost from '@osu-toolbox/api-bridge/update-host';
   import BeatmapAuditor from '@osu-toolbox/module-beatmap-auditor';
   import { auditor } from '@osu-toolbox/score-bridge';
+  import TournamentClient from '@osu-toolbox/module-tournament-client';
   import MedalBrowser from '@osu-toolbox/module-medal-browser';
   import ScoreDownloader from '@osu-toolbox/module-score-downloader';
   import { downloader, startScoreUpdates } from '@osu-toolbox/score-bridge';
@@ -246,6 +247,11 @@
     {/await}
   {/if}
   <BeatmapAuditor {auditor} visible={hash === '#beatmap-auditor'} backToToolbox="#tools" />
+  <TournamentClient
+    popout={viewer.popout}
+    visible={hash === '#tournament-client'}
+    backToToolbox="#tools"
+  />
   <MedalBrowser {openNearby} visible={hash === '#medal-browser'} backToToolbox="#tools" />
   <ScoreDownloader
     {downloader}
