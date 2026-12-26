@@ -6,6 +6,18 @@ const input = (page: Page, name: string) => page.getByRole('textbox', { name, ex
 for (const embedded of [true, false]) {
   const host = embedded ? 'Toolbox' : 'Standalone';
   const url = 'http://127.0.0.1:' + (embedded ? toolbox + '/#tournament-client' : standalone + '/');
+  test(host + ' restores a match draft across Settings history', async ({ page }) => {
+    await page.goto(url);
+    const team = input(page, 'Left team');
+    await team.fill('Northwind');
+    await button(page, 'Settings').click();
+    await page.goBack();
+    await expect(team).toHaveValue('Northwind');
+    await page.goForward();
+    await expect(button(page, 'Settings')).toHaveAttribute('aria-current', 'page');
+    await page.goBack();
+    await expect(team).toHaveValue('Northwind');
+  });
   test(
     host + ' runs a local series and keeps the capture window in sync',
     async ({ page, context }) => {

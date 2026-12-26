@@ -163,6 +163,58 @@ async function install(
   );
 }
 for (const host of ['standalone', 'toolbox']) {
+  test(
+    host + ' preserves a scrolled selection through Downloads and Replay Viewer',
+    async ({ page }) => {
+      await install(page);
+      await page.setViewportSize({ width: 1360, height: 850 });
+      await page.goto(host === 'standalone' ? 'http://127.0.0.1:4427' : 'http://127.0.0.1:4420');
+      const query = page.getByRole('searchbox', { name: 'Find an app or task' });
+      if (host === 'toolbox') {
+        await page.getByRole('link', { name: 'Open Replay Viewer' }).click();
+        await page.getByRole('button', { name: 'Skins', exact: true }).click();
+        await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+        await query.fill('downloader');
+        await page.getByRole('link', { name: 'Open Score Downloader' }).click();
+      }
+      const player = page.getByRole('searchbox', { name: 'Player name' });
+      await player.fill('NoriSky');
+      await player.press('Enter');
+      const button = (name: string) => page.getByRole('button', { name, exact: true });
+      const row = button('Details for Track 19');
+      const checked = page.getByRole('checkbox', { name: '#19', exact: true });
+      await checked.check();
+      await row.click();
+      const offset = () => row.evaluate((el) => el.closest('article')!.parentElement!.scrollTop);
+      const top = await offset();
+      expect(top).toBeGreaterThan(0);
+      await button('Downloads').click();
+      await page.goBack();
+      await expect(row).toHaveAttribute('aria-pressed', 'true');
+      await expect(checked).toBeChecked();
+      await expect.poll(offset).toBe(top);
+      await button('View replay').click();
+      await expect(page.getByRole('slider', { name: 'Replay position' })).toBeVisible();
+      await page.goBack();
+      await expect(row).toBeFocused();
+      await expect.poll(offset).toBe(top);
+      await expect(player).toHaveValue('NoriSky');
+      await page.goForward();
+      await button('Skins').click();
+      await button('Back to scores').click();
+      await expect(row).toHaveAttribute('aria-pressed', 'true');
+      await page.goForward();
+      await expect(button('Back to scores')).toBeVisible();
+      if (host === 'toolbox') {
+        await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+        await expect(query).toHaveValue('downloader');
+        await expect(page.locator('[data-app-preview]')).toHaveAttribute(
+          'data-app-preview',
+          'score-downloader',
+        );
+      }
+    },
+  );
   test(host + ' downloads, retains selection and opens a score by URL', async ({ page }) => {
     await install(page);
     const errors: string[] = [];

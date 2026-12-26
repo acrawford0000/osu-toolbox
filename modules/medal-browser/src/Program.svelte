@@ -14,6 +14,7 @@
     RailGroup,
     RailItem,
     SearchField,
+    screenHistory,
     Select,
     StateView,
   } from '@osu-toolbox/ui';
@@ -31,6 +32,14 @@
   }: { visible?: boolean; backToToolbox?: string; openNearby?: OpenNearby } = $props();
   const key = 'medal-browser.view.v1';
   let settings = $state(false);
+  const pop = screenHistory({
+    active: () => visible,
+    read: () => ({ page: settings ? 'settings' : 'medals' }),
+    restore: (entry) => {
+      focusUsername = false;
+      settings = entry.page === 'settings';
+    },
+  });
   let gallery = $state(false);
   let preferenceError = $state(false);
   let selected = $state<number | null>(null);
@@ -256,7 +265,7 @@
     await tick();
     // The selected row can belong to a different page until the saved player filter is restored.
     if (document.activeElement === document.body || document.activeElement?.id === 'main') {
-      (document.getElementById('medal-' + selected) ?? search)?.focus();
+      (document.getElementById('medal-' + selected) ?? search)?.focus({ preventScroll: true });
     }
   }
   $effect(() => {
@@ -301,6 +310,7 @@
 </script>
 
 <svelte:window
+  onpopstate={pop}
   onfocus={() => {
     if (visible && !settings) void activate();
   }}

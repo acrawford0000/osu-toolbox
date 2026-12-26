@@ -65,8 +65,8 @@
         page,
         size,
         selected,
-        y: s.screen === 'browse' ? y : 0,
-        focus: s.screen === 'browse' ? focus : '',
+        y,
+        focus,
       };
     };
   });
@@ -116,6 +116,7 @@
       back = undefined;
       void tick().then(() =>
         requestAnimationFrame(() => {
+          if (!visible || s.screen !== 'browse') return;
           (target.id === 'search' ? searchInput : document.getElementById(target.id))?.focus({
             preventScroll: true,
           });
@@ -203,8 +204,8 @@
           map.difficulty +
           '. Undo to restore the previous revision.'
         : map.title + ' added to ' + d.version.name + '.';
-      if (row) focusEditor();
-      window.scrollTo(0, 0);
+      if (visible && row) focusEditor();
+      if (visible) window.scrollTo(0, 0);
     });
   }
 </script>

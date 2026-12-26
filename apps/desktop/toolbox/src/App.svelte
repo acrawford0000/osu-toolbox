@@ -26,7 +26,7 @@
   import { chart } from '@osu-toolbox/chart-bridge';
   import ReplayManager from '@osu-toolbox/module-replay-manager';
   import { replayManager, selectedRecording } from '@osu-toolbox/score-bridge';
-  import ReplayViewer from '@osu-toolbox/module-replay-viewer';
+  import ReplayViewer, { returnFromViewer } from '@osu-toolbox/module-replay-viewer';
   const loadStudio = () => import('@osu-toolbox/module-skin-studio');
   import type { InstalledSkin } from '@osu-toolbox/module-replay-viewer/desktop';
   import {
@@ -100,7 +100,7 @@
   let home = $state(readHome());
   let saved = $state(true);
   let query = $state('');
-  let selection = $state('replay-viewer');
+  let selection = $state(apps.find((app) => app.href === initial)?.id ?? 'replay-viewer');
   let favoritesOnly = $state(false);
   let alphabetical = $state(false);
   let collapsed = $state<string[]>([]);
@@ -110,6 +110,27 @@
     home = { ...home, ...change };
     saved = saveHome(home);
   }
+
+  // Hash changes create visits. Keep the exact launcher and scroll offset for
+  // Back/Forward separately from each app's latest session on explicit reopen.
+  function launcher() {
+    return { query, selection, favoritesOnly, alphabetical, collapsed: [...collapsed] };
+  }
+  const visits = new WeakMap<
+    NavigationHistoryEntry,
+    {
+      top: number;
+      home?: ReturnType<typeof launcher>;
+    }
+  >();
+  onMount(() => {
+    function leaving({ from }: NavigationCurrentEntryChangeEvent) {
+      if (currentRoute() === hash || !from.url || new URL(from.url).hash !== hash) return;
+      visits.set(from, { top: window.scrollY, home: hash === '#tools' ? launcher() : undefined });
+    }
+    window.navigation?.addEventListener('currententrychange', leaving);
+    return () => window.navigation?.removeEventListener('currententrychange', leaving);
+  });
 
   let navigation: AbortController | undefined;
   async function navigate() {
@@ -123,12 +144,8 @@
       await swap();
       return;
     }
-    if (selection !== app.id) {
+    if (!returning && selection !== app.id) {
       selection = app.id;
-      if (returning) {
-        query = '';
-        favoritesOnly = favoritesOnly && home.favorites.includes(app.id);
-      }
       await tick();
     }
     if (signal.aborted) return;
@@ -137,12 +154,17 @@
 
   async function swap() {
     positions[hash] = window.scrollY;
+    const entry = window.navigation?.currentEntry;
+    const visit = entry && visits.get(entry);
     hash = currentRoute();
+    if (hash === '#tools' && visit?.home) {
+      ({ query, selection, favoritesOnly, alphabetical, collapsed } = visit.home);
+    }
     if (hash !== '#score-explorer') nearby = undefined;
     if (hash === '#skin-studio') studioModule ??= loadStudio();
     await tick();
     document.getElementById('main')?.focus({ preventScroll: true });
-    window.scrollTo(0, nearby ? 0 : (positions[hash] ?? 0));
+    window.scrollTo(0, visit?.top ?? (nearby ? 0 : (positions[hash] ?? 0)));
   }
 </script>
 
@@ -277,19 +299,16 @@
   />
   <ReplayViewer
     returnToManager={watch && 'recording' in watch
-      ? () => {
-          location.hash = '#replay-manager';
-        }
+      ? () => returnFromViewer('#replay-manager')
       : undefined}
     returnToCollections={watch && 'revision' in watch
-      ? () => {
-          location.hash = '#collection-manager';
-        }
+      ? () => returnFromViewer('#collection-manager')
       : undefined}
-    returnToScores={watch && 'url' in watch && watch.url
-      ? () => {
-          location.hash = '#score-downloader';
-        }
+    returnToScores={watch && 'id' in watch
+      ? () =>
+          returnFromViewer(
+            watch && 'url' in watch && watch.url ? '#score-downloader' : '#score-explorer',
+          )
       : undefined}
     {editSkin}
     {viewer}

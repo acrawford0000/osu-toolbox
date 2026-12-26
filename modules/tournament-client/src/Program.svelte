@@ -49,7 +49,7 @@
     popout?: (id: string, session: string) => Promise<void>;
   } = $props();
   let settings = $state(false);
-  screenHistory({
+  const pop = screenHistory({
     active: () => visible,
     read: () => ({ page: settings ? 'settings' : 'match' }),
     restore: (s) => (settings = s.page === 'settings'),
@@ -248,7 +248,7 @@
   }
 </script>
 
-<svelte:window bind:innerWidth={width} />
+<svelte:window onpopstate={pop} bind:innerWidth={width} />
 {#snippet rail()}
   <RailGroup label="Workspace">
     <RailItem icon="Trophy" current={!settings} onclick={() => navigate(false)}>Match</RailItem>

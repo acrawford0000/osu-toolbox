@@ -12,6 +12,7 @@
     RailGroup,
     RailItem,
     StateView,
+    screenHistory,
   } from '@osu-toolbox/ui';
   import GlobalSettings from '@osu-toolbox/api-bridge/global';
   import type { Manager } from './desktop';
@@ -30,7 +31,32 @@
     backToToolbox?: string;
     preview?: (revision: string) => void;
   } = $props();
-  const s = untrack(() => (manager ? new Session(manager) : undefined));
+  const s = untrack(() => (manager ? new Session(manager, () => visible) : undefined));
+  let launched = $state(false);
+  const pop = screenHistory({
+    active: () => visible && launched,
+    read: () => ({
+      page: s?.screen ?? 'sources',
+      copy: s?.draft?.version.id,
+      replacing: s?.screen === 'browse' ? s.replacing : undefined,
+    }),
+    restore: ({ page, copy, replacing }) => {
+      if (!s || s.busy) return;
+      // Never resurrect a discarded copy or apply an old replacement to a different draft.
+      if (page !== 'settings' && page !== 'sources' && copy !== s.draft?.version.id) {
+        s.screen = 'sources';
+        return;
+      }
+      if (page === 'browse') {
+        if (!s.draft || (replacing && s.draft.rows[s.draft.current] !== replacing)) {
+          s.screen = s.draft ? 'editor' : 'sources';
+          return;
+        }
+        s.replacing = replacing;
+      }
+      s.screen = page;
+    },
+  });
   let failure = $state<HTMLButtonElement | null>(null);
   $effect(() => {
     if (visible && s?.error && failure) {
@@ -51,12 +77,13 @@
       if (returning) refresh();
       if (!s.start) {
         s.start = true;
-        void s.launch();
+        void s.launch().then(() => (launched = true));
       } else if (returning && s.screen !== 'browse') {
         const restoreFocus = focused,
           restoreScroll = scroll;
         void tick().then(() =>
           requestAnimationFrame(() => {
+            if (!visible || s.screen === 'browse') return;
             (document.getElementById(restoreFocus) ?? document.getElementById('main'))?.focus({
               preventScroll: true,
             });
@@ -95,7 +122,7 @@
   }
 </script>
 
-<svelte:window onbeforeunload={warn} />
+<svelte:window onpopstate={pop} onbeforeunload={warn} />
 {#snippet rail()}
   {#if s}
     <RailGroup label="Toolbox copies">

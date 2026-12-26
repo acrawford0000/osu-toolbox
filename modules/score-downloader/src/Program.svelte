@@ -14,6 +14,7 @@
     LabelValue,
     Note,
     SplitCollection,
+    screenHistory,
     MediaRow,
     MediaCover,
     Panel,
@@ -78,7 +79,12 @@
   let rating = $state.raw<{ id: string; value: PlayRating }>();
   let focusId = '';
   let returnId = '';
-  let listTop = 0;
+  const positions = { main: 0, side: 0 };
+  const pop = screenHistory({
+    active: () => visible,
+    read: () => ({ page: screen }),
+    restore: (entry) => (screen = entry.page),
+  });
   let queryInput = $state<HTMLInputElement | null>(null);
   const queue = new Downloads();
   const size = 25;
@@ -124,6 +130,7 @@
     const run = ++generation;
     if (!retry) {
       if (name.toLowerCase() !== searched.toLowerCase()) selected = {};
+      positions.main = positions.side = 0;
       searched = name;
       scores = [];
       current = undefined;
@@ -177,6 +184,7 @@
     if (searched) void load(searched);
   }
   async function inspect(score: Score) {
+    positions.side = 0;
     current = score;
     focusId = 'inspect-' + score.id;
     await tick();
@@ -184,7 +192,6 @@
   }
   function watch(score: Score) {
     returnId = 'inspect-' + score.id;
-    listTop = document.getElementById(returnId)?.closest('article')?.parentElement?.scrollTop ?? 0;
     watchReplay(score.id);
   }
   $effect(() => {
@@ -193,10 +200,8 @@
       const id = returnId;
       returnId = '';
       void tick().then(() => {
-        const el = document.getElementById(id);
-        const list = el?.closest('article')?.parentElement;
-        if (list) list.scrollTop = listTop;
-        el?.focus({ preventScroll: true });
+        if (visible && screen === 'scores')
+          document.getElementById(id)?.focus({ preventScroll: true });
       });
     } else if (!searched) void tick().then(() => queryInput?.focus());
   });
@@ -307,7 +312,7 @@
   }
 </script>
 
-<svelte:window onkeydown={keys} />
+<svelte:window onpopstate={pop} onkeydown={keys} />
 {#snippet rail()}
   <RailGroup label="Workspace">
     <RailItem icon="UserRound" current={screen === 'scores'} onclick={() => navigate('scores')}>
@@ -566,6 +571,7 @@
       {#if scores.length}
         <SplitCollection
           inset
+          {positions}
           label="Player results"
           sideLabel="Score details"
           resetKey={String(page) + searched + mode + category}
@@ -608,6 +614,7 @@
               total={scores.length}
               noun="scores"
               change={async (n) => {
+                positions.main = positions.side = 0;
                 page = n;
                 current = scores[n * size];
                 await tick();

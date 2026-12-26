@@ -11,9 +11,11 @@ The carousel is the default. Under **Global Settings → Home layout** choose on
 - **Compact cards** shows descriptions and individual Open links in a grid.
 - **Four shortcuts** starts with Score Explorer, Replay Viewer, Skin Studio and Mapset Verifier. Select **Edit shortcuts** to choose one to four apps. Number keys 1–4 open the corresponding shortcuts. The other apps appear below in alphabetical order.
 
-The layout, favorites and shortcuts are stored on this device. If local storage is unavailable, changes apply for the current window. Back to Toolbox restores the launcher without clearing an open app’s session.
+The layout, favorites and shortcuts are stored on this device. If local storage is unavailable, changes apply for the current window. Back to Toolbox restores the launcher without clearing an open app’s session. Opening a replay from a filtered app keeps the original launcher search and selection. Back and Forward revisit individual launcher searches and scroll positions in the current window. Reopening an app from Home continues its latest session.
 
 ## Global Settings
+
+An unfinished default username stays in this window when you switch apps. On return, Settings checks for changes to the saved name before you can save your edit. Closing or reloading the window discards the draft.
 
 Open **Global Settings → Performance** and select **Show performance overlay**. Use **Customize overlay** to choose metrics and placement. To measure a session, choose a duration, select **Start recording**, use the app and return to Performance to inspect the capture. In Score Explorer, open **Library & settings**.
 
