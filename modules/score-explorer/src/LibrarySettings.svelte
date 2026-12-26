@@ -26,8 +26,9 @@
       <Icon name="ArrowLeft" />Back to scores
     </Button>{/snippet}
 </PageHeader>
+<PerformanceSettings />
 {#if session.desktop}
-  <Layout kind="grid">
+  <Layout kind="duo">
     <Installations
       busy={disabled}
       scan={session.choices.length ? undefined : (mode) => session.scan(mode)}
@@ -35,7 +36,7 @@
         ? undefined
         : () => session.scan('file')}
     />
-    <Panel title="Score library" icon="Disc3">
+    <Panel compact title="Score library" icon="Disc3">
       <Note>
         Your library is a local index of scores shared by Score Explorer and Toolbox. Linked stable
         and lazer copies of the same play appear once. Closing the library keeps your scores and
@@ -85,4 +86,3 @@
 {/if}
 <AppUpdates settings />
 <ApiSettings />
-<PerformanceSettings />

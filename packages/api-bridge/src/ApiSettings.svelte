@@ -132,99 +132,101 @@
   />
 {/snippet}
 
-{#if api}<UsernameSettings {focusUsername} />{/if}
+<Layout kind={api ? 'duo' : 'stack'}>
+  {#if api}<UsernameSettings {focusUsername} />{/if}
 
-<Panel title="osu! API connection" icon="KeyRound">
-  {#snippet action()}
-    {#if connection}
-      <Badge variant={connection.connected ? 'success' : 'secondary'}>
-        {connection.connected
-          ? 'Connected'
-          : connection.enabled
-            ? 'Enabled'
-            : connection.saved
-              ? 'Disconnected'
-              : 'Not set up'}
-      </Badge>
-    {/if}
-  {/snippet}
-  <Note>
-    Toolbox and standalone programs share one optional osu! OAuth client in secure storage. Local
-    scores work offline.
-  </Note>
-  {#if !api}
-    <Note>Open the desktop app to manage this connection.</Note>
-  {:else}
-    {#if connection}
-      <form
-        autocomplete="off"
-        onsubmit={(event) => {
-          event.preventDefault();
-          void run('connect');
-        }}
-      >
-        <Layout>
-          <Layout kind="grid">
-            <Field
-              label="Client ID"
-              bind:ref={idField}
-              bind:value={clientId}
-              disabled={busy && pending !== 'status'}
-              error={submitted && invalidId ? 'Enter a positive numeric client ID.' : undefined}
-            />
-            <Field
-              label="Client secret"
-              type="password"
-              bind:ref={secretField}
-              bind:value={secret}
-              disabled={busy && pending !== 'status'}
-              placeholder={savedId ? 'Leave blank to use the saved secret' : undefined}
-              error={submitted && missingSecret
-                ? 'Enter the secret for this client ID.'
-                : undefined}
-            />
-          </Layout>
-          {#if connection.saved}
-            <Note>
-              Saved client {connection.clientId}. Changing or disconnecting it affects all Toolbox
-              programs. Leave the secret blank to reuse it with the same client ID.
-            </Note>
-          {/if}
-          <Layout kind="between">
-            <Layout kind="row">
-              <Button type="submit" disabled={busy}>
-                {pending === 'connect' ? 'Connecting…' : submitLabel}
-              </Button>
-              <Button variant="outline" disabled={busy} onclick={() => run('register')}>
-                Register app <Icon name="ExternalLink" size={14} />
-              </Button>
+  <Panel compact title="osu! API connection" icon="KeyRound">
+    {#snippet action()}
+      {#if connection}
+        <Badge variant={connection.connected ? 'success' : 'secondary'}>
+          {connection.connected
+            ? 'Connected'
+            : connection.enabled
+              ? 'Enabled'
+              : connection.saved
+                ? 'Disconnected'
+                : 'Not set up'}
+        </Badge>
+      {/if}
+    {/snippet}
+    <Note>
+      Toolbox and standalone programs share one optional osu! OAuth client in secure storage. Local
+      scores work offline.
+    </Note>
+    {#if !api}
+      <Note>Open the desktop app to manage this connection.</Note>
+    {:else}
+      {#if connection}
+        <form
+          autocomplete="off"
+          onsubmit={(event) => {
+            event.preventDefault();
+            void run('connect');
+          }}
+        >
+          <Layout>
+            <Layout kind="grid">
+              <Field
+                label="Client ID"
+                bind:ref={idField}
+                bind:value={clientId}
+                disabled={busy && pending !== 'status'}
+                error={submitted && invalidId ? 'Enter a positive numeric client ID.' : undefined}
+              />
+              <Field
+                label="Client secret"
+                type="password"
+                bind:ref={secretField}
+                bind:value={secret}
+                disabled={busy && pending !== 'status'}
+                placeholder={savedId ? 'Leave blank to use the saved secret' : undefined}
+                error={submitted && missingSecret
+                  ? 'Enter the secret for this client ID.'
+                  : undefined}
+              />
             </Layout>
             {#if connection.saved}
-              <Layout kind="row">
-                {#if connection.enabled}
-                  <Button variant="outline" disabled={busy} onclick={() => run('disconnect')}>
-                    Disconnect
-                  </Button>
-                {/if}
-                {@render forget()}
-              </Layout>
+              <Note>
+                Saved client {connection.clientId}. Changing or disconnecting it affects all Toolbox
+                programs. Leave the secret blank to reuse it with the same client ID.
+              </Note>
             {/if}
+            <Layout kind="between">
+              <Layout kind="row">
+                <Button type="submit" disabled={busy}>
+                  {pending === 'connect' ? 'Connecting…' : submitLabel}
+                </Button>
+                <Button variant="outline" disabled={busy} onclick={() => run('register')}>
+                  Register app <Icon name="ExternalLink" size={14} />
+                </Button>
+              </Layout>
+              {#if connection.saved}
+                <Layout kind="row">
+                  {#if connection.enabled}
+                    <Button variant="outline" disabled={busy} onclick={() => run('disconnect')}>
+                      Disconnect
+                    </Button>
+                  {/if}
+                  {@render forget()}
+                </Layout>
+              {/if}
+            </Layout>
           </Layout>
+        </form>
+      {/if}
+      {#if error}
+        <div role="alert"><Note>{error}</Note></div>
+      {:else if notice || (busy && (!connection || pending !== 'status'))}
+        <Note live>
+          {pending === 'status' ? 'Checking saved connection…' : pending ? 'Working…' : notice}
+        </Note>
+      {/if}
+      {#if !connection && error}
+        <Layout kind="row">
+          <Button variant="outline" disabled={busy} onclick={refresh}>Try again</Button>
+          {@render forget()}
         </Layout>
-      </form>
+      {/if}
     {/if}
-    {#if error}
-      <div role="alert"><Note>{error}</Note></div>
-    {:else if notice || (busy && (!connection || pending !== 'status'))}
-      <Note live>
-        {pending === 'status' ? 'Checking saved connection…' : pending ? 'Working…' : notice}
-      </Note>
-    {/if}
-    {#if !connection && error}
-      <Layout kind="row">
-        <Button variant="outline" disabled={busy} onclick={refresh}>Try again</Button>
-        {@render forget()}
-      </Layout>
-    {/if}
-  {/if}
-</Panel>
+  </Panel>
+</Layout>

@@ -104,7 +104,7 @@
   }
 </script>
 
-<Panel title="Performance" icon="ChartLine">
+<Panel compact title="Performance" icon="ChartLine">
   <Layout kind="between">
     <Checkbox
       label="Show performance overlay"

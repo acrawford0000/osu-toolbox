@@ -89,7 +89,7 @@
 
 <svelte:window onfocus={refresh} />
 
-<Panel title="Default player" icon="UserRound">
+<Panel compact title="Default player" icon="UserRound">
   <Note>
     Optional and shared across apps on this device. Saving won’t look up or link an account.
   </Note>

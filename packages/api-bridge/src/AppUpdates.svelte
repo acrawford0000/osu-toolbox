@@ -28,7 +28,7 @@
   <Panel
     title={settings ? 'App updates' : u.notice ? 'Automatic updates' : 'App update'}
     icon="RefreshCw"
-    compact={!settings}
+    compact
   >
     {#snippet action()}
       {#if settings}
