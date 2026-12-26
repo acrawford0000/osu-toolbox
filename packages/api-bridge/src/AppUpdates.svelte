@@ -53,7 +53,7 @@
         </LabelValue>
       {/if}
       {#if u.enabled}
-        <Layout kind="field-action">
+        <Layout kind="stackable-field-action">
           <Select
             label="Update mode"
             options={modes}

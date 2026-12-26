@@ -18,6 +18,7 @@
   let submitted = $state(false);
 
   let busy = $derived(!!pending);
+  let fieldsDisabled = $derived(!connection || (busy && pending !== 'status'));
   let savedId = $derived(connection?.saved && connection.clientId === clientId.trim());
   let reuse = $derived(savedId && !secret.trim());
   let invalidId = $derived(!/^\d{1,20}$/.test(clientId.trim()) || Number(clientId) === 0);
@@ -132,10 +133,10 @@
   />
 {/snippet}
 
-<Layout kind={api ? 'duo' : 'stack'}>
+<Layout kind="frame">
   {#if api}<UsernameSettings {focusUsername} />{/if}
 
-  <Panel compact title="osu! API connection" icon="KeyRound">
+  <Panel compact joined title="osu! API connection" icon="KeyRound">
     {#snippet action()}
       {#if connection}
         <Badge variant={connection.connected ? 'success' : 'secondary'}>
@@ -156,7 +157,8 @@
     {#if !api}
       <Note>Open the desktop app to manage this connection.</Note>
     {:else}
-      {#if connection}
+      <!-- Reserve the form during the initial status read so returning to Settings restores scroll. -->
+      {#if connection || pending === 'status'}
         <form
           autocomplete="off"
           onsubmit={(event) => {
@@ -170,7 +172,7 @@
                 label="Client ID"
                 bind:ref={idField}
                 bind:value={clientId}
-                disabled={busy && pending !== 'status'}
+                disabled={fieldsDisabled}
                 error={submitted && invalidId ? 'Enter a positive numeric client ID.' : undefined}
               />
               <Field
@@ -178,14 +180,14 @@
                 type="password"
                 bind:ref={secretField}
                 bind:value={secret}
-                disabled={busy && pending !== 'status'}
+                disabled={fieldsDisabled}
                 placeholder={savedId ? 'Leave blank to use the saved secret' : undefined}
                 error={submitted && missingSecret
                   ? 'Enter the secret for this client ID.'
                   : undefined}
               />
             </Layout>
-            {#if connection.saved}
+            {#if connection?.saved}
               <Note>
                 Saved client {connection.clientId}. Changing or disconnecting it affects all Toolbox
                 programs. Leave the secret blank to reuse it with the same client ID.
@@ -200,7 +202,7 @@
                   Register app <Icon name="ExternalLink" size={14} />
                 </Button>
               </Layout>
-              {#if connection.saved}
+              {#if connection?.saved}
                 <Layout kind="row">
                   {#if connection.enabled}
                     <Button variant="outline" disabled={busy} onclick={() => run('disconnect')}>

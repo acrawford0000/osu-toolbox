@@ -149,3 +149,686 @@ test('Home cards open the desk and a stale window cannot silently overwrite it',
   await button(second, 'Load match').click();
   await expect(input(second, 'Left team')).toHaveValue('Northwind');
 });
+
+// The picker is replaced with local canvas streams. The compositor, popout,
+// inter-window transport, audio routing and track lifecycle are the production path.
+async function captureFixture(page: Page) {
+  await page.addInitScript(() => {
+    const tracks: MediaStreamTrack[] = [];
+
+    let audio: AudioContext | undefined;
+    Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', {
+      value: async (opts: DisplayMediaStreamOptions) => {
+        const surface = document.documentElement.dataset.pick || 'window';
+        if (surface === 'deny') throw new DOMException('Canceled', 'NotAllowedError');
+        const canvas = document.createElement('canvas');
+        canvas.width = 480;
+        canvas.height = 270;
+        const ctx = canvas.getContext('2d')!;
+        const number = tracks.length;
+        let step = 0;
+        function paint() {
+          ctx.fillStyle = 'hsl(' + (195 + number * 26) + ' 54% 22%)';
+          ctx.fillRect(0, 0, 480, 270);
+          ctx.fillStyle = 'white';
+          ctx.font = '600 16px sans-serif';
+          ctx.fillText('P' + (number + 1) + '   /   ' + String(step).padStart(6, '0'), 20, 28);
+          ctx.fillStyle = 'hsl(' + (195 + number * 26) + ' 78% 72%)';
+          ctx.beginPath();
+          ctx.arc(
+            220 + 88 * Math.sin(step / 12),
+            135 + 42 * Math.cos(step / 10),
+            34,
+            0,
+            Math.PI * 2,
+          );
+          ctx.fill();
+          ctx.strokeStyle = 'white';
+          ctx.lineWidth = 3;
+          ctx.stroke();
+          ctx.fillStyle = 'white';
+          ctx.fillRect(0, 264, step % 480, 6);
+          ctx.fillStyle = step % 2 ? '#ff0000' : '#00ff00';
+          ctx.fillRect(0, 0, 10, 270);
+          step++;
+        }
+        paint();
+        const stream = canvas.captureStream(25);
+        const track = stream.getVideoTracks()[0]!;
+        const timer = setInterval(() => {
+          if (track.readyState === 'ended') clearInterval(timer);
+          else paint();
+        }, 40);
+        tracks.push(track);
+        Object.defineProperty(track, 'getSettings', { value: () => ({ displaySurface: surface }) });
+        if (opts.audio) {
+          audio ??= new AudioContext();
+          const channel = audio.createMediaStreamDestination();
+          const silent = audio.createConstantSource();
+          silent.offset.value = 0;
+          silent.connect(channel);
+          silent.start();
+          const sound = channel.stream.getAudioTracks()[0]!;
+          stream.addTrack(sound);
+          Object.defineProperty(sound, 'label', { value: 'audio-' + number });
+        }
+        return stream;
+      },
+    });
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      if (this instanceof HTMLAudioElement && this.srcObject instanceof MediaStream) {
+        const name = this.srcObject.getAudioTracks()[0]?.label;
+        if (name?.startsWith('audio-')) {
+          document.documentElement.dataset.audio = name;
+          this.addEventListener('pause', () => {
+            if (document.documentElement.dataset.audio === name)
+              delete document.documentElement.dataset.audio;
+          });
+        }
+      }
+      return play.call(this);
+    };
+    window.addEventListener('lose-window', () => {
+      const t = tracks.at(-1)!;
+      t.stop();
+      t.dispatchEvent(new Event('ended'));
+    });
+    window.addEventListener('count-sources', () => {
+      document.documentElement.dataset.count = String(
+        tracks.filter((t) => t.readyState === 'live').length,
+      );
+    });
+  });
+}
+async function enterViewer(page: Page, url: string) {
+  await captureFixture(page);
+  await page.goto(url);
+  await input(page, 'Left team').fill('North');
+  await input(page, 'Right team').fill('South');
+  await button(page, 'Start match').click();
+  await button(page, 'Set up capture').click();
+}
+async function countSources(page: Page, n: number) {
+  await page.evaluate(() => window.dispatchEvent(new Event('count-sources')));
+  await expect(page.locator('html')).toHaveAttribute('data-count', String(n));
+}
+for (const embedded of [true, false]) {
+  const host = embedded ? 'Toolbox' : 'Standalone';
+  const url = 'http://127.0.0.1:' + (embedded ? toolbox + '/#tournament-client' : standalone + '/');
+  test(
+    host + ' restricts spectator capture to windows and stops sharing on exit',
+    async ({ page }) => {
+      await enterViewer(page, url);
+      const pick = button(page, 'Choose Spectator window');
+      await page.evaluate(() => (document.documentElement.dataset.pick = 'monitor'));
+      await pick.click();
+      await expect(page.getByText(/Choose a game window/)).toBeVisible();
+      await countSources(page, 0);
+      await page.evaluate(() => (document.documentElement.dataset.pick = 'window'));
+      await pick.click();
+      await expect(page.getByText('1 of 1 ready')).toBeVisible();
+      await page.evaluate(() => (document.documentElement.dataset.pick = 'deny'));
+      await button(page, 'Replace Spectator window').click();
+      await expect(page.getByText(/No window shared/)).toBeVisible();
+      await countSources(page, 1);
+      const [output] = await Promise.all([
+        page.waitForEvent('popup'),
+        button(page, 'Open output').click(),
+      ]);
+      await button(page, 'Show gameplay').click();
+      await expect(output.getByLabel('Live gameplay')).toBeVisible();
+      await expect(button(page, 'Show scoreboard')).toBeFocused();
+      await page.getByLabel('Output resolution').selectOption('720');
+      await expect(output.getByLabel('Live gameplay')).toHaveJSProperty('width', 1280);
+      await button(page, 'Collapse').click();
+      await button(page, 'Show scoreboard').click();
+      await expect(output.getByRole('region', { name: 'Scoreboard' })).toBeVisible();
+      await expect(button(page, 'Show controls')).toBeFocused();
+      await button(page, 'Show controls').click();
+      await button(page, 'Show gameplay').click();
+      await expect(output.getByLabel('Live gameplay')).toBeVisible();
+      const other = await page.context().newPage();
+      await other.goto(url);
+      await input(other, 'North total').fill('81');
+      await button(page, 'Load saved match').click();
+      await button(page, 'Load match').click();
+      await expect(output.getByLabel('Live gameplay')).toBeHidden();
+      await countSources(page, 0);
+      await button(page, 'Set up capture').click();
+      await page.evaluate(() => (document.documentElement.dataset.pick = 'window'));
+      await pick.click();
+      await expect(page.getByText('1 of 1 ready')).toBeVisible();
+      await button(page, 'Settings').click();
+      await countSources(page, 0);
+    },
+  );
+  test(
+    host + ' broadcasts ten moving windows privately cued and recovers a lost player',
+    async ({ page }) => {
+      test.setTimeout(60000);
+      await page.setViewportSize({ width: 1600, height: 1000 });
+      await enterViewer(page, url);
+      await page.getByLabel('Source', { exact: true }).selectOption('players');
+      const teams = page.getByLabel('Players per side', { exact: true });
+      for (const n of [1, 2, 3, 4, 6, 8, 5]) {
+        await teams.selectOption(String(n));
+        await expect(page.getByRole('button', { name: /^Choose .* window$/ })).toHaveCount(n * 2);
+      }
+      await button(page, 'Add player to South').click();
+      await expect(button(page, 'Choose South 6 window')).toBeVisible();
+      await button(page, 'Remove South 6').click();
+      await page.getByRole('checkbox', { name: 'Request window audio' }).click();
+      const names = [
+        'Ellis',
+        'Ari',
+        'Cove',
+        'Kim',
+        'Fall',
+        'Rei',
+        'Robin',
+        'Jules',
+        'Pine',
+        'Aster',
+      ];
+      for (const [i, name] of names.entries()) {
+        const slot = (i < 5 ? 'North ' : 'South ') + ((i % 5) + 1);
+        await input(page, slot + ' name').fill(name);
+        await button(page, 'Choose ' + slot + ' window').click();
+        await expect(page.getByText(i + 1 + ' of 10 ready', { exact: true })).toBeVisible();
+      }
+      await input(page, 'Beatmap (optional)').fill('PRIVATE DRAFT');
+      const [output] = await Promise.all([
+        page.waitForEvent('popup'),
+        button(page, 'Open output').click(),
+      ]);
+      await output.setViewportSize({ width: 1280, height: 720 });
+      const broadcast = output.getByLabel('Live gameplay');
+      await expect(output.getByRole('region', { name: 'Scoreboard' })).toBeVisible();
+      await expect(broadcast).toBeHidden();
+      const audio = page.getByLabel('Audio source', { exact: true });
+      await audio.selectOption({ index: 1 });
+      await button(page, 'Show gameplay').click();
+      await expect(broadcast).toBeVisible();
+      await expect(output.locator('body')).not.toContainText('PRIVATE DRAFT');
+      await expect(output.getByRole('button')).toHaveCount(0);
+      await expect(page.locator('html')).toHaveAttribute('data-audio', 'audio-0');
+      await audio.selectOption({ index: 10 });
+      await expect(page.locator('html')).toHaveAttribute('data-audio', 'audio-9');
+      const pixel = () =>
+        broadcast.evaluate((node: HTMLCanvasElement) => {
+          const ctx = node.getContext('2d')!;
+          return Array.from(
+            ctx.getImageData(Math.round(node.width * 0.01875), Math.round(node.height * 0.2), 1, 1)
+              .data,
+          );
+        });
+      const before = await pixel();
+      await expect.poll(pixel).not.toEqual(before);
+      const side = () =>
+        broadcast.evaluate((node: HTMLCanvasElement) =>
+          Array.from(node.getContext('2d')!.getImageData(220, 210, 1, 1).data),
+        );
+      const old = await side();
+      if (process.env.TOURNEY_SHOTS) {
+        await page.getByLabel('Capture setup').scrollIntoViewIfNeeded();
+        await page.screenshot({ path: process.env.TOURNEY_SHOTS + '/' + host + '-desk.png' });
+        await output.screenshot({ path: process.env.TOURNEY_SHOTS + '/' + host + '-output.png' });
+      }
+      await button(page, 'Swap sides').click();
+      await expect.poll(side).not.toEqual(old);
+      await page.evaluate(() => window.dispatchEvent(new Event('lose-window')));
+      await expect(page.getByText('9 of 10 ready', { exact: true })).toBeVisible();
+      await expect(audio).toHaveValue('');
+      await expect(broadcast).toBeVisible();
+      if (process.env.TOURNEY_SHOTS) {
+        await page.screenshot({ path: process.env.TOURNEY_SHOTS + '/' + host + '-lost.png' });
+        await output.screenshot({
+          path: process.env.TOURNEY_SHOTS + '/' + host + '-lost-output.png',
+        });
+      }
+      await button(page, 'Pause').click();
+      await expect(broadcast).toBeHidden();
+      await button(page, 'Resume').click();
+      await expect(button(page, 'Show gameplay')).toBeEnabled();
+      await button(page, 'Stop capture').click();
+      await countSources(page, 0);
+      await page.setViewportSize({ width: 390, height: 780 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        390,
+      );
+    },
+  );
+  test(
+    host + ' stages an editable tournament layout and restores the artwork and hidden slots',
+    async ({ page }) => {
+      test.setTimeout(60000);
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await enterViewer(page, url);
+      const select = (name: string, value: string) =>
+        page.getByLabel(name, { exact: true }).selectOption(value);
+      const click = (name: string) => button(page, name).click();
+      await click('How to use');
+      await expect(page.getByRole('dialog')).toContainText('osu!tourney');
+      await page.keyboard.press('Escape');
+      await select('Source', 'players');
+      await select('Players per side', '2');
+      await input(page, 'North 1 name').fill('Nori');
+      await input(page, 'South 1 name').fill('Lyra');
+      await input(page, 'North 2 name').fill('Atlas');
+      await input(page, 'South 2 name').fill('CC');
+      await select('Controls', 'Branding');
+      await input(page, 'Tournament name').fill('Polar Open');
+      await input(page, 'Round (optional)').fill('Semifinal');
+      const image = Buffer.from(
+        await page.evaluate(() => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 200;
+          canvas.height = 100;
+          const ctx = canvas.getContext('2d')!;
+          ctx.fillStyle = '#4a507f';
+          ctx.fillRect(0, 0, 200, 100);
+          ctx.fillStyle = '#daeeff';
+          ctx.font = 'bold 64px sans-serif';
+          ctx.fillText('PO', 50, 75);
+          return canvas.toDataURL().split(',')[1]!;
+        }),
+        'base64',
+      );
+      const file = page.waitForEvent('filechooser');
+      await click('Choose logo');
+      await (await file).setFiles({ name: 'event.png', mimeType: 'image/png', buffer: image });
+      await expect(button(page, 'Replace logo')).toBeVisible();
+      await select('Scene', 'Lobby');
+      await select('Layout group', 'Drift');
+      await select('Controls', 'Song & chat');
+      await input(page, 'Song and difficulty').fill('Kinu – Afterglow [Beyond]');
+      await input(page, 'Mapper and stats').fill('Synth · 200 BPM · AR 7.25');
+      for (const line of ['Host · Welcome to the semifinal', 'Nori · Ready!', 'Lyra · glhf']) {
+        await input(page, 'Lobby message').fill(line);
+        await click('Add to preview');
+      }
+      const [output] = await Promise.all([page.waitForEvent('popup'), click('Open output')]);
+      await output.setViewportSize({ width: 1600, height: 900 });
+      await click('Show lobby');
+      await expect(output.getByLabel('Live gameplay')).toBeVisible();
+      if (process.env.TOURNEY_SHOTS)
+        await output.screenshot({ path: process.env.TOURNEY_SHOTS + '/' + host + '-lobby.png' });
+      await click('Mappool');
+      await select('Layout group', 'Velocity');
+      for (const [group, title] of [
+        ['HD', 'Echoes'],
+        ['NM', 'Aurora'],
+        ['HR', 'Whirlwind'],
+        ['DT', 'Monsoon'],
+        ['HD', 'Skyline'],
+        ['FM', 'Harbor'],
+        ['NM', 'Solstice'],
+        ['DT', 'Northbound'],
+        ['HR', 'Overnight'],
+        ['FM', 'Afterglow'],
+        ['TB', 'Final stretch'],
+      ] as const) {
+        await select('Group', group);
+        await input(page, 'Map and difficulty').fill(title);
+        await input(page, 'Mapper or details').fill('Synth · Expert');
+        await page.getByRole('button', { name: /^Add map ·/ }).click();
+        if (title === 'Echoes') await click('Ban · North');
+        if (title === 'Aurora') await click('Played');
+        if (title === 'Northbound') await select('Map status', 'Pick 2');
+      }
+      const colour = () =>
+        output
+          .getByLabel('Live gameplay')
+          .evaluate((c: HTMLCanvasElement) =>
+            Array.from(c.getContext('2d')!.getImageData(500, 610, 10, 1).data),
+          );
+      const lobby = await colour();
+      await click('Update output');
+      await expect.poll(colour).not.toEqual(lobby);
+      if (process.env.TOURNEY_SHOTS) {
+        await output.screenshot({ path: process.env.TOURNEY_SHOTS + '/' + host + '-pool.png' });
+      }
+      await click('Show scoreboard');
+      await select('Scene', 'Gameplay');
+      await select('Controls', 'Windows');
+      await select('Layout group', 'Classic');
+      await select('Players per side', '4');
+      await click('Edit layout');
+      const tile = button(page, 'Position North 1');
+      await tile.focus();
+      await tile.press('ArrowRight');
+      await tile.scrollIntoViewIfNeeded();
+      const box = (await tile.boundingBox())!;
+      await page.mouse.move(box.x + 30, box.y + 30);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 30 + box.width * 0.21, box.y + 30);
+      await page.mouse.up();
+      await expect.poll(() => tile.evaluate((el) => parseFloat(el.style.left))).toBeCloseTo(5, 1);
+      if (process.env.TOURNEY_SHOTS) {
+        await page
+          .getByLabel('Capture setup')
+          .evaluate((node) => node.scrollIntoView({ block: 'center' }));
+        await page.screenshot({ path: process.env.TOURNEY_SHOTS + '/' + host + '-editor.png' });
+      }
+      await click('Swap sides');
+      await expect.poll(() => tile.evaluate((el) => parseFloat(el.style.left))).toBeCloseTo(55, 1);
+      await page.getByLabel('Show layer', { exact: true }).uncheck();
+      await expect(tile).toHaveCount(0);
+      await click('Save layout');
+      await expect(page.getByText('Stream layout saved on this device.')).toBeVisible();
+      await page.reload();
+      await click('Set up capture');
+      await select('Source', 'players');
+      await select('Players per side', '2');
+      await click('Load layout');
+      await expect(page.getByText('Stream layout loaded in preview.')).toBeVisible();
+      await click('Edit layout');
+      await expect(tile).toHaveCount(0);
+      await select('Players per side', '2');
+      await expect(tile).toHaveCount(1);
+      await select('Players per side', '4');
+      await expect(tile).toHaveCount(0);
+      await select('Layout group', 'Hive');
+      await expect(tile).toHaveCount(1);
+      await select('Controls', 'Branding');
+      await expect(button(page, 'Replace logo')).toBeVisible();
+      await expect(input(page, 'Tournament name')).toHaveValue('Polar Open');
+      await click('Mappool');
+      await expect(page.getByLabel('Pool map').locator('option')).toHaveCount(12);
+      await page.setViewportSize({ width: 390, height: 780 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        390,
+      );
+    },
+  );
+  test(
+    host + ' tracks tosu scores across ties, swaps and lobby changes without publishing drafts',
+    async ({ page }) => {
+      let send!: (msg: object) => void;
+      await page.routeWebSocket('ws://127.0.0.1:24050/websocket/v2', (ws) => {
+        send = (msg) => ws.send(JSON.stringify(msg));
+      });
+      await enterViewer(page, url);
+      await page.evaluate(() => (document.documentElement.dataset.pick = 'window'));
+      const click = (name: string) => button(page, name).click();
+      await click('Choose Spectator window');
+      await page.getByLabel('Controls', { exact: true }).selectOption('Scores');
+      await click('Connect tosu');
+      await expect.poll(() => !!send).toBe(true);
+      const feed = (left: number, right: number, roomID = 111) =>
+        send({
+          client: embedded ? 'lazer' : 'stable',
+          room: { roomID },
+          tourney: {
+            team: { left: 'North', right: 'South' },
+            scoreVisible: true,
+            totalScore: { left, right },
+            chat: [{ name: 'Ref', message: 'Good luck' }],
+            clients: [
+              {
+                team: 'left',
+                user: { name: 'Nori' },
+                play: { score: left, pp: { current: 51.8 } },
+              },
+              { team: 'right', user: { name: 'Lyra' }, play: { score: right } },
+            ],
+          },
+        });
+      feed(500, 100);
+      await expect(page.getByText(/Nori · 500 · 51.8 pp/)).toBeVisible();
+      await expect(page.getByLabel('Share live chat in this scene')).not.toBeChecked();
+      const [out] = await Promise.all([page.waitForEvent('popup'), click('Open output')]);
+      await click('Show gameplay');
+      const canvas = out.getByLabel('Live gameplay');
+      const bar = () =>
+        canvas.evaluate((c: HTMLCanvasElement) => {
+          const ctx = c.getContext('2d')!;
+          const pixel = (x: number) =>
+            ctx
+              .getImageData(c.width * x, c.height * 0.757, 1, 1)
+              .data.slice(0, 3)
+              .join(',');
+          return [pixel(0.35) !== pixel(0.02), pixel(0.65) !== pixel(0.98)];
+        });
+      await expect.poll(bar).toEqual([true, false]);
+      feed(0, 0);
+      await expect.poll(bar).toEqual([false, false]);
+      feed(100, 500);
+      await expect.poll(bar).toEqual([false, true]);
+      await click('Swap sides');
+      await expect.poll(bar).toEqual([true, false]);
+      await expect(input(page, 'North total')).toHaveValue('');
+      await page.getByLabel('Scene', { exact: true }).selectOption('Lobby');
+      await page.getByLabel('Share live chat in this scene').check();
+      await click('Update output');
+      feed(0, 0, 222);
+      feed(0, 0);
+      await expect(canvas).toBeHidden();
+      await expect(page.getByLabel('Share live chat in this scene')).not.toBeChecked();
+      feed(0, 0, 0);
+      await expect(page.getByLabel('Share live chat in this scene')).toBeDisabled();
+      await click('Add chat line 1 to preview');
+      await click('Disconnect tosu');
+      await input(page, 'North broadcast score').fill('800');
+      await input(page, 'South broadcast score').fill('400');
+      await expect(page.getByText(/North \+400/)).toBeVisible();
+    },
+  );
+  test(
+    host + ' switches sample layouts by team size and stages team introductions',
+    async ({ page }) => {
+      test.setTimeout(60000);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await enterViewer(page, url);
+      const select = (name: string, value: string) =>
+        page.getByLabel(name, { exact: true }).selectOption(value);
+      await button(page, 'Teams').click();
+      await select('Players per side', '5');
+      const roster = ['Nori', 'Rei', 'Atlas', 'Mio', 'Ash', 'Lyra', 'Robin', 'Sky', 'Jules', 'Kit'];
+      await input(page, 'North seed (optional)').fill('3');
+      await input(page, 'South seed (optional)').fill('7');
+      for (const [i, name] of roster.entries())
+        await input(page, (i < 5 ? 'North ' : 'South ') + ((i % 5) + 1) + ' name').fill(name);
+      await select('Controls', 'Branding');
+      await input(page, 'Tournament name').fill('POLAR OPEN');
+      await input(page, 'Round (optional)').fill('Semifinal');
+      await select('Layout group', 'Hive');
+      const [output] = await Promise.all([
+        page.waitForEvent('popup'),
+        button(page, 'Open output').click(),
+      ]);
+      await output.setViewportSize({ width: 1600, height: 900 });
+      await button(page, 'Show teams').click();
+      const audience = output.getByLabel('Live gameplay');
+      await expect(audience).toBeVisible();
+      if (process.env.TOURNEY_SHOTS)
+        await output.screenshot({ path: process.env.TOURNEY_SHOTS + '/' + host + '-teams.png' });
+      const pixels = () =>
+        audience.evaluate((el: HTMLCanvasElement) =>
+          Array.from(el.getContext('2d')!.getImageData(926, 550, 80, 1).data),
+        );
+      const before = await pixels();
+      await select('Scene', 'Lobby');
+      for (const [group, motion] of [
+        ['Classic', 'Still'],
+        ['Velocity', 'Lines'],
+        ['Drift', 'Circles'],
+        ['Hive', 'Honeycomb'],
+      ] as const) {
+        await select('Layout group', group);
+        await expect(page.getByLabel('Background animation')).toHaveValue(motion);
+      }
+      await select('Controls', 'Layout');
+      for (let n = 5; n >= 1; n--) {
+        await select('Players per side', String(n));
+        await expect(
+          page.getByRole('button', { name: /Position (North|South) [1-5]/ }),
+        ).toHaveCount(2 * n);
+      }
+      await expect.poll(pixels).toEqual(before);
+      await button(page, 'Update output').click();
+      await expect.poll(pixels).not.toEqual(before);
+      await button(page, 'Show scoreboard').click();
+      await select('Controls', 'Branding');
+      await select('Background animation', 'Lines');
+      await select('Layout group', 'Classic');
+      await button(page, 'Save layout').click();
+      await expect(page.getByText('Stream layout saved on this device.')).toBeVisible();
+      await page.reload();
+      await button(page, 'Set up capture').click();
+      await button(page, 'Load layout').click();
+      await expect(page.getByText('Stream layout loaded in preview.')).toBeVisible();
+      await select('Layout group', 'Hive');
+      await select('Controls', 'Branding');
+      await expect(page.getByLabel('Background animation')).toHaveValue('Lines');
+      await button(page, 'Teams').click();
+      await expect(input(page, 'North 1 name')).toHaveValue('Nori');
+      await expect(input(page, 'South seed (optional)')).toHaveValue('7');
+    },
+  );
+
+  test(
+    host + ' manages custom broadcast scenes and immediately hides public layers',
+    async ({ page }) => {
+      test.setTimeout(60000);
+      await page.setViewportSize({ width: 1600, height: 1000 });
+      await enterViewer(page, url);
+      const click = (name: string) => button(page, name).click();
+      const control = (name: string) => page.getByLabel(name, { exact: true });
+      const select = (name: string, value: string) => control(name).selectOption(value);
+      await click('Pause');
+      await select('Layout group', 'Hive');
+      await select('Scene', 'soon');
+      await click('Manage scenes');
+      await control('Lobby chat').check();
+      await input(page, 'Subtitle').fill('Semifinal  ·  North vs South');
+      await select('Controls', 'Branding');
+      await input(page, 'Tournament name').fill('POLAR OPEN');
+      await select('Controls', 'Gradients');
+      await control('Enable gradient').check();
+      await select('Direction', 'Right');
+      await select('Gradient layer', '1');
+      await control('Enable gradient').check();
+      await control('Animate gradient').check();
+      await select('Controls', 'Song & chat');
+      await input(page, 'Lobby message').fill('Host · Welcome to the semifinals!');
+      await click('Add to preview');
+      const [output] = await Promise.all([page.waitForEvent('popup'), click('Open output')]);
+      await output.setViewportSize({ width: 1600, height: 900 });
+      await click('Show starting soon');
+      const air = output.getByLabel('Live gameplay');
+      await expect(air).toBeVisible();
+      const pixel = () =>
+        air.evaluate((el: HTMLCanvasElement) =>
+          [0.1, 0.8].map((x) =>
+            Array.from(
+              el.getContext('2d')!.getImageData(el.width * x, el.height * 0.85, 2, 1).data,
+            ),
+          ),
+        );
+      const before = await pixel();
+      if (process.env.TOURNEY_SHOTS)
+        await output.screenshot({ path: process.env.TOURNEY_SHOTS + '/' + host + '-soon.png' });
+      await click('Manage scenes');
+      await input(page, 'Scene name').fill('On deck');
+      await click('Duplicate scene');
+      const id = await control('Scene').inputValue();
+      expect(id).toMatch(/^custom-/);
+      await input(page, 'Headline').fill('Up next');
+      await select('Controls', 'Gradients');
+      await select('Gradient layer', '0');
+      await click('Customize this gradient');
+      await select('Direction', 'Up');
+      await expect.poll(pixel).toEqual(before);
+      // The audience must redact the last delivered frame even when the compositor stalls.
+      await page.evaluate(() => {
+        const make = window.createImageBitmap;
+        const wait = new Promise<void>((resolve) =>
+          window.addEventListener(
+            'resume-frames',
+            () => {
+              window.createImageBitmap = make;
+              resolve();
+            },
+            { once: true },
+          ),
+        );
+        window.createImageBitmap = new Proxy(make, {
+          async apply(target, receiver, args) {
+            await wait;
+            return Reflect.apply(target, receiver, args);
+          },
+        });
+      });
+      await click('Collapse');
+      await click('Hide chat now');
+      await expect.poll(async () => (await pixel())[0]).not.toEqual(before[0]);
+      expect((await pixel())[1]).toEqual(before[1]);
+      await page.evaluate(() => window.dispatchEvent(new Event('resume-frames')));
+      await click('Show controls');
+      await click('Update output');
+      await expect(button(page, 'Restore chat')).toBeVisible();
+      await expect.poll(async () => (await pixel())[1]).not.toEqual(before[1]);
+      await click('On-air layers');
+      await click('Hide Announcement');
+      await expect(button(page, 'Restore Announcement')).toBeVisible();
+      await click('Restore Announcement');
+      await click('Restore chat');
+      await click('Show scoreboard');
+      await select('Scene', 'soon');
+      await expect(control('Direction')).toHaveValue('Right');
+      await select('Scene', id);
+      await expect(control('Direction')).toHaveValue('Up');
+      await click('Use shared gradient');
+      await expect(control('Direction')).toHaveValue('Right');
+      await click('Customize this scene');
+      await select('Direction', 'Down');
+      if (process.env.TOURNEY_SHOTS) {
+        await page
+          .getByLabel('Capture setup')
+          .evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        await page.screenshot({ path: process.env.TOURNEY_SHOTS + '/' + host + '-gradients.png' });
+      }
+      await click('Edit layout');
+      await select('Layer', 'chat');
+      const chat = button(page, 'Position Lobby chat');
+      const x = () => chat.evaluate((el) => el.style.left);
+      const initial = await x();
+      await click('Center horizontally');
+      expect(await x()).not.toEqual(initial);
+      await click('Undo layout');
+      expect(await x()).toBe(initial);
+      await click('Redo layout');
+      await control('Lock position').check();
+      const locked = await x();
+      await chat.press('ArrowLeft');
+      expect(await x()).toBe(locked);
+      await click('Save layout');
+      await expect(page.getByText('Stream layout saved on this device.')).toBeVisible();
+      await page.reload();
+      await click('Set up capture');
+      await click('Load layout');
+      await expect(control('Scene')).toHaveValue(id);
+      await select('Controls', 'Gradients');
+      await expect(control('Direction')).toHaveValue('Down');
+      await select('Gradient layer', '1');
+      await expect(control('Animate gradient')).toBeChecked();
+      await click('Edit layout');
+      await select('Layer', 'chat');
+      await expect(control('Lock position')).toBeChecked();
+      expect(await x()).toBe(locked);
+      await click('Manage scenes');
+      await expect(input(page, 'Headline')).toHaveValue('Up next');
+      await click('Delete scene');
+      await click('Delete');
+      await expect(control('Scene')).toHaveValue('soon');
+      await expect(input(page, 'Headline')).toHaveValue('Starting soon');
+      await page.setViewportSize({ width: 390, height: 810 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        390,
+      );
+    },
+  );
+}

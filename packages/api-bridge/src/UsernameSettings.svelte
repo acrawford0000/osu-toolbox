@@ -103,12 +103,12 @@
 
 <svelte:window onfocus={refresh} />
 
-<Panel compact title="Default player" icon="UserRound">
+<Panel compact joined title="Default player" icon="UserRound">
   <Note>
     Optional and shared across apps on this device. Saving won’t look up or link an account.
   </Note>
   <form onsubmit={submit}>
-    <Layout kind="field-action">
+    <Layout kind="stackable-field-action">
       <Field
         label="Default osu! username"
         bind:value={() => draft, edit}

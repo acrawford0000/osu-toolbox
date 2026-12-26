@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { Layout, Note, playback } from '@osu-toolbox/ui';
   import { isTauri } from '@tauri-apps/api/core';
   import Installations from './Installations.svelte';
@@ -17,8 +18,10 @@
   };
   let {
     library,
+    installations,
     focusUsername = false,
   }: {
+    installations?: Snippet;
     focusUsername?: boolean;
     library?: {
       scan(mode: 'incremental' | 'force'): Promise<Report>;
@@ -50,9 +53,10 @@
   }
 </script>
 
-<PerformanceSettings />
-{#if isTauri()}
-  <Layout kind="duo">
+<Layout kind="duo">
+  {#if installations}
+    {@render installations()}
+  {:else if isTauri()}
     <Layout kind="tight">
       <Installations
         {busy}
@@ -73,7 +77,8 @@
       {/if}
       {#if error}<p role="alert">{error}</p>{/if}
     </Layout>
-    <AppUpdates settings />
-  </Layout>
-{/if}
-<ApiSettings {focusUsername} />
+  {/if}
+  <ApiSettings {focusUsername} />
+  <AppUpdates settings />
+  <PerformanceSettings />
+</Layout>

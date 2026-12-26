@@ -15,6 +15,8 @@ For a new program, UI migration or major redesign, follow the [three-mockup proc
 
 For Score Explorer migrations, review and reuse suitable Rust logic. Rebuild the UI with the shared components and nine approved palettes. Leave the original stylesheets and component tree behind.
 
+Use `FileButton` for a single operator-selected local file. The button accepts the same file again after a failed read. Validate bytes and size in the feature before using the file. See History in the showcase.
+
 ## Collection workspaces
 
 Use `CollectionPicker` for grouped game and Toolbox filters. Supply the existing game options, including the reset choice. The picker preserves the selected copy version when the head changes. Place `CopyAction` beside an exact revision to append it or start a named copy. Without a hash it creates an empty copy. Both use the host’s shared library provider. Keep music queues and game-only browsers on the default `LibrarySearch` path.
@@ -62,7 +64,7 @@ Props below are the intended composition surface. Read the exported source for e
 | `NavItem`      | Inside shell navigation. Pass `href`, `current`, `icon` and link text. Exactly one current page.                                                                                                                                                                                                         |
 | `PageHeader`   | One visible page title. Pass `title`, optional `description` and `actions`.                                                                                                                                                                                                                              |
 | `Layout`       | Choose `kind` of `stack` (default), wrapping `row` responsive two-column `grid`, `between` for opposing actions or `filters` for a responsive control row. Compose these instead of adding CSS to a program.                                                                                             |
-| `Panel`        | Named section with `title`, optional `icon` and `action`, plus children. Group related controls only.                                                                                                                                                                                                    |
+| `Panel`        | Named section with `title`, optional `icon` and `action`, plus children. Use `joined` on sibling panels inside a `frame` layout to group related sections with a divider.                                                                                                                                |
 | `Note`         | Supporting text. Set `live` for a concise non-urgent status change.                                                                                                                                                                                                                                      |
 | `Icon`         | Choose a Lucide `name` from `IconName`. Sizes 14, 16, 18, 20, 24 and 32. Icons are decorative. Give an icon-only control its own accessible name.                                                                                                                                                        |
 | `Button`       | Native button semantics by default. Use `onclick` for actions or `href` for navigation. Variants are default, secondary, outline, ghost and destructive. Sizes are sm, default, lg and icon-sm. Use `disabled` only with a clear reason.                                                                 |
@@ -118,7 +120,7 @@ Use `HistoryChart` for navigable time series with independent observations and e
 
 Use the shared `AudioPlayer` with the per-window `playback` controller. The controller owns the audio element and object URL independently of the active view, keeping the same track, position and volume across app changes. The host configures `playback.configure(music)` once. Every AppShell with a configured provider shows **Browse music** even before a track is selected. Pass an indexed `Song` to `playback.playSong(song)` from any program. Routes must keep pending requests alive. Use Stop or a newer selection to cancel. See [the shared contract](docs/music.md). No raw paths leave native code. The user can float, move and dock a player inside the current window.
 
-Use `Layout kind="field-action"` for a labeled field with a bottom-aligned action such as Refresh collections.
+Use `Layout kind="field-action"` for a labeled field with a bottom-aligned action such as Refresh collections. Choose `stackable-field-action` for longer controls that need separate rows below 24rem.
 
 Use `Modal` when many existing triggers share one controlled, scrollable detail view. Keep the original results mounted, return focus to the opener and support Escape. Use `Dialog` for a confirmation or a single dedicated trigger. Shared dialogs fade in unless reduced motion is enabled. Closing is immediate so keyboard focus can return to the opener. Use `Layout kind="inset"` for modal forms, notices and actions. The sticky header provides its own spacing. Check alignment at both edges, including the bottom action row, in narrow and wide windows. See the History showcase.
 
@@ -160,4 +162,4 @@ The History showcase includes a launcher switcher. Use `AppCarousel` for selecti
 
 ### Scoreboards
 
-Use `Scoreboard` for two sides with a shared target. Supply the displayed order and stable numeric identities for chart colors. Horizontal and stacked layouts show the last result. Score strip omits detail for cropping. Set `large` in a clean presentation window. See History in the showcase.
+Use `Scoreboard` for two sides with a shared target. Supply the displayed order and stable numeric identities for chart colors. Horizontal and stacked layouts show the last result. Score strip omits detail for cropping. Set `large` in a clean presentation window. Use `PreviewFrame fullscreen` for a control-free canvas fitted to the output window with its aspect ratio preserved. See History in the showcase.

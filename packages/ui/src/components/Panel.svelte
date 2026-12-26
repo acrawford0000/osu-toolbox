@@ -4,11 +4,13 @@
   let {
     title,
     compact = false,
+    joined = false,
     icon,
     children,
     action,
   }: {
     compact?: boolean;
+    joined?: boolean;
     title: string;
     icon?: IconName;
     children: Snippet;
@@ -18,7 +20,8 @@
 
 <section
   class={[
-    'flex min-w-0 flex-col rounded-xl border bg-card',
+    'flex min-w-0 flex-col',
+    joined ? 'not-first:border-t' : 'rounded-xl border bg-card',
     compact ? 'gap-2 p-3 sm:px-5' : 'gap-5 p-5 sm:p-6',
   ]}
 >

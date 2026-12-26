@@ -7,6 +7,7 @@
     ContextAction,
     PreviewFrame,
     TextEditor,
+    FileButton,
     AssetTile,
     EventTimeline,
   } from '@osu-toolbox/ui';
@@ -17,6 +18,7 @@
     AudioPlayer,
     Checkbox,
     ConnectionGraph,
+    Field,
     AtlasWorkspace,
     PointAtlas,
     type AtlasData,
@@ -24,9 +26,11 @@
     Identity,
     Layout,
     PageHeader,
+    Panel,
     Select,
   } from '@osu-toolbox/ui';
   let open = $state(false);
+  let player = $state('North');
   const groups = [
     { id: 'north', label: 'North', value: 25, detail: 'North observations' },
     { id: 'south', label: 'South', value: 17, detail: 'South observations' },
@@ -106,12 +110,20 @@
       ]}
     />{/snippet}
 </HistoryChart>
-<Checkbox
-  label="Include recent observations"
-  description="Example checkbox with a supporting description."
-/>
-<Layout kind="grid">
-  <Layout kind="frame"><Identity name="North" description="Image fallback" /></Layout>
+<Layout kind="frame">
+  <Panel joined compact title="History filters">
+    <Checkbox
+      label="Include recent observations"
+      description="Example checkbox with a supporting description."
+    />
+  </Panel>
+  <Panel joined compact title="Selected player">
+    <Layout kind="stackable-field-action">
+      <Field label="Player name" bind:value={player} />
+      <Button variant="outline" onclick={() => (player = 'North')}>Reset player</Button>
+    </Layout>
+    <Identity name={player} description="Image fallback" />
+  </Panel>
 </Layout>
 
 <Layout kind="grid">
@@ -168,7 +180,16 @@
       actions={() => (open = true)}
     />
   </Layout>
-  <TextEditor label="Source text" bind:value={text} bind:ref={sourceEditor} />
+  <Layout kind="stack">
+    <FileButton
+      label="Open local text"
+      accept=".txt,.ini"
+      select={async (file) => {
+        text = await file.slice(0, 65536).text();
+      }}
+    />
+    <TextEditor label="Source text" bind:value={text} bind:ref={sourceEditor} />
+  </Layout>
 </Layout>
 
 <Scoreboard

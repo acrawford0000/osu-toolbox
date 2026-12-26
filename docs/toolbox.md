@@ -19,7 +19,7 @@ An unfinished default username stays in this window when you switch apps. On ret
 
 Open **Global Settings → Performance** and select **Show performance overlay**. Use **Customize overlay** to choose metrics and placement. To measure a session, choose a duration, select **Start recording**, use the app and return to Performance to inspect the capture. In Score Explorer, open **Library & settings**.
 
-Performance stays above game folders and updates so adding installations cannot push the checkbox off the first screen. Default player and API connection appear together below. Narrow windows stack these groups in keyboard order. The [settings tests](../tests/global-settings.spec.ts) check visibility before interaction and keyboard toggling in Toolbox, Chart and Score Explorer.
+In Toolbox, **Home layout** sits above the four settings cards. **Game installations** and **App updates** are on the left. On the right, **Default player** shares a card with **osu! API connection** above the **Performance** card. Save a username and manage the API connection independently. Narrow windows stack the cards in keyboard order. Score Explorer puts its score library controls below the shared settings.
 
 ## Preview assets
 

@@ -40,6 +40,7 @@
       | 'search'
       | 'center'
       | 'pair'
+      | 'stackable-field-action'
       | 'field-action'
       | 'options'
       | 'heading';
@@ -79,8 +80,10 @@
     kind === 'item' && 'bg-background/30',
     kind === 'search' && 'grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(9rem,0.4fr)] items-end',
     kind === 'field-action' && 'grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-end',
-    kind === 'pair' &&
-      'grid grid-cols-1 min-[24rem]:grid-cols-[minmax(0,1fr)_auto] gap-2 items-center',
+    (kind === 'pair' || kind === 'stackable-field-action') &&
+      'grid grid-cols-1 min-[24rem]:grid-cols-[minmax(0,1fr)_auto] gap-2',
+    kind === 'pair' && 'items-center',
+    kind === 'stackable-field-action' && 'items-end',
     kind === 'options' &&
       'grid grid-cols-1 min-[22rem]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] items-center gap-2',
     kind === 'heading' && 'grid gap-2.5 px-4 py-2',

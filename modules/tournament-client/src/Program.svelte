@@ -39,6 +39,7 @@
     type Round,
   } from './match';
   import { connect } from './link';
+  import Gameplay from './Gameplay.svelte';
   let {
     visible = true,
     backToToolbox,
@@ -48,6 +49,8 @@
     backToToolbox?: string;
     popout?: (id: string, session: string) => Promise<void>;
   } = $props();
+  let help = $state(false);
+  let gameplay = $state<Gameplay>();
   let settings = $state(false);
   const pop = screenHistory({
     active: () => visible,
@@ -60,6 +63,7 @@
     document.getElementById('main')?.focus();
     window.scrollTo(0, 0);
   }
+  const sessions = new WeakMap<object, import('./profiles').Profile>();
   let match = $state(fresh());
   let damaged = $state(false);
   let unsaved = $state(false);
@@ -252,6 +256,26 @@
 {#snippet rail()}
   <RailGroup label="Workspace">
     <RailItem icon="Trophy" current={!settings} onclick={() => navigate(false)}>Match</RailItem>
+    {#if board}
+      <RailItem
+        icon="Users"
+        onclick={async () => {
+          if (settings) await navigate(false);
+          await gameplay?.openScene(true);
+        }}
+      >
+        Teams
+      </RailItem>
+      <RailItem
+        icon="Music"
+        onclick={async () => {
+          if (settings) await navigate(false);
+          await gameplay?.openScene();
+        }}
+      >
+        Mappool
+      </RailItem>{/if}
+    <RailItem icon="BookOpen" onclick={() => (help = true)}>How to use</RailItem>
   </RailGroup>
 {/snippet}
 {#snippet fields(row: Round, disabled: boolean)}
@@ -298,6 +322,44 @@
     {backToToolbox}
     settings={{ current: settings, onclick: () => navigate(true) }}
   >
+    <Modal bind:open={help} title="How to use" description="Run a match from setup to broadcast.">
+      <Layout kind="inset">
+        <LabelValue>1 · Set up the match</LabelValue>
+        <p>
+          Enter both team names and the best-of, then start the match. Open the scoreboard and add
+          that window as a Window Capture source in OBS.
+        </p>
+        <LabelValue>2 · Choose your game windows</LabelValue>
+        <p>
+          In stable, open osu!tourney and arrange the spectator slots. In lazer, spectate the
+          multiplayer room. Set your skin in the game. Under Gameplay, choose Set up capture. Share
+          a single spectator window, or select Player windows and assign each side. Everything
+          inside a shared window is visible.
+        </p>
+        <LabelValue>3 · Prepare the broadcast</LabelValue>
+        <p>
+          Choose a layout group and players per side. Each format keeps its own layout. Use Teams
+          for seeds and names. Add artwork, motion or song details under Controls. Edit layout lets
+          you drag and resize layers. Save layout stores layouts, artwork, manual names and the pool
+          locally. Audio and window permissions stay in this session.
+        </p>
+        <LabelValue>4 · Check the scores</LabelValue>
+        <p>
+          Under Scores enter combined totals, or run tosu locally and connect to its V2 feed.
+          Confirm red and blue assignments, player names and PP. Show chat only with permission. If
+          the feed stops, reconnect and check the preview again.
+        </p>
+        <LabelValue>5 · Go on air</LabelValue>
+        <p>
+          Choose a scene, then show it. Manage scenes adds title screens for breaks or duplicates a
+          layout. Under Branding or Gradients, customize one scene or edit the shared look. Update
+          output applies preview edits. Hide chat now and On-air layers act immediately across
+          scenes. Restore chat before allowing live messages again. Capture app audio in OBS once.
+          Show scoreboard hides the video. Stop capture releases shared windows. Use Record result
+          only for a counted game. A tie replays the map.
+        </p>
+      </Layout>
+    </Modal>
     {#if settings}
       <PageHeader title="Settings" /><GlobalSettings />
     {:else}
@@ -463,6 +525,18 @@
             <Select label="Layout" options={layoutOptions} bind:value={match.layout} />
           </Panel>
         </Layout>
+        {#key match}
+          {@const owner = match}
+          <Gameplay
+            bind:this={gameplay}
+            session={sessions.get(owner)}
+            remember={(p) => sessions.set(owner, p)}
+            {board}
+            {link}
+            connected={connection === 'Connected'}
+            openOutput={popout && link ? show : undefined}
+          />
+        {/key}
         <Panel title="Results" compact>
           {#snippet action()}
             {#if dirty && match.rounds.length}

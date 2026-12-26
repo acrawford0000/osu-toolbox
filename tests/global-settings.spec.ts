@@ -14,6 +14,7 @@ async function desktop(context: BrowserContext, installed = false) {
     interrupted: false,
     failScan: false,
     saved: false,
+    extraInstallations: 0,
     ready: false,
     choices: false,
     changed: false,
@@ -118,7 +119,17 @@ async function desktop(context: BrowserContext, installed = false) {
         case 'score_replays':
           return { available: [], warning: false };
         case 'score_sources':
-          return model.saved ? [stable] : [];
+          return model.saved
+            ? [
+                stable,
+                ...Array.from({ length: model.extraInstallations }, (_, i) => ({
+                  ...stable,
+                  id: 'lazer' + i,
+                  kind: 'lazer',
+                  path: 'T:/Games/lazer ' + (i + 1),
+                })),
+              ]
+            : [];
         case 'score_detect_sources':
           return [{ ...stable, added: model.saved }];
         case 'score_add_detected':
@@ -188,6 +199,68 @@ for (const [host, url, entry] of [
   ['Score Explorer', explorer, 'Library & settings'],
 ] as const) {
   test(
+    host + ' groups settings in four cards and stacks them in reading order',
+    async ({ context, page }, info) => {
+      const model = await desktop(context);
+      model.saved = true;
+      model.extraInstallations = 3;
+      await page.setViewportSize({ width: 1920, height: 1040 });
+      await page.goto(url);
+      if (entry) await button(page, entry).click();
+      await expect(button(page, 'Remove installation 4')).toBeVisible();
+      await expect(page.getByLabel('Default osu! username', { exact: true })).toBeEnabled();
+      await expect(page.getByLabel('Client secret')).toBeEnabled();
+      const overlay = page.getByRole('checkbox', { name: 'Show performance overlay' });
+      await expect(overlay).toBeInViewport({ ratio: 1 });
+      await expect(button(page, 'Start recording')).toBeInViewport({ ratio: 1 });
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      const headings = [
+        'Game installations',
+        'Default player',
+        'osu! API connection',
+        'App updates',
+        'Performance',
+      ].map((name) => page.getByRole('heading', { name, exact: true }));
+      const positions = () =>
+        Promise.all(
+          headings.map((h) =>
+            h.evaluate((el) => {
+              const { x, y, right, bottom } = el.getBoundingClientRect();
+              return { x, y, right, bottom };
+            }),
+          ),
+        );
+      const [folders, player, api, updates, performance] = await positions();
+      expect(folders!.right).toBeLessThan(player!.x);
+      expect(player!.x).toBe(api!.x);
+      expect(player!.bottom).toBeLessThan(api!.y);
+      expect(api!.bottom).toBeLessThan(performance!.y);
+      expect(folders!.x).toBe(updates!.x);
+      expect(player!.x).toBe(performance!.x);
+      expect(Math.abs(folders!.y - player!.y)).toBeLessThan(8);
+      expect(Math.abs(updates!.y - performance!.y)).toBeLessThan(8);
+      if (!entry) {
+        const home = await page.getByLabel('Home layout').boundingBox();
+        expect(home!.y + home!.height).toBeLessThan(folders!.y);
+      }
+      await page.screenshot({ path: info.outputPath('four-installations.png') });
+
+      await page.setViewportSize({ width: 320, height: 720 });
+      const stacked = await positions();
+      for (const [i, section] of stacked.entries()) {
+        expect(section.x).toBe(stacked[0]!.x);
+        if (i) expect(section.y).toBeGreaterThan(stacked[i - 1]!.bottom);
+      }
+      await button(page, 'Customize overlay').click();
+      await expect(page.getByText('Visible metrics')).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        320,
+      );
+      await page.screenshot({ path: info.outputPath('stacked.png'), fullPage: true });
+    },
+  );
+
+  test(
     host + ' shows Performance before scrolling with a configured installation',
     async ({ context, page }) => {
       const model = await desktop(context);
@@ -221,6 +294,28 @@ for (const [host, url, entry] of [
     },
   );
 }
+
+test('player and API forms keep independent drafts and submit actions', async ({
+  context,
+  page,
+}) => {
+  const model = await desktop(context);
+  await page.goto(toolbox + '#api');
+  const player = page.getByLabel('Default osu! username', { exact: true });
+  const client = page.getByLabel('Client ID', { exact: true });
+  await player.fill('PlayerOne');
+  await client.fill('invalid');
+  await client.press('Enter');
+  await expect(client).toHaveAttribute('aria-invalid', 'true');
+  await expect(player).toHaveValue('PlayerOne');
+  expect(model.username).toBe('');
+  await player.press('Enter');
+  await expect(page.getByText('Username saved.')).toBeVisible();
+  expect(model.username).toBe('PlayerOne');
+  await expect(client).toHaveValue('invalid');
+  await expect(client).toHaveAttribute('aria-invalid', 'true');
+  expect(model.calls.some((call) => call.name === 'osu_api_connect')).toBe(false);
+});
 
 test('one installation editor works from Global Settings, Chart and Explorer without loading scores', async ({
   context,

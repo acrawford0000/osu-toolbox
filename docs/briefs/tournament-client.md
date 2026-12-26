@@ -1,12 +1,28 @@
 # Tournament Client working brief
 
-**Stage** Integration handoff · **Owner** Tournament Client · 2026-12-26
+**Stage** Live viewer integration · **Owner** Tournament Client · 2026-12-26
 
-Offline manual operator for either game client, independent of installations. In both hosts set names and odd best-of, record map totals, replay ties, pause, swap and undo through a clinch. Restore across visits. Save layout and follow shared theme on a clean linked scoreboard. No game or network writes.
+## Scene controls
+
+Keep the approved private preview and staged take. Add Starting Soon and Announcer with editable titles, named scenes and duplicates. Use shared branding by default with optional scene and gradient overrides. The five product review recommendations were independent scene copies, a visible sharing count with a return path, undo and redo, layer locking and two-axis centering. Keep the immediate hide switches separate from the draft, including a persistent chat action when collapsed. Require fresh consent for live chat after changing previews or hiding chat. Test the audience window across takes, motion preferences, breaks and reloads in both hosts.
+
+## Stream editor decision
+
+The user explicitly delegated approval. After workflow, reuse and independent visual review I selected A, canvas first, from the three 1440 × 900 local tournament-live/A.png, B.png and C.png previews. B dedicates more space to the layer list. C puts the controls below. Preserve the paired desk, Gameplay panel and separate scoreboard. Use PreviewFrame's private grid, move, resize and arrow keys with a layer selector in the inspector. Keep How to use in the sidebar. Stage lobby, gameplay and mappool changes before showing them. Keep tosu opt-in, series scoring manual and chat private by default. Verify the center-origin lead, missing feeds and swaps before release.
+
+The user added per-size presets, team introductions, animated backgrounds and automatic pool layout. Keep A and add a layout group and count selector to its toolbar. The [official team intro](https://github.com/ppy/osu/blob/master/osu.Game.Tournament/Screens/TeamIntro/TeamIntroScreen.cs) pairs flags and rosters. Add a Teams sidebar action alongside Mappool in the existing desk. Rendering uses the same studio in both hosts. The tests exercise group selection, count switching, hiding a slot and restoring artwork. The Windows rehearsal also captured every team size from 1v1 to 5v5. Review identified stale chat consent, off-air status, hidden names and side-swapped player positions. Fixes bind live chat to a numeric room, clear consent before throttling, and index saved player positions by team and slot. Actual scenes and a native capture rehearsal are in the local tournament-live folder.
+
+## Live viewer decision
+
+The user delegated layout approval. Keep the approved paired desk and select **A**, an optional Gameplay panel between the desk and results, with a large private 16:9 preview beside a bounded source list. B reduced the preview to a sidebar thumbnail. C moved it below the results. Independent visual review cleared A after correcting right-edge clipping. The setup toggle keeps the results reachable. Reference renders A/B/C are local in `.toolbox-work/tourney-viewer/`.
+
+Use one selected observer window or named windows on each side, with a manual take to the existing OBS popout. Resolve player slots by team identity across swaps. Workflow and project reviews call for explicit consent, no screen capture, private preview, default mute, source-loss recovery and teardown on exit. Component review favors Panel, Layout, PreviewFrame and shared fields. Verify both hosts with fictional moving windows, different team sizes, loss, pause and resets. Public match APIs do not supply the spectator video.
+
+Offline manual operator for either game client, independent of installations. In both hosts set names and odd best-of, record map totals, replay ties, pause, swap and undo through a clinch. Restore across visits. Save layout and follow shared theme on a clean linked scoreboard. No game writes or remote stream uploads.
 
 Workflow review favors simultaneous series, paired scores and explicit record, private drafts, focus on next input and confirmed reset. Component review maps to AppShell, Layout duo/inspector, Panel, Field, Select, Button, Dialog, Badge and shared tokens. Project review calls for a restricted preview route, late handshake and terminal undo tests. Independent design and delivery reviews complete. User authorized autonomous ranking and choice.
 
-Next the integration owner verifies cross-app builds, native platforms, release identity and snapshots.
+Next, rehearse with permission in a live room and OBS. The [guide](../tournament-client.md) records the official and community client research, source limits, manual verification and measured performance.
 
 ## Design decision
 
@@ -18,4 +34,4 @@ User delegated choice explicitly, without waiting for approval. Reviewed fiction
 - Workflow and component reviews prompted stale-save checks, focus recovery, map-aware correction labels and session isolation. Visual review confirmed A in both hosts and prompted a narrow-table scroll hint. Backend review prompted UUID validation, fullscreen and connection expiry. No imported Rust or direct API calls.
 - Builds and focused checks belong to this worktree. Cross-platform native capture, full verification and release belong to integration. Generated Toolbox icon and empty updater feed are provisional.
 
-A Windows standalone debug build with embedded assets passed a WebView2 smoke test using fictional inputs and an isolated profile. The detached native window received a recorded total and intermission. Both browser hosts passed the linked-window suite. Native Toolbox, OBS capture and other operating systems still need release checks.
+Independent review caught a saved-match switch that could carry old feeds across teams. Keying capture to the match and testing a second desk fixed it. Both hosts passed the 11 tournament checks, including live resolution changes. A Windows WebView2 rehearsal with ten separate synthetic windows verified capture, 5v5 output and loss recovery. The two-frame queue reached roughly 30 fps at 1080p.

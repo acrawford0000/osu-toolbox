@@ -9,6 +9,7 @@
     split = $bindable(),
     grid = false,
     detached = false,
+    fullscreen = false,
     points = [],
     select,
     inspect,
@@ -29,6 +30,7 @@
     split?: number;
     grid?: boolean;
     detached?: boolean;
+    fullscreen?: boolean;
     background?: string;
     dim?: number;
     points?: {
@@ -102,7 +104,13 @@
   }
 </script>
 
-{#if zoom !== undefined}
+{#if fullscreen}
+  <canvas
+    bind:this={canvas}
+    aria-label={label}
+    class="block h-dvh w-full bg-[var(--media-shade)] object-contain"
+  ></canvas>
+{:else if zoom !== undefined}
   <div class="relative mx-auto w-full" style:aspect-ratio={ratio} style:max-width={fit}>
     <div class={['absolute inset-0', zoom > 1 && 'overflow-auto']}>
       {@render surface()}

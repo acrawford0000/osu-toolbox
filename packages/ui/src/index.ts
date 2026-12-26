@@ -3,6 +3,7 @@ export { Badge, type BadgeVariant } from './components/ui/badge';
 export * as Table from './components/ui/table';
 export { default as Dialog } from './components/Dialog.svelte';
 export { default as Field } from './components/Field.svelte';
+export { default as FileButton } from './components/FileButton.svelte';
 export { collectionChoices, copyPin } from './music';
 export { default as CollectionPicker } from './components/CollectionPicker.svelte';
 export { default as CopyAction } from './components/CopyAction.svelte';

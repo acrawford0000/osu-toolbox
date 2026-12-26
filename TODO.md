@@ -1,5 +1,18 @@
 # Toolbox roadmap
 
+## Global Settings
+
+- [x] Implement the approved four-card layout in Toolbox and standalone apps. Keep Home layout above the grid in Toolbox. Pair Game installations with Default player and osu! API connection, then App updates with Performance. Verify four installations at 1920 × 1040 and narrow stacking.
+
+## High priority — [Collection Manager](docs/collection-manager.md)
+
+- [ ] Let users manage the selected game collection directly. Support creating, renaming and deleting collections, adding and removing difficulties, and saving changes back to osu!stable and osu!lazer without first creating a Toolbox copy. Verify that changes appear in the game after reopening it. Keep local copies available as an option.
+- [ ] Verify a safe save path for each client using disposable fixtures. Show the destination and proposed changes, detect concurrent edits, back up before writing and test recovery. Explain any read-only state and how to resolve it.
+- [ ] Group difficulties from the same mapset in the selected collection. Start multi-difficulty groups expanded, let users collapse and reopen each group independently, and keep single difficulties as plain rows. Reuse the existing local-copy grouping behavior.
+- [ ] Keep the selected collection visible on the left while searching installed maps on the right. Reuse the shared beatmap catalog, `LibrarySearch`, filters, sorting and `MediaRow`. Add a difficulty directly from its result without losing the search or scroll position.
+- [ ] Expose **Play song** and **Preview map** on both collection entries and search results. Reuse the existing Replay Viewer Auto preview for the exact difficulty. On return, restore the selected collection, unsaved edits, expanded groups and search position.
+- [ ] Verify the complete edit, preview, return and save workflow in Toolbox and standalone Collection Manager.
+
 ## [Playstyle Analyzer](docs/playstyle-analyzer.md)
 
 - [x] Compare exact saved score revisions and inspect matching local standard replays. Project only absolute areas through the read-only `tablet-area` capability.
@@ -152,12 +165,51 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Share [approved stable and lazer folders](docs/score-explorer.md) across desktop apps, offer bounded installation detection and pin the destinations of user-selected junctions and symlinks.
 - [ ] Benchmark an authorized large, closed game profile. Verify real lazer schema variants, duplicate installations, missing media and long shuffle sessions. Include Linux and macOS.
 
+## [Tournament Client](docs/tournament-client.md)
+
+- [x] Record offline series, correct results and show a live scoreboard with saved layouts and immediate palette changes.
+- [ ] Evaluate confirmed warmups and local results export. Verify native capture on shipping platforms before release.
+
+### Lobby and match setup
+
+- [ ] Create password-protected multiplayer lobbies for both osu!stable and osu!lazer.
+- [x] Show live lobby chat alongside match controls with an optional local tosu feed and separate broadcast consent.
+- [x] Add a Teams screen and broadcast intro with team badges, seeds and lineups.
+- [x] Preview a selected local audio file with separate volume and assign a map card to the stream.
+- [ ] Resolve the lobby beatmap automatically to installed audio and artwork.
+- [ ] Provide dashboard controls for common lobby commands, including invitations, team and slot assignments, ready checks and starting the match.
+- [ ] Add one-click buttons for common tournament timer presets and a **Custom timer** control to enter a duration and start the countdown in the lobby.
+- [x] Add a **Mappool** tab in the left sidebar to build and edit the pool. Group beatmaps in tournament order — NM, HD, HR, DT, FM, TB.
+- [ ] Show the same groups on the lobby dashboard. Click a beatmap to set it as the active lobby map without typing a command or copying an ID.
+- [ ] Save, export and import named tournament configurations with all maps, best-of rules, skin and broadcast layouts. Keep match results and draft progress separate so the setup can be reused for a new series.
+- [ ] Let operators reopen a saved configuration or automatically load the last one when Tournament Client opens after a Toolbox restart.
+
+### Live spectating
+
+- [x] Assign named player windows by team, preview a full spectator window or individual gameplay feeds and show them live. Include 1v1 through 5v5 and larger or uneven sides. [Setup and client research](docs/tournament-client.md#watch-and-broadcast-gameplay).
+- [ ] Rehearse a live tournament with ten real feeds. Check capture load, audio isolation, window minimization and drift. Evaluate individual feed delay and a shared scene delay.
+- [ ] Apply one operator-selected skin across all spectator clients.
+- [x] Switch the selected window audio without interrupting video when the host supplies independent tracks. Mute on source loss.
+
+### Broadcast and stream controls
+
+- [x] Add a private preview, live scene badge, explicit scene changes, optional chat and separate window audio selection.
+- [x] Show live or manual team totals, a center-origin lead bar and optional player PP.
+- [x] Provide saved per-size layouts for 1v1–5v5, drag and resize snapping, artwork, colors, visibility and three animated background styles.
+- [x] Add Starting Soon, Announcer and custom named scenes with independent layers, shared branding and two directional animated gradients.
+- [x] Duplicate scenes, center and lock layers, undo layout changes and hide chat or other on-air layers immediately.
+- [ ] Serve the broadcast on an optional loopback URL such as `http://127.0.0.1:<port>/` with a copy button for an OBS browser source.
+- [x] Extend the linked scoreboard popout with operator-controlled gameplay and score-only output for OBS Window Capture.
+- [ ] Add post-game scenes to the same output. Keep the private preview and explicit take-live step.
+- [x] Make the mappool screen interactive so operators can mark bans, picks and played maps and show those changes live.
+- [ ] Add configurable visual transitions between gameplay, mappool and post-game screens.
+- [ ] Explore an original post-game stats screen with the map result, player performance and updated series score.
+- [ ] Add font controls and import/export for custom stream layout files.
+
 ## Planned apps
 
 - [x] [Lyrics to Storyboard Generator](docs/lyric-storyboard.md) — Edit and preview timed text offline, then download the storyboard and line images.
 - [ ] Exercise native storyboard Save As dialogs in packaged WebViews before release. Consider shifting selected cues and exporting corrected SRT.
-- [x] **[Tournament Client](docs/tournament-client.md)** — Record offline series, correct results and show a live scoreboard with saved layouts and immediate palette changes.
-- [ ] Tournament Client follow-up — Evaluate confirmed warmups and local results export. Verify native capture on shipping platforms before release.
 
 - [x] **Beatmap Explorer** — Browse installed difficulties on the full map with an on-demand inspector. Includes unplayed and untagged maps. [Design and Windows measurements](docs/beatmap-explorer.md).
 - [x] Show revision-specific map settings and lazer no-mod SS PP on demand in [difficulty details](docs/beatmap-catalog.md#using-it-from-another-app).
