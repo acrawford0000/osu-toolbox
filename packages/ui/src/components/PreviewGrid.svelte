@@ -54,6 +54,7 @@
         class="matrix"
         class:single={tiles.length === 1}
         class:duet={tiles.length === 2}
+        class:fill={tiles.length === 4 && !!floating}
         role="group"
         aria-label="Game views"
       >
@@ -160,6 +161,11 @@
     width: min(100cqw, calc(100cqh * var(--ratio)));
     aspect-ratio: 16/9;
     gap: 0;
+  }
+  .matrix.fill {
+    width: 100cqw;
+    height: 100cqh;
+    aspect-ratio: auto;
   }
   .matrix.single {
     grid-template-columns: minmax(0, 1fr);

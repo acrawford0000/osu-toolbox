@@ -289,25 +289,31 @@ for (const [host, url] of [
       const grid = await opened;
       await grid.setViewportSize({ width: 1536, height: 930 });
       const canvases = grid.getByRole('group', { name: 'Game views' }).locator('canvas');
-      const geometry = async (count: number) => {
+      const geometry = async (count: number, fill = false) => {
         await expect(canvases).toHaveCount(count);
         await expect
           .poll(() =>
-            canvases.evaluateAll((nodes) => {
+            canvases.evaluateAll((nodes, fill) => {
               const boxes = nodes.map((n) => n.getBoundingClientRect());
               const first = boxes[0]!;
+              const stage = nodes[0]!
+                .closest('[role="group"]')!
+                .parentElement!.getBoundingClientRect();
               return (
                 first.height > 50 &&
                 boxes.every(
                   (r, i) =>
-                    Math.abs(r.width / r.height - 16 / 9) < 0.025 &&
+                    (fill
+                      ? Math.abs(r.width * 2 - stage.width) < 1 &&
+                        Math.abs(r.height * 2 - stage.height) < 1
+                      : Math.abs(r.width / r.height - 16 / 9) < 0.025) &&
                     Math.abs(first.width - r.width) < 1 &&
                     Math.abs(first.height - r.height) < 1 &&
                     Math.abs(first.x + (i % 2) * first.width - r.x) < 1 &&
                     Math.abs(first.y + Math.floor(i / 2) * first.height - r.y) < 1,
                 )
               );
-            }),
+            }, fill),
           )
           .toBe(true);
       };
@@ -381,7 +387,18 @@ for (const [host, url] of [
       await seek.press('Enter');
       await expect(page.getByRole('slider', { name: 'Replay position' })).toHaveValue('26543');
       await grid.getByLabel('Input position', { exact: true }).selectOption('float');
-      await geometry(4);
+      await button(grid, 'Grid options').click();
+      const folder = process.env.REPLAY_CAPTURE;
+      if (folder) {
+        await grid.evaluate(() => document.fonts.ready);
+        await grid.screenshot({
+          path: folder + '/' + host + '-grid-float.png',
+          animations: 'disabled',
+        });
+      }
+      await geometry(4, true);
+      await button(grid, 'Grid options').click();
+      await geometry(4, true);
       await expect(lanes).toHaveCount(3);
       await expect(right).toHaveCount(0);
       const panel = button(grid, 'Move A inputs');
@@ -395,7 +412,7 @@ for (const [host, url] of [
       await expect
         .poll(async () => (await anchor(other)).every((v, i) => Math.abs(v - before[i]!) < 0.01))
         .toBe(true);
-      // Anchors are relative to the game views, excluding any letterboxing.
+      // Anchors follow the matrix as the available space changes.
       async function anchor(control = panel) {
         const field = (await grid.getByRole('group', { name: 'Game views' }).boundingBox())!;
         const box = (await control.locator('../..').boundingBox())!;
@@ -409,15 +426,22 @@ for (const [host, url] of [
         document.documentElement.setAttribute('data-window-fullscreen', ''),
       );
       await grid.setViewportSize({ width: 1440, height: 1000 });
+      await geometry(4, true);
       await expect
         .poll(async () => (await anchor()).every((v, i) => Math.abs(v - normal[i]!) < 0.01))
         .toBe(true);
       await grid.evaluate(() => document.documentElement.removeAttribute('data-window-fullscreen'));
       await grid.setViewportSize({ width: 800, height: 600 });
+      await geometry(4, true);
       await expect
         .poll(async () => (await anchor()).every((v, i) => Math.abs(v - normal[i]!) < 0.01))
         .toBe(true);
       await expect(panel).toBeInViewport({ ratio: 0.99 });
+      await grid.getByLabel('Input position', { exact: true }).selectOption('edges');
+      await geometry(4);
+      await expect(right).toBeVisible();
+      await grid.getByLabel('Input position', { exact: true }).selectOption('float');
+      await geometry(4, true);
       await grid.getByLabel('Grid layout', { exact: true }).selectOption('2');
       await geometry(2);
       await expect(panel).toBeVisible();
