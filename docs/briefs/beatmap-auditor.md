@@ -1,8 +1,8 @@
 # Beatmap Auditor working brief
 
-**Updated** 2026-12-25 · **Stage** Integration handoff · **Owner** Beatmap Auditor
+**Updated** 2026-12-26 · **Stage** Integration handoff · **Owner** Beatmap Auditor
 
-**Next action** Integration owner merges the isolated work based on cf1b565, reconciles shared registrations with Replay Manager, updates launcher baselines and runs combined verification.
+**Next action** Integration owner merges the audio extension and runs combined verification. No registration or storage changes are needed.
 
 ## User goal and scope
 
@@ -17,11 +17,12 @@ Inspect indexed .osu locations in Toolbox or standalone without game writes, sco
 ## Current work
 
 - **Done** Registered both hosts, local commands, catalog capability, storage ID, standalone ports, lockfiles and targeted tests. Six rows fit alongside the expanded evidence and pager at 1440 × 900. External captures include toolbox-list.png, standalone-cards.png and each host’s compact header, list and dialog.
-- **Deferred** Referenced audio and artwork follow the [backlog](../../TODO.md). No release preparation, live folders or launcher baseline edits.
+- **Audio** Extended the existing check, filters and shared evidence in the approved List and Cards. No navigation or layout redesign. Use the indexed stable path or lazer object only after verifying the map. Group by installation and asset, deduplicate verified difficulty copies, and recheck the whole asset with a stable selection ID. Unresolved or unsafe audio stays unchecked. Presence only, with optional artwork outside this check.
+- **Review** Independent project, backend and workflow reviews covered search beyond the first page, mixed-case nested paths, retry identity and recovery in both hosts. Synthetic List, Cards and compact evidence captures stay outside version control.
 
 ## Acceptance and verification
 
-- [x] Synthetic stable occurrences exercise absence, changed bytes, matching siblings, scope, blocked access, cancellation, publication, paging and revocation. Separate synthetic lazer object probe covers SHA verification and an unsupported header.
-- [x] Five browser cases passed on both production frontends with synthetic IPC. Coverage includes filters, selection across views, keyboard focus after navigation, storage failure, retry, cancellation and compact evidence.
+- [x] Synthetic stable occurrences exercise absence, changed bytes, matching siblings, scope, blocked access, cancellation, publication, paging and revocation. Stable fixtures include missing shared audio, duplicate difficulties, separate folders, unsafe references and blocked access. Separate synthetic lazer object probes cover SHA verification, absent audio leaves, missing shards and an unsupported header.
+- [x] Nine browser cases passed across both production frontends with synthetic IPC. Coverage includes 17 affected difficulties, grouped recheck, filters, selection across views, keyboard focus after navigation, storage failure, retry, cancellation and compact evidence.
 - **Checked** Both Vite builds, Svelte diagnostics, public UI reuse, affected-test mapping, storage identity, audit and shared catalog tests. Toolbox emitted a large chunk warning.
 - **Unverified** Tauri compilation and native webviews, combined supported Realm and stable fixture, large-library timing, full verification and launcher baselines. See [host checks](../new-program.md#4-verify-both-entry-points).

@@ -22,6 +22,8 @@
     timeStyle: 'medium',
   });
   const guidance = {
+    audio:
+      'Check the affected difficulties in osu! and restore the missing audio from a trusted local copy. Then recheck audio.',
     missing:
       'Check this difficulty in osu! and recheck the affected copy before refreshing the library. A refresh may remove the missing entry from the index.',
     matching:
@@ -37,48 +39,76 @@
   {#if cards}
     <Layout kind="tight">
       <LabelValue size="large">{item.title}</LabelValue>
-      <LabelValue tone="muted" size="small">{item.artist} · {item.difficulty}</LabelValue>
+      <LabelValue tone="muted" size="small">
+        {item.artist}{item.asset ? '' : ' · ' + item.difficulty}
+      </LabelValue>
     </Layout>
   {/if}
-  <Layout kind={item.copies.length > 4 ? 'scroll' : cards ? 'stack' : 'grid'}>
-    {#each item.copies as copy, index (copy.id)}
-      {@const source =
-        item.copyTotal > 1 ? `${copy.source} · Copy ${item.copyOffset + index + 1}` : copy.source}
-      <Layout kind="tight">
-        <Layout kind="split">
-          <LabelValue><strong>{source}</strong></LabelValue>
-          <FindingBadge status={copy.status} />
+  {#if item.asset}
+    <Layout kind="between">
+      <LabelValue><strong>{item.asset}</strong> · {item.source}</LabelValue>
+      <Button variant="outline" size="sm" disabled={busy} onclick={() => recheck(item.id)}>
+        <Icon name="RotateCcw" size={14} />Recheck audio
+      </Button>
+    </Layout>
+    <Note>
+      {item.copies[0]?.reason}
+      {item.copyTotal === 1 ? '1 affected difficulty' : item.copyTotal + ' affected difficulties'}
+    </Note>
+    <Layout kind={item.copies.length > 4 ? 'scroll' : 'tight'}>
+      {#each item.copies as copy (copy.id)}
+        <LabelValue size="small">{copy.affected}</LabelValue>
+      {/each}
+    </Layout>
+  {:else}
+    <Layout kind={item.copies.length > 4 ? 'scroll' : cards ? 'stack' : 'grid'}>
+      {#each item.copies as copy, index (copy.id)}
+        {@const source =
+          item.copyTotal > 1 ? `${copy.source} · Copy ${item.copyOffset + index + 1}` : copy.source}
+        <Layout kind="tight">
+          <Layout kind="split">
+            <LabelValue><strong>{source}</strong></LabelValue>
+            <FindingBadge status={copy.status} />
+          </Layout>
+          <LabelValue size="small">{copy.reason}</LabelValue>
+          <Layout kind="between">
+            <LabelValue tone="muted" size="tiny">
+              Checked <time datetime={new Date(copy.checked).toISOString()}>
+                {checked.format(copy.checked)}
+              </time>
+            </LabelValue>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={'Recheck copy ' + source}
+              disabled={busy}
+              onclick={() => recheck(copy.id)}
+            >
+              <Icon name="RotateCcw" size={14} />Recheck copy
+            </Button>
+          </Layout>
         </Layout>
-        <LabelValue size="small">{copy.reason}</LabelValue>
-        <Layout kind="between">
-          <LabelValue tone="muted" size="tiny">
-            Checked <time datetime={new Date(copy.checked).toISOString()}>
-              {checked.format(copy.checked)}
-            </time>
-          </LabelValue>
-          <Button
-            variant="outline"
-            size="sm"
-            aria-label={'Recheck copy ' + source}
-            disabled={busy}
-            onclick={() => recheck(copy.id)}
-          >
-            <Icon name="RotateCcw" size={14} />Recheck copy
-          </Button>
-        </Layout>
-      </Layout>
-    {/each}
-  </Layout>
+      {/each}
+    </Layout>
+  {/if}
   {#if item.copyTotal > 16}<Pager
       page={item.copyOffset / 16}
       size={16}
       total={item.copyTotal}
-      noun="copies"
+      noun={item.asset ? 'difficulties' : 'copies'}
       change={(n) => changeCopies(item.id, n)}
     />{/if}
   <Layout kind="tight">
-    <LabelValue size="tiny" tone="muted">Indexed revision · {item.revision}</LabelValue>
+    {#if !item.asset}<LabelValue size="tiny" tone="muted">
+        Indexed revision · {item.revision}
+      </LabelValue>{/if}
     {#if cards}<strong>What to do next</strong>{/if}
-    <Note>{guidance[item.kind]}</Note>
+    <Note>
+      {item.asset && item.source.startsWith('lazer ')
+        ? 'Check the mapset in osu!lazer. After any library changes, refresh the index and check files again. Leave the object store untouched.'
+        : item.asset && item.kind === 'unchecked'
+          ? 'Check the audio filename and folder access in osu! before retrying.'
+          : guidance[item.kind]}
+    </Note>
   </Layout>
 </Layout>

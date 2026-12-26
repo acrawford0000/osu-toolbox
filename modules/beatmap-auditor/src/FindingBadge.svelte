@@ -4,6 +4,7 @@
 
   let { status }: { status: Finding['kind'] | 'readable' } = $props();
   const appearance = {
+    audio: { icon: 'FileMusic', variant: 'warning' },
     missing: { icon: 'CircleAlert', variant: 'warning' },
     matching: { icon: 'Copy', variant: 'info' },
     unchecked: { icon: 'CircleDashed', variant: 'secondary' },

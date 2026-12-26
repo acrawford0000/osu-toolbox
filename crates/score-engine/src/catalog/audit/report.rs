@@ -1,4 +1,4 @@
-use super::{Error, Report, Status};
+use super::{Error, Report, Status, audio, display};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, sync::Arc};
 
@@ -9,9 +9,9 @@ pub struct Summary {
     pub run: usize,
     /// Check scope, empty for all folders.
     pub scope: String,
-    /// Files with a conclusive outcome.
+    /// Map occurrences with a conclusive outcome.
     pub checked: usize,
-    /// Files not safely examined.
+    /// Occurrences with inconclusive map or audio checks.
     pub unchecked: usize,
     /// Time of the last completed operation in milliseconds.
     pub time: u64,
@@ -61,6 +61,8 @@ struct Finding {
     revision: String,
     kind: &'static str,
     source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    asset: Option<String>,
     copies: Vec<Copy>,
 }
 #[derive(Serialize)]
@@ -70,6 +72,8 @@ struct Copy {
     status: Status,
     reason: &'static str,
     checked: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    affected: Option<String>,
 }
 pub(super) struct Row {
     idx: usize,
@@ -82,11 +86,7 @@ impl Report {
     /// Return only safe summary fields.
     #[must_use]
     pub fn summary(&self, run: usize) -> Summary {
-        let unchecked = self
-            .observations
-            .iter()
-            .filter(|o| o.status == Status::Unchecked)
-            .count();
+        let unchecked = self.observations.iter().filter(|o| o.unchecked()).count();
         Summary {
             run,
             scope: self.scope.clone(),
@@ -97,9 +97,31 @@ impl Report {
         }
     }
     pub(super) fn group(&mut self) {
+        let mut assets = HashMap::new();
         let mut revisions: HashMap<&str, Vec<usize>> = HashMap::new();
         for (idx, item) in self.items.iter().enumerate() {
+            let audio = self.observations[idx].audio;
+            if audio != audio::Check::Clear {
+                assets
+                    .entry((item.asset, audio == audio::Check::Missing))
+                    .or_insert_with(Vec::new)
+                    .push(idx);
+            }
             revisions.entry(&item.revision).or_default().push(idx)
+        }
+        for ((_, missing), mut members) in assets {
+            // The matching-copies finding still carries every occurrence.
+            // Audio evidence needs each distinct verified difficulty just once.
+            if members.len() > 1 {
+                let mut seen = std::collections::HashSet::new();
+                members.retain(|&i| seen.insert(self.observations[i].digest));
+            }
+            self.findings.push(Row {
+                idx: members[0],
+                kind: if missing { "audio" } else { "unchecked" },
+                related: Arc::new(members),
+                cross: false,
+            });
         }
         for indices in revisions.into_values() {
             let indices = Arc::new(indices);
@@ -153,9 +175,10 @@ impl Report {
             (
                 match row.kind {
                     "missing" => 0,
-                    "changed" => 1,
-                    "matching" => 2,
-                    _ => 3,
+                    "audio" => 1,
+                    "changed" => 2,
+                    "matching" => 3,
+                    _ => 4,
                 },
                 row.idx,
                 row.cross,
@@ -165,10 +188,31 @@ impl Report {
     fn alias(&self, i: usize) -> &str {
         &self.inventory.sources[self.items[i].source]
     }
+    fn is_audio(&self, row: &Row) -> bool {
+        row.kind != "matching" && self.observations[row.idx].audio != audio::Check::Clear
+    }
+    fn asset_label(&self, row: &Row) -> Option<String> {
+        let i = row.idx;
+        if !self.is_audio(row) {
+            return None;
+        }
+        let item = &self.items[i];
+        let name = item.audio.as_ref().and_then(|p| p.file_name())?.to_str()?;
+        Some(if self.folders[item.source].kind == "lazer" {
+            format!("Store object {}…", &name[..12])
+        } else {
+            display(name)
+        })
+    }
     fn finding(&self, row: &Row, q: &Query) -> Finding {
         let idx = row.idx;
         let item = &self.items[idx];
-        let id = if row.kind == "matching" {
+        let is_audio = self.is_audio(row);
+        let id = if row.kind == "audio" {
+            format!("audio-{}", item.asset)
+        } else if is_audio {
+            format!("audio-unchecked-{}", item.asset)
+        } else if row.kind == "matching" {
             format!("group-{idx}-{}", row.cross)
         } else {
             idx.to_string()
@@ -183,8 +227,8 @@ impl Report {
             idx
         };
         let copy_total = row.related.len();
-        let copy_offset = if id == q.detail && q.copy_offset < copy_total {
-            q.copy_offset
+        let copy_offset = if id == q.detail {
+            q.copy_offset.min((copy_total - 1) / 16 * 16)
         } else {
             0
         };
@@ -197,13 +241,35 @@ impl Report {
                 Copy {
                     id: n.to_string(),
                     source: self.alias(n).into(),
-                    status: o.status,
-                    reason: o.reason,
+                    status: if row.kind == "audio" {
+                        Status::Audio
+                    } else if is_audio {
+                        Status::Unchecked
+                    } else {
+                        o.status
+                    },
+                    reason: if is_audio {
+                        if row.kind == "audio" {
+                            "The referenced audio was absent from its accessible folder."
+                        } else {
+                            "The indexed audio reference could not be resolved or accessed safely."
+                        }
+                    } else {
+                        o.reason
+                    },
+                    affected: is_audio.then(|| {
+                        let map = &self.items[n];
+                        format!("{} · {} · {}", map.title, map.difficulty, map.revision)
+                    }),
                     checked: o.checked,
                 }
             })
             .collect();
         Finding {
+            asset: is_audio.then(|| {
+                self.asset_label(row)
+                    .unwrap_or_else(|| "Unresolved audio".into())
+            }),
             copy_total,
             copy_offset,
             id,
@@ -228,7 +294,7 @@ impl Report {
             || q.source.len() > 64
             || !matches!(
                 q.kind.as_str(),
-                "" | "missing" | "changed" | "matching" | "unchecked" | "shared"
+                "" | "missing" | "audio" | "changed" | "matching" | "unchecked" | "shared"
             )
             || !matches!(q.sort.as_str(), "" | "title" | "descending")
         {
@@ -253,10 +319,21 @@ impl Report {
                 if search.is_empty() {
                     return true;
                 }
-                let i = &self.items[row.idx];
-                let text = format!("{} {} {} {}", i.title, i.artist, i.difficulty, i.revision)
-                    .to_lowercase();
-                search.split_whitespace().all(|word| text.contains(word))
+                let is_audio = self.is_audio(row);
+                let asset = self.asset_label(row).unwrap_or_default().to_lowercase();
+                let indices = if is_audio {
+                    row.related.as_slice()
+                } else {
+                    std::slice::from_ref(&row.idx)
+                };
+                indices.iter().any(|&idx| {
+                    let i = &self.items[idx];
+                    let text = format!("{} {} {} {}", i.title, i.artist, i.difficulty, i.revision)
+                        .to_lowercase();
+                    search
+                        .split_whitespace()
+                        .all(|word| text.contains(word) || asset.contains(word))
+                })
             })
             .collect();
         if !q.sort.is_empty() {

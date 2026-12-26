@@ -1,4 +1,5 @@
 //! Read-only evidence for individual occurrences in one committed map catalog.
+mod audio;
 mod report;
 use crate::{Error, GameSource, Profile, collections::sql, maps, sources};
 pub use report::{Page, Query, Summary};
@@ -46,6 +47,7 @@ fn now() -> u64 {
 #[serde(rename_all = "lowercase")]
 enum Status {
     Missing,
+    Audio,
     Changed,
     Unchecked,
     Readable,
@@ -56,6 +58,8 @@ struct Entry {
     source: usize,
     root: Arc<PathBuf>,
     path: PathBuf,
+    audio: Option<PathBuf>,
+    asset: usize,
     revision: String,
     title: String,
     artist: String,
@@ -64,13 +68,20 @@ struct Entry {
 #[derive(Clone)]
 struct Observation {
     status: Status,
+    audio: audio::Check,
     reason: &'static str,
     checked: u64,
     digest: Option<[u8; 32]>,
 }
+impl Observation {
+    fn unchecked(&self) -> bool {
+        self.status == Status::Unchecked || self.audio == audio::Check::Unchecked
+    }
+}
 fn observation(status: Status, reason: &'static str) -> Observation {
     Observation {
         status,
+        audio: audio::Check::Clear,
         reason,
         checked: now(),
         digest: None,
@@ -222,12 +233,36 @@ fn entries(
         items.push(Entry {
             source: *source,
             root: root.clone(),
+            audio: map.audio.as_deref().and_then(|path| {
+                audio::reference(
+                    root,
+                    Path::new(&map.path),
+                    Path::new(path),
+                    folders[*source].kind == "lazer",
+                )
+            }),
+            asset: items.len(),
             path: PathBuf::from(map.path),
             revision: map.hash,
             title: display(&map.title),
             artist: display(&map.artist),
             difficulty: display(&map.difficulty),
         });
+    }
+    // Keep only compact group IDs on the report. Different installations
+    // and mapset folders may use the same filename.
+    let mut assets = HashMap::new();
+    for (idx, item) in items.iter_mut().enumerate() {
+        if idx.is_multiple_of(256) && !progress(0, 0) {
+            return Err(Error::Busy);
+        }
+        if let Some(path) = &item.audio {
+            // Fold only for grouping on Windows. Always probe each distinct
+            // spelling independently so an alias cannot hide blocked access.
+            #[cfg(windows)]
+            let path = path.to_string_lossy().to_lowercase();
+            item.asset = *assets.entry((item.source, path)).or_insert(idx);
+        }
     }
     covered.retain(|i| !overlap.contains(i));
     Ok((items, covered))
@@ -283,7 +318,7 @@ impl Profile {
         Ok(())
     }
     /// Check a named source or all approved locations. A retry carries the original
-    /// report and either an occurrence ID or the reserved target "unchecked".
+    /// report and an occurrence ID, audio group ID or the reserved target "unchecked".
     /// # Errors
     /// Returns an error on stale authorization, cancellation or inventory limits.
     pub fn audit_beatmaps(
@@ -347,22 +382,33 @@ impl Profile {
                 Ok(roots)
             })
             .collect::<Result<Vec<_>, Error>>()?;
-        let single = match target {
+        let audio_target = target
+            .strip_prefix("audio-unchecked-")
+            .or_else(|| target.strip_prefix("audio-"));
+        let single = match audio_target.unwrap_or(target) {
             "" | "unchecked" => None,
-            _ => Some(
-                target
+            value => Some(
+                value
                     .parse::<usize>()
                     .ok()
                     .filter(|n| *n < items.len())
                     .ok_or(Error::Unmanaged)?,
             ),
         };
+        if audio_target.is_some() && !single.is_some_and(|idx| items[idx].asset == idx) {
+            return Err(Error::Unmanaged);
+        }
         let tasks: Vec<_> = observations
             .iter()
             .enumerate()
             .filter(|(i, o)| {
-                single.is_none_or(|n| n == *i)
-                    && (target != "unchecked" || o.status == Status::Unchecked)
+                single.is_none_or(|n| {
+                    if audio_target.is_some() {
+                        items[*i].asset == n
+                    } else {
+                        n == *i
+                    }
+                }) && (target != "unchecked" || o.unchecked())
             })
             .map(|(i, _)| i)
             .collect();
@@ -375,8 +421,9 @@ impl Profile {
                 }
             }
         }
-        // A single retry receives a fresh budget. At most one bounded file is held at a time.
+        // Each run receives a fresh budget. At most one bounded file is held at a time.
         let mut remaining = 32_u64 * 1024 * 1024 * 1024;
+        let mut audio_checks = HashMap::new();
         for (done, &i) in tasks.iter().enumerate() {
             if !progress(done, tasks.len()) {
                 return Err(Error::Busy);
@@ -395,7 +442,17 @@ impl Profile {
             let allowed = roots[item.source].iter().any(|r| {
                 osu_media::pinned_directory(r) && osu_media::matches_directory(r, &item.root)
             });
-            observations[i] = probe(item, &folders[item.source], allowed, &mut remaining);
+            let folder = &folders[item.source];
+            let mut observed = probe(item, folder, allowed, &mut remaining);
+            if observed.status == Status::Readable {
+                if self.audit_registry()? != registry {
+                    return Err(Error::Unmanaged);
+                }
+                observed.audio = *audio_checks
+                    .entry((item.source, &item.audio))
+                    .or_insert_with(|| audio::check(item, folder));
+            }
+            observations[i] = observed;
         }
         if !progress(tasks.len(), tasks.len()) {
             return Err(Error::Busy);
@@ -423,6 +480,25 @@ mod tests {
     use std::{error::Error as StdError, fs};
 
     #[test]
+    fn stable_audio_stays_inside_the_map_folder() -> Result<(), Box<dyn StdError>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let set = root.join("set");
+        let map = set.join("map.osu");
+        for path in [
+            root.join("outside.ogg"),
+            set.join("../outside.ogg"),
+            set.join("NUL.mp3"),
+            set.join("file:stream"),
+            set.join("*.ogg"),
+            PathBuf::from("relative.mp3"),
+        ] {
+            assert!(audio::reference(&root, &map, &path, false).is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn lazer_store_requires_verified_digest_and_confined_leaf() -> Result<(), Box<dyn StdError>> {
         let temp = tempfile::tempdir()?;
         let base = temp.path().canonicalize()?;
@@ -438,10 +514,12 @@ mod tests {
             root: base.to_str().ok_or("root")?.into(),
             songs: None,
         };
-        let entry = Entry {
+        let mut entry = Entry {
             source: 0,
             root: Arc::new(root),
             path: path.clone(),
+            audio: None,
+            asset: 0,
             revision: format!("{:x}", md5::compute(bytes)),
             title: String::new(),
             artist: String::new(),
@@ -450,6 +528,16 @@ mod tests {
         let mut budget = 2 * osu_media::MAX_MAP_BYTES as u64;
         assert!(probe(&entry, &folder, true, &mut budget).status == Status::Readable);
         assert!(probe(&entry, &folder, false, &mut budget).status == Status::Unchecked);
+        let object = "a".repeat(64);
+        let audio_path = entry.root.join("a").join("aa").join(&object);
+        entry.audio = audio::reference(&entry.root, &path, &audio_path, true);
+        assert!(entry.audio.is_some());
+        assert!(audio::reference(&entry.root, &path, &entry.root.join(&object), true).is_none());
+        assert!(audio::check(&entry, &folder) == audio::Check::Unchecked);
+        fs::create_dir_all(audio_path.parent().ok_or("shard")?)?;
+        assert!(audio::check(&entry, &folder) == audio::Check::Missing);
+        fs::write(&audio_path, b"presence only")?;
+        assert!(audio::check(&entry, &folder) == audio::Check::Clear);
         fs::write(&path, b"edited")?;
         assert!(probe(&entry, &folder, true, &mut budget).status == Status::Changed);
         let before_missing = budget;
