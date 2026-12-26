@@ -56,24 +56,13 @@
 
   onMount(startScoreUpdates);
   playback.configure(music);
-  const titles = {
-    '#beatmap-auditor': 'Beatmap Auditor · osu! Toolbox',
-    '#medal-browser': 'Medal Browser · osu! Toolbox',
-    '#score-downloader': 'Score Downloader · osu! Toolbox',
-    '#skin-studio': 'Skin Studio · osu! Toolbox',
+  const titles: Record<string, string> = {
     '#tools': 'osu! Toolbox',
-    '#replay-manager': 'Replay Manager · osu! Toolbox',
-    '#replay-viewer': 'Replay Viewer · osu! Toolbox',
     '#api': 'Global Settings · osu! Toolbox',
-    '#score-explorer': 'Score Explorer · osu! Toolbox',
-    '#chart': 'osu! Chart · osu! Toolbox',
-    '#beatmap-explorer': 'Beatmap Explorer · osu! Toolbox',
-    '#collection-manager': 'Collection Manager · osu! Toolbox',
-    '#mapset-verifier': 'Mapset Verifier · osu! Toolbox',
+    ...Object.fromEntries(apps.map((app) => [app.href, app.title + ' · osu! Toolbox'])),
   };
-  type Route = keyof typeof titles;
-  function currentRoute(): Route {
-    return Object.hasOwn(titles, location.hash) ? (location.hash as Route) : '#tools';
+  function currentRoute() {
+    return Object.hasOwn(titles, location.hash) ? location.hash : '#tools';
   }
 
   // The initial launcher and its Tools rail link must be the same history step.
@@ -102,7 +91,7 @@
   }
   // Restore each program and the launcher after its content has mounted.
   history.scrollRestoration = 'manual';
-  const positions: Partial<Record<Route, number>> = {};
+  const positions: Partial<Record<string, number>> = {};
 
   let home = $state(readHome());
   let saved = $state(true);
@@ -111,20 +100,7 @@
   let favoritesOnly = $state(false);
   let alphabetical = $state(false);
   let collapsed = $state<string[]>([]);
-  const order = [
-    'beatmap-auditor',
-    'mapset-verifier',
-    'beatmap-explorer',
-    'collection-manager',
-    'score-explorer',
-    'replay-viewer',
-    'replay-manager',
-    'skin-studio',
-    'medal-browser',
-    'score-downloader',
-    'chart',
-  ];
-  const reel = order.map((id) => apps.find((app) => app.id === id)!);
+  const reel = [...apps].sort((a, b) => a.carouselOrder - b.carouselOrder);
   const compact = apps.map((app) => ({ ...app, description: app.summary }));
   function update(change: Partial<HomePreferences>) {
     home = { ...home, ...change };

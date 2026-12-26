@@ -15,7 +15,7 @@ The layout, favorites and shortcuts are stored on this device. If local storage 
 
 The launcher uses offline WebP screenshots of the Toolbox apps with fictional fixtures, including on first use. No user screen, library or account information is captured. System follows the effective light or dark palette. The screenshots do not update with changes to a personal library.
 
-When changing the catalog or palettes, refresh the affected captures in `apps/desktop/toolbox/public/previews`. Use the app’s browser fixtures at 1440 × 900 and capture one screenshot for each concrete palette. Name it after the app route without the hash, a hyphen and the palette key. The Home browser tests check that all combinations decode. Missing artwork falls back to the app illustration and direct navigation.
+When changing the catalog or palettes, refresh the affected captures in `apps/desktop/toolbox/public/previews`. Call `captureHomePreviews(page, appId)` from [the capture helper](../tooling/home-previews.ts) in a local Playwright script after setting up the fictional fixture in Chromium with reduced motion and scale 1. Review the staged 1440 × 900 screenshots and copy one per concrete palette. For screens that draw colors in script, verify that each preview repainted. Name it after the app route without the hash, a hyphen and the palette key. The Home browser tests check that all combinations decode. Missing artwork falls back to the app illustration and direct navigation.
 
 ## Design and verification
 

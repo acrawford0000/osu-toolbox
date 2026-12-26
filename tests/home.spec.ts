@@ -1,6 +1,24 @@
 import { expect, test, type Page } from '@playwright/test';
 import { themeNames } from '../packages/ui/src/theme';
 
+import { hostNames } from '../tooling/browser-builds.mjs';
+
+// Mapset Verifier currently ships inside Toolbox only.
+const appIds = [
+  'mapset-verifier',
+  ...hostNames.filter((id) => id !== 'toolbox' && id !== 'showcase'),
+].sort();
+
+async function expectCatalog(page: Page) {
+  const links = page.locator('[data-home-app]');
+  await expect(links).toHaveCount(appIds.length);
+  expect(
+    await links.evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute('data-home-app')).sort(),
+    ),
+  ).toEqual(appIds);
+}
+
 const url = 'http://127.0.0.1:4420/';
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const link = (page: Page, name: string) => page.getByRole('link', { name, exact: true });
@@ -30,12 +48,9 @@ test('Home · the first visit is populated offline and follows the current theme
     '/previews/score-explorer-nord.webp',
   );
   await page.keyboard.press('Escape');
-  const apps = await page
-    .locator('[data-home-app]')
-    .evaluateAll((links) => links.map((link) => link.getAttribute('data-home-app')));
-  expect(new Set(apps).size).toBe(11);
+  await expectCatalog(page);
   const palettes = Object.keys(themeNames).filter((name) => name !== 'system');
-  for (const app of apps) {
+  for (const app of appIds) {
     await page.evaluate(
       async ({ app, palettes }) =>
         Promise.all(
@@ -248,7 +263,7 @@ test('Home · all four layouts persist, shortcut edits swap cleanly and launch b
   for (const value of ['groups', 'cards', 'shortcuts', 'carousel']) {
     await layout(page, value);
     await page.reload();
-    await expect(page.locator('[data-home-app]')).toHaveCount(11);
+    await expectCatalog(page);
     if (value === 'shortcuts') {
       await button(page, 'Edit shortcuts').click();
       await page.getByLabel('Shortcut 1', { exact: true }).selectOption('replay-viewer');
@@ -292,5 +307,5 @@ test('Home · broken preferences recover and the picker still works with blocked
   );
   await layout(page, 'cards');
   await expect(page.getByText(/Changes to Home apply only/)).toBeVisible();
-  await expect(page.locator('[data-home-app]')).toHaveCount(11);
+  await expectCatalog(page);
 });
