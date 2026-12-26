@@ -1,3 +1,25 @@
+<script module lang="ts">
+  // Consume this Viewer visit, including its own tabs, only if the preceding
+  // entry is the host that opened it. Never traverse past an unrelated app.
+  export function returnFromViewer(source: string) {
+    const nav = window.navigation;
+    const entries = nav?.entries();
+    const current = nav?.currentEntry?.index ?? 0;
+    for (let i = current - 1; i >= 0; i--) {
+      const url = entries?.[i]?.url;
+      if (!url) break;
+      const entry = new URL(url);
+      if (entry.pathname !== location.pathname || entry.search !== location.search) break;
+      if (entry.hash === source) {
+        history.go(i - current);
+        return;
+      }
+      if (entry.hash !== location.hash) break;
+    }
+    location.hash = source;
+  }
+</script>
+
 <script lang="ts">
   import { untrack, onDestroy } from 'svelte';
   import {
@@ -91,7 +113,7 @@
     go('viewer');
     void p.load(load);
   }
-  let consumed: typeof watch;
+  let consumed = $state.raw<typeof watch>();
   let options = $state(false);
   let linkOpen = $state(false);
   let compareOnline = $state(false);
@@ -99,7 +121,9 @@
   const skinSearch = new SkinFilters();
   let initialized = false;
   const restore = screenHistory({
-    active: () => visible,
+    // A handoff can arrive while the previous visit is still on Settings.
+    // Associate the new history entry only after consuming the request.
+    active: () => visible && (!watch || consumed === watch),
     read: () => {
       const screen: Page = p.page;
       const searching = screen === 'recent' || (screen === 'viewer' && !p.replay);
@@ -144,7 +168,8 @@
             void p.preview(current.revision);
             return;
           }
-          p.page = 'viewer';
+          linkOpen = false;
+          go('viewer');
           void p.load(() =>
             current.url
               ? viewer.online(current.url)

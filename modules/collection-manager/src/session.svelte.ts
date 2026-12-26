@@ -1,9 +1,18 @@
+import { tick } from 'svelte';
 import { playback, type CollectionInfo } from '@osu-toolbox/ui';
 import type { Copy, Manager, Version, Difficulty, Source, SourcePage } from './desktop';
 import { Draft, type Row } from './draft.svelte';
 type Screen = 'editor' | 'browse' | 'history' | 'sources' | 'settings';
 export class Session {
-  constructor(readonly api: Manager) {}
+  constructor(
+    readonly api: Manager,
+    private visible: () => boolean,
+  ) {}
+  private async scrollToStart() {
+    const screen = this.screen;
+    await tick();
+    if (this.visible() && this.screen === screen) window.scrollTo(0, 0);
+  }
   screen = $state<Screen>('sources');
   sources = $state.raw<Source[]>([]);
   lists = $state.raw<CollectionInfo[]>([]);
@@ -102,7 +111,7 @@ export class Session {
     this.screen = screen;
     this.error = '';
     this.note = '';
-    window.scrollTo(0, 0);
+    void this.scrollToStart();
   }
   async run(message: string, job: () => Promise<void>) {
     if (this.busy) return;
@@ -307,7 +316,7 @@ export class Session {
     this.draft = d;
     this.screen = 'editor';
     this.snapshot = undefined;
-    window.scrollTo(0, 0);
+    void this.scrollToStart();
     if (written)
       window.dispatchEvent(
         new CustomEvent('toolbox-copies-changed', { detail: 'collection-manager' }),
@@ -364,7 +373,7 @@ export class Session {
       this.snapshot = undefined;
       this.past = past;
       this.screen = 'history';
-      window.scrollTo(0, 0);
+      void this.scrollToStart();
     });
   }
   inspect(version: Version) {

@@ -468,3 +468,37 @@ test('default username keeps drafts through read, write and concurrent edit fail
   await button(page, 'Clear saved name').click();
   await expect.poll(() => model.username).toBe('');
 });
+
+test('Toolbox keeps separate Settings scroll positions and rechecks an unsaved player', async ({
+  context,
+  page,
+}) => {
+  const model = await desktop(context);
+  await page.setViewportSize({ width: 1200, height: 600 });
+  await page.goto(toolbox + '#api');
+  const field = page.getByLabel('Default osu! username', { exact: true });
+  await field.fill('DraftPlayer');
+  const top = () => page.evaluate(() => window.scrollY);
+  const home = page.getByRole('link', { name: 'Back to Toolbox' });
+  await page.evaluate(() => window.scrollTo(0, 240));
+  await expect.poll(top).toBe(240);
+  await home.click();
+  await page.getByRole('link', { name: 'Global Settings' }).click();
+  await expect(field).toHaveValue('DraftPlayer');
+  await expect.poll(top).toBe(240);
+  await page.evaluate(() => window.scrollTo(0, 80));
+  await home.click();
+  model.username = 'AnotherPlayer';
+  await page.goBack();
+  await expect(field).toHaveValue('DraftPlayer');
+  await expect(page.getByText(/Another app saved/)).toBeVisible();
+  await expect.poll(top).toBe(80);
+  await page.goBack();
+  await expect(page).toHaveURL(/#tools$/);
+  await page.goBack();
+  await expect(field).toHaveValue('DraftPlayer');
+  await expect.poll(top).toBe(240);
+  expect(await page.evaluate(() => JSON.stringify(history.state) + location.href)).not.toContain(
+    'DraftPlayer',
+  );
+});

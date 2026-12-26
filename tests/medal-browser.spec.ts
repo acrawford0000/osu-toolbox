@@ -154,6 +154,10 @@ for (const [host, port] of Object.entries(hosts)) {
         .getByRole('button', { name: 'Global Settings', exact: true })
         .click();
       await expect(page.getByLabel('Default osu! username', { exact: true })).toBeFocused();
+      await page.goBack();
+      await expect(button(page, 'Inspect Starry Night')).toBeFocused();
+      await expect(page.getByLabel('Status', { exact: true })).toHaveValue('remaining');
+      await page.goForward();
       await button(page, 'Back to medals').click();
       await expect(button(page, 'Inspect Starry Night')).toBeFocused();
       await expect(page.getByLabel('Status', { exact: true })).toHaveValue('remaining');

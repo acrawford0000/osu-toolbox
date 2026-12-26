@@ -1,3 +1,8 @@
+<script module lang="ts">
+  // One default player per window. Recheck the saved value before resuming an edit.
+  let unfinished: { saved: string; draft: string; conflict: boolean } | undefined;
+</script>
+
 <script lang="ts">
   let { focusUsername = false }: { focusUsername?: boolean } = $props();
   import { invoke } from '@tauri-apps/api/core';
@@ -36,6 +41,10 @@
       if (request !== revision) return;
       const retry = (failed || focusUsername) && saved === undefined;
       failed = false;
+      if (saved === undefined && unfinished) {
+        ({ saved, draft, conflict } = unfinished);
+        unfinished = undefined;
+      }
       receive(name);
       if (retry) {
         await tick();
@@ -49,6 +58,11 @@
 
   onMount(() => {
     void refresh();
+    return () => {
+      ++revision;
+      if (saved !== undefined)
+        unfinished = draft === saved ? undefined : { saved, draft, conflict };
+    };
   });
 
   async function submit(event: SubmitEvent) {

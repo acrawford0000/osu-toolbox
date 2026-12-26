@@ -2,7 +2,7 @@
   import { tick } from 'svelte';
   import UpdateHost from '@osu-toolbox/api-bridge/update-host';
   import Program from '@osu-toolbox/module-replay-manager';
-  import ReplayViewer from '@osu-toolbox/module-replay-viewer';
+  import ReplayViewer, { returnFromViewer } from '@osu-toolbox/module-replay-viewer';
   import { replayManager, selectedRecording, music, viewer } from '@osu-toolbox/score-bridge';
   import { playback } from '@osu-toolbox/ui';
 
@@ -31,5 +31,5 @@
 
 <UpdateHost>
   <Program manager={replayManager} visible={!watching} {preview} />
-  <ReplayViewer visible={watching} {viewer} {watch} returnToManager={() => (location.hash = '')} />
+  <ReplayViewer visible={watching} {viewer} {watch} returnToManager={() => returnFromViewer('')} />
 </UpdateHost>

@@ -29,6 +29,24 @@ async function layout(page: Page, value: string) {
   await link(page, 'Back to Toolbox').click();
 }
 
+test('Home · every app returns to its launcher selection in both directions', async ({ page }) => {
+  await page.goto(url);
+  const back = link(page, 'Back to Toolbox');
+  for (const id of appIds) {
+    await test.step(id, async () => {
+      await page.locator('[data-home-app="' + id + '"]').click();
+      await expect(back).toBeVisible();
+      await back.click();
+      await expect(page.locator('[data-app-preview]')).toHaveAttribute('data-app-preview', id);
+      await page.goBack();
+      await expect(page).toHaveURL(url + '#' + id);
+      await expect(back).toBeVisible();
+      await page.goForward();
+      await expect(page.locator('[data-app-preview]')).toHaveAttribute('data-app-preview', id);
+    });
+  }
+});
+
 test('Home · the first visit is populated offline and follows the current theme', async ({
   page,
 }) => {
@@ -308,4 +326,22 @@ test('Home · broken preferences recover and the picker still works with blocked
   await layout(page, 'cards');
   await expect(page.getByText(/Changes to Home apply only/)).toBeVisible();
   await expectCatalog(page);
+});
+
+test('Home · Back and Forward restore each launcher search and selection', async ({ page }) => {
+  await page.goto(url);
+  const query = page.getByRole('searchbox', { name: 'Find an app or task' });
+  await query.fill('chart');
+  await link(page, 'Open osu! Chart').click();
+  await link(page, 'Back to Toolbox').click();
+  await query.fill('medal');
+  await page.goBack();
+  await expect(page).toHaveURL(/#chart$/);
+  await page.goBack();
+  await expect(query).toHaveValue('chart');
+  await expect(page.locator('[data-app-preview]')).toHaveAttribute('data-app-preview', 'chart');
+  await page.goForward();
+  await expect(page).toHaveURL(/#chart$/);
+  await page.goForward();
+  await expect(query).toHaveValue('medal');
 });
