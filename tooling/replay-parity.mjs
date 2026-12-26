@@ -65,7 +65,7 @@ function engine(bin, cmd, input) {
     throw Error('Engine rejected ' + cmd + ' input (check size, format and chart revision).');
   return JSON.parse(r.stdout.toString());
 }
-function limited(path, max) {
+export function limited(path, max) {
   const stat = lstatSync(path);
   if (!stat.isFile() || stat.size > max) throw Error('Expected a bounded regular file');
   const fd = openSync(path, 'r');
@@ -132,7 +132,7 @@ export function catchCounts(events) {
   }
   return counts;
 }
-function pair(bin, root, entry) {
+export function pair(bin, root, entry) {
   const bytes = limited(local(root, entry.replay), 64 << 20),
     chart = limited(local(root, entry.chart), 8 << 20);
   const size = Buffer.alloc(4);

@@ -38,8 +38,14 @@ pnpm benchmark cards
 pnpm benchmark atlas
 pnpm benchmark skins
 pnpm benchmark windows --windows 4
+pnpm benchmark grid --csv
+pnpm benchmark compare grid
 pnpm benchmark compare replay
 ```
+
+**Replay grids.** `pnpm benchmark grid` exercises the production linked preview in offline Chromium. It runs solo and four independent workers at 1× with floating inputs, a generated legacy skin and silent playback. Three trials per timestamp measure canvas updates during a 1.94-second window after 500 ms of playback. The summary uses the slowest tile for each metric per trial, then the median across trials. Use `--csv` for individual tiles and pauses. These timings include canvas work and worker delivery. They do not measure monitor presentation or native WebView2 performance.
+
+The default synthetic fixture needs no files. To reuse copied local recordings, create the ignored `.toolbox-work/benchmarks/grid.local.json` with `{"manifest":"pairs.json","targets":[226959,230662,239950]}`. Use one to four chart/replay pairs in the same format as `pnpm replay:parity --manifest`, relative to the manifest. The first pair runs solo. The grid cycles through the list to fill four tiles. Choose up to eight distinct timestamps in milliseconds inside the recording, at least 1600 ms from the start. Use `--synthetic` to bypass the local configuration. The comparison checks fixture fingerprint, timestamps, canvas sizes, workers, browser and graphics adapter. No recordings or paths go into the results.
 
 Each run stores aggregate samples, commit, dirty state, workload version and local environment under `.toolbox-work/benchmarks`. Compare selects the latest pair with matching suite and environment. Repeat runs under similar load. Compare clean commits for attribution. Bump the workload version when changing fixtures or measurement methods. Positive change means a larger value, which is desirable for FPS and usually undesirable for elapsed time. Watch for small samples and timer resolution.
 

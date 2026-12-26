@@ -8,6 +8,7 @@ import { components } from './discovery.mjs';
 import { expired } from './cleanup.mjs';
 import { inventory, checkArtifacts } from './release-prepare.mjs';
 import { median, compare, replayMetrics } from './benchmark.mjs';
+import { gridStats, gridTargets } from './grid-metrics.mjs';
 import { svelteFiles } from './validate-svelte.mjs';
 
 function temp(t) {
@@ -66,6 +67,19 @@ test('release inventory checks content, duplicate entries and unsupported platfo
   writeFileSync(manifest, line + line);
   await assert.rejects(checkArtifacts(dir, [file]), /duplicate/);
 });
+test('grid timing counts missed updates, including a pause at the end', () => {
+  assert.deepEqual(gridStats([10, 20, 30, 70], 0, 120), {
+    rate: 4000 / 120,
+    p95: 50,
+    worst: 50,
+    stalls: 2,
+  });
+  assert.throws(() => gridStats([100], 0, 180), /stopped/);
+  assert.deepEqual(gridTargets([1600, 10000]), [1600, 10000]);
+  for (const input of [[], [1400], [2000, 2000], [null], ['2100']])
+    assert.throws(() => gridTargets(input));
+});
+
 test('benchmark units and environment matching', () => {
   const result = replayMetrics(
     '5 frames in 50µs, 40 sliders included in 1ms\n300000 frames in 3ms, 8000 sliders included in 1s\n'.repeat(

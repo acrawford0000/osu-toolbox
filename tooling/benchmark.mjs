@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { main, workDir, git, read } from './work-files.mjs';
 
-const suites = ['replay', 'cards', 'database', 'atlas', 'skins', 'windows'];
+const suites = ['replay', 'cards', 'database', 'atlas', 'skins', 'windows', 'grid'];
 const cargo = (...args) => execFileSync('cargo', args, { encoding: 'utf8', stdio: 'pipe' });
 export function median(samples) {
   const a = [...samples].sort((x, y) => x - y);
@@ -132,7 +132,16 @@ async function run() {
   const {
     positionals: [action, suite],
     values,
-  } = parseArgs({ allowPositionals: true, options: { windows: { type: 'string' } } });
+  } = parseArgs({
+    allowPositionals: true,
+    options: {
+      windows: { type: 'string' },
+      csv: { type: 'boolean' },
+      synthetic: { type: 'boolean' },
+    },
+  });
+  if ((values.csv || values.synthetic) && action !== 'grid')
+    throw Error('Use grid --csv or grid --synthetic');
   const dir = workDir('benchmarks');
   if (action === 'compare') {
     const history = readdirSync(dir)
@@ -176,8 +185,11 @@ async function run() {
   };
   const commit =
     git('rev-parse', '--short', 'HEAD') + (git('status', '--porcelain') ? '-dirty' : '');
-  let samples;
-  if (action === 'replay' || action === 'database' || action === 'cards') {
+  let samples, csv;
+  if (action === 'grid') {
+    const { gridMetrics } = await import('./grid-metrics.mjs');
+    ({ samples, csv } = await gridMetrics(environment, values.synthetic));
+  } else if (action === 'replay' || action === 'database' || action === 'cards') {
     environment.rust = execFileSync('rustc', ['--version'], { encoding: 'utf8' }).trim();
     samples = action === 'replay' ? replay() : action === 'cards' ? cards() : database();
   } else {
@@ -185,10 +197,29 @@ async function run() {
     samples = await browserMetrics(action, action === 'windows' ? count : 1, environment);
   }
   const result = { suite: action, commit, date: new Date().toISOString(), environment, samples };
-  for (const [key, values] of Object.entries(samples))
-    console.log(key, median(values).toFixed(3), 'median, n=' + values.length);
+  if (action === 'grid') {
+    console.log('Median of 3 · target ms | updates/s | p95 ms | worst ms | gaps >33 ms');
+    for (const scene of ['solo', 'grid']) {
+      for (const target of environment.targets) {
+        const key = scene + '-' + target;
+        const columns = ['updates-per-s', 'p95-ms', 'worst-ms', 'gaps-over-33ms'];
+        console.log(
+          key,
+          columns.map((metric) => median(samples[key + '-' + metric]).toFixed(1)).join(' | '),
+        );
+      }
+    }
+  } else {
+    for (const [key, values] of Object.entries(samples))
+      console.log(key, median(values).toFixed(3), 'median, n=' + values.length);
+  }
   const file = join(dir, Date.now() + '-' + action + '.json');
   writeFileSync(file, JSON.stringify(result, null, 2), { flag: 'wx', mode: 0o600 });
+  if (values.csv) {
+    const table = file.replace(/\.json$/, '.csv');
+    writeFileSync(table, csv, { flag: 'wx', mode: 0o600 });
+    console.log(table);
+  }
   console.log(commit, file);
 }
 if (main(import.meta.url)) await run();
