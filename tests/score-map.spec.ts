@@ -306,8 +306,9 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await page.mouse.down();
       await page.mouse.move(before.x + 80, before.y + 40, { steps: 6 });
       await page.mouse.up();
+      // The selected marker is painted on the next animation frame after the final move.
+      await expect.poll(async () => (await marker.boundingBox())?.x).toBeCloseTo(before.x + 80, 0);
       const panned = (await marker.boundingBox())!;
-      expect(panned.x - before.x).toBeCloseTo(80, 0);
       await button(page, 'Play details').click();
       await expect(details(page)).toContainText('987,653 score');
       await expect(details(page)).toContainText('Community tags');

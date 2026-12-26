@@ -249,6 +249,14 @@ async function enterViewer(page: Page, url: string) {
   await button(page, 'Start match').click();
   await button(page, 'Set up capture').click();
 }
+async function expectNarrowDesk(page: Page, height: number) {
+  await page.setViewportSize({ width: 390, height });
+  // The shell removes the rail on its media-query event, after the resize command returns.
+  await expect(button(page, 'Open navigation')).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(390);
+}
 async function countSources(page: Page, n: number) {
   await page.evaluate(() => window.dispatchEvent(new Event('count-sources')));
   await expect(page.locator('html')).toHaveAttribute('data-count', String(n));
@@ -393,10 +401,7 @@ for (const embedded of [true, false]) {
       await expect(button(page, 'Show gameplay')).toBeEnabled();
       await button(page, 'Stop capture').click();
       await countSources(page, 0);
-      await page.setViewportSize({ width: 390, height: 780 });
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-        390,
-      );
+      await expectNarrowDesk(page, 780);
     },
   );
   test(
@@ -537,10 +542,7 @@ for (const embedded of [true, false]) {
       await expect(input(page, 'Tournament name')).toHaveValue('Polar Open');
       await click('Mappool');
       await expect(page.getByLabel('Pool map').locator('option')).toHaveCount(12);
-      await page.setViewportSize({ width: 390, height: 780 });
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-        390,
-      );
+      await expectNarrowDesk(page, 780);
     },
   );
   test(
@@ -825,10 +827,7 @@ for (const embedded of [true, false]) {
       await click('Delete');
       await expect(control('Scene')).toHaveValue('soon');
       await expect(input(page, 'Headline')).toHaveValue('Starting soon');
-      await page.setViewportSize({ width: 390, height: 810 });
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-        390,
-      );
+      await expectNarrowDesk(page, 810);
     },
   );
 }
