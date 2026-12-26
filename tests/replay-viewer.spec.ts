@@ -751,6 +751,10 @@ test('two Auto previews across modes, review audio and keep A on cancel', async 
   await expect(page.getByText('Auto inputs', { exact: true })).toBeVisible();
   await button(page, 'Compare').click();
   const side = page.getByRole('complementary', { name: 'Replay comparison' });
+  // The quick search result widens the panel and moves the Auto button on macOS.
+  await expect(side.getByRole('combobox', { name: 'Compare with' })).toHaveText(
+    'No replays on this difficulty',
+  );
   await side.getByRole('button', { name: 'Compare with Auto' }).click();
   await expect(side.getByText('B · Auto inputs')).toBeVisible();
   await side.getByRole('button', { name: 'Search replays' }).click();
