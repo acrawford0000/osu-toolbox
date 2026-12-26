@@ -488,6 +488,8 @@ test('Toolbox keeps separate Settings scroll positions and rechecks an unsaved p
   await expect.poll(top).toBe(240);
   await page.evaluate(() => window.scrollTo(0, 80));
   await home.click();
+  // The URL can change before the draft is saved on unmount.
+  await expect(field).toHaveCount(0);
   model.username = 'AnotherPlayer';
   await page.goBack();
   await expect(field).toHaveValue('DraftPlayer');
@@ -495,6 +497,7 @@ test('Toolbox keeps separate Settings scroll positions and rechecks an unsaved p
   await expect.poll(top).toBe(80);
   await page.goBack();
   await expect(page).toHaveURL(/#tools$/);
+  await expect(field).toHaveCount(0);
   await page.goBack();
   await expect(field).toHaveValue('DraftPlayer');
   await expect.poll(top).toBe(240);
