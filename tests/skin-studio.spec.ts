@@ -245,9 +245,24 @@ for (const [host, url] of Object.entries({ toolbox: embedded, standalone })) {
       await button(page, 'Fullscreen').press('Enter');
       await expect(exit).toBeInViewport();
       await expect(page.locator('html[data-window-fullscreen]')).toHaveCount(1);
-      for (const ratio of ['4:3', '21:9', '9:16']) {
+      async function selectRatio(ratio: string) {
         await picker(page, 'Aspect ratio').selectOption(ratio);
+        // The previous frame can still pass every relative geometry check.
+        // Wait for both CSS layout and the ResizeObserver's rounded raster.
+        const [width, height] = ratio.split(':');
+        const aspect = Number(width) / Number(height);
+        await expect
+          .poll(() =>
+            canvas.evaluate((element: HTMLCanvasElement) => {
+              const rect = element.getBoundingClientRect();
+              return [rect.width / rect.height, element.width / element.height];
+            }),
+          )
+          .toEqual([expect.closeTo(aspect, 2), expect.closeTo(aspect, 2)]);
         await canvas.scrollIntoViewIfNeeded();
+      }
+      for (const ratio of ['4:3', '21:9', '9:16']) {
+        await selectRatio(ratio);
         await expect
           .poll(async () => {
             const c = (await canvas.boundingBox())!;
@@ -305,8 +320,7 @@ for (const [host, url] of Object.entries({ toolbox: embedded, standalone })) {
         await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2 + 25);
         await expect.poll(() => box.evaluate((b) => b.matches(':hover'))).toBe(false);
       }
-      await picker(page, 'Aspect ratio').selectOption('16:9');
-      await canvas.scrollIntoViewIfNeeded();
+      await selectRatio('16:9');
       const beforeZoom = (await canvas.boundingBox())!;
       await picker(page, 'Preview zoom').selectOption('1.5');
       await expect
