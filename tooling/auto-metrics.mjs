@@ -116,24 +116,28 @@ export async function autoMetrics(environment, synthetic) {
     const seek = page.getByRole('slider', { name: 'Replay position' });
     const play = page.getByRole('button', { name: 'Play', exact: true });
     const pause = page.getByRole('button', { name: 'Pause', exact: true });
-    environment.playfield = await page
-      .locator('canvas[aria-label="Replay playfield"]')
-      .evaluate((canvas) => {
-        const ctx = canvas.getContext('2d'),
-          clear = ctx.clearRect;
-        ctx.clearRect = function (...args) {
-          if (window.measure && args[2] === canvas.width && args[3] === canvas.height)
-            window.measure.push(performance.now());
-          return clear.apply(this, args);
-        };
-        const gl = document.createElement('canvas').getContext('webgl2'),
-          info = gl?.getExtension('WEBGL_debug_renderer_info');
-        return {
-          width: canvas.width,
-          height: canvas.height,
-          adapter: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unreported',
-        };
-      });
+    // The canvas mounts at the browser default (300×150) before its first resize.
+    const field = 'canvas[aria-label="Replay playfield"]';
+    await page.waitForFunction((selector) => {
+      const canvas = document.querySelector(selector);
+      return canvas && canvas.width > 300 && canvas.height > 150;
+    }, field);
+    environment.playfield = await page.locator(field).evaluate((canvas) => {
+      const ctx = canvas.getContext('2d'),
+        clear = ctx.clearRect;
+      ctx.clearRect = function (...args) {
+        if (window.measure && args[2] === canvas.width && args[3] === canvas.height)
+          window.measure.push(performance.now());
+        return clear.apply(this, args);
+      };
+      const gl = document.createElement('canvas').getContext('webgl2'),
+        info = gl?.getExtension('WEBGL_debug_renderer_info');
+      return {
+        width: canvas.width,
+        height: canvas.height,
+        adapter: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unreported',
+      };
+    });
     for (let trial = 1; trial <= 3; trial++)
       for (const target of targets) {
         await seek.fill(String(target - 500));
@@ -154,6 +158,9 @@ export async function autoMetrics(environment, synthetic) {
           return { frames, start, end };
         }, target);
         if (await pause.isVisible()) await pause.click();
+        const [width, height] = await page.locator(field).evaluate((c) => [c.width, c.height]);
+        if (width !== environment.playfield.width || height !== environment.playfield.height)
+          throw Error('Auto playfield resized during measurement. Repeat the benchmark.');
         const { rate, p95, worst, stalls } = gridStats(frames, start, end);
         csv.push(
           [target, trial, rate.toFixed(1), p95.toFixed(1), worst.toFixed(1), stalls].join(','),
