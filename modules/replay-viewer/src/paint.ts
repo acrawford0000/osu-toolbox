@@ -179,7 +179,7 @@ function trail(s: Scene, player: Player, other?: ReturnType<typeof secondaryCurs
   if (!s.second && replay.mode === 0 && singleCursorTrail(s)) return;
   const catcher = replay.mode === 2;
   const argon = !s.second && replay.mode === 0 && isArgon(skin);
-  const y = catchLine(s.viewport) + 5 + player * 15;
+  const y = catchLine(s.viewport) + 5;
   ctx.save();
   let previous = other ? other(time - 180) : sample(replay, time - 180);
   for (let i = 18; i >= 1; i--) {
@@ -371,7 +371,7 @@ function cursors(s: Scene, other?: ReturnType<typeof secondaryCursor>) {
     const f = frames[p];
     if (!f) continue;
     const x = catcher ? clamp(f[1], 0, 512) : f[1],
-      y = catcher ? catchLine(s.viewport) + p * 15 : f[2];
+      y = catcher ? catchLine(s.viewport) : f[2];
     const pressed = catcher ? f[3] === 1 : !!(f[3] & 15);
     const r = (pressed ? 10.25 : 8.8) * s.cursorSize * (catcher ? 0.72 : 1);
     ctx.save();
