@@ -213,6 +213,7 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await expect(audio).toBeEnabled();
       await page.evaluate(() => document.fonts.ready);
       for (const width of [1500, 1042, 540]) {
+        const previous = (await atlas.boundingBox())!;
         await page.setViewportSize({ width, height: 1040 });
         await atlas.focus();
         const dimensions = () =>
@@ -223,7 +224,12 @@ for (const host of ['toolbox', 'standalone'] as const) {
         await expect
           .poll(async () => {
             const [, , w, h, bw, bh] = await dimensions();
-            return Math.round(w!) === bw && Math.round(h!) === bh;
+            // Layout and raster can still agree on the previous viewport.
+            return (
+              (w !== previous.width || h !== previous.height) &&
+              Math.round(w!) === bw &&
+              Math.round(h!) === bh
+            );
           })
           .toBe(true);
         const before = await dimensions();

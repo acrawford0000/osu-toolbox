@@ -1135,6 +1135,12 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await expect(button(page, 'Loop on')).toHaveAttribute('aria-pressed', 'true');
     await position.fill('84375');
     await button(page, 'Compare').click();
+    // The quick picker can change the file button's position as matches arrive.
+    await expect(
+      comparison
+        .getByRole('combobox', { name: 'Compare with' })
+        .getByRole('option', { name: /^Kira/ }),
+    ).toHaveCount(1);
     await button(page, 'Open second replay').click();
     await expect(comparison.getByText('B · Recorded inputs')).toBeVisible();
     await expect(page.getByRole('group', { name: 'B · K2', exact: true })).toBeVisible();

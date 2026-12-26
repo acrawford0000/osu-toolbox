@@ -691,6 +691,9 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await search.fill('i');
     await expect(button(page, 'Add Westbound')).toHaveCount(0);
     await page.setViewportSize({ width: 920, height: 540 });
+    // Wait for filtered rows and the compact layout before fixing the scroll position.
+    await expect(button(page, 'Play Kitefall')).toBeVisible();
+    await expect(button(page, 'Open navigation')).toBeVisible();
     const browseTop = 640;
     await page.evaluate((top) => {
       // Reproduce Back before the browser dispatches the next frame's scroll event.
