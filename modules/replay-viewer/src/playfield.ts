@@ -207,7 +207,7 @@ function indexMap(map: Beatmap) {
   // Taiko notes can overtake one another. The slowest note in a subtree
   // bounds its earliest possible entry, even across abrupt SV changes.
   let minimum: Float64Array | undefined;
-  function visible(from: number, to: number, drumTime?: number) {
+  function visible(from: number, to: number, drumTime?: number, limit = 512) {
     if (drumTime !== undefined && !minimum) {
       minimum = new Float64Array(size * 2).fill(Infinity);
       for (let i = 0; i < objects.length; i++)
@@ -218,7 +218,7 @@ function indexMap(map: Beatmap) {
     const indices: number[] = [];
     function visit(start: number, width: number, node: number) {
       if (
-        indices.length >= 512 ||
+        indices.length >= limit ||
         start >= objects.length ||
         latest[node]! < from ||
         objects[start]!.time > (drumTime === undefined ? to : drumTime + to / minimum![node]!)

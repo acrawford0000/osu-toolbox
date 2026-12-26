@@ -153,6 +153,14 @@ async function open(
                   );
                 if (args.hash === '2'.padStart(32, '0'))
                   return { ...beatmap, title: 'Orbits 2', mode: 1, version: 'Oni' };
+                if (args.hash === '3'.padStart(32, '0')) {
+                  const note = beatmap.objects[0]!;
+                  const burst = Array.from({ length: 600 }, (_, index) => {
+                    const time = 25000 + index * 2;
+                    return { ...note, time, end: time };
+                  });
+                  return { ...beatmap, objects: [...burst, beatmap.objects.at(-1)!] };
+                }
                 return { ...beatmap, title: 'Orbits 24' };
               case 'score_storage':
                 return { ready: false, choices: [] };
@@ -1550,6 +1558,40 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await button(page, 'Show players · 2/10').click();
     await button(page, 'Remove B · Kira').click();
     await expect(button(page, 'Hide players · 1/10')).toBeVisible();
+  });
+  test(host + ' · dense Auto input lanes repaint after seeking and resizing', async ({ page }) => {
+    await open(page, host);
+    await button(page, 'Search replays').click();
+    await page.getByRole('checkbox', { name: 'Auto only' }).check();
+    await page
+      .getByRole('button', { name: 'Watch Auto Kinu – Orbits 3 [Beyond]', exact: true })
+      .click();
+    await expect(page.getByText(/Auto preview · Generated inputs/).first()).toBeVisible();
+    const history = page.getByRole('group', { name: 'Inputs · 4 seconds' }).first();
+    const bars = history.locator('canvas');
+    await seek(page).fill('25000');
+    await expect(bars).toHaveCount(2);
+    const ink = () =>
+      bars.first().evaluate((node: HTMLCanvasElement) => {
+        const row = node
+          .getContext('2d')!
+          .getImageData(0, Math.floor(node.height / 2), node.width, 1).data;
+        return row.findIndex((v, i) => i % 4 === 3 && v > 0) / (4 * node.width);
+      });
+    await expect.poll(ink).toBeCloseTo(0.5, 1);
+    await seek(page).fill('26000');
+    await expect.poll(ink).toBeCloseTo(0.25, 1);
+    // Resize the track even when the host uses a fixed-width inspector.
+    const expected = await bars.first().evaluate((node: HTMLCanvasElement) => {
+      node.parentElement!.style.width = '75%';
+      return Math.round(node.getBoundingClientRect().width * devicePixelRatio);
+    });
+    await expect(bars.first()).toHaveAttribute('width', String(expected));
+    await expect.poll(ink).toBeCloseTo(0.25, 1);
+    await seek(page).fill('10000');
+    await expect(bars).toHaveCount(0);
+    await seek(page).fill('25000');
+    await expect.poll(ink).toBeCloseTo(0.5, 1);
   });
   test(host + ' · single replay shows recorded taiko holds before Compare', async ({ page }) => {
     await open(page, host, false, false, false, 1);

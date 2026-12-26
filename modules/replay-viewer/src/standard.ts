@@ -26,7 +26,25 @@ import {
   type Scene,
 } from './brush.ts';
 
-function head(s: Scene, o: HitObject, i: number, color: string, alpha: number, burst = 0) {
+// Resolve at most ten glyphs per draw, including missing skin digits.
+function circleDigits(s: Scene) {
+  const prefix = (s.skin.legacy?.hitCircleFont ?? 'default') + '-';
+  const cache = new Map<string, ReturnType<typeof skinImage>>();
+  return (n: string) => {
+    if (!cache.has(n)) cache.set(n, skinImage(s.skin, prefix + n));
+    return cache.get(n);
+  };
+}
+
+function head(
+  s: Scene,
+  glyph: ReturnType<typeof circleDigits>,
+  o: HitObject,
+  i: number,
+  color: string,
+  alpha: number,
+  burst = 0,
+) {
   if (alpha <= 0) return;
   const { ctx, field, skin } = s;
   const { images } = skin;
@@ -58,9 +76,7 @@ function head(s: Scene, o: HitObject, i: number, color: string, alpha: number, b
   const above = skin.legacy?.overlayAboveNumber !== false;
   if (!above) overlay();
   const label = String(s.data.number[i]!);
-  const digits = [...label].map((n) =>
-    skinImage(skin, (skin.legacy?.hitCircleFont ?? 'default') + '-' + n),
-  );
+  const digits = [...label].map(glyph);
   if (digits.every((img) => img !== undefined)) {
     const overlap = skin.legacy?.hitCircleOverlap ?? -2;
     const maxGlyph = 256 / 0.8;
@@ -77,7 +93,8 @@ function head(s: Scene, o: HitObject, i: number, color: string, alpha: number, b
   } else {
     const size = r * (argon ? 52 / 64 : Math.min(0.79, 2.1 / label.length));
     text(ctx, label, x, y + size * 0.11, size, '#0c122791');
-    text(ctx, label, x, y + size * 0.04, size);
+    ctx.fillStyle = light;
+    ctx.fillText(label, x, y + size * 0.04);
   }
   if (above) overlay();
   ctx.restore();
@@ -98,34 +115,41 @@ function follow(s: Scene, o: HitObject, i: number, alpha: number) {
   const n = Math.min(48, Math.floor((length - 2 * margin) / 12));
   if (n < 1) return;
   ctx.globalAlpha = alpha * 0.68;
+  const elapsed = s.time - prev.end;
+  const image = animated(s.skin, 'followpoint', elapsed);
+  const step = (length - 2 * margin) / (n + 1);
+  // Circles need no rotation. Keep individual fills for the canvas
+  // fast path and the original alpha at crossing connections.
+  if ((!image?.naturalWidth || !image.naturalHeight) && !isArgon(s.skin)) {
+    ctx.fillStyle = light;
+    for (let j = 1; j <= n; j++) {
+      const t = (margin + j * step) / length;
+      arc(ctx, x + t * dx, y + t * dy, 1.75);
+      ctx.fill();
+    }
+    return;
+  }
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(Math.atan2(dy, dx));
   for (let j = 1; j <= n; j++) {
-    const t = (margin + (j * (length - 2 * margin)) / (n + 1)) / length;
-    const px = x + t * dx,
-      py = y + t * dy;
-    ctx.save();
-    ctx.translate(px, py);
-    ctx.rotate(Math.atan2(dy, dx));
+    const distance = margin + j * step;
     if (
-      !importedSprite(s, 'followpoint', 0, 0, field.radius / 64, 128, {
-        elapsed: s.time - prev.end,
+      !importedSprite(s, 'followpoint', distance, 0, field.radius / 64, 128, {
+        image,
         maxHeight: 64,
       })
     ) {
-      if (isArgon(s.skin)) {
-        for (const offset of [-2, 1]) {
-          ctx.beginPath();
-          ctx.moveTo(offset - 1.4, -2.1);
-          ctx.lineTo(offset + 0.6, 0);
-          ctx.lineTo(offset - 1.4, 2.1);
-          stroke(ctx, offset < 0 ? '#333333' : '#fc618f', 1.2);
-        }
-      } else {
-        arc(ctx, 0, 0, 1.75);
-        fill(ctx, light);
+      for (const offset of [-2, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(distance + offset - 1.4, -2.1);
+        ctx.lineTo(distance + offset + 0.6, 0);
+        ctx.lineTo(distance + offset - 1.4, 2.1);
+        stroke(ctx, offset < 0 ? '#333333' : '#fc618f', 1.2);
       }
     }
-    ctx.restore();
   }
+  ctx.restore();
 }
 
 function reverse(
@@ -455,7 +479,9 @@ export function standard(s: Scene) {
   const { heads, tails } = analysisFor(map, s.replay);
   const other = s.second && !s.secondMap ? analysisFor(map, s.second) : undefined;
   const classic = classicSlider(s.replay);
-  const visible = data.visible(time - 700, time + preempt);
+  const glyph = circleDigits(s);
+  // Expired notes in the judgement window must not crowd out live circles.
+  const visible = data.visible(time - 700, time + preempt, undefined, map.objects.length);
   for (const i of visible) {
     const o = map.objects[i]!;
     const until = o.time - time;
@@ -481,7 +507,7 @@ export function standard(s: Scene) {
     const headOpacity = hidden
       ? clamp((until / preempt - 0.3) / 0.3)
       : clamp(1 - elapsed / (result?.result === 0 ? 75 : decay));
-    head(s, o, i, color, fadeIn * headOpacity, burst);
+    head(s, glyph, o, i, color, fadeIn * headOpacity, burst);
   }
 
   // Approach circles draw over subsequent notes, even in tight stacks.

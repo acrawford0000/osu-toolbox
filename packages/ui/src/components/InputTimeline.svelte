@@ -9,6 +9,7 @@
 </script>
 
 <script lang="ts">
+  import InputBars from './InputBars.svelte';
   let {
     lanes,
     position,
@@ -54,11 +55,14 @@
     <div class="lane" role="group" aria-label={label}>
       {#each tracks as lane (lane.slot)}
         <div class="track" role="group" aria-label={lane.slot + ' · ' + lane.label}>
-          {#each lane.segments as bar, i (i)}<i
-              style:background={lane.color}
-              style:left={bar.start + '%'}
-              style:width={bar.end - bar.start + '%'}
-            ></i>{/each}
+          {#if lane.segments.length > 96 && /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(lane.color)}
+            <InputBars {lane} />
+          {:else}
+            {#each lane.segments as bar, i (i)}<i
+                style:background={lane.color}
+                style:left={bar.start + '%'}
+                style:width={bar.end - bar.start + '%'}
+              ></i>{/each}{/if}
         </div>
       {/each}
     </div>

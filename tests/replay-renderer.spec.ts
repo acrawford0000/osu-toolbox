@@ -332,6 +332,60 @@ async function browserBundle(entry: string, name: string) {
   return output.output[0].code;
 }
 
+test('dense standard Auto keeps simultaneous heads, alpha and late inputs in chart order', async ({
+  page,
+}) => {
+  const view = fixture(0);
+  const note = view.map.objects[1]!;
+  view.map.objects = Array.from({ length: 600 }, (_, i) => ({
+    ...note,
+    x: 100 + (i % 10) * 30,
+    time: 1450,
+    end: 1450,
+  }));
+  const replay = autoReplay(view.map, 'dense');
+  expect(analysisFor(view.map, replay).heads.map((h) => h?.result)).toEqual(Array(600).fill(3));
+  expect(replay.frames.filter((f) => f[3]).map((f) => f[3])).toEqual(
+    Array.from({ length: 600 }, (_, i) => (i % 2 ? 10 : 5)),
+  );
+  await page.addScriptTag({
+    content: await browserBundle('modules/replay-viewer/src/paint.ts', 'ReplayRenderer'),
+  });
+  const labels = await page.evaluate(
+    ({ view, replay }) => {
+      const { paint } = Reflect.get(
+        window,
+        'ReplayRenderer',
+      ) as typeof import('../modules/replay-viewer/src/paint.ts');
+      const canvas = document.createElement('canvas');
+      canvas.width = 800;
+      canvas.height = 600;
+      const ctx = canvas.getContext('2d')!;
+      const labels: [number, number][] = [];
+      const draw = ctx.fillText.bind(ctx);
+      ctx.fillText = (label, x, y) => {
+        if (ctx.fillStyle === '#f2f8ff' && /^\d+$/.test(label))
+          labels.push([Number(label), ctx.globalAlpha]);
+        draw(label, x, y);
+      };
+      paint(ctx, { ...view, second: null, replay, time: 800 });
+      return labels;
+    },
+    { view, replay },
+  );
+  expect(labels.map(([n]) => n)).toEqual(Array.from({ length: 600 }, (_, i) => 600 - i));
+  expect(labels.every(([, alpha]) => Math.abs(alpha - 0.25) < 0.00001)).toBe(true);
+
+  // Zero-duration transitions still count for review but cannot consume
+  // the timeline's four seconds before the first positive-length press.
+  replay.frames = Array.from(
+    { length: 4100 },
+    () => [1000, 0, 0, 0] as [number, number, number, number],
+  );
+  replay.frames.push([2000, 0, 0, 5], [2100, 0, 0, 0]);
+  expect(segments(replay, 2000, 4)[0]).toEqual([{ start: 50, end: 52.5 }]);
+});
+
 test('taiko preview and recorded strikes share dedicated, legacy and muted skin samples', async ({
   page,
 }) => {
