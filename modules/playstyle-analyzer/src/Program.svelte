@@ -34,7 +34,7 @@
     visible?: boolean;
     backToToolbox?: string;
     desktop?: Desktop;
-    watchReplay?: (id: string) => void;
+    watchReplay?: (id: string, client: 'stable' | 'lazer') => void;
   } = $props();
   const modes = ['osu!', 'osu!taiko', 'osu!catch', 'osu!mania'].map((label, i) => ({
     label,

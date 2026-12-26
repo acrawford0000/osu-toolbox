@@ -261,6 +261,11 @@ for (const [host, port] of [
                   if (Number(s.id.slice(4)) >= 18) throw Error('missing');
                   return { ...pair, replay: { ...pair.replay, hash: s.mapHash, date: s.date } };
                 }
+                case 'viewer_open':
+                  Object.assign(window, { openedRecording: args });
+                  throw Error('Recording unavailable');
+                case 'viewer_installed_skins':
+                  return { skins: [], unavailable: 0 };
                 case 'playstyle_area':
                   return [null, { width: 80, height: 50, x: 60, y: 45, rotation: 0 }];
                 case 'music_collections':
@@ -321,6 +326,24 @@ for (const [host, port] of [
     await expect(page.getByText(/81.60 × 51.00/)).toBeVisible();
     await button(page, 'Analyze selected periods').click();
     await expect(page.getByText(/Selected period scan\s*72 \/ 72 checked/)).toBeVisible();
+    if (host === 'toolbox') {
+      await button(page, 'Next page').click();
+      const watch = page.getByRole('button', { name: /^Watch / }).first();
+      const name = await watch.getAttribute('aria-label');
+      await watch.press('Enter');
+      await expect
+        .poll(() => page.evaluate(() => Reflect.get(window, 'openedRecording')))
+        .toMatchObject({
+          scoreId: 'run-11',
+          client: 'stable',
+        });
+      await button(page, 'Search replays').click();
+      await expect(button(page, 'Back to scores')).toHaveCount(0);
+      await button(page, 'Back to Playstyle Analyzer').click();
+      await expect(page.getByText(/Selected period scan\s*72 \/ 72 checked/)).toBeVisible();
+      await expect(page.getByText('7–12 of 18 recordings', { exact: true })).toBeVisible();
+      await expect(watch).toHaveAttribute('aria-label', name!);
+    }
     await button(page, 'Skills').click();
     await expect(page.getByRole('heading', { name: 'Jumps' })).toBeVisible();
     await button(page, 'Tablet history').click();

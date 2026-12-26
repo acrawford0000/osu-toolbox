@@ -23,7 +23,7 @@
     allowTrial,
   }: {
     rows: Evidence[];
-    watchReplay?: (id: string) => void;
+    watchReplay?: (id: string, client: 'stable' | 'lazer') => void;
     periods: Period[];
     history: () => void;
     choice: string;
@@ -166,7 +166,7 @@
               {#if watchReplay}<Button
                   variant="link"
                   aria-label={'Watch ' + row.score.title}
-                  onclick={() => watchReplay?.(row.score.id)}
+                  onclick={() => watchReplay?.(row.score.id, row.score.source)}
                 >
                   Watch
                 </Button>{/if}

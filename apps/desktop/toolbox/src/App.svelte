@@ -86,7 +86,7 @@
     location.hash = '#score-explorer';
   }
   let watch = $state<
-    | { id: string; online?: boolean; url?: string }
+    | { id: string; online?: boolean; url?: string; analyzerClient?: 'stable' | 'lazer' }
     | { revision: string }
     | ReturnType<typeof selectedRecording>
   >();
@@ -305,7 +305,10 @@
     returnToCollections={watch && 'revision' in watch
       ? () => returnFromViewer('#collection-manager')
       : undefined}
-    returnToScores={watch && 'id' in watch
+    returnToAnalyzer={watch && 'id' in watch && watch.analyzerClient
+      ? () => returnFromViewer('#playstyle-analyzer')
+      : undefined}
+    returnToScores={watch && 'id' in watch && !watch.analyzerClient
       ? () =>
           returnFromViewer(
             watch && 'url' in watch && watch.url ? '#score-downloader' : '#score-explorer',
@@ -336,7 +339,10 @@
   />
   <PlaystyleAnalyzer
     desktop={playstyle}
-    {watchReplay}
+    watchReplay={(id, analyzerClient) => {
+      watch = { id, analyzerClient };
+      location.hash = '#replay-viewer';
+    }}
     visible={hash === '#playstyle-analyzer'}
     backToToolbox="#tools"
   />

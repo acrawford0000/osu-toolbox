@@ -67,6 +67,7 @@
     backToToolbox,
     watch,
     returnToScores,
+    returnToAnalyzer,
     returnToManager,
     returnToCollections,
     editSkin,
@@ -76,10 +77,11 @@
     backToToolbox?: string;
     editSkin?: (skin: InstalledSkin) => void;
     watch?:
-      | { id: string; online?: boolean; url?: string }
+      | { id: string; online?: boolean; url?: string; analyzerClient?: 'stable' | 'lazer' }
       | { revision: string }
       | { recording: () => ReturnType<Viewer['open']> };
     returnToScores?: () => void;
+    returnToAnalyzer?: () => void;
     returnToManager?: () => void;
     returnToCollections?: () => void;
   } = $props();
@@ -175,7 +177,7 @@
               ? viewer.online(current.url)
               : current.online
                 ? viewer.online(undefined, current.id)
-                : viewer.open(current.id),
+                : viewer.open(current.id, current.analyzerClient),
           );
         }
       });
@@ -250,6 +252,9 @@
     {/if}
     {#if returnToCollections}
       <RailItem icon="ArrowLeft" onclick={returnToCollections}>Back to Collection Manager</RailItem>
+    {/if}
+    {#if returnToAnalyzer}
+      <RailItem icon="ArrowLeft" onclick={returnToAnalyzer}>Back to Playstyle Analyzer</RailItem>
     {/if}
     {#if returnToScores}<RailItem icon="ArrowLeft" onclick={returnToScores}>
         Back to scores
