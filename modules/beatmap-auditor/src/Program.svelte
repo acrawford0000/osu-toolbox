@@ -311,7 +311,7 @@
           original.report?.run ?? 0,
         );
         data = { ...original, report: summary };
-        copyOffset = 0;
+        if (!target.startsWith('audio-')) copyOffset = 0;
         if (!retry) {
           clearResults();
           source = kind = sort = search = '';
@@ -464,12 +464,12 @@
         {:else if !data.token}
           <StateView
             title="Refresh the library first"
-            description="Use Refresh library to index approved folders without importing scores. Files missing before the first index cannot be detected."
+            description="Use Refresh library to index approved folders without importing scores. A first index can reveal missing audio for existing maps. It cannot recover missing .osu entries."
           />
         {:else if !report}
           <StateView
             title="Check indexed files"
-            description="Choose Check files to compare each indexed .osu file with its saved revision. Refresh library updates the shared index and can remove missing entries."
+            description="Choose Check files to verify indexed .osu revisions and look for missing audio. Refresh library updates the shared index and can remove missing entries."
           />
         {:else}
           <Layout kind="review">
@@ -481,7 +481,7 @@
               </Badge>
               <Note live>
                 {time.format(report.time)} · {report.scope || 'All installations'} · {report.checked.toLocaleString()}
-                files checked · {report.unchecked.toLocaleString()} unchecked
+                maps checked · {report.unchecked.toLocaleString()} unchecked
               </Note>
             </Layout>
             {#if report.unchecked}<Button
@@ -500,7 +500,7 @@
             <SearchField
               quick
               label="Search beatmaps"
-              placeholder="Title, artist, difficulty or revision"
+              placeholder="Title, artist, difficulty, audio or revision"
               bind:ref={searchInput}
               bind:value={
                 () => search,

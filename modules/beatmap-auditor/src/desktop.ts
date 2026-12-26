@@ -1,5 +1,6 @@
 export const labels = {
   missing: 'Missing .osu',
+  audio: 'Missing audio',
   matching: 'Matching copies',
   unchecked: 'Unchecked',
   changed: 'Changed',
@@ -9,6 +10,7 @@ export interface Copy {
   id: string;
   source: string;
   status: Exclude<Kind, 'matching'> | 'readable';
+  affected?: string;
   reason: string;
   checked: number;
 }
@@ -16,6 +18,7 @@ export interface Finding {
   id: string;
   title: string;
   artist: string;
+  asset?: string;
   difficulty: string;
   revision: string;
   kind: Kind;

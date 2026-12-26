@@ -16,6 +16,7 @@ fn missing_copy_and_changed_copy_survive_readable_siblings() -> Test {
         let dir = root.join(name);
         fs::create_dir_all(dir.join("Songs"))?;
         fs::write(dir.join("Songs/map.osu"), MAP)?;
+        fs::write(dir.join("Songs/song.ogg"), b"fixture")?;
         publisher.add(Installation::Stable(&dir, None))?;
     }
     let songs = root.join("private-a/Songs");
@@ -80,6 +81,7 @@ fn missing_parent_and_hard_link_are_unchecked_until_retry() -> Test {
     let set = dir.join("Songs/set");
     fs::create_dir_all(&set)?;
     fs::write(set.join("map.osu"), MAP)?;
+    fs::write(set.join("song.ogg"), b"fixture")?;
     let p = Profile::open_shared(&tmp.path().join("app"), &tmp.path().join("registry"))?;
     p.add(Installation::Stable(&dir, None))?;
     p.refresh_beatmaps()?;
@@ -126,6 +128,11 @@ fn evidence_pages_and_revocation_mid_check() -> Test {
         limit: 5,
         ..Query::default()
     };
+    q.kind = "audio".into();
+    let audio = serde_json::to_value(report.page(&q)?)?;
+    assert_eq!(audio["total"], 1);
+    assert_eq!(audio["items"][0]["copyTotal"], 1);
+    q.kind = "matching".into();
     let first = serde_json::to_value(report.page(&q)?)?;
     let group = &first["items"][0];
     assert_eq!(group["copyTotal"], 17);
@@ -148,5 +155,130 @@ fn evidence_pages_and_revocation_mid_check() -> Test {
     assert!(stopped.is_err());
     assert_eq!(visits, 2);
     assert!(p.validate_audit(&report).is_err());
+    Ok(())
+}
+
+#[test]
+fn audio_is_grouped_by_location_searchable_and_rechecked_together() -> Test {
+    let tmp = tempdir()?;
+    let game = tmp.path().join("game");
+    let songs = game.join("Songs");
+    let set = songs.join("private-set");
+    fs::create_dir_all(set.join("samples"))?;
+    for i in 0..17 {
+        fs::write(
+            set.join(format!("{i:02}.osu")),
+            MAP.replace("Expert", &format!("Level{i:02}"))
+                .replace("song.ogg", r#""samples\song.ogg""#),
+        )?;
+    }
+    fs::copy(set.join("00.osu"), set.join("copy.osu"))?;
+    #[cfg(windows)]
+    fs::write(
+        set.join("10.osu"),
+        MAP.replace("Expert", "Level10")
+            .replace("song.ogg", "Samples/SONG.OGG"),
+    )?;
+    fs::create_dir_all(songs.join("other"))?;
+    fs::write(songs.join("other/map.osu"), MAP)?;
+    let p = Profile::open_shared(&tmp.path().join("app"), &tmp.path().join("registry"))?;
+    p.add(Installation::Stable(&game, None))?;
+    p.refresh_beatmaps()?;
+    let token = p.audit_inventory()?.token;
+    let report = p.audit_beatmaps(&token, "", None, |_, _| true)?;
+    let mut q = Query {
+        limit: 10,
+        kind: "audio".into(),
+        ..Query::default()
+    };
+    assert_eq!(report.page(&q)?.total, 2);
+    assert_eq!(
+        report
+            .page(&Query {
+                limit: 5,
+                kind: "matching".into(),
+                ..Query::default()
+            })?
+            .total,
+        1
+    );
+    q.search = "song.ogg Level16".into();
+    let page = serde_json::to_value(report.page(&q)?)?;
+    assert_eq!(page["total"], 1);
+    let row = &page["items"][0];
+    assert_eq!(row["copyTotal"], 17);
+    assert_eq!(row["asset"], "song.ogg");
+    assert!(!page.to_string().contains("private-set"));
+    assert!(!page.to_string().contains("samples"));
+    q.detail = row["id"].as_str().ok_or("audio id")?.into();
+    q.copy_offset = 16;
+    let last = serde_json::to_value(report.page(&q)?)?;
+    assert!(
+        last["items"][0]["copies"][0]["affected"]
+            .as_str()
+            .ok_or("affected")?
+            .contains("Level16")
+    );
+    fs::write(set.join("00.osu"), MAP)?;
+    let reduced = p.audit_beatmaps(&token, "", Some((&report, &q.detail)), |_, _| true)?;
+    let retained = serde_json::to_value(reduced.page(&q)?)?;
+    assert_eq!(retained["items"][0]["id"], q.detail);
+    assert_eq!(retained["items"][0]["copyOffset"], 16);
+    fs::copy(set.join("copy.osu"), set.join("00.osu"))?;
+    fs::write(set.join("samples/song.ogg"), b"synthetic")?;
+    fs::write(set.join("01.osu"), MAP.replace("song.ogg", "new.ogg"))?;
+    assert!(
+        p.audit_beatmaps(&token, "", Some((&report, &q.detail)), |n, _| n < 3)
+            .is_err()
+    );
+    assert_eq!(report.page(&q)?.total, 1);
+    let next = p.audit_beatmaps(&token, "", Some((&report, &q.detail)), |_, total| {
+        total == 18
+    })?;
+    assert_eq!(next.page(&q)?.total, 0);
+    q.search.clear();
+    assert_eq!(next.page(&q)?.total, 1);
+    q.kind = "changed".into();
+    assert_eq!(next.page(&q)?.total, 1);
+    assert_eq!(fs::read(set.join("samples/song.ogg"))?, b"synthetic");
+    Ok(())
+}
+
+#[test]
+fn unsafe_and_blocked_audio_never_prove_absence() -> Test {
+    let tmp = tempdir()?;
+    let game = tmp.path().join("game");
+    let set = game.join("Songs/set");
+    fs::create_dir_all(&set)?;
+    fs::write(
+        set.join("unsafe.osu"),
+        MAP.replace("song.ogg", "../secret.ogg"),
+    )?;
+    fs::write(set.join("blocked.osu"), MAP)?;
+    fs::write(
+        set.join("nested.osu"),
+        MAP.replace("song.ogg", "missing/song.ogg"),
+    )?;
+    fs::write(set.join("song.ogg"), b"fixture")?;
+    fs::hard_link(set.join("song.ogg"), game.join("other"))?;
+    let p = Profile::open_shared(&tmp.path().join("app"), &tmp.path().join("registry"))?;
+    p.add(Installation::Stable(&game, None))?;
+    p.refresh_beatmaps()?;
+    let token = p.audit_inventory()?.token;
+    let report = p.audit_beatmaps(&token, "", None, |_, _| true)?;
+    assert_eq!(report.summary(1).unchecked, 3);
+    let mut q = Query {
+        limit: 10,
+        kind: "audio".into(),
+        ..Query::default()
+    };
+    assert_eq!(report.page(&q)?.total, 0);
+    q.kind = "unchecked".into();
+    let page = serde_json::to_value(report.page(&q)?)?;
+    assert_eq!(page["total"], 3);
+    assert!(!page.to_string().contains("secret"));
+    fs::remove_file(game.join("other"))?;
+    let next = p.audit_beatmaps(&token, "", Some((&report, "unchecked")), |_, _| true)?;
+    assert_eq!(next.summary(2).unchecked, 2);
     Ok(())
 }

@@ -190,7 +190,7 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [ ] Skin Studio release validation — import exported archives in both games, compare native control placement and behavior, and verify physical drops and overwrite confirmation across supported operating systems.
 - [ ] **Playstyle Analyzer** — Explore playstyle patterns across scores and beatmap types.
 - [x] **[Beatmap Auditor](docs/beatmap-auditor.md)** — Check indexed .osu occurrences on demand and compare matching copies across approved stable and lazer installations.
-- [ ] Extend Beatmap Auditor to referenced audio with one finding per missing asset and a list of affected difficulties. Keep optional artwork separate.
+- [x] Extend Beatmap Auditor to referenced audio with one finding per missing asset and a list of affected difficulties. Keep optional artwork separate.
 - [x] **[Replay Manager](docs/replay-manager.md)** — Inspect verified local copies, favorite recordings and open a selected copy in Replay Viewer across both hosts.
 - [x] Replay Manager — Continue through all approved export folders and indexed stable and lazer recordings before search, sorting and paging.
 - [ ] Replay Manager — Evaluate named lists and batch organization separately.

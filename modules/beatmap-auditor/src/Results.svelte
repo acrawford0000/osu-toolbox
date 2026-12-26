@@ -45,8 +45,17 @@
     return document.getElementById('finding-' + id);
   }
 
+  function difficultyLabel(item: Finding) {
+    if (!item.asset) return item.difficulty;
+    return (
+      item.asset +
+      ' · ' +
+      (item.copyTotal === 1 ? item.difficulty : item.copyTotal + ' difficulties')
+    );
+  }
+
   function inspectionLabel(item: Finding) {
-    return `Inspect ${item.title} · ${item.artist} · ${item.difficulty} · ${item.source} · ${labels[item.kind]}`;
+    return `Inspect ${item.title} · ${item.artist} · ${difficultyLabel(item)} · ${item.source} · ${labels[item.kind]}`;
   }
 
   async function inspect(id: string) {
@@ -90,9 +99,9 @@
       size="small"
       tone="muted"
       truncate={cards}
-      title={item.artist + ' · ' + item.difficulty}
+      title={item.artist + ' · ' + difficultyLabel(item)}
     >
-      {item.artist}{cards || narrow.current ? ' · ' + item.difficulty : ''}
+      {item.artist}{cards || narrow.current ? ' · ' + difficultyLabel(item) : ''}
     </LabelValue>
   </Layout>
 {/snippet}
@@ -131,7 +140,7 @@
       {#if current}
         <Modal
           title="File evidence"
-          description={current.title + ' · ' + current.difficulty}
+          description={current.title + ' · ' + difficultyLabel(current)}
           bind:open={dialog}
           returnFocus={() => trigger(current?.id ?? '')}
         >
@@ -213,7 +222,7 @@
                 </Button>
               </Table.Cell>
               {#if !narrow.current}
-                <Table.Cell wrap>{item.difficulty}</Table.Cell>
+                <Table.Cell wrap>{difficultyLabel(item)}</Table.Cell>
                 <Table.Cell>
                   <LabelValue>{item.source}</LabelValue>
                 </Table.Cell>

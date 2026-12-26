@@ -116,9 +116,17 @@ async function fixture(page: Page, host: keyof typeof hosts) {
           (r) =>
             (!q.kind || r.kind === q.kind) &&
             (!q.source || r.source === q.source) &&
-            r.title.toLowerCase().includes(q.search.toLowerCase()),
+            [r.title, r.asset, ...r.copies.map((c) => c.affected)].some((text) =>
+              text?.toLowerCase().includes(q.search.toLowerCase()),
+            ),
         );
-        return { total: rows.length, items: rows.slice(q.offset, q.offset + q.limit) };
+        return {
+          total: rows.length,
+          items: rows.slice(q.offset, q.offset + q.limit).map((r) => {
+            const copyOffset = q.detail === r.id ? q.copyOffset : 0;
+            return { ...r, copyOffset, copies: r.copies.slice(copyOffset, copyOffset + 16) };
+          }),
+        };
       }
       if (cmd === 'update_startup' || cmd === 'update_preferences')
         return { enabled: false, mode: 'manual', always: false, version: '0.1.0' };
@@ -154,6 +162,96 @@ async function shot(page: Page, name: string) {
   if (folder) await page.screenshot({ path: join(folder, name + '.png'), animations: 'disabled' });
 }
 for (const host of ['toolbox', 'standalone'] as const) {
+  test(
+    host + ' • load an empty index and recover an unchecked audio reference',
+    async ({ page }) => {
+      const state = await fixture(page, host);
+      state.token = '';
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect(page.getByText('Refresh the library first')).toBeVisible();
+      expect(state.calls).not.toContain('auditor_check');
+      expect(state.calls).not.toContain('beatmap_refresh');
+      await click(page, 'Refresh library');
+      await page.getByRole('dialog').getByRole('button', { name: 'Refresh library' }).click();
+      await expect(page.getByText('Check indexed files', { exact: true })).toBeVisible();
+      const map = state.rows[0]!;
+      state.rows = [
+        {
+          ...map,
+          id: 'audio-unchecked-0',
+          kind: 'unchecked',
+          asset: 'Unresolved audio',
+          copyTotal: 1,
+          copies: [
+            {
+              ...map.copies[0]!,
+              status: 'unchecked',
+              affected: 'Glass Harbor · Expert · ' + map.revision,
+              reason: 'The indexed audio reference could not be resolved or accessed safely.',
+            },
+          ],
+        },
+      ];
+      await click(page, 'Check files');
+      await page
+        .getByRole('button', { name: /Inspect Glass Harbor .*Unresolved audio.*Unchecked/ })
+        .click();
+      await expect(page.getByText(/could not be resolved or accessed safely/)).toBeVisible();
+      await click(page, 'Retry unchecked');
+      await expect(page.getByText('No issues found in checked files')).toBeVisible();
+    },
+  );
+  test(
+    host + ' • load grouped audio, inspect every difficulty and recheck the asset',
+    async ({ page }) => {
+      const state = await fixture(page, host);
+      const source = host === 'toolbox' ? 'stable 1' : 'lazer 1';
+      const asset = host === 'toolbox' ? 'harbor.ogg' : 'Store object ab1234567890…';
+      const copies: Copy[] = Array.from({ length: 17 }, (_, i) => ({
+        id: String(i + 21),
+        source,
+        status: 'audio',
+        checked: observed,
+        reason: 'The referenced audio was absent from its accessible folder.',
+        affected: 'Glass Harbor · Level ' + (i + 1) + ' · ' + String(i + 1).padStart(32, 'a'),
+      }));
+      state.rows.push({
+        ...state.rows[0]!,
+        id: 'audio-21',
+        asset,
+        source,
+        kind: 'audio',
+        copies,
+        copyTotal: 17,
+      });
+      await click(page, 'Check files');
+      await page.getByLabel('Finding', { exact: true }).selectOption('audio');
+      const search = page.getByRole('searchbox', { name: 'Search beatmaps' });
+      await search.fill('Level 17');
+      const trigger = page.getByRole('button', {
+        name: /Inspect Glass Harbor .*17 difficulties.*Missing audio/,
+      });
+      await trigger.press('Enter');
+      await expect(page.getByText(/Glass Harbor · Level 1 ·/)).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Recheck audio' })).toHaveCount(1);
+      await shot(page, host + '-audio-list');
+      await click(page, 'Next page');
+      await expect(page.getByText(/Glass Harbor · Level 17 ·/)).toBeVisible();
+      await click(page, 'Cards');
+      await expect(page.getByText(/Glass Harbor · Level 17 ·/)).toBeVisible();
+      await shot(page, host + '-audio-cards');
+      await page.setViewportSize({ width: 540, height: 820 });
+      await trigger.click();
+      await expect(page.getByRole('dialog')).toBeVisible();
+      await shot(page, host + '-audio-dialog');
+      await click(page, 'Recheck audio');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(page.getByText('No matching findings')).toBeVisible();
+      await expect(search).toBeFocused();
+      await expect(search).toHaveValue('Level 17');
+      await expect(page.getByLabel('Finding', { exact: true })).toHaveValue('audio');
+    },
+  );
   test(
     host + ' • expandable findings, card view, keyboard, persistence and return',
     async ({ page }) => {
