@@ -1,6 +1,6 @@
 import type { Frame, PaintView } from './model.ts';
 import type { Playfield, chart } from './playfield.ts';
-import { gpuSprite, LayerCache, spriteLimit, type PreparedLayer } from './gpu.ts';
+import { drawingSurface, gpuSprite, LayerCache, spriteLimit, type PreparedLayer } from './gpu.ts';
 
 export type Context = CanvasRenderingContext2D;
 export type Scene = PaintView & {
@@ -31,7 +31,11 @@ export function fill(ctx: Context, color: string | CanvasGradient) {
   ctx.fill();
 }
 
-export function stroke(ctx: Context, color: string | CanvasGradient, width: number) {
+export function stroke(
+  ctx: Context | OffscreenCanvasRenderingContext2D,
+  color: string | CanvasGradient,
+  width: number,
+) {
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
   ctx.stroke();
@@ -85,9 +89,7 @@ export function skinTexture(img: HTMLImageElement, color: string | null) {
 }
 
 function canvasSprite(img: HTMLImageElement, w: number, h: number, value: number | null) {
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  const canvas = drawingSurface(w, h);
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   ctx.drawImage(img, 0, 0, w, h);

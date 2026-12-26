@@ -1,0 +1,235 @@
+import type { PaintView, Skin } from './model';
+import { flagCode, flagImage } from './flags';
+import type { ReplayAcceleration, replayAcceleration } from './gpu';
+import { paint } from './paint';
+
+type Art = Omit<Skin, 'images' | 'animations' | 'sounds'> & {
+  images: Record<string, ImageBitmap>;
+  animations: Record<string, string[]>;
+};
+export type TileMessage =
+  | {
+      type: 'load';
+      map: PaintView['map'];
+      replay: PaintView['replay'];
+      skin: Art;
+      flag: string;
+      badge?: ImageBitmap;
+    }
+  | {
+      type: 'draw';
+      width: number;
+      height: number;
+      acceleration: ReplayAcceleration;
+      view: Pick<
+        PaintView,
+        'time' | 'colors' | 'trails' | 'cursorSize' | 'showHidden' | 'showFlashlight' | 'maniaSpeed'
+      >;
+    };
+export type TileResult = { bitmap: ImageBitmap; stats: ReturnType<typeof replayAcceleration> };
+type Frame = {
+  view: PaintView;
+  acceleration: ReplayAcceleration;
+  done: () => void;
+  paused: boolean;
+};
+
+async function artwork(skin: Skin, flag: string, cancelled: () => boolean) {
+  const { images, animations, sounds: _, ...rest } = skin;
+  const names = new Map(Object.entries(images).map(([key, img]) => [img, key]));
+  const art: Art = {
+    ...rest,
+    images: {},
+    animations: Object.fromEntries(
+      Object.entries(animations ?? {}).map(([key, frames]) => [
+        key,
+        frames.map((img) => names.get(img)!),
+      ]),
+    ),
+  };
+  const copies: ImageBitmap[] = [];
+  try {
+    for (const [key, img] of Object.entries(images)) {
+      if (cancelled()) throw Error('Tile replaced');
+      const bitmap = await createImageBitmap(img);
+      copies.push(bitmap);
+      art.images[key] = bitmap;
+    }
+    const source = flagImage(flag);
+    const badge = source && (await createImageBitmap(source));
+    if (badge) copies.push(badge);
+    return { art, copies, badge };
+  } catch (e) {
+    for (const image of copies) image.close();
+    throw e;
+  }
+}
+
+// The surface remains owned by the window. A failed worker can be replaced by
+// synchronous paint without replacing the canvas, its focus or resize observer.
+export class TileRenderer {
+  private worker?: Worker;
+  private disabled = false;
+  private pending?: Frame;
+  private active?: Frame;
+  private source?: PaintView;
+  private flag = '';
+  private badge?: ReturnType<typeof flagImage>;
+  private timeout?: ReturnType<typeof setTimeout>;
+  stats?: TileResult['stats'];
+  constructor(private ctx: CanvasRenderingContext2D) {}
+  draw(view: PaintView, acceleration: ReplayAcceleration, done: () => void, paused = false) {
+    if (
+      this.disabled ||
+      typeof Worker === 'undefined' ||
+      typeof OffscreenCanvas === 'undefined' ||
+      typeof createImageBitmap === 'undefined'
+    ) {
+      paint(this.ctx, view);
+      done();
+      return;
+    }
+    const flag = flagCode(view.replay);
+    const badge = flagImage(flag);
+    if (
+      this.source?.map !== view.map ||
+      this.source.replay !== view.replay ||
+      this.source.skin !== view.skin ||
+      this.flag !== flag ||
+      this.badge !== badge
+    ) {
+      this.stop();
+      this.ctx.clearRect(0, 0, this.ctx.canvas.width, this.ctx.canvas.height);
+      this.source = view;
+      this.flag = flag;
+      this.badge = badge;
+      this.pending = { view, acceleration, done, paused };
+      this.start(view, flag);
+      return;
+    }
+    // At most one task is in flight. A slow tile skips to the latest clock sample.
+    this.pending = { view, acceleration, done, paused };
+    this.flush();
+  }
+  private loading = false;
+  private async start(view: PaintView, flag: string) {
+    this.loading = true;
+    let w: Worker;
+    try {
+      w = new Worker(new URL('./tile.worker.ts', import.meta.url), {
+        type: 'module',
+        name: 'Replay tile',
+      });
+    } catch {
+      this.fail();
+      return;
+    }
+    this.worker = w;
+    w.onerror = (e) => {
+      e.preventDefault();
+      if (this.worker === w) this.fail();
+    };
+    w.onmessageerror = () => {
+      if (this.worker === w) this.fail();
+    };
+    w.onmessage = ({ data }: { data: TileResult }) => {
+      const f = this.active;
+      if (this.worker !== w || !f) {
+        data?.bitmap?.close();
+        return;
+      }
+      if (!data?.bitmap) {
+        this.fail();
+        return;
+      }
+      clearTimeout(this.timeout);
+      this.stats = data.stats;
+      const { canvas } = this.ctx;
+      try {
+        if (
+          data.bitmap.width === canvas.width &&
+          data.bitmap.height === canvas.height &&
+          !this.pending?.paused
+        ) {
+          this.ctx.clearRect(0, 0, canvas.width, canvas.height);
+          this.ctx.drawImage(data.bitmap, 0, 0);
+          f.done();
+        }
+      } catch {
+        this.fail();
+        return;
+      } finally {
+        data.bitmap.close();
+      }
+      this.active = undefined;
+      this.flush();
+    };
+    this.timeout = setTimeout(() => this.fail(), 10000);
+    try {
+      const { art, copies, badge } = await artwork(view.skin, flag, () => this.worker !== w);
+      if (w !== this.worker) {
+        for (const img of copies) img.close();
+        return;
+      }
+      try {
+        w.postMessage(
+          {
+            type: 'load',
+            map: view.map,
+            replay: view.replay,
+            skin: art,
+            flag,
+            badge,
+          } satisfies TileMessage,
+          copies,
+        );
+      } catch (e) {
+        for (const img of copies) img.close();
+        throw e;
+      }
+      this.loading = false;
+      this.flush();
+    } catch {
+      if (w === this.worker) this.fail();
+    }
+  }
+  private flush() {
+    if (this.loading || !this.worker || this.active || !this.pending) return;
+    this.active = this.pending;
+    this.pending = undefined;
+    const { view, acceleration } = this.active;
+    const { time, colors, trails, cursorSize, showHidden, showFlashlight, maniaSpeed } = view;
+    const { width, height } = this.ctx.canvas;
+    clearTimeout(this.timeout);
+    this.timeout = setTimeout(() => this.fail(), 10000);
+    try {
+      this.worker.postMessage({
+        type: 'draw',
+        width,
+        height,
+        acceleration,
+        view: { time, colors, trails, cursorSize, showHidden, showFlashlight, maniaSpeed },
+      } satisfies TileMessage);
+    } catch {
+      this.fail();
+    }
+  }
+  private fail() {
+    const frame = this.pending ?? this.active;
+    this.stop();
+    this.disabled = true;
+    if (frame) {
+      paint(this.ctx, frame.view);
+      frame.done();
+    }
+  }
+  stop() {
+    clearTimeout(this.timeout);
+    this.worker?.terminate();
+    this.worker = undefined;
+    this.active = this.pending = undefined;
+    this.source = undefined;
+    this.stats = undefined;
+    this.badge = undefined;
+  }
+}

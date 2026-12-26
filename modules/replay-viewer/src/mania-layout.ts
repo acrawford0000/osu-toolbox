@@ -1,3 +1,4 @@
+import { drawingSurface } from './gpu.ts';
 import type { Beatmap, Replay, Skin } from './model.ts';
 import type { Scene } from './brush.ts';
 import { before, constantVelocity } from './drum.ts';
@@ -151,9 +152,8 @@ export function maniaArt(
 const noteColors = new WeakMap<HTMLImageElement, string | null>();
 function noteColor(image: HTMLImageElement) {
   if (noteColors.has(image)) return noteColors.get(image);
-  if (typeof document === 'undefined') return;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 16;
+  if (typeof document === 'undefined' && typeof OffscreenCanvas === 'undefined') return;
+  const canvas = drawingSurface(16, 16);
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   ctx.drawImage(image, 0, 0, 16, 16);

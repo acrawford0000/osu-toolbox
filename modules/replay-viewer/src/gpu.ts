@@ -22,7 +22,15 @@ export function setReplayAcceleration(value: ReplayAcceleration) {
 // Keep independent variants when two panels draw the same object or image.
 // The LRU owns only derived layers, never a decoded map or skin. Bound both
 // the pixel count (large tracks) and the number of canvases (tiny sprites).
-export type PreparedLayer = HTMLCanvasElement | ImageBitmap;
+export type PreparedLayer = HTMLCanvasElement | OffscreenCanvas | ImageBitmap;
+
+export function drawingSurface(width: number, height: number) {
+  if (typeof document === 'undefined') return new OffscreenCanvas(width, height);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
+}
 export class LayerCache<T extends { layer: PreparedLayer }> {
   private revision = generation;
   private ids = new WeakMap<object, number>();

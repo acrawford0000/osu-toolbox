@@ -6,7 +6,14 @@ import type { FlagAction, FlagRecord, FlagTarget, Replay, Viewer } from './model
 const identities = new WeakMap<Replay, FlagTarget>();
 const records = new SvelteMap<string, FlagRecord>();
 const requests = new Map<string, { action: FlagAction }>();
-const images = new SvelteMap<string, HTMLImageElement>();
+const images = new SvelteMap<string, HTMLImageElement | ImageBitmap>();
+export function flagImage(code: string) {
+  return images.get(code);
+}
+export function installWorkerFlag(replay: Replay, code: string, image?: ImageBitmap) {
+  replica.set(replay, code);
+  if (image) images.set(code, image);
+}
 const pending = new Set<string>();
 const replica = new WeakMap<Replay, string>();
 // Skip subdivisions and vendor-specific X codes while retaining Kosovo.

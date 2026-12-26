@@ -17,6 +17,8 @@
     finishDraw,
   } from '@osu-toolbox/ui';
   import { onMount, untrack } from 'svelte';
+  import type { PaintView } from './model';
+  import { TileRenderer } from './tile-renderer';
   import { paint } from './paint';
   import { observeSurface } from './render-size';
   import { lanes, lights } from './input-display';
@@ -48,11 +50,16 @@
   const mania = $derived(grid.tiles.some((t) => t?.replay.mode === 3));
   const taiko = $derived(grid.tiles.some((t) => t?.replay.mode === 1));
   let options = $state(false);
+  const renderers = new Map<HTMLCanvasElement, TileRenderer>();
+  function accelerationStatus() {
+    const states = Array.from(renderers.values(), (r) => r.stats?.status);
+    return states.find((s) => s && s !== 'idle') ?? replayAcceleration().status;
+  }
   let graphics = $state(replayAcceleration().status);
   $effect(() => {
     if (!options) return;
-    graphics = replayAcceleration().status;
-    const id = setInterval(() => (graphics = replayAcceleration().status), 1000);
+    graphics = accelerationStatus();
+    const id = setInterval(() => (graphics = accelerationStatus()), 1000);
     return () => clearInterval(id);
   });
   const saved = gridInputs();
@@ -133,6 +140,8 @@
     const off = observeSurface([node], quality, () => resize++);
     return () => {
       off();
+      renderers.get(node)?.stop();
+      renderers.delete(node);
       if (surfaces[i] === node) {
         const next = [...surfaces];
         next[i] = undefined;
@@ -155,12 +164,22 @@
       cells = grid.tiles,
       nodes = surfaces;
     if (inactive || !resize) return;
-    setReplayAcceleration(grid.acceleration);
+    const acceleration = grid.acceleration;
+    setReplayAcceleration(acceleration);
     const combined = comparison;
     const overrides = [...speeds];
     const cursorSize = grid.cursorSize,
       trails = grid.trails;
     const contexts = nodes.map((node) => node?.getContext('2d'));
+    for (const [i, ctx] of contexts.entries()) {
+      if (!ctx) continue;
+      const canvas = ctx.canvas;
+      if (combined || !cells[i]?.skin) {
+        renderers.get(canvas)?.stop();
+        renderers.delete(canvas);
+        if (!cells[i]?.skin) ctx.clearRect(0, 0, canvas.width, canvas.height);
+      } else if (!renderers.has(canvas)) renderers.set(canvas, new TileRenderer(ctx));
+    }
     let raf = 0,
       previous = -1;
     function render() {
@@ -181,7 +200,7 @@
           continue;
         }
         const start = startDraw(ctx.canvas, t.skin);
-        paint(ctx, {
+        const view: PaintView = {
           replay: t.replay,
           map: t.map,
           skin: t.skin,
@@ -198,8 +217,14 @@
           showFlashlight: c.showFlashlight,
           showHidden: c.showHidden,
           cursorSize,
-        });
-        finishDraw(start);
+        };
+        const renderer = renderers.get(ctx.canvas);
+        if (renderer)
+          renderer.draw(view, acceleration, () => finishDraw(start), !c.rate || time === c.end);
+        else {
+          paint(ctx, view);
+          finishDraw(start);
+        }
       }
       if (c.rate && time < c.end) raf = requestAnimationFrame(render);
     }

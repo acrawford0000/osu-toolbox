@@ -225,6 +225,12 @@ test('one context prepares all four modes and reuses independent slider layers a
       return replayAcceleration();
     });
     for (const p of panels) p.draw();
+    // Each grid message independently clones the same revision. A second
+    // reference must reuse identical track art without merging different skins.
+    paint(document.createElement('canvas').getContext('2d')!, {
+      ...a,
+      map: structuredClone(a.map),
+    });
     const active = replayAcceleration();
     const { draws, contexts, reads } = probe;
     const data = panels.map((p) => p.pixels());

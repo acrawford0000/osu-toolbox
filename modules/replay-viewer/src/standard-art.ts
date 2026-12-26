@@ -1,7 +1,7 @@
 import { arc, fill, legacySprite, stroke, type Context, type Scene } from './brush.ts';
 import type { HitObject, Skin } from './model.ts';
 import { animated } from './skin.ts';
-import { gpuTrack, LayerCache, type PreparedLayer } from './gpu.ts';
+import { drawingSurface, gpuTrack, LayerCache, type PreparedLayer } from './gpu.ts';
 
 export function isArgon(skin: Skin) {
   return skin.lazer?.base === 'argon' || skin.lazer?.base === 'argon-pro';
@@ -146,6 +146,19 @@ type Track = {
   layer: PreparedLayer;
 };
 const tracks = new LayerCache<Track>(64, 8_000_000);
+// Grid messages clone map objects. Key short paths by exact coordinates so
+// identical copies share a layer without merging their alpha or draw order.
+// Keep large paths identity-keyed to bound retained key strings.
+const shapes = new WeakMap<HitObject, string>();
+function shape(o: HitObject) {
+  if (o.path.length > 128) return;
+  let value = shapes.get(o);
+  if (!value) {
+    value = JSON.stringify([o.x, o.y, o.path]);
+    shapes.set(o, value);
+  }
+  return value;
+}
 
 // Precompose the shadow, border and translucent track. Compositing each band
 // over the live playfield would leak opaque border colour through the fill.
@@ -158,9 +171,10 @@ export function importedTrack(s: Scene, o: HitObject, i: number, accent: string)
   const x = s.field.x(o.x, i);
   const y = s.field.y(o.y, i);
   const border = argon ? accent : edge;
+  const path = shape(o);
   const key = tracks.key(
-    o,
-    [r, x, y, +s.field.flipX, +s.field.flipY, border, body, base].join('/'),
+    path ? tracks : o,
+    [r, x, y, +s.field.flipX, +s.field.flipY, border, body, base, path].join('/'),
   );
   let cached = tracks.get(key);
   if (!cached) {
@@ -211,9 +225,7 @@ export function importedTrack(s: Scene, o: HitObject, i: number, accent: string)
       argonOpacity: opacity,
     });
     if (!layer) {
-      const canvas = document.createElement('canvas');
-      canvas.width = pixelWidth;
-      canvas.height = pixelHeight;
+      const canvas = drawingSurface(pixelWidth, pixelHeight);
       const ctx = canvas.getContext('2d');
       if (!ctx) return false;
       ctx.scale(canvas.width / width, canvas.height / height);

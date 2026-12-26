@@ -77,6 +77,7 @@ function head(s: Scene, o: HitObject, i: number, color: string, alpha: number, b
 }
 
 function follow(s: Scene, o: HitObject, i: number, alpha: number) {
+  if (alpha <= 0) return;
   const prev = s.map.objects[i - 1];
   if (!prev || s.data.number[i] === 1 || prev.kind === 'spinner' || o.kind === 'spinner') return;
   const { ctx, field } = s;
@@ -194,7 +195,7 @@ function slider(s: Scene, o: HitObject, i: number, color: string, opacity: numbe
     back = span % 2 === 1;
   const progress = back ? 1 - (phase - span) : phase - span;
   const end = back ? 0 : 1;
-  const [tx, ty] = at(o, end);
+
   ctx.save();
   ctx.globalAlpha = opacity;
   if (!(images.hitcircle || argon) || !importedTrack(s, o, i, color)) {
@@ -208,6 +209,7 @@ function slider(s: Scene, o: HitObject, i: number, color: string, opacity: numbe
   }
   ctx.globalAlpha = opacity;
   if (time < o.end && (images.hitcircle || images.sliderendcircle)) {
+    const [tx, ty] = at(o, end);
     const tail = images.sliderendcircle ? 'sliderendcircle' : 'hitcircle';
     importedSprite(s, tail, x(tx), y(ty), scale, 256, { tint: color });
     importedSprite(s, tail + 'overlay', x(tx), y(ty), scale, 256);
@@ -227,6 +229,7 @@ function slider(s: Scene, o: HitObject, i: number, color: string, opacity: numbe
     }
   }
   if (span < spans - 1 && time < o.end) {
+    const [tx, ty] = at(o, end);
     const [a, b] = at(o, back ? 0.05 : 0.95);
     reverse(
       s,
@@ -253,18 +256,20 @@ function slider(s: Scene, o: HitObject, i: number, color: string, opacity: numbe
         stroke(ctx, '#e4faffba', 1.7);
       }
     }
-    const [px, py] = at(
-      o,
-      progress > 0.999 ? Math.max(0, progress - 0.001) : Math.min(1, progress + 0.001),
-    );
-    const orientation = Math.atan2(y(py) - b, x(px) - a) + (progress > 0.999 ? Math.PI : 0);
     const frames = skin.animations?.sliderb;
-    // Use the native velocity-based frame interval for balls with numbered frames.
-    const speed = (pathLength(o) * spans) / Math.max(1, o.end - o.time);
-    const delay = (Math.max(1, 0.15 / Math.max(1e-6, speed)) * 1000) / 60;
-    const ball = frames?.length
-      ? frames[Math.floor((time - o.time) / delay) % frames.length]
-      : (images.sliderb ?? images.sliderb0);
+    let ball = images.sliderb ?? images.sliderb0;
+    if (frames?.length) {
+      const speed = (pathLength(o) * spans) / Math.max(1, o.end - o.time);
+      const delay = (Math.max(1, 0.15 / Math.max(1e-6, speed)) * 1000) / 60;
+      ball = frames[Math.floor((time - o.time) / delay) % frames.length];
+    }
+    // Plain circular balls need neither a tangent nor a frame lookup.
+    let orientation = 0;
+    if (ball || argon) {
+      const reverseSample = progress > 0.999;
+      const [px, py] = at(o, reverseSample ? progress - 0.001 : progress + 0.001);
+      orientation = Math.atan2(y(py) - b, x(px) - a) + (reverseSample ? Math.PI : 0);
+    }
     if (ball) {
       importedSprite(s, 'sliderb-nd', a, b, scale, 384, { tint: '#050505' });
       ctx.save();

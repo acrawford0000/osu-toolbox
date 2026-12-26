@@ -340,6 +340,19 @@ for (const [host, url] of [
       await add(3, 'C', '2', 'Salad');
       await add(4, 'D', '3', '4K');
       await geometry(4);
+      const workers = () => grid.workers().filter((w) => w.url().includes('tile.worker'));
+      await expect.poll(() => workers().length).toBe(4);
+      const painted = () =>
+        canvases.evaluateAll((nodes) =>
+          nodes.every((node) => {
+            const canvas = node as HTMLCanvasElement;
+            return canvas
+              .getContext('2d')!
+              .getImageData(0, 0, canvas.width, canvas.height)
+              .data.some((v) => v > 0);
+          }),
+        );
+      await expect.poll(painted).toBe(true);
       await expect(drums).toHaveText(['Rim L', 'Don L', 'Don R', 'Rim R']);
       expect(context.pages()).toHaveLength(2);
       await button(grid, 'Grid options').click();
@@ -444,6 +457,8 @@ for (const [host, url] of [
       await geometry(4, true);
       await grid.getByLabel('Grid layout', { exact: true }).selectOption('2');
       await geometry(2);
+      await expect.poll(() => workers().length).toBe(2);
+      await expect.poll(painted).toBe(true);
       await expect(panel).toBeVisible();
       await expect(other).toBeVisible();
       await button(page, 'Close grid 1').click();
@@ -458,6 +473,15 @@ test('toolbox keeps four mania grid speeds independent across two and four games
   context,
 }) => {
   await installReplays(page, true);
+  await context.addInitScript(() => {
+    Object.defineProperty(window, 'Worker', {
+      value: class {
+        constructor() {
+          throw new Error('Worker unavailable');
+        }
+      },
+    });
+  });
   await page.goto('http://127.0.0.1:4420/#replay-viewer');
   await button(page, 'Open replay').click();
   await button(page, 'Linked windows').click();
@@ -481,6 +505,16 @@ test('toolbox keeps four mania grid speeds independent across two and four games
   }
   await add(2, 'B');
   await button(grid, 'Grid options').click();
+  await expect
+    .poll(() =>
+      tile(0).evaluate((canvas: HTMLCanvasElement) =>
+        canvas
+          .getContext('2d')!
+          .getImageData(0, 0, canvas.width, canvas.height)
+          .data.some((v) => v > 0),
+      ),
+    )
+    .toBe(true);
   await speed('A').fill('18.5');
   await speed('A').press('Enter');
   await tile(1).click();

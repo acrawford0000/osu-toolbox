@@ -668,9 +668,9 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await expect(results.getByRole('article')).toHaveCount(25);
       await page.setViewportSize({ width: 420, height: 800 });
       await expect(mode).toBeVisible();
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-        420,
-      );
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+        .toBeLessThanOrEqual(420);
     },
   );
   test(

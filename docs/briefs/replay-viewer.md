@@ -26,6 +26,10 @@ Use Rust for stable and lazer gameplay across standard, taiko, catch and mania. 
 
 Keep the approved inspector and linked-window layouts. The comparison roster covers ten tracks including grid owners. Floating inputs use the whole app window at Dalton’s request. Verify via the synthetic session and viewer browser specs in both hosts. Check linked pairs, local timeline offsets, the independent Studio settings and the experimental standard overlay. Four-mode discovery requires verified audio alignment and uses Auto for missing recordings. Shared Standard and Catch fields request only the additional installed cursor or catcher assets. Full skins are restored for split views. Preferences migrate in place and Studio playback settings stay separate. Native desktop performance with ten independent recordings remains unverified. Screenshot review precedes any release decision.
 
+## Dense slider rendering
+
+Mayday [2B] at 226959 ms exposed repeated eviction of cloned slider bodies across grid tiles. Short paths use exact geometry and visual variants for layer reuse. Separate grid tiles use bounded worker queues, one shared clock and transferable frames. Verify with the renderer, GPU and session specs in both hosts. For performance comparisons count completed draws, include cold startup separately and record the skin, graphics backend, dimensions and per-tile mix. Native WebView2 performance with personal skins remains to be verified.
+
 ## Live replay counters
 
 Display PP and UR at each attempt's current time in the HUD and inspectors. Keep full replay UR and recorded totals labelled separately. Recheck backward seeking, simultaneous notes, nested grades, playback rate and cancelled comparison loads. Resolve the same verified beatmap for playback and PP, including Score Downloader plays.
