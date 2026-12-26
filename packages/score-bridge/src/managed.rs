@@ -8,6 +8,7 @@ pub mod copies;
 mod discovery;
 /// Public player scores and native replay exports.
 pub mod downloader;
+pub mod playstyle;
 /// Native presentation windows and user-initiated color sampling.
 pub mod preview;
 pub mod recordings;
@@ -47,6 +48,8 @@ pub struct Managed {
     auditor: auditor::Session,
     profile: Mutex<Option<Arc<Profile>>>,
     pattern_cancel: AtomicUsize,
+    aim_cancel: AtomicUsize,
+    aim_reader: Mutex<()>,
     atlas_cancel: AtomicUsize,
     atlas_refresh: Mutex<Option<Arc<score_engine::BeatmapRefresh>>>,
     calculator_started: Mutex<bool>,

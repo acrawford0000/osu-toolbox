@@ -2,6 +2,19 @@ import { defaultShortcuts, type HomeApp } from '@osu-toolbox/ui';
 
 export const apps: (HomeApp & { summary: string; carouselOrder: number })[] = [
   {
+    summary: 'Find strengths and check your jump aim.',
+    title: 'Playstyle Analyzer',
+    icon: 'Crosshair',
+    description:
+      'Explore strengths and practice areas from saved scores. Check jump aim and compare tablet areas with local replays.',
+    href: '#playstyle-analyzer',
+    id: 'playstyle-analyzer',
+    carouselOrder: 42,
+    illustration: 'scores',
+    caption: 'Explore your playstyle',
+    group: 'Track progress',
+  },
+  {
     summary: 'Find near misses and compare personal bests.',
     title: 'Score Explorer',
     icon: 'ChartNoAxesCombined',

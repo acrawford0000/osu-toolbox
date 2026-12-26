@@ -1,5 +1,10 @@
 # Toolbox roadmap
 
+## [Playstyle Analyzer](docs/playstyle-analyzer.md)
+
+- [x] Compare exact saved score revisions and inspect matching local standard replays. Project only absolute areas through the read-only `tablet-area` capability.
+- [ ] Evaluate calibration across devices and repeat sessions before changing trial thresholds. Expose verified completion flags when available in shared history.
+
 ## High priority — [Score Downloader](docs/briefs/score-downloader.md)
 
 - [x] Explore a player’s Best (up to 200), Pinned and #1 scores in all four modes. Keep score details visible even without a replay.

@@ -7,6 +7,7 @@ import { changedFiles } from './verify-changed.mjs';
 // Browser specs may compute URLs or navigate through fixtures. Keep their preview
 // hosts explicit. Any unclassified browser suite receives all preview servers.
 const hosted = {
+  'playstyle-analyzer': ['toolbox', 'playstyle-analyzer'],
   'nearby-plays': ['toolbox', 'medal-browser'],
   'beatmap-auditor': ['toolbox', 'beatmap-auditor'],
   'medal-browser': ['toolbox', 'medal-browser'],

@@ -52,6 +52,23 @@ export const library: Desktop | undefined = isTauri()
     }
   : undefined;
 
+export const playstyle = library && {
+  storage: library.storage,
+  snapshot: library.snapshot,
+  patterns: library.patterns!,
+  cancelPatterns: library.cancelPatterns!,
+  cancelAim: () => invoke<void>('playstyle_cancel'),
+  pair: (id: string, client: string) =>
+    invoke<import('@osu-toolbox/module-replay-viewer/desktop').Loaded>('playstyle_pair', {
+      id,
+      client,
+    }),
+  areas: () =>
+    invoke<({ width: number; height: number; x: number; y: number; rotation: number } | null)[]>(
+      'playstyle_area',
+    ),
+};
+
 /** Shared by every app in this window. Only explicit refresh or import can scan. */
 export const music: MusicLibrary = library
   ? {
