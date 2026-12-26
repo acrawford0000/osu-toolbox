@@ -10,11 +10,13 @@
     AppShell,
     playback,
     PageHeader,
-    ToolCard,
+    AppCarousel,
+    HomeCards,
+    animateLaunch,
+    SearchField,
+    Select,
     Button,
-    Icon,
     Dialog,
-    Layout,
     Note,
     RailGroup,
     RailItem,
@@ -42,6 +44,14 @@
   import type { NearbyAward } from '@osu-toolbox/module-score-explorer/model';
   import ScoreExplorer from '@osu-toolbox/module-score-explorer';
   import GlobalSettings from '@osu-toolbox/api-bridge/global';
+  import {
+    apps,
+    homeLayouts,
+    readHome,
+    saveHome,
+    validLayout,
+    type HomePreferences,
+  } from './catalog';
   import { version } from '../package.json';
 
   onMount(startScoreUpdates);
@@ -94,7 +104,58 @@
   history.scrollRestoration = 'manual';
   const positions: Partial<Record<Route, number>> = {};
 
+  let home = $state(readHome());
+  let saved = $state(true);
+  let query = $state('');
+  let selection = $state('replay-viewer');
+  let favoritesOnly = $state(false);
+  let alphabetical = $state(false);
+  let collapsed = $state<string[]>([]);
+  const order = [
+    'beatmap-auditor',
+    'mapset-verifier',
+    'beatmap-explorer',
+    'collection-manager',
+    'score-explorer',
+    'replay-viewer',
+    'replay-manager',
+    'skin-studio',
+    'medal-browser',
+    'score-downloader',
+    'chart',
+  ];
+  const reel = order.map((id) => apps.find((app) => app.id === id)!);
+  const compact = apps.map((app) => ({ ...app, description: app.summary }));
+  function update(change: Partial<HomePreferences>) {
+    home = { ...home, ...change };
+    saved = saveHome(home);
+  }
+
+  let navigation: AbortController | undefined;
   async function navigate() {
+    navigation?.abort();
+    navigation = new AbortController();
+    const { signal } = navigation;
+    const next = currentRoute();
+    const returning = next === '#tools';
+    const app = apps.find((item) => item.href === (returning ? hash : next));
+    if (home.layout !== 'carousel' || !app || (!returning && hash !== '#tools')) {
+      await swap();
+      return;
+    }
+    if (selection !== app.id) {
+      selection = app.id;
+      if (returning) {
+        query = '';
+        favoritesOnly = favoritesOnly && home.favorites.includes(app.id);
+      }
+      await tick();
+    }
+    if (signal.aborted) return;
+    await animateLaunch(app.id, returning, signal, swap);
+  }
+
+  async function swap() {
     positions[hash] = window.scrollY;
     hash = currentRoute();
     if (hash !== '#score-explorer') nearby = undefined;
@@ -109,15 +170,38 @@
 <svelte:head><title>{titles[hash]}</title></svelte:head>
 
 {#snippet rail()}
-  <RailGroup label="Workspace">
-    <RailItem href="#tools" icon="LayoutGrid" current={hash === '#tools'}>Tools</RailItem>
-  </RailGroup>
+  {#if home.layout === 'carousel' && hash === '#tools'}
+    <RailItem href="#tools" icon="LayoutGrid" current>Tools</RailItem>
+  {:else}
+    <RailGroup label="Workspace">
+      <RailItem href="#tools" icon="LayoutGrid" current={hash === '#tools'}>Tools</RailItem>
+    </RailGroup>
+  {/if}
+{/snippet}
+
+{#snippet about()}
+  <Dialog trigger="About" icon="Info" title="osu! Toolbox" description={'Version ' + version}>
+    <p>A desktop home for tools that work with osu!stable and osu!lazer.</p>
+    <Note>Local libraries stay on this device. Online features are optional.</Note>
+  </Dialog>
+{/snippet}
+
+{#snippet search()}
+  <SearchField
+    compact
+    quick
+    label="Find an app or task"
+    placeholder="Find an app or task"
+    bind:value={query}
+  />
 {/snippet}
 
 <UpdateHost>
   {#if hash === '#tools' || hash === '#api'}
     <AppShell
       {rail}
+      launcher={hash === '#tools' && home.layout === 'carousel'}
+      actions={hash === '#tools' && home.layout === 'carousel' ? about : undefined}
       backToToolbox={hash === '#api' ? '#tools' : undefined}
       settings={{ current: hash === '#api', label: 'Global Settings', href: '#api' }}
     >
@@ -126,138 +210,43 @@
           title="Global Settings"
           description="Manage game folders, updates, your default player, API connection and performance across apps."
         />
+        <Select
+          label="Home layout"
+          options={homeLayouts}
+          bind:value={() => home.layout, (layout) => update({ layout: validLayout(layout) })}
+        />
+        {#if !saved}<Note>
+            Changes to Home apply only in this window because local storage is unavailable.
+          </Note>{/if}
         <GlobalSettings {library} />
       {:else}
-        <PageHeader title="Tools">
-          {#snippet actions()}
-            <Dialog
-              trigger="About"
-              icon="Info"
-              title="osu! Toolbox"
-              description={'Version ' + version}
-            >
-              <p>A desktop home for tools that work with osu!stable and osu!lazer.</p>
-              <Note>Local libraries stay on this device. Online features are optional.</Note>
-            </Dialog>
-          {/snippet}
-        </PageHeader>
-        <Layout kind="grid">
-          <ToolCard
-            title="Score Explorer"
-            icon="ChartNoAxesCombined"
-            description="Find near misses, compare personal bests and follow your progress across osu!stable and osu!lazer."
-          >
-            {#snippet actions()}
-              <Button href="#score-explorer">Open Score Explorer<Icon name="ArrowRight" /></Button>
-            {/snippet}
-          </ToolCard>
-          <ToolCard
-            title="osu! Chart"
-            icon="ChartLine"
-            illustration="chart"
-            description="Compare players over time using saved stats from osu!track across all four game modes."
-          >
-            {#snippet actions()}
-              <Button href="#chart">Open osu! Chart<Icon name="ArrowRight" /></Button>
-            {/snippet}
-          </ToolCard>
-          <ToolCard
-            title="Mapset Verifier"
-            icon="Layers"
-            illustration="timing"
-            description="Check saved beatmaps, inspect timing conflicts and compare difficulties across an entire mapset."
-          >
-            {#snippet actions()}
-              <Button href="#mapset-verifier">
-                Open Mapset Verifier<Icon name="ArrowRight" />
-              </Button>
-            {/snippet}
-          </ToolCard>
-          <ToolCard
-            title="Beatmap Explorer"
-            icon="Map"
-            illustration="atlas"
-            description="Explore every installed difficulty by mode and gameplay tag, including maps you haven’t played."
-          >
-            {#snippet actions()}
-              <Button href="#beatmap-explorer">
-                Open Beatmap Explorer<Icon name="ArrowRight" />
-              </Button>
-            {/snippet}
-          </ToolCard>
-          <ToolCard
-            title="Replay Viewer"
-            icon="CirclePlay"
-            illustration="replay"
-            description="Watch a replay, loop a tricky section or compare two attempts on the same beatmap."
-          >
-            {#snippet actions()}
-              <Button href="#replay-viewer">Open Replay Viewer<Icon name="ArrowRight" /></Button>
-            {/snippet}
-          </ToolCard>
-          <ToolCard
-            title="Score Downloader"
-            icon="Download"
-            illustration="replay"
-            description="Explore best, pinned and #1 scores. Save replays or watch them in Replay Viewer."
-          >
-            {#snippet actions()}<Button href="#score-downloader">
-                Open Score Downloader<Icon name="ArrowRight" />
-              </Button>{/snippet}
-          </ToolCard>
-          <ToolCard
-            title="Skin Studio"
-            icon="Palette"
-            illustration="studio"
-            description="Build a skin for stable or lazer, mix favorite elements and compare the results in motion."
-          >
-            {#snippet actions()}<Button href="#skin-studio">
-                Open Skin Studio<Icon name="ArrowRight" />
-              </Button>{/snippet}
-          </ToolCard>
-          <ToolCard
-            title="Collection Manager"
-            icon="List"
-            illustration="collections"
-            description="Organize local copies of stable and lazer collections. Preview maps, review changes and restore backups."
-          >
-            {#snippet actions()}
-              <Button href="#collection-manager">
-                Open Collection Manager<Icon name="ArrowRight" />
-              </Button>
-            {/snippet}
-          </ToolCard>
-          <ToolCard
-            title="Medal Browser"
-            icon="Trophy"
-            illustration="medals"
-            description="Browse medals, check earned dates and find the next challenge for your default player."
-          >
-            {#snippet actions()}<Button href="#medal-browser">
-                Open Medal Browser<Icon name="ArrowRight" />
-              </Button>{/snippet}
-          </ToolCard>
-          <ToolCard
-            illustration="recordings"
-            title="Replay Manager"
-            icon="List"
-            description="Find local recordings, inspect identical copies and save favorites across installations."
-          >
-            {#snippet actions()}
-              <Button href="#replay-manager">Open Replay Manager<Icon name="ArrowRight" /></Button>
-            {/snippet}
-          </ToolCard>
-          <ToolCard
-            illustration="audit"
-            title="Beatmap Auditor"
-            icon="CircleCheck"
-            description="Check indexed beatmaps for missing files, changed revisions and matching copies across installations."
-          >
-            {#snippet actions()}<Button href="#beatmap-auditor">
-                Open Beatmap Auditor<Icon name="ArrowRight" />
-              </Button>{/snippet}
-          </ToolCard>
-        </Layout>
+        {#if !saved}<Note>
+            Changes to Home apply only in this window because local storage is unavailable.
+          </Note>{/if}
+        {#if home.layout === 'carousel'}
+          <AppCarousel
+            apps={reel}
+            bind:query
+            bind:selection
+            bind:favoritesOnly
+            bind:alphabetical
+            favorites={home.favorites}
+            onfavorites={(favorites) => update({ favorites })}
+            previewRoot="/previews"
+          />
+        {:else}
+          <PageHeader title="Tools" actions={about} />
+          <HomeCards
+            bind:collapsed
+            layout={home.layout}
+            apps={compact}
+            {query}
+            {search}
+            shortcuts={home.shortcuts}
+            onshortcuts={(shortcuts) => update({ shortcuts })}
+            onclear={() => (query = '')}
+          />
+        {/if}
       {/if}
     </AppShell>
   {/if}

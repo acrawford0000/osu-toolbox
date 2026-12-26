@@ -1,0 +1,24 @@
+# Toolbox Home
+
+Use the scroll wheel over the app list or the Up and Down keys to browse. Select a row to see the app, then press Enter or choose Open. The arrow on a row opens that app directly. Select the screenshot to enlarge it. Press / to search by name or task and Escape to clear the search. The star beside Open adds or removes a favorite.
+
+The carousel is the default. Under **Global Settings → Home layout** choose one of the following.
+
+- **Carousel with app previews** shows a screenshot in the current theme. The screenshot expands as an app opens and shrinks on return. The system reduced-motion preference skips these transitions.
+- **Compact cards by task** groups apps into four collapsible branches. Arrow keys move between cards and branches.
+- **Compact cards** shows descriptions and individual Open links in a grid.
+- **Four shortcuts** starts with Score Explorer, Replay Viewer, Skin Studio and Mapset Verifier. Select **Edit shortcuts** to choose one to four apps. Number keys 1–4 open the corresponding shortcuts. The other apps appear below in alphabetical order.
+
+The layout, favorites and shortcuts are stored on this device. If local storage is unavailable, changes apply for the current window. Back to Toolbox restores the launcher without clearing an open app’s session.
+
+## Preview assets
+
+The launcher uses offline WebP screenshots of the Toolbox apps with fictional fixtures, including on first use. No user screen, library or account information is captured. System follows the effective light or dark palette. The screenshots do not update with changes to a personal library.
+
+When changing the catalog or palettes, refresh the affected captures in `apps/desktop/toolbox/public/previews`. Use the app’s browser fixtures at 1440 × 900 and capture one screenshot for each concrete palette. Name it after the app route without the hash, a hyphen and the palette key. The Home browser tests check that all combinations decode. Missing artwork falls back to the app illustration and direct navigation.
+
+## Design and verification
+
+The approved Home design uses the app preview carousel (E) as the default, with grouped compact cards (B), compact cards (D) and editable shortcuts (E) from the earlier layout study. The launcher belongs to Toolbox. Standalone apps open directly into their own workspaces.
+
+See [Home browser tests](../tests/home.spec.ts) for theme changes, offline assets, layout persistence, keyboard shortcuts, reduced motion and interrupted transitions. The [shell tests](../tests/foundation.spec.ts) cover accessibility and appearance in light and dark themes. Test the native WebView separately when changing window behavior or bundled asset handling.

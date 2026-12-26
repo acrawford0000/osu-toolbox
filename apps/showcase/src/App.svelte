@@ -28,6 +28,7 @@
     StateView,
   } from '@osu-toolbox/ui';
   import Controls from './Controls.svelte';
+  import HomeExamples from './HomeExamples.svelte';
   import History from './History.svelte';
   import Workspace from './Workspace.svelte';
 
@@ -61,6 +62,7 @@
   {/snippet}
   {#if page.id === 'history'}
     <History />
+    <HomeExamples />
   {:else if page.id === 'components'}
     <Controls />
   {:else if page.id === 'patterns'}

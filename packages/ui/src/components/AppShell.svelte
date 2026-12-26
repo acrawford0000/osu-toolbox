@@ -25,6 +25,7 @@
     footer,
     backToToolbox,
     settings,
+    launcher = false,
     showPlayer = false,
   }: {
     name?: string;
@@ -35,6 +36,7 @@
     footer?: Snippet;
     backToToolbox?: string;
     settings?: RailAction & { current: boolean; label?: string };
+    launcher?: boolean;
     showPlayer?: boolean;
   } = $props();
 
@@ -150,7 +152,26 @@
   Skip to content
 </a>
 {#if rail}
-  {#if desktop.current}
+  {#if launcher && desktop.current}
+    <header
+      class="flex items-center gap-4 border-b bg-sidebar px-6 py-2 text-sidebar-foreground min-h-16"
+    >
+      <Brand {name} />
+      <nav aria-label="Sections" class="border-l pl-3">{@render rail()}</nav>
+      <div class="ml-auto flex min-w-0 items-center gap-2">
+        {#if playerVisible && !playback.floating}
+          <AudioPlayer horizontal onplace={placePlayer} />
+        {/if}
+        {@render actions?.()}
+        {#if settings}
+          <div class="shrink-0">
+            <RailItem icon="Settings" {...settings}>{settings.label ?? 'Settings'}</RailItem>
+          </div>
+        {/if}
+        <ThemePicker />
+      </div>
+    </header>
+  {:else if desktop.current}
     <header
       class={[
         'fixed inset-y-0 left-0 flex w-58 flex-col overflow-y-auto overscroll-contain border-r border-sidebar-border bg-sidebar px-3.5 py-4 text-sidebar-foreground',
@@ -221,9 +242,11 @@
 <main
   id="main"
   tabindex="-1"
-  class={rail
-    ? ['grid min-w-0 grid-cols-1 gap-4 p-3 focus:outline-none sm:p-6', desktop.current && 'ml-58']
-    : 'mx-auto grid grid-cols-1 max-w-6xl gap-6 px-5 py-8 sm:px-8 sm:py-10 focus:outline-none'}
+  class={launcher
+    ? 'grid min-w-0 grid-cols-1 focus:outline-none'
+    : rail
+      ? ['grid min-w-0 grid-cols-1 gap-4 p-3 focus:outline-none sm:p-6', desktop.current && 'ml-58']
+      : 'mx-auto grid grid-cols-1 max-w-6xl gap-6 px-5 py-8 sm:px-8 sm:py-10 focus:outline-none'}
 >
   {@render notice?.()}
   {@render children()}

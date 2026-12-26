@@ -2,6 +2,8 @@
 
 A program has a reusable feature and a thin host. The same feature can appear inside Toolbox or a standalone window. Give each host a distinct identifier, capabilities, version, data directory and release process. Shared UI changes ship when a host is rebuilt. Resolve the [shared storage root](shared-score-storage.md) independently of the bundle directory for game folders, scores, map data and [update preferences](updates.md).
 
+The Toolbox [Home screen](toolbox.md) owns layout preferences, the app catalog and launcher navigation. The carousel animates a bundled preview only. Standalone entry points keep their own shell.
+
 Use [screenHistory](../packages/ui/src/screen-history.svelte.ts) for program navigation. Record each meaningful page, tab or detail once. Keep query edits and scroll position on that entry. The launcher owns hash changes, and **Back to Toolbox** is an explicit link. Side buttons should step through the actual pages visited in either direction. Store only opaque IDs in browser history. Keep search and selection metadata in the window, release it when the entry expires and revalidate native grants before revisiting an older selection.
 
 Use the shared `MediaCard` with `disabled` while a selection is being read. `MediaCover` supports `size="preview"` for mapset cards and `size="banner"` for the selected set. Reuse the `lazer-mapset-page` and `mapset-artwork` capabilities for page metadata and bounded artwork reads. Load covers for visible items, release object URLs after use and keep artwork out of history.

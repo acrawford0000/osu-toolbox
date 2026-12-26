@@ -1,0 +1,170 @@
+import { expect, test, type Page } from '@playwright/test';
+import { themeNames } from '../packages/ui/src/theme';
+
+const url = 'http://127.0.0.1:4420/';
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const link = (page: Page, name: string) => page.getByRole('link', { name, exact: true });
+
+async function layout(page: Page, value: string) {
+  await link(page, 'Global Settings').click();
+  await page.getByLabel('Home layout').selectOption(value);
+  await link(page, 'Back to Toolbox').click();
+}
+
+test('Home · the first visit is populated offline and follows the current theme', async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto(url);
+  const preview = page.locator('[data-app-preview]');
+  await expect(preview).toHaveAttribute('src', '/previews/replay-viewer-dark.webp');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(preview).toHaveAttribute('src', '/previews/replay-viewer-light.webp');
+  await button(page, 'Change theme, System').click();
+  await button(page, 'Nord').click();
+  await expect(preview).toHaveAttribute('src', '/previews/replay-viewer-nord.webp');
+  await button(page, 'Preview Score Explorer').click();
+  await button(page, 'Enlarge Score Explorer preview').click();
+  await expect(page.getByRole('dialog').getByRole('img')).toHaveAttribute(
+    'src',
+    '/previews/score-explorer-nord.webp',
+  );
+  await page.keyboard.press('Escape');
+  const apps = await page
+    .locator('[data-home-app]')
+    .evaluateAll((links) => links.map((link) => link.getAttribute('data-home-app')));
+  expect(new Set(apps).size).toBe(11);
+  const palettes = Object.keys(themeNames).filter((name) => name !== 'system');
+  for (const app of apps) {
+    await page.evaluate(
+      async ({ app, palettes }) =>
+        Promise.all(
+          palettes.map(async (palette) => {
+            const img = new Image();
+            img.src = '/previews/' + app + '-' + palette + '.webp';
+            await img.decode();
+            if (!img.naturalWidth) throw Error(img.src);
+          }),
+        ),
+      { app, palettes },
+    );
+  }
+  await page.reload();
+  await expect(preview).toHaveAttribute('src', '/previews/replay-viewer-nord.webp');
+});
+
+test('Home · keyboard, search, favorites and selection survive an app visit', async ({ page }) => {
+  await page.goto(url);
+  await page.keyboard.press('/');
+  const query = page.getByRole('searchbox', { name: 'Find an app or task' });
+  await query.fill('zzz no app');
+  await button(page, 'Show all apps').click();
+  await expect(query).toBeFocused();
+  await query.fill('chart');
+  await button(page, 'Add to favorites').click();
+  await query.press('Enter');
+  await link(page, 'Back to Toolbox').click();
+  await expect(query).toHaveValue('chart');
+  await expect(page.locator('[data-app-preview]')).toHaveAttribute('data-app-preview', 'chart');
+  await page.keyboard.press('Escape');
+  await expect(query).toHaveValue('');
+  await page.keyboard.press('ArrowDown');
+  await expect(button(page, 'Preview Beatmap Auditor')).toBeFocused();
+  await page.reload();
+  await button(page, 'Favorites').click();
+  await expect(link(page, 'Open osu! Chart')).toBeVisible();
+  await expect(link(page, 'Open Replay Manager')).toHaveCount(0);
+  await expect(page.locator('[data-launch-motion]')).toHaveCount(0);
+});
+
+test('Home · expand the preview to launch and shrink back, with immediate reversal and reduced motion', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(url);
+  await button(page, 'Preview Skin Studio').click();
+  const launch = link(page, 'Launch Skin Studio');
+  const layer = page.locator('[data-launch-motion]');
+  await launch.click();
+  await expect(layer).toHaveAttribute('data-launch-motion', 'open');
+  await page.goBack();
+  await expect(layer).toHaveCount(0);
+  await expect(launch).toBeVisible();
+  await launch.click();
+  await link(page, 'Back to Toolbox').click();
+  await expect(layer).toHaveAttribute('data-launch-motion', 'return');
+  await expect(layer).toHaveCount(0);
+  await expect(launch).toBeVisible();
+  await expect(page.getByRole('main')).toBeFocused();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.evaluate(() => {
+    new MutationObserver((entries) => {
+      if (
+        entries.some((e) =>
+          [...e.addedNodes].some(
+            (n) => n instanceof HTMLElement && n.hasAttribute('data-launch-motion'),
+          ),
+        )
+      )
+        document.body.dataset.animated = 'yes';
+    }).observe(document.body, { childList: true });
+  });
+  await launch.click();
+  await link(page, 'Back to Toolbox').click();
+  await expect(launch).toBeVisible();
+  await expect(page.locator('body')).not.toHaveAttribute('data-animated', 'yes');
+});
+
+test('Home · all four layouts persist, shortcut edits swap cleanly and launch by number', async ({
+  page,
+}) => {
+  await page.goto(url);
+  for (const value of ['groups', 'cards', 'shortcuts', 'carousel']) {
+    await layout(page, value);
+    await page.reload();
+    await expect(page.locator('[data-home-app]')).toHaveCount(11);
+    if (value === 'shortcuts') {
+      await button(page, 'Edit shortcuts').click();
+      await page.getByLabel('Shortcut 1', { exact: true }).selectOption('replay-viewer');
+      await button(page, 'Save shortcuts').click();
+      await page.reload();
+      await expect(link(page, 'Open Replay Viewer')).toBeVisible();
+
+      await page.keyboard.press('1');
+      await expect(page).toHaveURL(/#replay-viewer$/);
+      await link(page, 'Back to Toolbox').click();
+    }
+    await link(page, 'Global Settings').click();
+    await expect(page.getByLabel('Home layout')).toHaveValue(value);
+    await link(page, 'Back to Toolbox').click();
+  }
+  await expect(page.locator('[data-app-preview]')).toBeVisible();
+});
+
+test('Home · broken preferences recover and the picker still works with blocked storage', async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem('osu-toolbox.home.v1', '{"layout":"gone","shortcuts":[null]}'),
+  );
+  await page.goto(url);
+  await expect(page.locator('[data-app-preview]')).toBeVisible();
+  await page.evaluate(() =>
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw Error('blocked');
+      },
+    }),
+  );
+  await button(page, 'Change theme, System').click();
+  await button(page, 'Nord').click();
+  await link(page, 'Open Replay Viewer').click();
+  await link(page, 'Back to Toolbox').click();
+  await expect(page.locator('[data-app-preview]')).toHaveAttribute(
+    'src',
+    '/previews/replay-viewer-nord.webp',
+  );
+  await layout(page, 'cards');
+  await expect(page.getByText(/Changes to Home apply only/)).toBeVisible();
+  await expect(page.locator('[data-home-app]')).toHaveCount(11);
+});

@@ -153,3 +153,7 @@ Use `ContextAction` for an additional right-click or Shift+F10 action on a contr
 ### Asset editing and linked previews
 
 Use the `Layout` mixer for the current slot and alternatives. At narrow widths the controls stack. `AssetTile` accepts compact rows, source details, grouped frame URLs and a rate. Set play only when the motion preference permits it. Expose keyboard and visible equivalents for context actions. Keep a source's client visible in comparisons. For color commits use `MediaControl` with `commitColor` and the host sampler where available. Desktop sampling always starts from a user gesture. The OS controls any magnification and cancellation. Use the same `PreviewFrame` ratio in edit, presentation, comparison and linked windows.
+
+## Home layouts
+
+The History showcase includes a launcher switcher. Use `AppCarousel` for selecting an app and expanding an offline preview. The host provides the catalog, favorite IDs, and a local preview directory. The public theme picker supplies the active palette, including System changes. The showcase uses the illustration fallback. Use `HomeCards` for compact, task-grouped and editable shortcut layouts. Each layout uses the same destination links and artwork as `ToolCard`. The launcher variant of `AppShell` keeps the shared player and settings accessible in a horizontal header on wide displays.

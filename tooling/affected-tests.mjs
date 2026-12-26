@@ -22,6 +22,7 @@ const hosted = {
   'mapset-verifier-history': ['toolbox'],
   'osu-chart': ['toolbox', 'chart'],
   patterns: ['toolbox', 'score-explorer'],
+  home: ['toolbox'],
   playback: ['toolbox', 'score-explorer'],
   'replay-preview': ['toolbox', 'replay-viewer'],
   'replay-session': ['toolbox', 'replay-viewer'],

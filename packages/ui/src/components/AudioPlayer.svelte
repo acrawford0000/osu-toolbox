@@ -21,7 +21,10 @@
   import MusicBrowser from './MusicBrowser.svelte';
   import { playback } from './playback.svelte';
 
-  let { onplace }: { onplace?: (floating: boolean) => void } = $props();
+  let {
+    onplace,
+    horizontal = false,
+  }: { horizontal?: boolean; onplace?: (floating: boolean) => void } = $props();
   const id = $props.id();
   let browsing = $state(false);
   let browseButton = $state<HTMLButtonElement | null>(null);
@@ -121,6 +124,8 @@
   style:top={playback.floating ? top + 'px' : undefined}
   class={[
     'grid min-w-0 grid-cols-1 gap-2 rounded-xl border bg-card p-2.5 text-card-foreground',
+    horizontal &&
+      'w-112 grid-cols-[minmax(0,1fr)_14rem] items-center gap-x-3 py-1 [&>div:nth-child(n+3)]:col-span-2',
     playback.floating &&
       'fixed z-40 max-h-[calc(100dvh-1rem)] w-72 max-w-[calc(100vw-1rem)] overflow-y-auto shadow-lg',
   ]}

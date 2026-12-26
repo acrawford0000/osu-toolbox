@@ -1,0 +1,182 @@
+import { defaultShortcuts, type HomeApp } from '@osu-toolbox/ui';
+
+export const apps: (HomeApp & { summary: string })[] = [
+  {
+    summary: 'Find near misses and compare personal bests.',
+    title: 'Score Explorer',
+    icon: 'ChartNoAxesCombined',
+    description:
+      'Find near misses, compare personal bests and follow your progress across osu!stable and osu!lazer.',
+    href: '#score-explorer',
+    id: 'score-explorer',
+    illustration: 'scores',
+    caption: 'Browse your best plays',
+    group: 'Track progress',
+  },
+  {
+    summary: 'Compare player stats across four game modes.',
+    title: 'osu! Chart',
+    icon: 'ChartLine',
+    illustration: 'chart',
+    description:
+      'Compare players over time using saved stats from osu!track across all four game modes.',
+    href: '#chart',
+    id: 'chart',
+    caption: 'Compare player progress',
+    group: 'Track progress',
+  },
+  {
+    summary: 'Check timing and compare map difficulties.',
+    title: 'Mapset Verifier',
+    icon: 'Layers',
+    illustration: 'timing',
+    description:
+      'Check saved beatmaps, inspect timing conflicts and compare difficulties across an entire mapset.',
+    href: '#mapset-verifier',
+    id: 'mapset-verifier',
+    caption: 'Check a mapset',
+    group: 'Explore maps',
+  },
+  {
+    summary: 'Browse installed maps by mode or gameplay tag.',
+    title: 'Beatmap Explorer',
+    icon: 'Map',
+    illustration: 'atlas',
+    description:
+      'Explore every installed difficulty by mode and gameplay tag, including maps you haven’t played.',
+    href: '#beatmap-explorer',
+    id: 'beatmap-explorer',
+    caption: 'Discover installed maps',
+    group: 'Explore maps',
+  },
+  {
+    summary: 'Watch, loop or compare two attempts.',
+    title: 'Replay Viewer',
+    icon: 'CirclePlay',
+    illustration: 'replay',
+    description:
+      'Watch a replay, loop a tricky section or compare two attempts on the same beatmap.',
+    href: '#replay-viewer',
+    id: 'replay-viewer',
+    caption: 'Watch & compare plays',
+    group: 'Review plays',
+  },
+  {
+    summary: 'Find online scores and save their replays.',
+    title: 'Score Downloader',
+    icon: 'Download',
+    illustration: 'replay',
+    description: 'Explore best, pinned and #1 scores. Save replays or watch them in Replay Viewer.',
+    href: '#score-downloader',
+    id: 'score-downloader',
+    caption: 'Download online scores',
+    group: 'Review plays',
+  },
+  {
+    summary: 'Mix skin elements and preview them in motion.',
+    title: 'Skin Studio',
+    icon: 'Palette',
+    illustration: 'studio',
+    description:
+      'Build a skin for stable or lazer, mix favorite elements and compare the results in motion.',
+    href: '#skin-studio',
+    id: 'skin-studio',
+    caption: 'Edit and preview skins',
+    group: 'Create',
+  },
+  {
+    summary: 'Organize collections and restore backups.',
+    title: 'Collection Manager',
+    icon: 'List',
+    illustration: 'collections',
+    description:
+      'Organize local copies of stable and lazer collections. Preview maps, review changes and restore backups.',
+    href: '#collection-manager',
+    id: 'collection-manager',
+    caption: 'Organize your maps',
+    group: 'Explore maps',
+  },
+  {
+    summary: 'Check earned medals and find your next goal.',
+    title: 'Medal Browser',
+    icon: 'Trophy',
+    illustration: 'medals',
+    description:
+      'Browse medals, check earned dates and find the next challenge for your default player.',
+    href: '#medal-browser',
+    id: 'medal-browser',
+    caption: 'Track your medals',
+    group: 'Track progress',
+  },
+  {
+    illustration: 'recordings',
+    summary: 'Find local recordings and duplicate copies.',
+    title: 'Replay Manager',
+    icon: 'List',
+    description:
+      'Find local recordings, inspect identical copies and save favorites across installations.',
+    href: '#replay-manager',
+    id: 'replay-manager',
+    caption: 'Manage recordings',
+    group: 'Review plays',
+  },
+  {
+    illustration: 'audit',
+    summary: 'Check for missing files and changed maps.',
+    title: 'Beatmap Auditor',
+    icon: 'CircleCheck',
+    description:
+      'Check indexed beatmaps for missing files, changed revisions and matching copies across installations.',
+    href: '#beatmap-auditor',
+    id: 'beatmap-auditor',
+    caption: 'Check local files',
+    group: 'Explore maps',
+  },
+];
+export const homeLayouts = [
+  { value: 'carousel', label: 'Carousel with app previews' },
+  { value: 'groups', label: 'Compact cards by task' },
+  { value: 'cards', label: 'Compact cards' },
+  { value: 'shortcuts', label: 'Four shortcuts' },
+] as const;
+export type HomeLayout = (typeof homeLayouts)[number]['value'];
+export interface HomePreferences {
+  layout: HomeLayout;
+  favorites: string[];
+  shortcuts: string[];
+}
+const key = 'osu-toolbox.home.v1';
+
+export function validLayout(value: unknown): HomeLayout {
+  return homeLayouts.find((layout) => layout.value === value)?.value ?? 'carousel';
+}
+
+function knownIds(raw: unknown) {
+  return Array.isArray(raw)
+    ? [...new Set(raw.filter((id): id is string => apps.some((app) => app.id === id)))]
+    : [...defaultShortcuts];
+}
+
+export function readHome(): HomePreferences {
+  let saved: Partial<HomePreferences> = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(key) ?? '{}') ?? {};
+  } catch {
+    /* The in-memory selection still works when storage is blocked. */
+  }
+  const pins = knownIds(saved.shortcuts).slice(0, 4);
+  return {
+    layout: validLayout(saved.layout),
+    favorites: knownIds(saved.favorites),
+    shortcuts: pins.length ? pins : [...defaultShortcuts],
+  };
+}
+
+export function saveHome(prefs: HomePreferences) {
+  try {
+    localStorage.setItem(key, JSON.stringify(prefs));
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -1,3 +1,4 @@
+import { writable } from 'svelte/store';
 export const themeNames = {
   system: 'System',
   dark: 'Explorer Dark',
@@ -11,9 +12,12 @@ export const themeNames = {
   discord: 'Discord Dark',
 } as const;
 export type Theme = keyof typeof themeNames;
+export const activePalette = writable<Exclude<Theme, 'system'>>('dark');
+let windowChoice: Theme | undefined;
 const key = 'osu-toolbox.theme.v1';
 
 export function readTheme(): Theme {
+  if (windowChoice) return windowChoice;
   try {
     const value = localStorage.getItem(key);
     if (value && Object.hasOwn(themeNames, value)) return value as Theme;
@@ -32,6 +36,7 @@ export function applyTheme(theme: Theme) {
       : theme;
   const root = document.documentElement;
   root.dataset.theme = id;
+  activePalette.set(id);
   root.dataset.scheme = id === 'light' || id === 'paper' ? 'light' : 'dark';
 }
 
@@ -39,8 +44,10 @@ export function saveTheme(theme: Theme): boolean {
   applyTheme(theme);
   try {
     localStorage.setItem(key, theme);
+    windowChoice = undefined;
     return true;
   } catch {
+    windowChoice = theme;
     return false;
   }
 }

@@ -83,3 +83,8 @@ export { default as PreviewFrame } from './components/PreviewFrame.svelte';
 export { default as TextEditor } from './components/TextEditor.svelte';
 export { default as AssetTile } from './components/AssetTile.svelte';
 export { default as SkinRow } from './components/SkinRow.svelte';
+
+export { defaultShortcuts, type HomeApp } from './home';
+export { default as HomeCards } from './components/HomeCards.svelte';
+export { default as AppCarousel } from './components/AppCarousel.svelte';
+export { animateLaunch } from './launch';

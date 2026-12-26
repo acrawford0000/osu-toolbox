@@ -14,6 +14,8 @@ Browse your osu!stable and osu!lazer scores, compare replays, check mapsets and 
 
 You can also try **Score Explorer → Try sample** before adding a game folder. Your imported history stays on your computer and works offline. Online features such as player history lookups need an internet connection.
 
+Choose a [Home screen layout](docs/toolbox.md) in **Global Settings**. The carousel shows offline previews in your theme. You can also browse compact cards, group apps by task or set up four shortcuts.
+
 ## Explore your library
 
 | App                                                         | What you can do                                                                                                                             |
