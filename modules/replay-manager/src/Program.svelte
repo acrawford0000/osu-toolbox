@@ -16,7 +16,8 @@
     screenHistory,
     SearchField,
     Select,
-    SplitCollection,
+    Collection,
+    Modal,
     StateView,
   } from '@osu-toolbox/ui';
   import GlobalSettings from '@osu-toolbox/api-bridge/global';
@@ -53,7 +54,7 @@
   let settings = $state(false);
   let cards = $state(false);
   let preferenceError = $state(false);
-  const positions = { main: 0, side: 0 };
+  let inspecting = $state(false);
 
   async function view(next: boolean) {
     if (next === cards) return;
@@ -63,7 +64,7 @@
       return bounds && bounds.bottom > top;
     });
     const anchor = active ? rows.indexOf(active) : Math.max(0, first);
-    positions.main = positions.side = 0;
+    inspecting = false;
     cards = next;
     try {
       localStorage.setItem(viewKey, next ? 'cards' : 'table');
@@ -125,7 +126,10 @@
   const pop = screenHistory({
     active: () => visible,
     read: () => ({
-      page: settings ? 'settings' : section.value + (selected ? '/inspect' : ''),
+      page: settings
+        ? 'settings'
+        : section.value + (inspecting ? '/detail' : selected ? '/inspect' : ''),
+      inspecting,
       section,
       settings,
       filters,
@@ -136,11 +140,26 @@
       offset: region()?.scrollTop ?? 0,
     }),
     restore: (screen) => {
+      // Back from a card dismisses the dialog just like Escape. The earlier
+      // grid entry may still name a different recording and scroll position.
+      if (
+        visible &&
+        cards &&
+        inspecting &&
+        !screen.inspecting &&
+        !screen.settings &&
+        screen.section.value === section.value &&
+        screen.index === page
+      ) {
+        inspecting = false;
+        return;
+      }
       settings = screen.settings;
       section = screen.section;
       filters = screen.filters;
       page = screen.index;
       size = screen.size;
+      inspecting = cards && screen.inspecting;
       selected = screen.selected;
       copy = screen.copy;
       openError = '';
@@ -149,11 +168,13 @@
     focus: () =>
       document.getElementById('replay-row-' + rows.findIndex((row) => row.key === selected)) ??
       search,
-    replace: (from, to) => from.page === to.page + '/inspect',
+    replace: (from, to) =>
+      from.page === to.page + '/inspect' ||
+      (from.inspecting && !to.inspecting && from.selected === to.selected),
   });
   function region() {
     const results = document.querySelector<HTMLElement>('section[aria-label="Replay results"]');
-    return cards ? (results?.children.item(1) as HTMLElement | null) : results;
+    return results;
   }
   function remember() {
     const focused = document.activeElement?.id;
@@ -168,16 +189,21 @@
       'replay-row-' + rows.findIndex((row) => row.key === selected),
     );
     const target =
-      previous && !previous.matches(':disabled') ? previous : (inspectButton ?? search);
+      previous && !previous.matches(':disabled')
+        ? previous
+        : ((inspecting
+            ? document.querySelector<HTMLElement>('#replay-details button:enabled')
+            : inspectButton) ?? search);
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: 'nearest' });
     restore = undefined;
   }
   function clearSelection() {
+    inspecting = false;
     selected = copy = openError = '';
   }
   function change(patch: Partial<Filters>) {
-    positions.main = positions.side = 0;
+    inspecting = false;
     filters = { ...filters, ...patch };
     page = 0;
     clearSelection();
@@ -201,6 +227,10 @@
   }
   async function inspect(row: Recording) {
     const index = rows.indexOf(row);
+    if (cards && selected === row.key) {
+      inspecting = true;
+      return;
+    }
     const close = selected === row.key;
     clearSelection();
     if (!close) {
@@ -215,6 +245,10 @@
           ) ?? row.copies[0]
         )?.id ?? '';
     }
+    if (cards) {
+      inspecting = true;
+      return;
+    }
     await tick();
     const button = document.getElementById('replay-row-' + index);
     button?.focus({ preventScroll: !close });
@@ -224,16 +258,23 @@
       const action = previewAction?.matches(':enabled')
         ? previewAction
         : (details?.querySelector<HTMLElement>('button:enabled') ?? button);
-      if (cards) details?.parentElement?.scrollTo(0, 0);
+
       details?.scrollIntoView({ block: 'nearest' });
       action?.scrollIntoView({ block: 'nearest' });
       if (window.innerWidth < 1000) action?.focus({ preventScroll: true });
-      else if (cards) details?.focus({ preventScroll: true });
     }
   }
 
   function escape(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.key !== 'Escape' || !active || !visible || settings) return;
+    if (
+      cards ||
+      event.defaultPrevented ||
+      event.key !== 'Escape' ||
+      !active ||
+      !visible ||
+      settings
+    )
+      return;
     if (
       event.target instanceof Element &&
       (region()?.contains(event.target) ||
@@ -465,6 +506,47 @@
   />
 {/snippet}
 
+{#snippet feedback()}
+  {#if notice}
+    <Layout kind="row">
+      <Note live>{notice}</Note>
+      {#if conflict}
+        <Button size="sm" variant="outline" disabled={busy} onclick={() => scan()}>
+          Reload favorites
+        </Button>
+      {:else if undo}
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={saving || busy || !!error || canceled}
+          onclick={() => undo && favorite(undo, true)}
+        >
+          Undo
+        </Button>
+      {/if}
+    </Layout>
+  {/if}
+{/snippet}
+
+{#snippet scanStatus()}
+  {#if busy}
+    <Note live>{canceling ? 'Stopping…' : 'Checking recordings…'}</Note>
+    <Button size="sm" variant="outline" disabled={canceling} onclick={cancel}>Cancel</Button>
+  {:else if error || canceled || inventory?.partial || inventory?.unavailable}
+    {#if error}<Note live>{error}</Note>
+    {:else if canceled}<Badge variant="warning">Canceled</Badge>
+    {:else}<Layout kind="line">
+        <Icon name="TriangleAlert" />
+        <LabelValue size="small">
+          Partial results · {inventory?.unavailable
+            ? 'Unavailable: ' + (inventory.unavailableInstallations?.join(', ') || 'some sources')
+            : 'Large library or unreadable files'}
+        </LabelValue>
+      </Layout>{/if}
+    <Button size="sm" variant="secondary" onclick={() => scan(true)}>Retry</Button>
+  {/if}
+{/snippet}
+
 {#snippet summary()}
   <Layout kind="between">
     <Layout kind="row">
@@ -492,47 +574,13 @@
         {matches.length.toLocaleString()}
         {matches.length === 1 ? 'recording' : 'recordings'}{inventory?.partial ? ' so far' : ''} · UTC
       </LabelValue>
-      {#if busy}
-        <Note live>{canceling ? 'Stopping…' : 'Checking recordings…'}</Note>
-        <Button size="sm" variant="outline" disabled={canceling} onclick={cancel}>Cancel</Button>
-      {:else if error || canceled || inventory?.partial || inventory?.unavailable}
-        {#if error}<Note live>{error}</Note>
-        {:else if canceled}<Badge variant="warning">Canceled</Badge>
-        {:else}<Layout kind="line">
-            <Icon name="TriangleAlert" />
-            <LabelValue size="small">
-              Partial results · {inventory?.unavailable
-                ? 'Unavailable: ' +
-                  (inventory.unavailableInstallations?.join(', ') || 'some sources')
-                : 'Large library or unreadable files'}
-            </LabelValue>
-          </Layout>{/if}
-        <Button size="sm" variant="secondary" onclick={() => scan(true)}>Retry</Button>
-      {/if}
+      {#if !inspecting}{@render scanStatus()}{/if}
     </Layout>
   </Layout>
   {#if inventory?.partial && inventory.unavailable}
     <Note>Some files may be unreadable or beyond the library limit.</Note>
   {/if}
-  {#if notice}
-    <Layout kind="row">
-      <Note live>{notice}</Note>
-      {#if conflict}
-        <Button size="sm" variant="outline" disabled={busy} onclick={() => scan()}>
-          Reload favorites
-        </Button>
-      {:else if undo}
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={saving || busy || !!error || canceled}
-          onclick={() => undo && favorite(undo, true)}
-        >
-          Undo
-        </Button>
-      {/if}
-    </Layout>
-  {/if}
+  {#if !inspecting}{@render feedback()}{/if}
   {#if section.value === 'favorites' && unavailableFavorites}
     <Note live>
       {unavailableFavorites} saved {unavailableFavorites === 1 ? 'favorite is' : 'favorites are'} currently
@@ -549,7 +597,7 @@
     noun={matches.length === 1 ? 'recording' : 'recordings'}
     change={async (next) => {
       page = next;
-      positions.main = positions.side = 0;
+      inspecting = false;
       clearSelection();
       await tick();
     }}
@@ -611,79 +659,67 @@
         {/snippet}
       </PageHeader>
       {#if preferenceError}<Note live>Could not save the view preference on this device.</Note>{/if}
-      {#if cards}
-        <Layout kind="atlas-controls">{@render controls()}</Layout>
-        {@render summary()}
-      {/if}
-      {#if cards && rows.length}
-        <SplitCollection
-          inset
-          label="Replay results"
-          sideLabel="Recording inspector"
-          resetKey={pageKey}
-          {positions}
+      <ComparisonPanel label="Replay results" {controls} {summary} {pagination} {pageKey}>
+        {#if cards && rows.length}
+          <Collection>
+            {#each rows as row, index (row.key)}
+              <ReplayCard {row} {manager} {index} selected={selected === row.key} {inspect} />
+            {/each}
+          </Collection>
+        {:else if rows.length}
+          <ReplayTable {rows} {selected} {inspect} {details} order={filters.order} />
+        {:else if busy}
+          <StateView kind="loading" title="Looking for local recordings…" />
+        {:else if error}
+          <StateView kind="error" title="Could not load recordings" description={error} />
+        {:else if filtered}
+          <StateView title="No matching recordings">
+            {#snippet action()}<Button variant="outline" onclick={reset}>
+                Reset filters
+              </Button>{/snippet}
+          </StateView>
+        {:else if section.value !== 'all'}
+          <StateView
+            title={'No recordings in ' + section.label}
+            description={section.value === 'favorites'
+              ? 'Inspect a recording and choose Favorite to save it in Toolbox.'
+              : undefined}
+          >
+            {#snippet action()}<Button variant="outline" onclick={() => navigate(sections[0])}>
+                All recordings
+              </Button>{/snippet}
+          </StateView>
+        {:else}
+          <StateView
+            title="No recordings found"
+            description="Add a game installation and refresh exports. Scan scores in Score Explorer for stable Data/r and linked lazer recordings."
+          >
+            {#snippet action()}<Button onclick={() => navigate()}>
+                Game installations
+              </Button>{/snippet}
+          </StateView>
+        {/if}
+      </ComparisonPanel>
+      {#if cards && active}
+        <Modal
+          bind:open={inspecting}
+          title={title(active)}
+          description="Choose a recording copy, save a favorite or open Replay Viewer."
+          returnFocus={() =>
+            document.getElementById(
+              'replay-row-' + rows.findIndex((item) => item.key === selected),
+            ) ?? search}
         >
-          {#snippet heading()}<strong>Recordings</strong>{/snippet}
-          {#snippet sideHeading()}<strong>Recording details</strong>{/snippet}
-          {#each rows as row, index (row.key)}
-            <ReplayCard {row} {manager} {index} selected={selected === row.key} {inspect} />
-          {/each}
-          {#snippet footer()}{@render pagination()}{/snippet}
-          {#snippet side()}
-            {#if active}
-              <section id="replay-details" tabindex="-1" aria-label="Selected recording">
-                <Layout kind="compact">{@render details(active)}</Layout>
-              </section>
-            {:else}
-              <StateView
-                title="Choose a recording"
-                description="Inspect a play to choose a copy and open it in Replay Viewer."
-              />
-            {/if}
-          {/snippet}
-        </SplitCollection>
-      {:else}
-        <ComparisonPanel
-          label="Replay results"
-          controls={cards ? undefined : controls}
-          summary={cards ? undefined : summary}
-          {pagination}
-          {pageKey}
-        >
-          {#if rows.length}
-            <ReplayTable {rows} {selected} {inspect} {details} order={filters.order} />
-          {:else if busy}
-            <StateView kind="loading" title="Looking for local recordings…" />
-          {:else if error}
-            <StateView kind="error" title="Could not load recordings" description={error} />
-          {:else if filtered}
-            <StateView title="No matching recordings">
-              {#snippet action()}<Button variant="outline" onclick={reset}>
-                  Reset filters
-                </Button>{/snippet}
-            </StateView>
-          {:else if section.value !== 'all'}
-            <StateView
-              title={'No recordings in ' + section.label}
-              description={section.value === 'favorites'
-                ? 'Inspect a recording and choose Favorite to save it in Toolbox.'
-                : undefined}
-            >
-              {#snippet action()}<Button variant="outline" onclick={() => navigate(sections[0])}>
-                  All recordings
-                </Button>{/snippet}
-            </StateView>
-          {:else}
-            <StateView
-              title="No recordings found"
-              description="Add a game installation and refresh exports. Scan scores in Score Explorer for stable Data/r and linked lazer recordings."
-            >
-              {#snippet action()}<Button onclick={() => navigate()}>
-                  Game installations
-                </Button>{/snippet}
-            </StateView>
-          {/if}
-        </ComparisonPanel>
+          <section id="replay-details" aria-label="Selected recording">
+            <Layout kind="inset">
+              {#if busy || error || canceled}
+                <Layout kind="row">{@render scanStatus()}</Layout>
+              {/if}
+              {@render details(active)}
+              {@render feedback()}
+            </Layout>
+          </section>
+        </Modal>
       {/if}
     {/if}
   </AppShell>

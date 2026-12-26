@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Badge, Button, Icon, LabelValue, MediaRow } from '@osu-toolbox/ui';
+  import { Badge, Button, Icon, LabelValue, Layout, MediaCard, MediaCover } from '@osu-toolbox/ui';
   import type { Manager, Recording } from './desktop';
   import { artwork } from './artwork.svelte';
   import { accuracy, title } from './library';
@@ -25,38 +25,52 @@
   );
 </script>
 
-<MediaRow
+<MediaCard
+  id={'replay-row-' + index}
+  label={'Inspect ' + title(row) + ' by ' + play.player + ' ' + play.date}
   {selected}
-  src={src()}
-  heading={title(row) + (play.difficulty ? ' [' + play.difficulty + ']' : '')}
-  byline={[
-    play.player || 'Unknown player',
-    play.date.slice(0, 16).replace('T', ' ') || 'Unknown date',
-    play.modsDisplay || 'NM',
-  ].join(' · ')}
-  tag={row.favorite ? 'Favorite' : undefined}
+  compact
+  onclick={() => inspect(row)}
 >
-  {#snippet metrics()}
-    {#if row.copies.length > 1}<Badge>{row.copies.length} copies</Badge>{/if}
-    {#if row.mapAvailable === false}<Badge variant="warning">Missing beatmap</Badge>{/if}
-    <LabelValue size="small"><strong>{accuracy(play.accuracy)}</strong></LabelValue>
-  {/snippet}
-  {#snippet actions()}
+  <MediaCover
+    src={src()}
+    heading={title(row)}
+    byline={play.artist || 'Unknown artist'}
+    detail={play.difficulty}
+    tag={play.modsDisplay || 'NM'}
+    size="compact"
+  />
+  <Layout kind="summary">
+    <Layout kind="split">
+      <LabelValue truncate title={play.player}>{play.player || 'Unknown player'}</LabelValue>
+      <LabelValue size="large">{accuracy(play.accuracy)}</LabelValue>
+    </Layout>
+    <Layout kind="split">
+      <LabelValue size="tiny" tone="muted">
+        {play.date.slice(0, 16).replace('T', ' ') || 'Unknown date'}
+      </LabelValue>
+      <LabelValue size="tiny" tone="muted">{play.combo}×</LabelValue>
+    </Layout>
+  </Layout>
+  {#snippet footer()}
+    <Layout kind="row">
+      {#if row.favorite}<LabelValue tone="accent" size="tiny">
+          <Icon name="Star" size={14} /> Favorite
+        </LabelValue>{/if}
+      {#if row.mapAvailable === false}<Badge variant="warning">Missing beatmap</Badge>
+      {:else if row.mapAvailable === null}<Badge>Unchecked</Badge>{/if}
+      {#if row.copies.length > 1 || row.mapAvailable}
+        <Badge>{row.copies.length === 1 ? '1 copy' : row.copies.length + ' copies'}</Badge>
+      {/if}
+    </Layout>
     <Button
-      id={'replay-row-' + index}
       size="sm"
       variant={selected ? 'outline' : 'secondary'}
-      aria-label={(selected ? 'Hide ' : 'Inspect ') +
-        title(row) +
-        ' by ' +
-        play.player +
-        ' ' +
-        play.date}
-      aria-expanded={selected}
-      aria-controls={selected ? 'replay-details' : undefined}
+      aria-label={'Recording details for ' + title(row) + ' ' + play.date}
+      aria-haspopup="dialog"
       onclick={() => inspect(row)}
     >
-      {#if selected}<Icon name="Check" size={14} />Hide{:else}Inspect{/if}
+      {#if selected}<Icon name="Check" size={14} />{/if}Inspect
     </Button>
   {/snippet}
-</MediaRow>
+</MediaCard>

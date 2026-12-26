@@ -217,18 +217,15 @@ for (const [host, url] of Object.entries(hosts)) {
     await expect(button(page, 'Table')).toHaveAttribute('aria-pressed', 'true');
     await snap(page, host + '-B');
     await button(page, 'Cards').click();
-    await expect(page.getByText('2 identical copies')).toBeVisible();
-    await snap(page, host + '-A');
+    await expect(inspect(page).first()).toHaveAttribute('aria-pressed', 'true');
+    await inspect(page).first().press('Enter');
+    await expect(page.getByRole('dialog')).toContainText('2 identical copies');
+    await page.keyboard.press('Escape');
+    await expect(inspect(page).first()).toBeFocused();
     await page.setViewportSize({ width: 640, height: 800 });
-    await button(page, /^Hide Sea of Glass/)
-      .first()
-      .click();
     await inspect(page).first().click();
-    await expect(button(page, 'Open in Replay Viewer')).toBeInViewport();
-    await snap(page, host + '-A-compact');
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-      640,
-    );
+    await expect(button(page, 'Open in Replay Viewer')).toBeVisible();
+    await button(page, 'Close').click();
     await page.setViewportSize({ width: 1440, height: 900 });
     await button(page, 'Table').click();
     await button(page, /lazer.*Laptop.*Export/).click();
@@ -252,6 +249,116 @@ for (const [host, url] of Object.entries(hosts)) {
       640,
     );
   });
+  test(
+    host + ' opens the cover grid, saves changes and returns to the selected copy',
+    async ({ page }) => {
+      await start(page, url);
+      await button(page, 'Cards').click();
+      const cards = page.getByRole('article');
+      await expect(cards).toHaveCount(12);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      for (const [width, height, columns, label] of [
+        [1440, 900, 4, 'wide'],
+        [1280, 900, 3, 'desktop'],
+        [480, 800, 1, 'narrow'],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        await expect(cards.locator('img')).toHaveCount(12);
+        await cards
+          .locator('img')
+          .evaluateAll((images) =>
+            Promise.all(images.map((img) => (img as HTMLImageElement).decode())),
+          );
+        await page.evaluate(() => document.fonts.ready);
+        await page.mouse.move(0, 0);
+        const across = await cards.evaluateAll(
+          (nodes) =>
+            nodes.filter(
+              (n) => n.getBoundingClientRect().top === nodes[0]!.getBoundingClientRect().top,
+            ).length,
+        );
+        expect(across).toBe(columns);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+          width,
+        );
+        if (capture)
+          await page.screenshot({
+            path: capture + '/' + host + '-C-' + label + '.png',
+            animations: 'disabled',
+          });
+      }
+      await inspect(page).first().press('Enter');
+      await button(page, /lazer.*Laptop.*Export/).click();
+      await button(page, 'Favorite').click();
+      await button(page, 'Undo').click();
+      await expect(button(page, 'Favorite')).toBeVisible();
+      await snap(page, host + '-C-dialog');
+      await button(page, 'Open in Replay Viewer').click();
+      await expect(page.getByRole('slider', { name: 'Replay position' })).toBeVisible();
+      await button(page, 'Open navigation').click();
+      await button(page, 'Back to Replay Manager').click();
+      await expect(button(page, 'Open in Replay Viewer')).toBeFocused();
+      await expect(button(page, /lazer.*Laptop.*Export/)).toHaveAttribute('aria-pressed', 'true');
+      await page.keyboard.press('Escape');
+      await expect(inspect(page).first()).toBeFocused();
+    },
+  );
+  test(
+    host + ' Back returns focus to the second card after another selection',
+    async ({ page }) => {
+      await start(page, url);
+      await button(page, 'Cards').click();
+      const first = page.locator('#replay-row-0');
+      const second = page.locator('#replay-row-1');
+      await first.press('Enter');
+      await expect(page.getByRole('dialog')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(first).toBeFocused();
+      await second.press('Enter');
+      await expect(page.getByRole('dialog')).toHaveAccessibleName('Sea of Glass');
+      await page.goBack();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(second).toBeFocused();
+      await page.goForward();
+      await expect(page.getByRole('dialog')).toHaveAccessibleName('Sea of Glass');
+      await page.keyboard.press('Escape');
+      await expect(second).toBeFocused();
+    },
+  );
+  test(
+    host + ' recovers a pending and failed scan inside the recording dialog',
+    async ({ page }) => {
+      await start(page, url);
+      await button(page, 'Cards').click();
+      await inspect(page).first().click();
+      await button(page, /lazer.*Laptop.*Export/).click();
+      await button(page, 'Open in Replay Viewer').click();
+      await expect(page.getByRole('slider', { name: 'Replay position' })).toBeVisible();
+      await page.evaluate(() => (sessionStorage.indexing = '1'));
+      await button(page, 'Back to Replay Manager').click();
+      const dialog = page.getByRole('dialog');
+      const open = dialog.getByRole('button', { name: 'Open in Replay Viewer' });
+      const retry = dialog.getByRole('button', { name: 'Retry' });
+      await expect(dialog.getByText('Checking recordings…')).toBeVisible();
+      await expect(open).toBeDisabled();
+      await dialog.getByRole('button', { name: 'Cancel' }).click();
+      await expect(dialog.getByText('Canceled')).toBeVisible();
+      await page.evaluate(() => {
+        sessionStorage.removeItem('indexing');
+        sessionStorage.failScan = '1';
+      });
+      await retry.click();
+      await expect(dialog.getByText(/Could not read recordings/)).toBeVisible();
+      await expect(open).toBeDisabled();
+      await page.evaluate(() => sessionStorage.removeItem('failScan'));
+      await retry.click();
+      await expect(open).toBeEnabled();
+      await expect(dialog.getByRole('button', { name: /lazer.*Laptop.*Export/ })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+    },
+  );
   test(host + ' keeps the selected occurrence, query and saved layout', async ({ page }) => {
     await start(page, url);
     const search = page.getByRole('searchbox', { name: 'Search beatmap or player' });
@@ -259,7 +366,9 @@ for (const [host, url] of Object.entries(hosts)) {
     await inspect(page).first().click();
     await button(page, /lazer.*Laptop.*Export/).click();
     await button(page, 'Cards').click();
+    await inspect(page).first().click();
     await expect(button(page, /lazer.*Laptop.*Export/)).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
     await expect(search).toHaveValue('Mica');
     await button(page, 'Table').click();
     await expect(button(page, /lazer.*Laptop.*Export/)).toHaveAttribute('aria-pressed', 'true');
@@ -324,6 +433,13 @@ for (const [host, url] of Object.entries(hosts)) {
     await button(page, 'Cards').click();
     await expect(page.locator('#' + focused)).toBeInViewport();
     await target.click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(target).toBeFocused();
+    await page.goBack();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await target.click();
+    await page.keyboard.press('Escape');
     await button(page, 'Table').click();
     await expect(target).toHaveAttribute('aria-expanded', 'true');
     await expect(target).toBeInViewport();
