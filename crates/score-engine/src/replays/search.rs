@@ -423,7 +423,7 @@ fn filter_error() -> Error {
     Error::Operation("Invalid replay search filter".into())
 }
 
-fn stale_source(db: &Connection, source: &sources::GameSource) -> bool {
+pub(super) fn stale_source(db: &Connection, source: &sources::GameSource) -> bool {
     if !source.is_readable() {
         return true;
     }
@@ -442,7 +442,7 @@ fn stale_source(db: &Connection, source: &sources::GameSource) -> bool {
 
 /// Export IDs identify files. Attribute stats only to a single matching play,
 /// keeping its recording ID, client and file availability independent.
-fn project_export(
+pub(super) fn project_export(
     db: &Connection,
     attempt: &ReplayAttempt,
     lazer: bool,
@@ -983,7 +983,10 @@ fn matched_source(
     Ok(available.then(|| first.source.clone()))
 }
 
-fn matches_header(header: osu_replay::wire::Header<'_>, score: &crate::library::Score) -> bool {
+pub(super) fn matches_header(
+    header: osu_replay::wire::Header<'_>,
+    score: &crate::library::Score,
+) -> bool {
     let ticks = i128::from(header.ticks);
     let Some(parsed) = chrono::DateTime::parse_from_rfc3339(&score.date).ok() else {
         return false;

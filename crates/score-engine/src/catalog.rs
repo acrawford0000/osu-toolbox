@@ -3,6 +3,7 @@
 //! snapshots here and use the private profile for recovery and score history.
 use crate::{Error, Profile, collections, maps, music, sources};
 pub(super) mod atlas;
+pub mod audit;
 mod details;
 mod identity;
 pub(crate) mod overlay;

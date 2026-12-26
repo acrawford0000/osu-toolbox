@@ -21,7 +21,9 @@ You can also try **Score Explorer → Try sample** before adding a game folder. 
 | [Score Explorer](docs/score-explorer.md)                    | Filter plays by player, mode or collection. Find scores worth retrying, compare players and explore your plays on the Score Map.            |
 | [Medal Browser](docs/medal-browser.md)                      | Search medal hints, check earned dates and browse saved player progress offline.                                                            |
 | [Score Downloader](docs/score-explorer.md#score-downloader) | Browse Best, Pinned and #1 scores, watch public replays or import compatible plays into a game.                                             |
+| [Replay Manager](docs/replay-manager.md)                    | Find local recordings, verify copies, favorite a play and open it in Replay Viewer.                                                         |
 | [Collection Manager](docs/collection-manager.md)            | Edit local copies of stable and lazer collections, preview difficulties and restore prior versions.                                         |
+| [Beatmap Auditor](docs/beatmap-auditor.md)                  | Check indexed .osu files for missing copies, changed revisions and matching contents.                                                       |
 | [Beatmap Explorer](docs/beatmap-explorer.md)                | Explore every installed difficulty, including maps you haven’t played. Select a circle to inspect the mapset or press **/** to search.      |
 | [Replay Viewer](docs/replay-viewer.md)                      | Open a recording or watch Auto. Compare two cursors on the same standard map, stack taiko lanes or watch four games in a synchronized grid. |
 | [osu! Chart](docs/osu-chart.md)                             | Add players and compare their history over time. Hover over the chart to see the closest readings for each player.                          |

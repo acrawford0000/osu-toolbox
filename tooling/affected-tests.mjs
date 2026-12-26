@@ -8,10 +8,12 @@ import { changedFiles } from './verify-changed.mjs';
 // hosts explicit. Any unclassified browser suite receives all preview servers.
 const hosted = {
   'nearby-plays': ['toolbox', 'medal-browser'],
+  'beatmap-auditor': ['toolbox', 'beatmap-auditor'],
   'medal-browser': ['toolbox', 'medal-browser'],
   'api-settings': ['toolbox', 'score-explorer'],
   'beatmap-explorer': ['toolbox', 'beatmap-explorer'],
   'collection-manager': ['toolbox', 'collection-manager'],
+  'replay-manager': ['toolbox', 'replay-manager'],
   'file-drops': ['toolbox', 'replay-viewer', 'skin-studio'],
   foundation: ['toolbox', 'showcase'],
   fullscreen: ['toolbox', 'replay-viewer', 'skin-studio'],

@@ -1,6 +1,9 @@
+mod inventory;
 mod loose;
 mod search;
 
+pub(crate) use inventory::RecordingGrants;
+pub use inventory::{Recording, RecordingCopy, RecordingInventory};
 pub(crate) use loose::ReplayFolders;
 pub(crate) use search::{PlayerCache, RankCache, TextIndex};
 pub use search::{ReplayNameLink, ReplayOrder, ReplayScope, ReplaySearchPage, ReplaySort};
@@ -556,23 +559,38 @@ fn files_for_score<'a>(
     score: &Score,
     sources: impl Iterator<Item = &'a crate::sources::GameSource>,
 ) -> Vec<PathBuf> {
+    sources
+        .filter(|s| s.kind == score.source)
+        .flat_map(|source| installed_files(c, score, source).unwrap_or_default())
+        .collect()
+}
+
+fn installed_files(
+    db: &Connection,
+    score: &Score,
+    source: &crate::GameSource,
+) -> Result<Vec<PathBuf>, rusqlite::Error> {
+    let root = Path::new(&source.root);
+    if score.source == "stable" {
+        return Ok(stable_filename(score)
+            .and_then(|name| within(root, &Path::new("Data/r").join(name)))
+            .into_iter()
+            .collect());
+    }
+    let mut query = db.prepare_cached(
+        "SELECT path FROM replay_locations WHERE id=?1 AND source_key=?2
+         UNION SELECT path FROM replay_files WHERE id=?1",
+    )?;
+    let install = crate::sources::key("lazer", root);
+    let rows = query.query_map(params![score.id, install], |r| r.get::<_, String>(0))?;
+    let base = root.join("files");
     let mut files = Vec::new();
-    for source in sources.filter(|s| s.kind == score.source) {
-        if score.source == "stable" {
-          if let Some(name) = stable_filename(score) {
-            let base = Path::new(&source.root);
-            if let Some(file) = within(base, &Path::new("Data/r").join(name)) {
-                files.push(file);
-            }
-          }
-        } else if let Ok(mut q)=c.prepare("SELECT path FROM replay_locations WHERE id=?1 AND source_key=?2 UNION SELECT path FROM replay_files WHERE id=?1") {
-            let install=crate::sources::key("lazer",Path::new(&source.root));
-            if let Ok(rows)=q.query_map(params![score.id,install],|r|r.get::<_,String>(0)) {
-                for file in rows.flatten() {if let Some(file)=within(&PathBuf::from(&source.root).join("files"),Path::new(&file)) {files.push(file);}}
-            }
+    for row in rows {
+        if let Some(file) = within(&base, Path::new(&row?)) {
+            files.push(file);
         }
     }
-    files
+    Ok(files)
 }
 // Reconstructed standard headers can omit combo-end bonuses. Catch and mania
 // still need their extra judgements, even when the primary counts agree.

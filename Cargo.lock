@@ -3225,6 +3225,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "osu-toolbox-beatmap-auditor"
+version = "0.1.0"
+dependencies = [
+ "api-bridge",
+ "score-bridge",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+]
+
+[[package]]
 name = "osu-toolbox-beatmap-explorer"
 version = "0.1.0"
 dependencies = [
@@ -3263,6 +3275,18 @@ dependencies = [
 
 [[package]]
 name = "osu-toolbox-medal-browser"
+version = "0.1.0"
+dependencies = [
+ "api-bridge",
+ "score-bridge",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+]
+
+[[package]]
+name = "osu-toolbox-replay-manager"
 version = "0.1.0"
 dependencies = [
  "api-bridge",

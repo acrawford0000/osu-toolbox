@@ -25,6 +25,8 @@ export const hosts = {
   'skin-studio': 4426,
   'score-downloader': 4427,
   'collection-manager': 4428,
+  'replay-manager': 4430,
+  'beatmap-auditor': 4431,
   'medal-browser': 4429,
 };
 export const hostNames = Object.keys(hosts);

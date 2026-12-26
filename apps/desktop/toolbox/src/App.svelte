@@ -1,5 +1,7 @@
 <script lang="ts">
   import UpdateHost from '@osu-toolbox/api-bridge/update-host';
+  import BeatmapAuditor from '@osu-toolbox/module-beatmap-auditor';
+  import { auditor } from '@osu-toolbox/score-bridge';
   import MedalBrowser from '@osu-toolbox/module-medal-browser';
   import ScoreDownloader from '@osu-toolbox/module-score-downloader';
   import { downloader, startScoreUpdates } from '@osu-toolbox/score-bridge';
@@ -18,6 +20,8 @@
     RailItem,
   } from '@osu-toolbox/ui';
   import { chart } from '@osu-toolbox/chart-bridge';
+  import ReplayManager from '@osu-toolbox/module-replay-manager';
+  import { replayManager, selectedRecording } from '@osu-toolbox/score-bridge';
   import ReplayViewer from '@osu-toolbox/module-replay-viewer';
   const loadStudio = () => import('@osu-toolbox/module-skin-studio');
   import type { InstalledSkin } from '@osu-toolbox/module-replay-viewer/desktop';
@@ -43,10 +47,12 @@
   onMount(startScoreUpdates);
   playback.configure(music);
   const titles = {
+    '#beatmap-auditor': 'Beatmap Auditor · osu! Toolbox',
     '#medal-browser': 'Medal Browser · osu! Toolbox',
     '#score-downloader': 'Score Downloader · osu! Toolbox',
     '#skin-studio': 'Skin Studio · osu! Toolbox',
     '#tools': 'osu! Toolbox',
+    '#replay-manager': 'Replay Manager · osu! Toolbox',
     '#replay-viewer': 'Replay Viewer · osu! Toolbox',
     '#api': 'Global Settings · osu! Toolbox',
     '#score-explorer': 'Score Explorer · osu! Toolbox',
@@ -75,7 +81,11 @@
     nearby = { ...award, minutes: '15', page: 0 };
     location.hash = '#score-explorer';
   }
-  let watch = $state<{ id: string; online?: boolean; url?: string } | { revision: string }>();
+  let watch = $state<
+    | { id: string; online?: boolean; url?: string }
+    | { revision: string }
+    | ReturnType<typeof selectedRecording>
+  >();
   function watchReplay(id: string, online = false) {
     watch = { id, online };
     location.hash = '#replay-viewer';
@@ -227,6 +237,26 @@
                 Open Medal Browser<Icon name="ArrowRight" />
               </Button>{/snippet}
           </ToolCard>
+          <ToolCard
+            illustration="recordings"
+            title="Replay Manager"
+            icon="List"
+            description="Find local recordings, inspect identical copies and save favorites across installations."
+          >
+            {#snippet actions()}
+              <Button href="#replay-manager">Open Replay Manager<Icon name="ArrowRight" /></Button>
+            {/snippet}
+          </ToolCard>
+          <ToolCard
+            illustration="audit"
+            title="Beatmap Auditor"
+            icon="CircleCheck"
+            description="Check indexed beatmaps for missing files, changed revisions and matching copies across installations."
+          >
+            {#snippet actions()}<Button href="#beatmap-auditor">
+                Open Beatmap Auditor<Icon name="ArrowRight" />
+              </Button>{/snippet}
+          </ToolCard>
         </Layout>
       {/if}
     </AppShell>
@@ -250,6 +280,7 @@
         </AppShell>{/if}
     {/await}
   {/if}
+  <BeatmapAuditor {auditor} visible={hash === '#beatmap-auditor'} backToToolbox="#tools" />
   <MedalBrowser {openNearby} visible={hash === '#medal-browser'} backToToolbox="#tools" />
   <ScoreDownloader
     {downloader}
@@ -260,7 +291,21 @@
       location.hash = '#replay-viewer';
     }}
   />
+  <ReplayManager
+    manager={replayManager}
+    preview={async (key, copy) => {
+      watch = selectedRecording(key, copy);
+      location.hash = '#replay-viewer';
+    }}
+    visible={hash === '#replay-manager'}
+    backToToolbox="#tools"
+  />
   <ReplayViewer
+    returnToManager={watch && 'recording' in watch
+      ? () => {
+          location.hash = '#replay-manager';
+        }
+      : undefined}
     returnToCollections={watch && 'revision' in watch
       ? () => {
           location.hash = '#collection-manager';

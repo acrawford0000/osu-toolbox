@@ -1,0 +1,152 @@
+//! Synthetic, offline, multi-host audit regression tests.
+use score_engine::{Installation, Profile, catalog::audit::Query};
+use std::{error::Error, fs};
+use tempfile::tempdir;
+type Test = Result<(), Box<dyn Error>>;
+const MAP: &str = "osu file format v14\n[General]\nAudioFilename: song.ogg\n[Metadata]\nArtist:Mira Vale\nTitle:Glass Harbor\nVersion:Expert\nCreator:Painter\n";
+#[test]
+fn missing_copy_and_changed_copy_survive_readable_siblings() -> Test {
+    let tmp = tempdir()?;
+    let root = tmp.path();
+    let home = root.join("registry");
+    let publisher = Profile::open_shared(&root.join("one"), &home)?;
+    let reader = Profile::open_shared(&root.join("two"), &home)?;
+    assert!(reader.audit_inventory()?.token.is_empty());
+    for name in ["private-a", "private-b"] {
+        let dir = root.join(name);
+        fs::create_dir_all(dir.join("Songs"))?;
+        fs::write(dir.join("Songs/map.osu"), MAP)?;
+        publisher.add(Installation::Stable(&dir, None))?;
+    }
+    let songs = root.join("private-a/Songs");
+    let a = songs.join("other.osu");
+    fs::write(&a, MAP)?;
+    publisher.refresh_beatmaps()?;
+    let inv = reader.audit_inventory()?;
+    assert_eq!(inv.sources, ["stable 1", "stable 2"]);
+    let all = reader.audit_beatmaps(&inv.token, "", None, |_, _| true)?;
+    let mut q = Query {
+        limit: 7,
+        ..Query::default()
+    };
+    let groups = serde_json::to_value(all.page(&q)?)?;
+    assert_eq!(groups["items"][0]["kind"], "matching");
+    assert_eq!(
+        groups["items"][0]["copies"]
+            .as_array()
+            .ok_or("copies")?
+            .len(),
+        2
+    );
+    q.kind = "shared".into();
+    assert_eq!(all.page(&q)?.total, 1);
+    q.kind.clear();
+    fs::remove_file(&a)?;
+    fs::write(songs.join("map.osu"), MAP.replace("Expert", "Normal"))?;
+    let next = reader.audit_beatmaps(&inv.token, "", None, |_, _| true)?;
+    assert_eq!(next.summary(1).checked, 3);
+    let result = serde_json::to_value(next.page(&q)?)?;
+    assert_eq!(result["total"], 2);
+    assert_eq!(result["items"][0]["kind"], "missing");
+    assert_eq!(result["items"][1]["kind"], "changed");
+    assert!(result.to_string().contains("readable"));
+    assert!(!result.to_string().contains("private-a"));
+    assert!(!result.to_string().contains("other.osu"));
+    let id = result["items"][0]["id"].as_str().ok_or("id")?;
+    fs::write(&a, MAP)?;
+    let fixed = reader.audit_beatmaps(&inv.token, "", Some((&next, id)), |_, _| true)?;
+    assert_eq!(fixed.page(&q)?.total, 1);
+    assert!(
+        reader
+            .audit_beatmaps(&inv.token, "", None, |_, _| false)
+            .is_err()
+    );
+    assert_eq!(next.page(&q)?.total, 2);
+    let single = reader.audit_beatmaps(&inv.token, "stable 2", None, |_, _| true)?;
+    assert_eq!(single.summary(2).checked, 1);
+    assert_eq!(single.page(&q)?.total, 0);
+    assert_eq!(reader.play_count()?, 0);
+    assert_eq!(fs::read_to_string(a)?, MAP);
+    publisher.refresh_beatmaps()?;
+    assert!(reader.validate_audit(&next).is_err());
+    publisher.remove(0)?;
+    assert!(reader.validate_audit(&fixed).is_err());
+    Ok(())
+}
+#[test]
+fn missing_parent_and_hard_link_are_unchecked_until_retry() -> Test {
+    let tmp = tempdir()?;
+    let dir = tmp.path().join("game");
+    let set = dir.join("Songs/set");
+    fs::create_dir_all(&set)?;
+    fs::write(set.join("map.osu"), MAP)?;
+    let p = Profile::open_shared(&tmp.path().join("app"), &tmp.path().join("registry"))?;
+    p.add(Installation::Stable(&dir, None))?;
+    p.refresh_beatmaps()?;
+    let token = p.audit_inventory()?.token;
+    fs::rename(&set, dir.join("elsewhere"))?;
+    let old = p.audit_beatmaps(&token, "", None, |_, _| true)?;
+    assert_eq!(old.summary(1).unchecked, 1);
+    fs::rename(dir.join("elsewhere"), &set)?;
+    fs::hard_link(set.join("map.osu"), dir.join("linked"))?;
+    let linked = p.audit_beatmaps(&token, "", Some((&old, "unchecked")), |_, _| true)?;
+    assert_eq!(linked.summary(2).unchecked, 1);
+    fs::remove_file(dir.join("linked"))?;
+    let clean = p.audit_beatmaps(&token, "", Some((&linked, "unchecked")), |_, _| true)?;
+    assert_eq!(clean.summary(3).unchecked, 0);
+    assert_eq!(clean.summary(3).checked, 1);
+    assert!(
+        clean
+            .page(&Query {
+                limit: 51,
+                ..Query::default()
+            })
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn evidence_pages_and_revocation_mid_check() -> Test {
+    let tmp = tempdir()?;
+    let game = tmp.path().join("game");
+    let songs = game.join("Songs");
+    fs::create_dir_all(&songs)?;
+    for i in 0..17 {
+        fs::write(songs.join(format!("copy-{i}.osu")), MAP)?;
+    }
+    let registry = tmp.path().join("grants");
+    let p = Profile::open_shared(&tmp.path().join("first"), &registry)?;
+    let peer = Profile::open_shared(&tmp.path().join("second"), &registry)?;
+    p.add(Installation::Stable(&game, None))?;
+    p.refresh_beatmaps()?;
+    let inv = p.audit_inventory()?;
+    let report = p.audit_beatmaps(&inv.token, "", None, |_, _| true)?;
+    let mut q = Query {
+        limit: 5,
+        ..Query::default()
+    };
+    let first = serde_json::to_value(report.page(&q)?)?;
+    let group = &first["items"][0];
+    assert_eq!(group["copyTotal"], 17);
+    assert_eq!(group["copies"].as_array().ok_or("copies")?.len(), 16);
+    q.detail = group["id"].as_str().ok_or("id")?.into();
+    q.copy_offset = 16;
+    let last = serde_json::to_value(report.page(&q)?)?;
+    assert_eq!(last["items"][0]["copies"][0]["id"], "16");
+    assert_eq!(peer.sources()?.len(), 1);
+    let mut visits = 0;
+    let stopped = p.audit_beatmaps(&inv.token, "", None, |done, total| {
+        if total > 0 {
+            visits += 1;
+        }
+        if done == 1 {
+            assert!(peer.remove(0).is_ok());
+        }
+        true
+    });
+    assert!(stopped.is_err());
+    assert_eq!(visits, 2);
+    assert!(p.validate_audit(&report).is_err());
+    Ok(())
+}

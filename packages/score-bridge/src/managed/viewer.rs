@@ -228,7 +228,7 @@ impl<const LIMIT: usize> Write for Json<LIMIT> {
     }
 }
 
-fn json(value: &impl Serialize) -> Reply<Response> {
+pub(super) fn json(value: &impl Serialize) -> Reply<Response> {
     limited_json::<MAX_JSON>(value)
 }
 
@@ -339,7 +339,8 @@ impl TryFrom<String> for RecordingId {
     }
 }
 
-enum Source {
+pub(super) enum Source {
+    ManagedCopy(String, String),
     Picker,
     Dropped(u32),
     Library(RecordingId, Option<String>),
@@ -347,7 +348,7 @@ enum Source {
     Link(String),
 }
 
-async fn open(window: Window, source: Source, studio: Option<bool>) -> Reply<Response> {
+pub(super) async fn open(window: Window, source: Source, studio: Option<bool>) -> Reply<Response> {
     let (generation, dropped) = window
         .state::<Managed>()
         .viewer
@@ -391,6 +392,13 @@ async fn open(window: Window, source: Source, studio: Option<bool>) -> Reply<Res
                     None => score_engine::replay_from_link(&link).map_err(online_error)?,
                 }
             }
+            Source::ManagedCopy(key, copy) => search_profile(
+                state,
+                home.as_deref().ok_or(STORAGE)?,
+            )?
+            .open_recording(&key, &copy)
+            .map_err(safe_error(STORAGE))?
+            .ok_or("This copy changed or is unavailable. Return to Replay Manager and refresh.")?,
             Source::Library(id, client) => search_profile(state, home.as_deref().ok_or(STORAGE)?)?
                 .open_replay_result(&id.0, client.as_deref())
                 .map_err(safe_error(STORAGE))?
@@ -783,7 +791,7 @@ pub async fn viewer_waveform(
 
 // A standalone viewer can browse exports before a score import. Do not
 // initialize a new history or automatically adopt another app's library.
-fn search_profile(state: &Managed, home: &Path) -> Reply<std::sync::Arc<Profile>> {
+pub(super) fn search_profile(state: &Managed, home: &Path) -> Reply<std::sync::Arc<Profile>> {
     if Profile::history_status(&shared_home(home), &[])
         .map_err(safe_error(STORAGE))?
         .ready

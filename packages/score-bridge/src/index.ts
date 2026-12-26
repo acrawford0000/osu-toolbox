@@ -7,6 +7,7 @@ import type { Desktop, ScanReport } from '@osu-toolbox/module-score-explorer/des
 import { watchScores } from './updates';
 
 export type { PatternTag, PatternTags } from '@osu-toolbox/module-score-explorer/desktop';
+export { auditor } from './auditor';
 export { installWindowFullscreen } from './fullscreen';
 
 export function startScoreUpdates() {
@@ -233,6 +234,7 @@ function replayBridge(studio: boolean): Viewer {
   };
 }
 
+export { replayManager, selectedRecording } from './recordings';
 export const viewer = replayBridge(false);
 export const studioViewer = replayBridge(true);
 

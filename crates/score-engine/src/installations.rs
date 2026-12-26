@@ -480,6 +480,18 @@ impl Profile {
         Ok(())
     }
 
+    // Compare native grants before each long-running audit read without opening
+    // another SQLite connection or acquiring the cross-process writer lease.
+    pub(crate) fn audit_registry(&self) -> Result<Vec<u8>, Error> {
+        match &self.shared_folders {
+            Some(shared) => Ok(osu_media::read_file(
+                &shared.home.join("game-folders-v1.json"),
+                MAX_SETTINGS,
+            )?),
+            None => Err(Error::Unmanaged),
+        }
+    }
+
     pub(super) fn check_folders(&self) -> Result<(), Error> {
         if let Some(shared) = &self.shared_folders {
             let current =

@@ -1,0 +1,690 @@
+<script lang="ts">
+  import { tick, untrack } from 'svelte';
+  import {
+    AppShell,
+    Badge,
+    Button,
+    ComparisonPanel,
+    Icon,
+    LabelValue,
+    Layout,
+    Note,
+    PageHeader,
+    Pager,
+    RailGroup,
+    RailItem,
+    screenHistory,
+    SearchField,
+    Select,
+    SplitCollection,
+    StateView,
+  } from '@osu-toolbox/ui';
+  import GlobalSettings from '@osu-toolbox/api-bridge/global';
+  import type { Manager, Recording, Inventory } from './desktop';
+  import {
+    allModes,
+    clients,
+    defaults,
+    orders,
+    results,
+    sections,
+    sources,
+    title,
+    type Filters,
+    type Section,
+  } from './library';
+  import ReplayCard from './ReplayCard.svelte';
+  import ReplayTable from './ReplayTable.svelte';
+  import Details from './Details.svelte';
+
+  let {
+    manager,
+    visible = true,
+    backToToolbox,
+    preview,
+  }: {
+    manager: Manager;
+    visible?: boolean;
+    backToToolbox?: string;
+    preview: (key: string, copy: string) => Promise<void>;
+  } = $props();
+
+  const viewKey = 'replay-manager.view.v1';
+  let settings = $state(false);
+  let cards = $state(false);
+  let preferenceError = $state(false);
+  const positions = { main: 0, side: 0 };
+
+  async function view(next: boolean) {
+    if (next === cards) return;
+    const top = Math.max(0, region()?.getBoundingClientRect().top ?? 0);
+    const first = rows.findIndex((_, i) => {
+      const bounds = document.getElementById('replay-row-' + i)?.getBoundingClientRect();
+      return bounds && bounds.bottom > top;
+    });
+    const anchor = active ? rows.indexOf(active) : Math.max(0, first);
+    positions.main = positions.side = 0;
+    cards = next;
+    try {
+      localStorage.setItem(viewKey, next ? 'cards' : 'table');
+      preferenceError = false;
+    } catch {
+      preferenceError = true;
+    }
+    await tick();
+    const target = document.getElementById('replay-row-' + anchor);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: active ? 'nearest' : 'start' });
+  }
+  let section = $state.raw<Section>(sections[0]);
+  let filters = $state.raw<Filters>(defaults);
+  let more = $state(false);
+  let search = $state<HTMLInputElement | null>(null);
+  let inventory = $state.raw<Inventory>();
+  let error = $state('');
+  let canceled = $state(false);
+  let busy = $state(false);
+  let canceling = $state(false);
+  let page = $state(0);
+  let size = $state(12);
+  let selected = $state('');
+  let copy = $state('');
+  let opening = $state(false);
+  let openError = $state('');
+  let saving = $state(false);
+  let undo = $state.raw<Recording>();
+  let notice = $state('');
+  let conflict = $state(false);
+  let generation = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let restore: { panel: number; window: number; id: string } | undefined;
+  const library = $derived(inventory?.rows ?? []);
+  const installations = $derived.by(() => {
+    const names = new Set([
+      ...(inventory?.unavailableInstallations ?? []),
+      ...library.flatMap((row) => row.copies.map((item) => item.installation)),
+    ]);
+    if (filters.installation) names.add(filters.installation);
+    return [
+      { value: '', label: 'All installations' },
+      ...Array.from(names)
+        .sort()
+        .map((value) => ({ label: value, value })),
+    ];
+  });
+  const matches = $derived(results(library, filters, section));
+  const currentPage = $derived(Math.max(0, Math.min(page, Math.ceil(matches.length / size) - 1)));
+  const rows = $derived(matches.slice(currentPage * size, (currentPage + 1) * size));
+  const active = $derived(rows.find((row) => row.key === selected));
+  const pageKey = $derived(JSON.stringify([filters, section.value, currentPage, size]));
+  const filtered = $derived(Object.values(filters).some(Boolean));
+  const unavailableFavorites = $derived(
+    Math.max(0, (inventory?.favoriteCount ?? 0) - library.filter((row) => row.favorite).length),
+  );
+
+  const pop = screenHistory({
+    active: () => visible,
+    read: () => ({
+      page: settings ? 'settings' : section.value + (selected ? '/inspect' : ''),
+      section,
+      settings,
+      filters,
+      index: page,
+      size,
+      selected,
+      copy,
+      offset: region()?.scrollTop ?? 0,
+    }),
+    restore: (screen) => {
+      settings = screen.settings;
+      section = screen.section;
+      filters = screen.filters;
+      page = screen.index;
+      size = screen.size;
+      selected = screen.selected;
+      copy = screen.copy;
+      openError = '';
+      void tick().then(() => region()?.scrollTo(0, screen.offset));
+    },
+    focus: () =>
+      document.getElementById('replay-row-' + rows.findIndex((row) => row.key === selected)) ??
+      search,
+    replace: (from, to) => from.page === to.page + '/inspect',
+  });
+  function region() {
+    const results = document.querySelector<HTMLElement>('section[aria-label="Replay results"]');
+    return cards ? (results?.children.item(1) as HTMLElement | null) : results;
+  }
+  function remember() {
+    const focused = document.activeElement?.id;
+    restore = { panel: region()?.scrollTop ?? 0, window: window.scrollY, id: focused || '' };
+  }
+  function restorePosition() {
+    if (!restore || !visible || settings) return;
+    region()?.scrollTo(0, restore.panel);
+    window.scrollTo(0, restore.window);
+    const previous = document.getElementById(restore.id);
+    const inspectButton = document.getElementById(
+      'replay-row-' + rows.findIndex((row) => row.key === selected),
+    );
+    const target =
+      previous && !previous.matches(':disabled') ? previous : (inspectButton ?? search);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest' });
+    restore = undefined;
+  }
+  function clearSelection() {
+    selected = copy = openError = '';
+  }
+  function change(patch: Partial<Filters>) {
+    positions.main = positions.side = 0;
+    filters = { ...filters, ...patch };
+    page = 0;
+    clearSelection();
+  }
+  function reset() {
+    change(defaults);
+    search?.focus();
+  }
+  async function navigate(target?: Section) {
+    if (!target) remember();
+    else if (section.value !== target.value) {
+      section = target;
+      page = 0;
+      clearSelection();
+      restore = undefined;
+    }
+    settings = !target;
+    await tick();
+    if (!visible) return;
+    if (settings || !restore) (settings ? document.getElementById('main') : search)?.focus();
+  }
+  async function inspect(row: Recording) {
+    const index = rows.indexOf(row);
+    const close = selected === row.key;
+    clearSelection();
+    if (!close) {
+      selected = row.key;
+      copy =
+        (
+          row.copies.find(
+            (item) =>
+              (!filters.installation || item.installation === filters.installation) &&
+              (!filters.origin || item.origin === filters.origin) &&
+              (!filters.client || item.source === filters.client),
+          ) ?? row.copies[0]
+        )?.id ?? '';
+    }
+    await tick();
+    const button = document.getElementById('replay-row-' + index);
+    button?.focus({ preventScroll: !close });
+    if (!close) {
+      const details = document.getElementById('replay-details');
+      const previewAction = document.getElementById('replay-preview');
+      const action = previewAction?.matches(':enabled')
+        ? previewAction
+        : (details?.querySelector<HTMLElement>('button:enabled') ?? button);
+      if (cards) details?.parentElement?.scrollTo(0, 0);
+      details?.scrollIntoView({ block: 'nearest' });
+      action?.scrollIntoView({ block: 'nearest' });
+      if (window.innerWidth < 1000) action?.focus({ preventScroll: true });
+      else if (cards) details?.focus({ preventScroll: true });
+    }
+  }
+
+  function escape(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.key !== 'Escape' || !active || !visible || settings) return;
+    if (
+      event.target instanceof Element &&
+      (region()?.contains(event.target) ||
+        document.getElementById('replay-details')?.contains(event.target))
+    )
+      void inspect(active);
+  }
+
+  async function open(row: Recording) {
+    if (opening || busy || saving || error || canceled || !copy) return;
+    remember();
+    opening = true;
+    openError = '';
+    const id = copy;
+    try {
+      await preview(row.key, id);
+    } catch {
+      if (selected === row.key && copy === id)
+        openError =
+          'Could not open this copy. Check the installation, try another copy or refresh exports.';
+      restore = undefined;
+    } finally {
+      opening = false;
+    }
+  }
+
+  async function scan(refresh = false) {
+    if (saving || canceling) return;
+    clearTimeout(timer);
+    const request = ++generation;
+    busy = true;
+    canceled = false;
+    error = '';
+    try {
+      const next = await manager.scan(refresh);
+      if (request !== generation) return;
+      if (next.indexing) {
+        timer = setTimeout(() => void scan(), 750);
+        return;
+      }
+      inventory = next;
+      if (conflict) {
+        notice = 'Favorites reloaded.';
+        conflict = false;
+        undo = undefined;
+      }
+      if (
+        undo &&
+        !next.rows.some((row) => row.key === undo?.key && row.favorite === undo.favorite)
+      ) {
+        notice = 'Favorites changed. The previous change is no longer available to undo.';
+        undo = undefined;
+      }
+      busy = false;
+      if (selected) {
+        const index = matches.findIndex((row) => row.key === selected);
+        if (index < 0 || !matches[index]?.copies.length) {
+          clearSelection();
+          notice = 'The selected recording is no longer available.';
+        } else {
+          page = Math.floor(index / size);
+          if (!matches[index]?.copies.some((item) => item.id === copy)) copy = '';
+        }
+      }
+    } catch {
+      if (request !== generation) return;
+      busy = false;
+      error = 'Could not read recordings. Check the game installations in Settings.';
+    } finally {
+      if (request === generation && !busy && restore) await tick().then(restorePosition);
+    }
+  }
+  async function cancel() {
+    if (canceling) return;
+    ++generation;
+    clearTimeout(timer);
+    canceling = true;
+    try {
+      await manager.cancel();
+      canceled = true;
+    } catch {
+      error = 'Could not confirm cancellation. Refresh to check the library.';
+    } finally {
+      busy = canceling = false;
+    }
+  }
+
+  $effect(() => {
+    if (!visible || settings) return;
+    untrack(() => {
+      try {
+        cards = localStorage.getItem(viewKey) === 'cards';
+      } catch {
+        preferenceError = true;
+      }
+      void scan();
+    });
+    return () => {
+      ++generation;
+      clearTimeout(timer);
+      busy = false;
+    };
+  });
+
+  async function favorite(row: Recording, reverting = false) {
+    if (!inventory || busy || saving || error || canceled) return;
+    const snapshot = inventory;
+    const value = !row.favorite;
+    const index = rows.indexOf(row);
+    saving = true;
+    notice = '';
+    conflict = false;
+    try {
+      const revision = await manager.favorite(row.key, value, snapshot.revision);
+      inventory = {
+        ...snapshot,
+        revision,
+        favoriteCount: snapshot.favoriteCount + (value ? 1 : -1),
+        rows: snapshot.rows.map((item) =>
+          item.key === row.key ? { ...item, favorite: value } : item,
+        ),
+      };
+      undo = reverting ? undefined : { ...row, favorite: value };
+      notice = (value ? 'Added to Favorites: ' : 'Removed from Favorites: ') + title(row);
+      if (section.value === 'favorites' && !value && selected === row.key) {
+        clearSelection();
+        await tick();
+        (
+          document.getElementById('replay-row-' + Math.min(index, rows.length - 1)) ?? search
+        )?.focus();
+      } else if (reverting) {
+        await tick();
+        (document.getElementById('replay-favorite') ?? search)?.focus();
+      }
+    } catch {
+      conflict = true;
+      notice =
+        'Could not save this change. Reload favorites to check for changes in another window.';
+    } finally {
+      saving = false;
+    }
+  }
+</script>
+
+<svelte:window
+  onpopstate={pop}
+  onkeydown={escape}
+  onfocus={() => {
+    if (visible && !settings && !busy && !saving) void scan();
+  }}
+/>
+
+{#snippet rail()}
+  <RailGroup label="Library">
+    {#each sections as item (item.value)}
+      <RailItem
+        icon={item.icon}
+        current={!settings && item.value === section.value}
+        onclick={() => navigate(item)}
+      >
+        {item.label}
+      </RailItem>
+    {/each}
+  </RailGroup>
+  <RailGroup label="Installations">
+    {#each installations.slice(1) as item (item.value)}
+      <RailItem
+        icon="Monitor"
+        onclick={() => {
+          change({ installation: filters.installation === item.value ? '' : item.value });
+          void navigate(section);
+        }}
+      >
+        {item.label}
+        {#if filters.installation === item.value}<Icon name="Check" />{/if}
+      </RailItem>
+    {:else}
+      <RailItem icon="FolderOpen" onclick={() => navigate()}>Game installations</RailItem>
+    {/each}
+  </RailGroup>
+{/snippet}
+
+{#snippet details(row: Recording)}
+  {#key row.key}
+    <Details
+      {row}
+      {copy}
+      {cards}
+      {manager}
+      {opening}
+      error={openError}
+      saving={saving || busy || !!error || canceled}
+      choose={(id) => {
+        copy = id;
+        openError = '';
+      }}
+      favorite={() => favorite(row)}
+      open={() => open(row)}
+    />
+  {/key}
+{/snippet}
+
+{#snippet controls()}
+  <SearchField
+    compact
+    quick
+    label="Search beatmap or player"
+    placeholder="Search beatmap or player"
+    bind:value={() => filters.query, (query) => change({ query })}
+    bind:ref={search}
+  />
+  <Select
+    compact
+    label="Installation"
+    options={installations}
+    bind:value={() => filters.installation, (installation) => change({ installation })}
+  />
+  <Select
+    compact
+    label="Source"
+    options={sources}
+    bind:value={() => filters.origin, (origin) => change({ origin })}
+  />
+  <Select
+    compact
+    label="Order"
+    options={orders}
+    bind:value={() => filters.order, (order) => change({ order })}
+  />
+{/snippet}
+
+{#snippet summary()}
+  <Layout kind="between">
+    <Layout kind="row">
+      <Button size="sm" variant="secondary" aria-expanded={more} onclick={() => (more = !more)}>
+        <Icon name="SlidersHorizontal" /> Filters{filters.client || filters.mode ? ' •' : ''}
+      </Button>
+      {#if more}
+        <Select
+          compact
+          label="Client"
+          options={clients}
+          bind:value={() => filters.client, (client) => change({ client })}
+        />
+        <Select
+          compact
+          label="Mode"
+          options={allModes}
+          bind:value={() => filters.mode, (mode) => change({ mode })}
+        />
+      {/if}
+      <Button size="sm" variant="ghost" onclick={reset}>Reset filters</Button>
+    </Layout>
+    <Layout kind="row">
+      <LabelValue size="small" tone="muted">
+        {matches.length.toLocaleString()}
+        {matches.length === 1 ? 'recording' : 'recordings'}{inventory?.partial ? ' so far' : ''} · UTC
+      </LabelValue>
+      {#if busy}
+        <Note live>{canceling ? 'Stopping…' : 'Checking recordings…'}</Note>
+        <Button size="sm" variant="outline" disabled={canceling} onclick={cancel}>Cancel</Button>
+      {:else if error || canceled || inventory?.partial || inventory?.unavailable}
+        {#if error}<Note live>{error}</Note>
+        {:else if canceled}<Badge variant="warning">Canceled</Badge>
+        {:else}<Layout kind="line">
+            <Icon name="TriangleAlert" />
+            <LabelValue size="small">
+              Partial results · {inventory?.unavailable
+                ? 'Unavailable: ' +
+                  (inventory.unavailableInstallations?.join(', ') || 'some sources')
+                : 'Large library or unreadable files'}
+            </LabelValue>
+          </Layout>{/if}
+        <Button size="sm" variant="secondary" onclick={() => scan(true)}>Retry</Button>
+      {/if}
+    </Layout>
+  </Layout>
+  {#if inventory?.partial && inventory.unavailable}
+    <Note>Some files may be unreadable or beyond the library limit.</Note>
+  {/if}
+  {#if notice}
+    <Layout kind="row">
+      <Note live>{notice}</Note>
+      {#if conflict}
+        <Button size="sm" variant="outline" disabled={busy} onclick={() => scan()}>
+          Reload favorites
+        </Button>
+      {:else if undo}
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={saving || busy || !!error || canceled}
+          onclick={() => undo && favorite(undo, true)}
+        >
+          Undo
+        </Button>
+      {/if}
+    </Layout>
+  {/if}
+  {#if section.value === 'favorites' && unavailableFavorites}
+    <Note live>
+      {unavailableFavorites} saved {unavailableFavorites === 1 ? 'favorite is' : 'favorites are'} currently
+      unavailable. Reconnect the installation and refresh exports.
+    </Note>
+  {/if}
+{/snippet}
+
+{#snippet pagination()}
+  <Pager
+    page={currentPage}
+    {size}
+    total={matches.length}
+    noun={matches.length === 1 ? 'recording' : 'recordings'}
+    change={async (next) => {
+      page = next;
+      positions.main = positions.side = 0;
+      clearSelection();
+      await tick();
+    }}
+    pageSize={{
+      choices: [12, 24, 48],
+      change: (next) => {
+        const anchor = active ? matches.indexOf(active) : currentPage * size;
+        page = Math.floor(anchor / next);
+        size = next;
+      },
+    }}
+  />
+{/snippet}
+
+{#if visible}
+  <AppShell
+    name="Replay Manager"
+    {rail}
+    {backToToolbox}
+    settings={{ current: settings, onclick: () => navigate() }}
+  >
+    {#if settings}
+      <PageHeader title="Settings">
+        {#snippet actions()}
+          <Button variant="outline" onclick={() => navigate(section)}>
+            <Icon name="ArrowLeft" />Back to recordings
+          </Button>
+        {/snippet}
+      </PageHeader>
+      <Note>
+        Refresh exports checks stable Replays and lazer exports. For stable Data/r and linked lazer
+        recordings, scan scores in Score Explorer. Favorites are saved in Toolbox.
+      </Note>
+      <GlobalSettings />
+    {:else}
+      <PageHeader title={section.label}>
+        {#snippet actions()}
+          <Layout kind="group">
+            <Button
+              size="sm"
+              variant={cards ? 'ghost' : 'default'}
+              aria-pressed={!cards}
+              onclick={() => view(false)}
+            >
+              <Icon name="Table2" />Table
+            </Button>
+            <Button
+              size="sm"
+              variant={cards ? 'default' : 'ghost'}
+              aria-pressed={cards}
+              onclick={() => view(true)}
+            >
+              <Icon name="LayoutGrid" />Cards
+            </Button>
+          </Layout>
+          <Button variant="outline" disabled={busy || saving} onclick={() => scan(true)}>
+            <Icon name="RefreshCw" />Refresh exports
+          </Button>
+        {/snippet}
+      </PageHeader>
+      {#if preferenceError}<Note live>Could not save the view preference on this device.</Note>{/if}
+      {#if cards}
+        <Layout kind="atlas-controls">{@render controls()}</Layout>
+        {@render summary()}
+      {/if}
+      {#if cards && rows.length}
+        <SplitCollection
+          inset
+          label="Replay results"
+          sideLabel="Recording inspector"
+          resetKey={pageKey}
+          {positions}
+        >
+          {#snippet heading()}<strong>Recordings</strong>{/snippet}
+          {#snippet sideHeading()}<strong>Recording details</strong>{/snippet}
+          {#each rows as row, index (row.key)}
+            <ReplayCard {row} {manager} {index} selected={selected === row.key} {inspect} />
+          {/each}
+          {#snippet footer()}{@render pagination()}{/snippet}
+          {#snippet side()}
+            {#if active}
+              <section id="replay-details" tabindex="-1" aria-label="Selected recording">
+                <Layout kind="compact">{@render details(active)}</Layout>
+              </section>
+            {:else}
+              <StateView
+                title="Choose a recording"
+                description="Inspect a play to choose a copy and open it in Replay Viewer."
+              />
+            {/if}
+          {/snippet}
+        </SplitCollection>
+      {:else}
+        <ComparisonPanel
+          label="Replay results"
+          controls={cards ? undefined : controls}
+          summary={cards ? undefined : summary}
+          {pagination}
+          {pageKey}
+        >
+          {#if rows.length}
+            <ReplayTable {rows} {selected} {inspect} {details} order={filters.order} />
+          {:else if busy}
+            <StateView kind="loading" title="Looking for local recordings…" />
+          {:else if error}
+            <StateView kind="error" title="Could not load recordings" description={error} />
+          {:else if filtered}
+            <StateView title="No matching recordings">
+              {#snippet action()}<Button variant="outline" onclick={reset}>
+                  Reset filters
+                </Button>{/snippet}
+            </StateView>
+          {:else if section.value !== 'all'}
+            <StateView
+              title={'No recordings in ' + section.label}
+              description={section.value === 'favorites'
+                ? 'Inspect a recording and choose Favorite to save it in Toolbox.'
+                : undefined}
+            >
+              {#snippet action()}<Button variant="outline" onclick={() => navigate(sections[0])}>
+                  All recordings
+                </Button>{/snippet}
+            </StateView>
+          {:else}
+            <StateView
+              title="No recordings found"
+              description="Add a game installation and refresh exports. Scan scores in Score Explorer for stable Data/r and linked lazer recordings."
+            >
+              {#snippet action()}<Button onclick={() => navigate()}>
+                  Game installations
+                </Button>{/snippet}
+            </StateView>
+          {/if}
+        </ComparisonPanel>
+      {/if}
+    {/if}
+  </AppShell>
+{/if}

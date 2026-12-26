@@ -3,12 +3,14 @@
 mod archive;
 /// Shared score-independent atlas commands.
 pub mod atlas;
+pub mod auditor;
 pub mod copies;
 mod discovery;
 /// Public player scores and native replay exports.
 pub mod downloader;
 /// Native presentation windows and user-initiated color sampling.
 pub mod preview;
+pub mod recordings;
 /// User-selected skin assets for replay playback.
 pub mod skins;
 /// Score-independent verification of a selected stable or lazer mapset.
@@ -41,6 +43,8 @@ const LOCAL_ONLY: &str = "Choose a local file or folder.";
 #[derive(Default)]
 pub struct Managed {
     copies: copies::Guard,
+    recordings: recordings::Scans,
+    auditor: auditor::Session,
     profile: Mutex<Option<Arc<Profile>>>,
     pattern_cancel: AtomicUsize,
     atlas_cancel: AtomicUsize,

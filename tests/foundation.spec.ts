@@ -40,11 +40,19 @@ test('an empty installation needs no account, client, backend or remote assets',
     return route.continue();
   });
   await ready(page, desktop);
+  await expect(page.getByRole('link', { name: 'Open Beatmap Auditor' })).toHaveAttribute(
+    'href',
+    '#beatmap-auditor',
+  );
   await expect(page.getByRole('link', { name: 'Open Medal Browser' })).toHaveAttribute(
     'href',
     '#medal-browser',
   );
   await expect(page.getByRole('link', { name: 'Open Score Explorer' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open Replay Manager' })).toHaveAttribute(
+    'href',
+    '#replay-manager',
+  );
   await expect(page.getByRole('link', { name: 'Open Collection Manager' })).toHaveAttribute(
     'href',
     '#collection-manager',

@@ -45,6 +45,7 @@
     backToToolbox,
     watch,
     returnToScores,
+    returnToManager,
     returnToCollections,
     editSkin,
   }: {
@@ -52,8 +53,12 @@
     visible?: boolean;
     backToToolbox?: string;
     editSkin?: (skin: InstalledSkin) => void;
-    watch?: { id: string; online?: boolean; url?: string } | { revision: string };
+    watch?:
+      | { id: string; online?: boolean; url?: string }
+      | { revision: string }
+      | { recording: () => ReturnType<Viewer['open']> };
     returnToScores?: () => void;
+    returnToManager?: () => void;
     returnToCollections?: () => void;
   } = $props();
   const p = new Player(untrack(() => viewer));
@@ -80,6 +85,12 @@
   }
   const panels = new Panels(links);
   onDestroy(() => panels.close());
+  let pendingRecording = $state.raw<() => ReturnType<Viewer['open']>>();
+  function openRecording(load: () => ReturnType<Viewer['open']>) {
+    pendingRecording = undefined;
+    go('viewer');
+    void p.load(load);
+  }
   let consumed: typeof watch;
   let options = $state(false);
   let linkOpen = $state(false);
@@ -122,6 +133,12 @@
         }
         if (current && current !== consumed) {
           consumed = current;
+          pendingRecording = undefined;
+          if ('recording' in current) {
+            if (p.replay || p.pending) pendingRecording = current.recording;
+            else openRecording(current.recording);
+            return;
+          }
           if ('revision' in current) {
             go('viewer');
             void p.preview(current.revision);
@@ -203,6 +220,9 @@
 <svelte:window onkeydown={escape} onpopstate={restore} />
 {#snippet rail()}
   <RailGroup label="Playback">
+    {#if returnToManager}
+      <RailItem icon="ArrowLeft" onclick={returnToManager}>Back to Replay Manager</RailItem>
+    {/if}
     {#if returnToCollections}
       <RailItem icon="ArrowLeft" onclick={returnToCollections}>Back to Collection Manager</RailItem>
     {/if}
@@ -648,6 +668,23 @@
           />
         </Layout>
       {/if}
+    </Modal>
+    <Modal
+      bind:open={
+        () => !!pendingRecording,
+        (v) => {
+          if (!v) pendingRecording = undefined;
+        }
+      }
+      title="Replace current replay?"
+      description="Replay Manager has a new recording ready."
+    >
+      <Note>Opening it replaces the current playback. Close to keep the current replay.</Note>
+      {#snippet actions()}
+        <Button onclick={() => pendingRecording && openRecording(pendingRecording)}>
+          Replace replay
+        </Button>
+      {/snippet}
     </Modal>
     <DropPrompt
       {viewer}

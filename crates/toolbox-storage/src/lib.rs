@@ -25,8 +25,10 @@ fn root(home: &Path, development: bool) -> PathBuf {
                 || matches!(
                     id,
                     "dev.acrawford.osu-toolbox.chart"
+                        | "dev.acrawford.osu-toolbox.beatmap-auditor"
                         | "dev.acrawford.osu-toolbox.beatmap-explorer"
                         | "dev.acrawford.osu-toolbox.collection-manager"
+                        | "dev.acrawford.osu-toolbox.replay-manager"
                         | "dev.acrawford.osu-toolbox.replay-viewer"
                         | "dev.acrawford.osu-toolbox.skin-studio"
                         | "dev.acrawford.osu-toolbox.medal-browser"
@@ -82,8 +84,10 @@ mod tests {
             SCORE_HOSTS[0],
             SCORE_HOSTS[1],
             "dev.acrawford.osu-toolbox.chart",
+            "dev.acrawford.osu-toolbox.beatmap-auditor",
             "dev.acrawford.osu-toolbox.beatmap-explorer",
             "dev.acrawford.osu-toolbox.collection-manager",
+            "dev.acrawford.osu-toolbox.replay-manager",
             "dev.acrawford.osu-toolbox.replay-viewer",
             "dev.acrawford.osu-toolbox.skin-studio",
             "dev.acrawford.osu-toolbox.medal-browser",

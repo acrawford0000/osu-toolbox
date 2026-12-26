@@ -47,25 +47,38 @@ pub(super) struct Export {
     pub(super) attempt: ReplayAttempt,
     pub(super) search_text: String,
     pub(super) identity: [u8; 32],
-    root: PathBuf,
+    pub(super) root: PathBuf,
     relative: PathBuf,
     stamp: Stamp,
 }
 
 impl Export {
     pub(super) fn open(&self) -> Option<Vec<u8>> {
+        self.open_verified(&mut super::ReadBudget::default())
+            .map(|(_, bytes)| bytes)
+    }
+
+    pub(super) fn open_verified(
+        &self,
+        budget: &mut super::ReadBudget,
+    ) -> Option<(PathBuf, Vec<u8>)> {
         let path = within(&self.root, &self.relative)?;
         if Stamp::read(osu_media::open_file(&path).ok()?.metadata().ok()?)? != self.stamp {
             return None;
         }
-        let bytes = osu_media::read_file(&path, osu_replay::MAX_REPLAY_BYTES).ok()?;
-        let header = osu_replay::sections(&bytes).ok()?.header;
+        let bytes = budget.read(&path).ok()?;
+        let parts = osu_replay::sections(&bytes).ok()?;
+        let header = parts.header;
         if header.hash?.eq_ignore_ascii_case(&self.attempt.hash)
             && header.player.unwrap_or_default() == self.attempt.player
             && u8::from(header.mode) == self.attempt.mode
             && iso_date(header.ticks)? == self.attempt.date
+            && header.score == self.attempt.raw_score
+            && header.mods == self.attempt.mods
+            && u32::from(header.combo) == self.attempt.combo
+            && parts.frames.len() >= 13
         {
-            return Some(bytes);
+            return Some((path, bytes));
         }
         None
     }
@@ -85,17 +98,19 @@ pub(crate) struct ReplayFolders {
 pub(super) struct ExportSnapshot {
     pub(super) rows: Arc<[Export]>,
     pub(super) unavailable: bool,
+    pub(super) offline: Vec<usize>,
+    pub(super) incomplete: bool,
     pub(super) indexing: bool,
     pub(super) revision: u32,
 }
 
-fn folders(sources: &[GameSource]) -> (Vec<Folder>, bool) {
-    let mut unavailable = false;
+fn folders(sources: &[GameSource]) -> (Vec<Folder>, Vec<usize>) {
+    let mut unavailable = Vec::new();
     let mut folders = Vec::with_capacity(sources.len());
-    for source in sources {
+    for (index, source) in sources.iter().enumerate() {
         let root = Path::new(&source.root);
         if !osu_media::pinned_directory(root) {
-            unavailable = true;
+            unavailable.push(index);
             continue;
         }
         let name = match source.kind.as_str() {
@@ -105,7 +120,9 @@ fn folders(sources: &[GameSource]) -> (Vec<Folder>, bool) {
         };
         let path = root.join(name);
         if let Err(e) = path.symlink_metadata() {
-            unavailable |= e.kind() != std::io::ErrorKind::NotFound;
+            if e.kind() != std::io::ErrorKind::NotFound {
+                unavailable.push(index);
+            }
             continue;
         }
         if osu_media::pinned_directory(&path)
@@ -118,7 +135,7 @@ fn folders(sources: &[GameSource]) -> (Vec<Folder>, bool) {
                 changed,
             });
         } else {
-            unavailable = true;
+            unavailable.push(index);
         }
     }
     (folders, unavailable)
@@ -198,7 +215,9 @@ impl Profile {
         }
         Ok(ExportSnapshot {
             rows: Arc::clone(&cache.rows),
-            unavailable: unavailable || cache.incomplete,
+            unavailable: !unavailable.is_empty() || cache.incomplete,
+            offline: unavailable,
+            incomplete: cache.incomplete,
             indexing: cache.running.is_some(),
             revision: cache.revision,
         })

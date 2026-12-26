@@ -13,7 +13,16 @@
     description: string;
     icon: IconName;
     illustration?:
-      'scores' | 'chart' | 'timing' | 'atlas' | 'replay' | 'studio' | 'collections' | 'medals';
+      | 'scores'
+      | 'chart'
+      | 'timing'
+      | 'atlas'
+      | 'replay'
+      | 'studio'
+      | 'collections'
+      | 'medals'
+      | 'recordings'
+      | 'audit';
     actions: Snippet;
   } = $props();
 </script>
@@ -74,6 +83,33 @@
           stroke-width="6"
         />
         <path d="M56 85v26m-13-13h26M355 145v26m-13-13h26M337 45v16m-8-8h16M80 182v16m-8-8h16" />
+      </g>
+    {:else if illustration === 'recordings'}
+      <g stroke="currentColor" stroke-linejoin="round" stroke-width="4">
+        {#each [12, -7] as angle (angle)}
+          <g transform={'rotate(' + angle + ' 208 152)'}>
+            <rect x="50" y="53" width="316" height="198" rx="14" fill="var(--card)" />
+            <path d="M50 85H366M50 219H366" />
+            <path d="M65 69h288M65 235h288" stroke-width="13" stroke-dasharray="18 12" />
+          </g>
+        {/each}
+        <circle cx="208" cy="152" r="53" fill="currentColor" fill-opacity=".1" />
+        <path d="M194 125 235 152 194 179Z" fill="currentColor" stroke-width="6" />
+      </g>
+    {:else if illustration === 'audit'}
+      <g stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="4">
+        <g transform="rotate(-6 162 152)">
+          <path d="M62 50Q62 28 84 28H214L272 86V252Q272 274 250 274H84Q62 274 62 252Z" />
+          <path d="M214 28V86H272" fill="currentColor" fill-opacity=".16" />
+          {#each [95, 153, 211] as y (y)}
+            <circle cx="103" cy={y} r="14" stroke-width="3" />
+            <path d={'M135 ' + y + 'h60'} stroke-width="6" opacity=".6" />
+          {/each}
+        </g>
+        <path d="M314 210 378 274" stroke-width="24" />
+        <circle cx="257" cy="153" r="84" fill="var(--card)" stroke-width="6" />
+        <circle cx="257" cy="153" r="69" fill="currentColor" fill-opacity=".1" stroke-width="2" />
+        <path d="M221 154 246 179 294 128" stroke-width="12" />
       </g>
     {:else if illustration === 'studio'}
       <g transform="rotate(-12 220 150)" stroke="currentColor">

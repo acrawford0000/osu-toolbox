@@ -141,7 +141,7 @@ pub fn safe_file(root: &Path, path: &Path) -> Option<PathBuf> {
     resolve_file(root, path).map(|(path, _)| path)
 }
 
-fn resolve_file(root: &Path, path: &Path) -> Option<(PathBuf, fs::File)> {
+fn confined_leaf(root: &Path, path: &Path) -> Option<(PathBuf, PathBuf)> {
     let base = directory(root)?;
     let relative = if path.is_absolute() {
         // Windows canonical paths can have a verbatim prefix that cached
@@ -175,6 +175,33 @@ fn resolve_file(root: &Path, path: &Path) -> Option<(PathBuf, fs::File)> {
             }
         }
     }
+    Some((base, current))
+}
+
+/// Confirm only an absent leaf in a still-accessible, unchanged directory.
+/// Missing parents, redirected paths and failed access remain inconclusive.
+#[must_use]
+pub fn missing_indexed_file(root: &Path, path: &Path) -> bool {
+    if !path.is_absolute() || !pinned_directory(root) {
+        return false;
+    }
+    let Some((_, leaf)) = confined_leaf(root, path) else {
+        return false;
+    };
+    let Some(parent) = leaf.parent() else {
+        return false;
+    };
+    leaf == path
+        && pinned_directory(parent)
+        && leaf
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == ErrorKind::NotFound)
+        && pinned_directory(parent)
+        && pinned_directory(root)
+}
+
+fn resolve_file(root: &Path, path: &Path) -> Option<(PathBuf, fs::File)> {
+    let (base, current) = confined_leaf(root, path)?;
     let file = open_file(&current).ok()?;
     let canonical = current.canonicalize().ok()?;
     canonical.starts_with(base).then_some((canonical, file))

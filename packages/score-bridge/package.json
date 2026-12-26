@@ -9,8 +9,10 @@
     "@osu-toolbox/module-mapset-verifier": "workspace:*",
     "@tauri-apps/api": "2.13.0",
     "@osu-toolbox/module-score-explorer": "workspace:*",
+    "@osu-toolbox/module-beatmap-auditor": "workspace:*",
     "@osu-toolbox/module-beatmap-explorer": "workspace:*",
     "@osu-toolbox/module-score-downloader": "workspace:*",
-    "@osu-toolbox/module-collection-manager": "workspace:*"
+    "@osu-toolbox/module-collection-manager": "workspace:*",
+    "@osu-toolbox/module-replay-manager": "workspace:*"
   }
 }

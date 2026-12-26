@@ -4,8 +4,8 @@ mod files;
 mod metadata;
 
 pub use files::{
-    database_size, directory, matches_directory, observe_file, open_file, pinned_directory,
-    read_file, read_indexed_map, read_map, safe_file, selected_directory,
+    database_size, directory, matches_directory, missing_indexed_file, observe_file, open_file,
+    pinned_directory, read_file, read_indexed_map, read_map, safe_file, selected_directory,
 };
 pub use metadata::{Metadata, parse, relative_asset};
 
