@@ -171,6 +171,32 @@ pub async fn replay_manager_favorite(
     .await
 }
 
+/// Read shared recording lists or apply one revision-checked batch.
+///
+/// # Errors
+/// Rejects unknown selections, conflicting revisions and unavailable storage.
+#[tauri::command]
+pub async fn replay_manager_lists(
+    window: Window,
+    revision: Option<String>,
+    edit: Option<score_engine::RecordingListEdit>,
+) -> Reply<Response> {
+    if revision.is_some() != edit.is_some() || revision.as_ref().is_some_and(|r| r.len() > 19) {
+        return Err("Invalid list request.");
+    }
+    blocking(window, move |state, window| {
+        let home = window.path().app_local_data_dir().map_err(|_| STORAGE)?;
+        let lists = viewer::search_profile(state, &home)?
+            .recording_lists(revision.as_deref().zip(edit))
+            .map_err(|err| match err {
+                score_engine::Error::Busy => "Lists changed. Reload lists.",
+                _ => "Could not access recording lists.",
+            })?;
+        viewer::json(&lists)
+    })
+    .await
+}
+
 /// Revalidate the chosen copy before entering the normal Viewer pipeline.
 ///
 /// # Errors

@@ -430,3 +430,139 @@ fn map_that_exceeds_the_remainder_retries_on_the_next_budget() {
     assert_eq!(batch.rows[0].map_available, Some(true));
     assert!(!batch.partial);
 }
+
+#[test]
+fn recording_lists_are_shared_atomic_and_recover_after_disconnection() {
+    use RecordingListEdit::{Add, Create, Delete, Remove, Rename};
+    let root = tempfile::tempdir().unwrap();
+    let shared = root.path().join("shared");
+    let first = root.path().join("first");
+    let profile = Profile::open_shared(&first, &shared).unwrap();
+    let game = root.path().join("game");
+    let exports = game.join("Replays");
+    fs::create_dir_all(&exports).unwrap();
+    fs::create_dir_all(game.join("Songs")).unwrap();
+    profile
+        .add(crate::Installation::Stable(&game, None))
+        .unwrap();
+    for n in 0..2 {
+        fs::write(
+            exports.join(format!("{n}.osr")),
+            replay_bytes(&score("stable"), 20_170_101 + n),
+        )
+        .unwrap();
+    }
+    let page = scan(&profile);
+    let keys: Vec<_> = page.rows.iter().map(|r| r.key.clone()).collect();
+    assert_eq!(keys.len(), 2);
+    let save = |rev: &str, edit| {
+        profile
+            .recording_lists(Some((rev, edit)))
+            .map(|r| serde_json::to_value(r).unwrap())
+    };
+    let create = |name: &str, keys: Vec<String>| Create {
+        name: name.into(),
+        keys,
+    };
+    assert!(save("0", create(" ", vec![])).is_err());
+    assert!(save("0", create(&"x".repeat(65), vec![])).is_err());
+    assert!(
+        save(
+            "0",
+            create("Practice", vec![keys[0].clone(), "f".repeat(64)])
+        )
+        .is_err()
+    );
+    let saved = save("0", create(" Practice ", keys.clone())).unwrap();
+    let id = saved["lists"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(saved["lists"][0]["name"], "Practice");
+    assert_eq!(saved["lists"][0]["keys"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        save(
+            "1",
+            Add {
+                id: id.clone(),
+                keys: keys.clone()
+            }
+        )
+        .unwrap(),
+        saved
+    );
+    assert!(save("1", create("PRACTICE", vec![])).is_err());
+    assert!(
+        save(
+            "1",
+            Remove {
+                id: id.clone(),
+                keys: vec![keys[0].clone(), "bad".into()]
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(
+        profile
+            .set_recording_favorite(&keys[0], true, &page.revision)
+            .unwrap(),
+        "1"
+    );
+    fs::rename(&exports, game.join("offline")).unwrap();
+    let other = Profile::open_shared(&root.path().join("second"), &shared).unwrap();
+    assert!(scan(&other).rows.is_empty());
+    assert_eq!(
+        serde_json::to_value(other.recording_lists(None).unwrap()).unwrap(),
+        saved
+    );
+    other
+        .recording_lists(Some((
+            "1",
+            Rename {
+                id: id.clone(),
+                name: "Finals".into(),
+            },
+        )))
+        .unwrap();
+    assert!(matches!(
+        save("1", Delete { id: id.clone() }),
+        Err(Error::Busy)
+    ));
+    drop(profile);
+    let reopened = Profile::open_shared(&first, &shared).unwrap();
+    fs::rename(game.join("offline"), &exports).unwrap();
+    fs::rename(exports.join("0.osr"), exports.join("renamed.osr")).unwrap();
+    let restored = scan(&reopened);
+    assert!(restored.rows.iter().all(|r| keys.contains(&r.key)));
+    assert_eq!(restored.rows.len(), 2);
+    let current = serde_json::to_value(reopened.recording_lists(None).unwrap()).unwrap();
+    assert_eq!(current["lists"][0]["name"], "Finals");
+    assert_eq!(current["lists"][0]["keys"], saved["lists"][0]["keys"]);
+    let removed = other
+        .recording_lists(Some((
+            "2",
+            Remove {
+                id: id.clone(),
+                keys,
+            },
+        )))
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(removed).unwrap()["lists"][0]["keys"],
+        serde_json::json!([])
+    );
+    other.recording_lists(Some(("3", Delete { id }))).unwrap();
+    assert_eq!(scan(&reopened).favorite_count, 1);
+}
+
+#[test]
+fn blocked_list_store_does_not_block_recording_inventory() {
+    let root = tempfile::tempdir().unwrap();
+    let profile = Profile::open(root.path()).unwrap();
+    fs::create_dir(
+        profile
+            .catalog_home()
+            .unwrap()
+            .join("replay-lists-v1.sqlite"),
+    )
+    .unwrap();
+    assert!(profile.recording_lists(None).is_err());
+    assert!(scan(&profile).rows.is_empty());
+}

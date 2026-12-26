@@ -1,5 +1,7 @@
 //! Physical occurrences before Replay Viewer search suppression.
 mod favorites;
+mod lists;
+pub use lists::{RecordingListEdit, RecordingLists};
 #[cfg(test)]
 mod tests;
 

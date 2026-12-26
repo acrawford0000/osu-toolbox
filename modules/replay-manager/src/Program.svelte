@@ -21,11 +21,12 @@
     StateView,
   } from '@osu-toolbox/ui';
   import GlobalSettings from '@osu-toolbox/api-bridge/global';
-  import type { Manager, Recording, Inventory } from './desktop';
+  import type { Manager, Recording, Inventory, RecordingLists, ListEdit } from './desktop';
   import {
     allModes,
     appendBatch,
     matchingCopy,
+    listSection,
     clients,
     defaults,
     orders,
@@ -38,6 +39,7 @@
   } from './library';
   import ReplayCard from './ReplayCard.svelte';
   import ReplayTable from './ReplayTable.svelte';
+  import Lists from './Lists.svelte';
   import Details from './Details.svelte';
 
   let {
@@ -115,12 +117,111 @@
         .map((value) => ({ label: value, value })),
     ];
   });
-  const matches = $derived(results(library, filters, section));
+  let snapshot = $state.raw<RecordingLists>();
+  let listError = $state('');
+  let listNotice = $state('');
+  let listBusy = $state(false);
+  let lists = $state<Lists>();
+  let marks = $state.raw<ReadonlySet<string>>(new Set());
+  const listId = $derived('id' in section ? section.id : '');
+  const current = $derived(snapshot?.lists.find((list) => list.id === listId));
+  const members = $derived(listId ? new Set(current?.keys) : undefined);
+  const matches = $derived(results(library, filters, section, members));
+  const unavailable = $derived.by(() => {
+    if (!current || !inventory || busy || error || canceled) return [];
+    const found = new Set(library.map((row) => row.key));
+    return current.keys.filter((key) => !found.has(key));
+  });
+
+  function resolveSection(target: Section): Section {
+    if (!('id' in target)) return target;
+    const list = snapshot?.lists.find((item) => item.id === target.id);
+    return list ? listSection(list) : sections[0];
+  }
+
+  function clearMarks() {
+    listNotice = marks.size ? 'Selection cleared.' : '';
+    marks = new Set();
+  }
+
+  function reconcileMarks() {
+    if (!marks.size) return;
+    const remaining = new Set(matches.filter((row) => marks.has(row.key)).map((row) => row.key));
+    if (remaining.size !== marks.size) {
+      listNotice = 'Recordings outside the results were deselected.';
+      marks = remaining;
+    }
+  }
+
+  function setLists(next: RecordingLists) {
+    snapshot = next;
+    if (listId && !current) {
+      void navigate(sections[0]);
+      listNotice = 'This list no longer exists. Showing all recordings.';
+    } else if (current) {
+      section = listSection(current);
+      if (selected && !members?.has(selected)) clearSelection();
+      reconcileMarks();
+    }
+  }
+
+  async function reloadLists() {
+    if (listBusy) return;
+    listBusy = true;
+    try {
+      setLists(await manager.lists());
+      listError = '';
+    } catch {
+      listError = 'Could not load lists. Check Toolbox storage and reload lists.';
+    } finally {
+      listBusy = false;
+    }
+  }
+
+  async function saveList(edit: ListEdit) {
+    if (!snapshot || listBusy) return false;
+    listBusy = true;
+    listError = '';
+    try {
+      const next = await manager.lists({ edit, revision: snapshot.revision });
+      const id = edit.kind === 'create' ? next.lists.at(-1)?.id : edit.id;
+      const before = snapshot.lists.find((item) => item.id === id);
+      const after = next.lists.find((item) => item.id === id);
+      if ('keys' in edit) marks = new Set();
+      setLists(next);
+      if (edit.kind === 'delete')
+        listNotice = 'Deleted list “' + before?.name + '”. Recordings are unchanged.';
+      else if (edit.kind === 'rename') listNotice = 'Renamed list to “' + after?.name + '”.';
+      else if (edit.kind === 'remove')
+        listNotice = 'Removed ' + edit.keys.length + ' from “' + before?.name + '”.';
+      else if (after) {
+        if (!edit.keys.length) void navigate(listSection(after));
+        const added = after.keys.length - (before?.keys.length ?? 0);
+        const skipped = edit.keys.length - added;
+        listNotice =
+          (edit.keys.length ? 'Added ' + added + ' to “' : 'Created “') +
+          after.name +
+          '”.' +
+          (skipped ? ' Already in list: ' + skipped + '.' : '');
+      }
+      return true;
+    } catch (reason) {
+      listError =
+        reason === 'Lists changed. Reload lists.'
+          ? 'Lists changed in another window. Reload lists and review the change.'
+          : 'Could not save the list. Check Toolbox storage, refresh recordings or reload lists and try again.';
+      return false;
+    } finally {
+      listBusy = false;
+    }
+  }
   const currentPage = $derived(Math.max(0, Math.min(page, Math.ceil(matches.length / size) - 1)));
   const rows = $derived(matches.slice(currentPage * size, (currentPage + 1) * size));
   const active = $derived(rows.find((row) => row.key === selected));
   const pageKey = $derived(JSON.stringify([filters, section.value, currentPage, size]));
-  const filtered = $derived(Object.values(filters).some(Boolean));
+  const filtered = $derived(
+    Object.entries(filters).some(([field, value]) => field !== 'order' && !!value),
+  );
   const unavailableFavorites = $derived(
     Math.max(0, (inventory?.favoriteCount ?? 0) - library.filter((row) => row.favorite).length),
   );
@@ -142,6 +243,7 @@
       offset: region()?.scrollTop ?? 0,
     }),
     restore: (screen) => {
+      lists?.dismiss();
       // Back from a card dismisses the dialog just like Escape. The earlier
       // grid entry may still name a different recording and scroll position.
       if (
@@ -157,13 +259,22 @@
         return;
       }
       settings = screen.settings;
-      section = screen.section;
+      const target = resolveSection(screen.section);
+      if (target.value !== section.value || screen.filters !== filters) clearMarks();
+      section = target;
       filters = screen.filters;
       page = screen.index;
       size = screen.size;
       inspecting = cards && screen.inspecting;
       selected = screen.selected;
       copy = screen.copy;
+      if (
+        target.value !== screen.section.value ||
+        (selected && current && !members?.has(selected))
+      ) {
+        page = 0;
+        clearSelection();
+      }
       openError = '';
       void tick().then(() => region()?.scrollTo(0, screen.offset));
     },
@@ -206,6 +317,7 @@
   }
   function change(patch: Partial<Filters>) {
     inspecting = false;
+    if (Object.keys(patch).some((key) => key !== 'order')) clearMarks();
     filters = { ...filters, ...patch };
     page = 0;
     clearSelection();
@@ -217,6 +329,7 @@
   async function navigate(target?: Section) {
     if (!target) remember();
     else if (section.value !== target.value) {
+      clearMarks();
       section = target;
       page = 0;
       clearSelection();
@@ -296,7 +409,8 @@
   }
 
   async function scan(refresh = false) {
-    if (saving || canceling) return;
+    if (saving || canceling || lists?.editing()) return;
+    void reloadLists();
     const request = ++generation;
     busy = true;
     canceled = false;
@@ -316,6 +430,7 @@
       } while (cursor);
       const next = { ...batch, rows: Array.from(found.values()) };
       inventory = next;
+      reconcileMarks();
       if (conflict) {
         notice = 'Favorites reloaded.';
         conflict = false;
@@ -397,6 +512,7 @@
           item.key === row.key ? { ...item, favorite: value } : item,
         ),
       };
+      reconcileMarks();
       undo = reverting ? undefined : { ...row, favorite: value };
       notice = (value ? 'Added to Favorites: ' : 'Removed from Favorites: ') + title(row);
       if (section.value === 'favorites' && !value && selected === row.key) {
@@ -423,7 +539,7 @@
   onpopstate={pop}
   onkeydown={escape}
   onfocus={() => {
-    if (visible && !settings && !busy && !saving) void scan();
+    if (visible && !settings && !busy && !saving && !listBusy && !lists?.editing()) void scan();
   }}
 />
 
@@ -436,6 +552,27 @@
         onclick={() => navigate(item)}
       >
         {item.label}
+      </RailItem>
+    {/each}
+  </RailGroup>
+  <RailGroup label="Lists">
+    <RailItem
+      icon="ListPlus"
+      onclick={async () => {
+        if (settings) await navigate(section);
+        lists?.create();
+      }}
+    >
+      New list
+    </RailItem>
+    {#each snapshot?.lists ?? [] as item (item.id)}
+      <RailItem
+        icon="List"
+        current={!settings && item.id === listId}
+        count={String(item.keys.length)}
+        onclick={() => navigate(listSection(item))}
+      >
+        {item.name}
       </RailItem>
     {/each}
   </RailGroup>
@@ -455,6 +592,24 @@
       <RailItem icon="FolderOpen" onclick={() => navigate()}>Game installations</RailItem>
     {/each}
   </RailGroup>
+{/snippet}
+
+{#snippet mark(row: Recording)}
+  <Button
+    size="icon-sm"
+    variant={marks.has(row.key) ? 'default' : 'ghost'}
+    aria-label={'Select ' + title(row) + ' by ' + row.attempt.player + ' ' + row.attempt.date}
+    aria-pressed={marks.has(row.key)}
+    disabled={!snapshot || busy || listBusy || !!error || canceled}
+    onclick={() => {
+      const next = new Set(marks);
+      if (!next.delete(row.key)) next.add(row.key);
+      marks = next;
+      listNotice = '';
+    }}
+  >
+    <Icon name={marks.has(row.key) ? 'Check' : 'Square'} />
+  </Button>
 {/snippet}
 
 {#snippet details(row: Recording)}
@@ -584,6 +739,25 @@
     <Note>Some recording or beatmap files could not be verified.</Note>
   {/if}
   {#if !inspecting}{@render feedback()}{/if}
+  <Lists
+    bind:this={lists}
+    {current}
+    {snapshot}
+    {unavailable}
+    {rows}
+    {marks}
+    {search}
+    disabled={busy || !!error || canceled || saving}
+    loading={listBusy}
+    failure={listError}
+    notice={listNotice}
+    save={saveList}
+    reload={reloadLists}
+    select={(keys) => {
+      marks = keys;
+      listNotice = '';
+    }}
+  />
   {#if section.value === 'favorites' && unavailableFavorites}
     <Note live>
       {unavailableFavorites} saved {unavailableFavorites === 1 ? 'favorite is' : 'favorites are'} currently
@@ -636,7 +810,7 @@
       </Note>
       <GlobalSettings />
     {:else}
-      <PageHeader title={section.label}>
+      <PageHeader title={current ? 'Recording list' : section.label}>
         {#snippet actions()}
           <Layout kind="group">
             <Button
@@ -666,11 +840,18 @@
         {#if cards && rows.length}
           <Collection>
             {#each rows as row, index (row.key)}
-              <ReplayCard {row} {manager} {index} selected={selected === row.key} {inspect} />
+              <ReplayCard
+                {mark}
+                {row}
+                {manager}
+                {index}
+                selected={selected === row.key}
+                {inspect}
+              />
             {/each}
           </Collection>
         {:else if rows.length}
-          <ReplayTable {rows} {selected} {inspect} {details} order={filters.order} />
+          <ReplayTable {mark} {rows} {selected} {inspect} {details} order={filters.order} />
         {:else if busy}
           <StateView kind="loading" title="Looking for local recordings…" />
         {:else if error}
@@ -683,10 +864,16 @@
           </StateView>
         {:else if section.value !== 'all'}
           <StateView
-            title={'No recordings in ' + section.label}
+            title={current
+              ? unavailable.length
+                ? 'No available recordings'
+                : 'This list is empty'
+              : 'No recordings in ' + section.label}
             description={section.value === 'favorites'
               ? 'Inspect a recording and choose Favorite to save it in Toolbox.'
-              : undefined}
+              : current
+                ? 'Select recordings in All recordings and choose Add to list.'
+                : undefined}
           >
             {#snippet action()}<Button variant="outline" onclick={() => navigate(sections[0])}>
                 All recordings

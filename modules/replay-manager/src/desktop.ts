@@ -35,7 +35,22 @@ export interface Inventory {
   revision: string;
   favoriteCount: number;
 }
+export interface RecordingList {
+  id: string;
+  name: string;
+  keys: string[];
+}
+export interface RecordingLists {
+  revision: string;
+  lists: RecordingList[];
+}
+export type ListEdit =
+  | { kind: 'create'; name: string; keys: string[] }
+  | { kind: 'rename'; id: string; name: string }
+  | { kind: 'delete'; id: string }
+  | { kind: 'add' | 'remove'; id: string; keys: string[] };
 export interface Manager {
+  lists(change?: { revision: string; edit: ListEdit }): Promise<RecordingLists>;
   cover?(hash: string): Promise<ArrayBuffer>;
   scan(refresh?: boolean, cursor?: string): Promise<Inventory>;
   cancel(): Promise<void>;
