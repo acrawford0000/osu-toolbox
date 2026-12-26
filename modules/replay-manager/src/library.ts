@@ -58,40 +58,15 @@ export function accuracy(value: number | null) {
 }
 
 export function results(rows: Recording[], filters: Filters, section: Section) {
-  const { query, installation, origin, order, client, mode } = filters;
-  const match = matchWords(query);
+  const { order, mode } = filters;
+  const find = matchingCopy(filters);
   const selected = rows.filter((row) => {
     if (section.value === 'favorites' && !row.favorite) return false;
     if (section.value === 'copies' && row.copies.length < 2) return false;
     if (section.value === 'missing' && row.mapAvailable !== false) return false;
     const a = row.attempt;
     if (mode && mode !== String(a.mode)) return false;
-    if (
-      (installation || origin || client) &&
-      !row.copies.some(
-        (c) =>
-          (!client || c.source === client) &&
-          (!origin || origin === c.origin) &&
-          (!installation || c.installation === installation),
-      )
-    )
-      return false;
-    return (
-      !query ||
-      match(
-        [
-          a.title,
-          a.artist,
-          a.player,
-          a.difficulty,
-          a.date,
-          a.modsDisplay,
-          a.filename,
-          a.hash,
-          ...row.copies.map((c) => c.filename),
-        ].join(' '),
-      )
-    );
+    return !!find(row);
   });
   return selected.sort((a, b) => {
     const left = a.attempt;
@@ -105,4 +80,46 @@ export function results(rows: Recording[], filters: Filters, section: Section) {
     const byDate = left.date.localeCompare(right.date);
     return (order === 'oldest' ? byDate : -byDate) || a.key.localeCompare(b.key);
   });
+}
+
+// Match all location constraints and any filename terms on the same occurrence.
+export function matchingCopy({ query, installation, origin, client }: Filters) {
+  const match = matchWords(query);
+  return ({ attempt: a, copies }: Recording) => {
+    const metadata = query
+      ? [
+          a.title === a.filename ? '' : a.title,
+          a.artist,
+          a.player,
+          a.difficulty,
+          a.date,
+          a.modsDisplay,
+          a.hash,
+        ].join(' ')
+      : '';
+    return copies.find(
+      (c) =>
+        (!client || c.source === client) &&
+        (!origin || c.origin === origin) &&
+        (!installation || c.installation === installation) &&
+        (!query || match(metadata + ' ' + (c.filename ?? ''))),
+    );
+  };
+}
+
+// The native scan already compares complete bytes and emits each path once.
+export function appendBatch(found: Map<string, Recording>, rows: Recording[]) {
+  for (const row of rows) {
+    const previous = found.get(row.key);
+    if (!previous) {
+      found.set(row.key, { ...row, copies: [...row.copies] });
+      continue;
+    }
+    previous.copies.push(...row.copies);
+
+    if (previous.mapAvailable === null && row.mapAvailable !== null) {
+      previous.mapAvailable = row.mapAvailable;
+      previous.mapInstallation = row.mapInstallation;
+    }
+  }
 }

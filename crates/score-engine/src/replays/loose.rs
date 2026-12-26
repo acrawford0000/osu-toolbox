@@ -16,7 +16,7 @@ use std::{
 };
 
 const MAX_DIRECTORY_ENTRIES: usize = 8192;
-const MAX_HEADER: usize = 4 << 20;
+pub(super) const MAX_HEADER: usize = 4 << 20;
 const DIRECTORY_PROBE_BYTES: usize = 64 << 20;
 const FRESH_FOR: Duration = Duration::from_secs(600);
 
@@ -98,8 +98,6 @@ pub(crate) struct ReplayFolders {
 pub(super) struct ExportSnapshot {
     pub(super) rows: Arc<[Export]>,
     pub(super) unavailable: bool,
-    pub(super) offline: Vec<usize>,
-    pub(super) incomplete: bool,
     pub(super) indexing: bool,
     pub(super) revision: u32,
 }
@@ -139,6 +137,76 @@ fn folders(sources: &[GameSource]) -> (Vec<Folder>, Vec<usize>) {
         }
     }
     (folders, unavailable)
+}
+
+// Manager owns this iterator for one scan. Viewer keeps its separate bounded
+// preview cache. Never seek by skipping entries in a newly opened directory.
+pub(super) struct ExportCursor {
+    folders: Vec<Folder>,
+    index: usize,
+    entries: Option<fs::ReadDir>,
+}
+
+pub(super) enum Entry {
+    File(Box<Export>),
+    Skipped,
+    Failed,
+    End,
+}
+
+impl ExportCursor {
+    pub(super) fn start(sources: &[GameSource]) -> (Self, Vec<usize>) {
+        let (folders, offline) = folders(sources);
+        (
+            Self {
+                folders,
+                index: 0,
+                entries: None,
+            },
+            offline,
+        )
+    }
+
+    pub(super) fn unchanged(&self, sources: &[GameSource]) -> bool {
+        self.folders == folders(sources).0
+    }
+
+    // Charge one step even for unrelated names, I/O failures or empty folders.
+    pub(super) fn step(&mut self, catalog: &rusqlite::Connection, remaining: &mut usize) -> Entry {
+        let Some(folder) = self.folders.get(self.index) else {
+            return Entry::End;
+        };
+        if self.entries.is_none() {
+            let dir = folder.root.join(folder.name);
+            if !osu_media::pinned_directory(&dir) {
+                self.index += 1;
+                return Entry::Failed;
+            }
+            let Ok(entries) = fs::read_dir(dir) else {
+                self.index += 1;
+                return Entry::Failed;
+            };
+            self.entries = Some(entries);
+        }
+        let Some(entry) = self.entries.as_mut().and_then(Iterator::next) else {
+            self.entries = None;
+            self.index += 1;
+            return Entry::Skipped;
+        };
+        let Ok(entry) = entry else {
+            return Entry::Failed;
+        };
+        let name = entry.file_name();
+        if Path::new(&name)
+            .extension()
+            .is_none_or(|ext| !ext.eq_ignore_ascii_case("osr"))
+        {
+            return Entry::Skipped;
+        }
+        let path = Path::new(folder.name).join(name);
+        read_export(folder, path, Some(catalog), remaining)
+            .map_or(Entry::Failed, |export| Entry::File(Box::new(export)))
+    }
 }
 
 impl Profile {
@@ -216,8 +284,6 @@ impl Profile {
         Ok(ExportSnapshot {
             rows: Arc::clone(&cache.rows),
             unavailable: !unavailable.is_empty() || cache.incomplete,
-            offline: unavailable,
-            incomplete: cache.incomplete,
             indexing: cache.running.is_some(),
             revision: cache.revision,
         })

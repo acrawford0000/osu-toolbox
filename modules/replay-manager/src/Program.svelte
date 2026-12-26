@@ -24,6 +24,8 @@
   import type { Manager, Recording, Inventory } from './desktop';
   import {
     allModes,
+    appendBatch,
+    matchingCopy,
     clients,
     defaults,
     orders,
@@ -97,7 +99,7 @@
   let notice = $state('');
   let conflict = $state(false);
   let generation = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let foundCount = $state(0);
   let restore: { panel: number; window: number; id: string } | undefined;
   const library = $derived(inventory?.rows ?? []);
   const installations = $derived.by(() => {
@@ -235,15 +237,7 @@
     clearSelection();
     if (!close) {
       selected = row.key;
-      copy =
-        (
-          row.copies.find(
-            (item) =>
-              (!filters.installation || item.installation === filters.installation) &&
-              (!filters.origin || item.origin === filters.origin) &&
-              (!filters.client || item.source === filters.client),
-          ) ?? row.copies[0]
-        )?.id ?? '';
+      copy = matchingCopy(filters)(row)?.id ?? '';
     }
     if (cards) {
       inspecting = true;
@@ -303,18 +297,24 @@
 
   async function scan(refresh = false) {
     if (saving || canceling) return;
-    clearTimeout(timer);
     const request = ++generation;
     busy = true;
     canceled = false;
     error = '';
     try {
-      const next = await manager.scan(refresh);
-      if (request !== generation) return;
-      if (next.indexing) {
-        timer = setTimeout(() => void scan(), 750);
-        return;
-      }
+      foundCount = 0;
+      const found = new Map<string, Recording>();
+      let batch: Inventory;
+      let cursor: string | undefined;
+      do {
+        batch = await manager.scan(refresh && !cursor, cursor);
+        if (request !== generation) return;
+        appendBatch(found, batch.rows);
+        foundCount = found.size;
+        cursor = batch.next ?? undefined;
+        if (batch.indexing !== !!cursor) throw Error('Missing scan continuation');
+      } while (cursor);
+      const next = { ...batch, rows: Array.from(found.values()) };
       inventory = next;
       if (conflict) {
         notice = 'Favorites reloaded.';
@@ -342,7 +342,8 @@
     } catch {
       if (request !== generation) return;
       busy = false;
-      error = 'Could not read recordings. Check the game installations in Settings.';
+      error =
+        'Could not read recordings. Retry after library updates finish or check installations in Settings.';
     } finally {
       if (request === generation && !busy && restore) await tick().then(restorePosition);
     }
@@ -350,7 +351,6 @@
   async function cancel() {
     if (canceling) return;
     ++generation;
-    clearTimeout(timer);
     canceling = true;
     try {
       await manager.cancel();
@@ -374,7 +374,7 @@
     });
     return () => {
       ++generation;
-      clearTimeout(timer);
+      if (busy) void manager.cancel().catch(() => {});
       busy = false;
     };
   });
@@ -531,6 +531,9 @@
 {#snippet scanStatus()}
   {#if busy}
     <Note live>{canceling ? 'Stopping…' : 'Checking recordings…'}</Note>
+    {#if foundCount && !canceling}<LabelValue size="small">
+        {foundCount.toLocaleString()} found
+      </LabelValue>{/if}
     <Button size="sm" variant="outline" disabled={canceling} onclick={cancel}>Cancel</Button>
   {:else if error || canceled || inventory?.partial || inventory?.unavailable}
     {#if error}<Note live>{error}</Note>
@@ -540,7 +543,7 @@
         <LabelValue size="small">
           Partial results · {inventory?.unavailable
             ? 'Unavailable: ' + (inventory.unavailableInstallations?.join(', ') || 'some sources')
-            : 'Large library or unreadable files'}
+            : 'Some files could not be verified'}
         </LabelValue>
       </Layout>{/if}
     <Button size="sm" variant="secondary" onclick={() => scan(true)}>Retry</Button>
@@ -578,7 +581,7 @@
     </Layout>
   </Layout>
   {#if inventory?.partial && inventory.unavailable}
-    <Note>Some files may be unreadable or beyond the library limit.</Note>
+    <Note>Some recording or beatmap files could not be verified.</Note>
   {/if}
   {#if !inspecting}{@render feedback()}{/if}
   {#if section.value === 'favorites' && unavailableFavorites}

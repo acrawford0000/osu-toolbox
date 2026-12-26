@@ -2,23 +2,57 @@
 use super::{Managed, Reply, STORAGE, blocking, safe_error, viewer};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use tauri::{Manager, Window, ipc::Response};
 
+use score_engine::{Profile, RecordingInventory, RecordingScan};
+
+struct Pending {
+    token: String,
+    owner: Arc<Profile>,
+    scan: RecordingScan,
+}
+
+#[derive(Default)]
+struct Active {
+    cancel: Arc<AtomicBool>,
+    pending: Option<Pending>,
+}
+
 #[derive(Default)]
 pub(super) struct Scans {
-    active: Mutex<Option<Arc<AtomicBool>>>,
+    active: Mutex<Active>,
     reader: Mutex<()>,
+    sequence: AtomicU64,
 }
+
 impl Scans {
-    fn replace(&self, scan: Option<Arc<AtomicBool>>) -> Reply<()> {
-        let mut slot = self.active.lock().map_err(|_| STORAGE)?;
-        if let Some(old) = std::mem::replace(&mut *slot, scan) {
-            old.store(true, Ordering::Relaxed);
+    fn start(&self, cursor: Option<String>) -> Reply<(Arc<AtomicBool>, Option<Pending>)> {
+        let mut active = self.active.lock().map_err(|_| STORAGE)?;
+        if let Some(token) = cursor {
+            if active.pending.as_ref().is_none_or(|p| p.token != token) {
+                return Err("Recording search expired. Refresh and try again.");
+            }
+        } else {
+            active.cancel.store(true, Ordering::Relaxed);
+            let previous = std::mem::take(&mut *active);
+            let next = active.cancel.clone();
+            drop(active);
+            if previous.pending.is_some() {
+                tauri::async_runtime::spawn_blocking(move || drop(previous));
+            }
+            return Ok((next, None));
         }
-        Ok(())
+        Ok((active.cancel.clone(), active.pending.take()))
     }
+}
+
+#[derive(serde::Serialize)]
+struct Batch {
+    #[serde(flatten)]
+    page: RecordingInventory,
+    next: Option<String>,
 }
 
 fn check_id(value: &str) -> Reply<()> {
@@ -33,36 +67,66 @@ fn check_id(value: &str) -> Reply<()> {
     }
 }
 
-/// Read an immutable snapshot. Refresh never imports scores.
+/// Continue one native scan. The single-use cursor never contains a filesystem path.
 ///
 /// # Errors
 /// Returns a safe message when cancelled, busy or unable to read the library.
 #[tauri::command]
-pub async fn replay_manager_inventory(window: Window, refresh: bool) -> Reply<Response> {
-    let cancel = Arc::new(AtomicBool::new(false));
-    window
-        .state::<Managed>()
-        .recordings
-        .replace(Some(cancel.clone()))?;
+pub async fn replay_manager_inventory(
+    window: Window,
+    refresh: bool,
+    cursor: Option<String>,
+) -> Reply<Response> {
+    let (cancel, pending) = window.state::<Managed>().recordings.start(cursor)?;
     blocking(window, move |state, window| {
-        let _guard = state.recordings.reader.lock().map_err(|_| STORAGE)?;
+        let scans = &state.recordings;
+        let _guard = scans.reader.lock().map_err(|_| STORAGE)?;
         if cancel.load(Ordering::Relaxed) {
             return Err("Replay scan cancelled.");
         }
         let home = window.path().app_local_data_dir().map_err(|_| STORAGE)?;
         let profile = viewer::search_profile(state, &home)?;
-        if refresh {
+        let mut scan = if let Some(pending) = pending {
+            if !Arc::ptr_eq(&pending.owner, &profile) {
+                return Err("Replay library changed. Refresh and try again.");
+            }
+            pending.scan
+        } else {
+            if refresh {
+                profile
+                    .refresh_replay_search()
+                    .map_err(safe_error(STORAGE))?;
+            }
             profile
-                .refresh_replay_search()
-                .map_err(safe_error(STORAGE))?;
-        }
-        let rows = profile
-            .recording_inventory(&cancel)
-            .map_err(safe_error(STORAGE))?;
-        if cancel.load(Ordering::Relaxed) {
+                .recording_inventory(&cancel)
+                .map_err(safe_error(STORAGE))?
+        };
+        let page = scan.batch(&profile, &cancel).map_err(safe_error(STORAGE))?;
+        let next = page
+            .indexing
+            .then(|| scans.sequence.fetch_add(1, Ordering::Relaxed).to_string());
+        let response = viewer::json(&Batch {
+            page,
+            next: next.clone(),
+        })?;
+        let mut active = scans.active.lock().map_err(|_| STORAGE)?;
+        if !Arc::ptr_eq(&active.cancel, &cancel) || cancel.load(Ordering::Relaxed) {
             return Err("Replay scan cancelled.");
         }
-        viewer::json(&rows)
+        if let Some(token) = next {
+            active.pending = Some(Pending {
+                token,
+                owner: profile,
+                scan,
+            });
+        } else {
+            // The reader lock serializes publishers. Core checks cancellation
+            // under the grants lock after the last filesystem and SQL checks.
+            drop(active);
+            scan.publish(&profile, &cancel)
+                .map_err(safe_error(STORAGE))?;
+        }
+        Ok(response)
     })
     .await
 }
@@ -73,7 +137,7 @@ pub async fn replay_manager_inventory(window: Window, refresh: bool) -> Reply<Re
 /// Fails if the cancellation state is unavailable.
 #[tauri::command]
 pub fn replay_manager_cancel(window: Window) -> Reply<()> {
-    window.state::<Managed>().recordings.replace(None)
+    window.state::<Managed>().recordings.start(None).map(|_| ())
 }
 
 /// Change a shared favorite against the last observed revision.

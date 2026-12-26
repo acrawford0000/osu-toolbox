@@ -120,6 +120,7 @@ async function start(page: Page, url: string) {
         async invoke(
           command: string,
           args: {
+            cursor?: string;
             key: string;
             copy: string;
             value: boolean;
@@ -133,7 +134,70 @@ async function start(page: Page, url: string) {
               return Reflect.get(window, 'copyFixture')?.(Reflect.get(args, 'request')) ?? [];
             case 'replay_manager_inventory':
               if (sessionStorage.opened) await new Promise((resolve) => setTimeout(resolve, 300));
-              if (sessionStorage.indexing) return { rows: [], indexing: true };
+              if (sessionStorage.indexing) {
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                return { rows: [], indexing: true, next: 'pending' };
+              }
+              if (sessionStorage.hold) {
+                if (!args.cursor) return { rows: [rows[0]], indexing: true, next: 'held' };
+                await new Promise<void>((resolve) =>
+                  window.addEventListener('release-scan', () => resolve(), { once: true }),
+                );
+                sessionStorage.delivered = 'yes';
+                return { rows: [], indexing: false };
+              }
+              if (sessionStorage.large) {
+                const offset = Number(args.cursor ?? 0);
+                const base = {
+                  partial: false,
+                  unavailable: false,
+                  unavailableInstallations: [],
+                  revision: '0',
+                  favoriteCount: 0,
+                };
+                const target = rows[1]!;
+                if (offset === 4096) return { ...base, rows: [], indexing: true, next: '4097' };
+                if (offset === 4097)
+                  return {
+                    ...base,
+                    indexing: false,
+                    next: null,
+                    rows: [
+                      {
+                        ...rows[4]!,
+                        attempt: {
+                          ...rows[4]!.attempt,
+                          title: 'fallback-only.osr',
+                          filename: 'fallback-only.osr',
+                        },
+                        copies: [
+                          { ...target.copies[1]!, filename: 'fallback-only.osr' },
+                          { ...target.copies[0]!, filename: 'other.osr' },
+                        ],
+                      },
+                      {
+                        ...target,
+                        attempt: { ...target.attempt, title: 'Second attempt' },
+                        copies: [{ ...target.copies[0]!, filename: 'late-archive.osr' }],
+                      },
+                      {
+                        ...rows[0]!,
+                        attempt: {
+                          ...rows[0]!.attempt,
+                          title: 'Last Arrival',
+                          date: '2026-12-31T00:00:00Z',
+                          combo: 9000,
+                        },
+                      },
+                    ],
+                  };
+                const chunk = Array.from({ length: 256 }, (_, i) => {
+                  const key = (offset + i + 100).toString(16).padStart(64, '0');
+                  return { ...rows[2]!, key, copies: [{ ...rows[2]!.copies[0]!, id: key }] };
+                });
+                if (!offset) chunk[0] = { ...target, copies: [target.copies[1]!] };
+                return { ...base, indexing: true, next: String(offset + 256), rows: chunk };
+              }
               if (sessionStorage.failScan) throw Error('Reconnect the archive.');
               return {
                 rows: sessionStorage.revoked
@@ -207,6 +271,50 @@ async function snap(page: Page, name: string) {
   }
 }
 for (const [host, url] of Object.entries(hosts)) {
+  test(host + ' ignores a late continuation after cancellation and retry', async ({ page }) => {
+    await start(page, url);
+    await page.evaluate(() => (sessionStorage.hold = 'yes'));
+    await button(page, 'Refresh exports').click();
+    await expect(page.getByText('1 found', { exact: true })).toBeVisible();
+    await button(page, 'Cancel').click();
+    await page.evaluate(() => sessionStorage.removeItem('hold'));
+    await button(page, 'Retry').click();
+    await expect(button(page, 'Refresh exports')).toBeEnabled();
+    await page.evaluate(() => window.dispatchEvent(new Event('release-scan')));
+    await expect.poll(() => page.evaluate(() => sessionStorage.delivered)).toBe('yes');
+    await inspect(page).first().click();
+    await expect(page.getByText('2 identical copies')).toBeVisible();
+  });
+  test(host + ' searches the whole scan and selects a matching late copy', async ({ page }) => {
+    await start(page, url);
+    await page.evaluate(() => (sessionStorage.large = '1'));
+    await button(page, 'Refresh exports').click();
+    await expect(page.locator('#replay-row-0')).toHaveAccessibleName(/Last Arrival/);
+    await page.getByLabel('Order', { exact: true }).selectOption('combo');
+    await expect(page.locator('#replay-row-0')).toHaveAccessibleName(/Last Arrival/);
+    await button(page, 'Next page').click();
+    await expect(page.locator('#replay-row-0')).not.toHaveAccessibleName(/Last Arrival/);
+    const search = page.getByRole('searchbox', { name: 'Search beatmap or player' });
+    await search.fill('fallback-only');
+    await expect(button(page, /Inspect fallback-only/)).toHaveCount(1);
+    await page.getByLabel('Installation', { exact: true }).selectOption('Desktop');
+    await expect(button(page, /Inspect fallback-only/)).toHaveCount(0);
+    await page.getByLabel('Installation', { exact: true }).selectOption('');
+    await search.fill('late-archive');
+    await expect(inspect(page)).toHaveCount(1);
+    await inspect(page).click();
+    await expect(button(page, /stable.*Desktop.*History/)).toHaveAttribute('aria-pressed', 'true');
+    await page.getByLabel('Installation', { exact: true }).selectOption('Laptop');
+    await expect(inspect(page)).toHaveCount(0);
+    await page.getByLabel('Installation', { exact: true }).selectOption('Desktop');
+    await page.getByLabel('Source', { exact: true }).selectOption('exports');
+    await expect(inspect(page)).toHaveCount(0);
+    await page.getByLabel('Source', { exact: true }).selectOption('history');
+    await button(page, 'Cards').click();
+    await inspect(page).click();
+    await expect(page.getByRole('dialog')).toContainText('2 identical copies');
+    await expect(page.getByRole('dialog')).toContainText('late-archive.osr');
+  });
   test(host + ' selects an exact copy and returns from Viewer', async ({ page }) => {
     await start(page, url);
     await expect(page.getByRole('link', { name: 'Back to Toolbox' })).toHaveCount(

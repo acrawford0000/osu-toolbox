@@ -190,7 +190,8 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] **[Beatmap Auditor](docs/beatmap-auditor.md)** — Check indexed .osu occurrences on demand and compare matching copies across approved stable and lazer installations.
 - [ ] Extend Beatmap Auditor to referenced audio with one finding per missing asset and a list of affected difficulties. Keep optional artwork separate.
 - [x] **[Replay Manager](docs/replay-manager.md)** — Inspect verified local copies, favorite recordings and open a selected copy in Replay Viewer across both hosts.
-- [ ] Replay Manager — Extend bounded snapshots with incremental continuation for very large libraries. Evaluate named lists and batch organization separately.
+- [x] Replay Manager — Continue through all approved export folders and indexed stable and lazer recordings before search, sorting and paging.
+- [ ] Replay Manager — Evaluate named lists and batch organization separately.
 - [x] Compare successful medal refreshes for one account, filter by ruleset and sort by earned date in both views. Open [nearby local plays](docs/score-explorer.md#nearby-plays) from a dated medal in Toolbox.
 - [x] **[Medal Browser](docs/medal-browser.md)** — Browse the Osekai Inex catalog in List or Gallery and track earned and remaining medals for the shared default username. Keep verified snapshots and official osu! medal pictures available offline.
 

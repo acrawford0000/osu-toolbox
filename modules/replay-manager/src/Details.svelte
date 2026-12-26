@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Icon, LabelValue, Layout, MediaCover, Note } from '@osu-toolbox/ui';
+  import { Button, Icon, LabelValue, Layout, MediaCover, Note, Pager } from '@osu-toolbox/ui';
   import { artwork } from './artwork.svelte';
   import type { Manager, Recording } from './desktop';
   import { accuracy, modes, sourceLabel, title } from './library';
@@ -30,6 +30,18 @@
 
   const play = $derived(row.attempt);
   const chosen = $derived(row.copies.find((item) => item.id === copy));
+  const copySize = 8;
+  let offset = $state<number>();
+  const copyPage = $derived(
+    Math.max(
+      0,
+      Math.min(
+        offset ?? Math.floor(row.copies.findIndex((item) => item.id === copy) / copySize),
+        Math.ceil(row.copies.length / copySize) - 1,
+      ),
+    ),
+  );
+  const start = $derived(copyPage * copySize);
   const src = artwork(
     () => manager.cover,
     () => play.hash,
@@ -70,7 +82,18 @@
         </Layout>
       {/if}
     </Layout>
-    {#each row.copies as item, i (item.id)}
+    {#if row.copies.length > copySize}
+      <Pager
+        page={copyPage}
+        size={copySize}
+        total={row.copies.length}
+        noun="copies"
+        change={async (index) => {
+          offset = index;
+        }}
+      />
+    {/if}
+    {#each row.copies.slice(start, start + copySize) as item, i (item.id)}
       {@const label = sourceLabel(item)}
       {@const repeated = row.copies.some(
         (other) => other.id !== item.id && sourceLabel(other) === label,
@@ -83,7 +106,7 @@
       >
         <Icon name={copy === item.id ? 'CircleDot' : 'CircleDashed'} />
         {label}{#if repeated}
-          · Copy {i + 1}{item.filename ? ' · ' + item.filename : ''}{/if}
+          · Copy {start + i + 1}{item.filename ? ' · ' + item.filename : ''}{/if}
       </Button>
     {/each}
     {#if chosen?.filename}<LabelValue size="tiny" tone="muted">{chosen.filename}</LabelValue>{/if}

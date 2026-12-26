@@ -3,7 +3,7 @@ mod loose;
 mod search;
 
 pub(crate) use inventory::RecordingGrants;
-pub use inventory::{Recording, RecordingCopy, RecordingInventory};
+pub use inventory::{Recording, RecordingCopy, RecordingInventory, RecordingScan};
 pub(crate) use loose::ReplayFolders;
 pub(crate) use search::{PlayerCache, RankCache, TextIndex};
 pub use search::{ReplayNameLink, ReplayOrder, ReplayScope, ReplaySearchPage, ReplaySort};

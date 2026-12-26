@@ -3,9 +3,9 @@ import type { Manager } from '@osu-toolbox/module-replay-manager/desktop';
 import type { Loaded } from '@osu-toolbox/module-replay-viewer/desktop';
 
 export const replayManager: Manager = {
-  scan: (refresh = false) =>
+  scan: (refresh = false, cursor) =>
     isTauri()
-      ? invoke('replay_manager_inventory', { refresh })
+      ? invoke('replay_manager_inventory', { refresh, cursor: cursor ?? null })
       : Promise.resolve({
           rows: [],
           partial: false,

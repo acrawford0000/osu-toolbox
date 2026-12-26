@@ -6,22 +6,15 @@ use crate::{
         tests::{replay_bytes, score},
     },
 };
-use std::{
-    fs,
-    time::{Duration, Instant},
-};
+use std::fs;
 
 fn scan(profile: &Profile) -> RecordingInventory {
-    profile.refresh_replay_search().unwrap();
-    let started = Instant::now();
-    loop {
-        let page = profile.recording_inventory(&false.into()).unwrap();
-        if !page.indexing {
-            return page;
-        }
-        assert!(started.elapsed() < Duration::from_secs(8));
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    let cancel = false.into();
+    let mut scan = profile.recording_inventory(&cancel).unwrap();
+    let page = scan.batch(profile, &cancel).unwrap();
+    assert!(!page.indexing);
+    scan.publish(profile, &cancel).unwrap();
+    page
 }
 
 #[test]
@@ -106,6 +99,28 @@ fn recording_inventory_groups_by_full_bytes_and_never_substitutes_a_surviving_co
     );
     assert_eq!(row.map_available, Some(false));
     assert!(!serde_json::to_string(&page).unwrap().contains("Data/r"));
+    // Force a boundary after every score load, location and comparison.
+    let flag = false.into();
+    let mut tiny = profile.recording_inventory(&flag).unwrap();
+    let mut exact = HashSet::new();
+    loop {
+        let batch = tiny.batch_steps(&profile, &flag, 1).unwrap();
+        for item in batch.rows {
+            if item.key == row.key {
+                for occurrence in item.copies {
+                    assert!(exact.insert(occurrence.id));
+                }
+            }
+        }
+        if !batch.indexing {
+            break;
+        }
+    }
+    assert_eq!(
+        exact,
+        row.copies.iter().map(|copy| copy.id.clone()).collect()
+    );
+    assert!(tiny.publish(&profile, &true.into()).is_err());
     let export = row.copies.iter().find(|c| c.origin == "exports").unwrap();
     assert_eq!(
         profile
@@ -219,4 +234,199 @@ fn recording_inventory_favorite_survives_a_rename_restart_and_rejects_stale_undo
     let offline = scan(&profile);
     assert!(offline.rows.is_empty());
     assert_eq!(offline.favorite_count, 1);
+}
+
+#[test]
+fn continues_past_large_folders_and_history_without_publishing_cancelled_scans() {
+    let home = tempfile::tempdir().unwrap();
+    let profile = Profile::open(home.path()).unwrap();
+    let db = library::db(profile.database()).unwrap();
+    let game = home.path().join("stable");
+    let exports = game.join("Replays");
+    fs::create_dir_all(&exports).unwrap();
+    fs::create_dir_all(game.join("Data/r")).unwrap();
+    let game = osu_media::selected_directory(&game).unwrap();
+    sources::remember(&db, "stable", &game, None).unwrap();
+    let play = score("stable");
+    let bytes = replay_bytes(&play, 20_170_101);
+    fs::write(exports.join("original.osr"), &bytes).unwrap();
+    let old = scan(&profile).rows.remove(0);
+    let mut other = bytes.clone();
+    let offset = bytes.len() - 8;
+    for index in 2..=8200_u64 {
+        other[offset..].copy_from_slice(&index.to_le_bytes());
+        fs::write(exports.join(format!("{index}.osr")), &other).unwrap();
+    }
+    let late = home.path().join("lazer");
+    fs::create_dir_all(late.join("exports")).unwrap();
+    let late = osu_media::selected_directory(&late).unwrap();
+    sources::remember(&db, "lazer", &late, None).unwrap();
+    fs::write(late.join("exports/last-copy.osr"), &bytes).unwrap();
+    for i in 0..2050 {
+        fs::write(exports.join(format!("extra-{i}.txt")), []).unwrap();
+    }
+    let mut skipped = play.clone();
+    skipped.map_hash.clear();
+    db.execute(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<50002)
+        INSERT INTO scores(id,data) SELECT printf('000%06d',i),?1 FROM n",
+        [serde_json::to_string(&skipped).unwrap()],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO scores(id,data) VALUES(?1,?2)",
+        rusqlite::params![play.id, serde_json::to_string(&play).unwrap()],
+    )
+    .unwrap();
+    fs::write(
+        game.join("Data/r").join(stable_filename(&play).unwrap()),
+        &bytes,
+    )
+    .unwrap();
+    let cancel = false.into();
+    let mut interrupted = profile.recording_inventory(&cancel).unwrap();
+    assert!(interrupted.batch(&profile, &cancel).unwrap().indexing);
+    let stopped = true.into();
+    assert!(interrupted.batch(&profile, &stopped).is_err());
+    assert!(interrupted.publish(&profile, &stopped).is_err());
+    let mut stale = profile.recording_inventory(&cancel).unwrap();
+    assert!(stale.batch(&profile, &cancel).unwrap().indexing);
+    db.execute("DELETE FROM scores WHERE id='000000001'", [])
+        .unwrap();
+    assert!(matches!(stale.batch(&profile, &cancel), Err(Error::Busy)));
+
+    assert_eq!(
+        profile.open_recording(&old.key, &old.copies[0].id).unwrap(),
+        Some(bytes.clone())
+    );
+    let mut traversal = profile.recording_inventory(&cancel).unwrap();
+    let mut keys = HashSet::new();
+    let mut ids = HashSet::new();
+    let mut copies = Vec::new();
+    let mut empty = false;
+    loop {
+        let page = traversal.batch(&profile, &cancel).unwrap();
+        assert!(!page.partial);
+        assert!(page.rows.len() <= 256);
+        empty |= page.indexing && page.rows.is_empty();
+        for row in page.rows {
+            keys.insert(row.key.clone());
+            for copy in row.copies {
+                assert!(ids.insert(copy.id.clone()));
+                if row.key == old.key {
+                    copies.push(copy);
+                }
+            }
+        }
+        if !page.indexing {
+            break;
+        }
+    }
+    assert!(empty);
+    assert_eq!(keys.len(), 8200);
+    assert_eq!(ids.len(), 8202);
+    assert_eq!(copies.len(), 3);
+    assert!(copies.iter().any(|c| c.origin == "history"));
+    let last = copies
+        .iter()
+        .find(|c| c.filename.as_deref() == Some("last-copy.osr"))
+        .unwrap();
+    assert!(
+        profile
+            .open_recording(&old.key, &last.id)
+            .unwrap()
+            .is_none()
+    );
+    traversal.publish(&profile, &cancel).unwrap();
+    assert_eq!(
+        profile.open_recording(&old.key, &last.id).unwrap(),
+        Some(bytes)
+    );
+}
+
+#[test]
+fn large_display_labels_and_changed_representative_do_not_hide_later_copies() {
+    let home = tempfile::tempdir().unwrap();
+    let profile = Profile::open(home.path()).unwrap();
+    let game = home.path().join("stable");
+    let dir = game.join("Replays");
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(game.join("Songs")).unwrap();
+    profile
+        .add(crate::Installation::Stable(&game, None))
+        .unwrap();
+    let mut play = score("stable");
+    play.player = "名".repeat(340_000);
+    let bytes = replay_bytes(&play, 20_170_101);
+    for name in ["one.osr", "two.osr", "three.osr"] {
+        fs::write(dir.join(name), &bytes).unwrap();
+    }
+    let cancel = false.into();
+    let mut scan = profile.recording_inventory(&cancel).unwrap();
+    let mut verified = Vec::new();
+    let mut changed = false;
+    loop {
+        let batch = scan.batch_steps(&profile, &cancel, 1).unwrap();
+        assert!(serde_json::to_vec(&batch).unwrap().len() < 8192);
+        for row in batch.rows {
+            assert!(row.attempt.player.ends_with('…'));
+            verified.extend(row.copies);
+        }
+        if verified.len() == 2 && !changed {
+            let first = verified.iter().min_by_key(|c| &c.id).unwrap();
+            fs::write(dir.join(first.filename.as_ref().unwrap()), b"replaced").unwrap();
+            changed = true;
+        }
+        if !batch.indexing {
+            assert!(batch.partial);
+            break;
+        }
+    }
+    assert_eq!(verified.len(), 3);
+    scan.publish(&profile, &cancel).unwrap();
+    assert_eq!(
+        profile
+            .open_recording(&digest(&bytes), &verified[2].id)
+            .unwrap(),
+        Some(bytes)
+    );
+}
+
+#[test]
+fn map_that_exceeds_the_remainder_retries_on_the_next_budget() {
+    let home = tempfile::tempdir().unwrap();
+    let profile = Profile::open(home.path()).unwrap();
+    let game = home.path().join("stable");
+    fs::create_dir_all(game.join("Replays")).unwrap();
+    fs::create_dir_all(game.join("Songs")).unwrap();
+    profile
+        .add(crate::Installation::Stable(&game, None))
+        .unwrap();
+    let mut limit = 0;
+    for name in ["A", "B"] {
+        let map = format!(
+            "osu file format v14\n[General]\nAudioFilename: song.ogg\n[Metadata]\nArtist:Fake\nTitle:{name}\nVersion:Easy\nCreator:Test\n"
+        );
+        limit = map.len() as u64 + 1;
+        fs::write(game.join("Songs").join(format!("{name}.osu")), &map).unwrap();
+        let mut play = score("stable");
+        play.map_hash = format!("{:x}", md5::compute(map));
+        fs::write(
+            game.join("Replays").join(format!("{name}.osr")),
+            replay_bytes(&play, 20_170_101),
+        )
+        .unwrap();
+    }
+    profile.refresh_beatmaps().unwrap();
+    let mut batch = scan(&profile);
+    let db = profile.read_published(false).unwrap();
+    let remaining = HashSet::new();
+    let cancel = false.into();
+    assert_eq!(batch.maps(&db, &remaining, limit, &cancel).unwrap(), 1);
+    assert_eq!(batch.rows[0].map_available, Some(true));
+    assert_eq!(batch.rows[1].map_available, None);
+    batch.rows.remove(0);
+    assert_eq!(batch.maps(&db, &remaining, limit, &cancel).unwrap(), 1);
+    assert_eq!(batch.rows[0].map_available, Some(true));
+    assert!(!batch.partial);
 }

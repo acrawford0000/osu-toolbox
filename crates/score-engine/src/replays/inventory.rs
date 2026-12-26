@@ -9,25 +9,23 @@ use rusqlite::Connection;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
 
-const MAX_ROWS: usize = 4096;
-const MAX_COPIES: usize = 8192;
-const MAX_HISTORY: usize = 50_000;
-const RESPONSE_BYTES: usize = 8 << 20;
+mod scan;
+pub use scan::RecordingScan;
 
-/// Bounded local snapshot with one row per exact byte sequence.
+/// A bounded batch. Merge matching keys across batches before paging.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordingInventory {
     /// Verified recordings and their physical locations.
     pub rows: Vec<Recording>,
-    /// A bound was reached or some files failed verification.
+    /// Some files could not be verified.
     pub partial: bool,
-    /// Export directory discovery is running. Poll again before replacing the prior snapshot.
+    /// More discovery or map verification remains, even if this batch is empty.
     pub indexing: bool,
     /// At least one installation is offline, stale or incomplete.
     pub unavailable: bool,
@@ -47,7 +45,7 @@ pub struct Recording {
     pub key: String,
     /// Display metadata. Use a copy ID and key to open a specific file.
     pub attempt: ReplayAttempt,
-    /// All byte-identical occurrences verified during this scan.
+    /// Byte-identical occurrences verified in this batch.
     pub copies: Vec<RecordingCopy>,
     /// Live bytes for this exact revision. Unknown when the map budget ran out.
     pub map_available: Option<bool>,
@@ -79,7 +77,7 @@ pub(crate) struct Grant {
     file: PathBuf,
 }
 
-pub(crate) type RecordingGrants = HashMap<String, HashMap<String, Grant>>;
+pub(crate) type RecordingGrants = HashMap<String, BTreeMap<String, Grant>>;
 
 fn valid_digest(key: &str) -> bool {
     key.len() == 64
@@ -134,72 +132,6 @@ impl Grant {
 }
 
 impl Profile {
-    /// Inventory registered exports and indexed stable and lazer recordings.
-    /// Call [Profile::refresh_replay_search] before an explicit folder refresh.
-    ///
-    /// # Examples
-    /// ```
-    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-    /// let home = tempfile::tempdir()?;
-    /// let profile = score_engine::Profile::open(home.path())?;
-    /// let page = profile.recording_inventory(&false.into())?;
-    /// assert!(page.rows.is_empty());
-    /// # Ok(()) }
-    /// ```
-    ///
-    /// # Errors
-    /// Returns an error for invalid grants, unreadable local stores or cancellation.
-    pub fn recording_inventory(&self, cancel: &AtomicBool) -> Result<RecordingInventory, Error> {
-        check_cancel(cancel)?;
-        self.check_folders()?;
-        let mut reader = self.music_reader()?;
-        let db = reader.transaction().map_err(sql)?;
-        let sources = sources::list(&db)?;
-        let exports = self.replay_exports(&sources)?;
-        let (favorites, revision) = favorites::read(self)?;
-        let snapshot = RecordingInventory {
-            rows: Vec::new(),
-            partial: exports.incomplete,
-            indexing: exports.indexing,
-            unavailable: exports.unavailable,
-            unavailable_installations: exports
-                .offline
-                .iter()
-                .map(|&index| label(&sources[index], index))
-                .collect(),
-            revision,
-            favorite_count: favorites.len(),
-        };
-        if snapshot.indexing {
-            return Ok(snapshot);
-        }
-        let mut scan = Scan {
-            sources: &sources,
-            cancel,
-            budget: ReadBudget {
-                bytes: 512 << 20,
-                checks: MAX_COPIES * 2,
-            },
-            remaining: RESPONSE_BYTES,
-            seen: HashSet::new(),
-            groups: HashMap::new(),
-            grants: HashMap::new(),
-            snapshot,
-        };
-        let lazer = crate::calculators::selected(&db) == "lazer";
-        scan.exports(&db, &exports.rows, lazer)?;
-        scan.history(&db, lazer)?;
-        scan.snapshot
-            .maps(&self.read_published(false)?, &favorites, 256 << 20, cancel)?;
-        check_cancel(cancel)?;
-        self.check_folders()?;
-        if self.sources()? != sources {
-            return Err(Error::Busy);
-        }
-        *self.recording_grants.lock().map_err(|_| Error::Busy)? = scan.grants;
-        Ok(scan.snapshot)
-    }
-
     /// Recheck the installation grant and content of just the selected occurrence.
     /// Missing, replaced and revoked copies return `None` even if a sibling survives.
     ///
@@ -222,15 +154,17 @@ impl Profile {
 
     fn has_recording(&self, key: &str) -> Result<bool, Error> {
         let sources = self.sources()?;
+        let mut budget = ReadBudget::default();
         let copies: Vec<_> = self
             .recording_grants
             .lock()
             .map_err(|_| Error::Busy)?
             .get(key)
             .into_iter()
-            .flat_map(|group| group.values().cloned())
+            .flat_map(|group| group.values())
+            .take(budget.checks)
+            .cloned()
             .collect();
-        let mut budget = ReadBudget::default();
         for copy in copies {
             if budget.exhausted() {
                 break;
@@ -250,227 +184,6 @@ fn check_cancel(cancel: &AtomicBool) -> Result<(), Error> {
     Ok(())
 }
 
-struct Scan<'a> {
-    sources: &'a [GameSource],
-    cancel: &'a AtomicBool,
-    budget: ReadBudget,
-    remaining: usize,
-    seen: HashSet<PathBuf>,
-    groups: HashMap<String, usize>,
-    grants: RecordingGrants,
-    snapshot: RecordingInventory,
-}
-
-impl Scan<'_> {
-    fn full(&mut self) -> Result<bool, Error> {
-        check_cancel(self.cancel)?;
-        let full = self.snapshot.rows.len() == MAX_ROWS
-            || self.seen.len() == MAX_COPIES
-            || self.remaining == 0
-            || self.budget.exhausted();
-        self.snapshot.partial |= full;
-        Ok(full)
-    }
-
-    fn exports(
-        &mut self,
-        db: &Connection,
-        rows: &[loose::Export],
-        lazer: bool,
-    ) -> Result<(), Error> {
-        for export in rows {
-            if self.full()? {
-                break;
-            }
-            let Some(index) = self.sources.iter().position(|s| {
-                s.kind == export.attempt.source
-                    && Path::new(&s.root) == export.root
-                    && s.available()
-            }) else {
-                self.snapshot.unavailable = true;
-                continue;
-            };
-            let Some((path, bytes)) = export.open_verified(&mut self.budget) else {
-                self.snapshot.partial = true;
-                continue;
-            };
-            self.record(index, path, &bytes, "exports", || {
-                search::project_export(db, &export.attempt, lazer)
-            })?;
-        }
-        Ok(())
-    }
-
-    fn history(&mut self, db: &Connection, lazer: bool) -> Result<(), Error> {
-        let mut active = Vec::new();
-        for (index, source) in self.sources.iter().enumerate() {
-            check_cancel(self.cancel)?;
-            if search::stale_source(db, source) {
-                self.snapshot.unavailable = true;
-                let name = label(source, index);
-                if !self.snapshot.unavailable_installations.contains(&name) {
-                    self.snapshot.unavailable_installations.push(name);
-                }
-            }
-            if source.available() {
-                active.push((index, source));
-            }
-        }
-        if active.is_empty() || self.full()? {
-            return Ok(());
-        }
-        // Include aliases. Two clients can have different frame payloads for
-        // the same play and one history entry can exist on several installs.
-        let have_locations: bool = db.query_row(
-            "SELECT count(*)=2 FROM sqlite_schema WHERE type='table' AND name IN ('replay_files','replay_locations')",
-            [], |row| row.get(0)
-        ).map_err(sql)?;
-        let mut statement = db.prepare(
-            "SELECT data FROM scores ORDER BY json_extract(data,'$.date') COLLATE BINARY DESC,id LIMIT ?1"
-        ).map_err(sql)?;
-        let mut rows = statement.query([MAX_HISTORY as i64 + 1]).map_err(sql)?;
-        let mut probes = MAX_HISTORY;
-        let mut records = 0;
-        while let Some(row) = rows.next().map_err(sql)? {
-            if self.full()? || probes == 0 || records == MAX_HISTORY {
-                self.snapshot.partial = true;
-                break;
-            }
-            records += 1;
-            let mut score: Score = serde_json::from_str(
-                row.get_ref(0)
-                    .map_err(sql)?
-                    .as_str()
-                    .map_err(|_| Error::Operation("Invalid score history".into()))?,
-            )
-            .map_err(|_| Error::Operation("Invalid score history".into()))?;
-            if score.source == "lazer" && !have_locations {
-                self.snapshot.unavailable = true;
-                continue;
-            }
-            if score.map_hash.len() == 64 {
-                Profile::project_revisions(db, std::slice::from_mut(&mut score))?;
-            }
-            if score.mode > 3 || osu_source::revision_md5(&score.map_hash).is_none() {
-                continue;
-            }
-            for &(index, source) in active.iter().filter(|(_, s)| s.kind == score.source) {
-                if probes == 0 {
-                    self.snapshot.partial = true;
-                    return Ok(());
-                }
-                probes -= 1;
-                for file in installed_files(db, &score, source).map_err(sql)? {
-                    if self.full()? {
-                        return Ok(());
-                    }
-                    if self.seen.contains(&file) {
-                        continue;
-                    }
-                    let Ok(bytes) = self.budget.read(&file) else {
-                        self.snapshot.partial = true;
-                        continue;
-                    };
-                    if osu_replay::sections(&bytes).is_ok_and(|s| {
-                        s.frames.len() >= 13 && search::matches_header(s.header, &score)
-                    }) {
-                        self.record(index, file, &bytes, "history", || {
-                            ReplayAttempt::from_score(db, score.clone(), lazer)
-                        })?;
-                    } else {
-                        self.snapshot.partial = true;
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn record(
-        &mut self,
-        index: usize,
-        path: PathBuf,
-        bytes: &[u8],
-        origin: &'static str,
-        attempt: impl FnOnce() -> Result<ReplayAttempt, Error>,
-    ) -> Result<(), Error> {
-        let source = &self.sources[index];
-        let installation = source.id();
-        let mut hasher = Sha256::new();
-        hasher.update(installation.as_bytes());
-        hasher.update(path.as_os_str().as_encoded_bytes());
-        let id = format!("{:x}", hasher.finalize());
-        let key = digest(bytes);
-        let copy = RecordingCopy {
-            id: id.clone(),
-            source: source.kind.clone(),
-            installation: label(source, index),
-            origin,
-            filename: path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .map(str::to_owned),
-        };
-        let size = serde_json::to_vec(&copy)
-            .map_err(|_| Error::Unmanaged)?
-            .len();
-        if let Some(&row) = self.groups.get(&key) {
-            // Digest equality only nominates candidates. Reopen an authorized
-            // representative to compare full payloads without keeping them all in RAM.
-            let same = self.grants[&key]
-                .values()
-                .filter_map(|grant| grant.path(self.sources))
-                .find_map(|path| self.budget.read(&path).ok())
-                .is_some_and(|other| other == bytes);
-            if !same {
-                self.snapshot.partial = true;
-                return Ok(());
-            }
-            if !self.reserve(size + 1) {
-                return Ok(());
-            }
-            self.snapshot.rows[row].copies.push(copy);
-        } else {
-            let recording = Recording {
-                key: key.clone(),
-                attempt: attempt()?,
-                copies: vec![copy],
-                map_available: None,
-                map_installation: None,
-                favorite: false,
-            };
-            let size = serde_json::to_vec(&recording)
-                .map_err(|_| Error::Unmanaged)?
-                .len();
-            if !self.reserve(size + 1) {
-                return Ok(());
-            }
-            self.groups.insert(key.clone(), self.snapshot.rows.len());
-            self.snapshot.rows.push(recording);
-        }
-        self.seen.insert(path.clone());
-        self.grants.entry(key).or_default().insert(
-            id,
-            Grant {
-                installation,
-                file: path,
-            },
-        );
-        Ok(())
-    }
-
-    fn reserve(&mut self, size: usize) -> bool {
-        if let Some(left) = self.remaining.checked_sub(size) {
-            self.remaining = left;
-            true
-        } else {
-            self.snapshot.partial = true;
-            self.remaining = 0;
-            false
-        }
-    }
-}
-
 impl RecordingInventory {
     fn maps(
         &mut self,
@@ -478,7 +191,7 @@ impl RecordingInventory {
         favorites: &HashSet<String>,
         mut remaining: u64,
         cancel: &AtomicBool,
-    ) -> Result<(), Error> {
+    ) -> Result<usize, Error> {
         let mut maps: HashMap<&str, (bool, Option<String>)> = HashMap::new();
         let roots = maps::media_roots(db)?;
         let owners = map_labels(&sources::list(db)?);
@@ -487,7 +200,7 @@ impl RecordingInventory {
                 "SELECT DISTINCT root FROM beatmap_files WHERE hash=?1 AND present=1 LIMIT 2",
             )
             .map_err(sql)?;
-        for row in &mut self.rows {
+        for (i, row) in self.rows.iter_mut().enumerate() {
             check_cancel(cancel)?;
             row.favorite = favorites.contains(&row.key);
             row.map_available = None;
@@ -515,14 +228,17 @@ impl RecordingInventory {
                         }
                         maps.insert(hash, (bytes.is_some(), row.map_installation.clone()));
                     }
+                    Err(_) if remaining == 0 && i > 0 => return Ok(i),
                     Err(_) if remaining == 0 => self.partial = true,
                     Err(error) => return Err(error.into()),
                 }
+            } else if i > 0 {
+                return Ok(i);
             } else {
                 self.partial = true;
             }
         }
-        Ok(())
+        Ok(self.rows.len())
     }
 }
 

@@ -29,6 +29,7 @@ export interface Inventory {
   rows: Recording[];
   partial: boolean;
   indexing: boolean;
+  next?: string | null;
   unavailable: boolean;
   unavailableInstallations: string[];
   revision: string;
@@ -36,7 +37,7 @@ export interface Inventory {
 }
 export interface Manager {
   cover?(hash: string): Promise<ArrayBuffer>;
-  scan(refresh?: boolean): Promise<Inventory>;
+  scan(refresh?: boolean, cursor?: string): Promise<Inventory>;
   cancel(): Promise<void>;
   favorite(key: string, value: boolean, revision: string): Promise<string>;
 }

@@ -49,7 +49,7 @@ mod services;
 pub use osu_scores::{Calculator, Client};
 pub use replay_actions::Destination;
 pub use replays::{
-    LocalReplays, Recording, RecordingCopy, RecordingInventory, ReplayAttempt, ReplayNameLink,
-    ReplayOrder, ReplayPlayer, ReplayScope, ReplaySearchPage, ReplaySort,
+    LocalReplays, Recording, RecordingCopy, RecordingInventory, RecordingScan, ReplayAttempt,
+    ReplayNameLink, ReplayOrder, ReplayPlayer, ReplayScope, ReplaySearchPage, ReplaySort,
 };
 pub use services::{Recovery, Service};
