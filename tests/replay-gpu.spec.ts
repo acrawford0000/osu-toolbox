@@ -14,6 +14,7 @@ declare const ReplayGPU: Renderer;
 declare const probe: {
   adapter: 'enabled' | 'software' | 'disabled';
   gl?: WebGL2RenderingContext;
+  view: (mode: number, colour: string) => PaintView;
   contexts: number;
   draws: number;
   reads: number;
@@ -67,67 +68,13 @@ test.beforeEach(async ({ page }) => {
       await image.decode();
       return image;
     }
-    Object.assign(window, {
-      probe: {
-        adapter: 'enabled',
-        contexts: 0,
-        draws: 0,
-        reads: 0,
-        image: await texture(128),
-        large: await texture(768),
-      },
-    });
-    const create = OffscreenCanvas.prototype.getContext;
-    Reflect.set(
-      OffscreenCanvas.prototype,
-      'getContext',
-      function (this: OffscreenCanvas, kind: string, options: WebGLContextAttributes) {
-        if (kind !== 'webgl2') return Reflect.apply(create, this, [kind, options]);
-        probe.contexts++;
-        if (probe.adapter === 'disabled') return null;
-        const gl = Reflect.apply(create, this, [
-          kind,
-          { ...options, failIfMajorPerformanceCaveat: false },
-        ]) as WebGL2RenderingContext;
-        const info = gl.getExtension('WEBGL_debug_renderer_info');
-        const get = gl.getParameter.bind(gl);
-        gl.getParameter = (p) =>
-          p === (info?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)
-            ? probe.adapter === 'software'
-              ? 'ANGLE SwiftShader'
-              : 'Test adapter'
-            : get(p);
-        probe.gl = gl;
-        return gl;
-      },
-    );
-    function count(target: object, method: string, counter: 'reads' | 'draws') {
-      const original = Reflect.get(target, method);
-      Reflect.set(target, method, function (this: object, ...args: unknown[]) {
-        probe[counter]++;
-        return Reflect.apply(original, this, args);
-      });
-    }
-    count(CanvasRenderingContext2D.prototype, 'getImageData', 'reads');
-    count(OffscreenCanvasRenderingContext2D.prototype, 'getImageData', 'reads');
-    count(WebGL2RenderingContext.prototype, 'readPixels', 'reads');
-    count(WebGL2RenderingContext.prototype, 'drawArrays', 'draws');
-    count(WebGL2RenderingContext.prototype, 'drawArraysInstanced', 'draws');
-  });
-});
-
-test('one context prepares all four modes and reuses independent slider layers across panels', async ({
-  page,
-}) => {
-  const result = await page.evaluate(() => {
-    const { paint, replayAcceleration, setReplayAcceleration, readLegacy } = ReplayGPU;
     function view(mode: number, colour: string): PaintView {
       const skin = {
         name: 'Test',
         sounds: {},
         colors: [colour],
         flat: false,
-        legacy: readLegacy(''),
+        legacy: ReplayGPU.readLegacy(''),
         images: {
           hitcircle: probe.image,
           taikohitcircle: probe.image,
@@ -200,6 +147,62 @@ test('one context prepares all four modes and reuses independent slider layers a
         trails: false,
       };
     }
+    Object.assign(window, {
+      probe: {
+        view,
+        adapter: 'enabled',
+        contexts: 0,
+        draws: 0,
+        reads: 0,
+        image: await texture(128),
+        large: await texture(768),
+      },
+    });
+    const create = OffscreenCanvas.prototype.getContext;
+    Reflect.set(
+      OffscreenCanvas.prototype,
+      'getContext',
+      function (this: OffscreenCanvas, kind: string, options: WebGLContextAttributes) {
+        if (kind !== 'webgl2') return Reflect.apply(create, this, [kind, options]);
+        probe.contexts++;
+        if (probe.adapter === 'disabled') return null;
+        const gl = Reflect.apply(create, this, [
+          kind,
+          { ...options, failIfMajorPerformanceCaveat: false },
+        ]) as WebGL2RenderingContext;
+        const info = gl.getExtension('WEBGL_debug_renderer_info');
+        const get = gl.getParameter.bind(gl);
+        gl.getParameter = (p) =>
+          p === (info?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)
+            ? probe.adapter === 'software'
+              ? 'ANGLE SwiftShader'
+              : 'Test adapter'
+            : get(p);
+        probe.gl = gl;
+        return gl;
+      },
+    );
+    function count(target: object, method: string, counter: 'reads' | 'draws') {
+      const original = Reflect.get(target, method);
+      Reflect.set(target, method, function (this: object, ...args: unknown[]) {
+        probe[counter]++;
+        return Reflect.apply(original, this, args);
+      });
+    }
+    count(CanvasRenderingContext2D.prototype, 'getImageData', 'reads');
+    count(OffscreenCanvasRenderingContext2D.prototype, 'getImageData', 'reads');
+    count(WebGL2RenderingContext.prototype, 'readPixels', 'reads');
+    count(WebGL2RenderingContext.prototype, 'drawArrays', 'draws');
+    count(WebGL2RenderingContext.prototype, 'drawArraysInstanced', 'draws');
+  });
+});
+
+test('one context prepares all four modes and reuses independent slider layers across panels', async ({
+  page,
+}) => {
+  const result = await page.evaluate(() => {
+    const { paint, replayAcceleration, setReplayAcceleration } = ReplayGPU;
+    const { view } = probe;
     const a = view(0, '#aa4590');
     const b: PaintView = {
       ...a,
@@ -434,4 +437,126 @@ test('the layer cache closes cold variants at both bounds without evicting a sha
     return { count, pixels: [red.width, green.width, yellow.width, large.width] };
   });
   expect(result).toEqual({ count: [4, 0, 4, 4], pixels: [4, 0, 0, 12] });
+});
+for (const [count, dx, dy] of [
+  [67, 58, 12],
+  [48, 194, 102],
+  [100, 58, 12],
+] as const) {
+  test('dense sliders keep the hot set across draws · ' + count + ' tracks', async ({ page }) => {
+    const builds = await page.evaluate(
+      ({ count, dx, dy }) => {
+        const { paint, replayAcceleration } = ReplayGPU;
+        const scene = probe.view(0, '#999999');
+        const base = scene.map.objects[0]!;
+        // Each track is a unique shape. The second case needs 9.4 million
+        // pixels even though there are fewer than 64 entries.
+        scene.map.objects = Array.from({ length: count }, (_, i) => ({
+          ...base,
+          x: 50 + i,
+          path: [
+            [50 + i, 100],
+            [50 + i + dx, 100 + dy],
+          ],
+        }));
+        const ctx = document.createElement('canvas').getContext('2d')!;
+        const changes = [];
+        for (let n = 0; n < 4; n++) {
+          const before = replayAcceleration().tracks;
+          paint(ctx, { ...scene, time: scene.time + n * 7 });
+          changes.push(replayAcceleration().tracks - before);
+        }
+        return changes;
+      },
+      { count, dx, dy },
+    );
+    const spill = Math.max(0, count - 96);
+    expect(builds).toEqual([count, spill, spill, spill]);
+  });
+}
+
+test('synchronous grid tiles share one cache frame across all canvases', async ({ page }) => {
+  const builds = await page.evaluate(() => {
+    const { paint, replayAcceleration } = ReplayGPU;
+    const tiles = [0, 1, 2].map((tile) => {
+      const view = probe.view(0, '#999999');
+      const base = view.map.objects[0]!;
+      view.map.objects = Array.from({ length: 23 }, (_, i) => ({
+        ...base,
+        x: 100 + tile * 23 + i,
+        path: [
+          [100, 100],
+          [150, 105],
+        ],
+      }));
+      return { view, ctx: document.createElement('canvas').getContext('2d')! };
+    });
+    return Array.from({ length: 3 }, () => {
+      const batch = {};
+      for (const { ctx, view } of tiles) paint(ctx, view, batch);
+      return replayAcceleration().tracks;
+    });
+  });
+  expect(builds).toEqual([69, 69, 69]);
+});
+
+test('preload one upcoming slider per warm paint without showing it or crossing a seek', async ({
+  page,
+}) => {
+  const result = await page.evaluate(() => {
+    const { paint, replayAcceleration } = ReplayGPU;
+    const scene = probe.view(0, '#999999');
+    const base = scene.map.objects[0]!;
+    scene.map.objects = [1500, 1600, 3100].map((time, index) => ({
+      ...base,
+      time,
+      end: time + 900,
+      x: 100 + index * 30,
+    }));
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    const frames = [];
+    const visible = [];
+    // AR 6 shows objects 1050 ms early. No upcoming body should appear
+    // while warming the 300 ms lookahead.
+    for (const time of [0, 320, 321, 330, 650, 1900, 320]) {
+      ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+      paint(ctx, { ...scene, time });
+      frames.push(replayAcceleration().tracks);
+      // The playback cursor is outside this region of the playfield.
+      visible.push(ctx.getImageData(100, 36, 100, 80).data.some((value) => value !== 0));
+    }
+    return { frames, visible };
+  });
+  expect(result.frames).toEqual([0, 1, 2, 2, 2, 3, 3]);
+  expect(result.visible).toEqual([false, false, false, false, true, true, false]);
+});
+
+test('burst capacity protects visible layers and returns to normal after a quiet frame', async ({
+  page,
+}) => {
+  const result = await page.evaluate(() => {
+    const layers = new ReplayGPU.LayerCache<{ layer: ImageBitmap }>(2, 8, {
+      entries: 4,
+      pixels: 12,
+    });
+    function insert(key: string) {
+      const canvas = new OffscreenCanvas(4, 1);
+      canvas.getContext('2d')!.fillRect(0, 0, 4, 1);
+      const bitmap = canvas.transferToImageBitmap();
+      layers.set(key, { layer: bitmap });
+      return bitmap;
+    }
+    layers.beginFrame();
+    const a = insert('a'),
+      b = insert('b');
+    layers.beginFrame();
+    const c = insert('c');
+    const refused = !layers.reserve(4);
+    const active = [a.width, b.width, c.width];
+    layers.get('b');
+    layers.beginFrame();
+    const quiet = [a.width, b.width, c.width];
+    return { refused, active, quiet };
+  });
+  expect(result).toEqual({ refused: true, active: [4, 4, 4], quiet: [0, 4, 4] });
 });

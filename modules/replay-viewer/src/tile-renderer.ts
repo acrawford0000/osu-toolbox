@@ -65,6 +65,17 @@ async function artwork(skin: Skin, flag: string, cancelled: () => boolean) {
   }
 }
 
+// Synchronous tiles share a cache. Keep all their tracks hot for the next
+// grid update, even when the first and last tiles use different artwork.
+let batch: object | undefined;
+function paintFallback(ctx: CanvasRenderingContext2D, view: PaintView) {
+  if (!batch) {
+    batch = {};
+    queueMicrotask(() => (batch = undefined));
+  }
+  paint(ctx, view, batch);
+}
+
 // The surface remains owned by the window. A failed worker can be replaced by
 // synchronous paint without replacing the canvas, its focus or resize observer.
 export class TileRenderer {
@@ -85,7 +96,7 @@ export class TileRenderer {
       typeof OffscreenCanvas === 'undefined' ||
       typeof createImageBitmap === 'undefined'
     ) {
-      paint(this.ctx, view);
+      paintFallback(this.ctx, view);
       done();
       return;
     }
@@ -219,7 +230,7 @@ export class TileRenderer {
     this.stop();
     this.disabled = true;
     if (frame) {
-      paint(this.ctx, frame.view);
+      paintFallback(this.ctx, frame.view);
       frame.done();
     }
   }

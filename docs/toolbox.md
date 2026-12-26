@@ -1,6 +1,6 @@
 # Toolbox Home
 
-Use the scroll wheel over the app list or the Up and Down keys to browse. Select a row to see the app, then press Enter or choose Open. The arrow on a row opens that app directly. Select the screenshot to enlarge it. Press / to search by name or task and Escape to clear the search. The star beside Open adds or removes a favorite.
+In the carousel, use the scroll wheel over the app list or the Up and Down keys to browse. Left moves up one app and Right moves down one. In the search field, Left and Right move the text cursor. Select a row to see the app, then press Enter or choose Open. The arrow on a row opens that app directly. Select the screenshot to enlarge it. Press / to search by name or task and Escape to clear the search. The star beside Open adds or removes a favorite.
 
 The carousel is the default. Under **Global Settings → Home layout** choose one of the following.
 

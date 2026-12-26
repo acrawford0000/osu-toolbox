@@ -108,9 +108,11 @@
       target === search ||
       target.id === reelId;
     if (!browsing) return;
-    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    const previous = event.key === 'ArrowUp' || (target !== search && event.key === 'ArrowLeft');
+    const next = event.key === 'ArrowDown' || (target !== search && event.key === 'ArrowRight');
+    if (previous || next) {
       event.preventDefault();
-      void select(index + (event.key === 'ArrowUp' ? -1 : 1), target !== search);
+      void select(index + (previous ? -1 : 1), target !== search);
     } else if (event.key === 'Enter' && !target.closest('a')) {
       event.preventDefault();
       location.hash = active.href;

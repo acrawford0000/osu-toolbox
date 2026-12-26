@@ -61,6 +61,10 @@ test('Home · keyboard, search, favorites and selection survive an app visit', a
   await button(page, 'Show all apps').click();
   await expect(query).toBeFocused();
   await query.fill('chart');
+  await query.press('ArrowLeft');
+  expect(await query.evaluate((el: HTMLInputElement) => el.selectionStart)).toBe(4);
+  await query.press('ArrowRight');
+  expect(await query.evaluate((el: HTMLInputElement) => el.selectionStart)).toBe(5);
   await button(page, 'Add to favorites').click();
   await query.press('Enter');
   await link(page, 'Back to Toolbox').click();
@@ -69,6 +73,10 @@ test('Home · keyboard, search, favorites and selection survive an app visit', a
   await page.keyboard.press('Escape');
   await expect(query).toHaveValue('');
   await page.keyboard.press('ArrowDown');
+  await expect(button(page, 'Preview Beatmap Auditor')).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(button(page, 'Preview osu! Chart')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
   await expect(button(page, 'Preview Beatmap Auditor')).toBeFocused();
   await page.reload();
   await button(page, 'Favorites').click();

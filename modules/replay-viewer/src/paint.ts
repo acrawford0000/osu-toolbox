@@ -7,7 +7,7 @@ import { simulatedHealth } from './health.ts';
 import { skinJudgements, skinLayer } from './skin-hud.ts';
 import { finite, playbackHud } from './skin-layout.ts';
 import { animated, skinImage } from './skin.ts';
-import { importedSprite, isArgon } from './standard-art.ts';
+import { beginTrackFrame, importedSprite, isArgon } from './standard-art.ts';
 import { avoidsFruit, catchIndex, catchObjects, catchWidth, caught } from './catch.ts';
 import { before, timingAt } from './drum.ts';
 import { modText } from './review.ts';
@@ -399,9 +399,10 @@ export function hasPlaybackHud(skin: Skin, mode: number): boolean {
 
 /** Draw a complete transparent frame in the 512 × 384 gameplay coordinate system.
  * Canvas dimensions are physical pixels. The host owns the background. */
-export function paint(ctx: CanvasRenderingContext2D, view: PaintView): void {
+export function paint(ctx: CanvasRenderingContext2D, view: PaintView, batch?: object): void {
   const { width, height } = ctx.canvas;
   if (!width || !height) return;
+  beginTrackFrame(batch);
   if (view.stack && view.stack.length > 1) {
     const h = height / view.stack.length;
     const unit = clamp(Math.min(width / 850, h / 110), 0.8, 2);

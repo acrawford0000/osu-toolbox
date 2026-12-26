@@ -28,7 +28,7 @@ Keep the approved inspector and linked-window layouts. The comparison roster cov
 
 ## Dense slider rendering
 
-Mayday [2B] at 226959 ms exposed repeated eviction of cloned slider bodies across grid tiles. Short paths use exact geometry and visual variants for layer reuse. Separate grid tiles use bounded worker queues, one shared clock and transferable frames. Verify with the renderer, GPU and session specs in both hosts. For performance comparisons count completed draws, include cold startup separately and record the skin, graphics backend, dimensions and per-tile mix. Native WebView2 performance with personal skins remains to be verified.
+Mayday [2B] at 226959 ms exposed repeated eviction of cloned slider bodies across grid tiles. Short paths use exact geometry and visual variants for layer reuse. Separate grid tiles use bounded worker queues, one shared clock and transferable frames. At 230662 ms and 239950 ms, check both the layer count and pixel budget. Keep the visible set across frames within the 96-layer and 12-million-pixel burst limits. Preload at most one upcoming track per warm draw without displaying it early. Synchronous fallback tiles share a frame. Verify with the renderer, GPU and session specs in both hosts. For performance comparisons count completed draws, include cold startup separately and record the skin, graphics backend, dimensions and per-tile mix. Native WebView2 performance with personal skins remains to be verified.
 
 ## Live replay counters
 

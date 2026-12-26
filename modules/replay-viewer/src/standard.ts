@@ -3,7 +3,14 @@ import { analysisFor, type Outcome } from './review.ts';
 import { classicSlider } from './windows.ts';
 import { clamp, tail } from './playfield.ts';
 import { animated, skinImage } from './skin.ts';
-import { argonBall, argonCircle, importedSprite, importedTrack, isArgon } from './standard-art.ts';
+import {
+  argonBall,
+  argonCircle,
+  importedSprite,
+  importedTrack,
+  isArgon,
+  preloadTrack,
+} from './standard-art.ts';
 import {
   arc,
   at,
@@ -513,4 +520,5 @@ export function standard(s: Scene) {
     if (event) judgement(s, o, i, event, atTail, other && event.result === 0 ? 0 : undefined);
     if (b?.result === 0) judgement({ ...s, time: time + (s.secondOffset ?? 0) }, o, i, b, tailB, 1);
   }
+  preloadTrack(s);
 }

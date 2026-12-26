@@ -1,4 +1,4 @@
-import { arc, fill, legacySprite, stroke, type Context, type Scene } from './brush.ts';
+import { arc, comboColor, fill, legacySprite, stroke, type Context, type Scene } from './brush.ts';
 import type { HitObject, Skin } from './model.ts';
 import { animated } from './skin.ts';
 import { drawingSurface, gpuTrack, LayerCache, type PreparedLayer } from './gpu.ts';
@@ -145,7 +145,38 @@ type Track = {
   height: number;
   layer: PreparedLayer;
 };
-const tracks = new LayerCache<Track>(64, 8_000_000);
+// Separate render workers own separate caches. Limit each to at most
+// 12 million retained pixels (about 46 MiB RGBA), even on pathological maps.
+const tracks = new LayerCache<Track>(64, 8_000_000, { entries: 96, pixels: 12_000_000 });
+let prepared = false;
+let lastBatch: object | undefined;
+export function beginTrackFrame(batch?: object) {
+  if (batch && lastBatch === batch) return;
+  lastBatch = batch;
+  tracks.beginFrame();
+  prepared = false;
+}
+
+// Speculate only on a warm frame. Look at the next few starts, without
+// extending the visible-object query or keeping jobs alive across seeks.
+export function preloadTrack(s: Scene) {
+  if (prepared || !(s.skin.images.hitcircle || isArgon(s.skin))) return;
+  const objects = s.map.objects;
+  const horizon = s.time + s.field.preempt;
+  let lo = 0,
+    hi = objects.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (objects[mid]!.time < horizon) lo = mid + 1;
+    else hi = mid;
+  }
+  for (let i = lo; i < Math.min(lo + 8, objects.length) && !prepared; i++) {
+    const o = objects[i]!;
+    if (o.time > horizon + 300) break;
+    if (o.kind === 'slider') importedTrack(s, o, i, s.patternColor ?? comboColor(s, i), true);
+  }
+}
+
 // Grid messages clone map objects. Key short paths by exact coordinates so
 // identical copies share a layer without merging their alpha or draw order.
 // Keep large paths identity-keyed to bound retained key strings.
@@ -162,7 +193,7 @@ function shape(o: HitObject) {
 
 // Precompose the shadow, border and translucent track. Compositing each band
 // over the live playfield would leak opaque border colour through the fill.
-export function importedTrack(s: Scene, o: HitObject, i: number, accent: string) {
+export function importedTrack(s: Scene, o: HitObject, i: number, accent: string, preload = false) {
   const r = s.field.radius;
   const body = s.skin.legacy?.sliderTrack ?? accent;
   const edge = s.skin.legacy?.sliderBorder ?? '#ffffff';
@@ -177,7 +208,9 @@ export function importedTrack(s: Scene, o: HitObject, i: number, accent: string)
     [r, x, y, +s.field.flipX, +s.field.flipY, border, body, base, path].join('/'),
   );
   let cached = tracks.get(key);
+  let retained = true;
   if (!cached) {
+    prepared = true;
     const points = o.path.map(([a, b]) => [s.field.x(a, i), s.field.y(b, i)] as const);
     let left = x,
       right = x,
@@ -200,6 +233,7 @@ export function importedTrack(s: Scene, o: HitObject, i: number, accent: string)
     if (resolution < 0.25) return false;
     const pixelWidth = Math.ceil(width * resolution);
     const pixelHeight = Math.ceil(height * resolution);
+    if (preload && !tracks.reserve(pixelWidth * pixelHeight)) return false;
     const startX = left - pad,
       startY = top - pad;
     const opacity = argon ? (base === 'argon-pro' ? 0.92 : 0.98) : 0;
@@ -260,8 +294,11 @@ export function importedTrack(s: Scene, o: HitObject, i: number, accent: string)
       layer = canvas;
     }
     cached = { x: startX, y: startY, width, height, layer };
-    tracks.set(key, cached);
+    retained = tracks.set(key, cached);
   }
-  s.ctx.drawImage(cached.layer, cached.x, cached.y, cached.width, cached.height);
+  // Above the hard limit draw the uncached overflow once. A transient
+  // bitmap must stay valid until drawImage has consumed it.
+  if (!preload) s.ctx.drawImage(cached.layer, cached.x, cached.y, cached.width, cached.height);
+  if (!retained && 'close' in cached.layer) cached.layer.close();
   return true;
 }

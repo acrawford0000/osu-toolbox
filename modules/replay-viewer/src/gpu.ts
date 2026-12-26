@@ -35,19 +35,26 @@ export class LayerCache<T extends { layer: PreparedLayer }> {
   private revision = generation;
   private ids = new WeakMap<object, number>();
   private nextId = 0;
-  private entries = new Map<string, T>();
+  private entries = new Map<string, { value: T; frame: number }>();
+  private frame = 0;
   private pixels = 0;
   private readonly maxEntries: number;
   private readonly maxPixels: number;
 
-  constructor(maxEntries: number, maxPixels: number) {
+  private readonly burst?: { entries: number; pixels: number };
+
+  constructor(maxEntries: number, maxPixels: number, burst?: { entries: number; pixels: number }) {
+    this.burst = burst;
     this.maxEntries = maxEntries;
     this.maxPixels = maxPixels;
   }
 
   key(source: object, variant: string) {
     if (this.revision !== generation) {
-      for (const { layer } of this.entries.values()) if ('close' in layer) layer.close();
+      for (const {
+        value: { layer },
+      } of this.entries.values())
+        if ('close' in layer) layer.close();
       this.entries.clear();
       this.pixels = 0;
       this.revision = generation;
@@ -57,24 +64,60 @@ export class LayerCache<T extends { layer: PreparedLayer }> {
     return id + '/' + variant;
   }
 
+  // One paint can include multiple panels. Protect the previous paint too:
+  // the newest slider is often drawn before any of the old ones are touched.
+  beginFrame() {
+    this.frame++;
+    this.trim(0, 0);
+  }
+
   get(key: string) {
     const cached = this.entries.get(key);
     if (cached) {
+      cached.frame = this.frame;
       this.entries.delete(key);
       this.entries.set(key, cached);
     }
-    return cached;
+    return cached?.value;
   }
 
-  set(key: string, value: T) {
-    this.pixels += value.layer.width * value.layer.height;
-    this.entries.set(key, value);
-    while (this.entries.size > this.maxEntries || this.pixels > this.maxPixels) {
-      const [first, { layer }] = this.entries.entries().next().value!;
+  private trim(extraEntries: number, extraPixels: number) {
+    while (
+      this.entries.size + extraEntries > this.maxEntries ||
+      this.pixels + extraPixels > this.maxPixels
+    ) {
+      const oldest = this.entries.entries().next().value;
+      if (!oldest) break;
+      const [
+        first,
+        {
+          value: { layer },
+          frame,
+        },
+      ] = oldest;
+      if (this.burst && frame >= this.frame - 1) break;
       this.pixels -= layer.width * layer.height;
       this.entries.delete(first);
       if ('close' in layer) layer.close();
     }
+  }
+
+  // Reclaim cold entries first. Grow past the ordinary budgets only if
+  // doing so keeps recent artwork alive. Never evict a hot set in a loop.
+  reserve(pixels: number) {
+    this.trim(1, pixels);
+    return (
+      this.entries.size < (this.burst?.entries ?? this.maxEntries) &&
+      this.pixels + pixels <= (this.burst?.pixels ?? this.maxPixels)
+    );
+  }
+
+  set(key: string, value: T) {
+    const pixels = value.layer.width * value.layer.height;
+    if (!this.reserve(pixels)) return false;
+    this.pixels += pixels;
+    this.entries.set(key, { value, frame: this.frame });
+    return true;
   }
 }
 
