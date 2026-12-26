@@ -11,6 +11,12 @@ The carousel is the default. Under **Global Settings → Home layout** choose on
 
 The layout, favorites and shortcuts are stored on this device. If local storage is unavailable, changes apply for the current window. Back to Toolbox restores the launcher without clearing an open app’s session.
 
+## Global Settings
+
+Open **Global Settings → Performance** and select **Show performance overlay**. Use **Customize overlay** to choose metrics and placement. To measure a session, choose a duration, select **Start recording**, use the app and return to Performance to inspect the capture. In Score Explorer, open **Library & settings**.
+
+Performance stays above game folders and updates so adding installations cannot push the checkbox off the first screen. Default player and API connection appear together below. Narrow windows stack these groups in keyboard order. The [settings tests](../tests/global-settings.spec.ts) check visibility before interaction and keyboard toggling in Toolbox, Chart and Score Explorer.
+
 ## Preview assets
 
 The launcher uses offline WebP screenshots of the Toolbox apps with fictional fixtures, including on first use. No user screen, library or account information is captured. System follows the effective light or dark palette. The screenshots do not update with changes to a personal library.

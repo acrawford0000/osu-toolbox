@@ -44,7 +44,7 @@
 </script>
 
 <svelte:window onfocus={() => void session.refreshSources()} />
-<Panel title="Game installations" icon="HardDrive">
+<Panel compact title="Game installations" icon="HardDrive">
   {#snippet action()}
     <Button
       variant="outline"

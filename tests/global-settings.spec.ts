@@ -40,6 +40,12 @@ async function desktop(context: BrowserContext, installed = false) {
           return 11;
         case 'plugin:event|unlisten':
           return;
+        case 'performance_preferences':
+          return null;
+        case 'save_performance_preferences':
+          return;
+        case 'performance_sample':
+          return { hostBytes: 128 * 1048576, hostCpu: 4.2 };
         case 'default_username':
           if (model.failRead) throw Error('Unavailable');
           return model.username;
@@ -174,6 +180,46 @@ async function desktop(context: BrowserContext, installed = false) {
     });
   });
   return model;
+}
+
+for (const [host, url, entry] of [
+  ['Toolbox', toolbox + '#api', ''],
+  ['Chart', chart, 'Settings'],
+  ['Score Explorer', explorer, 'Library & settings'],
+] as const) {
+  test(
+    host + ' shows Performance before scrolling with a configured installation',
+    async ({ context, page }) => {
+      const model = await desktop(context);
+      model.saved = true;
+      for (const [width, height] of [
+        [1280, 720],
+        [1200, 860],
+        [1920, 1080],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        await page.goto(url);
+        if (entry) await button(page, entry).click();
+        await expect(button(page, 'Remove installation 1')).toBeVisible();
+        await expect(page.getByLabel('Default osu! username', { exact: true })).toBeEnabled();
+        const overlay = page.getByRole('checkbox', { name: 'Show performance overlay' });
+        await expect(
+          page.getByRole('heading', { name: 'Performance', exact: true }),
+        ).toBeInViewport({ ratio: 1 });
+        await expect(overlay).toBeInViewport({ ratio: 1 });
+        await expect(page.getByText('Show performance overlay', { exact: true })).toBeInViewport({
+          ratio: 1,
+        });
+        await overlay.press('Space');
+        await expect(overlay).toBeChecked();
+        await expect(overlay).toBeFocused();
+        await page.keyboard.press('Space');
+        await expect(overlay).not.toBeChecked();
+        await page.keyboard.press('Tab');
+        await expect(button(page, 'Customize overlay')).toBeFocused();
+      }
+    },
+  );
 }
 
 test('one installation editor works from Global Settings, Chart and Explorer without loading scores', async ({

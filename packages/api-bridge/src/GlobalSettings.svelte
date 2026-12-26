@@ -50,8 +50,9 @@
   }
 </script>
 
+<PerformanceSettings />
 {#if isTauri()}
-  <Layout kind="grid">
+  <Layout kind="duo">
     <Layout kind="tight">
       <Installations
         {busy}
@@ -76,4 +77,3 @@
   </Layout>
 {/if}
 <ApiSettings {focusUsername} />
-<PerformanceSettings />
