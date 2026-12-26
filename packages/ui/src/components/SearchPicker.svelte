@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { Popover } from 'bits-ui';
   import { matchWords } from '../search';
   import { Button } from './ui/button';
@@ -38,6 +39,14 @@
     if (disabled) return;
     value = next;
     open = false;
+  }
+
+  async function showMore(event: MouseEvent & { currentTarget: HTMLElement }) {
+    const list = event.currentTarget.parentElement;
+    const firstNew = limit;
+    limit += 48;
+    await tick();
+    list?.querySelectorAll<HTMLElement>('[data-choice]')[firstNew]?.focus();
   }
 
   function keys(event: KeyboardEvent & { currentTarget: HTMLElement }) {
@@ -121,6 +130,7 @@
             {#each results.slice(0, limit) as option (option.value)}
               <Button
                 variant="row"
+                class="scroll-my-1.5 focus-visible:outline-offset-1"
                 data-choice
                 aria-pressed={option.value === value}
                 onclick={() => choose(option.value)}
@@ -137,7 +147,7 @@
               </p>
             {/each}
             {#if limit < results.length}
-              <Button variant="ghost" data-choice onclick={() => (limit += 48)}>
+              <Button variant="ghost" data-choice onclick={showMore}>
                 Show more ({results.length - limit} left)
               </Button>
             {/if}

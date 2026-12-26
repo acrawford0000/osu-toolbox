@@ -2,6 +2,8 @@
 
 In the carousel, use the scroll wheel over the app list or the Up and Down keys to browse. Left moves up one app and Right moves down one. In the search field, Left and Right move the text cursor. Select a row to preview the app. Double-click the row, press Enter or choose Open to launch it. The arrow on a row opens that app directly. Select the screenshot to enlarge it. Press / to search by name or task and Escape to clear the search. The star beside Open adds or removes a favorite.
 
+Tab from **A–Z** to the selected app, its Open arrow and then its screenshot. Shift+Tab retraces those steps without changing the selection. Escape closes the enlarged preview and returns focus to the screenshot. When you remove a favorite by keyboard in the Favorites view, focus moves to the remaining selection or back to search if no apps match.
+
 The carousel is the default. Under **Global Settings → Home layout** choose one of the following.
 
 - **Carousel with app previews** shows a screenshot in the current theme. The carousel scrolls the selected app into the center. You can change direction mid-scroll. The screenshot expands as an app opens and shrinks on return. The system reduced-motion preference skips these transitions.

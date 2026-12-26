@@ -103,6 +103,57 @@ test('Home · keyboard, search, favorites and selection survive an app visit', a
   await expect(page.locator('[data-launch-motion]')).toHaveCount(0);
 });
 
+test('Home · Tab and Shift+Tab preserve the app through preview and back', async ({ page }) => {
+  await page.goto(url);
+  const sort = button(page, 'Sort alphabetically');
+  const row = button(page, 'Preview Replay Manager');
+  const open = link(page, 'Open Replay Manager');
+  const zoom = button(page, 'Enlarge Replay Manager preview');
+  await sort.press('Tab');
+  await page.keyboard.press('ArrowDown');
+  await expect(row).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(open).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(zoom).toBeFocused();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused();
+  await expect(dialog).toHaveCSS('animation-name', 'none');
+  await page.keyboard.press('Escape');
+  await expect(zoom).toBeFocused();
+  for (const control of [open, row, sort]) {
+    await page.keyboard.press('Shift+Tab');
+    await expect(control).toBeFocused();
+  }
+  await page.keyboard.press('Tab');
+  await expect(row).toBeFocused();
+  await expect(row).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('Home · focus survives clearing a query and removing the last favorite', async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'osu-toolbox.home.v1',
+      JSON.stringify({ favorites: ['replay-viewer', 'chart'] }),
+    ),
+  );
+  await page.goto(url);
+  const query = page.getByRole('searchbox', { name: 'Find an app or task' });
+  await query.fill('chart');
+  await query.press('Tab');
+  await expect(button(page, 'Clear find an app or task')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(query).toBeFocused();
+  await expect(query).toHaveValue('');
+  await button(page, 'Favorites').press('Enter');
+  await button(page, 'Remove from favorites').press('Space');
+  await expect(button(page, 'Preview osu! Chart')).toBeFocused();
+  await button(page, 'Remove from favorites').press('Space');
+  await expect(button(page, 'Show all apps')).toBeVisible();
+  await expect(query).toBeFocused();
+});
+
 test('Home · wheel and keys scroll the carousel through intermediate positions and settle on the selected row', async ({
   page,
 }) => {
