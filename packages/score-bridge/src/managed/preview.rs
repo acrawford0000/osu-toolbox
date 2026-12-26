@@ -27,6 +27,9 @@ static PREVIEW_LIFECYCLE: Mutex<()> = Mutex::const_new(());
 static MAIN_CLOSED: AtomicBool = AtomicBool::new(false);
 
 fn preview_label(id: &str, session: &str) -> Reply<String> {
+    if id == "scoreboard" && valid_session(session) {
+        return Ok(format!("preview-scoreboard-{session}"));
+    }
     if !valid_session(session)
         || id.starts_with('0')
         || id.bytes().any(|b| !b.is_ascii_digit())
@@ -209,7 +212,7 @@ mod tests {
     fn preview_ids_are_scoped_to_session_and_routes_stay_on_the_app_origin()
     -> Result<(), Box<dyn std::error::Error>> {
         let session = "14688d51-bb77-4985-8caa-c85feb59f6e5";
-        for allowed in ["1", "2", "5", "10"] {
+        for allowed in ["1", "2", "5", "10", "scoreboard"] {
             assert_eq!(
                 preview_label(allowed, session)?,
                 format!("preview-{allowed}-{session}")
@@ -224,6 +227,8 @@ mod tests {
             "100",
             "4294967296",
             "../1",
+            "scoreboard-1",
+            "scoreboard#tools",
             "1#settings",
         ] {
             assert!(preview_label(denied, session).is_err());
@@ -240,6 +245,7 @@ mod tests {
             "14688d51-bb77-4985-8caa-c85feb59f6e5#",
         ] {
             assert!(!valid_session(denied));
+            assert!(preview_label("scoreboard", denied).is_err());
         }
         let fragment = format!("preview-1-{session}");
         for scheme in ["tauri", "http"] {

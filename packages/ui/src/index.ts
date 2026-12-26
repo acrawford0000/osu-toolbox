@@ -88,3 +88,4 @@ export { defaultShortcuts, type HomeApp } from './home';
 export { default as HomeCards } from './components/HomeCards.svelte';
 export { default as AppCarousel } from './components/AppCarousel.svelte';
 export { animateLaunch } from './launch';
+export { default as Scoreboard } from './components/Scoreboard.svelte';

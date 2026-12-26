@@ -1,0 +1,15 @@
+{
+  "name": "@osu-toolbox/module-tournament-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/Program.svelte",
+    "./output": "./src/output.ts"
+  },
+  "dependencies": {
+    "@osu-toolbox/ui": "workspace:*",
+    "svelte": "catalog:",
+    "@osu-toolbox/api-bridge": "workspace:*"
+  }
+}

@@ -376,6 +376,34 @@ importers:
       '@osu-toolbox/module-skin-studio':
         specifier: workspace:*
         version: link:../../../modules/skin-studio
+      '@osu-toolbox/module-tournament-client':
+        specifier: workspace:*
+        version: link:../../../modules/tournament-client
+      '@osu-toolbox/score-bridge':
+        specifier: workspace:*
+        version: link:../../../packages/score-bridge
+      '@osu-toolbox/ui':
+        specifier: workspace:*
+        version: link:../../../packages/ui
+      svelte:
+        specifier: 'catalog:'
+        version: 5.61.0
+    devDependencies:
+      '@tauri-apps/cli':
+        specifier: 2.13.1
+        version: 2.13.1
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.3(@types/node@26.6.12)(jiti@2.7.0)
+
+  apps/desktop/tournament-client:
+    dependencies:
+      '@osu-toolbox/api-bridge':
+        specifier: workspace:*
+        version: link:../../../packages/api-bridge
+      '@osu-toolbox/module-tournament-client':
+        specifier: workspace:*
+        version: link:../../../modules/tournament-client
       '@osu-toolbox/score-bridge':
         specifier: workspace:*
         version: link:../../../packages/score-bridge
@@ -567,6 +595,18 @@ importers:
       '@osu-toolbox/module-replay-viewer':
         specifier: workspace:*
         version: link:../replay-viewer
+      '@osu-toolbox/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      svelte:
+        specifier: 'catalog:'
+        version: 5.61.0
+
+  modules/tournament-client:
+    dependencies:
+      '@osu-toolbox/api-bridge':
+        specifier: workspace:*
+        version: link:../../packages/api-bridge
       '@osu-toolbox/ui':
         specifier: workspace:*
         version: link:../../packages/ui

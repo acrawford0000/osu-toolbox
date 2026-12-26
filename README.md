@@ -21,6 +21,7 @@ Choose a [Home screen layout](docs/toolbox.md) in **Global Settings**. The carou
 | App                                                         | What you can do                                                                                                                             |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Score Explorer](docs/score-explorer.md)                    | Filter plays by player, mode or collection. Find scores worth retrying, compare players and explore your plays on the Score Map.            |
+| [Tournament Client](docs/tournament-client.md)              | Run a best-of match offline and show a linked scoreboard in a separate capture window.                                                      |
 | [Medal Browser](docs/medal-browser.md)                      | Search medal hints, check earned dates and browse saved player progress offline.                                                            |
 | [Score Downloader](docs/score-explorer.md#score-downloader) | Browse Best, Pinned and #1 scores, watch public replays or import compatible plays into a game.                                             |
 | [Replay Manager](docs/replay-manager.md)                    | Find local recordings, verify copies, favorite a play and open it in Replay Viewer.                                                         |

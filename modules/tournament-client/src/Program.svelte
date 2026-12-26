@@ -1,0 +1,581 @@
+<script lang="ts">
+  import { onMount, tick } from 'svelte';
+  import {
+    AppShell,
+    Scoreboard,
+    LabelValue,
+    PageHeader,
+    RailGroup,
+    RailItem,
+    Button,
+    Dialog,
+    Modal,
+    Field,
+    Select,
+    Layout,
+    Panel,
+    Note,
+    Badge,
+    Table,
+    Icon,
+    screenHistory,
+  } from '@osu-toolbox/ui';
+  import GlobalSettings from '@osu-toolbox/api-bridge/global';
+
+  import {
+    blank,
+    fresh,
+    key,
+    layouts,
+    formats,
+    restore,
+    series,
+    snapshot,
+    validNames,
+    winner,
+    score,
+    type Pair,
+    type Side,
+    type Round,
+  } from './match';
+  import { connect } from './link';
+  let {
+    visible = true,
+    backToToolbox,
+    popout,
+  }: {
+    visible?: boolean;
+    backToToolbox?: string;
+    popout?: (id: string, session: string) => Promise<void>;
+  } = $props();
+  let settings = $state(false);
+  screenHistory({
+    active: () => visible,
+    read: () => ({ page: settings ? 'settings' : 'match' }),
+    restore: (s) => (settings = s.page === 'settings'),
+  });
+  async function navigate(next: boolean) {
+    settings = next;
+    await tick();
+    document.getElementById('main')?.focus();
+    window.scrollTo(0, 0);
+  }
+  let match = $state(fresh());
+  let damaged = $state(false);
+  let unsaved = $state(false);
+  let ready = $state(false);
+  let notice = $state('');
+  let connection = $state('Closed');
+  let link = $state.raw<ReturnType<typeof connect>>();
+  let outputError = $state('');
+  let first = $state<HTMLInputElement | null>(null);
+  let heading = $state<HTMLHeadingElement>();
+  let editing = $state(false);
+  let edit = $state(blank());
+  let index = $state(0);
+  let trigger: HTMLElement | null = null;
+  let renaming = $state(false);
+  let names = $state<Pair<string>>(['', '']);
+  let width = $state(0);
+  const order = $derived<Pair<Side>>(match.swapped ? [1, 0] : [0, 1]);
+  const result = $derived(series(match));
+  const board = $derived(snapshot(match));
+  const finished = $derived(result.champion !== null);
+  const locked = $derived(finished || match.paused);
+  const dirty = $derived(match.draft.title || match.draft.scores.some(Boolean));
+  const layoutOptions = layouts.map((label) => ({ label, value: label }));
+  let leftTeam = $state<HTMLInputElement | null>(null);
+  let divergent = $state(false);
+  let lastSaved: string | null = null;
+  const initial = JSON.stringify(fresh());
+  function load() {
+    try {
+      const raw = localStorage.getItem(key);
+      lastSaved = raw;
+      match = raw === null ? fresh() : restore(raw);
+      damaged = false;
+      notice = '';
+      divergent = false;
+      unsaved = false;
+    } catch {
+      damaged = true;
+    }
+  }
+  function replaceSaved() {
+    try {
+      lastSaved = localStorage.getItem(key);
+      save();
+    } catch {
+      unsaved = true;
+    }
+  }
+  function save() {
+    try {
+      if (
+        match.names.some((n) => n.length > 128) ||
+        match.draft.title.length > 128 ||
+        match.draft.scores.some((n) => n.length > 128)
+      )
+        throw Error();
+      const data = JSON.stringify(match);
+      if (data !== (lastSaved ?? initial)) {
+        if (localStorage.getItem(key) !== lastSaved) {
+          divergent = true;
+          return;
+        }
+        localStorage.setItem(key, data);
+        lastSaved = data;
+      }
+      divergent = false;
+      unsaved = false;
+    } catch {
+      unsaved = true;
+    }
+  }
+  onMount(() => {
+    load();
+    function changed(event: StorageEvent) {
+      if (event.key === key && event.newValue !== lastSaved) divergent = true;
+    }
+    window.addEventListener('storage', changed);
+    ready = true;
+    try {
+      link = connect((s) => {
+        connection = s;
+        if (s === 'Connected') outputError = '';
+        if (s === 'Disconnected')
+          outputError = 'Scoreboard disconnected. Open the scoreboard again to reconnect.';
+      });
+    } catch {
+      outputError = 'This window does not support a linked scoreboard.';
+    }
+    return () => {
+      link?.close();
+      window.removeEventListener('storage', changed);
+    };
+  });
+  $effect(() => {
+    if (ready && !damaged) save();
+  });
+  $effect(() => {
+    link?.publish(board);
+  });
+  async function show() {
+    if (!link || !popout) return;
+    outputError = '';
+    try {
+      await popout('scoreboard', link.id);
+      if (connection !== 'Connected') link.opening();
+    } catch {
+      outputError = 'Could not open the scoreboard. Check window permissions and try again.';
+    }
+  }
+  function reset() {
+    match = fresh(match.layout);
+    damaged = false;
+    notice = '';
+    save();
+    void tick().then(() => leftTeam?.focus());
+  }
+  async function focusEntry() {
+    await tick();
+    if (finished) heading?.focus();
+    else first?.focus();
+  }
+  function start() {
+    if (!validNames(match.names)) return;
+    match.names = [match.names[0].trim(), match.names[1].trim()];
+    match.started = true;
+    void focusEntry();
+  }
+  function valid(r: Round) {
+    return r.title.length <= 128 && r.scores.every(score);
+  }
+  function projection(r: Round) {
+    const side = winner(r);
+    return side === null ? 'Draft tie · replay this map' : 'Draft winner · ' + match.names[side];
+  }
+  function announce(action: string) {
+    notice =
+      action +
+      ' · ' +
+      match.names[0] +
+      ' ' +
+      result.points[0] +
+      ' – ' +
+      result.points[1] +
+      ' ' +
+      match.names[1];
+  }
+  function record() {
+    if (locked || !valid(match.draft)) return;
+    const row = match.draft;
+    match.rounds.push(row);
+    const side = winner(row);
+    match.draft = blank(side === null ? row.title : '');
+    announce(side === null ? 'Tie recorded. Replay this map' : 'Map recorded');
+    void focusEntry();
+  }
+  function undo() {
+    if (!match.rounds.length || match.paused) return;
+    match.draft = match.rounds.pop()!;
+    announce('Last result removed');
+    void focusEntry();
+  }
+  function correct(i: number, button: HTMLElement) {
+    trigger = button;
+    index = i;
+    edit = $state.snapshot(match.rounds[i]!);
+    editing = true;
+  }
+  const conflict = $derived.by(() => {
+    if (!editing || !valid(edit)) return false;
+    try {
+      const updated = series({
+        ...match,
+        rounds: match.rounds.map((r, i) => (i === index ? edit : r)),
+      });
+      return !!dirty && updated.champion !== null && !finished;
+    } catch {
+      return true;
+    }
+  });
+  function apply() {
+    if (conflict || !valid(edit)) return;
+    match.rounds[index] = edit;
+    editing = false;
+    announce('Result corrected');
+  }
+</script>
+
+<svelte:window bind:innerWidth={width} />
+{#snippet rail()}
+  <RailGroup label="Workspace">
+    <RailItem icon="Trophy" current={!settings} onclick={() => navigate(false)}>Match</RailItem>
+  </RailGroup>
+{/snippet}
+{#snippet fields(row: Round, disabled: boolean)}
+  <Field
+    label="Beatmap (optional)"
+    bind:value={row.title}
+    {disabled}
+    error={row.title.length > 128 ? 'Use up to 128 characters.' : undefined}
+  />
+  <Layout kind="duo">
+    {#each order as id, i (id)}
+      <div>
+        {#if i === 0 && !editing}
+          <Field
+            label={match.names[id] + ' total'}
+            bind:value={row.scores[id]}
+            bind:ref={first}
+            {disabled}
+            error={row.scores[id] && !score(row.scores[id]) ? 'Enter 1–12 digits.' : undefined}
+          />
+        {:else}
+          <Field
+            label={match.names[id] + ' total'}
+            bind:value={row.scores[id]}
+            {disabled}
+            error={row.scores[id] && !score(row.scores[id]) ? 'Enter 1–12 digits.' : undefined}
+          />
+        {/if}
+      </div>
+    {/each}
+  </Layout>
+{/snippet}
+{#snippet teamFields(pair: Pair<string>)}
+  <Layout kind="duo">
+    <Field bind:ref={leftTeam} label="Left team" bind:value={pair[0]} />
+    <Field label="Right team" bind:value={pair[1]} />
+  </Layout>
+  {#if !validNames(pair)}<Note>Enter two different names, up to 40 characters each.</Note>{/if}
+{/snippet}
+{#if visible}
+  <AppShell
+    name="Tournament Client"
+    {rail}
+    {backToToolbox}
+    settings={{ current: settings, onclick: () => navigate(true) }}
+  >
+    {#if settings}
+      <PageHeader title="Settings" /><GlobalSettings />
+    {:else}
+      <PageHeader
+        title={board ? 'Match' : 'Match setup'}
+        description={board
+          ? undefined
+          : 'Run a local series manually. No game connection is needed.'}
+      >
+        {#snippet actions()}
+          {#if board}
+            <Layout kind="row">
+              <Button
+                variant="secondary"
+                onclick={(event) => {
+                  trigger = event.currentTarget;
+                  names = [match.names[order[0]], match.names[order[1]]];
+                  renaming = true;
+                }}
+              >
+                Edit teams
+              </Button>
+              <Dialog
+                trigger="New match"
+                title="Clear this match?"
+                description="Remove all results and draft scores from this device and the linked scoreboard. Keep the layout."
+                destructive
+                confirm="Clear match"
+                onconfirm={reset}
+              />
+              <Button variant="outline" onclick={show} disabled={!link || !popout}>
+                <Icon name="Monitor" />Open scoreboard
+              </Button>
+            </Layout>
+          {/if}
+        {/snippet}
+      </PageHeader>
+      {#if divergent}
+        <Layout kind="row">
+          <span role="alert">Another window changed this match. This window is not saving.</span>
+          <Dialog
+            trigger="Load saved match"
+            title="Replace this window’s match?"
+            description="Discard changes in this window and load the latest local save."
+            confirm="Load match"
+            onconfirm={load}
+          />
+          <Dialog
+            trigger="Keep this match"
+            title="Replace the other save?"
+            description="Overwrite the local save with this window’s match."
+            destructive
+            confirm="Replace save"
+            onconfirm={replaceSaved}
+          />
+        </Layout>
+      {/if}
+      {#if unsaved}<Layout kind="row">
+          <span role="alert">Unsaved changes. Check input lengths and local storage.</span><Button
+            variant="outline"
+            onclick={save}
+          >
+            Retry
+          </Button>
+        </Layout>{/if}
+      {#if damaged}
+        <Panel title="Could not restore the match">
+          <Note>The saved match is unreadable or local storage is unavailable.</Note>
+          <Dialog
+            trigger="Start fresh"
+            title="Discard saved match?"
+            description="This replaces any unreadable match on this device."
+            confirm="Discard and continue"
+            destructive
+            onconfirm={reset}
+          />
+        </Panel>
+      {:else if !board}
+        <Panel title="Teams and format" icon="Trophy">
+          {@render teamFields(match.names)}
+          <Select
+            label="Series"
+            bind:value={match.best}
+            options={formats.map((value) => ({
+              value,
+              label: 'Best of ' + value + ' · First to ' + (Number(value) + 1) / 2,
+            }))}
+          />
+          <Layout kind="between">
+            <Note>Higher totals win a map. Ties replay without a point.</Note><Button
+              disabled={!validNames(match.names)}
+              onclick={start}
+            >
+              Start match
+            </Button>
+          </Layout>
+        </Panel>
+      {:else}
+        {#if outputError}<p role="alert">{outputError}</p>{/if}
+        <section aria-label="Series">
+          <Layout kind="review">
+            <Badge variant={match.paused ? 'warning' : 'success'}>
+              {finished ? 'Final' : board.phase}
+            </Badge>
+            {#each board.teams as team, i (team.id)}
+              {#if i === 1}<Note>Best of {board.best} · First to {board.target}</Note>{/if}
+              <Layout kind="row">
+                {#if i === 0}<LabelValue size="large">{team.name}</LabelValue>{/if}
+                <LabelValue size="headline" tone="accent">{team.points}</LabelValue>
+                {#if i === 1}<LabelValue size="large">{team.name}</LabelValue>{/if}
+              </Layout>
+            {/each}
+            <Layout kind="row">
+              {#if !finished}<Button
+                  variant="outline"
+                  onclick={() => {
+                    match.paused = !match.paused;
+                    if (!match.paused) void focusEntry();
+                  }}
+                >
+                  {match.paused ? 'Resume' : 'Pause'}
+                </Button>{/if}
+              <Button variant="secondary" onclick={() => (match.swapped = !match.swapped)}>
+                Swap sides
+              </Button>
+            </Layout>
+          </Layout>
+        </section>
+        <Layout kind="inspector">
+          <Panel title={board.next} icon="Trophy">
+            {#if finished}
+              <h2 tabindex="-1" bind:this={heading}>
+                <LabelValue size="headline">{board.phase}</LabelValue>
+              </h2>
+              <Note>Series complete. Undo the last result or correct a map below.</Note>
+            {:else}
+              {@render fields(match.draft, locked)}
+              <Layout kind="between">
+                <div>
+                  <Note live>
+                    <LabelValue>
+                      {match.paused
+                        ? 'Intermission · resume to score'
+                        : valid(match.draft)
+                          ? projection(match.draft)
+                          : 'Draft totals stay private until recorded.'}
+                    </LabelValue>
+                  </Note>
+                </div>
+                <Button disabled={locked || !valid(match.draft)} onclick={record}>
+                  Record result
+                </Button>
+              </Layout>
+            {/if}
+          </Panel>
+          <Panel title="Scoreboard" icon="Monitor" compact>
+            {#snippet action()}<Badge
+                variant={connection === 'Connected' ? 'success' : 'secondary'}
+              >
+                {link && popout ? connection : 'Window unavailable'}
+              </Badge>{/snippet}
+            <Scoreboard {board} />
+            <Select label="Layout" options={layoutOptions} bind:value={match.layout} />
+          </Panel>
+        </Layout>
+        <Panel title="Results" compact>
+          {#snippet action()}
+            {#if dirty && match.rounds.length}
+              <Dialog
+                trigger="Undo last"
+                disabled={match.paused}
+                title="Replace this draft?"
+                description="Return the last result to the score fields and discard the current draft."
+                confirm="Undo result"
+                onconfirm={undo}
+              />
+            {:else}<Button
+                variant="secondary"
+                disabled={!match.rounds.length || match.paused}
+                onclick={undo}
+              >
+                Undo last
+              </Button>{/if}
+          {/snippet}
+          <div>
+            <Note live>
+              <LabelValue>
+                {notice ||
+                  (match.rounds.length
+                    ? 'Saved results on this device.'
+                    : 'Record a map to see its result here.')}
+              </LabelValue>
+            </Note>
+          </div>
+          {#if match.rounds.length}
+            {#if width < 740}<Note>Scroll right for winners and corrections.</Note>{/if}
+            <Table.Root aria-label="Map results">
+              <Table.Header>
+                <Table.Row>
+                  <Table.Head>Map</Table.Head>{#each order as id (id)}<Table.Head>
+                      {match.names[id]}
+                    </Table.Head>{/each}<Table.Head>Winner</Table.Head><Table.Head>
+                    Action
+                  </Table.Head>
+                </Table.Row>
+              </Table.Header>
+              <Table.Body>
+                {#each result.rows.slice().reverse() as row (row.index)}
+                  <Table.Row>
+                    <Table.Cell wrap>
+                      {row.map}　{row.title}
+                    </Table.Cell>
+                    {#each order as id (id)}<Table.Cell numeric>
+                        {Number(row.scores[id]).toLocaleString('en-US')}
+                      </Table.Cell>{/each}
+                    <Table.Cell wrap>
+                      {row.side === null ? 'Tie' : match.names[row.side]}
+                    </Table.Cell>
+                    <Table.Cell>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label={'Correct result ' +
+                          (row.index + 1) +
+                          ', map ' +
+                          row.map +
+                          ' ' +
+                          row.title}
+                        disabled={match.paused}
+                        onclick={(e) => correct(row.index, e.currentTarget)}
+                      >
+                        Correct
+                      </Button>
+                    </Table.Cell>
+                  </Table.Row>
+                {/each}
+              </Table.Body>
+            </Table.Root>
+          {/if}
+        </Panel>
+        <Modal
+          bind:open={editing}
+          title="Correct result"
+          description="Recalculate the series from the corrected totals."
+          returnFocus={() => trigger}
+        >
+          <Layout kind="inset">
+            {@render fields(edit, false)}
+            {#if conflict}<p role="alert">
+                This change would end the series before a later result or draft. Undo later results
+                or clear the draft first.
+              </p>{:else if valid(edit)}<Note>{projection(edit)}</Note>{/if}
+            <Button disabled={!valid(edit) || conflict} onclick={apply}>Save correction</Button>
+          </Layout>
+        </Modal>
+        <Modal
+          bind:open={renaming}
+          returnFocus={() => trigger}
+          title="Edit teams"
+          description="Names change throughout the series."
+        >
+          <Layout kind="inset">
+            {@render teamFields(names)}
+            <Note>Names change on all results and the scoreboard.</Note>
+            <Button
+              disabled={!validNames(names)}
+              onclick={() => {
+                match.names[order[0]] = names[0].trim();
+                match.names[order[1]] = names[1].trim();
+                notice = '';
+                renaming = false;
+              }}
+            >
+              Save names
+            </Button>
+          </Layout>
+        </Modal>
+      {/if}
+    {/if}
+  </AppShell>
+{/if}

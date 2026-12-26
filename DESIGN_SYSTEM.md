@@ -157,3 +157,7 @@ Use the `Layout` mixer for the current slot and alternatives. At narrow widths t
 ## Home layouts
 
 The History showcase includes a launcher switcher. Use `AppCarousel` for selecting an app and expanding an offline preview. The host provides the catalog, favorite IDs, and a local preview directory. The public theme picker supplies the active palette, including System changes. The showcase uses the illustration fallback. Use `HomeCards` for compact, task-grouped and editable shortcut layouts. Each layout uses the same destination links and artwork as `ToolCard`. The launcher variant of `AppShell` keeps the shared player and settings accessible in a horizontal header on wide displays.
+
+### Scoreboards
+
+Use `Scoreboard` for two sides with a shared target. Supply the displayed order and stable numeric identities for chart colors. Horizontal and stacked layouts show the last result. Score strip omits detail for cropping. Set `large` in a clean presentation window. See History in the showcase.
