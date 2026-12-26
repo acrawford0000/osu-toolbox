@@ -155,7 +155,7 @@ Checked items have working code or a recorded review. Update this list when a ca
 ## Planned apps
 
 - [x] [Lyrics to Storyboard Generator](docs/lyric-storyboard.md) — Edit and preview timed text offline, then download the storyboard and line images.
-- [ ] Verify project and storyboard downloads in packaged WebViews before release. Consider shifting selected cues and exporting corrected SRT.
+- [ ] Exercise native storyboard Save As dialogs in packaged WebViews before release. Consider shifting selected cues and exporting corrected SRT.
 - [x] **[Tournament Client](docs/tournament-client.md)** — Record offline series, correct results and show a live scoreboard with saved layouts and immediate palette changes.
 - [ ] Tournament Client follow-up — Evaluate confirmed warmups and local results export. Verify native capture on shipping platforms before release.
 

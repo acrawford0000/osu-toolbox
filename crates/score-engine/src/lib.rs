@@ -4,6 +4,7 @@
 
 pub mod archive;
 mod game_import;
+pub mod storyboard;
 pub mod tablet;
 pub use game_import::{ImportGrant, PreparedPlay, install_stable};
 mod audio;

@@ -9,6 +9,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@osu-toolbox/score-bridge": "workspace:*",
     "@osu-toolbox/ui": "workspace:*",
     "svelte": "catalog:",
     "@osu-toolbox/module-lyric-storyboard": "workspace:*",

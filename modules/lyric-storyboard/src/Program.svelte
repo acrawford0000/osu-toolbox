@@ -33,7 +33,17 @@
   } from './timing';
   import { archive, download, draw, sprite } from './render';
 
-  let { visible = true, backToToolbox }: { visible?: boolean; backToToolbox?: string } = $props();
+  let {
+    visible = true,
+    backToToolbox,
+    saveStoryboard,
+  }: {
+    visible?: boolean;
+    backToToolbox?: string;
+    saveStoryboard?: (bytes: Uint8Array) => Promise<boolean>;
+  } = $props();
+  let saving = $state<'project' | 'ZIP'>();
+  let revision = 0;
   let settings = $state(false);
   const key = 'lyric-storyboard.draft.v1';
   let warning = $state('');
@@ -122,7 +132,7 @@
     if (!active)
       untrack(() => {
         readId++;
-        if (reading || job) status = 'Operation cancelled.';
+        if (reading || (job && !saving)) status = 'Operation cancelled.';
         reading = false;
         playing = false;
         cancel();
@@ -130,6 +140,7 @@
       });
   });
   $effect(() => {
+    revision++;
     if (oversized) {
       saved = '';
       untrack(() => {
@@ -230,18 +241,52 @@
       if (request === readId) reading = false;
     }
   }
+  async function saveAs(kind: 'project' | 'ZIP', file: Blob) {
+    if (!saveStoryboard || saving) return;
+    const before = revision;
+    playing = false;
+    saving = kind;
+    status = 'Choose a new ' + kind + ' filename outside osu! folders.';
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (before !== revision || !active) {
+        if (before === revision) status = 'Save cancelled.';
+        return;
+      }
+      const ok = await saveStoryboard(bytes);
+      if (before === revision)
+        status = ok
+          ? kind === 'project'
+            ? 'Project saved. Reopen the JSON with Open file.'
+            : 'Storyboard ZIP saved.'
+          : 'Save cancelled.';
+    } catch (error) {
+      if (before === revision)
+        status =
+          error === 'File already exists. Choose a new name.'
+            ? error
+            : 'Save failed. Choose a new .' +
+              (kind === 'project' ? 'json' : 'zip') +
+              ' filename in a writable folder outside osu! and Toolbox, then try again.';
+    } finally {
+      saving = undefined;
+    }
+  }
   function save() {
+    if (saving || job || reading || oversized) return;
     try {
       const raw = JSON.stringify(p);
       readProject(raw);
-      download(new Blob([raw], { type: 'application/json' }), 'lyric-storyboard.json');
+      const file = new Blob([raw], { type: 'application/json' });
+      if (saveStoryboard) return saveAs('project', file);
+      download(file, 'lyric-storyboard.json');
       status = 'Project download requested. Reopen the JSON with Open file.';
     } catch {
       status = 'Cannot save this project. Check the input size and download permissions.';
     }
   }
   async function output() {
-    if (!data.result || job) return;
+    if (!data.result || job || saving || reading) return;
     playing = false;
     const controller = new AbortController();
     job = controller;
@@ -253,9 +298,15 @@
           { ...p },
           controller.signal,
           (n) => (status = 'Rendering cue ' + n + ' of ' + cues.length + '…'),
+          !!saveStoryboard,
         ));
       if (controller.signal.aborted) return;
       ready = file;
+      if (saveStoryboard) {
+        job = undefined;
+        await saveAs('ZIP', file);
+        return;
+      }
       download(file, 'lyric-storyboard.zip');
       status = 'ZIP download requested. Check Downloads or try again.';
     } catch (error) {
@@ -290,16 +341,22 @@
             <Button
               variant="outline"
               bind:ref={opener}
-              disabled={reading || !!job}
+              disabled={reading || !!job || !!saving}
               onclick={() => editor?.openFile()}
             >
               Open file
             </Button>
-            <Button variant="outline" onclick={save} disabled={!p.source || oversized}>
-              Save project
+            <Button
+              variant="outline"
+              onclick={save}
+              disabled={!p.source || oversized || reading || !!job}
+              aria-disabled={!!saving}
+            >
+              {saving === 'project' ? 'Saving project…' : 'Save project'}
             </Button>
             <Button
               disabled={!data.result || !!art.error || reading}
+              aria-disabled={!!saving}
               variant={job ? 'secondary' : 'default'}
               onclick={() => {
                 if (job) {
@@ -308,7 +365,9 @@
                 } else void output();
               }}
             >
-              {#if job}Cancel export{:else}<Icon name="Download" />Download ZIP{/if}
+              {#if saving === 'ZIP'}Saving ZIP…{:else if job}Cancel export{:else}<Icon
+                  name="Download"
+                />{saveStoryboard ? 'Save ZIP' : 'Download ZIP'}{/if}
             </Button>
           </Layout>
         {/snippet}
@@ -325,7 +384,7 @@
               <Dialog
                 trigger="Clear"
                 variant="ghost"
-                disabled={!p.source}
+                disabled={!p.source || !!saving}
                 title="Clear this draft?"
                 description="This removes the local text and resets all settings. Save a project first to keep a copy."
                 confirm="Clear draft"
@@ -338,6 +397,7 @@
             bind:this={editor}
             bind:ref={source}
             file={{ accept: '.lrc,.srt,.txt,.json', select: open }}
+            disabled={!!saving}
             label="Paste LRC or SRT"
             bind:value={p.source}
           />
@@ -438,7 +498,7 @@
           {:else}
             <Note>
               {p.source
-                ? 'Correct the timing to enable preview and download.'
+                ? 'Correct the timing to enable preview and export.'
                 : 'Add timed text to play, scrub and check each line.'}
             </Note>
           {/if}
@@ -448,8 +508,9 @@
             check for image name conflicts before copying.
           </Note>
           <Note>
-            This app saves one local draft when storage is available. Save project downloads an
-            editable copy.
+            This app saves one local draft when storage is available. Save project {saveStoryboard
+              ? 'saves'
+              : 'downloads'} an editable copy.
           </Note>
         </Panel>
       </Layout>

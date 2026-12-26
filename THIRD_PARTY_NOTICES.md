@@ -1,6 +1,6 @@
 # Third-party notices
 
-- Lyrics to Storyboard Generator bundles [fflate 0.8.2](https://github.com/101arrowz/fflate) under the [MIT license](licenses/fflate-0.8.2-MIT.txt).
+- Lyrics to Storyboard Generator bundles [fflate 0.8.2](https://github.com/101arrowz/fflate) under the [MIT license](licenses/fflate-0.8.2-MIT.txt). Native export validates images with [png 0.18.1](licenses/png-0.18.1-MIT.txt).
 
 - Replay Viewer and Skin Studio bundle [country-flag-icons 1.6.20](https://github.com/catamphetamine/country-flag-icons) under the [MIT license](licenses/country-flag-icons-1.6.20-MIT.txt).
 
