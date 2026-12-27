@@ -1,6 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 import { decode, Stream } from '../modules/tournament-client/src/spectate';
 
+// These peers run in the same ephemeral GitHub VM. The macOS runner exchanged
+// only .local candidates and stalled during ICE. Use local host addresses in
+// this spec there, leaving the real data channels and all app settings intact.
+if (process.platform === 'darwin' && process.env.GITHUB_ACTIONS === 'true') {
+  test.use({ launchOptions: { args: ['--disable-features=WebRtcHideLocalIpsWithMdns'] } });
+}
+
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const hash = 'b'.repeat(32);
 test('direct player data validates bounds and drops expired or reordered samples', () => {
