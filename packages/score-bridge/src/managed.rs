@@ -9,12 +9,18 @@ mod discovery;
 /// Public player scores and native replay exports.
 pub mod downloader;
 mod export;
+/// Local, read-only tournament browser source.
+pub mod obs;
 pub mod playstyle;
+/// Tournament pool checks, packaging and operator setup.
+pub mod pool;
 /// Native presentation windows and user-initiated color sampling.
 pub mod preview;
 pub mod recordings;
 /// User-selected skin assets for replay playback.
 pub mod skins;
+/// Main-window gameplay pointer sampling for the tournament client.
+pub mod spectator;
 /// Native lyric project and storyboard Save As.
 pub mod storyboard;
 /// Score-independent verification of a selected stable or lazer mapset.
@@ -46,6 +52,7 @@ const LOCAL_ONLY: &str = "Choose a local file or folder.";
 /// Per-application profile and limits on concurrent native dialogs and media reads.
 #[derive(Default)]
 pub struct Managed {
+    obs: obs::Source,
     copies: copies::Guard,
     recordings: recordings::Scans,
     auditor: auditor::Session,

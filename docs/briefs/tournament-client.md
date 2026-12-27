@@ -2,6 +2,24 @@
 
 **Stage** Live viewer integration · **Owner** Tournament Client · 2026-12-26
 
+## Mappool handoff
+
+The operator can start with just a difficulty ID. Round storage is separate from layouts and match results. Keep the same controls in both hosts and separate staging a lobby command from sending it or changing the live scene. The five workflow additions cover spreadsheet validation, source-specific preflight with missing links, reusable rounds with per-slot replacement, a deduplicated export with receipts, and selection from the pool in the lobby.
+
+[Pool tests](../../tests/tournament-pool.spec.ts) cover both hosts, including no-installation entry. [Catalog tests](../../crates/score-engine/tests/tournament.rs) cover local matching and exact packaging. [Native exports](../../packages/score-bridge/src/managed/pool.rs) check source revisions, group selected siblings, preserve repeated slots in the manifest and publish to a new destination outside the games. Browser fixtures stand in for the file picker and public title lookup. Windows smoke checks exercise command registration, invalid input and round entry. Verify real client login, import and live room behavior separately. See the [operator guide](../tournament-client.md#prepare-and-share-a-mappool).
+
+## Official spectator workflow
+
+The operator chose official clients on the broadcast PC. Stable uses osu!tourney, copyable multiplayer commands, BanchoBot slot import and optional local tosu or historical lookup. Lazer uses a room link and optional explicit referee connection through the existing OAuth client. Only the host adds referees. Keep private room data out of outputs. Always require the operator to pick a game window. Preserve offline scoring and both local output methods. Pairing is an opt-in experiment only.
+
+The lobby tests use fixture data in both hosts and synthetic SignalR responses. Verify role restrictions, room changes, loss recovery, team assignments and real-world latency in a supervised tournament before claiming live parity.
+
+## Earlier direct spectating experiment
+
+The experimental path draws gameplay in Toolbox. Keep the approved canvas and inspector. Use an independent operator link per slot, consent on the player desktop, exact operator-approved local maps, bounded rolling input and the shared Replay Viewer renderer. The public referee service has no player frame subscription for Toolbox credentials. Use stable or lazer tosu V2 and precise inputs on the player's loopback only, with an approximate primary-display pointer for standard. Keep capture separate. Both hosts share the scoreboard and the optional local browser source. Only the masked program frame reaches the latter. The native window uses physical pixels, and the browser source holds the canvas at 1080p.
+
+Exercise separate player and operator sessions without getDisplayMedia. Test map changes, disconnected and stale inputs, taiko strikes, focus, score totals, privacy, direct Settings return and independent OBS output. Record synthetic checks separately from real matches. Room-by-ID viewing, tablet alignment, arbitrary rulesets, audio and remote event latency remain open.
+
 ## Scene controls
 
 Keep the approved private preview and staged take. Add Starting Soon and Announcer with editable titles, named scenes and duplicates. Use shared branding by default with optional scene and gradient overrides. The five product review recommendations were independent scene copies, a visible sharing count with a return path, undo and redo, layer locking and two-axis centering. Keep the immediate hide switches separate from the draft, including a persistent chat action when collapsed. Require fresh consent for live chat after changing previews or hiding chat. Test the audience window across takes, motion preferences, breaks and reloads in both hosts.

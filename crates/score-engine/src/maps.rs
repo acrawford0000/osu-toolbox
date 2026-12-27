@@ -17,6 +17,9 @@ pub struct LocalMap {
     pub path: String,
     pub root: String,
     pub hash: String,
+    /// Online difficulty ID from the exact file, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beatmap_id: Option<u32>,
     /// Absent on older cached revisions until they are read again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<u8>,
@@ -34,7 +37,7 @@ pub struct LocalMap {
     pub audio: Option<String>,
     pub background: Option<String>,
 }
-pub(crate) const FILE_INDEX_VERSION: &str = "maps-4";
+pub(crate) const FILE_INDEX_VERSION: &str = "maps-5";
 pub(crate) const MAX_MAPS: usize = 1_000_000;
 const MAX_ENTRIES: usize = 10_000_000;
 
@@ -135,6 +138,7 @@ pub(crate) fn parse(root: &Path, file: &Path, bytes: &[u8]) -> Result<LocalMap, 
         path: file.to_str().ok_or("unsupported beatmap filename")?.into(),
         root: root.to_str().ok_or("unsupported beatmap folder")?.into(),
         hash: map.hash,
+        beatmap_id: map.beatmap_id,
         mode: Some(map.mode),
         lazer_set: None,
         title: map.title,
@@ -578,7 +582,7 @@ fn check_revision<'a>(
         map.audio = extra.audio;
         map.background = extra.background;
     }
-    // Re-reading an unchanged file solely for native mode and set metadata
+    // Re-reading an unchanged file solely for mode, set or online ID metadata
     // must not invalidate its scores. The catalog has its own versioned key.
     let metadata_upgrade = !force
         && item.prior.as_ref().is_some_and(|old| {
@@ -586,6 +590,7 @@ fn check_revision<'a>(
                 && old
                     .stamp
                     .strip_prefix("maps-3:")
+                    .or_else(|| old.stamp.strip_prefix("maps-4:"))
                     .and_then(|s| s.strip_prefix(&stamp))
                     .and_then(|s| s.strip_prefix(':'))
                     .is_some_and(|suffix| match &item.media {
@@ -804,7 +809,7 @@ mod tests {
         fs::write(&path, content)?;
         let mut c = library::db(&root.join("cache.sqlite"))?;
         let first = refresh(&mut c, root, &songs, 0, false)?;
-        let current = format!("maps-4:{}:", library::stamp(&path)?);
+        let current = format!("{FILE_INDEX_VERSION}:{}:", library::stamp(&path)?);
         let stored: String = c.query_row("SELECT stamp FROM beatmap_files", [], |r| r.get(0))?;
         assert_eq!(stored, current);
         let warm = refresh(&mut c, root, &songs, first.generation, false)?;
@@ -942,7 +947,7 @@ mod tests {
         assert_eq!(
             stamp,
             format!(
-                "maps-4:{}:revision-1:{data}",
+                "{FILE_INDEX_VERSION}:{}:revision-1:{data}",
                 library::stamp(&file).unwrap()
             )
         );

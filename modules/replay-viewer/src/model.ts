@@ -1,6 +1,8 @@
 import type { NameLink } from '@osu-toolbox/score-queries';
 export type Frame = [time: number, x: number, y: number, keys: number];
 export type Replay = {
+  /** Rolling player input, without a complete judgement history. */
+  live?: boolean;
   simulated?: number[];
   health?: import('./health').HealthCurve;
   stars?: number;

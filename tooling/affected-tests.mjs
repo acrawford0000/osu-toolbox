@@ -9,6 +9,9 @@ import { changedFiles } from './verify-changed.mjs';
 const hosted = {
   'playstyle-analyzer': ['toolbox', 'playstyle-analyzer'],
   'tournament-client': ['toolbox', 'tournament-client'],
+  'tournament-pool': ['toolbox', 'tournament-client'],
+  'tournament-lobby': ['toolbox', 'tournament-client'],
+  'tournament-spectate': ['toolbox', 'tournament-client'],
   'nearby-plays': ['toolbox', 'medal-browser'],
   'lyric-storyboard': ['toolbox', 'lyric-storyboard'],
   'beatmap-auditor': ['toolbox', 'beatmap-auditor'],
@@ -69,6 +72,8 @@ const inline = new Set([
   'studio-storage',
   'studio-workspace-geometry',
   'taiko-motion',
+  'tournament-sender',
+  'tournament-stable',
 ]);
 
 const slashes = (file) => file.replaceAll('\\', '/');

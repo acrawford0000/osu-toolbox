@@ -187,13 +187,13 @@ function replayBridge(studio: boolean): Viewer {
     },
     popout: async (id, session) => {
       if (isTauri()) return invoke<void>('open_preview_window', { id, session });
-      if (
-        !window.open(
-          '#preview-' + id + '-' + session,
-          'preview-' + id + '-' + session,
-          'popup,width=980,height=700',
-        )
-      )
+      // Browsers request the client area in CSS pixels and may constrain it to the display.
+      const scale = window.devicePixelRatio || 1;
+      const features =
+        id === 'scoreboard'
+          ? `popup,width=${Math.round(1920 / scale)},height=${Math.round(1080 / scale)},resizable=no`
+          : 'popup,width=980,height=700';
+      if (!window.open('#preview-' + id + '-' + session, 'preview-' + id + '-' + session, features))
         throw Error('Allow popup windows to compare previews.');
     },
     collections: () => (library ? music.collections() : Promise.resolve([])),

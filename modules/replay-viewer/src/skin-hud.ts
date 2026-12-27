@@ -61,6 +61,7 @@ function scoreMultiplier(map: Beatmap, replay: Replay) {
 }
 const byMap = new WeakMap<Beatmap, WeakMap<Replay, Judgement[]>>();
 export function skinJudgements(s: Scene) {
+  if (s.replay.live) return [];
   let cache = byMap.get(s.map);
   if (!cache) {
     cache = new WeakMap();

@@ -15,6 +15,9 @@
     Select,
   } from '@osu-toolbox/ui';
   import { available, sound, pickWindow } from './capture';
+  import BrowserSource from './BrowserSource.svelte';
+  import Direct from './Direct.svelte';
+  import { combined } from './spectate';
   import SceneTools from './SceneTools.svelte';
   import Artwork from './Artwork.svelte';
   import { score } from './match';
@@ -49,15 +52,19 @@
 
   let {
     board,
+    viewer,
     link,
     connected,
     openOutput,
     session,
     remember,
+    initialPool,
   }: {
+    initialPool: Studio['pool'];
     board: Board;
-    session?: Profile;
-    remember: (p: Profile) => void;
+    viewer: import('@osu-toolbox/module-replay-viewer/spectator').Viewer;
+    session?: Profile & { expectedRoom: number; flip: boolean };
+    remember: (p: Profile & { expectedRoom: number; flip: boolean }) => void;
     link?: ReturnType<typeof connect>;
     connected: boolean;
     openOutput?: () => Promise<void>;
@@ -69,6 +76,10 @@
   function slots(roster: Pair<string[]>): Pair<Slot[]> {
     return [roster[0].map(slot), roster[1].map(slot)];
   }
+  let obs = $state<BrowserSource>();
+  let browserActive = $state(false);
+  let direct = $state<Direct>();
+  let sessionKey = $state(0);
   let expanded = $state(false);
   let active = $state(false);
   let live = $state(false);
@@ -91,6 +102,7 @@
   let takeButton = $state<HTMLButtonElement | null>(null);
   const pickerId = $props.id();
   const supported = typeof navigator.mediaDevices?.getDisplayMedia === 'function';
+  const watching = $derived(mode === 'direct');
   const single = $derived(mode === 'observer');
   const visibleSlots = $derived(single ? [observer] : players.flat());
   const names = $derived.by(() => {
@@ -102,9 +114,9 @@
   });
   const ready = $derived.by(() => {
     void revision;
-    return visibleSlots.filter((entry) => available(entry.feed));
+    return visibleSlots.filter((entry) => available(entry.feed) || entry.play);
   });
-  const assigned = $derived(visibleSlots.filter((entry) => entry.feed).length);
+  const assigned = $derived(visibleSlots.filter((entry) => entry.feed || entry.stream).length);
   const audioOptions = $derived([
     { value: '', label: 'Muted' },
     ...ready
@@ -123,8 +135,12 @@
   const modes = [
     { label: 'Spectator window', value: 'observer' },
     { label: 'Player windows', value: 'players' },
+    { label: 'Experimental player links', value: 'direct' },
   ];
-  let studio = $state(untrack(() => session?.studio ?? blankStudio()));
+  let studio = $state(untrack(() => session?.studio ?? { ...blankStudio(), pool: initialPool }));
+  export function poolCards() {
+    return studio.pool;
+  }
   let library = $state(untrack(() => session?.library ?? sampleLibrary()));
   let group = $state(untrack(() => session?.group ?? groupNames[0]!));
   let layouts = $derived(library[group]![size]!);
@@ -204,7 +220,7 @@
     publishChat = false;
     initialLayer();
   }
-  onDestroy(() => remember(snapshot()));
+  onDestroy(() => remember({ ...snapshot(), expectedRoom, flip }));
   let tab = $state('Windows');
   let layer = $state(untrack(() => (screen.kind === 'Title' ? 'headline' : 'header')));
   let snap = $state(true);
@@ -215,7 +231,7 @@
   let manual = $state<Pair<string>>(['', '']);
   let publishChat = $state(false);
   let autoSong = $state(false);
-  let flip = $state(false);
+  let flip = $state(untrack(() => session?.flip ?? false));
   let air = $state.raw<{
     view: Studio;
     id: string;
@@ -234,6 +250,7 @@
       publishChat = false;
       if (air) air = { ...air, publishChat: false, view: { ...air.view, chat: [] } };
     }
+    obs?.clear();
     link?.invalidate(id === 'chat' && hiddenLive.chat);
     message =
       (namesForBox[id] ?? id) +
@@ -256,7 +273,7 @@
   const output = document.createElement('canvas');
   let options = $derived(
     choices([
-      'Windows',
+      watching ? 'Players' : 'Windows',
       'Teams',
       'Scores',
       'Scenes',
@@ -293,10 +310,40 @@
     if (air?.room !== undefined) offAir();
   }
 
+  let expectedRoom = $state(untrack(() => session?.expectedRoom ?? 0));
+  export async function lineup(roster: Pair<string[]>, roomId: number) {
+    if (assigned || busy || live || disconnect || profileBusy || (watching && active)) return false;
+    expectedRoom = roomId;
+    flip = board.teams[0]!.id === 1;
+    const sides: Pair<string[]> = [
+      roster[0].length ? roster[0] : [''],
+      roster[1].length ? roster[1] : [''],
+    ];
+    if (flip) sides.reverse();
+    players = slots(sides);
+    countLayout(
+      sides[0].length === sides[1].length && sides[0].length <= 8
+        ? String(sides[0].length)
+        : 'custom',
+    );
+    mode = 'observer';
+    tab = 'Windows';
+    if (!expanded) await setup();
+    await tick();
+    controls?.focus({ preventScroll: true });
+    controls?.scrollIntoView({ block: 'nearest' });
+    return true;
+  }
   function startFeed() {
     leaveFeed();
     message = '';
     disconnect = listen((next, status, closed) => {
+      if (expectedRoom && next?.identified && next.room !== 'Room ' + expectedRoom) {
+        leaveFeed();
+        message =
+          'tosu is showing another room. Check room ' + expectedRoom + ' before reconnecting.';
+        return;
+      }
       if (air?.room !== undefined && (!next || air.room !== next.room)) offAir();
       if (!next?.identified || next.room !== frame?.room) publishChat = false;
       frame = next;
@@ -322,13 +369,19 @@
   let draft = $derived({
     ...studio,
     ...brand,
+    song: studio.song || (watching ? (direct?.song() ?? '') : ''),
     headline: screen.headline,
     subtitle: screen.subtitle,
     gradients: colorsFor(screen, brand),
     totals: disconnect ? null : totals,
     boxes,
   });
-  let preview = $derived(readyStudio(draft, boxes, mapped(frame, flip), publishChat, autoSong));
+  let directTotals = $state.raw<Pair<number> | null>(null);
+  let preview = $derived.by(() => {
+    const view = readyStudio(draft, boxes, mapped(frame, flip), publishChat, autoSong);
+    if (watching && view.scene === 'Gameplay') view.totals = directTotals;
+    return view;
+  });
   let composition = $derived({
     board,
     observer: single ? observer : undefined,
@@ -448,6 +501,9 @@
           message = 'Stop capture and show the scoreboard before loading a layout.';
           return;
         }
+        leaveFeed();
+        expectedRoom = 0;
+        flip = false;
         studio = saved.studio;
         library = saved.library;
         book = saved.book;
@@ -477,6 +533,7 @@
       studio.scene === 'Gameplay'
         ? undefined
         : (players.map((team) => team.map(({ id, name }) => ({ id, name }))) as Pair<Slot[]>);
+    obs?.clear();
     link?.invalidate();
     air = {
       id: screen.id,
@@ -498,12 +555,17 @@
     controls?.scrollIntoView({ block: 'nearest' });
   }
   function offAir() {
+    obs?.clear();
     link?.stopVideo();
     air = undefined;
     live = false;
   }
+  export function releaseWindows() {
+    if (!watching && (busy || assigned)) end();
+  }
   function end() {
     leaveFeed();
+    sessionKey++;
     pending?.abort();
     pending = undefined;
     busy = '';
@@ -512,8 +574,12 @@
     for (const entry of [observer, ...players.flat()]) {
       entry.feed?.close();
       entry.feed = undefined;
+      entry.stream = entry.play = undefined;
+      entry.status = entry.incoming = undefined;
     }
-    message = 'Capture stopped. The output shows the scoreboard.';
+    message = watching
+      ? 'Player links closed.'
+      : 'Capture stopped. The output shows the scoreboard.';
   }
   onDestroy(end);
 
@@ -591,16 +657,22 @@
     }
   }
   function take() {
-    if (!link || !connected || !canShow || busy || !canTake || !canvas) return;
+    if ((!connected && !browserActive) || !canShow || busy || !canTake || !canvas) return;
     message = '';
     stageScene();
     if (live) return;
+    live = true;
+    void tick().then(() => outputButton?.focus());
+  }
+  $effect(() => {
+    if (!link || !connected || !live) return;
+    const target = link;
     let since = performance.now(),
       count = 0;
     rate = 0;
-    link.startVideo(
+    target.startVideo(
       () => {
-        live = false;
+        if (!browserActive) live = false;
         message = 'Video output disconnected. Check the scoreboard and show gameplay again.';
       },
       () => {
@@ -613,16 +685,16 @@
         }
       },
     );
-    live = true;
-    void tick().then(() => outputButton?.focus());
-  }
+    return () => target.stopVideo();
+  });
   async function showScore() {
     offAir();
     await tick();
     (expanded ? takeButton : collapseButton)?.focus();
   }
   $effect(() => {
-    if (!connected || (board.phase !== 'Live' && air?.view.scene !== 'Title')) offAir();
+    if ((!connected && !browserActive) || (board.phase !== 'Live' && air?.view.scene !== 'Title'))
+      offAir();
   });
   $effect(() => {
     const source =
@@ -655,16 +727,22 @@
     // A smaller private monitor avoids a second full 1080p composite on the operator display.
     surface.width = 960;
     surface.height = 540;
-    output.width = (Number(resolution) * 16) / 9;
-    output.height = Number(resolution);
+    output.height = browserActive ? 1080 : Number(resolution);
+    output.width = (output.height * 16) / 9;
     const program = output.getContext('2d', { alpha: false });
     if (!program) return;
     function paint() {
+      direct?.paint();
+      if (watching) {
+        const next = combined(players);
+        if (next?.[0] !== directTotals?.[0] || next?.[1] !== directTotals?.[1]) directTotals = next;
+      }
       const shot = air;
       if (live && shot) {
         const view = shot.view;
         const data = shot.room === undefined ? undefined : mapped(frame, shot.flip);
         const studio = readyStudio(view, masked(view), data, shot.publishChat, shot.autoSong);
+        if (watching && view.scene === 'Gameplay') studio.totals = combined(players);
         draw(
           program!,
           {
@@ -675,11 +753,12 @@
           },
           colors,
         );
-        void link?.picture(output, view.scene === 'Title', studio.boxes.chat);
+        if (browserActive) void obs?.picture(output);
+        if (connected) void link?.picture(output, view.scene === 'Title', studio.boxes.chat);
       }
       if (expanded) draw(ctx!, composition, colors);
     }
-    if (!expanded && !live) return;
+    if (!expanded && !live && !(watching && assigned)) return;
     untrack(paint);
     const timer = setInterval(
       paint,
@@ -754,7 +833,7 @@
           </Note>{/if}
         {#if live && air}<Badge variant="secondary">{air.name}</Badge>{/if}
         {#if disconnect}<Note>tosu · {frame ? 'Receiving' : 'Waiting'}</Note>{/if}
-        {#if live && rate}<Note>{rate} fps · {resolution}p</Note>{/if}
+        {#if live && rate}<Note>{rate} fps · {browserActive ? '1080' : resolution}p</Note>{/if}
       {/if}
       {#if live}
         <Button
@@ -766,8 +845,15 @@
         <Button variant="outline" aria-expanded={quick} onclick={() => (quick = !quick)}>
           On-air layers
         </Button>
-        <Button bind:ref={outputButton} onclick={showScore}>Show scoreboard</Button>
+        <Button bind:ref={outputButton} onclick={showScore}>
+          {browserActive
+            ? connected
+              ? 'Show scoreboard and clear OBS'
+              : 'Clear OBS'
+            : 'Show scoreboard'}
+        </Button>
       {/if}
+
       {#if assigned || busy}
         <Button
           variant="outline"
@@ -776,7 +862,7 @@
             collapseButton?.focus();
           }}
         >
-          Stop capture
+          {watching ? 'Disconnect players' : 'Stop capture'}
         </Button>
       {/if}
       <Button
@@ -789,8 +875,12 @@
       </Button>
     </Layout>
   {/snippet}
+  <BrowserSource bind:this={obs} bind:enabled={browserActive} />
   {#if !active}
-    <Note>Watch a spectator window or arrange individual players for OBS.</Note>
+    <Note>
+      Choose the official spectator window or assign individual osu!tourney windows. Players need no
+      extra software.
+    </Note>
   {:else}
     {#if live && air && quick}
       <Layout kind="row">
@@ -843,7 +933,7 @@
               <Button
                 variant={editing ? 'secondary' : 'outline'}
                 size="sm"
-                onclick={() => (tab = editing ? 'Windows' : 'Layout')}
+                onclick={() => (tab = editing ? (watching ? 'Players' : 'Windows') : 'Layout')}
               >
                 {editing ? 'Finish layout' : 'Edit layout'}
               </Button>
@@ -905,9 +995,10 @@
                 </Layout>
                 {#if !connected}
                   <Button variant="outline" onclick={openOutput} disabled={!openOutput}>
-                    Open output
+                    {browserActive ? 'Open scoreboard window' : 'Open output'}
                   </Button>
-                {:else}
+                {/if}
+                {#if connected || browserActive}
                   <Button
                     bind:ref={takeButton}
                     onclick={take}
@@ -926,11 +1017,12 @@
                   { value: '1080', label: '1080p · Full HD' },
                   { value: '720', label: '720p · Lower load' },
                 ]}
-                bind:value={resolution}
+                disabled={browserActive}
+                bind:value={() => (browserActive ? '1080' : resolution), (v) => (resolution = v)}
               />
-              {#if !supported}
+              {#if !supported && !watching}
                 <p role="alert">
-                  Window capture is unavailable in this host. You can still use the scoreboard.
+                  Window capture is unavailable. Open the desktop app on a supported system.
                 </p>
               {:else if board.phase !== 'Live'}
                 <Note>
@@ -944,6 +1036,31 @@
             <Layout kind="stack">
               <Select label="Controls" {options} bind:value={tab} />
               <Layout kind="scroll">
+                {#if expectedRoom && tab === 'Windows'}<Note>
+                    Room {expectedRoom} · Select the official spectator in the system picker. Confirm
+                    the lineup under Teams before going live.
+                  </Note>{/if}
+                {#if tab === 'Players' || tab === 'Windows'}
+                  <Select
+                    label="Source"
+                    options={modes}
+                    bind:value={
+                      () => mode,
+                      (v) => {
+                        mode = v;
+                        tab = v === 'direct' ? 'Players' : 'Windows';
+                      }
+                    }
+                    disabled={!editable || !!assigned}
+                  />
+                {/if}
+                {#if watching}
+                  <div hidden={tab !== 'Players'}>
+                    {#key sessionKey}
+                      <Direct bind:this={direct} slots={visibleSlots} {names} {viewer} {locked} />
+                    {/key}
+                  </div>
+                {/if}
                 {#if editing}
                   <Select
                     label="Layer"
@@ -1043,8 +1160,8 @@
                   </Layout>
                 {:else if tab === 'Teams'}
                   <Note>
-                    Set the lineup for each side. Use Windows to match the players to video sources.
-                    Save layout includes the names you enter here.
+                    Set the lineup for each side. Use {watching ? 'Players' : 'Windows'} to match players
+                    to sources. Save layout includes the names you enter here.
                   </Note>
                   {#each board.teams as team (team.id)}
                     <LabelValue>{team.name}</LabelValue>
@@ -1069,7 +1186,7 @@
                     <Checkbox label="Reverse feed teams" bind:checked={flip} />
                     {#if frame}
                       <Note>
-                        {board.teams.find((t) => t.id === (flip ? 1 : 0))?.name} receives left / red.
+                        {board.teams.find((t) => t.id === (flip ? 1 : 0))?.name} receives the left feed.
                         Check player names and match before taking the scene.
                       </Note>
                       {#each board.teams as team (team.id)}
@@ -1169,14 +1286,6 @@
                       </Layout>
                     {/if}
                   {:else}
-                    <Layout kind="stack">
-                      <Select
-                        label="Source"
-                        options={modes}
-                        bind:value={mode}
-                        disabled={!editable || !!assigned}
-                      />
-                    </Layout>
                     {#if single}
                       <Note>
                         Choose a window already showing the match, such as the multiplayer spectator

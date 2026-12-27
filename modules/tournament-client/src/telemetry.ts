@@ -8,6 +8,7 @@ export type Telemetry = {
   song: string;
   stats: string;
   room: string;
+  teams: Pair<string>;
   identified: boolean;
 };
 
@@ -51,7 +52,7 @@ function project(frame: Frame): Telemetry | null {
       if (client?.team !== 'left' && client?.team !== 'right') continue;
       const play = client.play;
       const name = text(client.user?.name, 40) || text(play?.playerName, 40);
-      if (!name) continue;
+
       const player: Player = { name };
       if (score(play?.score)) player.score = play.score;
       const pp = play?.pp?.current;
@@ -68,7 +69,7 @@ function project(frame: Frame): Telemetry | null {
       if (message) chat.push([text(line.name, 40), message].filter(Boolean).join(': '));
     }
   }
-  const teams = [text(tourney.team?.left, 40), text(tourney.team?.right, 40)];
+  const teams: Pair<string> = [text(tourney.team?.left, 40), text(tourney.team?.right, 40)];
   const id = frame.room?.roomID;
   const identified = score(id) && id > 0;
   const room = identified
@@ -79,7 +80,7 @@ function project(frame: Frame): Telemetry | null {
   const { left, right } = tourney.totalScore ?? {};
   const visible = tourney.scoreVisible === true;
   // The idle stable response contains two zero totals even with no tournament manager.
-  if (!room && !chat.length && !players[0].length && !players[1].length && !visible) return null;
+  if (!room && !chat.length && !players.flat().some((p) => p.name) && !visible) return null;
   const totals: Telemetry['totals'] = visible && score(left) && score(right) ? [left, right] : null;
 
   const map = frame.beatmap;
@@ -94,7 +95,7 @@ function project(frame: Frame): Telemetry | null {
   ]
     .filter(Boolean)
     .join(' · ');
-  return { totals, players, chat, song, stats, room, identified };
+  return { totals, players, chat, song, stats, room, teams, identified };
 }
 
 export function listen(update: (frame: Telemetry | null, status: string, closed: boolean) => void) {

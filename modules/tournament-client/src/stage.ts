@@ -3,7 +3,15 @@ import { available, type Feed } from './capture';
 import { scenery, gradientLayer } from './scenery';
 import { groups, bounded, type Box, type Studio } from './studio';
 
-export type Slot = { id: string; name: string; feed?: Feed };
+export type Slot = {
+  id: string;
+  name: string;
+  feed?: Feed;
+  stream?: import('./spectate').Stream;
+  play?: import('./spectate').Stream;
+  incoming?: string;
+  status?: string;
+};
 export type Scene = { board: Board; observer?: Slot; players: Pair<Slot[]>; studio: Studio };
 
 // Maximise the area of a 16:9 feed in each half of the broadcast.
@@ -270,17 +278,32 @@ export function draw(
       text(studio.showNames ? name : 'Player', w / 2, h * 0.46, 38 * size, w * 0.88, 'center', 700);
       text('Waiting', w / 2, h * 0.46 + 40 * size, 22 * size, w * 0.88, 'center', 400);
     } else {
-      if (video && available(slot.feed) && video.videoWidth && video.videoHeight) {
+      const surface = slot.play?.surface;
+      if (surface) {
+        const scale = Math.min(w / surface.width, h / surface.height);
+        const width = surface.width * scale,
+          height = surface.height * scale;
+        ctx.drawImage(surface, (w - width) / 2, (h - height) / 2, width, height);
+      } else if (video && available(slot.feed) && video.videoWidth && video.videoHeight) {
         const scale = Math.min(w / video.videoWidth, h / video.videoHeight);
         const vw = video.videoWidth * scale,
           vh = video.videoHeight * scale;
         ctx.drawImage(video, (w - vw) / 2, (h - vh) / 2, vw, vh);
       } else {
-        text('Waiting for video', w / 2, h / 2, 24 * size, w * 0.85, 'center', 500);
+        text(
+          slot.stream || !slot.feed ? 'Waiting for player' : 'Waiting for video',
+          w / 2,
+          h / 2,
+          24 * size,
+          w * 0.85,
+          'center',
+          500,
+        );
       }
       if (id === undefined) return;
-      const pp = studio.showPP && entry?.pp !== undefined ? entry.pp.toFixed(1) + ' pp' : '';
-      const score = entry?.score === undefined ? '' : numbers.format(entry.score);
+      const stats = slot.stream ? slot.play : entry;
+      const pp = studio.showPP && stats?.pp !== undefined ? stats.pp.toFixed(1) + ' pp' : '';
+      const score = stats?.score === undefined ? '' : numbers.format(stats.score);
       if (score || pp || studio.showNames) {
         const shade = ctx.createLinearGradient(0, h - 64 * size, 0, h);
         shade.addColorStop(0, 'transparent');
@@ -529,7 +552,9 @@ export function draw(
       const positions = tileBoxes(scene);
       for (const team of board.teams) {
         players[team.id].forEach((slot, i) => {
-          const entries = studio.data?.players[team.id];
+          const entries = players.some((team) => team.some((p) => p.stream))
+            ? undefined
+            : studio.data?.players[team.id];
           const name = slot.name.trim().slice(0, 40);
           const entry = name
             ? entries?.find((player) => player.name.trim().toLowerCase() === name.toLowerCase())

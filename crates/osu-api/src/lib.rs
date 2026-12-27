@@ -5,8 +5,10 @@
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
 mod http;
+pub mod referee;
 mod vault;
 
+pub use http::matches;
 pub use http::{
     Beatmap, Medal, PlayerMedals, PublicScore, ScoreCategory, ScorePage, ScoreResponse, UserProfile,
 };
@@ -64,6 +66,15 @@ pub enum Error {
     /// The system browser could not be launched.
     #[error("Could not open the osu! application registration page.")]
     Browser,
+    /// The referee hub rejected the join or no longer lists this room.
+    #[error("Check the lazer room ID and confirm the OAuth client owner is an assigned referee.")]
+    RefereeAccess,
+    /// The hub refused an explicit management command.
+    #[error("The referee hub rejected this change. Check the room state and your permissions.")]
+    RefereeAction,
+    /// A referee command failed native input validation.
+    #[error("Check the room, player, map and timer values before sending.")]
+    RefereeInput,
 }
 
 /// Safe connection metadata. No credential field is serialized.

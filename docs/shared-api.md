@@ -2,6 +2,8 @@
 
 In Toolbox, open **Global Settings**. In Score Explorer, open **Library & settings**. Enter an osu! OAuth client ID and client secret once and choose **Connect**. This is a client-credentials connection for the [public osu! API](https://osu.ppy.sh/docs/#authentication). It does not sign into a player's account. The original apps' credentials stay where they are.
 
+Tournament Client offers a separate **Connect as referee** action. After confirmation the [official referee hub](https://ppy.sh/osu-server-spectator/referee-hub-api.html) uses the saved client with `delegate multiplayer.write_manage` to act as its owning osu! account. Use a client you own. Room assignment is separate. This scoped token stays in native memory. Other public lookups retain their own token. Stable chat commands and spectating without referee controls require no Toolbox grant.
+
 The native hosts use one OS credential store entry for the current OS user. The desktop apps also share approved game folders. Toolbox and Score Explorer use [one shared history](shared-score-storage.md). Theme preferences and other selected files remain local to each host. A locked store or a failed connection leaves offline workflows available. **Disconnect** keeps the saved details disabled. **Forget** removes them for all apps. A failed replacement leaves the existing connection intact. A fresh process can have an enabled saved connection before obtaining its first token.
 
 ## Adding a consumer

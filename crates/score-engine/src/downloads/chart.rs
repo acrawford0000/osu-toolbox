@@ -38,6 +38,31 @@ pub(crate) fn fetch_set(set: u32, hash: &str) -> Result<TempPath, String> {
     if map.set_id != set || map.id == 0 {
         return Err(MISMATCH.into());
     }
+    let bytes = download(map.id)?;
+    package(Some(set), &hash, &bytes)
+}
+
+/// Download an individual public tournament chart without its media.
+///
+/// # Errors
+/// Rejects unknown IDs, malformed or oversized files and unsafe asset references.
+pub fn pool_chart(id: u32) -> Result<Vec<u8>, String> {
+    if id == 0 {
+        return Err(INVALID.into());
+    }
+    checked_chart(id, download(id)?)
+}
+
+fn checked_chart(id: u32, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    let meta = osu_media::parse(&bytes).map_err(|_| FORMAT)?;
+    if meta.beatmap_id != Some(id) {
+        return Err(INVALID.into());
+    }
+    verify(None, &meta.hash, &bytes)?;
+    Ok(bytes)
+}
+
+fn download(id: u32) -> Result<Vec<u8>, String> {
     let response = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(25))
@@ -46,7 +71,7 @@ pub(crate) fn fetch_set(set: u32, hash: &str) -> Result<TempPath, String> {
         .user_agent(concat!("osu-score-downloader/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|_| INVALID)?
-        .get(format!("https://osu.ppy.sh/osu/{}", map.id))
+        .get(format!("https://osu.ppy.sh/osu/{id}"))
         .send()
         .map_err(|_| "Cannot reach the beatmap service. Retry when online.")?;
     if response.status().as_u16() != 200 {
@@ -61,8 +86,7 @@ pub(crate) fn fetch_set(set: u32, hash: &str) -> Result<TempPath, String> {
     {
         return Err(FORMAT.into());
     }
-    let bytes = limited(response)?;
-    package(Some(set), &hash, &bytes)
+    limited(response)
 }
 
 fn limited(input: impl Read) -> Result<Vec<u8>, String> {
@@ -89,7 +113,7 @@ pub(crate) fn pack_chart(bytes: &[u8], hash: &str) -> Result<TempPath, String> {
 
 // Preserve the revision byte-for-byte. A path cannot be rewritten safely
 // without changing the recording's revision, so reject unsafe asset references.
-pub(super) fn asset(name: &str) -> Result<(), String> {
+pub(crate) fn asset(name: &str) -> Result<(), String> {
     let relative = osu_media::relative_asset(name).ok_or(FORMAT)?;
     for component in relative.components() {
         let part = component.as_os_str().to_str().ok_or(FORMAT)?;
@@ -112,6 +136,13 @@ pub(super) fn asset(name: &str) -> Result<(), String> {
 }
 
 pub(super) fn references(bytes: &[u8]) -> Result<(), String> {
+    visit_references(bytes, |_| Ok(()))
+}
+
+pub(crate) fn visit_references(
+    bytes: &[u8],
+    mut visit: impl FnMut(&str) -> Result<(), String>,
+) -> Result<(), String> {
     let text = std::str::from_utf8(bytes).map_err(|_| FORMAT)?;
     let mut section = "";
     for line in text.lines().map(str::trim) {
@@ -161,6 +192,7 @@ pub(super) fn references(bytes: &[u8]) -> Result<(), String> {
                     value.split(',').next().ok_or(FORMAT)?
                 };
                 asset(name)?;
+                visit(name)?;
             }
             "[HitObjects]" => {
                 let samples = line.rsplit(',').next().unwrap_or_default();
@@ -178,6 +210,7 @@ pub(super) fn references(bytes: &[u8]) -> Result<(), String> {
                     };
                     if !name.is_empty() {
                         asset(name)?;
+                        visit(name)?;
                     }
                 }
             }
@@ -325,6 +358,15 @@ mod tests {
     use super::*;
     use crate::{library, sources};
     use std::fs;
+
+    #[test]
+    fn public_pool_charts_require_the_requested_id_and_a_safe_body() {
+        let chart = map("Synthetic");
+        assert_eq!(checked_chart(10, chart.clone()).unwrap(), chart);
+        assert!(checked_chart(11, chart).is_err());
+        assert!(checked_chart(10, b"not a map".to_vec()).is_err());
+        assert!(pool_chart(0).is_err());
+    }
 
     #[test]
     fn verifies_revision_and_set_while_preserving_only_the_exact_chart() {

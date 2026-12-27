@@ -14,6 +14,10 @@ const MAX_FIELD_BYTES: usize = 4096;
 pub struct Metadata {
     /// Lowercase MD5 of the exact file bytes for matching osu! revisions.
     pub hash: String,
+    /// Positive online difficulty ID, absent on unsubmitted or unnumbered maps.
+    pub beatmap_id: Option<u32>,
+    /// Positive online set ID for grouping selected difficulties during export.
+    pub set_id: Option<u32>,
     /// Native ruleset, from standard (0) through mania (3). Omitted modes are standard.
     pub mode: u8,
     /// Unicode title when available, otherwise the romanized title.
@@ -129,6 +133,8 @@ pub fn parse(bytes: &[u8]) -> io::Result<Metadata> {
 
     let mut section = "";
     let mut mode = 0;
+    let mut beatmap_id = None;
+    let mut set_id = None;
     let (mut title, mut title_unicode, mut artist, mut artist_unicode) = (None, None, None, None);
     let (mut mapper, mut difficulty, mut audio, mut image) = (None, None, None, None);
     for line in lines {
@@ -156,6 +162,14 @@ pub fn parse(bytes: &[u8]) -> io::Result<Metadata> {
             ("[Metadata]", "ArtistUnicode") => &mut artist_unicode,
             ("[Metadata]", "Creator") => &mut mapper,
             ("[Metadata]", "Version") => &mut difficulty,
+            ("[Metadata]", "BeatmapSetID") => {
+                set_id = value.parse::<u32>().ok().filter(|id| *id > 0);
+                continue;
+            }
+            ("[Metadata]", "BeatmapID") => {
+                beatmap_id = value.parse::<u32>().ok().filter(|id| *id > 0);
+                continue;
+            }
             ("[General]", "AudioFilename") => &mut audio,
             ("[General]", "Mode") => {
                 let [digit @ b'0'..=b'3'] = value.as_bytes() else {
@@ -178,6 +192,8 @@ pub fn parse(bytes: &[u8]) -> io::Result<Metadata> {
     }
     Ok(Metadata {
         hash: format!("{:x}", md5::compute(bytes)),
+        beatmap_id,
+        set_id,
         mode,
         title: display_title.unwrap_or_default().into(),
         artist: display_artist.unwrap_or_default().into(),
@@ -217,6 +233,23 @@ mod tests {
         );
         let normalized = parse(fixture.replace("\r\n", "\n").as_bytes())?;
         assert_ne!(normalized.hash, parsed.hash);
+        Ok(())
+    }
+
+    #[test]
+    fn only_positive_metadata_difficulty_ids_are_online() -> io::Result<()> {
+        for (value, expected) in [
+            ("123", Some(123)),
+            ("-1", None),
+            ("0", None),
+            ("invalid", None),
+            ("4294967296", None),
+        ] {
+            let chart = format!(
+                "osu file format v14\n[General]\nBeatmapID:42\n[Metadata]\nTitle:Song\nBeatmapSetID:7\nBeatmapID:{value}\n"
+            );
+            assert_eq!(parse(chart.as_bytes())?.beatmap_id, expected);
+        }
         Ok(())
     }
 

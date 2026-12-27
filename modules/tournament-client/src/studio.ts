@@ -11,6 +11,10 @@ export type Box = {
   locked?: boolean;
 };
 export type MapCard = {
+  slot?: string;
+  beatmapId?: number;
+  rulesetId?: number;
+  revision?: string;
   id: string;
   group: string;
   title: string;

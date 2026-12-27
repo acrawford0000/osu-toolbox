@@ -11,15 +11,33 @@ fn main() -> tauri::Result<()> {
             score_bridge::managed::copies::guard_close(window, event);
             score_bridge::managed::viewer::on_window_event(window, event);
             score_bridge::managed::preview::on_window_event(window, event);
+            score_bridge::managed::obs::on_window_event(window, event);
         })
         .invoke_handler(score_bridge::managed::preview::restrict_preview_commands(
             api_bridge::with_connection![
+                score_bridge::managed::pool::tournament_details,
+                score_bridge::managed::pool::tournament_check,
+                score_bridge::managed::pool::tournament_export,
+                score_bridge::managed::pool::host::tournament_stable_download,
+                score_bridge::managed::pool::host::tournament_stable_launch,
+                api_bridge::observer::open_lazer_room,
+                api_bridge::observer::stable_match,
+                api_bridge::observer::tournament_players,
+                api_bridge::referee::lazer_referee_connect,
+                api_bridge::referee::lazer_referee_poll,
+                api_bridge::referee::lazer_referee_control,
+                api_bridge::referee::lazer_referee_disconnect,
                 api_bridge::medals::medal_catalog,
                 api_bridge::medals::pictures::medal_picture,
                 api_bridge::medals::open_medal_reference,
                 api_bridge::medal_progress::medal_progress,
                 score_bridge::managed::preview::open_preview_window,
                 score_bridge::managed::preview::close_preview_window,
+                score_bridge::managed::obs::obs_start,
+                score_bridge::managed::obs::obs_frame,
+                score_bridge::managed::obs::obs_clear,
+                score_bridge::managed::obs::obs_stop,
+                score_bridge::managed::spectator::spectator_cursor,
                 score_bridge::managed::preview::studio_sample_color,
                 score_bridge::managed::viewer::viewer_open,
                 score_bridge::managed::recordings::replay_manager_inventory,

@@ -54,6 +54,11 @@ pub(super) fn publish(tx: &Connection) -> Result<(), Error> {
              PRIMARY KEY(installation,set_key,hash)
          ) WITHOUT ROWID;
          CREATE INDEX IF NOT EXISTS catalog_sets_by_hash ON catalog_sets(hash,installation,set_key);
+         CREATE TABLE IF NOT EXISTS catalog_online(
+             beatmap_id INTEGER NOT NULL, installation TEXT NOT NULL, hash TEXT NOT NULL,
+             PRIMARY KEY(beatmap_id,installation,hash)
+         ) WITHOUT ROWID;
+         DELETE FROM catalog_online;
          CREATE TABLE IF NOT EXISTS catalog_order(
             hash TEXT PRIMARY KEY, artist TEXT NOT NULL, difficulty TEXT NOT NULL
          ) WITHOUT ROWID;
@@ -77,6 +82,9 @@ pub(super) fn publish(tx: &Connection) -> Result<(), Error> {
         .map_err(sql)?;
     let mut member = tx
         .prepare("INSERT INTO catalog_members VALUES(?1,?2,?3)")
+        .map_err(sql)?;
+    let mut online = tx
+        .prepare("INSERT OR IGNORE INTO catalog_online VALUES(?1,?2,?3)")
         .map_err(sql)?;
     let mut set = tx
         .prepare("INSERT INTO catalog_sets VALUES(?1,?2,?3)")
@@ -140,6 +148,11 @@ pub(super) fn publish(tx: &Connection) -> Result<(), Error> {
                 .map_err(sql)?;
         } else if item.mode != map.mode {
             item.mode = None;
+        }
+        if let Some(id) = map.beatmap_id {
+            online
+                .execute(params![id, installation, hash])
+                .map_err(sql)?;
         }
         let key = set_key(installation, &mut map);
         item.locations

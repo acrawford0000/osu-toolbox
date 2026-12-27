@@ -6,4 +6,4 @@
   playback.configure(music);
 </script>
 
-<UpdateHost><Program popout={viewer.popout} /></UpdateHost>
+<UpdateHost><Program {viewer} popout={viewer.popout} /></UpdateHost>

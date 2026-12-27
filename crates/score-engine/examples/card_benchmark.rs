@@ -89,7 +89,7 @@ fn staging(home: &std::path::Path) -> Result<()> {
     db.execute_batch("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000),
      files AS (SELECT '/fictional/local/osu/Songs' root,printf('/fictional/local/osu/Songs/%06d - Example Artist - Song Title/Example Artist - Song Title (Creator) [Difficulty].osu',i) path,
      printf('%032x',i) hash FROM n)
-     INSERT INTO beatmap_files SELECT path,root,'maps-4:'||path||':1024:1700000000000000000:',hash,
+     INSERT INTO beatmap_files SELECT path,root,'maps-5:'||path||':1024:1700000000000000000:',hash,
      json_object('path',path,'root',root,'hash',hash,'artist','Example Artist','title','Song Title','mapper','Creator',
      'difficulty','Difficulty','mode',0,'audio',root||'/sample.mp3','background',root||'/image.jpg'),1 FROM files;")?;
     let before = size()? - empty;

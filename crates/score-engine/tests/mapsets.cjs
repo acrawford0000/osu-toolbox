@@ -3,8 +3,13 @@ const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const Realm = require(path.resolve(process.argv[2], 'node_modules/realm'));
+const tournament = process.argv[3] === 'tournament';
 if (fs.readdirSync('.').length) throw Error('Use an empty test directory');
 const schema = [
+  {
+    name: 'Score',
+    properties: { ID: 'uuid', DeletePending: 'bool', Files: 'Usage[]', BeatmapInfo: 'Beatmap' },
+  },
   { name: 'DataFile', properties: { Hash: 'string' } },
   { name: 'Usage', embedded: true, properties: { Filename: 'string', File: 'DataFile' } },
   {
@@ -16,6 +21,8 @@ const schema = [
     name: 'Metadata',
     properties: {
       Title: 'string',
+      AudioFile: 'string',
+      BackgroundFile: 'string',
       TitleUnicode: 'string',
       Artist: 'string',
       ArtistUnicode: 'string',
@@ -27,6 +34,7 @@ const schema = [
     properties: {
       ID: 'uuid',
       Hash: 'string',
+      MD5Hash: 'string',
       DifficultyName: 'string',
       Metadata: 'Metadata',
       BeatmapSet: 'BeatmapSet',
@@ -45,7 +53,10 @@ function usage(Filename, data, stored = data) {
 }
 realm.write(() => {
   const raw = 'osu file format v14\n[Metadata]\nTitle:Song\nArtist:Artist\nBeatmapSetID:-1\n';
-  const map = usage('Normal.osu', raw);
+  const map = usage(
+    'Normal.osu',
+    tournament ? raw + 'BeatmapID:123\n[General]\nAudioFilename:a.wav\n' : raw,
+  );
   const hard = usage('Taiko.osu', raw + 'Version:Taiko\n');
   for (const DeletePending of [true, false]) {
     const BeatmapSet = realm.create('BeatmapSet', {
@@ -54,7 +65,7 @@ realm.write(() => {
       Files: [
         map,
         hard,
-        usage('a.wav', 'sound'),
+        usage('a.wav', tournament ? 'RIFF0000WAVEfixture' : 'sound'),
         usage('sub\\B.WAV', 'sound'),
         usage('missing.png', 'image', null),
         usage('bad.png', 'art', 'changed'),
@@ -65,8 +76,16 @@ realm.write(() => {
         ID: new Realm.BSON.UUID(),
         BeatmapSet,
         Hash: file.File.Hash,
+        MD5Hash: '',
         DifficultyName: file.Filename,
-        Metadata: { Title: 'Song', TitleUnicode: '曲', Artist: 'Artist', ArtistUnicode: '' },
+        Metadata: {
+          Title: 'Song',
+          TitleUnicode: '曲',
+          Artist: 'Artist',
+          ArtistUnicode: '',
+          AudioFile: 'a.wav',
+          BackgroundFile: '',
+        },
       });
     }
   }

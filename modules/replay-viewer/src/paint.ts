@@ -633,6 +633,11 @@ function fieldFrame(
     if (replay.mode === 0 || replay.mode === 2) cursors(scene, sampleB);
     ctx.translate(0, -shift);
   }
+  // Tournament broadcasts supply the actual player score and PP in their own overlay.
+  if (replay.live) {
+    ctx.restore();
+    return;
+  }
   const overlays = view.skin.lazer?.overlays[replay.mode];
   if (drawObjects && overlays?.length) {
     const area =

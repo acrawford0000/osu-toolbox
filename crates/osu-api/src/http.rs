@@ -1,4 +1,5 @@
-//! Public-scope OAuth and bounded, fixed-origin osu! v2 requests.
+//! OAuth and bounded, fixed-origin osu! v2 requests.
+pub mod matches;
 mod scores;
 mod user;
 
@@ -36,10 +37,10 @@ pub struct ScoreResponse {
 }
 
 pub(super) struct Token {
-    value: Zeroizing<String>,
+    pub(super) value: Zeroizing<String>,
     fingerprint: [u8; 32],
     expires: Instant,
-    client: Client,
+    pub(super) client: Client,
 }
 
 impl Token {
@@ -54,7 +55,7 @@ pub(super) struct Budget {
     cooldown: Option<Instant>,
 }
 
-fn read_limited(response: Response, max: u64) -> Result<Vec<u8>, Error> {
+pub(super) fn read_limited(response: Response, max: u64) -> Result<Vec<u8>, Error> {
     if response.content_length().is_some_and(|n| n > max) {
         return Err(Error::Response);
     }
@@ -107,7 +108,7 @@ impl OsuApi {
             .map(|wait| wait.as_secs() + 1)
     }
 
-    fn observe(&self, response: &Response) -> Result<(), Error> {
+    pub(super) fn observe(&self, response: &Response) -> Result<(), Error> {
         if response.status().as_u16() == 429 {
             let wait = retry_seconds(
                 response
@@ -157,6 +158,22 @@ impl OsuApi {
         expected: Option<&Saved>,
         cancel: impl Fn() -> bool,
     ) -> Result<Token, Error> {
+        self.grant(key, expected, "public", cancel)
+    }
+
+    pub(super) fn referee_grant(&self, key: &Saved) -> Result<Token, Error> {
+        self.grant(key, Some(key), "delegate multiplayer.write_manage", || {
+            false
+        })
+    }
+
+    fn grant(
+        &self,
+        key: &Saved,
+        expected: Option<&Saved>,
+        scope: &str,
+        cancel: impl Fn() -> bool,
+    ) -> Result<Token, Error> {
         #[derive(Deserialize)]
         struct Grant {
             access_token: String,
@@ -189,7 +206,7 @@ impl OsuApi {
                 ("client_id", key.id.as_str()),
                 ("client_secret", key.secret.as_str()),
                 ("grant_type", "client_credentials"),
-                ("scope", "public"),
+                ("scope", scope),
             ])
             .send()
             .map_err(|_| Error::Network)?;

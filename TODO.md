@@ -172,6 +172,9 @@ Checked items have working code or a recorded review. Update this list when a ca
 
 ### Lobby and match setup
 
+- [x] Add broadcaster-only setup for official spectator windows with stable room commands, slot import and optional local tosu or match history. Keep per-player pairing experimental.
+- [x] Connect to an existing assigned lazer room through the official referee hub with a separate scoped grant, roster, timers, map, team, lock, invite, add-referee and game controls.
+- [ ] Rehearse live referee permissions, disconnection and recovery on lazer. Stable commands currently require sending the prepared text in osu! or IRC.
 - [ ] Create password-protected multiplayer lobbies for both osu!stable and osu!lazer.
 - [x] Show live lobby chat alongside match controls with an optional local tosu feed and separate broadcast consent.
 - [x] Add a Teams screen and broadcast intro with team badges, seeds and lineups.
@@ -180,11 +183,17 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [ ] Provide dashboard controls for common lobby commands, including invitations, team and slot assignments, ready checks and starting the match.
 - [ ] Add one-click buttons for common tournament timer presets and a **Custom timer** control to enter a duration and start the countdown in the lobby.
 - [x] Add a **Mappool** tab in the left sidebar to build and edit the pool. Group beatmaps in tournament order — NM, HD, HR, DT, FM, TB.
+- [x] Build and save rounds from difficulty IDs, links or spreadsheet rows without installing maps. Resolve public titles on request, replace individual slots, reset draft progress and prefill stable or lazer lobby controls.
+- [x] Check individual stable or lazer installations, copy missing links and export selected difficulties from one installation or selected .osz files. Include the slot list and collection with the player ZIP, with a separate online charts-only option.
+- [x] Export a collection for manual import or create an editable Toolbox copy. Prepare a separate osu!tourney folder with the selected pool, optional local skin, configuration and a confirmed Windows launch action.
 - [ ] Show the same groups on the lobby dashboard. Click a beatmap to set it as the active lobby map without typing a command or copying an ID.
 - [ ] Save, export and import named tournament configurations with all maps, best-of rules, skin and broadcast layouts. Keep match results and draft progress separate so the setup can be reused for a new series.
 - [ ] Let operators reopen a saved configuration or automatically load the last one when Tournament Client opens after a Toolbox restart.
 
 ### Live spectating
+
+- [x] Pair consenting players on a LAN or VPN and draw native standard or taiko difficulties from a local matching map, live tosu inputs and scores. Include a shared playfield skin and borderless 1920 × 1080 window.
+- [ ] Validate live stable and lazer matches across machines. Investigate a supported game-native frame source for exact cursor, judgement and other ruleset support. Add direct audio and synchronization controls.
 
 - [x] Assign named player windows by team, preview a full spectator window or individual gameplay feeds and show them live. Include 1v1 through 5v5 and larger or uneven sides. [Setup and client research](docs/tournament-client.md#watch-and-broadcast-gameplay).
 - [ ] Rehearse a live tournament with ten real feeds. Check capture load, audio isolation, window minimization and drift. Evaluate individual feed delay and a shared scene delay.
@@ -198,7 +207,7 @@ Checked items have working code or a recorded review. Update this list when a ca
 - [x] Provide saved per-size layouts for 1v1–5v5, drag and resize snapping, artwork, colors, visibility and three animated background styles.
 - [x] Add Starting Soon, Announcer and custom named scenes with independent layers, shared branding and two directional animated gradients.
 - [x] Duplicate scenes, center and lock layers, undo layout changes and hide chat or other on-air layers immediately.
-- [ ] Serve the broadcast on an optional loopback URL such as `http://127.0.0.1:<port>/` with a copy button for an OBS browser source.
+- [x] Serve the broadcast on an optional loopback URL such as `http://127.0.0.1:<port>/` with a copy button for an OBS browser source.
 - [x] Extend the linked scoreboard popout with operator-controlled gameplay and score-only output for OBS Window Capture.
 - [ ] Add post-game scenes to the same output. Keep the private preview and explicit take-live step.
 - [x] Make the mappool screen interactive so operators can mark bans, picks and played maps and show those changes live.

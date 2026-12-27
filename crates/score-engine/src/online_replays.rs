@@ -64,7 +64,11 @@ impl ReplayDestination {
         Ok(destination)
     }
 
-    pub(crate) fn check(&self, registry: &crate::FolderRegistry) -> Result<(), String> {
+    /// Check the export folder identity and current installation exclusions again.
+    ///
+    /// # Errors
+    /// Fails if the selected folder changed or now belongs to an installation.
+    pub fn check(&self, registry: &crate::FolderRegistry) -> Result<(), String> {
         let sources = registry.sources().map_err(|_| FOLDER_ERROR)?;
         if !replays::outside_game(&self.path, &sources)
             || same_file::Handle::from_path(&self.path).map_err(|_| FOLDER_ERROR)? != self.identity

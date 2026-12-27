@@ -1,4 +1,5 @@
 use super::*;
+mod referee;
 use crate::vault::MockVault;
 use osu_scores::Ruleset;
 use std::{

@@ -291,6 +291,10 @@ impl Profile {
                 || !tx
                     .table_exists(None, "catalog_order")
                     .map_err(collections::sql)?
+                || !tx
+                    .table_exists(None, "catalog_online")
+                    .map_err(collections::sql)?
+                || sources::checked_value(&tx, "catalog_online_commit")? != commit
                 || sources::checked_value(&tx, "catalog_order_commit")? != commit;
             if !same || upgrade || overlay::detached(&local)? || commit.as_ref() != Some(&identity)
             {
@@ -307,7 +311,7 @@ impl Profile {
                 }
                 tx.execute(
                     "INSERT OR REPLACE INTO metadata VALUES('catalog_commit',?1),
-                     ('catalog_order_commit',?1)",
+                     ('catalog_order_commit',?1),('catalog_online_commit',?1)",
                     [identity],
                 )
                 .map_err(collections::sql)?;

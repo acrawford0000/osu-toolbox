@@ -10,6 +10,8 @@
   "dependencies": {
     "@osu-toolbox/ui": "workspace:*",
     "svelte": "catalog:",
+    "@tauri-apps/api": "2.13.0",
+    "@osu-toolbox/module-replay-viewer": "workspace:*",
     "@osu-toolbox/api-bridge": "workspace:*"
   }
 }

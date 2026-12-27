@@ -277,7 +277,7 @@ export function taiko(s: Scene) {
       );
     ctx.globalAlpha = 1;
   }
-  const { heads } = analysisFor(map, s.replay);
+  const { heads } = s.replay.live ? { heads: [] } : analysisFor(map, s.replay);
   for (const i of visible) {
     const object = map.objects[i]!;
     if ((heads[i]?.time ?? Infinity) <= time) continue;

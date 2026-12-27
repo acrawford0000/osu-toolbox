@@ -1,3 +1,4 @@
+import { savedMap } from './pool';
 import type { Pair } from './match';
 import {
   blankStudio,
@@ -169,7 +170,27 @@ function copyLibrary(
 function validatePool(pool: Omit<MapCard, 'cover'>[]) {
   if (!Array.isArray(pool) || pool.length > 32) throw Error('Invalid mappool.');
   const ids = new Set<string>();
-  for (const { id, group, title, stats, state } of pool) {
+  const used = new Set<string>();
+  for (const { id, group, title, stats, state, slot, beatmapId, rulesetId, revision } of pool) {
+    if (slot !== undefined) {
+      if (
+        typeof slot !== 'string' ||
+        !slot.startsWith(group) ||
+        !/^(NM|HD|HR|DT|FM|TB)[1-9]\d?$/.test(slot) ||
+        used.has(slot)
+      )
+        throw Error('Invalid pool slot.');
+      used.add(slot);
+    }
+    if (
+      (beatmapId !== undefined &&
+        (!Number.isInteger(beatmapId) || beatmapId <= 0 || beatmapId > 2147483647)) ||
+      (rulesetId !== undefined &&
+        (!Number.isInteger(rulesetId) || rulesetId < 0 || rulesetId > 3)) ||
+      (revision !== undefined &&
+        (!beatmapId || typeof revision !== 'string' || !/^[a-f0-9]{32}$/i.test(revision)))
+    )
+      throw Error('Invalid pool difficulty.');
     if (
       !id ||
       ids.has(id) ||
@@ -364,14 +385,7 @@ function snapshot(profile: Profile) {
     background: asset(studio.background),
     flags: [asset(studio.flags[0]), asset(studio.flags[1])],
     cover: asset(studio.cover),
-    pool: studio.pool.map(({ id, group, title, stats, state, cover }) => ({
-      id,
-      group,
-      title,
-      stats,
-      state,
-      cover: asset(cover),
-    })),
+    pool: encodePool(studio.pool),
   };
 }
 type Saved = ReturnType<typeof snapshot>;
@@ -434,7 +448,62 @@ export async function loadProfile(): Promise<Profile> {
     flags: [await bitmap(flags[0]), await bitmap(flags[1])],
     cover: await bitmap(saved.cover),
   };
-  for (const { id, group, title, stats, state, cover } of pool)
-    studio.pool.push({ id, group, title, stats, state, cover: await bitmap(cover) });
+  studio.pool = await decodePool(pool);
   return { ...profile, studio, layouts, book };
+}
+function encodePool(cards: MapCard[]) {
+  validatePool(cards);
+  return cards.map((card) => ({ ...savedMap(card), cover: asset(card.cover) }));
+}
+async function decodePool(pool: ReturnType<typeof encodePool>) {
+  validatePool(pool);
+  return Promise.all(
+    pool.map(async ({ cover, ...entry }) => ({ ...savedMap(entry), cover: await bitmap(cover) })),
+  );
+}
+
+const prefix = 'round/';
+function rounds<T>(
+  mode: IDBTransactionMode,
+  run: (store: IDBObjectStore) => IDBRequest<T>,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('toolbox-tournament-client', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('layouts');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      try {
+        const tx = db.transaction('layouts', mode);
+        const request = run(tx.objectStore('layouts'));
+        tx.oncomplete = () => resolve(request.result);
+        tx.onabort = () => reject(tx.error);
+      } catch (err) {
+        reject(err);
+      } finally {
+        db.close();
+      }
+    };
+  });
+}
+export async function roundNames() {
+  const names = await rounds('readonly', (store) => store.getAllKeys());
+  return names
+    .filter((n): n is string => typeof n === 'string' && n.startsWith(prefix))
+    .map((n) => n.slice(prefix.length));
+}
+export async function saveRound(name: string, cards: MapCard[], replace: boolean) {
+  if (!name.trim() || name.length > 64 || !cards.length)
+    throw Error('Choose a round name and add maps first.');
+  const data = encodePool(cards);
+  await rounds('readwrite', (store) =>
+    replace ? store.put(data, prefix + name) : store.add(data, prefix + name),
+  );
+}
+export async function loadRound(name: string) {
+  const data = await rounds('readonly', (store) => store.get(prefix + name));
+  return decodePool(data);
+}
+export async function deleteRound(name: string) {
+  await rounds('readwrite', (store) => store.delete(prefix + name));
 }

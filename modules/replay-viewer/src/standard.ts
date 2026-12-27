@@ -476,7 +476,7 @@ export function standard(s: Scene) {
   const imported = !!skin.legacy || isArgon(skin);
   const fadeInTime = 400 * Math.min(1, preempt / 450);
   const decay = imported ? 240 : 175;
-  const { heads, tails } = analysisFor(map, s.replay);
+  const { heads, tails } = s.replay.live ? { heads: [], tails: [] } : analysisFor(map, s.replay);
   const other = s.second && !s.secondMap ? analysisFor(map, s.second) : undefined;
   const classic = classicSlider(s.replay);
   const glyph = circleDigits(s);

@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub mod medal_progress;
 pub mod medals;
+pub mod observer;
 pub mod performance;
+pub mod referee;
 pub mod updates;
 pub mod username;
 

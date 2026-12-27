@@ -11,6 +11,7 @@
     "./skin-sounds": "./src/skin-sounds.ts",
     "./preview": "./src/Replica.svelte",
     "./studio": "./src/studio.ts",
+    "./spectator": "./src/spectator.ts",
     "./desktop": "./src/model.ts"
   },
   "dependencies": {

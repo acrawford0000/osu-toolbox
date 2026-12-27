@@ -275,6 +275,7 @@
   <LyricStoryboard {saveStoryboard} visible={hash === '#lyric-storyboard'} backToToolbox="#tools" />
   <BeatmapAuditor {auditor} visible={hash === '#beatmap-auditor'} backToToolbox="#tools" />
   <TournamentClient
+    {viewer}
     popout={viewer.popout}
     visible={hash === '#tournament-client'}
     backToToolbox="#tools"

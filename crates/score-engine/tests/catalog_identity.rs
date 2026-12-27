@@ -113,7 +113,7 @@ fn explicit_upgrade_backfills_modes_without_invalidating_unchanged_scores() -> T
     let before = generation()?;
     for source in [&local, &db] {
         source.execute_batch(
-            "UPDATE beatmap_files SET stamp=replace(stamp,'maps-4:','maps-3:'),
+            "UPDATE beatmap_files SET stamp=replace(stamp,'maps-5:','maps-3:'),
             data=json_remove(data,'$.mode')",
         )?;
     }

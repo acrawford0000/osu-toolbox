@@ -6,8 +6,9 @@ use std::{
     time::Duration,
 };
 use tauri::{
-    Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent,
-    ipc::Invoke, webview::NewWindowResponse,
+    Manager, PhysicalSize, PhysicalUnit, PixelUnit, Runtime, Url, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, Window, WindowEvent, WindowSizeConstraints, ipc::Invoke,
+    webview::NewWindowResponse,
 };
 use tokio::{
     sync::Mutex,
@@ -18,6 +19,20 @@ mod sampler;
 pub use sampler::*;
 
 const MAX_PREVIEWS: usize = 10;
+const BROADCAST: PhysicalSize<i32> = PhysicalSize::new(1920, 1080);
+
+// Keep the OBS capture area fixed even if the destination monitor has a different DPI.
+fn broadcast_constraints() -> WindowSizeConstraints {
+    let width = Some(PixelUnit::Physical(PhysicalUnit(BROADCAST.width)));
+    let height = Some(PixelUnit::Physical(PhysicalUnit(BROADCAST.height)));
+    WindowSizeConstraints {
+        min_width: width,
+        min_height: height,
+        max_width: width,
+        max_height: height,
+    }
+}
+
 const FAILED: &str = "Could not open the preview window. Try closing and reopening it.";
 const READ_ONLY: &str = "Preview windows can only display playback.";
 const CLOSE_FAILED: &str = "Could not close the preview window.";
@@ -160,10 +175,20 @@ pub async fn open_preview_window(window: WebviewWindow, id: String, session: Str
     let route = WebviewUrl::App(format!("index.html#{expected_fragment}").into());
     // On Windows this command must be async because the webview builder
     // relies on the main event loop while it creates the window.
-    let child = WebviewWindowBuilder::new(app, label.as_str(), route)
-        .title(format!("osu! Toolbox · Preview {id}"))
-        .inner_size(1024., 640.)
-        .min_inner_size(380., 280.)
+    let builder = WebviewWindowBuilder::new(app, label.as_str(), route)
+        .title(format!("osu! Toolbox · Preview {id}"));
+    let builder = if id == "scoreboard" {
+        let size = BROADCAST.to_logical::<f64>(window.scale_factor().map_err(|_| FAILED)?);
+        builder
+            .decorations(false)
+            .shadow(false)
+            .resizable(false)
+            .inner_size(size.width, size.height)
+            .inner_size_constraints(broadcast_constraints())
+    } else {
+        builder.inner_size(1024., 640.).min_inner_size(380., 280.)
+    };
+    let child = builder
         .visible(visible)
         .focused(visible)
         .on_navigation(move |url| is_preview_route(url, &base, &expected_fragment))
@@ -173,6 +198,10 @@ pub async fn open_preview_window(window: WebviewWindow, id: String, session: Str
     if MAIN_CLOSED.load(Ordering::Acquire) {
         let _ = child.destroy();
         return Err(READ_ONLY);
+    }
+    if id == "scoreboard" && child.set_size(BROADCAST).is_err() {
+        let _ = child.destroy();
+        return Err(FAILED);
     }
     Ok(())
 }
@@ -207,6 +236,27 @@ pub async fn close_preview_window(window: WebviewWindow, id: String, session: St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scoreboard_preserves_full_hd_capture_pixels_at_fractional_dpi() {
+        let bounds = broadcast_constraints();
+        assert_eq!(bounds.min_width, bounds.max_width);
+        assert_eq!(bounds.min_height, bounds.max_height);
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            assert_eq!(
+                bounds.min_width.expect("width").to_physical::<i32>(scale).0,
+                1920
+            );
+            assert_eq!(
+                bounds
+                    .min_height
+                    .expect("height")
+                    .to_physical::<i32>(scale)
+                    .0,
+                1080
+            );
+        }
+    }
 
     #[test]
     fn preview_ids_are_scoped_to_session_and_routes_stay_on_the_app_origin()

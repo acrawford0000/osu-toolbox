@@ -14,7 +14,6 @@
   import type { Board } from './match';
   import {
     choices,
-    groups,
     motions,
     directions,
     gradients,
@@ -25,6 +24,8 @@
     type Studio,
     type MapCard,
   } from './studio';
+  import PoolEntry from './PoolEntry.svelte';
+  import PoolTools from './PoolTools.svelte';
   import { imageFile } from './profiles';
 
   let {
@@ -56,9 +57,6 @@
   let status = $state('');
   let chat = $state('');
   let current = $state('');
-  let group = $state('NM');
-  let title = $state('');
-  let stats = $state('');
   let audio = $state.raw<HTMLAudioElement>();
   let playing = $state(false);
   let volume = $state(0.3);
@@ -136,22 +134,6 @@
   $effect(() => {
     if (audio) audio.volume = volume;
   });
-  function add() {
-    if (!title.trim() || studio.pool.length >= 32) return;
-    const id = crypto.randomUUID();
-    const entry: MapCard = {
-      id,
-      group,
-      title: title.trim().slice(0, 128),
-      stats: stats.slice(0, 120),
-      state: 'Available',
-    };
-    studio.pool = [...studio.pool, entry].sort(
-      (a, b) => groups.indexOf(a.group) - groups.indexOf(b.group),
-    );
-    current = id;
-    title = stats = '';
-  }
   function selectMap(card: MapCard) {
     activeMap = card.id;
     studio.song = card.title;
@@ -300,14 +282,8 @@
   </Layout>
   <Note>These messages stay in your overlay. They are never sent to the lobby.</Note>
 {:else if tab === 'Mappool'}
-  <Layout kind="duo">
-    <Select label="Group" options={choices(groups)} bind:value={group} />
-    <Field label="Map and difficulty" bind:value={title} />
-  </Layout>
-  <Field label="Mapper or details" bind:value={stats} />
-  <Button variant="secondary" onclick={add} disabled={!title.trim() || studio.pool.length >= 32}>
-    Add map · {studio.pool.length}/32
-  </Button>
+  <PoolTools {studio} />
+  <PoolEntry {studio} onadd={(id) => (current = id)} />
   {#if studio.pool.length}
     <Select
       label="Pool map"
