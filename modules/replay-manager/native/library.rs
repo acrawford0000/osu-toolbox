@@ -18,7 +18,7 @@ pub(super) struct Library {
 impl Library {
     pub fn scan(root: &Path, stop: &AtomicBool) -> Option<(Self, Vec<Recording>, bool)> {
         let _work = toolbox_storage::work().ok()?;
-        let shared = toolbox_storage::shared_home(&root.join(toolbox_storage::SCORE_HOSTS[0]));
+        let shared = toolbox_storage::shared_home(root);
         let (profile, scratch) = if Profile::history_status(&shared, &[]).ok()?.ready {
             (Profile::open_suite(&shared, &[]).ok()?, None)
         } else {
@@ -135,7 +135,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let temp = tempfile::tempdir()?;
         let root = osu_media::selected_directory(temp.path())?;
-        let shared = toolbox_storage::shared_home(&root.join(toolbox_storage::SCORE_HOSTS[0]));
+        let shared = toolbox_storage::shared_home(&root);
         let (library, rows, _) =
             Library::scan(&root, &AtomicBool::new(false)).ok_or("empty scan failed")?;
         assert!(rows.is_empty());

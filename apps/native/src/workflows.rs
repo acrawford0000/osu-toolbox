@@ -28,7 +28,7 @@ fn sandbox() -> Result<(std::path::PathBuf, std::path::PathBuf)> {
         root.parent() == Some(temp.as_path()) && osu_media::pinned_directory(&root),
         "workflows require a fresh temporary data root",
     )?;
-    let home = toolbox_storage::shared_home(&root.join(toolbox_storage::SCORE_HOSTS[0]));
+    let home = toolbox_storage::shared_home(&root);
     check(
         home.parent() == Some(root.as_path()),
         "expected sandbox folder registry",

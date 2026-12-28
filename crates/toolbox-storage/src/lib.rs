@@ -24,7 +24,8 @@ fn root(home: &Path, development: bool) -> PathBuf {
             if SCORE_HOSTS.contains(&id)
                 || matches!(
                     id,
-                    "dev.acrawford.osu-toolbox.chart"
+                    "dev.acrawford.osu-toolbox.slint"
+                        | "dev.acrawford.osu-toolbox.chart"
                         | "dev.acrawford.osu-toolbox.beatmap-auditor"
                         | "dev.acrawford.osu-toolbox.beatmap-explorer"
                         | "dev.acrawford.osu-toolbox.collection-manager"
@@ -86,6 +87,7 @@ mod tests {
         for id in [
             SCORE_HOSTS[0],
             SCORE_HOSTS[1],
+            "dev.acrawford.osu-toolbox.slint",
             "dev.acrawford.osu-toolbox.chart",
             "dev.acrawford.osu-toolbox.beatmap-auditor",
             "dev.acrawford.osu-toolbox.beatmap-explorer",

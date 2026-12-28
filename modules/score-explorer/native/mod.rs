@@ -1025,7 +1025,7 @@ mod tests {
         let game = tempfile::tempdir()?;
         let data = stable_fixture();
         let base = osu_media::selected_directory(root.path())?;
-        let shared = toolbox_storage::shared_home(&base.join(toolbox_storage::SCORE_HOSTS[0]));
+        let shared = toolbox_storage::shared_home(&base);
         let path = game.path().join("scores.db");
         std::fs::create_dir(game.path().join("Songs"))?;
         std::fs::write(&path, &data)?;

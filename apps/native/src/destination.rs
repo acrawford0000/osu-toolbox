@@ -36,7 +36,7 @@ fn validate_for(parent: &Path, base: &Path) -> Result<(), &'static str> {
     if !osu_media::pinned_directory(base) {
         return Err(SETTINGS);
     }
-    let shared = toolbox_storage::shared_home(&base.join(toolbox_storage::SCORE_HOSTS[0]));
+    let shared = toolbox_storage::shared_home(base);
     let registry = FolderRegistry::open(&shared).map_err(|_| SETTINGS)?;
     let sources = registry.sources().map_err(|_| SETTINGS)?;
     let roots = [base, shared.as_path()]
@@ -92,7 +92,7 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let root = osu_media::selected_directory(temp.path())?;
         let base = root.join("host");
-        let shared = toolbox_storage::shared_home(&base.join(toolbox_storage::SCORE_HOSTS[0]));
+        let shared = toolbox_storage::shared_home(&base);
         let stable = root.join("stable");
         let songs = root.join("external");
         let lazer = root.join("lazer");
@@ -170,7 +170,7 @@ mod tests {
 
         // A stored alias may also point at a normally spelled destination.
         let other = root.join("other-host");
-        let shared = toolbox_storage::shared_home(&other.join(toolbox_storage::SCORE_HOSTS[0]));
+        let shared = toolbox_storage::shared_home(&other);
         fs::create_dir_all(&shared)?;
         fs::write(
             shared.join("game-folders-v1.json"),

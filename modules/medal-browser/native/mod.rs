@@ -37,9 +37,7 @@ struct Medal {
 
 fn home() -> Reply<PathBuf> {
     let base = crate::data_root().ok_or(DISK)?;
-    Ok(toolbox_storage::shared_home(
-        &base.join(toolbox_storage::SCORE_HOSTS[0]),
-    ))
+    Ok(toolbox_storage::shared_home(&base))
 }
 
 fn directory() -> Reply<PathBuf> {

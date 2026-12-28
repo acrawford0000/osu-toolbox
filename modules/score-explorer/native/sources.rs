@@ -48,7 +48,7 @@ impl Grants {
         if !osu_media::pinned_directory(base) {
             return Err(SETTINGS);
         }
-        let shared = toolbox_storage::shared_home(&base.join(toolbox_storage::SCORE_HOSTS[0]));
+        let shared = toolbox_storage::shared_home(base);
         let bytes = Self::read(&shared)?;
         // FolderRegistry::sources may migrate settings or create a lock. Never
         // open the live registry through the writer, even when just listing it.

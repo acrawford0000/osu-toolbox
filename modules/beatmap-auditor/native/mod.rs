@@ -33,7 +33,7 @@ impl Session {
     }
 
     fn approved(base: &std::path::Path) -> Result<Self> {
-        let home = toolbox_storage::shared_home(&base.join(toolbox_storage::SCORE_HOSTS[0]));
+        let home = toolbox_storage::shared_home(base);
         // Do not initialize an empty registry just to list approvals.
         if !home.join("game-folders-v1.json").is_file() {
             return Err("No approved installations found. Add one in Settings and try again.");
@@ -820,7 +820,7 @@ mod tests {
     -> std::result::Result<(), Box<dyn std::error::Error>> {
         let temp = tempfile::tempdir()?;
         let base = temp.path();
-        let home = toolbox_storage::shared_home(&base.join(toolbox_storage::SCORE_HOSTS[0]));
+        let home = toolbox_storage::shared_home(base);
         assert!(Session::approved(base).is_err());
         let publisher = Profile::open_shared(&base.join("publisher"), &home)?;
         for name in ["first", "second"] {

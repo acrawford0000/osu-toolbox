@@ -37,9 +37,7 @@ struct Store {
 impl Store {
     fn open() -> Result<Self> {
         let root = crate::data_root().ok_or(STORAGE)?;
-        let home = toolbox_storage::shared_home(
-            &root.join("dev.acrawford.osu-toolbox.collection-manager"),
-        );
+        let home = toolbox_storage::shared_home(&root);
         let scratch = tempfile::tempdir().map_err(|_| STORAGE)?;
         let profile = Profile::open_shared(scratch.path(), &home).map_err(|_| STORAGE)?;
         Ok(Self {

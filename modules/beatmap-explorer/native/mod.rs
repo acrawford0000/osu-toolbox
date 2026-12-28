@@ -174,11 +174,7 @@ impl Library {
     fn open() -> Result<Self> {
         let temp = tempfile::tempdir().map_err(|_| "Cannot create a temporary catalog.")?;
         #[cfg(not(test))]
-        let home = toolbox_storage::shared_home(
-            &crate::data_root()
-                .ok_or(EXPIRED)?
-                .join("dev.acrawford.osu-toolbox.beatmap-explorer"),
-        );
+        let home = toolbox_storage::shared_home(&crate::data_root().ok_or(EXPIRED)?);
         #[cfg(test)]
         let home = temp.path().join("shared");
         let profile = Profile::open_shared(&temp.path().join("private"), &home)

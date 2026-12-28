@@ -204,7 +204,7 @@ fn registry(base: &Path, change: Change) -> Result<Entries, &'static str> {
     if !osu_media::pinned_directory(base) {
         return Err("No local storage.");
     }
-    let dir = toolbox_storage::shared_home(&base.join(toolbox_storage::SCORE_HOSTS[0]));
+    let dir = toolbox_storage::shared_home(base);
     let registry = FolderRegistry::open(&dir).map_err(folder_error)?;
     let detect = matches!(change, Change::Detect);
     match change {
@@ -425,8 +425,11 @@ mod tests {
     fn manual_detection_only_checks_registered_paths_and_retains_offline_grants()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
-        let root = osu_media::selected_directory(dir.path())?;
-        let shared = toolbox_storage::shared_home(&root.join(toolbox_storage::SCORE_HOSTS[0]));
+        let parent = osu_media::selected_directory(dir.path())?;
+        let root = parent.join("dev.acrawford.osu-toolbox.slint");
+        fs::create_dir(&root)?;
+        let shared = toolbox_storage::shared_home(&parent.join(toolbox_storage::SCORE_HOSTS[0]));
+        assert_eq!(toolbox_storage::shared_home(&root), shared);
         let folders = FolderRegistry::open(&shared)?;
         let game = root.join("lazer");
         fs::create_dir(&game)?;
