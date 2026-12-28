@@ -9,6 +9,7 @@ import { expired } from './cleanup.mjs';
 import { inventory, checkArtifacts } from './release-prepare.mjs';
 import { median, compare, replayMetrics } from './benchmark.mjs';
 import { gridStats, gridTargets } from './grid-metrics.mjs';
+import { benchmarkBinary, debugEndpoint } from './grid-webview2.mjs';
 import { svelteFiles } from './validate-svelte.mjs';
 
 function temp(t) {
@@ -78,6 +79,27 @@ test('grid timing counts missed updates, including a pause at the end', () => {
   assert.deepEqual(gridTargets([1600, 10000]), [1600, 10000]);
   for (const input of [[], [1400], [2000, 2000], [null], ['2100']])
     assert.throws(() => gridTargets(input));
+});
+
+test('WebView2 rejects older executables before starting the launcher', () => {
+  assert.throws(() => benchmarkBinary(Buffer.from('old binary')), /Rebuild Toolbox/);
+  assert.match(benchmarkBinary(Buffer.from('OSU_TOOLBOX_GRID_BENCHMARK_V1')), /^[a-f0-9]{64}$/);
+});
+
+test('WebView2 only connects to a local browser endpoint in the temporary profile', () => {
+  const path = '/devtools/browser/1ce72ec0-6950-47de-8acc-244a7cafdfc6';
+  assert.equal(debugEndpoint('49312\r\n' + path), 'ws://127.0.0.1:49312' + path);
+  for (const value of ['0\n' + path, '65536\n' + path, '123@host\n' + path, '123\n//remote'])
+    assert.throws(() => debugEndpoint(value));
+});
+
+test('grid comparison distinguishes linked WebView2 from an isolated browser', () => {
+  const run = {
+    suite: 'grid',
+    environment: { host: 'toolbox-linked-webview2' },
+    samples: { fps: [90] },
+  };
+  assert.throws(() => compare(run, { ...run, environment: { host: 'standalone-chromium' } }));
 });
 
 test('benchmark units and environment matching', () => {

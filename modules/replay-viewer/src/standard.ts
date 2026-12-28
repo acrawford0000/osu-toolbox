@@ -237,8 +237,8 @@ function slider(s: Scene, o: HitObject, i: number, color: string, opacity: numbe
     stroke(ctx, ink, r * 1.82);
     ctx.globalAlpha *= skin.flat ? 0.42 : 0.23;
     stroke(ctx, skin.legacy?.sliderTrack ?? color, r * 1.56);
+    ctx.globalAlpha = opacity;
   }
-  ctx.globalAlpha = opacity;
   if (time < o.end && (images.hitcircle || images.sliderendcircle)) {
     const [tx, ty] = at(o, end);
     const tail = images.sliderendcircle ? 'sliderendcircle' : 'hitcircle';
@@ -312,8 +312,10 @@ function slider(s: Scene, o: HitObject, i: number, color: string, opacity: numbe
         tint: skin.legacy?.sliderBallTint ? color : skin.legacy?.sliderBall,
       });
       ctx.restore();
-      ctx.globalCompositeOperation = 'lighter';
-      importedSprite(s, 'sliderb-spec', a, b, scale, 384);
+      if (images['sliderb-spec']) {
+        ctx.globalCompositeOperation = 'lighter';
+        importedSprite(s, 'sliderb-spec', a, b, scale, 384);
+      }
     } else {
       if (argon) argonBall(ctx, a, b, r, color, orientation + (back ? Math.PI : 0));
       else {
@@ -482,6 +484,8 @@ export function standard(s: Scene) {
   const glyph = circleDigits(s);
   // Expired notes in the judgement window must not crowd out live circles.
   const visible = data.visible(time - 700, time + preempt, undefined, map.objects.length);
+  let tracks = 0;
+  let nextRelease = Infinity;
   for (const i of visible) {
     const o = map.objects[i]!;
     const until = o.time - time;
@@ -498,6 +502,8 @@ export function standard(s: Scene) {
     }
     if (!hidden) follow(s, o, i, alpha * clamp(1 + until / decay));
     if (o.kind === 'slider' && alpha > 0) {
+      tracks++;
+      nextRelease = Math.min(nextRelease, o.end);
       const body = hidden ? clamp((o.end - time) / (o.end - o.time + preempt * 0.6)) : 1;
       slider(s, o, i, color, alpha * body);
     }
@@ -546,5 +552,5 @@ export function standard(s: Scene) {
     if (event) judgement(s, o, i, event, atTail, other && event.result === 0 ? 0 : undefined);
     if (b?.result === 0) judgement({ ...s, time: time + (s.secondOffset ?? 0) }, o, i, b, tailB, 1);
   }
-  preloadTrack(s);
+  preloadTrack(s, tracks, nextRelease);
 }

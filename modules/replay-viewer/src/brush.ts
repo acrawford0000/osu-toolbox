@@ -1,6 +1,13 @@
 import type { Frame, PaintView } from './model.ts';
 import type { Playfield, chart } from './playfield.ts';
-import { drawingSurface, gpuSprite, LayerCache, spriteLimit, type PreparedLayer } from './gpu.ts';
+import {
+  drawingSurface,
+  gpuSprite,
+  graphicsGeneration,
+  LayerCache,
+  spriteLimit,
+  type PreparedLayer,
+} from './gpu.ts';
 
 export type Context = CanvasRenderingContext2D;
 export type Scene = PaintView & {
@@ -72,7 +79,36 @@ export function text(
 
 // Legacy base sprites are multiplied by a combo/drum colour before their
 // uncoloured overlays. Mania lights instead remove black for additive blending.
-const variants = new LayerCache<{ layer: PreparedLayer }>(256, 4_000_000);
+export const spritePixels = 8_000_000;
+const variants = new LayerCache<{ layer: PreparedLayer }>(256, spritePixels);
+let tintLosses = 0;
+export function spriteGeneration() {
+  return graphicsGeneration() + tintLosses;
+}
+function tintLost(event: Event) {
+  if (variants.owns(event.currentTarget as OffscreenCanvas)) {
+    variants.clear();
+    tintLosses++;
+  }
+}
+
+// These tints are sampled repeatedly by Canvas 2D. Resolve each one once
+// to avoid repeatedly sampling a WebGL-backed bitmap.
+function resolveTint(bitmap: ImageBitmap) {
+  try {
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx || ctx.isContextLost?.()) return bitmap;
+    ctx.drawImage(bitmap, 0, 0);
+    if (ctx.isContextLost?.()) return bitmap;
+    canvas.addEventListener('contextlost', tintLost);
+    bitmap.close();
+    return canvas;
+  } catch {
+    return bitmap;
+  }
+}
+
 export function skinTexture(img: HTMLImageElement, color: string | null) {
   const key = variants.key(img, color ?? 'light');
   const ready = variants.get(key);
@@ -82,7 +118,9 @@ export function skinTexture(img: HTMLImageElement, color: string | null) {
   const scale = Math.min(1, spriteLimit / Math.max(img.naturalWidth, img.naturalHeight));
   const w = Math.max(1, Math.round(img.naturalWidth * scale));
   const h = Math.max(1, Math.round(img.naturalHeight * scale));
-  const layer = gpuSprite(img, w, h, value) ?? canvasSprite(img, w, h, value);
+  const bitmap = gpuSprite(img, w, h, value);
+  const layer =
+    bitmap && color && w > 1 ? resolveTint(bitmap) : (bitmap ?? canvasSprite(img, w, h, value));
   if (!layer) return img;
   variants.set(key, { layer });
   return layer;
@@ -150,6 +188,14 @@ export function legacySprite(
   const logicalH = image.naturalHeight / density;
   const width = Math.min(logicalW, maxWidth);
   const height = Math.min(logicalH, maxHeight);
+  const dw = width * scale,
+    dh = height * scale;
+  const dx = x - (centred ? dw * 0.5 : 0),
+    dy = y - (centred ? dh * 0.5 : 0);
+  if (width === logicalW && height === logicalH) {
+    ctx.drawImage(art, dx, dy, dw, dh);
+    return true;
+  }
   const sourceW = (width / logicalW) * art.width;
   const sourceH = (height / logicalH) * art.height;
   ctx.drawImage(
@@ -158,10 +204,10 @@ export function legacySprite(
     (art.height - sourceH) / 2,
     sourceW,
     sourceH,
-    x - (centred ? width * scale * 0.5 : 0),
-    y - (centred ? height * scale * 0.5 : 0),
-    width * scale,
-    height * scale,
+    dx,
+    dy,
+    dw,
+    dh,
   );
   return true;
 }

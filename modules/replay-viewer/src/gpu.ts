@@ -13,6 +13,10 @@ export function replayAcceleration() {
   return { preference, status: preference === 'canvas' ? ('canvas' as const) : status, ...counts };
 }
 
+export function graphicsGeneration() {
+  return generation;
+}
+
 export function setReplayAcceleration(value: ReplayAcceleration) {
   if (preference === value) return;
   preference = value;
@@ -38,6 +42,9 @@ export class LayerCache<T extends { layer: PreparedLayer }> {
   private entries = new Map<string, { value: T; frame: number }>();
   private frame = 0;
   private pixels = 0;
+  // Several tracks can occupy one page. Charge its full allocation once
+  // until the last entry is evicted. Sprites always own their own layer.
+  private readonly owners = new Map<PreparedLayer, number>();
   private readonly maxEntries: number;
   private readonly maxPixels: number;
 
@@ -50,15 +57,6 @@ export class LayerCache<T extends { layer: PreparedLayer }> {
   }
 
   key(source: object, variant: string) {
-    if (this.revision !== generation) {
-      for (const {
-        value: { layer },
-      } of this.entries.values())
-        if ('close' in layer) layer.close();
-      this.entries.clear();
-      this.pixels = 0;
-      this.revision = generation;
-    }
     let id = this.ids.get(source);
     if (id === undefined) this.ids.set(source, (id = ++this.nextId));
     return id + '/' + variant;
@@ -71,9 +69,23 @@ export class LayerCache<T extends { layer: PreparedLayer }> {
     this.trim(0, 0);
   }
 
+  owns(layer: PreparedLayer) {
+    return this.owners.has(layer);
+  }
+
+  clear() {
+    for (const layer of this.owners.keys()) if ('close' in layer) layer.close();
+    this.owners.clear();
+    this.entries.clear();
+    this.pixels = 0;
+    this.revision = generation;
+  }
+
   get(key: string) {
+    // Track keys can survive a context reset. Validate the layer on access.
+    if (this.revision !== generation) this.clear();
     const cached = this.entries.get(key);
-    if (cached) {
+    if (cached && (!this.burst || cached.frame !== this.frame)) {
       cached.frame = this.frame;
       this.entries.delete(key);
       this.entries.set(key, cached);
@@ -96,26 +108,44 @@ export class LayerCache<T extends { layer: PreparedLayer }> {
         },
       ] = oldest;
       if (this.burst && frame >= this.frame - 1) break;
-      this.pixels -= layer.width * layer.height;
       this.entries.delete(first);
-      if ('close' in layer) layer.close();
+      const remaining = this.owners.get(layer)! - 1;
+      if (remaining) this.owners.set(layer, remaining);
+      else {
+        this.owners.delete(layer);
+        this.pixels -= layer.width * layer.height;
+        if ('close' in layer) layer.close();
+      }
     }
   }
 
   // Reclaim cold entries first. Grow past the ordinary budgets only if
   // doing so keeps recent artwork alive. Never evict a hot set in a loop.
-  reserve(pixels: number) {
-    this.trim(1, pixels);
+  private cost(layer: PreparedLayer | number) {
+    return typeof layer === 'number'
+      ? layer
+      : this.owners.has(layer)
+        ? 0
+        : layer.width * layer.height;
+  }
+
+  reserve(layer: PreparedLayer | number) {
+    this.trim(1, this.cost(layer));
+    // Trimming may have released the final reference to this page.
+    const pixels = this.cost(layer);
     return (
       this.entries.size < (this.burst?.entries ?? this.maxEntries) &&
       this.pixels + pixels <= (this.burst?.pixels ?? this.maxPixels)
     );
   }
 
+  // Insert only on a miss. Replacing a key would orphan its previous layer.
   set(key: string, value: T) {
-    const pixels = value.layer.width * value.layer.height;
-    if (!this.reserve(pixels)) return false;
-    this.pixels += pixels;
+    if (this.entries.has(key)) return false;
+    const { layer } = value;
+    if (!this.reserve(layer) || !layer.width || !layer.height) return false;
+    this.pixels += this.cost(layer);
+    this.owners.set(layer, (this.owners.get(layer) ?? 0) + 1);
     this.entries.set(key, { value, frame: this.frame });
     return true;
   }
@@ -220,14 +250,14 @@ function acquire() {
   return device;
 }
 
-// Transfer each newly prepared layer directly to a reusable bitmap. Copying
-// small WebGL layers into intermediate 2D canvases can force a GPU readback.
-// The live (possibly recording) canvas stays in the normal 2D renderer.
+// Transfer out of WebGL before using the layer in Canvas 2D. Callers can
+// copy this bitmap once for repeated draws without reading the pixels in JS.
 function prepare(
   width: number,
   height: number,
   effect: 'tints' | 'lights' | 'tracks',
   draw: (device: Device) => void,
+  scratchSize?: number,
 ) {
   if (preference === 'canvas') return;
   counts.fallbacks++;
@@ -235,9 +265,11 @@ function prepare(
     const active = acquire();
     if (!active) return;
     const { gl, canvas } = active;
-    if (canvas.width !== width) canvas.width = width;
-    if (canvas.height !== height) canvas.height = height;
-    gl.viewport(0, 0, width, height);
+    // A resize can synchronously drain the GPU queue. Keep the scratch
+    // surface stable while baking a run of differently sized tracks.
+    if (canvas.width !== (scratchSize ?? width)) canvas.width = scratchSize ?? width;
+    if (canvas.height !== (scratchSize ?? height)) canvas.height = scratchSize ?? height;
+    gl.viewport(0, canvas.height - height, width, height);
     draw(active);
     if (gl.isContextLost()) {
       lost();
@@ -298,6 +330,7 @@ export function gpuTrack(track: {
   border: string;
   bands: string[];
   argonOpacity: number;
+  scratchSize?: number;
 }) {
   const {
     points,
@@ -323,32 +356,38 @@ export function gpuTrack(track: {
     if (preference === 'auto') counts.fallbacks++;
     return;
   }
-  return prepare(pixelWidth, pixelHeight, 'tracks', (active) => {
-    const { gl } = active;
-    let { x, y } = track;
-    const segments = new Float32Array(4 * points.length);
-    for (let i = 0; i < points.length; i++) {
-      const [a, b] = points[i]!;
-      segments[4 * i] = x - left;
-      segments[4 * i + 1] = y - top;
-      segments[4 * i + 2] = a - left;
-      segments[4 * i + 3] = b - top;
-      x = a;
-      y = b;
-    }
-    gl.bufferData(gl.ARRAY_BUFFER, segments, gl.STREAM_DRAW);
-    gl.enable(gl.DEPTH_TEST);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.useProgram(active.track);
-    gl.uniform2f(active.extent, width, height);
-    gl.uniform1f(active.radius, radius);
-    gl.uniform1f(active.pixel, Math.max(width / pixelWidth, height / pixelHeight));
-    gl.uniform1f(active.argonOpacity, argonOpacity);
-    gl.uniform3fv(active.border, rgb(Number.parseInt(border.slice(1), 16)));
-    gl.uniform3fv(
-      active.bands,
-      bands.flatMap((c) => rgb(Number.parseInt(c.slice(1), 16))),
-    );
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, points.length);
-  });
+  return prepare(
+    pixelWidth,
+    pixelHeight,
+    'tracks',
+    (active) => {
+      const { gl } = active;
+      let { x, y } = track;
+      const segments = new Float32Array(4 * points.length);
+      for (let i = 0; i < points.length; i++) {
+        const [a, b] = points[i]!;
+        segments[4 * i] = x - left;
+        segments[4 * i + 1] = y - top;
+        segments[4 * i + 2] = a - left;
+        segments[4 * i + 3] = b - top;
+        x = a;
+        y = b;
+      }
+      gl.bufferData(gl.ARRAY_BUFFER, segments, gl.STREAM_DRAW);
+      gl.enable(gl.DEPTH_TEST);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(active.track);
+      gl.uniform2f(active.extent, width, height);
+      gl.uniform1f(active.radius, radius);
+      gl.uniform1f(active.pixel, Math.max(width / pixelWidth, height / pixelHeight));
+      gl.uniform1f(active.argonOpacity, argonOpacity);
+      gl.uniform3fv(active.border, rgb(Number.parseInt(border.slice(1), 16)));
+      gl.uniform3fv(
+        active.bands,
+        bands.flatMap((c) => rgb(Number.parseInt(c.slice(1), 16))),
+      );
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, points.length);
+    },
+    track.scratchSize,
+  );
 }

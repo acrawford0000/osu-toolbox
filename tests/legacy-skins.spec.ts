@@ -64,6 +64,18 @@ test('standard skins preserve sprite dimensions, slider layers and cursor state'
         },
         audio,
       );
+      const red = asset(32, 32, 'red');
+      const pingPong = await parseSkin(
+        {
+          'sliderb0.png': red,
+          'sliderb1.png': asset(32, 32, 'blue'),
+          'sliderb2.png': red,
+          'sliderb3@2x.png': red,
+        },
+        audio,
+      );
+      const balls = pingPong.animations!.sliderb!;
+      const frameOrder = balls.map((frame) => balls.indexOf(frame));
       const canvas = context(640, 480);
       const sample = (x: number, y: number) => Array.from(canvas.getImageData(x, y, 1, 1).data);
       const image = skin.images.cursor!;
@@ -157,6 +169,7 @@ test('standard skins preserve sprite dimensions, slider layers and cursor state'
       paint(canvas, { ...lazer, skin: { ...argon, colors: pro.colors } });
       const argonInterior = sample(255, 148);
       return {
+        frameOrder,
         spriteSample,
         cropSample,
         headSkin,
@@ -174,6 +187,7 @@ test('standard skins preserve sprite dimensions, slider layers and cursor state'
       await audio.close();
     }
   });
+  expect(result.frameOrder).toEqual([0, 1, 0, 3]);
   expect(result.spriteSample).toEqual([120, 88, 16, 255]);
   expect(result.cropSample).toEqual([0, 0, 0, 0]);
   expect(result.headSkin).toEqual([24, 160, 68, 255]);

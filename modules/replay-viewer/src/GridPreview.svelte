@@ -149,13 +149,33 @@
       }
     };
   }
+  // A host clock correction can arrive while a frame is already queued.
+  // Keep that callback and let it consume the most recent view and clock.
+  let queued: number | undefined;
+  let nextFrame: (() => void) | undefined;
+  function schedule(draw: () => void) {
+    nextFrame = draw;
+    queued ??= requestAnimationFrame(() => {
+      queued = undefined;
+      const next = nextFrame;
+      nextFrame = undefined;
+      next?.();
+    });
+  }
+  function cancelFrame() {
+    if (queued !== undefined) cancelAnimationFrame(queued);
+    queued = nextFrame = undefined;
+  }
   onMount(() => {
     const onVisibility = () => {
       inactive = document.hidden;
     };
     onVisibility();
     document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelFrame();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   });
   // One interpolation sample per frame across all four canvases, including
   // after seeks. Do not ask each WebView for new replay data every frame.
@@ -163,7 +183,7 @@
     const c = clock,
       cells = grid.tiles,
       nodes = surfaces;
-    if (inactive || !resize) return;
+    if (inactive || !resize) return cancelFrame();
     const acceleration = grid.acceleration;
     setReplayAcceleration(acceleration);
     const combined = comparison;
@@ -180,8 +200,7 @@
         if (!cells[i]?.skin) ctx.clearRect(0, 0, canvas.width, canvas.height);
       } else if (!renderers.has(canvas)) renderers.set(canvas, new TileRenderer(ctx));
     }
-    let raf = 0,
-      previous = -1;
+    let previous = -1;
     function render() {
       const now = performance.timeOrigin + performance.now();
       const time = Math.min(c.end, c.time + (c.rate ? Math.max(0, now - c.at) * c.rate : 0));
@@ -220,17 +239,19 @@
         };
         const renderer = renderers.get(ctx.canvas);
         if (renderer)
-          renderer.draw(view, acceleration, () => finishDraw(start), !c.rate || time === c.end);
+          renderer.draw(view, acceleration, () => finishDraw(start), !c.rate || time === c.end, c);
         else {
           paint(ctx, view);
           finishDraw(start);
         }
       }
-      if (c.rate && time < c.end) raf = requestAnimationFrame(render);
+      if (c.rate && time < c.end) schedule(render);
     }
-    if (c.rate) raf = requestAnimationFrame(render);
-    else render();
-    return () => cancelAnimationFrame(raf);
+    if (c.rate) schedule(render);
+    else {
+      cancelFrame();
+      render();
+    }
   });
   const readouts = $derived.by(() => {
     if ((!keys && !timeline) || inactive) return [];

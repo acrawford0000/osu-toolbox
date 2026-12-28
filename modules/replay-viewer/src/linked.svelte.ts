@@ -394,12 +394,12 @@ export class Linked {
   refresh() {
     this.sync(true);
   }
-  private sync(force = false) {
+  private sync(force = false, target?: Slot) {
     const p = this.p,
       now = performance.timeOrigin + performance.now();
     if (!p.map || !p.replay) return;
     for (const slot of this.slots) {
-      if (slot.starting || !slot.ready || slot.hidden) continue;
+      if ((target && target !== slot) || slot.starting || !slot.ready || slot.hidden) continue;
       if (slot.grid) {
         sendGrid(this, slot as GridSlot, now, force);
         continue;
@@ -656,14 +656,14 @@ export class Linked {
           slot.sentMap = undefined;
           slot.sentSkin = undefined;
           slot.sentSecondSkin = undefined;
-          this.sync(true);
+          this.sync(true, slot);
           break;
         case 'hidden':
           slot.hidden = true;
           break;
         case 'resume':
           slot.hidden = false;
-          this.sync(true);
+          this.sync(true, slot);
           break;
         case 'bye':
           this.close(id);

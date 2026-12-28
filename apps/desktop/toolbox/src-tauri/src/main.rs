@@ -2,6 +2,21 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() -> tauri::Result<()> {
+    let context = tauri::generate_context!();
+    // The benchmark must never mount the launcher, even if debugging fails
+    // to attach. Only allow this fixed local preview, never an external URL.
+    #[cfg(windows)]
+    let context = {
+        let mut context = context;
+        if std::env::var_os("OSU_TOOLBOX_GRID_BENCHMARK_V1").as_deref() == Some("1".as_ref())
+            && let Some(window) = context.config_mut().app.windows.first_mut()
+        {
+            window.url = tauri::WebviewUrl::App(
+                "index.html#preview-2-00000000-0000-4000-8000-000000000000".into(),
+            );
+        }
+        context
+    };
     api_bridge::updates::configure(tauri::Builder::default())
         .plugin(tauri_plugin_dialog::init())
         .manage(score_bridge::managed::Managed::default())
@@ -148,5 +163,5 @@ fn main() -> tauri::Result<()> {
                 score_bridge::managed::score_export_replay
             ],
         ))
-        .run(tauri::generate_context!())
+        .run(context)
 }

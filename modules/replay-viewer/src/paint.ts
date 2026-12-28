@@ -93,12 +93,17 @@ function singleCursorTrail(s: Scene) {
     importedSprite(s, 'cursortrail', 0, 0, scale, Infinity, { centred });
     ctx.restore();
   }
+  // Adjacent continuous segments share an endpoint. Sample it only once.
+  let nextTime = -Infinity;
+  let next: ReturnType<typeof sample> = null;
   for (let t = Math.floor((time - duration) / step) * step; t < time; t += step) {
-    const a = sample(replay, t);
+    const a = nextTime === t ? next : sample(replay, t);
     if (!a) continue;
     if (separated) stamp(a[1], a[2], t);
     else {
-      const b = sample(replay, Math.min(time, t + step));
+      nextTime = Math.min(time, t + step);
+      const b = sample(replay, nextTime);
+      next = b;
       if (!b) continue;
       const interval = Math.max(1, (image.width * scale) / Math.max(1, s.cursorSize) / 2.5);
       const span = Math.hypot(b[1] - a[1], b[2] - a[2]);

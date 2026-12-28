@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { build } from 'vite';
 import type { PaintView } from '../modules/replay-viewer/src/model.ts';
+import type { TileMessage } from '../modules/replay-viewer/src/tile-renderer.ts';
 
 // Exercise the production shaders on CI without allowing software adapters
 // in the viewer. The only mocked WebGL capability is adapter selection.
@@ -9,6 +10,7 @@ test.use({ launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-s
 type Renderer = typeof import('../modules/replay-viewer/src/paint.ts') &
   typeof import('../modules/replay-viewer/src/gpu.ts') &
   typeof import('../modules/replay-viewer/src/brush.ts') &
+  typeof import('../modules/replay-viewer/src/tile-renderer.ts') &
   typeof import('../modules/replay-viewer/src/skin-layout.ts');
 declare const ReplayGPU: Renderer;
 declare const probe: {
@@ -34,7 +36,8 @@ test.beforeAll(async () => {
           if (id.endsWith('/paint.ts'))
             return (
               code +
-              '\nexport * from "./gpu.ts"; export * from "./brush.ts"; export * from "./skin-layout.ts";'
+              '\nexport * from "./gpu.ts"; export * from "./brush.ts"; export * from "./skin-layout.ts";' +
+              '\nexport * from "./tile-renderer.ts";'
             );
         },
       },
@@ -311,17 +314,31 @@ test('unscaled tints and lights preserve partial alpha and bound oversized textu
           };
         }),
       );
+    const bitmaps: ImageBitmap[] = [];
+    const transfer = OffscreenCanvas.prototype.transferToImageBitmap;
+    OffscreenCanvas.prototype.transferToImageBitmap = function () {
+      const bitmap = transfer.call(this);
+      bitmaps.push(bitmap);
+      return bitmap;
+    };
     const gpu = render();
+    const closed = bitmaps.map((bitmap) => bitmap.width === 0);
     setReplayAcceleration('canvas');
-    return render().map(({ pixels }, i) => {
+    return render().map(({ pixels, layer: replacement }, i) => {
       const { width, layer, pixels: actual } = gpu[i]!;
       let worst = 0;
       for (let c = 0; c < pixels.length; c++)
         worst = Math.max(worst, Math.abs(pixels[c]! - actual[c]!));
-      return { width, worst, released: layer instanceof ImageBitmap && !layer.width };
+      return {
+        width,
+        worst,
+        released: bitmaps[i]?.width === 0 && layer !== replacement,
+        resolved: closed[i],
+      };
     });
   });
   expect(result.map((r) => r.width)).toEqual([128, 128, 384, 384]);
+  expect(result.map((r) => r.resolved)).toEqual([true, false, true, false]);
   for (const layer of result) {
     expect(layer.released).toBe(true);
     expect(layer.worst).toBeLessThanOrEqual(3);
@@ -442,6 +459,7 @@ for (const [count, dx, dy] of [
   [67, 58, 12],
   [48, 194, 102],
   [100, 58, 12],
+  [132, 58, 12],
 ] as const) {
   test('dense sliders keep the hot set across draws · ' + count + ' tracks', async ({ page }) => {
     const builds = await page.evaluate(
@@ -470,10 +488,75 @@ for (const [count, dx, dy] of [
       },
       { count, dx, dy },
     );
-    const spill = Math.max(0, count - 96);
+    const spill = Math.max(0, count - 128);
     expect(builds).toEqual([count, spill, spill, spill]);
   });
 }
+
+test('delayed tiles present continuous playback but discard pre-seek and pre-pause frames', async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    // Hold each completion until a newer clock sample is queued.
+    const sent: number[] = [];
+    const presented: number[] = [];
+    let complete!: () => void;
+    const canvas = document.createElement('canvas');
+    // The classic test bundle has no import.meta.url. Give its worker a
+    // base URL without requesting a script from the network.
+    class InlineURL extends URL {
+      constructor(input: string | URL) {
+        super(input, 'http://localhost/');
+      }
+    }
+    class HeldWorker {
+      onmessage?: (e: MessageEvent) => void;
+      postMessage(data: TileMessage) {
+        if (data.type !== 'draw') return;
+        sent.push(data.view.time);
+        complete = () => {
+          const bitmap = new OffscreenCanvas(canvas.width, canvas.height);
+          bitmap.getContext('2d');
+          this.onmessage?.(
+            new MessageEvent('message', { data: { bitmap: bitmap.transferToImageBitmap() } }),
+          );
+        };
+      }
+      terminate() {}
+    }
+    Object.assign(window, { URL: InlineURL, Worker: HeldWorker });
+    const tile = new ReplayGPU.TileRenderer(canvas.getContext('2d')!);
+    const scene = probe.view(0, '#999999');
+    scene.skin.images = {};
+    function frame(at: number, time: number, rate = 1) {
+      tile.draw({ ...scene, time }, 'canvas', () => presented.push(time), !rate, {
+        at,
+        time,
+        rate,
+      });
+    }
+    frame(0, 1000);
+    // The empty skin needs only the artwork promise's first continuation.
+    await Promise.resolve();
+    if (!sent.length) throw Error('Tile fell back before sending its first worker draw.');
+    frame(200, 1200);
+    frame(400, 1401);
+    complete();
+    frame(410, 18000);
+    frame(420, 18010);
+    complete();
+    frame(430, 3000);
+    complete();
+    frame(440, 3010, 0);
+    frame(450, 3010);
+    complete();
+    complete();
+    tile.stop();
+    return { sent, presented };
+  });
+  expect(result.sent).toEqual([1000, 1401, 18010, 3000, 3010]);
+  expect(result.presented).toEqual([1000, 3010]);
+});
 
 test('synchronous grid tiles share one cache frame across all canvases', async ({ page }) => {
   const builds = await page.evaluate(() => {
@@ -559,4 +642,264 @@ test('burst capacity protects visible layers and returns to normal after a quiet
     return { refused, active, quiet };
   });
   expect(result).toEqual({ refused: true, active: [4, 4, 4], quiet: [0, 4, 4] });
+});
+
+test('an overlapping slider group warms one track per paint and stops at its release', async ({
+  page,
+}) => {
+  const result = await page.evaluate(() => {
+    const { paint, replayAcceleration } = ReplayGPU;
+    const scene = probe.view(0, '#999999');
+    const base = scene.map.objects[0]!;
+    scene.map.objects = Array.from({ length: 12 }, (_, i) => ({
+      ...base,
+      x: 100 + i,
+      time: 2000 + i * 200,
+      end: i < 10 ? 4000 : 5000,
+    }));
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    const counts = [];
+    // First start is 950 ms beyond visibility. The last pair belongs to a different group.
+    for (let time = 0; time < 12; time++) {
+      paint(ctx, { ...scene, time });
+      counts.push(replayAcceleration().tracks);
+    }
+    paint(ctx, { ...scene, time: 2700 });
+    counts.push(replayAcceleration().tracks);
+    return counts;
+  });
+  expect(result).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 10, 11]);
+});
+
+test('a busy playfield prepares the start of the next group across a release', async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const { paint, replayAcceleration } = ReplayGPU;
+    const scene = probe.view(0, '#999999');
+    const base = scene.map.objects[0]!;
+    scene.map.objects = Array.from({ length: 34 }, (_, i) => ({
+      ...base,
+      x: 100 + i,
+      time: i < 32 ? 690 : i === 32 ? 2200 : 3600,
+      end: i < 32 ? 1500 : 4000,
+    }));
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    return [320, 330, 340].map((time) => {
+      paint(ctx, { ...scene, time });
+      return replayAcceleration().tracks;
+    });
+  });
+  expect(result).toEqual([32, 33, 33]);
+});
+
+test('slider ball preparation spreads distinct colour variants across warm paints', async ({
+  page,
+}) => {
+  const result = await page.evaluate(() => {
+    const { paint, replayAcceleration } = ReplayGPU;
+    const scene = probe.view(0, '#999999');
+    scene.map.objects[0]!.time = 3000;
+    scene.map.objects[0]!.end = 5000;
+    scene.skin.legacy!.sliderBallTint = true;
+    scene.skin.colors = ['#111111', '#222222'];
+    scene.skin.animations = { sliderb: [probe.image, probe.large, probe.image] };
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    return Array.from({ length: 7 }, (_, time) => {
+      paint(ctx, { ...scene, time });
+      return replayAcceleration().tints;
+    });
+  });
+  expect(result).toEqual([1, 2, 3, 4, 4, 4, 4]);
+});
+
+test('ball preload skips oversized sets and supports fixed skin colours', async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const { paint, replayAcceleration } = ReplayGPU;
+    const scene = probe.view(0, '#999999');
+    scene.map.objects[0]!.time = 3000;
+    scene.map.objects[0]!.end = 5000;
+    scene.skin.legacy!.sliderBallTint = true;
+    scene.skin.colors = Array.from({ length: 24 }, (_, i) => '#1234' + (16 + i).toString(16));
+    scene.skin.animations = { sliderb: [probe.image, probe.large] };
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    paint(ctx, scene);
+    const skipped = replayAcceleration().tints;
+    const fixed = {
+      ...scene.skin,
+      legacy: { ...scene.skin.legacy!, sliderBallTint: false, sliderBall: '#ffffff' },
+    };
+    paint(ctx, { ...scene, skin: fixed });
+    paint(ctx, { ...scene, skin: fixed });
+    return [skipped, replayAcceleration().tints];
+  });
+  expect(result).toEqual([0, 2]);
+});
+
+test('a shared track page stays charged until the last entry leaves', async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const cache = new ReplayGPU.LayerCache<{ layer: ImageBitmap }>(2, 8);
+    const make = () => {
+      const buffer = new OffscreenCanvas(8, 1);
+      buffer.getContext('2d')!.fillRect(0, 0, 8, 1);
+      return buffer.transferToImageBitmap();
+    };
+    const a = make(),
+      b = make();
+    const add = (key: string, layer: ImageBitmap) => cache.set(key, { layer });
+    const accepted = [add('a', a), add('b', a), add('a', b), add('c', a)];
+    const live = [a.width, b.width, cache.owns(a), cache.owns(b)];
+    const replace = add('d', b);
+    const evicted = [a.width, b.width, cache.owns(a), cache.owns(b)];
+    cache.clear();
+    return { accepted, live, replace, evicted, closed: b.width };
+  });
+  expect(result).toEqual({
+    accepted: [true, true, false, true],
+    live: [8, 8, true, false],
+    replace: true,
+    evicted: [0, 8, false, true],
+    closed: 0,
+  });
+});
+
+test('packed tracks keep their individual pixels after a seek, page loss and a graphics reset', async ({
+  page,
+}) => {
+  const result = await page.evaluate(() => {
+    const { paint, setReplayAcceleration, replayAcceleration } = ReplayGPU;
+    const scene = probe.view(0, '#e21172');
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    ctx.canvas.width = 787;
+    ctx.canvas.height = 443;
+    paint(ctx, probe.view(0, '#1188ff'));
+    const base = scene.map.objects[0]!;
+    scene.map.objects = Array.from({ length: 18 }, (_, i) => {
+      const x = 35 + i * 13,
+        y = 60 + (i % 4) * 42;
+      return {
+        ...base,
+        time: 2100,
+        end: 5000,
+        x,
+        y,
+        path: [
+          [x, y],
+          [x + 132, y + 116],
+          [x + 124, y],
+          [x, y + 114],
+        ],
+      };
+    });
+    const pages = new Set<OffscreenCanvas>();
+    const original = ctx.drawImage;
+    Reflect.set(ctx, 'drawImage', (...args: unknown[]) => {
+      const source = args[0];
+      if (args.length === 9 && source instanceof OffscreenCanvas && source.width === 1152)
+        pages.add(source);
+      Reflect.apply(original, ctx, args);
+    });
+    for (let t = 0; t < 20; t++) paint(ctx, { ...scene, time: t });
+    const draw = () => {
+      paint(ctx, { ...scene, time: 1250 });
+      return ctx.getImageData(0, 0, 787, 443).data;
+    };
+    const packed = draw(),
+      count = pages.size;
+    const before = replayAcceleration().tracks;
+    pages.values().next().value?.dispatchEvent(new Event('contextlost'));
+    const restored = draw();
+    const rebuilt = replayAcceleration().tracks - before;
+    setReplayAcceleration('canvas');
+    setReplayAcceleration('auto');
+    const cold = draw();
+    function difference(other: Uint8ClampedArray) {
+      let max = 0,
+        sum = 0,
+        changed = 0;
+      for (let i = 0; i < packed.length; i += 4) {
+        const a = packed[i + 3]!,
+          b = other[i + 3]!;
+        let delta = Math.abs(a - b);
+        for (let j = i; j < i + 3; j++)
+          delta = Math.max(delta, Math.abs(a * packed[j]! - b * other[j]!) / 255);
+        max = Math.max(max, delta);
+        sum += delta;
+        if (delta > 2) changed++;
+      }
+      return { max, mean: sum / (packed.length / 4), changed };
+    }
+    return { count, rebuilt, restored: difference(restored), cold: difference(cold) };
+  });
+  expect(result.count).toBeGreaterThan(1);
+  expect(result.rebuilt).toBe(18);
+  for (const diff of [result.restored, result.cold]) {
+    // GPU filtering at fractional destinations may round a channel differently.
+    expect(diff.max).toBeLessThanOrEqual(5);
+    expect(diff.mean).toBeLessThan(0.02);
+    expect(diff.changed).toBeLessThan(150);
+  }
+});
+
+test('transparent single-pixel tails suppress fallback while opaque tails still draw', async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const texture = async () => {
+      const image = new Image();
+      image.src = canvas.toDataURL();
+      await image.decode();
+      return image;
+    };
+    const blank = await texture();
+    canvas.getContext('2d')!.fillRect(0, 0, 1, 1);
+    const visible = await texture();
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    const base = probe.view(0, '#edbcab');
+    const original = ctx.drawImage;
+    const calls: number[] = [];
+    Reflect.set(ctx, 'drawImage', (...args: unknown[]) => {
+      const image = args[0] as ImageBitmap;
+      if (image.width === 1) calls.push(image.width);
+      Reflect.apply(original, ctx, args);
+    });
+    return [blank, blank, visible].map((sprite) => {
+      base.skin.images.sliderendcircle = sprite;
+      ReplayGPU.paint(ctx, base);
+      return [calls.length, probe.reads];
+    });
+  });
+  expect(result).toEqual([
+    [0, 1],
+    [0, 1],
+    [1, 2],
+  ]);
+});
+
+test('losing a resolved tint releases old lights and restarts ball preparation', async ({
+  page,
+}) => {
+  const result = await page.evaluate(() => {
+    const { paint, skinTexture, replayAcceleration } = ReplayGPU;
+    const scene = probe.view(0, '#912abc');
+    scene.map.objects[0]!.time = 3000;
+    scene.map.objects[0]!.end = 5000;
+    scene.skin.legacy!.sliderBallTint = true;
+    scene.skin.animations = { sliderb: [probe.image, probe.large] };
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    for (const time of [0, 1, 2]) paint(ctx, { ...scene, time });
+    const before = replayAcceleration().tints;
+    const light = skinTexture(probe.image, null);
+    const tint = skinTexture(probe.image, '#912abc');
+    if (!(tint instanceof OffscreenCanvas)) throw Error('expected a resolved tint');
+    tint.dispatchEvent(new Event('contextlost'));
+    for (const time of [3, 4]) paint(ctx, { ...scene, time });
+    return {
+      before,
+      after: replayAcceleration().tints,
+      closed: light.width === 0,
+      fresh: skinTexture(probe.image, '#912abc') !== tint,
+    };
+  });
+  expect(result).toEqual({ before: 2, after: 4, closed: true, fresh: true });
 });

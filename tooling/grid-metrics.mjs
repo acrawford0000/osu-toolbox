@@ -7,6 +7,7 @@ import { recording } from '../tests/replay-recording.ts';
 import { example } from './engine-tools.mjs';
 import { limited, pair } from './replay-parity.mjs';
 import { workDir } from './work-files.mjs';
+import { linkedWebViews } from './grid-webview2.mjs';
 
 // No data files needed on a fresh checkout. Exercise the layer-count limit
 // with a fan of simultaneous, distinct slider paths in the synthetic replay.
@@ -94,9 +95,10 @@ export function gridStats(frameTimes, start, end) {
 
 // Run inside the actual linked preview. Only the clock, replay data and
 // small synthetic legacy skin come from the harness. No audio or user profile.
-async function playback({ plays, targets, count }) {
+async function playback({ plays, targets, count, session }) {
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const channel = new BroadcastChannel('osu-toolbox.preview.' + location.hash.slice(9));
+  const remote = session && count === 1 && new BroadcastChannel('osu-toolbox.preview.1-' + session);
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const g = c.getContext('2d');
@@ -146,6 +148,7 @@ async function playback({ plays, targets, count }) {
     };
     if (count === 4) channel.postMessage({ type: 'grid', clock, setup: first ? setup : undefined });
     else {
+      if (remote && !first) remote.postMessage({ type: 'grid', clock });
       if (first) {
         channel.postMessage({
           type: 'map',
@@ -188,19 +191,41 @@ async function playback({ plays, targets, count }) {
     return clear.apply(this, args);
   };
   const runs = [];
+  let hidden = document.hidden;
+  if (session)
+    document.addEventListener('visibilitychange', () => {
+      hidden ||= document.hidden;
+    });
   for (let trial = 1; trial <= 3; trial++)
     for (const target of targets) {
-      tick(target - 1600, 1);
+      if (session && count === 4) {
+        const clockReceived = new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(Error('Missing linked grid clock.')), 5000);
+          channel.onmessage = ({ data }) => {
+            if (data.type !== 'grid' || !data.clock.rate) return;
+            clearTimeout(timer);
+            channel.onmessage = null;
+            resolve();
+          };
+        });
+        await window.gridReady();
+        await clockReceived;
+      } else {
+        if (session) await window.gridReady();
+        tick(target - 1600, 1);
+      }
       await delay(500);
       frames = nodes.map(() => []);
       const start = performance.now();
       await delay(1940);
       runs.push({ trial, target, start, end: performance.now(), frames });
       frames = undefined;
-      tick(rest, 0);
+      if (!session || count === 1) tick(rest, 0);
       await delay(440);
     }
   channel.close();
+  if (remote) remote.close();
+  if (session && hidden) throw Error('A WebView2 window was hidden during playback.');
   const gl = c.cloneNode().getContext('webgl2');
   const info = gl?.getExtension('WEBGL_debug_renderer_info');
   return {
@@ -247,68 +272,112 @@ export async function viewerBrowser(environment) {
   return { browser, open };
 }
 
-export async function gridMetrics(environment, forceSynthetic) {
+export async function gridMetrics(environment, forceSynthetic, webview2 = false) {
+  environment.host = webview2 ? 'toolbox-linked-webview2' : 'standalone-chromium';
   const { plays, targets } = workload(forceSynthetic);
   environment.fixture = createHash('sha256').update(JSON.stringify(plays)).digest('hex');
   environment.targets = targets;
-  const { browser, open } = await viewerBrowser(environment);
   const samples = {},
     csv = ['tiles,target_ms,trial,tile,width,height,updates_per_s,p95_ms,worst_ms,gaps_over_33ms'];
-  try {
-    for (const count of [1, 4]) {
-      const scene = count === 1 ? 'solo' : 'grid';
-      const page = await open(
-        count === 1 ? { width: 1124, height: 632 } : { width: 1920, height: 1080 },
-      );
-      await page.addInitScript(() => {
-        localStorage.setItem('replay.grid.inputs.dock', '"float"');
-        const channel = new BroadcastChannel('osu-toolbox.preview.' + location.hash.slice(9));
-        channel.onmessage = ({ data }) => {
-          if (data.type === 'hello') {
-            window.previewReady = true;
-            channel.close();
-          }
-        };
+  const viewports = [
+    { width: 1124, height: 632 },
+    { width: 1920, height: 1080 },
+  ];
+  async function measure(page, index, session) {
+    const count = index ? 4 : 1;
+    const scene = index ? 'grid' : 'solo';
+    if (session) {
+      const cdp = await page.context().newCDPSession(page);
+      const viewport = viewports[index];
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        ...viewport,
+        deviceScaleFactor: 1,
+        mobile: false,
+        scale: Math.min(1, 1260 / viewport.width, 690 / viewport.height),
       });
-      await page.goto('http://localhost/#preview-1-11111111-1111-1111-1111-111111111111');
-      await page.waitForFunction(() => window.previewReady);
-      const { runs, sizes, adapter } = await page.evaluate(playback, { plays, targets, count });
-      const workers = page.workers().length;
-      if (count === 4 && workers !== 4)
-        throw Error('Grid did not retain four independent workers.');
-      environment[scene] = { sizes, workers, adapter };
-      for (const { trial, target, start, end, frames } of runs) {
-        const stats = frames.map((f, i) => {
-          const row = gridStats(f, start, end);
-          csv.push(
-            [
-              count,
-              target,
-              trial,
-              i + 1,
-              ...sizes[i],
-              row.rate.toFixed(1),
-              row.p95.toFixed(1),
-              row.worst.toFixed(1),
-              row.stalls,
-            ].join(','),
-          );
-          return row;
-        });
-        for (const [name, metric, reduce] of [
-          ['updates-per-s', 'rate', Math.min],
-          ['p95-ms', 'p95', Math.max],
-          ['worst-ms', 'worst', Math.max],
-          ['gaps-over-33ms', 'stalls', Math.max],
-        ])
-          (samples[scene + '-' + target + '-' + name] ??= []).push(
-            reduce(...stats.map((row) => row[metric])),
-          );
-      }
-      await page.close();
     }
-  } finally {
-    await browser.close();
+    await page.addInitScript(() => {
+      localStorage.setItem('replay.grid.inputs.dock', '"float"');
+      const channel = new BroadcastChannel('osu-toolbox.preview.' + location.hash.slice(9));
+      channel.onmessage = ({ data }) => {
+        if (data.type === 'hello') {
+          window.previewReady = true;
+          channel.close();
+        }
+      };
+    });
+    if (session) await page.reload();
+    else await page.goto('http://localhost/#preview-1-11111111-1111-1111-1111-111111111111');
+    await page.waitForFunction(() => window.previewReady);
+    const { runs, sizes, adapter } = await page.evaluate(playback, {
+      plays,
+      targets,
+      count,
+      session,
+    });
+    const workers = page.workers().length;
+    if (count === 4 && workers !== 4) throw Error('Grid did not retain four independent workers.');
+    return { scene, count, sizes, workers, adapter, runs };
   }
-  return { samples, csv: csv.join('\n') + '\n' };
+  function record({ scene, count, sizes, workers, adapter, runs }) {
+    environment[scene] = { sizes, workers, adapter };
+    for (const { trial, target, start, end, frames } of runs) {
+      const stats = frames.map((f, i) => {
+        const row = gridStats(f, start, end);
+        csv.push(
+          [
+            count,
+            target,
+            trial,
+            i + 1,
+            ...sizes[i],
+            row.rate.toFixed(1),
+            row.p95.toFixed(1),
+            row.worst.toFixed(1),
+            row.stalls,
+          ].join(','),
+        );
+        return row;
+      });
+      for (const [name, metric, reduce] of [
+        ['updates-per-s', 'rate', Math.min],
+        ['p95-ms', 'p95', Math.max],
+        ['worst-ms', 'worst', Math.max],
+        ['gaps-over-33ms', 'stalls', Math.max],
+      ])
+        (samples[scene + '-' + target + '-' + name] ??= []).push(
+          reduce(...stats.map((row) => row[metric])),
+        );
+    }
+  }
+  let executableSha256;
+  if (webview2) {
+    executableSha256 = await linkedWebViews(environment, async (pages, session) => {
+      // Both measured windows finish warming up before the owner sends each seek.
+      let waiting;
+      function ready() {
+        if (!waiting) {
+          waiting = Promise.withResolvers();
+          return waiting.promise;
+        }
+        waiting.resolve();
+        waiting = undefined;
+      }
+      await Promise.all(pages.map((p) => p.exposeFunction('gridReady', ready)));
+      const results = await Promise.all(pages.map((page, i) => measure(page, i, session)));
+      results.forEach(record);
+    });
+  } else {
+    const { browser, open } = await viewerBrowser(environment);
+    try {
+      for (const [index, viewport] of viewports.entries()) {
+        const page = await open(viewport);
+        record(await measure(page, index));
+        await page.close();
+      }
+    } finally {
+      await browser.close();
+    }
+  }
+  return { samples, executableSha256, csv: csv.join('\n') + '\n' };
 }

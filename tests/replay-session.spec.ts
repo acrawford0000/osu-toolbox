@@ -398,7 +398,27 @@ for (const [host, url] of [
       const seek = grid.getByLabel('Replay position time');
       await seek.fill('00:26.543');
       await seek.press('Enter');
-      await expect(page.getByRole('slider', { name: 'Replay position' })).toHaveValue('26543');
+      const owner = page.getByRole('slider', { name: 'Replay position' });
+      const follower = grid.getByRole('slider', { name: 'Seek', exact: true });
+      await expect(owner).toHaveValue('26543');
+      await expect(follower).toHaveValue('26543');
+      const progress = async () =>
+        Math.min(Number(await owner.inputValue()), Number(await follower.inputValue()));
+      await button(grid, 'Play').click();
+      await expect.poll(progress).toBeGreaterThan(26800);
+      await owner.fill('10000');
+      await expect.poll(async () => Number(await follower.inputValue())).toBeLessThan(20000);
+      await button(grid, 'Pause').click();
+      await expect(button(page, 'Play')).toBeVisible();
+      const paused = await owner.inputValue();
+      await expect(follower).toHaveValue(paused);
+      await button(page, 'Play').click();
+      await expect.poll(progress).toBeGreaterThan(Number(paused) + 250);
+      await button(page, 'Pause').click();
+      await expect(button(grid, 'Play')).toBeVisible();
+      await expect(follower).toHaveValue(await owner.inputValue());
+      await owner.fill('26543');
+      await expect(follower).toHaveValue('26543');
       await grid.getByLabel('Input position', { exact: true }).selectOption('float');
       await button(grid, 'Grid options').click();
       const folder = process.env.REPLAY_CAPTURE;

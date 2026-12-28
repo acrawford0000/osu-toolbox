@@ -1,4 +1,5 @@
 import type { PaintView, Skin } from './model';
+import type { GridClock } from './grid-sync';
 import { flagCode, flagImage } from './flags';
 import type { ReplayAcceleration, replayAcceleration } from './gpu';
 import { paint } from './paint';
@@ -31,7 +32,8 @@ type Frame = {
   view: PaintView;
   acceleration: ReplayAcceleration;
   done: () => void;
-  paused: boolean;
+  clock: Pick<GridClock, 'at' | 'time' | 'rate'>;
+  obsolete?: boolean;
 };
 
 async function artwork(skin: Skin, flag: string, cancelled: () => boolean) {
@@ -89,7 +91,13 @@ export class TileRenderer {
   private timeout?: ReturnType<typeof setTimeout>;
   stats?: TileResult['stats'];
   constructor(private ctx: CanvasRenderingContext2D) {}
-  draw(view: PaintView, acceleration: ReplayAcceleration, done: () => void, paused = false) {
+  draw(
+    view: PaintView,
+    acceleration: ReplayAcceleration,
+    done: () => void,
+    paused: boolean,
+    clock: Frame['clock'],
+  ) {
     if (
       this.disabled ||
       typeof Worker === 'undefined' ||
@@ -114,12 +122,23 @@ export class TileRenderer {
       this.source = view;
       this.flag = flag;
       this.badge = badge;
-      this.pending = { view, acceleration, done, paused };
+      this.pending = { view, acceleration, done, clock };
       this.start(view, flag);
       return;
     }
     // At most one task is in flight. A slow tile skips to the latest clock sample.
-    this.pending = { view, acceleration, done, paused };
+    if (this.active) {
+      // Compare successive host anchors, not the age of the worker result.
+      // A busy tile can be several corrections behind without a seek.
+      const prior = this.pending?.clock ?? this.active.clock;
+      if (
+        paused ||
+        (prior !== clock &&
+          Math.abs(clock.time - prior.time - (clock.at - prior.at) * prior.rate) > 100)
+      )
+        this.active.obsolete = true;
+    }
+    this.pending = { view, acceleration, done, clock };
     this.flush();
   }
   private loading = false;
@@ -160,7 +179,7 @@ export class TileRenderer {
         if (
           data.bitmap.width === canvas.width &&
           data.bitmap.height === canvas.height &&
-          !this.pending?.paused
+          !f.obsolete
         ) {
           this.ctx.clearRect(0, 0, canvas.width, canvas.height);
           this.ctx.drawImage(data.bitmap, 0, 0);

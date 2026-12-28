@@ -1,7 +1,24 @@
-import { arc, comboColor, fill, legacySprite, stroke, type Context, type Scene } from './brush.ts';
+import {
+  arc,
+  comboColor,
+  fill,
+  legacySprite,
+  skinTexture,
+  spritePixels,
+  spriteGeneration,
+  stroke,
+  type Context,
+  type Scene,
+} from './brush.ts';
 import type { HitObject, Skin } from './model.ts';
 import { animated } from './skin.ts';
-import { drawingSurface, gpuTrack, LayerCache, type PreparedLayer } from './gpu.ts';
+import {
+  drawingSurface,
+  gpuTrack,
+  LayerCache,
+  replayAcceleration,
+  type PreparedLayer,
+} from './gpu.ts';
 
 export function isArgon(skin: Skin) {
   return skin.lazer?.base === 'argon' || skin.lazer?.base === 'argon-pro';
@@ -19,6 +36,26 @@ function density(skin: Skin, image: HTMLImageElement) {
     dimensions.set(skin, densities);
   }
   return densities.get(image) ?? 1;
+}
+
+// Several skins provide a transparent 1×1 PNG to hide part of a slider.
+// Keep the sprite present so the caller doesn't draw fallback artwork.
+const emptyPixels = new WeakMap<HTMLImageElement, boolean>();
+function invisiblePixel(image: HTMLImageElement) {
+  const known = emptyPixels.get(image);
+  if (known !== undefined) return known;
+  let empty = false;
+  try {
+    const ctx = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+    if (ctx) {
+      ctx.drawImage(image, 0, 0);
+      empty = ctx.getImageData(0, 0, 1, 1).data[3] === 0 && !ctx.isContextLost?.();
+    }
+  } catch {
+    // Draw normally when the browser can't inspect a sprite.
+  }
+  emptyPixels.set(image, empty);
+  return empty;
 }
 
 export function importedSprite(
@@ -39,6 +76,7 @@ export function importedSprite(
   const image =
     options.image ??
     (options.elapsed === undefined ? s.skin.images[key] : animated(s.skin, key, options.elapsed));
+  if (image?.naturalWidth === 1 && image.naturalHeight === 1 && invisiblePixel(image)) return true;
   return image
     ? legacySprite(
         s.ctx,
@@ -144,10 +182,57 @@ type Track = {
   width: number;
   height: number;
   layer: PreparedLayer;
+  crop?: { x: number; y: number; width: number; height: number };
 };
 // Separate render workers own separate caches. Limit each to at most
-// 12 million retained pixels (about 46 MiB RGBA), even on pathological maps.
-const tracks = new LayerCache<Track>(64, 8_000_000, { entries: 96, pixels: 12_000_000 });
+// 20 million retained pixels (about 76 MiB RGBA), even on pathological maps.
+const trackLimit = 128;
+const tracks = new LayerCache<Track>(64, 8_000_000, { entries: trackLimit, pixels: 20_000_000 });
+// Pack only speculative dense runs. Reusing a source across draws reduces
+// graphics resource switches without flattening interleaved balls and heads.
+const scratchSize = 576;
+const pageSize = 2 * scratchSize;
+let shelf: { page: WeakRef<OffscreenCanvas>; x: number; y: number; height: number } | undefined;
+
+function pageLost(event: Event) {
+  const page = event.currentTarget as OffscreenCanvas;
+  if (tracks.owns(page)) tracks.clear();
+}
+
+function slot(width: number, height: number) {
+  if (
+    width > scratchSize - 4 ||
+    height > scratchSize - 4 ||
+    replayAcceleration().status !== 'webgl2'
+  )
+    return;
+  try {
+    const current = shelf?.page.deref();
+    let x = shelf?.x ?? 2;
+    let y = shelf?.y ?? 2;
+    let row = shelf?.height ?? 0;
+    if (x + width + 2 > pageSize) {
+      x = 2;
+      y += row + 4;
+      row = 0;
+    }
+    let page = current;
+    if (!page || !tracks.owns(page) || y + height + 2 > pageSize) {
+      if (!tracks.reserve(pageSize * pageSize)) return;
+      page = new OffscreenCanvas(pageSize, pageSize);
+      page.addEventListener('contextlost', pageLost);
+      x = y = 2;
+      row = 0;
+    }
+    const ctx = page.getContext('2d');
+    if (!ctx || ctx.isContextLost?.() || !tracks.reserve(page)) return;
+    return { page, ctx, row, crop: { x, y, width, height } };
+  } catch {
+    // If allocating a page fails, prepare a standalone layer instead.
+    return;
+  }
+}
+
 let prepared = false;
 let lastBatch: object | undefined;
 export function beginTrackFrame(batch?: object) {
@@ -157,9 +242,42 @@ export function beginTrackFrame(batch?: object) {
   prepared = false;
 }
 
-// Speculate only on a warm frame. Look at the next few starts, without
-// extending the visible-object query or keeping jobs alive across seeks.
-export function preloadTrack(s: Scene) {
+// Build a small animation over successive quiet frames. A long slider can use
+// every frame in several combo colours. Bound the work to one pass per skin.
+const pendingBalls = new WeakMap<
+  Skin,
+  { frames: HTMLImageElement[]; colors: string[]; index: number; generation: number }
+>();
+function warmBall(s: Scene) {
+  const { skin } = s;
+  const anim = skin.animations?.sliderb;
+  if (!anim || anim.length < 2 || anim.length > 128 || !skin.legacy) return;
+  let plan = pendingBalls.get(skin);
+  if (!plan || plan.generation !== spriteGeneration()) {
+    const colors = skin.legacy.sliderBallTint
+      ? skin.colors
+      : skin.legacy.sliderBall
+        ? [skin.legacy.sliderBall]
+        : [];
+    const frames = [...new Set(anim)];
+    const pixels = frames.reduce((sum, img) => sum + img.naturalWidth * img.naturalHeight, 0);
+    // Reserve a quarter of the sprite cache for circles and HUD art.
+    if (pixels * colors.length > spritePixels * 0.75 || frames.length * colors.length > 128)
+      frames.length = 0;
+    plan = { frames, colors, index: 0, generation: spriteGeneration() };
+    pendingBalls.set(skin, plan);
+  }
+  if (plan.index >= plan.frames.length * plan.colors.length) return;
+  const color = plan.colors[Math.floor(plan.index / plan.frames.length)]!;
+  const img = plan.frames[plan.index % plan.frames.length]!;
+  plan.index++;
+  skinTexture(img, color);
+  prepared = true;
+}
+
+// Speculate only on a warm frame. Keep the work synchronous and bounded so
+// no jobs survive a seek.
+export function preloadTrack(s: Scene, active: number, nextRelease: number) {
   if (prepared || !(s.skin.images.hitcircle || isArgon(s.skin))) return;
   const objects = s.map.objects;
   const horizon = s.time + s.field.preempt;
@@ -170,30 +288,53 @@ export function preloadTrack(s: Scene) {
     if (objects[mid]!.time < horizon) lo = mid + 1;
     else hi = mid;
   }
-  for (let i = lo; i < Math.min(lo + 8, objects.length) && !prepared; i++) {
+  // Tight fans often share a release time. Prepare their bodies while
+  // draw costs are still low. When many tracks are already on screen,
+  // cover the transition too, before both groups need to be drawn.
+  const first = objects[lo];
+  const crowded = active >= 32;
+  const dense =
+    first?.kind === 'slider' && (crowded || (objects[lo + 7]?.time ?? Infinity) < first.end);
+  const overlap = dense ? (crowded ? Math.min(first.end, nextRelease) + 1800 : first.end) : horizon;
+  const limit = Math.min(lo + (dense ? Math.min(40, trackLimit - active) : 8), objects.length);
+  for (let i = lo; i < limit && !prepared; i++) {
     const o = objects[i]!;
-    if (o.time > horizon + 300) break;
-    if (o.kind === 'slider') importedTrack(s, o, i, s.patternColor ?? comboColor(s, i), true);
+    if (o.time > horizon + 300 && (o.time >= overlap || o.time > horizon + 8000)) break;
+    if (o.kind === 'slider')
+      importedTrack(s, o, i, s.patternColor ?? comboColor(s, i), true, dense);
   }
+  if (!prepared && (active || first?.kind === 'slider')) warmBall(s);
 }
 
 // Grid messages clone map objects. Key short paths by exact coordinates so
 // identical copies share a layer without merging their alpha or draw order.
 // Keep large paths identity-keyed to bound retained key strings.
-const shapes = new WeakMap<HitObject, string>();
-function shape(o: HitObject) {
-  if (o.path.length > 128) return;
-  let value = shapes.get(o);
-  if (!value) {
-    value = JSON.stringify([o.x, o.y, o.path]);
-    shapes.set(o, value);
-  }
-  return value;
-}
+// Retain only the most recent key per object. All layers remain in the
+// bounded cache, including when the same chart is drawn with another skin.
+type TrackKey = {
+  r: number;
+  x: number;
+  y: number;
+  flipX: boolean;
+  flipY: boolean;
+  border: string;
+  body: string;
+  base?: string;
+  path?: string;
+  key: string;
+};
+const trackKeys = new WeakMap<HitObject, TrackKey>();
 
 // Precompose the shadow, border and translucent track. Compositing each band
 // over the live playfield would leak opaque border colour through the fill.
-export function importedTrack(s: Scene, o: HitObject, i: number, accent: string, preload = false) {
+export function importedTrack(
+  s: Scene,
+  o: HitObject,
+  i: number,
+  accent: string,
+  preload = false,
+  dense = false,
+) {
   const r = s.field.radius;
   const body = s.skin.legacy?.sliderTrack ?? accent;
   const edge = s.skin.legacy?.sliderBorder ?? '#ffffff';
@@ -202,11 +343,29 @@ export function importedTrack(s: Scene, o: HitObject, i: number, accent: string,
   const x = s.field.x(o.x, i);
   const y = s.field.y(o.y, i);
   const border = argon ? accent : edge;
-  const path = shape(o);
-  const key = tracks.key(
-    path ? tracks : o,
-    [r, x, y, +s.field.flipX, +s.field.flipY, border, body, base, path].join('/'),
-  );
+  const { flipX, flipY } = s.field;
+  let variant = trackKeys.get(o);
+  if (
+    !variant ||
+    variant.r !== r ||
+    variant.x !== x ||
+    variant.y !== y ||
+    variant.flipX !== flipX ||
+    variant.flipY !== flipY ||
+    variant.border !== border ||
+    variant.body !== body ||
+    variant.base !== base
+  ) {
+    const path =
+      variant?.path ?? (o.path.length <= 128 ? JSON.stringify([o.x, o.y, o.path]) : undefined);
+    const key = tracks.key(
+      path ? tracks : o,
+      [r, x, y, +flipX, +flipY, border, body, base, path].join('/'),
+    );
+    variant = { r, x, y, flipX, flipY, border, body, base, path, key };
+    trackKeys.set(o, variant);
+  }
+  const { key } = variant;
   let cached = tracks.get(key);
   let retained = true;
   if (!cached) {
@@ -233,7 +392,8 @@ export function importedTrack(s: Scene, o: HitObject, i: number, accent: string,
     if (resolution < 0.25) return false;
     const pixelWidth = Math.ceil(width * resolution);
     const pixelHeight = Math.ceil(height * resolution);
-    if (preload && !tracks.reserve(pixelWidth * pixelHeight)) return false;
+    const target = dense ? slot(pixelWidth, pixelHeight) : undefined;
+    if (!target && preload && !tracks.reserve(pixelWidth * pixelHeight)) return false;
     const startX = left - pad,
       startY = top - pad;
     const opacity = argon ? (base === 'argon-pro' ? 0.92 : 0.98) : 0;
@@ -257,6 +417,7 @@ export function importedTrack(s: Scene, o: HitObject, i: number, accent: string,
       border,
       bands,
       argonOpacity: opacity,
+      scratchSize: target ? scratchSize : undefined,
     });
     if (!layer) {
       const canvas = drawingSurface(pixelWidth, pixelHeight);
@@ -293,12 +454,38 @@ export function importedTrack(s: Scene, o: HitObject, i: number, accent: string,
       }
       layer = canvas;
     }
-    cached = { x: startX, y: startY, width, height, layer };
+    let crop = target?.crop;
+    if (target) {
+      const { page, ctx, row } = target;
+      const { x, y } = target.crop;
+      try {
+        // Integer copy with a transparent gutter. Each slot is written once.
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(layer, 0, 0, pixelWidth, pixelHeight, x, y, pixelWidth, pixelHeight);
+        if ('close' in layer) layer.close();
+        layer = page;
+        shelf = {
+          page: new WeakRef(page),
+          x: x + pixelWidth + 4,
+          y,
+          height: Math.max(row, pixelHeight),
+        };
+      } catch {
+        // The bitmap still has the full scratch dimensions.
+        crop = { x: 0, y: 0, width: pixelWidth, height: pixelHeight };
+        shelf = undefined;
+      }
+    }
+    cached = { x: startX, y: startY, width, height, layer, crop };
     retained = tracks.set(key, cached);
   }
   // Above the hard limit draw the uncached overflow once. A transient
   // bitmap must stay valid until drawImage has consumed it.
-  if (!preload) s.ctx.drawImage(cached.layer, cached.x, cached.y, cached.width, cached.height);
+  if (!preload) {
+    const { layer, crop, x, y, width, height } = cached;
+    if (crop) s.ctx.drawImage(layer, crop.x, crop.y, crop.width, crop.height, x, y, width, height);
+    else s.ctx.drawImage(layer, x, y, width, height);
+  }
   if (!retained && 'close' in cached.layer) cached.layer.close();
   return true;
 }

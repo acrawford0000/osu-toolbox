@@ -117,6 +117,10 @@ export async function parseSkin(
     sounds: Skin['sounds'] = Object.create(null);
   const density: NonNullable<Skin['density']> = Object.create(null);
   const animations: NonNullable<Skin['animations']> = Object.create(null);
+  // Ping-pong slider animations often include the same PNG twice. Keep all
+  // timeline slots, but let identical frames reuse the same tinted texture
+  // in both the main renderer and the named frame list sent to each worker.
+  const balls = new Map<string, HTMLImageElement>();
   const animationFrames = new Map<string, Map<number, HTMLImageElement>>();
   const prior = previous && decodedMedia.get(previous.skin);
   // Keep the identity of the decoded file (including its extension and @2x
@@ -164,7 +168,13 @@ export async function parseSkin(
         if (frame) {
           const name = frame[1]!;
           if (!animationFrames.has(name)) animationFrames.set(name, new Map());
-          animationFrames.get(name)!.set(Number(frame[2]), image);
+          let sprite = image;
+          if (name === 'sliderb') {
+            const id = type + '/' + density[key] + '/' + content;
+            sprite = balls.get(id) ?? image;
+            balls.set(id, sprite);
+          }
+          animationFrames.get(name)!.set(Number(frame[2]), sprite);
         }
       } catch {
         warnings.add('Some skin images could not be decoded.');

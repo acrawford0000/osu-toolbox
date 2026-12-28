@@ -138,8 +138,10 @@ async function run() {
       windows: { type: 'string' },
       csv: { type: 'boolean' },
       synthetic: { type: 'boolean' },
+      webview2: { type: 'boolean' },
     },
   });
+  if (values.webview2 && action !== 'grid') throw Error('Use --webview2 with grid');
   if ((values.csv || values.synthetic) && !['grid', 'auto'].includes(action))
     throw Error('Use --csv or --synthetic with grid or auto');
   const dir = workDir('benchmarks');
@@ -185,10 +187,14 @@ async function run() {
   };
   const commit =
     git('rev-parse', '--short', 'HEAD') + (git('status', '--porcelain') ? '-dirty' : '');
-  let samples, csv;
+  let samples, csv, executableSha256;
   if (action === 'grid') {
     const { gridMetrics } = await import('./grid-metrics.mjs');
-    ({ samples, csv } = await gridMetrics(environment, values.synthetic));
+    ({ samples, csv, executableSha256 } = await gridMetrics(
+      environment,
+      values.synthetic,
+      values.webview2,
+    ));
   } else if (action === 'auto') {
     const { autoMetrics } = await import('./auto-metrics.mjs');
     ({ samples, csv } = await autoMetrics(environment, values.synthetic));
@@ -199,7 +205,14 @@ async function run() {
     const { browserMetrics } = await import('./browser-metrics.mjs');
     samples = await browserMetrics(action, action === 'windows' ? count : 1, environment);
   }
-  const result = { suite: action, commit, date: new Date().toISOString(), environment, samples };
+  const result = {
+    suite: action,
+    commit,
+    executableSha256,
+    date: new Date().toISOString(),
+    environment,
+    samples,
+  };
   if (action === 'grid' || action === 'auto') {
     console.log('Median of 3 · target ms | updates/s | p95 ms | worst ms | gaps >33 ms');
     for (const scene of action === 'auto' ? ['auto'] : ['solo', 'grid']) {
