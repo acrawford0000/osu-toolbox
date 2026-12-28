@@ -44,11 +44,8 @@ if ($Task -eq 'package') {
     $portable=Join-Path $out.FullName 'toolbox-slint.exe'
     Copy-Item -LiteralPath $binary -Destination $portable
     Copy-Item -LiteralPath 'packages/ui/native/Inter-LICENSE.txt' -Destination $out.FullName
-    foreach ($name in $standalone) {
-        Set-Content -LiteralPath (Join-Path $out.FullName "$name.cmd") -Encoding ascii -Value ('@start "" "%~dp0toolbox-slint.exe" --'+$name)
-    }
     @('Native development build. Keep this folder together.',
-      'Open toolbox-slint.exe or a standalone launcher. Use --software for CPU rendering.',
+      'Open toolbox-slint.exe. For a standalone tool pass its flag, e.g. --replay-viewer. Use --software for CPU rendering.',
       'Native preferences live in dev.acrawford.osu-toolbox.slint under local app data.',
       'Account operations are opt-in and can affect shared login state. Do not use a live account in tests.',
       'Release parity remains under review. Keep backups of source data.') | Set-Content (Join-Path $out.FullName 'README.txt')

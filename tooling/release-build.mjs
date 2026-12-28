@@ -22,14 +22,15 @@ async function digest(file) {
   return hash.digest('hex');
 }
 
-function pe(file, machine) {
+function pe(file, machine, gui = false) {
   if (!lstatSync(file).isFile()) throw Error('Missing binary: ' + file);
   const bytes = readFileSync(file);
   const offset = bytes.readUInt32LE(60);
   if (
     bytes.toString('ascii', 0, 2) !== 'MZ' ||
     bytes.readUInt32LE(offset) !== 0x4550 ||
-    (machine && bytes.readUInt16LE(offset + 4) !== machine)
+    (machine && bytes.readUInt16LE(offset + 4) !== machine) ||
+    (gui && bytes.readUInt16LE(offset + 92) !== 2)
   )
     throw Error('Unexpected Windows binary: ' + file);
 }
@@ -79,7 +80,7 @@ export async function build(host = 'tauri') {
   }
   async function archive(portable, zip, exe, extras = []) {
     const binary = join(portable, exe);
-    pe(binary, 0x8664);
+    pe(binary, 0x8664, true);
     execFileSync(tar, ['-a', '-cf', zip, '-C', portable, '.']);
     const entries = execFileSync(tar, ['-tf', zip], { encoding: 'utf8' })
       .split(/\r?\n/)
@@ -184,7 +185,7 @@ export async function build(host = 'tauri') {
         'osu! Toolbox Slint preview ' + version + ' · Windows x64 · unsigned',
         commit,
         '',
-        'Extract this folder before opening toolbox-slint.exe or a standalone launcher.',
+        'Extract the entire folder and open toolbox-slint.exe.',
         'This preview uses separate native preferences. Some tools and skin layouts are still in development.',
         'Keep backups of your data. Account actions may affect the shared login.',
         'F9 shows performance. Start with --software if GPU initialization fails.',
@@ -195,7 +196,7 @@ export async function build(host = 'tauri') {
       portable,
       join(artifacts, inventory(version, 'windows-x64', 'slint')[0]),
       'toolbox-slint.exe',
-      ['Inter-LICENSE.txt', 'replay-viewer.cmd'],
+      ['Inter-LICENSE.txt'],
     );
   }
   if (git('rev-parse', 'HEAD') !== commit || git('status', '--porcelain', '--untracked-files=all'))

@@ -20,13 +20,6 @@ const WRITE: &str = "Choose a new .osk file outside game and source folders.";
 
 // Refuse network/device paths, aliases and traversal before any filesystem access.
 fn local(path: &Path) -> bool {
-    if !path.is_absolute()
-        || path
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return false;
-    }
     #[cfg(windows)]
     {
         use std::path::{Component, Prefix};
@@ -41,7 +34,10 @@ fn local(path: &Path) -> bool {
             return false;
         }
     }
-    true
+    path.is_absolute()
+        && !path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
 }
 
 pub(super) fn selected_asset(path: &Path) -> Result<Vec<u8>> {
