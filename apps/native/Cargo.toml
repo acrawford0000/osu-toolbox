@@ -41,7 +41,8 @@ osu-replay = { path = "../../crates/osu-replay" }
 score-engine = { path = "../../crates/score-engine" }
 tiny-skia = { version = "=0.12.0", default-features = false, features = ["std"] }
 resvg = { version = "=0.49.0", default-features = false, features = ["text","memmap-fonts"] }
-rfd = "0.18"
+# rfd permits one Linux backend. Match Tauri during workspace feature unification.
+rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
 tempfile = "3"
 
 png = "0.18.1"
