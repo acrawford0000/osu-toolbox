@@ -188,7 +188,9 @@ async function captureFixture(page: Page) {
           ctx.stroke();
           ctx.fillStyle = 'white';
           ctx.fillRect(0, 264, step % 480, 6);
-          ctx.fillStyle = step % 2 ? '#ff0000' : '#00ff00';
+          // A two-colour marker can look frozen when the receiver samples
+          // every second frame. Use a cycle longer than the polling window.
+          ctx.fillStyle = 'hsl(' + ((step * 137) % 360) + ' 100% 50%)';
           ctx.fillRect(0, 0, 10, 270);
           step++;
         }

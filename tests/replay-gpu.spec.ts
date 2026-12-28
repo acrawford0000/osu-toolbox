@@ -793,8 +793,22 @@ test('packed tracks keep their individual pixels after a seek, page loss and a g
     const original = ctx.drawImage;
     Reflect.set(ctx, 'drawImage', (...args: unknown[]) => {
       const source = args[0];
-      if (args.length === 9 && source instanceof OffscreenCanvas && source.width === 1152)
+      if (args.length === 9 && source instanceof OffscreenCanvas && source.width === 1152) {
         pages.add(source);
+        // Compare the exact slot contents. Sampling a fractional destination
+        // directly from a larger atlas uses backend-specific filtering.
+        const [, sx, sy, sw, sh] = args as [unknown, number, number, number, number];
+        const slot = new OffscreenCanvas(sw, sh);
+        slot.getContext('2d')!.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
+        Reflect.apply(original, ctx, [slot, ...args.slice(5)]);
+        return;
+      }
+      if (args.length === 5 && source instanceof ImageBitmap) {
+        const slot = new OffscreenCanvas(source.width, source.height);
+        slot.getContext('2d')!.drawImage(source, 0, 0);
+        Reflect.apply(original, ctx, [slot, ...args.slice(1)]);
+        return;
+      }
       Reflect.apply(original, ctx, args);
     });
     for (let t = 0; t < 20; t++) paint(ctx, { ...scene, time: t });
