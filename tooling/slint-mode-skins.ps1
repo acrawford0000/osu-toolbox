@@ -27,7 +27,7 @@ foreach($case in $cases) {
             $prefix=Join-Path $dir "$name-$backend-$kind"
             $inputs=@($case.chart.path,$case.replay.path)
             if ($kind -eq 'skin') {$inputs+=$case.skin.path}
-            & $exe "--$backend" --snapshot-seek --viewer-trace $start ($start+1000) grid @inputs > "$prefix.csv" 2> "$prefix.log"
+            & $exe "--$backend" --snapshot-seek --viewer-trace $start ($start+1000) grid @inputs 2> "$prefix.log" | Set-Content -LiteralPath "$prefix.csv"
             if ($LASTEXITCODE) {throw "Capture failed for $prefix"}
             $log=Get-Content -LiteralPath "$prefix.log" -Raw
             if ($log -notmatch "Input mode=$mode frame counts=\[[1-9]" -or $log -match 'Replay raster fallback') {throw "Unexpected input or rendering path for $prefix"}

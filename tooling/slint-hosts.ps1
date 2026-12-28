@@ -16,7 +16,7 @@ foreach($renderer in 'gpu','software'){
     if($app -in 'toolbox','replay-viewer','skin-studio'){$checks+='capture'}
     foreach ($test in $checks) {
       $log=Join-Path $root "$renderer-$app-$test.log"
-      & $exe @parameters "--$test" *> $log
+      & $exe @parameters "--$test" 2>&1 | Set-Content -LiteralPath $log
       $code=$LASTEXITCODE
       $lines=Get-Content -LiteralPath $log
       if($test -eq 'workflows'){

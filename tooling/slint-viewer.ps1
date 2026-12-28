@@ -275,7 +275,7 @@ for ($i=0;$i -lt $Trials;$i++) {
         if($variant -ne 'default'){$prefix=Join-Path $folder.FullName "$variant/$i-$mode"}
         if($variant -eq 'pump'){$runFlags+='--frame-pump'}
         if((Get-FileHash -LiteralPath $exe).Hash -ne $meta.binary){throw 'Binary changed during experiment'}
-        & $exe @runFlags --viewer-trace $begin $end $mode @paths > "$prefix.csv" 2> "$prefix.log"
+        & $exe @runFlags --viewer-trace $begin $end $mode @paths 2> "$prefix.log" | Set-Content -LiteralPath "$prefix.csv"
         if ($LASTEXITCODE){throw "Viewer failed in $mode trial $i"}
         $report=Get-Content -Raw -LiteralPath "$prefix.log"
         if ($Backend -ne 'software' -and $report -notmatch "Desktop adapter [^\r\n]+ $Backend (DiscreteGpu|IntegratedGpu|VirtualGpu|Other)") {

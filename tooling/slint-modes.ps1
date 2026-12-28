@@ -34,7 +34,7 @@ foreach ($name in 'taiko','catch','mania'){
     foreach($layout in 'solo','grid'){
        $id="$name-$n-$layout"
        $prefix=Join-Path $dir $id
-       & $exe --viewer-trace $start ($start+3000) $layout $map $case.replay.path > "$prefix.csv" 2> "$prefix.log"
+       & $exe --viewer-trace $start ($start+3000) $layout $map $case.replay.path 2> "$prefix.log" | Set-Content -LiteralPath "$prefix.csv"
        $code=$LASTEXITCODE
        $counts=Select-String -LiteralPath "$prefix.log" -Pattern "Input mode=$mode frame counts=\[[1-9]\d*, 0, 0, 0\]"
        $rows=@(Import-Csv -LiteralPath "$prefix.csv"|Where-Object {[double]$_.chart_ms -gt $start})
