@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 1425 --strictPort",
     "build": "vite build",
+    "build:desktop": "node ../../../tooling/native-grid/build-viewer.mjs --frontend",
     "tauri": "tauri"
   },
   "dependencies": {

@@ -1,0 +1,151 @@
+import { Palette, Copy } from "controls.slint";
+
+export component Slider inherits FocusScope {
+    in property <float> minimum;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in property <float> large-step: 10 * step;
+    in-out property <float> value;
+    callback changed(float);
+
+    min-width: 48px;
+    preferred-width: 140px;
+    horizontal-stretch: 1;
+    height: 22px;
+    accessible-role: slider;
+    accessible-enabled: self.enabled;
+    accessible-orientation: horizontal;
+    accessible-value: value;
+    accessible-value-minimum: minimum;
+    accessible-value-maximum: maximum;
+    accessible-value-step: step;
+    accessible-action-increment => { root.adjust(root.value + root.step); }
+    accessible-action-decrement => { root.adjust(root.value - root.step); }
+    accessible-action-set-value(v) => { if v.is-float() { root.adjust(v.to-float()); } }
+
+    function adjust(request: float) {
+        if self.enabled && self.maximum > self.minimum && self.step > 0 {
+            let snapped = self.minimum + round((request - self.minimum) / self.step) * self.step;
+            // Timelines can end between two steps.
+            let next = request >= self.maximum ? self.maximum : clamp(snapped, self.minimum, self.maximum);
+            if next != self.value {
+                // A controlled binding can supply the new value in its callback.
+                self.changed(next);
+                if self.value != next { self.value = next; }
+            }
+        }
+    }
+
+    key-pressed(e) => {
+        let delta = e.modifiers.shift ? root.large-step : root.step;
+        if e.text == Key.RightArrow || e.text == Key.UpArrow { root.adjust(root.value + delta); return accept; }
+        if e.text == Key.LeftArrow || e.text == Key.DownArrow { root.adjust(root.value - delta); return accept; }
+        if e.text == Key.Home { root.adjust(root.minimum); return accept; }
+        if e.text == Key.End { root.adjust(root.maximum); return accept; }
+        if e.text == Key.PageUp { root.adjust(root.value + root.large-step); return accept; }
+        if e.text == Key.PageDown { root.adjust(root.value - root.large-step); return accept; }
+        reject
+    }
+
+    private property <length> travel: max(1px, self.width - 16px);
+    private property <length> offset: maximum > minimum ? travel * clamp((value - minimum) / (maximum - minimum), 0, 1) : 0px;
+    Rectangle {
+        opacity: root.enabled ? 1 : 0.5;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: Palette.accent;
+        border-radius: 6px;
+        Rectangle {
+            height: 8px; width: root.width - 8px;
+            border-radius: 4px;
+            background: Palette.field;
+            border-width: 1px;
+            border-color: Palette.muted;
+            Rectangle {
+                x: 0px; width: root.offset + 4px;
+                border-radius: 4px;
+                background: Palette.accent;
+            }
+        }
+        Rectangle {
+            x: root.offset;
+            width: 16px; height: 16px;
+            border-radius: 8px;
+            background: Palette.accent;
+            border-color: Palette.onAccent;
+            border-width: area.pressed ? 2px : area.has-hover ? 1px : 0px;
+        }
+    }
+    area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        function seek() {
+            root.adjust(root.minimum + (self.mouse-x - 8px) / root.travel * (root.maximum - root.minimum));
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.focus();
+                self.seek();
+            }
+        }
+        moved => { if self.pressed { self.seek(); } }
+    }
+}
+
+export component CheckBox inherits FocusScope {
+    in property <string> text;
+    in-out property <bool> checked;
+    callback toggled();
+
+    height: 20px;
+    min-width: 28px + caption.preferred-width;
+    horizontal-stretch: 0;
+    accessible-role: checkbox;
+    accessible-label: text;
+    accessible-enabled: self.enabled;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-action-default => { root.toggle(); }
+    function toggle() {
+        if self.enabled {
+            self.checked = !self.checked;
+            self.toggled();
+        }
+    }
+    key-pressed(e) => {
+        if e.text == " " || e.text == Key.Return {
+            if !e.repeat { root.toggle(); }
+            return accept;
+        }
+        reject
+    }
+
+    Rectangle {
+        opacity: root.enabled ? 1 : 0.5;
+        if root.has-focus: Rectangle {
+            x: -4px; width: 26px; height: 26px;
+            border-radius: 9px; border-width: 2px; border-color: Palette.accent;
+        }
+        Rectangle {
+            x: 0px; width: 18px; height: 18px;
+            border-radius: 5px;
+            border-width: 1px;
+            border-color: root.checked || area.has-hover ? Palette.accent : Palette.muted;
+            background: root.checked ? Palette.accent : area.has-hover ? Palette.hover : Palette.field;
+            if root.checked: Path {
+                x: 0px; y: 0px; width: 18px; height: 18px;
+                viewbox-width: 18; viewbox-height: 18;
+                commands: "M4.5 9 L7.5 12 L13.5 6";
+                stroke: Palette.onAccent; stroke-width: 1.8px; stroke-line-cap: round;
+            }
+        }
+        caption := Copy {
+            x: 28px; text: root.text; font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+    area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.focus(); root.toggle(); }
+    }
+}

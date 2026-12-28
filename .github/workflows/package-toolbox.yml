@@ -13,6 +13,11 @@ on:
         type: choice
         default: all
         options: [all, macos, linux-x64, macos-x64]
+      host:
+        description: Desktop host to package
+        type: choice
+        default: tauri
+        options: [tauri, slint, both]
 
 permissions:
   contents: read
@@ -20,7 +25,7 @@ permissions:
 jobs:
   package:
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 65
+    timeout-minutes: ${{ inputs.host == 'both' && 120 || 65 }}
     strategy:
       fail-fast: false
       matrix:
@@ -30,6 +35,7 @@ jobs:
     env:
       PLATFORM: ${{ matrix.platform }}
       SOURCE: ${{ inputs.source }}
+      PACKAGE_HOST: ${{ inputs.host }}
       APPIMAGE_EXTRACT_AND_RUN: '1'
       CARGO_INCREMENTAL: '0'
     steps:
@@ -49,34 +55,56 @@ jobs:
         with:
           node-version: 24
       - uses: pnpm/action-setup@v6
-        if: steps.select.outputs.build
-      - name: Install WebKitGTK and packaging tools
+        if: steps.select.outputs.build && inputs.host != 'slint'
+      - name: Install Linux build and packaging tools
         if: steps.select.outputs.build && runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libdbus-1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2 xvfb
+          sudo apt-get install -y build-essential pkg-config libdbus-1-dev libssl-dev file
+          if [[ "$PACKAGE_HOST" != slint ]]; then
+            sudo apt-get install -y libwebkit2gtk-4.1-dev curl wget libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2 xvfb
+          fi
+          if [[ "$PACKAGE_HOST" != tauri ]]; then
+            sudo apt-get install -y libasound2-dev libudev-dev libfontconfig1-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libx11-xcb-dev libxcb-shape0-dev libxcb-xfixes0-dev xvfb xauth
+          fi
       - name: Prepare Toolbox
         if: steps.select.outputs.build
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE"
           rustup show active-toolchain
-          pnpm install --frozen-lockfile
           node --input-type=module <<'NODE'
           import { execFileSync } from 'node:child_process';
-          import { readFileSync, writeFileSync, appendFileSync } from 'node:fs';
-          import { resolve } from 'node:path';
-          const version = JSON.parse(readFileSync('apps/desktop/toolbox/package.json')).version;
-          if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error("Unexpected package version");
+          import { writeFileSync, appendFileSync, mkdirSync, copyFileSync } from 'node:fs';
+          import { dirname, resolve } from 'node:path';
+          import { inventory, toolboxVersion } from './tooling/release-prepare.mjs';
+          const version = toolboxVersion(undefined, process.env.PACKAGE_HOST);
+          appendFileSync(process.env.GITHUB_ENV, 'VERSION=' + version + '\n');
           appendFileSync(process.env.GITHUB_ENV, 'PREFIX=osu-toolbox-' + version + '-' + process.env.PLATFORM + '\n');
           const files = execFileSync('git',['ls-files','-z','*LICENSE*','licenses/*','THIRD_PARTY_NOTICES.md',
             'docs/score-explorer.md','docs/beatmap-explorer.md','docs/replay-viewer.md','docs/skin-studio.md','docs/performance.md','docs/atlas.md']).toString().split('\0').filter(Boolean);
           const resources = Object.fromEntries(files.map(file=>[resolve(file),file]));
           writeFileSync('bundle.json', JSON.stringify({bundle: {resources}}));
+          if (process.env.PACKAGE_HOST !== 'tauri') {
+            const [archive] = inventory(version, process.env.PLATFORM, 'slint');
+            appendFileSync(process.env.GITHUB_ENV, 'SLINT_ARCHIVE=' + archive + '\n');
+            for (const file of files) {
+              const dest = resolve('slint-resources', file);
+              mkdirSync(dirname(dest), { recursive: true });
+              copyFileSync(file, dest);
+            }
+          }
           NODE
           mkdir packages-out
+      - name: Prepare Tauri frontend
+        if: steps.select.outputs.build && inputs.host != 'slint'
+        shell: bash
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          pnpm install --frozen-lockfile
       - name: Build and verify macOS app
-        if: steps.select.outputs.build && runner.os == 'macOS'
+        if: steps.select.outputs.build && inputs.host != 'slint' && runner.os == 'macOS'
         shell: bash
         env:
           APPLE_SIGNING_IDENTITY: '-'
@@ -98,7 +126,7 @@ jobs:
           hdiutil verify "$RUNNER_TEMP/$PREFIX.dmg"
           cp "$RUNNER_TEMP/$PREFIX.dmg" packages-out/
       - name: Build and verify Linux packages
-        if: steps.select.outputs.build && runner.os == 'Linux'
+        if: steps.select.outputs.build && inputs.host != 'slint' && runner.os == 'Linux'
         shell: bash
         run: |
           pnpm --filter @osu-toolbox/toolbox tauri build --ci --bundles deb --config "$PWD/bundle.json"
@@ -112,15 +140,35 @@ jobs:
           "packages-out/$PREFIX.AppImage" --appimage-extract > /dev/null
           test -x squashfs-root/usr/bin/osu-toolbox
           test -x squashfs-root/AppRun
-      - name: Record package hashes
-        if: always() && steps.select.outputs.build && hashFiles('packages-out/*') != ''
+      - name: Build and verify Slint package
+        if: steps.select.outputs.build && inputs.host != 'tauri'
+        timeout-minutes: 65
         shell: bash
         run: |
-          cd packages-out
-          shasum -a 256 "$PREFIX".* > "$PREFIX.sha256"
-          cat "$PREFIX.sha256"
+          cargo build --locked --release -p toolbox-slint --bin toolbox-slint
+          bash tooling/package-slint-unix.sh
+      - name: Record package hashes
+        if: steps.select.outputs.build
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { createReadStream, writeFileSync } from 'node:fs';
+          import { checkArtifacts, inventory } from './tooling/release-prepare.mjs';
+          const names = inventory(process.env.VERSION, process.env.PLATFORM, process.env.PACKAGE_HOST);
+          let sums = '';
+          for (const name of names) {
+            const hash = createHash('sha256');
+            for await (const chunk of createReadStream('packages-out/' + name)) hash.update(chunk);
+            sums += hash.digest('hex') + '  ' + name + '\n';
+          }
+          writeFileSync('packages-out/SHA256SUMS.txt', sums);
+          await checkArtifacts('packages-out', names);
+          writeFileSync('packages-out/' + process.env.PREFIX + '.sha256', sums);
+          console.log(sums);
+          NODE
       - uses: actions/upload-artifact@v7
-        if: always() && steps.select.outputs.build && hashFiles('packages-out/*.sha256') != ''
+        if: steps.select.outputs.build && hashFiles('packages-out/*.sha256') != ''
         with:
           name: toolbox-${{ matrix.platform }}
           path: packages-out/

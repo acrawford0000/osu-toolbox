@@ -32,3 +32,23 @@ Find, organize and favorite local recordings across approved installations, iden
 - [x] List coverage includes blocked reads and writes, conflicting edits, off-page selection, restart, late scan results, Viewer return, unavailable recovery and removal. Seven inventory tests passed, plus the list doc example, targeted Clippy and native checks of both hosts. Independent review checked both wide layouts. Private captures include the narrow light picker.
 - A separate 61,206-row synthetic browser check found the last history entry and the last duplicate by filename in Table and Cards in both hosts.
 - **Unverified** Native grid interaction with real installations, simultaneous live windows, large-library performance and the full platform and accessibility matrix. No live game data used.
+
+## Slint migration
+
+User approved the released Toolbox layout for Toolbox and standalone and waived the A/B/C pause. Preserve newer behavior, accessibility and offline use. The replay-manager workstream owns the module. Parent owns the host, verification and sign-off.
+
+- Reuse ReplayScope, Viewer and the shared native controls.
+- Search both sources, open exact copy and restore filters. Check cancellation, restart and failure recovery.
+- [Workflow evidence](../slint-workflows.md) and [integration status, revisions and reviews](../slint-port.md). Native parity is pending.
+
+### Compiled evidence
+
+- Run hosts15, ff44def, Toolbox and standalone, WGPU and software. The callback checks passed with temporary data. Favorites and Multiple copies precede the trimmed Practice (0) list. Rename targets Finals.
+- Next release comparison against v0.10.1, a1b3b61. Scan duplicate recordings, watch the selected copy and return to the same list, filter and page.
+- ebf167e adds source filters. Verify mixed-source duplicates and changed files.
+
+### Native replay preferences
+
+- Registered Refresh, Table and Cards already exist. Toolbox and standalone now retain layout, mode, order, origin and client independently. Reset filters keeps the layout. Search text and installation labels stay in memory for privacy.
+- Each host writes a bounded preference file in Toolbox storage. Before either host saves, the older shared layout supplies the initial view. View changes continue updating the legacy file for compatibility.
+- Slint 1.19.1 diagnostics passed for the empty view. Parent to run the Rust preference tests, both host workflows and restart checks with temporary storage. Cover artwork and automatic list persistence remain open.

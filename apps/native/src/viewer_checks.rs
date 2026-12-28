@@ -1,0 +1,208 @@
+use super::*;
+use std::fs;
+
+const MAP: &[u8] = include_bytes!("../../../crates/replay-renderer/src/demo.osu");
+const STABLE: &[u8] = include_bytes!("../../../crates/osu-replay/tests/fixtures/stable.lzma");
+
+fn sample_map(dir: &tempfile::TempDir) -> PathBuf {
+    let path = dir.path().join("practice.osu");
+    fs::write(&path, MAP).expect("write practice chart");
+    path
+}
+
+// Stable envelope around the decoder suite's synthetic frame stream.
+fn recording(dir: &tempfile::TempDir, mode: u8, mods: u32, chart: &[u8]) -> PathBuf {
+    let mut bytes = vec![mode];
+    bytes.extend(20250107_u32.to_le_bytes());
+    bytes.extend([11, 32]);
+    bytes.extend(format!("{:x}", md5::compute(chart)).bytes());
+    bytes.extend([11, 3, b'A', b'B', b'C', 0]);
+    for count in [9_u16, 0, 0, 0, 0, 1] {
+        bytes.extend(count.to_le_bytes());
+    }
+    bytes.extend(456789_u32.to_le_bytes());
+    bytes.extend(7_u16.to_le_bytes());
+    bytes.push(0);
+    bytes.extend(mods.to_le_bytes());
+    bytes.push(0);
+    bytes.extend(621_355_968_000_000_000_u64.to_le_bytes());
+    bytes.extend((STABLE.len() as u32).to_le_bytes());
+    bytes.extend(STABLE);
+    bytes.extend(1234_u64.to_le_bytes());
+
+    let path = dir
+        .path()
+        .join(format!("play-{mode}-{mods}-{}.osr", chart.len()));
+    fs::write(&path, bytes).expect("write synthetic recording");
+    path
+}
+
+#[test]
+fn roster_keeps_signed_offsets_separate_from_nm_frame_times_and_clears_replaced_slots() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let map = sample_map(&dir);
+    let play = recording(&dir, 0, 0, MAP);
+    let offsets = [-150, 42, 0, 300];
+    let mut session = None;
+
+    let (title, duration) = load_roster(
+        &mut session,
+        map.clone(),
+        [Some(play.clone()), None, None, Some(play)],
+        offsets,
+    )
+    .expect("load NM and Auto slots");
+    let loaded = session.as_ref().expect("installed roster");
+    assert_eq!(title, loaded.title);
+    assert_eq!(duration, loaded.renderer.duration_ms() as f32);
+    assert!(duration > 0.0);
+    assert_eq!(loaded.offsets, offsets);
+    for i in [0, 1, 4] {
+        assert_eq!(loaded.input(i)[0], (-100.0, 10.25, 30.0, 0));
+        assert_eq!(loaded.input(i).len(), 5);
+    }
+    for i in [2, 3] {
+        assert!(loaded.input(i).is_empty());
+    }
+    assert_eq!(
+        loaded.art.players.each_ref().map(|p| p.label.as_str()),
+        ["ABC", "", "", "ABC"]
+    );
+
+    load_roster(&mut session, map, Default::default(), [0; 4]).expect("replace with Auto");
+    let auto = session.expect("installed Auto roster");
+    assert!(auto.others.is_some());
+    assert_eq!(auto.offsets, [0; 4]);
+    assert!((0..=4).all(|i| auto.input(i).is_empty()));
+    assert!(
+        auto.art
+            .players
+            .iter()
+            .all(|p| p.label.is_empty() && p.score.is_empty())
+    );
+}
+
+#[test]
+fn invalid_final_slot_preserves_the_active_map_and_comparison() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let map = sample_map(&dir);
+    let valid = recording(&dir, 0, 0, MAP);
+    let mut session = None;
+    open(&mut session, "sample").expect("demo");
+    let active = session.as_mut().expect("sample installed");
+    active.frames.push((42.0, 1.0, 2.0, 3));
+    active.art.players[0].label = "Original".into();
+    active.offsets = [3, 2, 1, -4];
+    active.others = Some([vec![], vec![(88.0, 1.0, 2.0, 0)], vec![]]);
+    let title = active.title.clone();
+
+    let broken = dir.path().join("broken.osr");
+    fs::write(&broken, b"truncated").expect("write invalid recording");
+    for bad in [
+        recording(&dir, 0, 0, b"other revision"),
+        recording(&dir, 0, 8, MAP),
+        recording(&dir, 1, 0, MAP),
+        broken,
+        dir.path().join("missing.osr"),
+    ] {
+        let slots = [Some(valid.clone()), None, None, Some(bad)];
+        assert!(load_roster(&mut session, map.clone(), slots, [0; 4]).is_err());
+        let current = session.as_ref().expect("previous session retained");
+        assert_eq!(current.title, title);
+        assert!(current.hash.is_empty());
+        assert_eq!(current.offsets, [3, 2, 1, -4]);
+        assert_eq!(current.art.players[0].label, "Original");
+        assert_eq!(current.input(0), &[(42.0, 1.0, 2.0, 3)]);
+        assert_eq!(current.input(3), &[(88.0, 1.0, 2.0, 0)]);
+    }
+}
+
+#[test]
+fn compare_requires_three_matching_recordings_and_commits_only_after_all_decode() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let valid = recording(&dir, 0, 0, MAP);
+    let hidden = recording(&dir, 0, 8, MAP);
+    let mut session = None;
+    load_fixture(&mut session, sample_map(&dir), &[]).expect("practice chart");
+    let mut s = session.expect("chart installed");
+    s.offsets = [25; 4];
+
+    let plays: [PathBuf; 4] = std::array::from_fn(|_| valid.clone());
+    for count in [0, 1, 2, 4] {
+        assert!(s.compare(&plays[..count]).is_err());
+    }
+    assert!(
+        s.compare(&[plays[0].clone(), plays[1].clone(), hidden])
+            .is_err()
+    );
+    assert!(s.frames.is_empty());
+    assert!(s.art.players.iter().all(|p| p.label.is_empty()));
+    assert_eq!(s.offsets, [25; 4]);
+
+    s.compare(&plays[..3]).expect("three NM recordings");
+    assert_eq!(s.offsets, [0; 4]);
+    assert!((1..=3).all(|i| s.input(i).len() == 5));
+    assert!(s.input(4).is_empty());
+}
+
+#[test]
+fn input_mirrors_a_on_main_and_routes_each_remaining_view_independently() {
+    let mut session = None;
+    open(&mut session, "sample").expect("demo");
+    let mut s = session.expect("sample installed");
+    let track = |keys| vec![(0.0, 10.0, 20.0, keys)];
+    s.frames = track(1);
+    assert_eq!(s.input(0), s.input(1));
+    assert!((2..=4).all(|i| s.input(i).is_empty()));
+
+    s.others = Some([track(2), track(4), track(8)]);
+    assert_eq!([0, 1, 2, 3, 4].map(|i| s.input(i)[0].3), [1, 1, 2, 4, 8]);
+    assert!(s.input(5).is_empty());
+}
+
+#[test]
+fn render_quality_scales_main_and_grid_dimensions_with_rounding() {
+    let full = RenderSettings {
+        cursor: 1.0,
+        trails: true,
+        mania: 0,
+        quality: 1.0,
+    };
+    let balanced = RenderSettings {
+        quality: 0.75,
+        ..full
+    };
+    let half = RenderSettings {
+        quality: 0.5,
+        ..full
+    };
+    let (w, h) = dimensions(0);
+    assert_eq!(full.size(0), (w, h));
+    assert_eq!(half.size(0), (w.div_ceil(2), h.div_ceil(2)));
+    for i in 1..=4 {
+        assert_eq!(full.size(i), (960, 540));
+        assert_eq!(balanced.size(i), (720, 405));
+        assert_eq!(half.size(i), (480, 270));
+    }
+}
+
+#[test]
+fn transport_includes_linked_tail_and_applies_offsets_once() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let mut session = None;
+    load_roster(
+        &mut session,
+        sample_map(&dir),
+        [None, None, None, None],
+        [0, 0, 0, -100],
+    )
+    .expect("Auto");
+    let mut loaded = session.expect("roster");
+    let end = loaded.renderer.duration_ms();
+    loaded.frames.push((end + 300., 0., 0., 0));
+    assert_eq!(loaded.duration(), (end + 300.) as f32);
+    loaded.others.as_mut().expect("linked")[2].push((end + 2100., 0., 0., 0));
+    assert_eq!(loaded.duration(), (end + 2200.) as f32);
+    loaded.offsets[3] = 500;
+    assert_eq!(loaded.duration(), (end + 1600.) as f32);
+}

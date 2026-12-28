@@ -30,3 +30,22 @@ Search and inspect medals, track earned and remaining medals for the shared defa
 - [x] Public native catalog round trip reopened 353 validated records in temporary storage. No player request.
 - **Checked** Targeted Playwright tests repeated twice, Rust tests and doctests, Clippy with warnings denied, backend and UI registration, affected-test mapping, Svelte MCP and type checks. See the guide for commands.
 - **Unverified** Full combined suite, other platform webviews, live credentials and updater provisioning.
+
+## Slint migration
+
+User approved the released Toolbox layout for Toolbox and standalone and waived the A/B/C pause. Preserve newer behavior, accessibility and offline use. The medal-browser workstream owns the module. Parent owns the host, verification and sign-off.
+
+- Reuse osekai, shared auth and the shared native controls.
+- Filter medals, return from Nearby plays. Check cancellation, restart and failure recovery.
+- [Workflow evidence](../slint-workflows.md) and [integration status, revisions and reviews](../slint-port.md). Native parity is pending.
+
+### Compiled evidence
+
+- Run hosts15, ff44def, Toolbox and standalone, WGPU and software. The callback checks passed with temporary data. Cached total is 353 with no error. Hint search returns only Badge 317.
+- Next release comparison against v0.10.1, a1b3b61. Fail a progress refresh and retain the prior award. In Toolbox open Nearby plays and return to the same filtered medal.
+
+### Native artwork and nearby plays
+
+- Both layouts and the inspector use the validated Osekai picture cache. A single background worker checks saved slots first, then retries gaps independently of catalog and player refresh. Leaving the view stops scheduling new requests. Replacement catalogs invalidate pending UI updates.
+- The Toolbox host enables the shortcut with `MedalBrowserState.set_nearby_available(true)` after registering `on_open_nearby`. Arguments are medal name, shared username, decimal player ID and UTC RFC3339 award time. Return without reloading the catalog to preserve selection. Imported history has no verified shared player.
+- Slint 1.19.1 diagnostics passed for the saved view and a synthetic populated inspector. Parent verification remains due for Rust regressions, host navigation, offline artwork and both native renderers.

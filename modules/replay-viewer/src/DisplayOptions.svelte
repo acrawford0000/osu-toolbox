@@ -10,7 +10,7 @@
     Note,
   } from '@osu-toolbox/ui';
   import type { Player } from './player.svelte';
-  import { replayAcceleration } from './gpu';
+  import { replayAcceleration, sharedAvailable, accelerationChoice } from './gpu';
   import RenderQuality from './RenderQuality.svelte';
   let {
     p,
@@ -30,23 +30,43 @@
   <Layout kind="line"><Icon name="Eye" /><Text>Display</Text></Layout>
   <RenderQuality {p} />
   <Select
-    label="Graphics acceleration"
+    label="Renderer"
     options={[
-      { label: 'Automatic · WebGL 2 when available', value: 'auto' },
-      { label: 'Canvas only', value: 'canvas' },
+      { label: 'Automatic · Recommended', value: 'auto' },
+      ...(sharedAvailable
+        ? [
+            { label: 'WebGPU · Modern GPUs', value: 'webgpu' },
+            { label: 'WebGL 2 · Wider support', value: 'shared-gl' },
+            { label: 'Canvas + effects · Classic', value: 'legacy' },
+          ]
+        : []),
+      { label: 'Canvas 2D · Most compatible', value: 'canvas' },
     ]}
-    bind:value={() => p.acceleration, (v) => (p.acceleration = v === 'canvas' ? 'canvas' : 'auto')}
+    bind:value={() => p.acceleration, (v) => (p.acceleration = accelerationChoice(v))}
   />
   <Note>
-    {stats.status === 'webgl2'
-      ? 'WebGL 2 · ' +
-        (stats.tints + stats.lights + stats.tracks) +
-        ' layers prepared in this window'
-      : stats.status === 'idle'
-        ? 'Ready for skin effects and slider tracks'
-        : stats.status === 'canvas'
-          ? 'Canvas only'
-          : 'Canvas fallback · ' + stats.status}
+    {#if p.acceleration === 'auto'}
+      {sharedAvailable
+        ? 'Tries WebGPU → WebGL 2 → Canvas 2D, in that order.'
+        : 'Uses Canvas 2D with WebGL 2 effects when available.'}
+    {:else if p.acceleration === 'webgpu'}
+      Tries WebGPU for demanding replays. Skips WebGL 2 if it fails.
+    {:else if p.acceleration === 'shared-gl'}
+      Skips WebGPU. Try this if playback flickers or stalls.
+    {:else if p.acceleration === 'legacy'}
+      Uses the classic Canvas playfield with WebGL 2 effects when available.
+    {:else}
+      Skips GPU effects. Try this if graphics are missing.
+    {/if}
+    {#if stats.shared === 'loading'}
+      Preparing renderer…
+    {:else if stats.shared === 'fallback'}
+      Using Canvas 2D for this play.
+    {:else if stats.shared}
+      Active · {stats.renderer}
+    {:else if stats.status === 'webgl2'}
+      Active · Canvas 2D with WebGL 2 effects
+    {/if}
   </Note>
   <MediaControl label="Background dim" editable bind:value={p.dim} />
   {#if !p.background}<Note>No background image available for this map.</Note>{/if}

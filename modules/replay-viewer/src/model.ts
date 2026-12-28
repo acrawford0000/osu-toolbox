@@ -82,6 +82,7 @@ export type Beatmap = {
 };
 export type OverlayArt = 'cursor' | 'catcher';
 export type Skin = {
+  rendererFiles?: SkinFiles;
   overlayArt?: OverlayArt;
   client?: 'stable' | 'lazer';
   proposed?: string;

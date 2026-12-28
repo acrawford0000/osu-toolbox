@@ -1,0 +1,394 @@
+import { Palette, Action, Panel, Copy, Note, Heading } from "../../../packages/ui/native/controls.slint";
+import { ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+
+export global MedalBrowserState {
+    in-out property <[string]> names;
+    in-out property <[string]> tags;
+    in-out property <[string]> symbols;
+    in-out property <[int]> medal-ids;
+    in-out property <[image]> pictures;
+    in-out property <bool> loading-pictures;
+    in-out property <string> picture-status;
+    in-out property <bool> retryable;
+    callback picture-pass(bool);
+    in-out property <bool> nearby-available;
+    callback nearby();
+    callback open-nearby(string, string, string, string);
+    in-out property <[string]> hints;
+    in-out property <[string]> categories: ["All categories"];
+    in-out property <string> query;
+    in-out property <string> category;
+    in-out property <string> mode;
+    in-out property <[string]> awards;
+    in-out property <string> progress;
+    in-out property <string> saved;
+    in-out property <int> earned;
+    in-out property <int> outside;
+    in-out property <int> added;
+    in-out property <int> status;
+    in-out property <int> order;
+    out property <bool> known: progress != "";
+    callback history(bool);
+    in-out property <string> player;
+    in-out property <bool> updating;
+    in-out property <bool> imported;
+    in-out property <string> progress-error;
+    callback settings();
+    callback player-progress(bool);
+    in-out property <bool> busy;
+    in-out property <string> error;
+    in-out property <int> total;
+    in-out property <int> page;
+    in-out property <int> selected: -1;
+    in-out property <bool> gallery;
+    in-out property <int> page-option;
+    out property <int> size: page-option == 1 ? 24 : page-option == 2 ? 48 : gallery ? 9 : 12;
+    out property <int> start: page * size;
+    out property <int> count: max(0, min(size, names.length - start));
+    callback filter();
+    callback load(bool);
+    callback reference();
+    callback remember(bool);
+}
+
+
+
+component ProgressAction inherits Action {
+    in property <bool> short;
+    enabled: !MedalBrowserState.updating;
+    primary: true;
+    label: MedalBrowserState.updating ? "Loading…" : MedalBrowserState.player == "" ? (short ? "Player" : "Set username") : (short ? "Progress" : "Refresh progress");
+    accessible-label: MedalBrowserState.player == "" ? "Set username" : "Refresh progress for " + MedalBrowserState.player;
+    clicked => {
+        if MedalBrowserState.player == "" { MedalBrowserState.settings(); }
+        else { MedalBrowserState.player-progress(true); }
+    }
+}
+
+component HistoryAction inherits Action {
+    label: "Open history";
+    enabled: !MedalBrowserState.updating;
+    clicked => { MedalBrowserState.history(false); }
+}
+
+component Badge inherits Rectangle {
+    in property <int> idx;
+    private property <image> art: MedalBrowserState.pictures[MedalBrowserState.medal-ids[idx]];
+    if root.art.width > 0: Image { source: root.art; image-fit: contain; width: parent.width; height: parent.height; }
+    if root.art.width == 0: Copy {
+        text: MedalBrowserState.symbols[root.idx]; font-size: root.height * 0.78; color: Palette.accent;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+}
+
+component Result inherits Panel {
+    in property <int> idx;
+    property <bool> tile: MedalBrowserState.gallery;
+    accessible-role: button;
+    accessible-label: MedalBrowserState.names[idx];
+    accessible-action-default => { MedalBrowserState.selected = idx; }
+    border-color: keys.has-focus || MedalBrowserState.selected == idx ? Palette.accent : Palette.border;
+    background: touch.has-hover ? Palette.hover : Palette.panel;
+    Badge {
+        idx: root.idx;
+        width: root.tile ? 54px : 42px; height: root.tile ? 40px : 32px;
+        x: root.tile ? (parent.width - self.width)/2 : 8px;
+        y: root.tile ? 12px : 11px;
+    }
+    Copy {
+        text: MedalBrowserState.names[root.idx]; font-weight: 600; font-size: root.tile ? 16px : 14px;
+        horizontal-alignment: root.tile ? center : left;
+        x: root.tile ? 8px : 56px; y: root.tile ? 58px : 7px;
+        width: max(0px, parent.width - self.x - (!root.tile && MedalBrowserState.known ? 120px : 8px));
+    }
+    Copy {
+        text: MedalBrowserState.tags[root.idx]; color: Palette.muted; font-size: 13px;
+        horizontal-alignment: root.tile ? center : left;
+        x: root.tile ? 8px : 56px; y: root.tile ? 84px : 29px;
+        width: max(0px, parent.width - self.x - (!root.tile && MedalBrowserState.known ? 120px : 8px));
+    }
+    if MedalBrowserState.known: Copy {
+        text: MedalBrowserState.awards[root.idx] == "" ? "◌  Remaining" : "✓  Earned";
+        color: MedalBrowserState.awards[root.idx] == "" ? Palette.muted : Palette.accent;
+        horizontal-alignment: root.tile ? center : right;
+        width: root.tile ? parent.width : 100px;
+        x: root.tile ? 0px : parent.width - 114px; y: root.tile ? 108px : 18px;
+        font-size: 13px; font-weight: 600;
+    }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " {
+                MedalBrowserState.selected = root.idx;
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { keys.focus(); MedalBrowserState.selected = root.idx; }
+    }
+}
+
+component Inspector inherits Panel {
+    property <int> idx: MedalBrowserState.selected;
+    TouchArea { }
+    ScrollView {
+        x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
+        content-width: self.visible-width;
+        content-height: details.preferred-height;
+        details := VerticalLayout {
+            height: self.preferred-height; padding: 14px; spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px;
+                Badge { idx: root.idx; width: 44px; height: 44px; }
+                Heading { min-width: 0px; text: MedalBrowserState.names[root.idx]; wrap: word-wrap; horizontal-stretch: 1; }
+                Action { label: "Close"; clicked => { MedalBrowserState.selected = -1; } }
+            }
+            Note { text: MedalBrowserState.tags[root.idx]; }
+            if MedalBrowserState.known: Note { text: MedalBrowserState.awards[root.idx] == "" ? "Remaining" : "Earned  ·  " + MedalBrowserState.awards[root.idx]; color: Palette.accent; }
+            if MedalBrowserState.nearby-available && !MedalBrowserState.imported && MedalBrowserState.awards[root.idx] != "": Action {
+                label: "View nearby plays"; enabled: !MedalBrowserState.updating;
+                clicked => { MedalBrowserState.nearby(); }
+            }
+            Copy { text: "Hint"; color: Palette.accent; font-weight: 700; }
+            Copy { text: MedalBrowserState.hints[root.idx]; wrap: word-wrap; }
+            Note { text: "The public index may reveal solutions."; }
+            Action { label: "Open Osekai Inex"; clicked => { MedalBrowserState.reference(); } }
+            Rectangle { vertical-stretch: 1; }
+        }
+    }
+}
+
+export component MedalBrowserView inherits Rectangle {
+    background: Palette.bg;
+    preferred-width: 1000px; preferred-height: 640px;
+    forward-focus: search;
+    changed visible => {
+        if self.visible {
+            if MedalBrowserState.total == 0 { MedalBrowserState.load(false); }
+            MedalBrowserState.player-progress(false);
+            if MedalBrowserState.total > 0 { MedalBrowserState.picture-pass(true); }
+        } else { MedalBrowserState.picture-pass(false); }
+    }
+    private property <bool> narrow: self.width < 940px;
+    private property <bool> compact: self.height < 432px && MedalBrowserState.total > 0;
+    private property <bool> inspecting: MedalBrowserState.selected >= 0;
+    function switch-view(gallery: bool) {
+        let anchor = root.inspecting ? MedalBrowserState.selected : MedalBrowserState.start;
+        MedalBrowserState.gallery = gallery;
+        MedalBrowserState.remember(gallery);
+        MedalBrowserState.page = floor(anchor / MedalBrowserState.size);
+    }
+    FocusScope {
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape && root.inspecting {
+                MedalBrowserState.selected = -1;
+                return accept;
+            }
+            if e.text == "/" && !search.has-focus && MedalBrowserState.total > 0 {
+                search.focus();
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            x: 0px; y: 0px; width: parent.width; height: parent.height;
+            padding: root.compact ? 6px : root.narrow ? 10px : 24px; spacing: root.compact ? 5px : 16px;
+            HorizontalLayout {
+                spacing: 5px;
+                if root.compact: Action { label: "Refresh"; accessible-label: "Refresh catalog"; enabled: !MedalBrowserState.busy; clicked => { MedalBrowserState.load(true); } }
+                if root.compact: ProgressAction { short: true; }
+                if root.compact: HistoryAction { label: "Import"; }
+                if root.compact && MedalBrowserState.imported: Action { label: "Clear"; accessible-label: "Clear history"; clicked => { MedalBrowserState.history(true); } }
+                Heading { text: root.compact ? "" : "Medals"; font-size: 29px; horizontal-stretch: 1; }
+                Action { label: "List"; primary: !MedalBrowserState.gallery; clicked => { root.switch-view(false); } }
+                Action { label: "Gallery"; primary: MedalBrowserState.gallery; clicked => { root.switch-view(true); } }
+            }
+            if !root.compact && (MedalBrowserState.total > 0 || root.height > 380px): Panel {
+                height: 72px;
+                HorizontalLayout {
+                    padding: 12px; spacing: 10px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Heading {
+                                text: MedalBrowserState.imported ? "Imported history" : MedalBrowserState.player == "" ? "No default player" : MedalBrowserState.player;
+                            }
+                            if !root.narrow: Action {
+                                label: "Global Settings";
+                                clicked => { MedalBrowserState.settings(); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        Copy {
+                            text: root.narrow && MedalBrowserState.known && MedalBrowserState.total > 0
+                                ? "\{MedalBrowserState.earned} earned   \{MedalBrowserState.total - MedalBrowserState.earned} remaining"
+                                : MedalBrowserState.known ? "Progress saved " + MedalBrowserState.progress : "Progress unknown";
+                            color: Palette.muted; font-size: 13px;
+                        }
+                    }
+                    if !root.narrow && MedalBrowserState.total > 0: HorizontalLayout {
+                        spacing: 10px;
+                        if MedalBrowserState.known: Heading { text: "\{MedalBrowserState.earned} earned"; color: Palette.accent; vertical-alignment: center; }
+                        if MedalBrowserState.known: Heading { text: "\{MedalBrowserState.total - MedalBrowserState.earned} remaining"; vertical-alignment: center; }
+                        Copy { text: "\{MedalBrowserState.total} total"; color: Palette.muted; vertical-alignment: center; }
+                    }
+                    VerticalLayout {
+                        ProgressAction { preferred-width: root.narrow ? 168px : 252px; }
+                        Note {
+                            text: MedalBrowserState.player == "" ? "Choose a player in Settings" : MedalBrowserState.imported ? "Sends " + MedalBrowserState.player + " to osu!" : root.narrow ? "Sends name to osu!" : "Sends username to osu!  ·  Saves results locally";
+                            font-size: 12px; horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
+            if MedalBrowserState.progress-error != "": Note {
+                text: MedalBrowserState.progress-error + (MedalBrowserState.known ? " Showing previous progress." : "");
+                color: Palette.error;
+            }
+            if MedalBrowserState.error != "": Note { text: MedalBrowserState.error; color: Palette.error; }
+            Rectangle {
+                visible: MedalBrowserState.total > 0;
+                height: !self.visible ? 0px : root.narrow ? 80px : 36px;
+                HorizontalLayout {
+                    x: 0px; y: 0px; width: root.narrow ? parent.width : (parent.width - 10px) * 0.5;
+                    height: 36px; spacing: 8px;
+                    search := LineEdit { min-width: 0px;
+                        placeholder-text: "Search medals  /"; accessible-label: "Search medals";
+                        text <=> MedalBrowserState.query;
+                        edited => { MedalBrowserState.filter(); }
+                        accepted => { if MedalBrowserState.count > 0 { MedalBrowserState.selected = MedalBrowserState.start; } }
+                    }
+                    ComboBox {
+                        min-width: 0px; accessible-label: "Status"; enabled: MedalBrowserState.known;
+                        model: ["All statuses", "Earned", "Remaining", "Newly earned"];
+                        current-index <=> MedalBrowserState.status;
+                        selected => { MedalBrowserState.filter(); }
+                    }
+                    ComboBox { min-width: 0px;
+                        accessible-label: "Category"; model: MedalBrowserState.categories;
+                        current-value: MedalBrowserState.category == "" ? "All categories" : MedalBrowserState.category;
+                        selected(v) => { MedalBrowserState.category = self.current-index == 0 ? "" : v; MedalBrowserState.filter(); }
+                    }
+                }
+                HorizontalLayout {
+                    x: root.narrow ? 0px : parent.width - self.width;
+                    y: root.narrow ? 44px : 0px;
+                    width: root.narrow ? parent.width : (parent.width - 10px) * 0.5;
+                    height: 36px; spacing: 8px;
+                    ComboBox { min-width: 0px;
+                        accessible-label: "Ruleset"; model: ["All rulesets", "osu!", "osu!taiko", "osu!catch", "osu!mania"];
+                        current-value: MedalBrowserState.mode == "" ? "All rulesets" : MedalBrowserState.mode;
+                        selected(v) => { MedalBrowserState.mode = self.current-index == 0 ? "" : v; MedalBrowserState.filter(); }
+                    }
+                    ComboBox { min-width: 0px;
+                        accessible-label: "Order";
+                        model: MedalBrowserState.known ? ["Catalog order", "Name A–Z", "Newest earned", "Oldest earned"] : ["Catalog order", "Name A–Z"];
+                        current-index <=> MedalBrowserState.order;
+                        selected => { MedalBrowserState.filter(); }
+                    }
+                    Action {
+                        label: "Reset filters"; preferred-width: root.narrow ? 108px : parent.width / 3 - 6px;
+                        clicked => {
+                            MedalBrowserState.query = ""; MedalBrowserState.mode = "";
+                            MedalBrowserState.category = ""; MedalBrowserState.order = 0; MedalBrowserState.status = 0;
+                            MedalBrowserState.filter(); search.focus();
+                        }
+                    }
+                }
+            }
+            if MedalBrowserState.total == 0: VerticalLayout {
+                alignment: center; spacing: 10px;
+                Heading { text: "No saved medal catalog"; horizontal-alignment: center; }
+                HorizontalLayout {
+                    alignment: center;
+                    Action {
+                        primary: true; label: MedalBrowserState.busy ? "Loading…" : "Download catalog";
+                        enabled: !MedalBrowserState.busy;
+                        clicked => { MedalBrowserState.load(true); }
+                    }
+                }
+                Note { text: "Download the catalog to browse names, categories, rulesets and hints."; horizontal-alignment: center; }
+            }
+            if MedalBrowserState.total > 0: VerticalLayout { min-height: 0px; vertical-stretch: 1;
+                spacing: 10px;
+                if !root.compact: HorizontalLayout {
+                    spacing: 10px;
+                    Copy { text: MedalBrowserState.names.length == 1 ? "1 match" : "\{MedalBrowserState.names.length} matches"; color: Palette.muted; horizontal-stretch: 1; vertical-alignment: center; }
+                    if MedalBrowserState.added > 0: Action {
+                        label: root.narrow ? "\{MedalBrowserState.added} new" : "\{MedalBrowserState.added} newly earned";
+                        primary: MedalBrowserState.status == 3;
+                        clicked => {
+                            MedalBrowserState.query = ""; MedalBrowserState.category = ""; MedalBrowserState.mode = "";
+                            MedalBrowserState.status = MedalBrowserState.status == 3 ? 0 : 3;
+                            MedalBrowserState.filter();
+                        }
+                    }
+                    HistoryAction { label: root.narrow ? "Import" : "Open history"; }
+                    if MedalBrowserState.imported: Action { label: "Clear"; enabled: !MedalBrowserState.updating; clicked => { MedalBrowserState.history(true); } }
+                    if !root.narrow: Copy { text: "Osekai Inex  ·  Saved " + MedalBrowserState.saved; color: Palette.muted; font-size: 13px; vertical-alignment: center; }
+                    Action {
+                        enabled: !MedalBrowserState.busy;
+                        label: MedalBrowserState.busy ? "Loading…" : root.narrow ? "Refresh" : "Refresh catalog"; accessible-label: "Refresh catalog";
+                        clicked => { MedalBrowserState.load(true); }
+                    }
+                }
+                if MedalBrowserState.picture-status != "" || (!root.narrow && !root.compact): HorizontalLayout {
+                    spacing: 8px;
+                    Note {
+                        horizontal-stretch: 1; min-width: 0px; vertical-alignment: center;
+                        text: MedalBrowserState.picture-status != "" ? MedalBrowserState.picture-status : "Saved hints are available offline. Open history loads a local medal progress file for this window.";
+                    }
+                    if MedalBrowserState.retryable: Action {
+                        label: "Retry pictures"; enabled: !MedalBrowserState.loading-pictures;
+                        clicked => { MedalBrowserState.picture-pass(true); }
+                    }
+                }
+                if root.compact && MedalBrowserState.player != "": Note { text: "Progress sends " + MedalBrowserState.player + " to osu! and saves results locally."; }
+                if MedalBrowserState.outside > 0: Note {
+                    text: MedalBrowserState.outside == 1 ? "1 award outside the saved catalog." : "\{MedalBrowserState.outside} awards outside the saved catalog.";
+                }
+                if MedalBrowserState.count == 0: Heading { text: "No matches. Try another search or reset filters."; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    results := ScrollView { min-height: 0px; vertical-stretch: 1;
+                        horizontal-stretch: 1;
+                        property <int> cols: MedalBrowserState.gallery ? max(1, min(4, floor(self.visible-width / 192px))) : 1;
+                        property <length> step: MedalBrowserState.gallery ? 156px : 62px;
+                        property <int> offset: MedalBrowserState.start;
+                        changed offset => { self.content-y = 0px; }
+                        content-width: self.visible-width;
+                        content-height: ceil(MedalBrowserState.count / self.cols) * self.step;
+                        for i in MedalBrowserState.count: Result {
+                            idx: MedalBrowserState.start + i;
+                            width: (results.visible-width + 10px) / results.cols - 10px;
+                            x: mod(i, results.cols) * (self.width + 10px);
+                            y: floor(i / results.cols) * results.step;
+                            height: results.step - 8px;
+                        }
+                    }
+                    if root.inspecting && !root.narrow && !root.compact: Inspector { min-height: 0px; width: 292px; }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Copy { horizontal-stretch: 1; text: MedalBrowserState.count == 0 ? "" : "\{MedalBrowserState.start + 1}–\{MedalBrowserState.start + MedalBrowserState.count} of \{MedalBrowserState.names.length}"; }
+                    if !root.narrow: ComboBox {
+                        width: 132px; accessible-label: "Results per page";
+                        model: [MedalBrowserState.gallery ? "9 per page" : "12 per page", "24 per page", "48 per page"];
+                        current-index: MedalBrowserState.page-option;
+                        selected => {
+                            let anchor = root.inspecting ? MedalBrowserState.selected : MedalBrowserState.start;
+                            MedalBrowserState.page-option = self.current-index;
+                            MedalBrowserState.page = floor(anchor / MedalBrowserState.size);
+                        }
+                    }
+                    Action { label: "Previous"; enabled: MedalBrowserState.page > 0; clicked => { MedalBrowserState.selected = -1; MedalBrowserState.page -= 1; } }
+                    Action { label: "Next"; enabled: MedalBrowserState.start + MedalBrowserState.size < MedalBrowserState.names.length; clicked => { MedalBrowserState.selected = -1; MedalBrowserState.page += 1; } }
+                }
+            }
+        }
+        if (root.narrow || root.compact) && root.inspecting: Inspector { width: parent.width; height: parent.height; }
+    }
+}

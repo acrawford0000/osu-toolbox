@@ -1,0 +1,128 @@
+// Run only the verified preview-only release. Keep captures outside version control.
+import { build } from 'vite';
+import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { resolve, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { gridMetrics } from './grid-metrics.mjs';
+import { autoReplay } from '../modules/replay-viewer/src/auto.ts';
+
+const [directory, manifest, media, output] = process.argv.slice(2);
+const read = (p) => JSON.parse(readFileSync(p, 'utf8').replace(/^\uFEFF/, ''));
+const pin = {
+  path: join(directory, 'portable', 'osu-toolbox.exe'),
+  sha256: '9c9eca8e4d336b129ae2d247d614a65b92b64c5e3975ea9769dc60345914893d',
+};
+const { mayday } = read(manifest);
+function check(item) {
+  const data = readFileSync(item.path);
+  if (createHash('sha256').update(data).digest('hex') !== item.sha256.toLowerCase())
+    throw Error('Fixture mismatch');
+  return data;
+}
+const chart = check(mayday.chart);
+const plays = mayday.cells.slice(0, 3).map(({ replay, skin }) => {
+  check(replay);
+  check(skin);
+  const data = JSON.parse(
+    execFileSync(
+      resolve(process.env.CARGO_TARGET_DIR ?? 'target', 'release/replay-probe.exe'),
+      ['--events-input', mayday.chart.path, replay.path, skin.path],
+      { maxBuffer: 128 << 20, stdio: ['ignore', 'pipe', 'pipe'] },
+    ),
+  );
+  return { beatmap: data.map, replay: data.replay };
+});
+const beatmap = plays[0].beatmap;
+plays.push({ beatmap, replay: autoReplay(beatmap, createHash('md5').update(chart).digest('hex')) });
+const skins = mayday.cells.map(({ skin }) => JSON.parse(check(skin)));
+const background = 'data:image/jpeg;base64,' + check(read(media).background).toString('base64');
+const bundle = await build({
+  configFile: false,
+  logLevel: 'silent',
+  build: {
+    write: false,
+    lib: {
+      entry: resolve('modules/replay-viewer/src/skin.ts'),
+      name: 'fixtureLoader',
+      formats: ['iife'],
+    },
+  },
+});
+const code = (Array.isArray(bundle) ? bundle[0] : bundle).output[0].code;
+const environment = {
+  revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+  skinDigests: mayday.cells.map((cell) => cell.skin.sha256),
+  chartDigest: mayday.chart.sha256,
+  recordingDigests: mayday.cells.slice(0, 3).map((cell) => cell.replay.sha256),
+  backgroundDigest: read(media).background.sha256,
+  pausedMs: 212000,
+  observation: 'Full-canvas clear before drawing, silent linked preview',
+};
+mkdirSync(output);
+const result = await gridMetrics(environment, false, true, {
+  pin,
+  plays,
+  background,
+  targets: [212000, 226959, 230662, 239950],
+  async setup(page, index) {
+    await page.evaluate(code + ';globalThis.parseFixture=fixtureLoader.parseSkin;');
+    await page.evaluate(
+      async (files) => {
+        const context = new OfflineAudioContext(2, 1, 44100);
+        window.fixtureSkins = [];
+        for (const dict of files) {
+          const { images, animations, sounds, ...rest } = await window.parseFixture(dict, context);
+          const keys = new Map(Object.entries(images).map(([name, img]) => [img, name]));
+          if (!keys.size || !rest.name) throw Error('Empty skin');
+          window.fixtureSkins.push({
+            ...rest,
+            images: Object.fromEntries(Object.entries(images).map(([key, img]) => [key, img.src])),
+            animations: Object.fromEntries(
+              Object.entries(animations ?? {}).map(([key, frames]) => [
+                key,
+                frames.map((img) => keys.get(img) ?? ''),
+              ]),
+            ),
+          });
+        }
+      },
+      index ? skins : skins.slice(0, 1),
+    );
+    console.log(
+      'Decoded image counts',
+      await page.evaluate(() => window.fixtureSkins.map((s) => Object.keys(s.images).length)),
+    );
+  },
+  async capture(pages, results) {
+    writeFileSync(join(output, 'raw.json'), JSON.stringify(results));
+    environment.matchedSizes = results.every(({ count, runs }) =>
+      runs.every(
+        ({ sizes }) =>
+          sizes.length === count &&
+          sizes.every(([w, h]) => (count === 4 ? w === 960 && h === 540 : w === 1122 && h === 631)),
+      ),
+    );
+    for (const [i, page] of pages.entries())
+      await page.screenshot({ path: join(output, i ? 'grid.png' : 'main.png') });
+    for (const target of environment.targets) {
+      await pages[0].evaluate((time) => window.seekForStill(time), target);
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      for (const [i, page] of pages.entries()) {
+        await page.screenshot({ path: join(output, target + (i ? '-grid.png' : '-main.png')) });
+      }
+    }
+    await pages[0].evaluate(() => window.closeStillChannel());
+  },
+});
+writeFileSync(
+  join(output, 'summary.json'),
+  JSON.stringify(
+    { environment, samples: result.samples, sha256: result.executableSha256 },
+    null,
+    2,
+  ),
+);
+writeFileSync(join(output, 'tiles.csv'), result.csv);
+console.log('Completed official preview', result.executableSha256);
+if (!environment.matchedSizes) throw Error('Reference playfield dimensions changed. See raw.json.');

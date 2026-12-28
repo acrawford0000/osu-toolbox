@@ -25,6 +25,7 @@ const MAX_TIME: f64 = 21_600_000.0;
 /// One native difficulty without media paths or embedded storyboard data.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 #[non_exhaustive]
 pub struct Beatmap {
     /// Song title.
@@ -37,6 +38,7 @@ pub struct Beatmap {
     pub creator: String,
     /// Source title supplied by the mapper.
     #[serde(skip_serializing_if = "str::is_empty")]
+    #[cfg_attr(target_arch = "wasm32", serde(default))]
     pub source: String,
     /// Published beatmap set identifier from the difficulty metadata.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -54,6 +56,7 @@ pub struct Beatmap {
     pub hp: Option<f64>,
     /// Break intervals in chart milliseconds, before expansion to object boundaries.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(target_arch = "wasm32", serde(default))]
     pub breaks: Vec<(f64, f64)>,
     /// ScoreV1 stars calculated before applying mods or map conversion.
     pub legacy_stars: u8,
@@ -76,6 +79,7 @@ pub struct Beatmap {
 /// Effective tempo and inherited speed at a change boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 #[non_exhaustive]
 pub struct TimingPoint {
     /// Start in milliseconds.
@@ -101,6 +105,7 @@ pub struct TimingPoint {
 /// Renderable object with coordinates in the unmodified 512 by 384 playfield.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Deserialize))]
 #[non_exhaustive]
 pub struct HitObject {
     /// Horizontal coordinate of the head.
@@ -124,6 +129,7 @@ pub struct HitObject {
     /// Whether this starts a new combo.
     pub combo: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(target_arch = "wasm32", serde(skip_deserializing))]
     samples: Option<Box<ObjectSamples>>,
 }
 

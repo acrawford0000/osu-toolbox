@@ -1,0 +1,432 @@
+import { CheckBox } from "../../../packages/ui/native/adjustments.slint";
+import { Action, Panel, Copy, Heading, Note, Palette } from "../../../packages/ui/native/controls.slint";
+import { ComboBox, ScrollView, LineEdit } from "std-widgets.slint";
+
+export global ChartState {
+    in-out property <[string]> metrics;
+    in-out property <[string]> ticks;
+    in-out property <[string]> readings;
+    in-out property <[[float]]> lines;
+    in-out property <[bool]> present;
+    in-out property <[bool]> shown;
+    in-out property <[int]> modes;
+    in-out property <[int]> roster;
+    in-out property <[int]> active;
+    out property <int> count: roster.length;
+    in-out property <bool> has-lines;
+    in-out property <string> description;
+    in-out property <string> date;
+    in-out property <float> position: 85.5 / 122;
+    in-out property <float> start;
+    in-out property <float> span: 1;
+    in-out property <bool> chart;
+    in-out property <int> metric: 7;
+    in-out property <int> new-mode;
+    in-out property <[string]> names;
+    in-out property <[string]> info;
+    in-out property <string> username;
+    in-out property <bool> busy;
+    in-out property <bool> sample;
+    in-out property <string> notice;
+    in-out property <string> empty-reason;
+    in-out property <int> revision;
+    callback import-file(string,int);
+    callback loaded();
+    callback request-history(int);
+    callback load-history(int, bool);
+    in-out property <bool> update-on-add: false;
+    callback history-ready();
+    in-out property <string> player-id;
+    in-out property <[bool]> online;
+    in-out property <[string]> errors;
+    in-out property <[string]> saved;
+    in-out property <[[float]]> markers;
+    in-out property <string> summary;
+    in-out property <bool> from-file;
+    out property <[string]> games: ["osu!", "osu!taiko", "osu!catch", "osu!mania"];
+    out property <[color]> colors: Palette.index == 1 || Palette.index == 6 ? [#126299,#925100,#734caa,#007854,#ac3464] : [#76c6ff,#ffbf54,#d1acff,#73dfae,#ff8eae];
+    callback edit(string, int, int);
+    callback inspect(float);
+    callback step(bool,bool);
+    in-out property <string> cursor-label;
+    in-out property <string> cursor-description;
+    pure callback day-label(float,int,float) -> string;
+    public function seek(x: float) {
+        position = clamp(x, start, start + span);
+        inspect(position);
+    }
+    public function zoom(factor: float) {
+        start = clamp(position - (position - start) * factor, 0, 1 - clamp(span * factor, 0.03125, 1));
+        span = clamp(span * factor, 0.03125, 1);
+    }
+}
+
+component Graph inherits Rectangle {
+    private property <bool> narrow: self.width < 460px;
+    forward-focus: keys;
+    private property <bool> details: false;
+    private property <bool> dock: self.width < 760px || self.height < 95px + ChartState.active.length * 54px;
+    private property <length> dock-height: dock && details ? min(self.height * 0.54, 38px + 26px * ChartState.active.length) : 0px;
+    private property <float> origin;
+    private property <length> tip-y: self.height / 2;
+    private property <int> divisions: max(1,ChartState.ticks.length - 1);
+    private property <float> cursor: (ChartState.position - ChartState.start) / ChartState.span;
+    border-width: keys.has-focus ? 1px : 0px;
+    border-color: Palette.accent;
+    for tick[i] in ChartState.ticks: Copy {
+        x: 0px; width: 64px; horizontal-alignment: right; font-size: 12px;
+        y: plot.y + plot.height * i / root.divisions - self.height / 2;
+        color: Palette.muted; text: tick;
+    }
+    for i in 5: Copy {
+        visible: (!root.narrow || mod(i,2) == 0) && (!root.details || abs(root.cursor - i / 4) * plot.width > 94px);
+        x: clamp(plot.x + plot.width * i / 4 - 46px, 0px, parent.width - 92px); width: 92px;
+        y: plot.y + plot.height + 8px; horizontal-alignment: center;
+        color: Palette.muted; font-size: 12px;
+        text: ChartState.day-label(ChartState.start + ChartState.span * i / 4, ChartState.revision, ChartState.span);
+    }
+    plot := Rectangle {
+        x: 76px; y: 12px; width: parent.width - 106px; height: max(1px,parent.height - 44px - root.dock-height);
+        clip: true;
+        for i in ChartState.ticks.length: Rectangle { y: (parent.height - 1px) * i / root.divisions; height: 1px; background: Palette.border; }
+        for line[k] in ChartState.lines: Rectangle {
+            if line.length == 2: Rectangle {
+                x: (line[0] - ChartState.start) * plot.width / ChartState.span - 4px;
+                y: line[1] * plot.height - 4px;
+                width: 8px; height: 8px; border-radius: 4px; background: ChartState.colors[k];
+            }
+            for n in (line.length > 2 && line.length <= 400 ? line.length / 2 : 0): Rectangle {
+                visible: n == 0 || n == line.length / 2 - 1 || line[2*n+1] != line[max(0, 2*n - 1)];
+                x: (line[2*n] - ChartState.start) * plot.width / ChartState.span - 2.5px;
+                y: line[2*n+1] * plot.height - 2.5px;
+                width: 5px; height: 5px; background: ChartState.colors[k];
+                border-radius: k == 0 ? 2.5px : 0px; transform-rotation: k == 1 ? 45deg : 0deg;
+            }
+            for j in max(0, line.length / 2 - 1): Rectangle {
+                property <length> dx: (line[2*j+2] - line[2*j]) * plot.width / ChartState.span;
+                property <length> dy: (line[2*j+3] - line[2*j+1]) * plot.height;
+                x: (line[2*j] - ChartState.start) * plot.width / ChartState.span;
+                y: line[2*j+1] * plot.height - 1.5px;
+                width: Math.sqrt((dx / 1px) * (dx / 1px) + (dy / 1px) * (dy / 1px)) * 1px + 1px;
+                height: 3px; border-radius: 1.5px;
+                transform-origin: { x: 0px, y: 1.5px };
+                transform-rotation: Math.atan2(dy / 1px, dx / 1px);
+                background: ChartState.colors[k];
+            }
+        }
+        if root.details: Rectangle {
+            x: root.cursor * parent.width; width: 1px;
+            for dash in floor(plot.height / 8px): Rectangle { y: dash * 8px; height: 5px; background: Palette.accent; }
+        }
+        for mark[k] in ChartState.markers: Rectangle {
+            visible: root.details && mark.length == 2;
+            x: ((mark.length == 2 ? mark[0] : 0) - ChartState.start) * plot.width / ChartState.span - 8px;
+            y: (mark.length == 2 ? mark[1] : 0) * plot.height - 8px;
+            width: 16px; height: 16px; border-radius: 8px;
+            background: Palette.panel; border-width: 2px; border-color: ChartState.colors[k];
+            Rectangle { width: 8px; height: 8px; border-radius: k == 0 ? 4px : 1px; transform-rotation: k == 1 ? 45deg : 0deg; background: ChartState.colors[k]; }
+        }
+    }
+    if root.details: Rectangle {
+        width: 78px; height: 24px; border-radius: 5px; background: Palette.hover;
+        x: clamp(plot.x + root.cursor * plot.width - 39px,0px,parent.width - self.width);
+        y: plot.y + plot.height + 5px;
+        Copy { text: ChartState.cursor-label; color: Palette.accent; horizontal-alignment: center; font-weight: 700; }
+    }
+    if root.details && root.dock: Panel {
+        y: parent.height - root.dock-height;
+        height: root.dock-height;
+        background: Palette.hover;
+        ScrollView {
+            content-width: self.visible-width;
+            VerticalLayout {
+                padding: 6px; spacing: 3px; alignment: start;
+                Heading { text: ChartState.date + " UTC"; font-size: 14px; }
+                for i in ChartState.active: HorizontalLayout {
+                    spacing: 4px; height: 22px;
+                    Copy { text: ChartState.names[i]; color: ChartState.colors[i]; font-weight: 700; horizontal-stretch: 1; }
+                    Copy { text: ChartState.readings[i]; horizontal-alignment: right; font-weight: 700; font-size: 13px; }
+                    Copy { text: ChartState.saved[i]; horizontal-alignment: right; color: Palette.muted; font-size: 12px; }
+                }
+            }
+        }
+    }
+    if root.details && !root.dock: Panel {
+        width: min(342px, parent.width - 12px);
+        x: clamp(plot.x + root.cursor * plot.width + (root.cursor > 0.5 ? -self.width - 22px : 22px),6px,parent.width - self.width - 6px);
+        y: clamp(root.tip-y - self.height / 2, 0px, max(0px, plot.y + plot.height - self.height));
+        height: tip.preferred-height;
+        background: Palette.hover;
+        tip := VerticalLayout {
+            padding: 14px; spacing: 6px;
+            Heading { text: ChartState.date + " UTC"; }
+            Note { text: "Nearest saved snapshots"; }
+            for i in ChartState.active: VerticalLayout {
+                spacing: 2px;
+                Rectangle { height: 1px; background: Palette.border; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Copy { text: ChartState.names[i]; color: ChartState.colors[i]; font-weight: 700; }
+                    Note { text: ChartState.games[ChartState.modes[i]]; }
+                    Heading { text: ChartState.readings[i]; horizontal-alignment: right; }
+                }
+                Note { text: ChartState.saved[i]; }
+            }
+        }
+    }
+    keys := FocusScope {
+        accessible-role: slider;
+        accessible-label: ChartState.metrics[ChartState.metric] + " history";
+        accessible-description: ChartState.cursor-description;
+        changed has-focus => { if !self.has-focus { root.details = false; } }
+        key-pressed(e) => {
+            if e.modifiers.control || e.modifiers.alt || e.modifiers.meta { return reject; }
+            if e.text == Key.Escape { root.details = false; return accept; }
+            root.tip-y = root.height / 2;
+            if e.text == Key.LeftArrow || e.text == Key.DownArrow || e.text == Key.RightArrow || e.text == Key.UpArrow {
+                ChartState.step(e.text == Key.RightArrow || e.text == Key.UpArrow, root.details);
+                root.details = true;
+                return accept;
+            }
+            if e.text == Key.Home || e.text == Key.End {
+                root.details = true;
+                ChartState.seek(e.text == Key.Home ? 0 : 1);
+                return accept;
+            }
+            if e.text == Key.PageUp || e.text == Key.PageDown {
+                root.details = true;
+                ChartState.start = clamp(ChartState.start + ChartState.span * (e.text == Key.PageUp ? -0.5 : 0.5), 0, 1 - ChartState.span);
+                ChartState.seek(ChartState.start + ChartState.span / 2);
+                return accept;
+            }
+            if e.text == "+" || e.text == "=" { ChartState.zoom(0.5); return accept; }
+            if e.text == "-" { ChartState.zoom(2); return accept; }
+            if e.text == "0" { ChartState.zoom(32); return accept; }
+            reject
+        }
+    }
+    TouchArea {
+        x: plot.x; y: plot.y; width: plot.width; height: plot.height;
+        changed has-hover => { if !self.has-hover && !root.dock { root.details = false; } }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down { keys.focus(); root.origin = ChartState.start; }
+            if e.kind == PointerEventKind.move || e.kind == PointerEventKind.down {
+                root.details = true;
+                root.tip-y = plot.y + self.mouse-y;
+                if self.pressed && e.kind == PointerEventKind.move {
+                    ChartState.start = clamp(root.origin - (self.mouse-x - self.pressed-x) / self.width * ChartState.span, 0, 1 - ChartState.span);
+                }
+                ChartState.seek(ChartState.start + self.mouse-x / self.width * ChartState.span);
+            }
+        }
+        scroll-event(e) => {
+            ChartState.seek(ChartState.start + self.mouse-x / self.width * ChartState.span);
+            ChartState.zoom(e.delta-y > 0px ? 0.8 : 1.25);
+            accept
+        }
+    }
+}
+
+export component ChartView inherits Rectangle {
+    preferred-width: 900px; preferred-height: 530px;
+    private property <bool> confirming;
+    private property <bool> narrow: self.width < 650px;
+    background: Palette.bg;
+    VerticalLayout {
+        x: 0px; width: root.width; height: root.height;
+        padding: root.narrow ? 12px : 24px; spacing: 16px;
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1; spacing: 4px;
+                Heading { font-size: root.narrow ? 22px : 28px; text: ChartState.chart ? (root.narrow ? "Chart" : "Compare players") : "Players"; }
+                if !root.narrow: Note { text: ChartState.chart ? ChartState.summary : "Choose a game mode for each player. Changing the default only affects new players."; }
+            }
+            if ChartState.count == 0: Action {
+                enabled: !ChartState.busy; label: "Try sample"; primary: true;
+                clicked => { ChartState.edit("sample",0,0); ChartState.chart = true; }
+            }
+            Action {
+                enabled: !ChartState.busy; label: ChartState.chart ? "Manage players" : "View chart";
+                primary: ChartState.count > 0;
+                clicked => { root.confirming = false; ChartState.chart = !ChartState.chart; }
+            }
+        }
+        if !ChartState.chart: ScrollView {
+            content-width: self.visible-width;
+            VerticalLayout {
+                alignment: start; spacing: 12px;
+                if ChartState.sample: HorizontalLayout {
+                    Note { text: "These are fictional players. Exit the sample to import saved histories."; horizontal-stretch: 1; }
+                    Action { label: "Exit sample"; clicked => { root.confirming = false; ChartState.edit("clear",0,0); } }
+                }
+                if !ChartState.sample: Panel {
+                    height: (root.narrow ? 190px : 146px) + (ChartState.from-file ? 0px : 52px);
+                    VerticalLayout {
+                        padding: 16px; spacing: 8px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Heading { text: "Add player"; horizontal-stretch: 1; }
+                            Action {
+                                enabled: !ChartState.busy;
+                                label: ChartState.from-file ? "Use osu!track" : "Import history";
+                                clicked => { ChartState.update-on-add = false; ChartState.from-file = !ChartState.from-file; ChartState.notice = ""; }
+                            }
+                        }
+                        Note { text: ChartState.from-file ? "Import a JSON history for one player and mode. Importing it again replaces that local history." : "Enter a username or player ID. Use @ for numeric usernames. Names and updates need an osu! API connection in Settings."; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            if ChartState.from-file: LineEdit {
+                                min-width: 70px; horizontal-stretch: 1; enabled: !ChartState.busy;
+                                placeholder-text: "osu! username"; accessible-label: "Username"; text <=> ChartState.username;
+                                accepted => { ChartState.import-file(ChartState.username, ChartState.new-mode); }
+                            }
+                            if !ChartState.from-file: LineEdit {
+                                min-width: 70px; horizontal-stretch: 1; enabled: !ChartState.busy;
+                                placeholder-text: "Username or ID"; accessible-label: "Username"; text <=> ChartState.player-id;
+                                accepted => { root.confirming = false; ChartState.request-history(-1); }
+                            }
+                            ComboBox { min-width: 106px; max-width: 160px; enabled: !ChartState.busy; model: ChartState.games; current-index <=> ChartState.new-mode; accessible-label: "New player mode"; }
+                            Action {
+                                enabled: !ChartState.busy;
+                                label: ChartState.from-file ? "Import" : root.narrow ? "Add" : "Add player"; primary: true;
+                                clicked => {
+                                    root.confirming = false;
+                                    if ChartState.from-file { ChartState.import-file(ChartState.username, ChartState.new-mode); }
+                                    else { ChartState.request-history(-1); }
+                                }
+                            }
+                        }
+                        if !ChartState.from-file: CheckBox {
+                            text: "Update osu!track when adding a player";
+                            enabled: !ChartState.busy;
+                            checked <=> ChartState.update-on-add;
+                        }
+                        if !ChartState.from-file: Note { text: "Request a public snapshot before reading saved history. If the update fails, saved history is still available."; }
+                    }
+                }
+                if ChartState.notice != "": Note { text: ChartState.notice; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Heading { text: root.confirming ? "Clear all players?" : "Players  ·  " + ChartState.count; horizontal-stretch: 1; }
+                    if root.confirming: Action { label: "Cancel"; clicked => { root.confirming = false; } }
+                    if ChartState.count > 0: Action {
+                        enabled: !ChartState.busy; label: root.confirming ? "Confirm clear" : "Clear";
+                        clicked => {
+                            if root.confirming { ChartState.edit("clear",0,0); ChartState.zoom(32); }
+                            root.confirming = !root.confirming;
+                        }
+                    }
+                }
+                if ChartState.count == 0: Note { text: "Compare up to five players or try the sample to explore fictional histories."; }
+                for i in ChartState.roster: row := Panel {
+                    private property <int> pending-revision: -1;
+                    private property <bool> updating: self.pending-revision == ChartState.revision && !ChartState.busy;
+                    height: (root.narrow ? 100px : 78px) + (ChartState.errors[i] == "" ? 0px : 54px)
+                        + (root.narrow && ChartState.online[i] ? 40px : 0px) + (self.updating ? 90px : 0px);
+                    VerticalLayout {
+                        padding: 10px; spacing: 4px;
+                        if root.narrow: HorizontalLayout {
+                            Heading { color: ChartState.colors[i]; text: ChartState.names[i]; }
+                            Note { text: ChartState.info[i]; horizontal-alignment: right; }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            if !root.narrow: VerticalLayout {
+                                horizontal-stretch: 1;
+                                Heading { color: ChartState.colors[i]; text: ChartState.names[i]; }
+                                Note { text: ChartState.info[i]; }
+                            }
+                            mode := ComboBox { enabled: !ChartState.busy; min-width: 92px; max-width: root.narrow ? 104px : 200px;
+                                model: ChartState.games; current-index: ChartState.modes[i];
+                                accessible-label: "Game mode for " + ChartState.names[i];
+                                selected(_) => { ChartState.edit("mode",i,self.current-index); }
+                            }
+                            if ChartState.online[i] && !root.narrow: Action {
+                                enabled: !ChartState.busy;
+                                label: ChartState.errors[i] == "" ? "Refresh" : "Retry";
+                                clicked => { root.confirming = false; ChartState.request-history(i); }
+                            }
+                            if ChartState.online[i] && !root.narrow: Action {
+                                enabled: !ChartState.busy && !row.updating; label: "Update";
+                                accessible-label: "Update " + ChartState.names[i] + " on osu!track";
+                                clicked => { root.confirming = false; row.pending-revision = ChartState.revision; }
+                            }
+                            Action { enabled: !ChartState.busy; label: ChartState.shown[i] ? "Hide" : "Show"; clicked => { ChartState.edit("toggle",i,0); } }
+                            Action { enabled: !ChartState.busy; label: "Remove"; clicked => { root.confirming = false; ChartState.edit("remove",i,0); } }
+                        }
+                        if root.narrow && ChartState.online[i]: HorizontalLayout {
+                            spacing: 6px;
+                            Action {
+                                enabled: !ChartState.busy; label: ChartState.errors[i] == "" ? "Refresh" : "Retry";
+                                clicked => { root.confirming = false; ChartState.request-history(i); }
+                            }
+                            Action {
+                                enabled: !ChartState.busy && !row.updating; label: "Update";
+                                accessible-label: "Update " + ChartState.names[i] + " on osu!track";
+                                clicked => { root.confirming = false; row.pending-revision = ChartState.revision; }
+                            }
+                        }
+                        if row.updating: VerticalLayout {
+                            spacing: 4px;
+                            Note { text: "Request a new public snapshot for " + ChartState.names[i] + " in " + ChartState.games[ChartState.modes[i]] + " and reload saved history?"; }
+                            HorizontalLayout {
+                                spacing: 6px; alignment: end;
+                                Action { label: "Cancel"; clicked => { row.pending-revision = -1; } }
+                                Action { label: "Update osu!track"; primary: true; clicked => { row.pending-revision = -1; ChartState.load-history(i, true); } }
+                            }
+                        }
+                        if ChartState.errors[i] != "": Note { color: Palette.error; text: ChartState.errors[i]; }
+                    }
+                }
+            }
+        }
+        if ChartState.chart && ChartState.count == 0: Note {
+            text: "Add players or try the offline sample to compare saved histories.";
+            vertical-stretch: 1;
+        }
+        if ChartState.chart && ChartState.count > 0: Panel {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: root.narrow ? 8px : 18px; spacing: 12px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    if !root.narrow: VerticalLayout {
+                        horizontal-stretch: 1;
+                        Heading { text: ChartState.metrics[ChartState.metric] + " over time"; }
+                        Note { text: ChartState.description; }
+                    }
+                    if !root.narrow: Note { text: "Metric"; vertical-alignment: center; }
+                    ComboBox {
+                        min-width: 130px; max-width: 190px; accessible-label: "Metric"; model: ChartState.metrics;
+                        current-index <=> ChartState.metric;
+                        selected(_) => { ChartState.edit("metric",self.current-index,0); }
+                    }
+                    if root.narrow: Rectangle { horizontal-stretch: 1; }
+                    Action { label: "+"; accessible-label: "Zoom in"; enabled: ChartState.span > 0.03125; clicked => { ChartState.zoom(0.5); } }
+                    Action { label: "−"; accessible-label: "Zoom out"; enabled: ChartState.span < 1; clicked => { ChartState.zoom(2); } }
+                    Action { label: root.narrow ? "Reset" : "Reset zoom"; enabled: ChartState.span < 1; clicked => { ChartState.zoom(32); } }
+                }
+                Rectangle { height: 1px; background: Palette.border; }
+                ScrollView {
+                    height: 42px;
+                    HorizontalLayout {
+                    min-width: parent.visible-width;
+                    spacing: 8px; alignment: start;
+                    for i in ChartState.roster: Action {
+                        opacity: ChartState.shown[i] ? 1 : 0.5;
+                        label: ChartState.names[i] + (root.narrow ? "" : "  ·  " + ChartState.games[ChartState.modes[i]]);
+                        border-color: self.focused ? Palette.text : transparent;
+                        Rectangle { x: 0px; width: 8px; height: 8px; border-radius: i == 0 ? 4px : 1px; background: ChartState.colors[i]; transform-rotation: i == 1 ? 45deg : 0deg; }
+                        clicked => { ChartState.edit("toggle",i,0); }
+                    }
+                }
+                }
+                if ChartState.has-lines: Graph { vertical-stretch: 1; }
+                if !ChartState.has-lines: Copy { text: ChartState.empty-reason; horizontal-alignment: center; vertical-stretch: 1; }
+                Rectangle { height: 1px; background: Palette.border; }
+                Note { text: (ChartState.sample ? "Sample   ·   " : "") + "UTC" + (root.narrow ? "" : "      Hover or use arrow keys to inspect    ·    Scroll to zoom    ·    Drag to pan"); }
+            }
+        }
+    }
+}

@@ -1,5 +1,7 @@
 # Find and reuse a backend capability
 
+For playfield rendering use [replay-renderer](crates/replay-renderer/README.md). The host owns surfaces, controls and presentation. The [isolated Tauri harness](tooling/native-grid/README.md) exercises the GPU and CPU APIs without changing the shipped viewer.
+
 Before a Rust plan, implementation, migration or resumed change, search by **job and data shape**. For a collection manager, search for beatmap, metadata, hash, collection, paths and audio before writing a parser.
 
 ```sh

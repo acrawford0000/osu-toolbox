@@ -1,0 +1,342 @@
+import { Action, Palette, Panel, Copy, Note, Heading } from "../../../packages/ui/native/controls.slint";
+import { LineEdit, ComboBox, ScrollView, ListView } from "std-widgets.slint";
+
+export global CollectionManagerState {
+    in-out property <bool> busy;
+    in-out property <bool> ready;
+    in-out property <bool> dirty;
+    in-out property <bool> edited;
+    in-out property <bool> has-undo;
+    in-out property <bool> saved;
+    in-out property <bool> restorable;
+    in-out property <bool> can-move;
+    in-out property <string> mode: "edit";
+    in-out property <string> name;
+    in-out property <string> baseline;
+    in-out property <string> query;
+    in-out property <string> hash;
+    in-out property <string> destination;
+    in-out property <string> summary: "0 entries";
+    in-out property <string> change: "New local copy";
+    in-out property <string> status: "Start a copy here or open a saved collection.";
+    in-out property <string> selection;
+    in-out property <string> candidate;
+    in-out property <[string]> options;
+    in-out property <int> option: -1;
+    in-out property <[string]> rows;
+    in-out property <int> selected: -1;
+    in-out property <bool> previous;
+    in-out property <bool> next;
+    in-out property <bool> missing;
+    in-out property <bool> grouped: true;
+    in-out property <int> sorting;
+    in-out property <bool> descending;
+    in-out property <[string]> positions;
+    in-out property <[string]> titles;
+    in-out property <[string]> details;
+    in-out property <[string]> changes;
+    in-out property <int> count;
+    in-out property <int> saved-count;
+    in-out property <int> missing-count;
+    in-out property <int> position;
+    in-out property <string> origin;
+    in-out property <string> backup;
+    in-out property <bool> collapsed;
+    in-out property <bool> other-dirty;
+    out property <bool> editing: mode == "edit";
+    out property <bool> unsaved: editing && (edited || name != baseline);
+    callback name-edit(bool) -> bool;
+    callback run(string, int);
+    callback cancel();
+    public function send(command: string) {
+        if !busy { run(command, 0); }
+    }
+}
+
+component NameField inherits LineEdit {
+    height: 34px;
+    text <=> CollectionManagerState.name;
+    accessible-label: "Copy name";
+    placeholder-text: "Name your collection";
+    enabled: !CollectionManagerState.busy;
+    edited(value) => {
+        if CollectionManagerState.editing {
+            if !CollectionManagerState.name-edit(value != CollectionManagerState.baseline) {
+                self.text = CollectionManagerState.baseline;
+                CollectionManagerState.status = "An update is being installed.";
+            }
+            CollectionManagerState.dirty = CollectionManagerState.other-dirty || CollectionManagerState.edited || self.text != CollectionManagerState.baseline;
+        }
+    }
+}
+
+component Review inherits Rectangle {
+    private property <bool> edit: CollectionManagerState.editing;
+    private property <bool> catalog: CollectionManagerState.mode == "catalog";
+    private property <bool> history: CollectionManagerState.mode == "history";
+    VerticalLayout {
+        spacing: 14px;
+        Panel {
+            VerticalLayout {
+                padding: 16px; spacing: 10px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Heading { text: root.edit ? "Changes" : root.history ? "Restore preview" : root.catalog ? "Selected difficulty" : "Create a copy"; font-size: 18px; }
+                    if root.edit: Copy {
+                        text: "\{CollectionManagerState.saved-count} → \{CollectionManagerState.count} entries";
+                        horizontal-alignment: right; font-size: 13px;
+                    }
+                }
+                if root.edit && CollectionManagerState.changes.length > 0: ListView {
+                    min-height: 70px;
+                    for change in CollectionManagerState.changes: Rectangle {
+                        height: 40px;
+                        Copy { x: 0px; width: parent.width; text: change; font-weight: 600; }
+                        Rectangle { y: parent.height - 1px; height: 1px; background: Palette.border; }
+                    }
+                }
+                if root.edit && CollectionManagerState.changes.length == 0: Note {
+                        vertical-stretch: 1; min-height: 54px;
+                        text: CollectionManagerState.unsaved ? "The original positions are unchanged." : "Add or remove beatmaps to see the changes here.";
+                }
+                if root.edit && CollectionManagerState.changes.length == 20: Note { text: "Showing the last 20 edits."; }
+                if root.edit: Note { text: "Sorting and collapsing never change the saved order."; }
+                if !root.edit && !root.catalog: Note { text: CollectionManagerState.change; }
+                if root.history: VerticalLayout {
+                    spacing: 8px;
+                    Heading { text: CollectionManagerState.name; }
+                    Note { text: "Restoring creates a new version and keeps the current save in history."; }
+                    Action { label: "Restore local copy"; primary: true; enabled: CollectionManagerState.restorable; clicked => { CollectionManagerState.send("restore"); } }
+                    Action { label: "Export .osdb"; enabled: CollectionManagerState.ready; clicked => { CollectionManagerState.send("export"); } }
+                }
+                if !root.edit && !root.catalog && !root.history && CollectionManagerState.ready: VerticalLayout {
+                    spacing: 8px;
+                    Copy { text: "Copy name"; }
+                    NameField {}
+                    Action { label: "Create new Toolbox copy"; primary: true; enabled: CollectionManagerState.name != "";
+                        clicked => { CollectionManagerState.send("create"); } }
+                }
+                if root.edit || root.catalog: VerticalLayout {
+                    spacing: 8px;
+                    Rectangle { height: 1px; background: Palette.border; }
+                    if CollectionManagerState.selection != "": Note { text: CollectionManagerState.selection; wrap: char-wrap; }
+                    if root.edit: LineEdit {
+                        height: 34px; placeholder-text: "Beatmap MD5"; accessible-label: "Beatmap MD5";
+                        text <=> CollectionManagerState.hash; enabled: !CollectionManagerState.busy;
+                        accepted => { CollectionManagerState.send("add"); }
+                    }
+                    if root.catalog: Note { text: CollectionManagerState.candidate == "" ? "Select a difficulty in the list." : CollectionManagerState.candidate; wrap: char-wrap; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Action { label: root.edit ? "Add by MD5" : "Add beatmap"; enabled: root.edit ? CollectionManagerState.hash != "" : CollectionManagerState.candidate != ""; clicked => { CollectionManagerState.send("add"); } }
+                        Action { label: "Replace entry"; enabled: CollectionManagerState.selection != "" && (root.edit ? CollectionManagerState.hash != "" : CollectionManagerState.candidate != ""); clicked => { CollectionManagerState.send("replace"); } }
+                    }
+                }
+                if !root.edit: Action { label: "Back to copy"; clicked => { CollectionManagerState.send("back"); } }
+                if !root.edit: Rectangle { vertical-stretch: 1; }
+            }
+        }
+        if root.edit: Panel {
+            VerticalLayout {
+                padding: 16px; spacing: 9px;
+                Heading { text: "Back up and save"; font-size: 18px; }
+                Note { text: CollectionManagerState.saved ? "Toolbox will back up all \{CollectionManagerState.saved-count} saved entries before replacing this local copy." : "Save a local copy to start its version history."; }
+                if CollectionManagerState.saved: Note { text: CollectionManagerState.backup; }
+                NameField {}
+                Action { label: "Save local copy"; primary: true;
+                    enabled: CollectionManagerState.name != "" && (!CollectionManagerState.saved || CollectionManagerState.unsaved);
+                    clicked => { CollectionManagerState.send("save"); }
+                }
+                if CollectionManagerState.saved || CollectionManagerState.unsaved || CollectionManagerState.options.length > 1: HorizontalLayout {
+                    spacing: 6px;
+                    if CollectionManagerState.saved: Action { label: "Reload…"; clicked => { CollectionManagerState.send("reload"); } }
+                    if CollectionManagerState.saved: Action { label: "Export .osdb"; clicked => { CollectionManagerState.send("export"); } }
+                    Action { label: "Close…"; clicked => { CollectionManagerState.send("close"); } }
+                }
+            }
+        }
+    }
+}
+
+component Entries inherits Panel {
+    private property <bool> catalog: CollectionManagerState.mode == "catalog";
+    VerticalLayout {
+        padding: 14px; spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            Heading { text: root.catalog ? "Installed beatmaps" : "Collection preview"; font-size: 18px; }
+            if !root.catalog: Action {
+                label: "Missing only · " + (CollectionManagerState.missing-count < 0 ? "—" : "\{CollectionManagerState.missing-count}");
+                enabled: CollectionManagerState.missing-count >= 0;
+                primary: CollectionManagerState.missing;
+                clicked => { CollectionManagerState.send("missing"); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Note { text: CollectionManagerState.summary; }
+            if CollectionManagerState.collapsed: Action { label: "Expand all"; clicked => { CollectionManagerState.send("expand"); } }
+        }
+        if CollectionManagerState.options.length > 0: ComboBox {
+            accessible-label: "Select a copy, source or version";
+            model: CollectionManagerState.options;
+            current-index <=> CollectionManagerState.option;
+            enabled: !CollectionManagerState.busy;
+            selected(value) => { CollectionManagerState.run("choose", self.current-index); }
+        }
+        Rectangle { height: 1px; background: Palette.border; }
+        if CollectionManagerState.rows.length == 0: VerticalLayout {
+            padding: 12px; spacing: 6px;
+            Heading { text: CollectionManagerState.missing ? "No missing difficulties" : CollectionManagerState.query != "" || root.catalog ? "No entries match" : "Empty collection"; }
+            Note { text: CollectionManagerState.missing || CollectionManagerState.query != "" ? "Clear the search or change the filter." : CollectionManagerState.editing ? "Use Add beatmap to find an installed difficulty." : "No entries to show."; }
+        }
+        ListView {
+            min-height: 90px;
+            for row[i] in CollectionManagerState.rows: Rectangle {
+                height: CollectionManagerState.details[i] == "" ? 42px : 66px;
+                background: i == CollectionManagerState.selected ? Palette.accent.with-alpha(0.12) : hit.has-hover ? Palette.hover : transparent;
+                accessible-role: button; accessible-label: row;
+                accessible-action-default => { CollectionManagerState.run("select", i); }
+                border-color: key.has-focus ? Palette.accent : transparent;
+                border-width: key.has-focus ? 1px : 0px;
+                if i == CollectionManagerState.selected: Rectangle { x: 0px; width: 3px; background: Palette.accent; }
+                HorizontalLayout {
+                    padding-left: 8px; padding-right: 8px; spacing: 10px;
+                    Copy { width: 48px; vertical-alignment: center; color: Palette.muted; text: CollectionManagerState.positions[i]; horizontal-alignment: center; }
+                    VerticalLayout {
+                        alignment: center; spacing: 4px;
+                        Copy { text: CollectionManagerState.titles[i]; font-weight: 600; font-size: 15px; }
+                        if CollectionManagerState.details[i] != "": Copy { text: CollectionManagerState.details[i]; color: Palette.muted; font-size: 13px; }
+                    }
+                }
+                Rectangle { y: parent.height - 1px; height: 1px; background: Palette.border; }
+                key := FocusScope {
+                    key-pressed(e) => {
+                        if e.text == " " || e.text == Key.Return { CollectionManagerState.run("select", i); return accept; }
+                        reject
+                    }
+                }
+                hit := TouchArea { mouse-cursor: pointer; clicked => { key.focus(); CollectionManagerState.run("select", i); } }
+            }
+        }
+        if CollectionManagerState.previous || CollectionManagerState.next: HorizontalLayout {
+            spacing: 6px;
+            Action { label: "Previous"; enabled: CollectionManagerState.previous; clicked => { CollectionManagerState.send("prev"); } }
+            Action { label: "Next"; enabled: CollectionManagerState.next; clicked => { CollectionManagerState.send("next"); } }
+        }
+        if CollectionManagerState.editing && CollectionManagerState.can-move: HorizontalLayout {
+            spacing: 6px;
+            Note { text: "Entry \{CollectionManagerState.position} of \{CollectionManagerState.count}"; }
+            LineEdit {
+                enabled: !CollectionManagerState.busy;
+                text <=> CollectionManagerState.destination;
+                input-type: number;
+                placeholder-text: "Position";
+                accessible-label: "Move to position";
+                accepted => { CollectionManagerState.send("move"); }
+            }
+            Action { label: "Move to"; enabled: CollectionManagerState.destination != ""; clicked => { CollectionManagerState.send("move"); } }
+        }
+        if CollectionManagerState.editing: HorizontalLayout {
+            spacing: 6px;
+            if CollectionManagerState.grouped || CollectionManagerState.sorting != 1 || CollectionManagerState.descending || CollectionManagerState.missing || CollectionManagerState.query != "": Action {
+                label: "Show collection order"; clicked => { CollectionManagerState.send("order"); }
+            }
+            if !CollectionManagerState.grouped && CollectionManagerState.sorting == 1 && !CollectionManagerState.descending && !CollectionManagerState.missing && CollectionManagerState.query == "": HorizontalLayout {
+                spacing: 6px;
+                Action { label: "Up"; enabled: CollectionManagerState.can-move && CollectionManagerState.position > 1; clicked => { CollectionManagerState.send("up"); } }
+                Action { label: "Down"; enabled: CollectionManagerState.can-move && CollectionManagerState.position < CollectionManagerState.count; clicked => { CollectionManagerState.send("down"); } }
+            }
+            Action { label: "Remove"; enabled: CollectionManagerState.selection != ""; clicked => { CollectionManagerState.send("remove"); } }
+        }
+    }
+}
+
+
+component Toolbar inherits Rectangle {
+    private property <bool> catalog: CollectionManagerState.mode == "catalog";
+    HorizontalLayout {
+        spacing: 7px;
+        ComboBox {
+            accessible-label: "Sort collection";
+            model: root.catalog ? ["Artist", "Title", "Difficulty"] : ["Group difficulties", "Collection order", "Artist", "Title", "Difficulty"];
+            current-index <=> CollectionManagerState.sorting;
+            enabled: !CollectionManagerState.busy;
+            selected(value) => { CollectionManagerState.run("sort", self.current-index); }
+        }
+        Action { label: CollectionManagerState.grouped && !root.catalog ? (CollectionManagerState.descending ? "Reverse" : "Forward") : (CollectionManagerState.descending ? "Descending" : "Ascending"); clicked => { CollectionManagerState.send("direction"); } }
+        if CollectionManagerState.editing: Action { label: "Add beatmap"; clicked => { CollectionManagerState.send("catalog"); } }
+    }
+}
+
+export component CollectionManagerView inherits Rectangle {
+    background: Palette.bg;
+    private property <bool> wide: self.width >= 785px;
+    private property <length> side: min(390px, max(324px, self.width * 0.34));
+    private property <bool> edit: CollectionManagerState.editing;
+    private property <string> title: edit ? (CollectionManagerState.name == "" ? "New local copy" : CollectionManagerState.name)
+        : CollectionManagerState.mode == "history" ? "Backups & restore" : CollectionManagerState.mode == "game" ? "Game collections" : CollectionManagerState.mode == "catalog" ? "Add beatmap" : "Import .osdb";
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(e) => { if e.text == "/" && !CollectionManagerState.busy { search.focus(); return accept; } reject }
+        VerticalLayout {
+            padding: root.wide ? 20px : 12px; spacing: 10px;
+            if root.edit && root.wide: HorizontalLayout {
+                spacing: 6px;
+                Note { text: "Collection Manager   ›   Toolbox copies"; horizontal-stretch: 1; vertical-alignment: center; }
+                Action { label: "Local copies"; clicked => { CollectionManagerState.send("copies"); } }
+                Action { label: "New copy"; clicked => { CollectionManagerState.send("new"); } }
+                Action { label: "Game collections"; clicked => { CollectionManagerState.send("game"); } }
+                Action { label: "Import .osdb"; clicked => { CollectionManagerState.send("import"); } }
+            }
+            if root.edit && !root.wide: GridLayout {
+                spacing: 6px;
+                Action { row: 0; col: 0; label: "Local copies"; clicked => { CollectionManagerState.send("copies"); } }
+                Action { row: 0; col: 1; label: "New copy"; clicked => { CollectionManagerState.send("new"); } }
+                Action { row: 1; col: 0; label: "Game collections"; clicked => { CollectionManagerState.send("game"); } }
+                Action { row: 1; col: 1; label: "Import .osdb"; clicked => { CollectionManagerState.send("import"); } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Heading { text: root.title; font-size: root.wide ? 27px : 20px; horizontal-stretch: 1; }
+                if CollectionManagerState.unsaved && root.wide: Copy { text: "Unsaved"; vertical-alignment: center; color: Palette.accent; font-size: 13px; font-weight: 600; }
+                if CollectionManagerState.busy: Action { label: "Cancel"; clicked => { CollectionManagerState.cancel(); } }
+                if root.edit && !CollectionManagerState.busy: Action { label: "Undo"; enabled: CollectionManagerState.has-undo; clicked => { CollectionManagerState.send("undo"); } }
+                if root.edit && CollectionManagerState.saved && !CollectionManagerState.busy: Action { label: "Copy history"; clicked => { CollectionManagerState.send("history"); } }
+                if CollectionManagerState.mode == "game" && !CollectionManagerState.busy: Action { label: "Refresh all sources"; clicked => { CollectionManagerState.send("refresh"); } }
+            }
+            if root.edit && !root.wide && CollectionManagerState.unsaved: Note { text: "Unsaved"; color: Palette.accent; }
+            if root.edit && root.wide: Note { text: "Toolbox copy · " + CollectionManagerState.origin + "Game files are read only"; }
+            if CollectionManagerState.status != "": Note { text: CollectionManagerState.status; }
+            HorizontalLayout {
+                spacing: 7px;
+                search := LineEdit {
+                    height: 34px;
+                    placeholder-text: root.edit && CollectionManagerState.name != "" ? "Find an entry in " + root.title : "Search title, difficulty or MD5";
+                    accessible-label: "Find an entry";
+                    text <=> CollectionManagerState.query;
+                    enabled: !CollectionManagerState.busy;
+                    accepted => { CollectionManagerState.send("filter"); }
+                }
+                Action { label: "Search"; clicked => { CollectionManagerState.send("filter"); } }
+                if root.wide: Toolbar { width: 400px; height: 34px; }
+            }
+            if !root.wide: Toolbar { height: 34px; }
+            ScrollView {
+                content-width: self.visible-width;
+                content-height: max(self.visible-height, root.wide ? (CollectionManagerState.saved ? 566px : 478px) : 1040px);
+                Entries {
+                    x: 0px; y: 0px;
+                    width: root.wide ? parent.width - root.side - 16px : parent.width;
+                    height: root.wide ? parent.height : 450px;
+                }
+                Review {
+                    x: root.wide ? parent.width - root.side : 0px;
+                    y: root.wide ? 0px : 462px;
+                    width: root.wide ? root.side : parent.width;
+                    height: root.wide ? parent.height : parent.height - 462px;
+                }
+            }
+        }
+    }
+}

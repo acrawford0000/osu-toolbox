@@ -1402,7 +1402,11 @@ test('Studio keeps its own display and audio choices and separate defaults for e
   await size.fill('1.3');
   await trails.uncheck();
   await music.fill('0.2');
-  await picker(page, 'Graphics acceleration').selectOption('canvas');
+  await expect(picker(page, 'Renderer').locator('option:checked')).toHaveText(
+    'Automatic · Recommended',
+  );
+  await picker(page, 'Renderer').selectOption('canvas');
+  await expect(modal.getByText('Skips GPU effects.', { exact: false })).toBeVisible();
   await page.keyboard.press('Escape');
   await mode.selectOption('1');
   await expect(picker(page, 'Aspect ratio')).toHaveValue('4:3');
@@ -1425,7 +1429,7 @@ test('Studio keeps its own display and audio choices and separate defaults for e
   await expect(size).toHaveValue('1.3');
   await expect(trails).not.toBeChecked();
   await expect(music).toHaveValue('0.2');
-  await expect(picker(page, 'Graphics acceleration')).toHaveValue('canvas');
+  await expect(picker(page, 'Renderer')).toHaveValue('canvas');
   await page.keyboard.press('Escape');
   await page.getByRole('link', { name: 'Back to Toolbox' }).click();
   await page.getByRole('link', { name: 'Open Replay Viewer' }).click();
@@ -1437,7 +1441,7 @@ test('Studio keeps its own display and audio choices and separate defaults for e
   await expect(size).toHaveValue('1.8');
   await expect(trails).toBeChecked();
   await expect(music).toHaveValue('0.44');
-  await expect(picker(page, 'Graphics acceleration')).toHaveValue('auto');
+  await expect(picker(page, 'Renderer')).toHaveValue('auto');
 });
 
 test('folder changes are constrained to the working copy and protect names', async () => {

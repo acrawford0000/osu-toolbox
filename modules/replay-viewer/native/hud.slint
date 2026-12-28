@@ -1,0 +1,295 @@
+import { Copy } from "../../../packages/ui/native/controls.slint";
+
+export struct TimingMark {
+    position: float,
+    opacity: float,
+    grade: int,
+}
+export struct PlayReadout {
+    player: string,
+    skin: string,
+    bar-background: image,
+    bar-density: float,
+    bar-fill: image,
+    fill-density: float,
+    bar-fixed: bool,
+    bar-marker: image,
+    marker-density: float,
+    danger: image,
+    danger-density: float,
+    critical: image,
+    critical-density: float,
+    health: float,
+    has-health: bool,
+    mods: [string],
+    score: string,
+    accuracy: string,
+    combo: string,
+    ur: string,
+    great: float,
+    ok: float,
+    mean: float,
+    counts: [string],
+    marks: [TimingMark],
+}
+
+// The canvas HUD uses fixed ink and outlines over arbitrary playfield images.
+component Counter inherits Copy {
+    color: #f2f8ff;
+    stroke: #061022e0;
+    stroke-width: max(1.5px, self.font-size / 10);
+    font-weight: 600;
+    vertical-alignment: center;
+    accessible-role: text;
+    accessible-label: self.text;
+}
+
+component KeyLight inherits Rectangle {
+    in property <string> value;
+    in property <bool> down;
+    border-radius: 3px;
+    border-width: root.down ? 1px : 0px;
+    border-color: #f2f8ff;
+    background: root.down ? #55c9ff : #27374abb;
+    accessible-role: text;
+    accessible-label: root.value + (root.down ? " pressed" : "");
+    Copy {
+        text: root.value;
+        color: root.down ? #061022 : #f2f8ff;
+        font-size: max(8px, parent.height * 0.45);
+        font-weight: root.down ? 800 : 600;
+        horizontal-alignment: center;
+    }
+}
+
+// Place after the frame in each standard playfield. Strings are formatted by
+// the host (label final score and peak combo explicitly). Empty hides a field.
+// Use the raw last recorded frame at or before this time, -1 if unavailable.
+export component ReplayHud inherits Rectangle {
+    in property <PlayReadout> live;
+    in property <bool> show-score: true;
+    in property <bool> linked;
+    in property <float> progress: -1;
+    in property <string> player;
+    in property <string> combo;
+    in property <string> score;
+    in property <int> keys: -1;
+    in property <bool> lazer;
+    clip: true;
+    private property <float> unit: clamp(min(self.width / 960px, self.height / 540px), 0.8, 1.5);
+    private property <length> inset: clamp(22px * root.height / 768px, 6px, 22px);
+    private property <length> key-width: (root.lazer ? 34px : 20px) * root.unit;
+    private property <length> gap: 5px * root.unit;
+    private property <length> strip: (root.lazer ? 2 : 4) * (root.key-width + root.gap) - root.gap;
+    private property <bool> inputs: root.keys >= 0 && root.width >= root.strip + 2 * root.inset;
+    private property <length> key-height: 19px * root.unit;
+    // Stable keyboard presses also set the matching mouse bit. Lazer
+    // records two actions without distinguishing keyboard from mouse.
+    private property <bool> k1: mod(root.keys, 8) >= 4;
+    private property <bool> k2: mod(root.keys, 16) >= 8;
+    private property <bool> m1: mod(root.keys, 2) == 1 && !root.k1;
+    private property <bool> m2: mod(root.keys, 4) >= 2 && !root.k2;
+
+    private property <string> name: root.live.player == "" ? root.player : root.live.player;
+    private property <length> scale-height: clamp(root.height / 48, 8px, 20px);
+    private property <bool> custom-bar: root.live.bar-density > 0;
+    if root.show-score && root.custom-bar: Rectangle {
+        clip: true;
+        private property <length> unit: root.height / 768;
+        Image {
+            x: 0; y: 0; source: root.live.bar-background;
+            width: parent.unit * self.source.width / max(1, root.live.bar-density);
+            height: parent.unit * self.source.height / max(1, root.live.bar-density);
+            image-fit: fill;
+        }
+        if root.live.has-health && root.live.fill-density == 0: Rectangle {
+            x: parent.unit * 10; y: parent.unit * 14;
+            width: parent.unit * root.live.bar-background.width / max(1,root.live.bar-density);
+            height: parent.unit * 10; background: #10162c; border-radius: self.height / 2;
+            Rectangle {
+                x: 0; width: parent.width * clamp(root.live.health,0,1);
+                border-radius: self.height / 2; background: #ef9abe;
+            }
+        }
+        if root.live.has-health && root.live.health > 0 && root.live.fill-density > 0: Rectangle {
+            x: parent.unit * (root.live.bar-fixed ? 12 : 4.8);
+            y: parent.unit * (root.live.bar-fixed ? 12.48 : 16);
+            width: bar-art.width * clamp(root.live.health, 0, 1); height: bar-art.height;
+            clip: true;
+            bar-art := Image {
+                x: 0; y: 0; source: root.live.bar-fill;
+                width: root.height / 768 * self.source.width / max(1, root.live.fill-density);
+                height: root.height / 768 * self.source.height / max(1, root.live.fill-density);
+                image-fit: fill;
+            }
+        }
+        if root.live.has-health && root.live.fill-density > 0: Image {
+            private property <bool> low: !root.live.bar-fixed && root.live.health < 0.5;
+            private property <bool> urgent: self.low && root.live.health < 0.2;
+            private property <float> density: self.urgent ? root.live.critical-density : self.low ? root.live.danger-density : root.live.marker-density;
+            source: self.urgent ? root.live.critical : self.low ? root.live.danger : root.live.bar-marker;
+            visible: self.density > 0;
+            width: parent.unit * self.source.width / max(1,self.density);
+            height: parent.unit * self.source.height / max(1,self.density);
+            x: parent.unit * ((root.live.bar-fixed ? 12 : 4.8) + root.live.bar-fill.width * clamp(root.live.health,0,1) / max(1,root.live.fill-density)) - self.width / 2;
+            y: parent.unit * (root.live.bar-fixed ? 12.48 + root.live.bar-fill.height / max(1,root.live.fill-density) / 2 : 16) - self.height / 2;
+        }
+    }
+    if root.name != "" && root.height >= 110px && root.width >= 180px: Rectangle {
+        x: 0; y: root.scale-height * 0.7;
+        width: min(root.width * 0.46, root.scale-height * 12.5);
+        height: root.scale-height * 3;
+        private property <length> size: root.scale-height;
+        if root.show-score && !root.custom-bar: Rectangle {
+            x: parent.height / 2; y: parent.size;
+            width: parent.width - self.x; height: parent.size;
+            border-radius: self.height / 2;
+            background: #262626;
+            clip: true;
+            if root.live.has-health: Rectangle {
+                x: 0; width: parent.width * clamp(root.live.health, 0, 1);
+                background: #55c9ff;
+                accessible-role: text;
+                accessible-label: "Recorded health " + round(root.live.health * 100) + "%";
+            }
+        }
+        if root.show-score && !root.custom-bar: Rectangle {
+            x: 0; width: parent.height; border-radius: self.width / 2;
+            background: #262626; border-color: #0061a0; border-width: 1px;
+        }
+        if !root.custom-bar || !root.show-score || root.live.fill-density == 0: Counter {
+            x: root.show-score && !root.custom-bar ? parent.height * 0.97 : root.inset;
+            width: root.width * 0.47 - self.x;
+            y: 0; height: parent.size; font-size: parent.size;
+            text: root.name + (root.live.skin == "" ? "" : " · " + root.live.skin);
+        }
+        // A globe is the replay viewer's fallback when no flag is available.
+        if root.show-score && root.height >= 180px: Rectangle {
+            x: parent.size * 0.4; y: parent.height + 2px;
+            width: parent.size * 2; height: parent.size * 1.45;
+            border-radius: 3px; background: #27374add;
+            Path {
+                width: parent.height * 0.7; height: self.width;
+                viewbox-width: 16; viewbox-height: 16;
+                stroke: #d5dfef; stroke-width: 1px;
+                commands: "M1 8a7 7 0 1 0 14 0a7 7 0 1 0 -14 0M1 8h14M8 1C4 4 4 12 8 15C12 12 12 4 8 1";
+            }
+        }
+        // No live performance estimate is exposed by the native renderer yet.
+        if root.show-score && root.height >= 180px: Copy {
+            x: parent.size * 3.8; y: parent.height + 2px;
+            height: parent.size * 1.45; vertical-alignment: center;
+            text: "— pp"; color: #b4edff; opacity: 0.55;
+            font-size: parent.size * 1.5; font-weight: 600;
+        }
+    }
+    if root.show-score && root.height >= 180px && root.live.mods.length > 0: Rectangle {
+        x: 0; y: max(32px, root.height * 0.12);
+        width: parent.width - 34px * root.unit - 10px; height: 22px * root.unit;
+        for code[i] in root.live.mods: Rectangle {
+            width: 42px * root.unit;
+            x: parent.width - (root.live.mods.length - i) * (self.width + 3px);
+            visible: self.x >= root.width * 0.48;
+            background: #27374add; border-radius: 4px;
+            Copy {
+                text: code; horizontal-alignment: center; vertical-alignment: center;
+                font-size: 13px * root.unit; color: #f2f8ff; font-weight: 700;
+            }
+        }
+    }
+    if root.show-score && root.height >= 64px: Counter {
+        text: root.live.score == "" ? root.score : root.live.score;
+        font-size: clamp(min(36px * root.height / 768px, root.width / 20), 12px, 44px);
+        letter-spacing: self.font-size * 0.07;
+        horizontal-alignment: right; x: root.width * 0.5; y: -0.009 * root.height; width: root.width * 0.5 - 6px;
+    }
+    if root.show-score && root.live.accuracy != "": Counter {
+        text: root.live.accuracy; font-size: max(12px, root.height * 0.035);
+        horizontal-alignment: right; x: 8px; y: max(14px, root.height * 0.06); width: root.width - 16px;
+    }
+    if root.show-score && root.progress >= 0 && root.height >= 180px: Rectangle {
+        width: 22px * root.unit; height: self.width;
+        x: parent.width - self.width - 8px; y: max(32px, parent.height * 0.12);
+        border-radius: self.width / 2;
+        border-width: 1px; border-color: #f2f8ff;
+        background: #06102280;
+        if root.progress > 0: Path {
+            viewbox-width: 32; viewbox-height: 32;
+            fill: #ffffff99;
+            MoveTo { x: 16; y: 16; }
+            LineTo { x: 16; y: 1; }
+            ArcTo {
+                radius-x: 15; radius-y: 15; sweep: true; large-arc: root.progress > 0.5;
+                x: 16 + 15 * sin(360deg * min(root.progress, 0.9999));
+                y: 16 - 15 * cos(360deg * min(root.progress, 0.9999));
+            }
+            Close {}
+        }
+        Rectangle { width: 3px; height: 3px; border-radius: 2px; background: #fff; }
+    }
+    if root.show-score && root.height >= 68px: Counter {
+        text: root.live.combo == "" ? root.combo : root.live.combo;
+        font-size: clamp(46px * root.height / 768px, 16px, 50px);
+        letter-spacing: self.font-size * 0.06;
+        x: 0; y: parent.height - self.height + 3px;
+        // Nonstandard modes label the replay maximum instead of a live count.
+        width: root.live.combo == "" && root.live.great == 0 && (root.live.ur == "" || root.live.ur == "—")
+            ? root.width * 0.64 : root.width * 0.3;
+    }
+    if root.show-score && root.live.ur != "" && root.live.ur != "—" && root.width > 470px: Counter {
+        text: root.live.ur + " UR";
+        font-size: max(11px, root.height * (root.linked ? 0.02 : 0.026));
+        // Anchor to the meter so the lower input card leaves the value readable.
+        x: root.linked ? parent.width * 0.408 - root.scale-height - 6px - self.width : 0.23 * parent.width;
+        y: parent.height - self.height - (root.linked ? 0px : root.inset + 2px);
+    }
+    if root.show-score && root.live.great > 0 && root.width > 380px: Rectangle {
+        height: max(8px, parent.height * (root.linked ? 0.023 : 0.03));
+        width: parent.width * (root.linked ? 0.184 : 0.26);
+        x: (parent.width - self.width) / 2; y: parent.height - self.height;
+        // Upright early and late markers flank the horizontal timing bar.
+        for late in 2: Path {
+            width: root.scale-height * (root.linked ? 1 : 1.28); height: self.width * 0.8;
+            x: late == 0 ? -self.width - 3px : parent.width + 3px;
+            viewbox-width: 20; viewbox-height: 16;
+            fill: #f2f8ff;
+            commands: late == 0
+                ? "M3 8Q5 5 12 6L9 2Q9 0 14 4L13 1Q14 0 16 5Q22 8 16 9L20 12L13 10L8 11L1 15L4 11Q0 11 1 8Z"
+                : "M1 10Q2 2 8 2Q14 2 16 8Q20 5 20 9Q19 12 15 11L15 14L12 14L11 11H6L4 14H2L3 11Z";
+        }
+        Rectangle { height: 2px; background: #88a723ae; }
+        if !root.lazer: Rectangle { width: parent.width * root.live.ok; height: 3px; background: #699e3b; }
+        Rectangle { width: parent.width * root.live.great; height: 3px; background: #4ab1e6; }
+        Rectangle {
+            width: 8px * root.unit; height: self.width; border-radius: self.width / 2;
+            background: #2d9ecb; border-color: #6cd2ff; border-width: 2px * root.unit;
+        }
+        for mark in root.live.marks: Rectangle {
+            width: 4px * root.unit; height: 100%; x: mark.position * parent.width - self.width / 2;
+            background: mark.grade == 3 ? #5accff : mark.grade == 2 ? #98eb53 : #ffaa44;
+            opacity: mark.opacity;
+        }
+        if root.live.mean >= 0: Path {
+            width: 9px * root.unit; height: 6px * root.unit;
+            x: root.live.mean * parent.width - self.width / 2;
+            y: -6px * root.unit;
+            viewbox-width: 9; viewbox-height: 6;
+            commands: "M1 1L4.5 4.5L8 1";
+            stroke: #f2f8ff; stroke-width: 1.7px * root.unit;
+        }
+    }
+    if root.inputs && root.height >= 68px: Rectangle {
+        width: root.strip;
+        height: root.key-height;
+        x: root.inset;
+        y: min(parent.height * 0.85 - root.key-height * 0.1, parent.height - root.key-height - 22px);
+        for key[i] in (root.lazer ? ["Left", "Right"] : ["K1", "K2", "M1", "M2"]) : KeyLight {
+            value: root.live.counts.length > i && root.live.counts[i] != "0" ? root.live.counts[i] : key;
+            width: root.key-width;
+            x: i * (root.key-width + root.gap);
+            down: i == 0 ? root.k1 || (root.lazer && root.m1)
+                : i == 1 ? root.k2 || (root.lazer && root.m2)
+                : i == 2 ? root.m1 : root.m2;
+        }
+    }
+}

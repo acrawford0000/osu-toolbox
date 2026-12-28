@@ -1,0 +1,554 @@
+import { Action, Copy, Heading, Note, Palette, Panel } from "../../../packages/ui/native/controls.slint";
+import { ComboBox, LineEdit, ListView, TextEdit, ScrollView } from "std-widgets.slint";
+
+export global SkinStudioState {
+    in-out property <[string]> drafts;
+    in-out property <[string]> all-assets;
+    in-out property <bool> busy;
+    in-out property <bool> saved;
+    in-out property <bool> previous;
+    in-out property <bool> retry;
+    in-out property <bool> proposing;
+    in-out property <bool> reviewing;
+    in-out property <[string]> findings;
+    in-out property <float> zoom: 1;
+    in-out property <bool> grid: true;
+    in-out property <[string]> assets;
+    in-out property <string> title;
+    in-out property <string> selected;
+    in-out property <string> detail;
+    in-out property <string> content;
+    in-out property <string> message: "Open a local skin or start a new working copy.";
+    in-out property <string> filter;
+    in-out property <image> preview;
+    in-out property <bool> editable;
+    in-out property <bool> modified;
+    in-out property <bool> damaged;
+    in-out property <bool> viewing-saved;
+    in-out property <bool> can-compare;
+    in-out property <bool> unrecovered;
+    in-out property <bool> pending-write;
+    out property <bool> unsaved: modified || proposing || pending-write || unrecovered;
+    in-out property <bool> favorite;
+    in-out property <bool> undoable;
+    in-out property <bool> redoable;
+    in-out property <bool> library: true;
+    in-out property <bool> lazer;
+    in-out property <int> active;
+    in-out property <string> donor;
+    in-out property <image> comparison;
+    in-out property <bool> active-lazer;
+    in-out property <[string]> layers;
+    in-out property <int> layer-index;
+    in-out property <[bool]> locked;
+    in-out property <[bool]> protected-layers;
+    in-out property <[string]> layer-properties;
+    in-out property <bool> property-open;
+    in-out property <string> layer-error;
+    in-out property <bool> layout-ready;
+    out property <bool> editing: !property-open && !busy && !library && !reviewing && !damaged && !proposing && donor == "";
+    callback run(string, string);
+    callback mod-key(int, string) -> bool;
+    in-out property <[image]> mod-art;
+    in-out property <[string]> mod-labels;
+    in-out property <[string]> mod-badges;
+    in-out property <[int]> mod-indices;
+    in-out property <[bool]> mod-selected;
+    in-out property <string> multiplier;
+    in-out property <int> mod-mode;
+}
+
+component Command inherits Action {
+    in property <string> argument;
+    enabled: !SkinStudioState.busy;
+    clicked => { SkinStudioState.run(self.label, self.argument); }
+}
+
+component Library inherits VerticalLayout {
+    vertical-stretch: 1;
+    spacing: 12px;
+    HorizontalLayout {
+        spacing: 8px; alignment: start;
+        Command { label: "New skin"; primary: true; }
+        ComboBox {
+            enabled: !SkinStudioState.busy;
+            model: ["Import for stable", "Import for lazer"];
+            current-index: SkinStudioState.lazer ? 1 : 0;
+            selected(value) => { SkinStudioState.lazer = value == "Import for lazer"; }
+        }
+        Command { label: "Import .osk"; }
+        Command { label: "Open folder"; }
+    }
+    Panel {
+        VerticalLayout {
+            padding: 16px; spacing: 12px;
+            HorizontalLayout {
+                spacing: 18px; Heading { text: "Working copies"; horizontal-stretch: 1; }
+                search := LineEdit { max-width: 300px; placeholder-text: "Search skins…"; }
+            }
+            if SkinStudioState.drafts.length == 0 : Note {
+                text: "Start a new skin or open a copy. Studio keeps a working copy for recovery. Use Save edits to keep a separate version.";
+            }
+            ListView {
+                for draft[i] in SkinStudioState.drafts : HorizontalLayout {
+                    height: draft.to-lowercase().starts-with(search.text.to-lowercase()) ? 44px : 0px;
+                    spacing: 8px;
+                    if draft.to-lowercase().starts-with(search.text.to-lowercase()) : Copy { text: draft; }
+                    if draft.to-lowercase().starts-with(search.text.to-lowercase()) : Command { label: "Open"; argument: "\{i}"; }
+                    if !SkinStudioState.damaged && i != SkinStudioState.active && draft.to-lowercase().starts-with(search.text.to-lowercase()) : Command { label: "Skin 2"; argument: "\{i}"; }
+                }
+            }
+        }
+    }
+}
+
+component Artwork inherits Rectangle {
+    in property <image> picture;
+    in property <string> caption;
+    min-width: 0px;
+    min-height: 80px;
+    background: Palette.field;
+    border-color: Palette.border;
+    border-width: 1px;
+    border-radius: 8px;
+    clip: true;
+    if root.picture.width > 0 : ScrollView {
+        x: 2px; y: 2px;
+        width: parent.width - 4px; height: parent.height - 4px;
+        content-width: self.visible-width * SkinStudioState.zoom;
+        content-height: self.visible-height * SkinStudioState.zoom;
+        Rectangle {
+            x: 0px; y: 0px;
+            width: parent.width; height: parent.height;
+            if SkinStudioState.grid : Rectangle {
+                for i in 15 : Rectangle {
+                    background: Palette.border;
+                    width: 1px; x: parent.width * (i + 1) / 16;
+                }
+                for i in 8 : Rectangle {
+                    background: Palette.border;
+                    height: 1px; y: parent.height * (i + 1) / 9;
+                }
+            }
+            Image { source: root.picture; image-fit: contain; width: parent.width; height: parent.height; }
+        }
+    }
+    if root.picture.width == 0 : Note {
+        text: "No PNG preview"; horizontal-alignment: center; vertical-alignment: center;
+    }
+    if root.caption != "" : Rectangle {
+        x: 8px; y: 8px; height: 24px; width: tag.preferred-width + 14px;
+        border-radius: 5px; background: Palette.panel;
+        tag := Copy { text: root.caption; horizontal-alignment: center; }
+    }
+}
+
+component LayerRow inherits ContextMenuArea {
+    in property <int> index;
+    in property <string> title;
+    height: 38px;
+    private property <bool> can-edit: !SkinStudioState.busy && !SkinStudioState.protected-layers[index];
+    function run(command: string) {
+        if SkinStudioState.busy { return; }
+        SkinStudioState.layer-index = root.index;
+        SkinStudioState.run(command, "\{root.index}");
+    }
+    Menu {
+        MenuItem {
+            title: "Edit properties"; enabled: root.can-edit;
+            activated => {
+                SkinStudioState.layer-index = root.index;
+                SkinStudioState.property-open = true;
+            }
+        }
+        MenuItem {
+            title: SkinStudioState.locked[root.index] ? "Unlock layer" : "Lock layer";
+            enabled: root.can-edit || (!SkinStudioState.busy && SkinStudioState.locked[root.index]);
+            activated => { root.run("Toggle lock"); }
+        }
+        MenuSeparator {}
+        MenuItem { title: "Left"; enabled: root.can-edit; activated => { root.run("Align left"); } }
+        MenuItem { title: "Center"; enabled: root.can-edit; activated => { root.run("Center layer"); } }
+        MenuItem { title: "Right"; enabled: root.can-edit; activated => { root.run("Align right"); } }
+        MenuItem { title: "Top"; enabled: root.can-edit; activated => { root.run("Align top"); } }
+        MenuItem { title: "Bottom"; enabled: root.can-edit; activated => { root.run("Align bottom"); } }
+        MenuItem { title: "Move up"; enabled: root.can-edit; activated => { root.run("Move up"); } }
+        MenuItem { title: "Move down"; enabled: root.can-edit; activated => { root.run("Move down"); } }
+        MenuItem { title: "Duplicate"; enabled: root.can-edit; activated => { root.run("Duplicate layer"); } }
+        MenuItem { title: "Remove"; enabled: root.can-edit; activated => { root.run("Remove layer"); } }
+    }
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.F10 && e.modifiers.shift {
+                root.show({x: 8px, y: 32px});
+                return accept;
+            }
+            reject
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            name := Action {
+                enabled: root.enabled; label: root.title; min-width: 0px; clip: true; horizontal-stretch: 1;
+                primary: SkinStudioState.layer-index == root.index;
+                clicked => { SkinStudioState.layer-index = root.index; }
+            }
+            Action {
+                label: "Actions"; enabled: root.enabled;
+                clicked => { name.focus(); SkinStudioState.layer-index = root.index; root.show({x: 8px, y: 32px}); }
+            }
+        }
+    }
+}
+
+component Properties inherits VerticalLayout {
+    spacing: 5px;
+    private property <int> field: choice.current-index;
+    private property <int> offset: SkinStudioState.layer-index * 5 + field;
+    init => { value.focus(); }
+    Copy { text: "Edit properties · " + SkinStudioState.layers[SkinStudioState.layer-index]; }
+    HorizontalLayout {
+        spacing: 6px;
+        choice := ComboBox {
+            model: ["Position X", "Position Y", "Scale X", "Scale Y", "Rotation"];
+            current-index: 0;
+            selected(item) => { value.text = SkinStudioState.layer-properties[root.offset]; value.focus(); }
+        }
+        value := LineEdit {
+            text: SkinStudioState.layer-properties[root.offset];
+            accessible-label: choice.current-value;
+            accepted => { apply.clicked(); }
+        }
+        apply := Action {
+            label: "Apply"; primary: true;
+            enabled: !SkinStudioState.busy;
+            clicked => {
+                if !SkinStudioState.busy {
+                    SkinStudioState.run("Set property", "\{SkinStudioState.layer-index},\{root.field},\{value.text}");
+                }
+            }
+        }
+        Action { label: "Cancel"; clicked => { SkinStudioState.property-open = false; } }
+    }
+    Note { text: field < 2 ? "Position from −4096 to 4096" : field < 4 ? "Scale from −100 to 100" : "Rotation from −360° to 360°"; }
+}
+
+component Layers inherits Panel {
+    VerticalLayout {
+        padding: 12px; spacing: 8px;
+        Heading { text: "Gameplay HUD · Layers"; }
+        Note { text: SkinStudioState.layer-error != "" ? SkinStudioState.layer-error :
+            SkinStudioState.property-open ? "Enter applies the value. Escape cancels." :
+            "Right-click a layer or press Shift+F10 or Menu for actions. Escape closes the menu."; }
+        if !SkinStudioState.property-open : HorizontalLayout {
+            alignment: start; spacing: 6px;
+            Command { label: "Add score"; enabled: !SkinStudioState.busy && SkinStudioState.layer-error == ""; }
+            Command { label: "Copy layout"; enabled: !SkinStudioState.busy && SkinStudioState.layers.length > 0; }
+            Command { label: "Paste layout"; enabled: !SkinStudioState.busy && SkinStudioState.layout-ready && SkinStudioState.layer-error == ""; }
+        }
+        if !SkinStudioState.property-open : Note { text: "Paste replaces the entire Gameplay HUD. Assets stay in the original skin. Ctrl+Z to undo."; }
+        if SkinStudioState.property-open : Properties {}
+        if SkinStudioState.layers.length == 0 && SkinStudioState.layer-error == "" : Copy { text: "No explicit layers. Add a score counter or paste a layout."; }
+        ListView {
+            for layer[i] in SkinStudioState.layers : LayerRow { title: layer; index: i; enabled: !SkinStudioState.property-open; }
+        }
+    }
+}
+
+
+component ModSlot inherits VerticalLayout {
+    in property <int> slot;
+    in property <string> shortcut;
+    private property <int> art: slot < SkinStudioState.mod-indices.length ? SkinStudioState.mod-indices[slot] : -1;
+    private property <image> blank;
+    private property <image> icon: art >= 0 && art < SkinStudioState.mod-art.length ? SkinStudioState.mod-art[art] : blank;
+    private property <bool> selected: slot < SkinStudioState.mod-selected.length && SkinStudioState.mod-selected[slot];
+    forward-focus: button;
+    spacing: 3px;
+    Rectangle {
+        height: 50px;
+        Rectangle {
+            width: root.selected ? 46px : hit.has-hover ? 42px : 38px;
+            height: self.width;
+            transform-rotation: root.selected ? 10deg : 0deg;
+            if root.icon.width > 0 : Image { source: root.icon; image-fit: contain; }
+            // Stable fallback artwork uses the released scene's category colors.
+            if root.icon.width == 0 : Rectangle {
+                border-radius: root.shortcut == "b" ? 2px : 7px;
+                border-width: root.selected ? 2px : 1px;
+                border-color: root.selected ? #fff : #ffffff55;
+                background: root.shortcut == "b" ? #363636 : root.slot < 3 ? #368346 : root.slot < 8 ? #a43b50 : #3269a0;
+                Heading {
+                    text: root.slot < SkinStudioState.mod-badges.length ? SkinStudioState.mod-badges[root.slot] : "";
+                    color: #fff; horizontal-alignment: center; vertical-alignment: center;
+                }
+            }
+        }
+        hit := TouchArea { mouse-cursor: pointer; clicked => { button.focus(); button.clicked(); } }
+    }
+    button := Action {
+        label: root.slot < SkinStudioState.mod-labels.length ? SkinStudioState.mod-labels[root.slot] : "";
+        primary: root.selected;
+        accessible-label: self.label + (root.selected ? " selected" : " off");
+        clicked => { SkinStudioState.mod-key(SkinStudioState.mod-mode, root.shortcut); }
+    }
+}
+
+component Mods inherits Panel {
+    callback close();
+    private property <int> mode: SkinStudioState.mod-mode;
+    forward-focus: first;
+    FocusScope {
+        key-pressed(e) => {
+            if e.modifiers.control || e.modifiers.alt || e.modifiers.meta || e.repeat { return reject; }
+            if e.text == "2" || e.text == Key.Escape || e.text == Key.F1 {
+                root.close();
+                return accept;
+            }
+            if e.text != "" && SkinStudioState.mod-key(root.mode, e.text.to-lowercase()) { return accept; }
+            reject
+        }
+        VerticalLayout {
+            padding: 14px; spacing: 6px; alignment: start;
+            HorizontalLayout {
+                spacing: 8px;
+                Heading { text: "Mods"; }
+                ComboBox {
+                    model: ["osu!standard", "osu!taiko", "osu!catch", "osu!mania"];
+                    current-index: root.mode;
+                    selected(value) => {
+                        SkinStudioState.mod-mode = self.current-index;
+                        SkinStudioState.mod-key(self.current-index, "");
+                        first.focus();
+                    }
+                }
+                Copy { text: SkinStudioState.multiplier; }
+            }
+            Copy { text: "Difficulty Reduction"; }
+            HorizontalLayout {
+                spacing: 5px;
+                first := ModSlot { shortcut: "q"; }
+                ModSlot { slot: 1; shortcut: "w"; }
+                ModSlot { slot: 2; shortcut: "e"; }
+            }
+            Copy { text: "Difficulty Increase"; }
+            HorizontalLayout {
+                spacing: 5px;
+                ModSlot { slot: 3; shortcut: "a"; }
+                ModSlot { slot: 4; shortcut: "s"; }
+                ModSlot { slot: 5; shortcut: "d"; }
+                ModSlot { slot: 6; shortcut: "f"; }
+                ModSlot { slot: 7; shortcut: "g"; }
+            }
+            Copy { text: root.mode == 3 ? "Special · Z cycles keys · 3–9 select directly" : "Special"; }
+            HorizontalLayout {
+                spacing: 5px;
+                ModSlot { slot: 8; shortcut: "z"; }
+                if root.mode == 3 : ModSlot { slot: 9; shortcut: "coop"; }
+                if root.mode == 3 : ModSlot { slot: 10; shortcut: "mirror"; }
+                if root.mode == 0 || root.mode == 3 : ModSlot { slot: root.mode == 0 ? 9 : 11; shortcut: "x"; }
+                if root.mode == 0 : ModSlot { slot: 10; shortcut: "c"; }
+                ModSlot { slot: root.mode == 0 ? 11 : root.mode == 3 ? 12 : 9; shortcut: "v"; }
+                ModSlot { slot: root.mode == 0 ? 12 : root.mode == 3 ? 13 : 10; shortcut: "b"; }
+            }
+            Action { label: "1. Reset All Mods"; clicked => { SkinStudioState.mod-key(root.mode,"1"); } }
+            Action { label: "2. Close"; clicked => { root.close(); } }
+        }
+    }
+}
+
+component Editor inherits VerticalLayout {
+    in property <bool> show-layers;
+    vertical-stretch: 1;
+    spacing: 10px;
+    if !SkinStudioState.proposing && !SkinStudioState.property-open : HorizontalLayout {
+        spacing: 6px;
+        Action { label: "Switch skin"; enabled: !SkinStudioState.modified && !SkinStudioState.busy; clicked => { SkinStudioState.library = true; } }
+        Rectangle { horizontal-stretch: 1; }
+        if !SkinStudioState.damaged : Command { label: SkinStudioState.favorite ? "Unfavorite" : "Favorite"; }
+        Command { label: "Duplicate"; primary: SkinStudioState.damaged; }
+        if !SkinStudioState.damaged : Command { label: "Undo"; enabled: SkinStudioState.undoable && SkinStudioState.editing && !SkinStudioState.modified; }
+        if !SkinStudioState.damaged : Command { label: "Redo"; enabled: SkinStudioState.redoable && SkinStudioState.editing && !SkinStudioState.modified; }
+        Command { label: "Export skin"; primary: true; enabled: SkinStudioState.donor == "" && !SkinStudioState.busy; }
+    }
+    if !SkinStudioState.property-open && !SkinStudioState.damaged && SkinStudioState.donor == "" : HorizontalLayout {
+        alignment: start; spacing: 6px;
+        Command { label: "Save edits"; primary: true; enabled: !SkinStudioState.modified && !SkinStudioState.busy; }
+        if SkinStudioState.saved : Command { label: "Restore saved edits"; }
+        if SkinStudioState.previous : Command { label: "Restore previous revision"; }
+        if SkinStudioState.retry : Command { label: "Retry recovery"; }
+    }
+    if SkinStudioState.can-compare : HorizontalLayout {
+        alignment: start;
+        Command { label: SkinStudioState.viewing-saved ? "View recovery" : "View saved edits"; }
+    }
+    if SkinStudioState.proposing : HorizontalLayout {
+        spacing: 6px; alignment: start;
+        Command { label: "Apply replacement"; primary: true; }
+        Command { label: "Show working copy"; }
+    }
+    if SkinStudioState.donor != "" && !SkinStudioState.proposing : HorizontalLayout {
+        spacing: 6px;
+        Copy { text: "Skin 2 · " + SkinStudioState.donor; horizontal-stretch: 1; }
+        Command { label: "Copy file"; }
+        Command { label: "Copy filtered…"; }
+        Command { label: "Close Skin 2"; }
+    }
+    if root.show-layers : Layers {}
+    if !root.show-layers : HorizontalLayout {
+        spacing: 12px;
+        vertical-stretch: 1;
+        Panel {
+            width: min(290px, root.width * 0.36); clip: true;
+            VerticalLayout {
+                padding: 12px; spacing: 8px;
+                Heading { text: SkinStudioState.proposing ? "Replacement" : SkinStudioState.donor == "" ? "Elements" : "Skin 2 files"; }
+                LineEdit {
+                    placeholder-text: "Search files…"; enabled: !SkinStudioState.busy;
+                    text <=> SkinStudioState.filter;
+                    edited => { SkinStudioState.run("filter", self.text); }
+                }
+                ListView {
+                    for name in SkinStudioState.assets : Action {
+                        min-width: 0px; clip: true; label: name; primary: name == SkinStudioState.selected;
+                        clicked => { SkinStudioState.run("select", name); }
+                    }
+                }
+                if !SkinStudioState.damaged && SkinStudioState.donor == "" : Command { label: "Add file"; }
+            }
+        }
+        Panel {
+            VerticalLayout {
+                padding: 14px; spacing: 10px;
+                Heading { text: SkinStudioState.selected; }
+                Note { vertical-stretch: 0; text: SkinStudioState.detail; }
+                if SkinStudioState.editable : TextEdit {
+                    vertical-stretch: 1;
+                    text <=> SkinStudioState.content; read-only: SkinStudioState.damaged || SkinStudioState.donor != "" || SkinStudioState.busy;
+                    edited => { SkinStudioState.modified = true; }
+                }
+                if !SkinStudioState.editable : HorizontalLayout {
+                    vertical-stretch: 1;
+                    spacing: 6px;
+                    if SkinStudioState.donor != "" : Artwork { picture: SkinStudioState.comparison; caption: "Working copy"; }
+                    Artwork { picture: SkinStudioState.preview; caption: SkinStudioState.proposing ? "Replacement" : SkinStudioState.donor == "" ? "" : "Skin 2"; }
+                }
+                if SkinStudioState.preview.width > 0 : HorizontalLayout {
+                    spacing: 5px; alignment: start;
+                    for factor in [1.0, 1.5, 2.0] : Action {
+                        label: factor == 1 ? "Fit" : "\{factor * 100}%";
+                        primary: SkinStudioState.zoom == factor;
+                        clicked => { SkinStudioState.zoom = factor; }
+                    }
+                    Action { label: "Grid"; primary: SkinStudioState.grid; clicked => { SkinStudioState.grid = !SkinStudioState.grid; } }
+                }
+                if !SkinStudioState.property-open && !SkinStudioState.damaged && SkinStudioState.donor == "" : HorizontalLayout {
+                    spacing: 6px; alignment: start;
+                    if SkinStudioState.editable : Command { label: "Apply"; primary: true; enabled: SkinStudioState.modified; }
+                    if SkinStudioState.editable : Command { label: "Cancel"; enabled: SkinStudioState.modified; }
+                    Command { label: "Replace"; enabled: SkinStudioState.selected != ""; }
+                    Command { label: "Remove"; enabled: SkinStudioState.selected != ""; }
+                }
+            }
+        }
+    }
+}
+
+component Workspace inherits VerticalLayout {
+    private property <bool> show-layers;
+    private property <bool> show-mods;
+    vertical-stretch: 1;
+    init => { root.focus(); }
+    forward-focus: workspace-keys;
+    workspace-keys := FocusScope {
+        key-pressed(e) => {
+            if SkinStudioState.property-open && e.text == Key.Escape {
+                SkinStudioState.property-open = false;
+                return accept;
+            }
+            if root.show-mods && e.text == Key.Escape {
+                root.show-mods = false;
+                mode.focus();
+                return accept;
+            }
+            if SkinStudioState.editing && !SkinStudioState.active-lazer && !SkinStudioState.modified && e.text == Key.F1 && !e.repeat {
+                root.show-mods = !root.show-mods;
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            spacing: 10px;
+            mode := Action {
+                visible: !SkinStudioState.damaged && SkinStudioState.donor == "";
+                enabled: SkinStudioState.editing && !SkinStudioState.modified;
+                label: SkinStudioState.active-lazer ? (root.show-layers ? "Elements" : "Gameplay HUD · Layers") : root.show-mods ? "Back to elements" : "Mods (F1)";
+                clicked => {
+                    if SkinStudioState.active-lazer { root.show-layers = !root.show-layers; }
+                    else { root.show-mods = !root.show-mods; }
+                }
+            }
+            mods := Mods {
+                visible: root.show-mods;
+                min-height: root.show-mods ? 495px : 0px;
+                max-height: root.show-mods ? 10000px : 0px;
+                changed visible => {
+                    if self.visible {
+                        SkinStudioState.mod-key(SkinStudioState.mod-mode, "");
+                        SkinStudioState.mod-art = [];
+                        SkinStudioState.run("Mods", "");
+                        self.focus();
+                    }
+                }
+                close => { root.show-mods = false; mode.focus(); }
+            }
+            if !root.show-mods : Editor { show-layers: root.show-layers; }
+        }
+    }
+}
+
+export component SkinStudioView inherits Rectangle {
+    background: Palette.bg;
+    forward-focus: keys;
+    keys := FocusScope {
+      key-pressed(e) => {
+        if !root.visible { return reject; }
+        if SkinStudioState.editing && !SkinStudioState.modified && e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift {
+            if e.text.to-lowercase() == "z" && SkinStudioState.undoable { SkinStudioState.run("Undo", ""); return accept; }
+            if e.text.to-lowercase() == "y" && SkinStudioState.redoable { SkinStudioState.run("Redo", ""); return accept; }
+        }
+        if SkinStudioState.editing && e.modifiers.control && e.text.to-lowercase() == "s" {
+            SkinStudioState.run("Save edits", "");
+            return accept;
+        }
+        reject
+      }
+      ScrollView {
+        VerticalLayout {
+          min-width: SkinStudioState.library ? 535px : 670px;
+          min-height: 540px;
+          padding: 18px; spacing: 12px;
+          Heading { text: SkinStudioState.library ? "Skin library" : SkinStudioState.title; font-size: 22px; }
+          Note { vertical-stretch: 0; text: SkinStudioState.busy ? "Working…" : SkinStudioState.message; color: Palette.text; }
+          if SkinStudioState.library : Library {}
+          if !SkinStudioState.library && !SkinStudioState.reviewing : Workspace {}
+          if SkinStudioState.reviewing : Panel {
+              vertical-stretch: 1;
+              VerticalLayout {
+                  padding: 16px; spacing: 10px;
+                  Heading { text: "Export checks"; }
+                  Copy { text: "\{SkinStudioState.all-assets.length} files · \{SkinStudioState.findings.length} warnings"; }
+                  Note { text: "Check image references, PNG dimensions and sample formats. Export creates a new archive outside game folders."; }
+                  ListView {
+                      for finding in SkinStudioState.findings : Note { text: finding; height: max(30px, self.preferred-height + 8px); }
+                  }
+                  HorizontalLayout {
+                      alignment: end; spacing: 8px;
+                      Command { label: "Cancel"; }
+                      Command { label: "Export .osk"; primary: true; }
+                  }
+              }
+          }
+        }
+      }
+  }
+}

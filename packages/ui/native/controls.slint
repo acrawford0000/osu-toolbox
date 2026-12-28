@@ -1,0 +1,57 @@
+import { Palette } from "palette.slint";
+export { Palette }
+
+export component Action inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    callback clicked();
+    forward-focus: keys;
+    out property <bool> focused: keys.has-focus;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-enabled: enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    min-width: caption.preferred-width + 24px;
+    height: 34px;
+    border-radius: 7px;
+    border-width: keys.has-focus ? 2px : 1px;
+    border-color: keys.has-focus ? Palette.text : primary ? Palette.accent : Palette.border;
+    background: primary ? Palette.accent : area.has-hover ? Palette.hover : Palette.panel;
+    opacity: enabled ? (area.pressed ? 0.8 : 1) : 0.5;
+    caption := Text {
+        text: root.label; color: root.primary ? Palette.onAccent : Palette.text;
+        font-size: 14px; font-weight: 600; horizontal-alignment: center;
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " { root.clicked(); return accept; }
+            reject
+        }
+    }
+    area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { keys.focus(); root.clicked(); }
+    }
+}
+export component Panel inherits Rectangle {
+    background: Palette.panel;
+    border-color: Palette.border;
+    border-width: 1px;
+    border-radius: 12px;
+}
+export component Copy inherits Text {
+    color: Palette.text;
+    font-size: 14px;
+    overflow: elide;
+}
+export component Note inherits Copy {
+    color: Palette.muted;
+    wrap: word-wrap;
+    font-size: 13px;
+}
+export component Heading inherits Copy {
+    font-size: 16px; font-weight: 700;
+}

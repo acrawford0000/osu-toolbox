@@ -1,0 +1,337 @@
+import { CheckBox, LineEdit, ScrollView, ComboBox } from "std-widgets.slint";
+import { Palette, Panel, Action, Heading, Copy, Note } from "../../../packages/ui/native/controls.slint";
+
+export global ReplayManagerState {
+    in-out property <[string]> files;
+    in-out property <[string]> players;
+    in-out property <[string]> stats;
+    in-out property <[bool]> checked;
+    in-out property <int> current: -1;
+    in-out property <string> detail;
+    in-out property <string> query;
+    in-out property <string> status: "Refresh registered sources or open .osr files.";
+    in-out property <string> range;
+    in-out property <int> order;
+    in-out property <int> mode;
+    in-out property <int> installation;
+    in-out property <[string]> installations: ["All installations"];
+    in-out property <int> origin;
+    in-out property <int> client;
+    callback change-view(bool);
+    in-out property <int> count;
+    in-out property <bool> previous;
+    in-out property <bool> next;
+    in-out property <bool> busy;
+    in-out property <bool> loaded;
+    in-out property <bool> cards;
+    in-out property <[string]> list-names: ["All recordings"];
+    in-out property <[string]> destinations;
+    in-out property <int> active;
+    in-out property <int> destination;
+    in-out property <int> missing;
+    in-out property <bool> manage;
+    in-out property <string> editor;
+    in-out property <string> name;
+    callback open-list(int);
+    callback apply-edit();
+    callback transfer(bool);
+    in-out property <int> library;
+    in-out property <int> copy-index;
+    in-out property <[string]> copies;
+    in-out property <bool> starred;
+    in-out property <bool> can-undo;
+    in-out property <bool> has-favorites;
+    in-out property <bool> returning;
+    callback favorite(bool);
+    callback choose-copy(int);
+    callback watch(int);
+    callback choose();
+    callback refresh();
+    callback cancel();
+    callback filter(bool);
+    callback page(int);
+    callback inspect(int);
+    callback toggle(int);
+    callback select-page();
+    callback clear();
+}
+
+component Recording inherits Panel {
+    in property <int> idx;
+    private property <bool> active: ReplayManagerState.current == idx;
+    private property <bool> card: ReplayManagerState.cards;
+    border-color: keys.has-focus ? Palette.text : active ? Palette.accent : Palette.border;
+    background: active || hit.has-hover ? Palette.hover : Palette.panel;
+    accessible-role: button;
+    accessible-label: ReplayManagerState.files[idx];
+    accessible-action-default => { ReplayManagerState.inspect(root.idx); }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == " " { ReplayManagerState.toggle(root.idx); return accept; }
+            if e.text == Key.Return { ReplayManagerState.inspect(root.idx); return accept; }
+            reject
+        }
+    }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { keys.focus(); ReplayManagerState.inspect(root.idx); }
+    }
+    if root.card: Rectangle {
+        x: 1px; y: 1px; width: parent.width - 2px; height: 68px;
+        border-radius: 11px;
+        background: @linear-gradient(145deg, Palette.accent.with-alpha(0.18), Palette.hover);
+        Heading {
+            x: 14px; width: parent.width - 28px; text: ReplayManagerState.files[root.idx];
+            vertical-alignment: center; wrap: word-wrap; height: parent.height;
+        }
+    }
+    VerticalLayout {
+        padding: 12px; spacing: 4px;
+        if root.card: Rectangle { height: 58px; }
+        if root.card: Copy { text: ReplayManagerState.players[root.idx]; color: Palette.muted; font-size: 13px; }
+        if root.card: Heading { text: ReplayManagerState.stats[root.idx]; }
+        if root.card: Rectangle { height: 1px; background: Palette.border; }
+        HorizontalLayout {
+            spacing: 8px;
+            CheckBox {
+                accessible-label: "Select " + ReplayManagerState.files[root.idx];
+                checked: ReplayManagerState.checked[root.idx];
+                toggled => { ReplayManagerState.toggle(root.idx); }
+            }
+            if !root.card: Heading { text: ReplayManagerState.files[root.idx]; horizontal-stretch: 1; font-size: 14px; }
+            if root.card: Copy { text: ReplayManagerState.checked[root.idx] ? "Selected" : "Select"; color: Palette.accent; horizontal-stretch: 1; }
+            if root.card: Action { label: "Inspect"; clicked => { keys.focus(); ReplayManagerState.inspect(root.idx); } }
+            if !root.card: Copy { text: ReplayManagerState.stats[root.idx]; color: Palette.accent; }
+        }
+        if !root.card: Copy { text: ReplayManagerState.players[root.idx]; color: Palette.muted; font-size: 13px; }
+    }
+}
+
+export component ReplayManagerView inherits Rectangle {
+    preferred-width: 920px; preferred-height: 640px;
+    horizontal-stretch: 1; vertical-stretch: 1;
+    background: Palette.bg;
+    private property <bool> narrow: self.width < 720px;
+    private property <int> columns: ReplayManagerState.cards ? max(1, floor((self.width - 48px) / 278px)) : 1;
+    private property <length> stride: ReplayManagerState.cards ? 202px : 78px;
+    private property <bool> manage <=> ReplayManagerState.manage;
+    private property <bool> editing: ReplayManagerState.editor != "";
+    private property <bool> naming: ReplayManagerState.editor == "create" || ReplayManagerState.editor == "rename";
+    function start(action:string) {
+        ReplayManagerState.name = action == "rename" ? ReplayManagerState.destinations[ReplayManagerState.active - 1] : "";
+        ReplayManagerState.editor = action;
+    }
+    public function resume() {
+        if ReplayManagerState.returning && !ReplayManagerState.busy {
+            ReplayManagerState.refresh();
+            ReplayManagerState.returning = false;
+        }
+    }
+    init => { root.resume(); }
+    changed visible => { if self.visible { root.resume(); } }
+    forward-focus: scope;
+    scope := FocusScope {
+        key-pressed(e) => {
+            if e.text == "/" && !search.has-focus { search.focus(); return accept; }
+            if e.text == Key.Escape {
+                if root.editing { root.start(""); }
+                else if root.manage { root.manage = false; }
+                else { ReplayManagerState.inspect(-1); }
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            x: 0px; width: parent.width; height: parent.height;
+            padding: root.narrow ? 10px : 24px; spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px;
+                Heading { text: ReplayManagerState.active > 0 ? ReplayManagerState.destinations[ReplayManagerState.active - 1] : ReplayManagerState.library == 1 ? "Favorites" : ReplayManagerState.library == 2 ? "Multiple copies" : root.narrow ? "Recordings" : "All recordings"; font-size: root.narrow ? 18px : 28px; horizontal-stretch: 1; }
+                Action { label: "Table"; primary: !ReplayManagerState.cards; clicked => { ReplayManagerState.change-view(false); } }
+                Action { label: "Cards"; primary: ReplayManagerState.cards; clicked => { ReplayManagerState.change-view(true); } }
+                if !ReplayManagerState.busy: Action { label: "Refresh"; clicked => { ReplayManagerState.refresh(); } }
+                Action {
+                    label: ReplayManagerState.busy ? "Cancel" : "Open files";
+                    clicked => { if ReplayManagerState.busy { ReplayManagerState.cancel(); } else { ReplayManagerState.choose(); } }
+                }
+            }
+            HorizontalLayout {
+                spacing: 10px; height: 36px;
+                search := LineEdit {
+                    min-width: 60px; horizontal-stretch: 1;
+                    placeholder-text: "Search file, player or revision    /";
+                    text <=> ReplayManagerState.query;
+                    edited(_) => { ReplayManagerState.filter(false); }
+                }
+                ComboBox {
+                    width: root.narrow ? 130px : 175px;
+                    model: ["All modes", "osu!", "Taiko", "Catch", "Mania"];
+                    current-index <=> ReplayManagerState.mode;
+                    selected(_) => { ReplayManagerState.filter(false); }
+                }
+                ComboBox {
+                    width: root.narrow ? 130px : 175px;
+                    model: ["Newest first", "Oldest first", "Accuracy", "Combo"];
+                    current-index <=> ReplayManagerState.order;
+                    selected(_) => { ReplayManagerState.filter(true); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                ComboBox {
+                    accessible-label: "Installation";
+                    horizontal-stretch: 1;
+                    model: ReplayManagerState.installations;
+                    current-index <=> ReplayManagerState.installation;
+                    enabled: !ReplayManagerState.busy;
+                    selected(_) => { ReplayManagerState.filter(false); }
+                }
+                ComboBox {
+                    accessible-label: "Origin";
+                    width: root.narrow ? 130px : 175px;
+                    model: ["All origins", "History", "Exports", "Opened files"];
+                    current-index <=> ReplayManagerState.origin;
+                    selected(_) => { ReplayManagerState.filter(false); }
+                }
+                ComboBox {
+                    accessible-label: "Client";
+                    width: root.narrow ? 130px : 175px;
+                    model: ["All clients", "Stable", "Lazer"];
+                    current-index <=> ReplayManagerState.client;
+                    selected(_) => { ReplayManagerState.filter(false); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                ComboBox {
+                    width: root.narrow ? 150px : 214px;
+                    model: ReplayManagerState.list-names;
+                    current-index <=> ReplayManagerState.library;
+                    enabled: !ReplayManagerState.busy && !root.editing;
+                    selected(_) => { ReplayManagerState.open-list(self.current-index); }
+                }
+                Action {
+                    label: "Lists"; primary: root.manage;
+                    enabled: !ReplayManagerState.busy;
+                    clicked => { root.manage = !root.manage; root.start(""); }
+                }
+                if ReplayManagerState.count > 0: Action {
+                    label: "Add to list"; enabled: !ReplayManagerState.busy;
+                    clicked => { root.manage = true; root.start(ReplayManagerState.destinations.length == 0 ? "create" : "add"); }
+                }
+                Action { label: root.narrow ? "Reset" : "Reset filters"; clicked => {
+                    ReplayManagerState.query = ""; ReplayManagerState.mode = 0;
+                    ReplayManagerState.installation = 0; ReplayManagerState.origin = 0; ReplayManagerState.client = 0;
+                    ReplayManagerState.order = 0; ReplayManagerState.filter(false);
+                } }
+                if ReplayManagerState.can-undo: Action { label: "Undo"; enabled: !ReplayManagerState.busy; clicked => { ReplayManagerState.favorite(true); } }
+                if !root.narrow: Note { text: ReplayManagerState.status; horizontal-stretch: 1; }
+                if root.narrow: Rectangle { horizontal-stretch: 1; }
+            }
+            if root.narrow: Note { text: ReplayManagerState.status; height: 18px; wrap: no-wrap; }
+            if root.manage && !ReplayManagerState.busy: VerticalLayout {
+                spacing: 6px;
+                if !root.editing: HorizontalLayout {
+                    spacing: 6px;
+                    Action { label: "New list"; clicked => { root.start("create"); } }
+                    Action { label: "Import"; clicked => { ReplayManagerState.transfer(false); } }
+                    Action { label: "Save lists"; enabled: ReplayManagerState.destinations.length > 0 || ReplayManagerState.has-favorites; clicked => { ReplayManagerState.transfer(true); } }
+                    if !root.narrow: Note { text: "Session lists · Save changes before closing."; horizontal-stretch: 1; }
+                    if root.narrow: Rectangle { horizontal-stretch: 1; }
+                }
+                if !root.editing && ReplayManagerState.active > 0: HorizontalLayout {
+                    spacing: 6px;
+                    Action { label: "Rename"; clicked => { root.start("rename"); } }
+                    Action { label: "Remove"; enabled: ReplayManagerState.count > 0; clicked => { root.start("remove"); } }
+                    if ReplayManagerState.missing > 0: Action { label: "Unavailable (" + ReplayManagerState.missing + ")"; clicked => { root.start("forget"); } }
+                    Action { label: "Delete list"; clicked => { root.start("delete"); } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                if root.editing: HorizontalLayout {
+                    spacing: 6px;
+                    if root.naming: LineEdit {
+                        horizontal-stretch: 1; min-width: 80px;
+                        placeholder-text: "List name";
+                        text <=> ReplayManagerState.name;
+                        accepted(_) => { ReplayManagerState.apply-edit(); }
+                    }
+                    if ReplayManagerState.editor == "add": ComboBox {
+                        horizontal-stretch: 1; min-width: 80px;
+                        model: ReplayManagerState.destinations;
+                        current-index <=> ReplayManagerState.destination;
+                    }
+                    if ReplayManagerState.editor == "add": Action { label: "New list"; clicked => { root.start("create"); } }
+                    if !root.naming && ReplayManagerState.editor != "add": Note {
+                        horizontal-stretch: 1;
+                        text: ReplayManagerState.editor == "delete" ? "Delete this list? Original files stay." :
+                              ReplayManagerState.editor == "forget" ? "Forget all unavailable references, including offline files?" :
+                              "Remove " + ReplayManagerState.count + " selected from this list?";
+                    }
+                    Action {
+                        label: ReplayManagerState.editor == "create" ? (ReplayManagerState.count > 0 ? "Create and add" : "Create") :
+                            ReplayManagerState.editor == "rename" ? "Rename" : ReplayManagerState.editor == "add" ? "Add" :
+                            ReplayManagerState.editor == "delete" ? "Delete" : "Remove";
+                        primary: true;
+                        enabled: !root.naming || ReplayManagerState.name != "";
+                        clicked => { ReplayManagerState.apply-edit(); }
+                    }
+                    Action { label: "Cancel"; clicked => { root.start(""); } }
+                }
+            }
+            Panel {
+                vertical-stretch: 1; clip: true; background: Palette.field;
+                if ReplayManagerState.files.length == 0: VerticalLayout {
+                    alignment: center; spacing: 8px;
+                    Heading { horizontal-alignment: center; text: ReplayManagerState.busy ? "Reading headers…" : ReplayManagerState.loaded ? "No matching recordings" : "No recordings yet"; }
+                    Note { horizontal-alignment: center; text: ReplayManagerState.loaded ? "Try another search or reset filters." : "Refresh history and exports, or open .osr files."; }
+                }
+                if ReplayManagerState.files.length > 0: ScrollView {
+                    content-height: ceil(ReplayManagerState.files.length / root.columns) * root.stride;
+                    for file[i] in ReplayManagerState.files: Recording {
+                        idx: i;
+                        width: parent.width / root.columns - 8px;
+                        height: root.stride - 8px;
+                        x: 4px + mod(i, root.columns) * (self.width + 8px);
+                        y: 4px + floor(i / root.columns) * root.stride;
+                    }
+                }
+            }
+            if ReplayManagerState.current >= 0 && !root.manage: Panel {
+                height: root.narrow ? 114px : 100px;
+                VerticalLayout {
+                    padding: 10px; spacing: 6px;
+                    Note { text: ReplayManagerState.detail; color: Palette.text; vertical-stretch: 1; }
+                    HorizontalLayout {
+                        spacing: 6px; height: 34px;
+                        if ReplayManagerState.copies.length > 2 || ReplayManagerState.copy-index == 0: ComboBox {
+                            min-width: 96px; horizontal-stretch: 1;
+                            model: ReplayManagerState.copies;
+                            current-index <=> ReplayManagerState.copy-index;
+                            enabled: !ReplayManagerState.busy;
+                            selected(_) => { ReplayManagerState.choose-copy(self.current-index); }
+                        }
+                        if ReplayManagerState.copies.length == 2 && ReplayManagerState.copy-index > 0: Rectangle { horizontal-stretch: 1; }
+                        Action {
+                            label: ReplayManagerState.starred ? "Unfavorite" : "Favorite";
+                            enabled: !ReplayManagerState.busy;
+                            clicked => { ReplayManagerState.favorite(false); }
+                        }
+                        Action {
+                            label: "Watch"; primary: true; enabled: !ReplayManagerState.busy && ReplayManagerState.copy-index > 0;
+                            clicked => { ReplayManagerState.watch(ReplayManagerState.current); }
+                        }
+                        Action { label: "Close"; clicked => { ReplayManagerState.inspect(-1); } }
+                    }
+                }
+            }
+            if ReplayManagerState.loaded: HorizontalLayout {
+                spacing: 8px;
+                Action { label: "Select page"; enabled: ReplayManagerState.files.length > 0; clicked => { ReplayManagerState.select-page(); } }
+                Action { label: "Clear (" + ReplayManagerState.count + ")"; enabled: ReplayManagerState.count > 0; clicked => { ReplayManagerState.clear(); } }
+                Note { horizontal-stretch: 1; text: ReplayManagerState.range; horizontal-alignment: center; }
+                Action { label: "Prev"; enabled: ReplayManagerState.previous; clicked => { ReplayManagerState.page(-1); } }
+                Action { label: "Next"; enabled: ReplayManagerState.next; clicked => { ReplayManagerState.page(1); } }
+            }
+        }
+    }
+}

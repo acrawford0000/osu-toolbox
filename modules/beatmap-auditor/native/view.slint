@@ -1,0 +1,236 @@
+import { Action, Panel, Copy, Note, Heading, Palette } from "../../../packages/ui/native/controls.slint";
+import { ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+
+export global BeatmapAuditorState {
+    in-out property <bool> busy;
+    in-out property <bool> shared;
+    in-out property <bool> cancellable;
+    in-out property <bool> indexed;
+    in-out property <bool> checked;
+    in-out property <bool> cards;
+    in-out property <bool> view-error;
+    callback choose-view(bool);
+    in-out property <bool> retry;
+    in-out property <string> status: "Load installations approved in Settings or choose a private folder. No files are checked until you start.";
+    in-out property <string> summary;
+    in-out property <[string]> sources: ["All installations"];
+    in-out property <[string]> filters: ["All sources"];
+    in-out property <int> scope;
+    in-out property <int> source;
+    in-out property <int> kind;
+    in-out property <int> sort;
+    in-out property <string> search;
+    in-out property <int> page;
+    in-out property <int> total;
+    in-out property <[[string]]> rows;
+    in-out property <[[string]]> evidence;
+    in-out property <string> selected;
+    in-out property <int> start-copy;
+    in-out property <int> copies;
+    callback run(string, string);
+    callback cancel();
+}
+
+export component BeatmapAuditorView inherits Rectangle {
+    private property <bool> table: root.wide && !BeatmapAuditorState.cards;
+    private property <bool> ready: !BeatmapAuditorState.busy;
+    private property <bool> wide: root.width >= 850px;
+    private property <bool> show-folders;
+    function stop-job() {
+        BeatmapAuditorState.cancel();
+        BeatmapAuditorState.cancellable = false;
+        BeatmapAuditorState.status = "Cancelling…";
+    }
+    forward-focus: list-button;
+    background: Palette.bg;
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == "/" && BeatmapAuditorState.checked && !search.has-focus { search.focus(); return accept; }
+            if e.text == Key.Escape && BeatmapAuditorState.busy {
+                if BeatmapAuditorState.cancellable { root.stop-job(); }
+                return accept;
+            }
+            if e.text == Key.Escape && BeatmapAuditorState.selected != "" {
+                BeatmapAuditorState.selected = ""; return accept;
+            }
+            reject
+        }
+        ScrollView {
+            content-width: max(self.visible-width, 430px);
+            VerticalLayout {
+                padding: root.wide ? 24px : 12px; spacing: 12px;
+                alignment: start;
+                Rectangle {
+                    height: root.wide ? 62px : 106px;
+                    HorizontalLayout {
+                        x: 0px; y: 0px; height: 58px;
+                        width: parent.width - (root.wide ? 423px : 0px);
+                        spacing: 6px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            Heading { text: "File check"; font-size: 28px; }
+                            Note { text: root.width < 510px || (root.wide && root.width < 920px) ? "Read-only · Paths hidden" : "Game files read-only · Paths hidden"; }
+                        }
+                        HorizontalLayout {
+                            padding-top: 12px; spacing: 6px;
+                            if BeatmapAuditorState.indexed: Action { label: "Folders"; enabled: root.ready; clicked => { root.show-folders = !root.show-folders; } }
+                            list-button := Action { label: "List"; primary: !BeatmapAuditorState.cards; clicked => { BeatmapAuditorState.choose-view(false); } }
+                            Action { label: "Cards"; primary: BeatmapAuditorState.cards; clicked => { BeatmapAuditorState.choose-view(true); } }
+                        }
+                    }
+                    HorizontalLayout {
+                        x: root.wide ? parent.width - 415px : 0px;
+                        y: root.wide ? 12px : 68px;
+                        width: root.wide ? 415px : parent.width;
+                        height: 34px; spacing: 8px;
+                        ComboBox { model: BeatmapAuditorState.sources; current-index <=> BeatmapAuditorState.scope; enabled: root.ready; accessible-label: "Check scope"; }
+                        Action { label: BeatmapAuditorState.shared ? "Refresh all" : "Refresh library"; enabled: root.ready && BeatmapAuditorState.sources.length > 1; clicked => { root.show-folders = false; BeatmapAuditorState.run("refresh",""); } }
+                        Action { label: "Check files"; enabled: root.ready && BeatmapAuditorState.indexed; primary: true; clicked => { BeatmapAuditorState.run("check",""); } }
+                    }
+                }
+                if BeatmapAuditorState.view-error: Note { text: "View preference unavailable. This change may only last until exit."; }
+                if !BeatmapAuditorState.indexed || root.show-folders: HorizontalLayout {
+                    spacing: 6px;
+                    if BeatmapAuditorState.sources.length == 1: Action { label: "Use approved"; primary: true; enabled: root.ready; clicked => { root.show-folders = false; BeatmapAuditorState.run("approved",""); } }
+                    if !BeatmapAuditorState.shared: Action { label: "Add Songs folder"; enabled: root.ready; clicked => { BeatmapAuditorState.run("stable",""); } }
+                    if !BeatmapAuditorState.shared: Action { label: "Add lazer"; enabled: root.ready; clicked => { BeatmapAuditorState.run("lazer",""); } }
+                    if BeatmapAuditorState.sources.length > 1 || BeatmapAuditorState.shared: Action { label: "Reset"; enabled: root.ready; clicked => { BeatmapAuditorState.run("reset",""); } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                Panel {
+                    HorizontalLayout {
+                        padding: 12px; spacing: 6px;
+                        VerticalLayout {
+                            horizontal-stretch: 1; spacing: 4px;
+                            if BeatmapAuditorState.checked: Heading { text: BeatmapAuditorState.summary; wrap: word-wrap; }
+                            Note { text: BeatmapAuditorState.status; }
+                        }
+                        if !root.ready && BeatmapAuditorState.cancellable: Action { label: "Cancel"; clicked => { root.stop-job(); } }
+                        if root.ready && BeatmapAuditorState.retry: Action { label: "Retry unchecked"; clicked => { BeatmapAuditorState.run("retry","unchecked"); } }
+                    }
+                }
+                if BeatmapAuditorState.shared: Note {
+                    text: "Refresh all updates the shared index for every approved installation. Check files reads only the selected scope. Reset leaves approvals intact.";
+                }
+                if !BeatmapAuditorState.checked && !BeatmapAuditorState.shared: Note {
+                    text: "Refresh library builds a temporary index. Check files before refreshing again to detect missing or changed copies. Reset forgets all folders and results.";
+                }
+                Rectangle {
+                    height: root.wide ? 60px : 128px;
+                    VerticalLayout {
+                        x: 0px; y: 0px; width: root.wide ? parent.width * 0.41 : parent.width - 110px;
+                        height: 60px; spacing: 6px;
+                        Copy { text: "Search beatmaps"; font-weight: 600; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            search := LineEdit {
+                                horizontal-stretch: 1; placeholder-text: "Title, artist, difficulty or revision  /";
+                                text <=> BeatmapAuditorState.search;
+                                enabled: BeatmapAuditorState.checked && root.ready;
+                                accepted => { BeatmapAuditorState.run("filter",""); }
+                            }
+                            Action { label: "Search"; enabled: BeatmapAuditorState.checked && root.ready; clicked => { BeatmapAuditorState.run("filter",""); } }
+                        }
+                    }
+                    HorizontalLayout {
+                        x: root.wide ? parent.width * 0.41 + 10px : 0px;
+                        y: root.wide ? 0px : 68px;
+                        width: parent.width - self.x - (root.wide ? 110px : 0px);
+                        height: 60px; spacing: 8px;
+                        VerticalLayout {
+                            spacing: 6px; horizontal-stretch: 3;
+                            Copy { text: "Finding"; font-weight: 600; }
+                            ComboBox { min-width: 0px; height: 34px; accessible-label: "Finding"; enabled: root.ready && BeatmapAuditorState.checked;
+                                model: ["All findings","Missing .osu","Missing audio","Changed","Matching copies","Unchecked","Cross-installation"];
+                                current-index <=> BeatmapAuditorState.kind; selected(_) => { BeatmapAuditorState.run("filter",""); }
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 6px; horizontal-stretch: 3;
+                            Copy { text: "Source"; font-weight: 600; }
+                            ComboBox { min-width: 0px; height: 34px; accessible-label: "Source"; enabled: root.ready && BeatmapAuditorState.checked;
+                                model: BeatmapAuditorState.filters; current-index <=> BeatmapAuditorState.source; selected(_) => { BeatmapAuditorState.run("filter",""); }
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 6px; horizontal-stretch: 2;
+                            Copy { text: "Sort"; font-weight: 600; }
+                            ComboBox { min-width: 0px; height: 34px; accessible-label: "Sort"; enabled: root.ready && BeatmapAuditorState.checked;
+                                model: ["By finding","By title"]; current-index <=> BeatmapAuditorState.sort; selected(_) => { BeatmapAuditorState.run("filter",""); }
+                            }
+                        }
+                    }
+                    Action {
+                        x: parent.width - 102px; y: 26px; width: 102px;
+                        label: "Clear filters"; enabled: BeatmapAuditorState.indexed && root.ready;
+                        clicked => {
+                            BeatmapAuditorState.search = ""; BeatmapAuditorState.kind = 0;
+                            BeatmapAuditorState.source = 0; BeatmapAuditorState.sort = 0;
+                            if BeatmapAuditorState.checked { BeatmapAuditorState.run("filter",""); }
+                        }
+                    }
+                }
+                if BeatmapAuditorState.checked && BeatmapAuditorState.total == 0: Heading { text: "No matching findings"; }
+                VerticalLayout {
+                    spacing: BeatmapAuditorState.cards ? 10px : 0px;
+                    if root.table && BeatmapAuditorState.total > 0: HorizontalLayout {
+                        padding: 8px; spacing: 8px;
+                        Copy { text: "Beatmap"; horizontal-stretch: 1; }
+                        Copy { text: "Difficulty"; width: root.width * 0.19; }
+                        Copy { text: "Source"; width: root.width * 0.12; }
+                        Copy { text: "Finding"; width: 162px; }
+                        Copy { text: "Checked"; width: 88px; }
+                    }
+                    for row in BeatmapAuditorState.rows: Panel {
+                        private property <bool> open: BeatmapAuditorState.selected == row[0];
+                        changed open => { if self.open { inspect.focus(); } }
+                        border-radius: BeatmapAuditorState.cards ? 12px : 0px;
+                        border-color: BeatmapAuditorState.selected == row[0] ? Palette.accent : Palette.border;
+                        VerticalLayout {
+                            padding: BeatmapAuditorState.cards ? 16px : 10px; spacing: 6px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    Heading { text: row[1]; }
+                                    Note { text: root.table ? row[8] : row[2]; wrap: no-wrap; }
+                                }
+                                if root.table: Copy { width: root.width * 0.19; text: row[5]; }
+                                if root.table: Copy { width: root.width * 0.12; text: row[6]; }
+                                inspect := Action { width: 162px; label: row[3]; enabled: root.ready; clicked => {
+                                    if BeatmapAuditorState.selected == row[0] { BeatmapAuditorState.selected = ""; }
+                                    else { BeatmapAuditorState.run("detail",row[0]); }
+                                } }
+                                if root.table: Note { width: 88px; text: row[7]; }
+                            }
+                            if BeatmapAuditorState.cards || BeatmapAuditorState.selected == row[0]: Note { text: row[4]; }
+                            if BeatmapAuditorState.selected == row[0]: VerticalLayout {
+                                spacing: 8px;
+                                for item in BeatmapAuditorState.evidence: HorizontalLayout {
+                                    spacing: 8px;
+                                    Note { text: item[1]; horizontal-stretch: 1; }
+                                    if !row[0].starts-with("audio-"): Action { label: "Recheck copy"; accessible-label: "Recheck copy " + item[1]; enabled: root.ready; clicked => { BeatmapAuditorState.run("retry",item[0]); } }
+                                }
+                                if row[0].starts-with("audio-"): HorizontalLayout {
+                                    spacing: 8px;
+                                    Note { horizontal-stretch: 1; text: "Recheck all indexed copies linked to this audio in the report scope."; }
+                                    Action { label: "Recheck audio"; enabled: root.ready; clicked => { BeatmapAuditorState.run("retry",row[0]); } }
+                                }
+                                if BeatmapAuditorState.copies > 16: HorizontalLayout {
+                                    Action { label: "Previous copies"; enabled: root.ready && BeatmapAuditorState.start-copy > 0; clicked => { BeatmapAuditorState.run("back",row[0]); } }
+                                    Action { label: "More copies"; enabled: root.ready && BeatmapAuditorState.start-copy + 16 < BeatmapAuditorState.copies; clicked => { BeatmapAuditorState.run("more",row[0]); } }
+                                }
+                            }
+                        }
+                    }
+                }
+                if BeatmapAuditorState.total > 0: HorizontalLayout {
+                    spacing: 8px;
+                    Note { horizontal-stretch: 1; text: "Page \{BeatmapAuditorState.page + 1} · \{BeatmapAuditorState.total} findings"; }
+                    Action { label: "Previous"; enabled: root.ready && BeatmapAuditorState.page > 0; clicked => { BeatmapAuditorState.run("previous",""); } }
+                    Action { label: "Next"; enabled: root.ready && (BeatmapAuditorState.page + 1) * 6 < BeatmapAuditorState.total; clicked => { BeatmapAuditorState.run("next",""); } }
+                }
+            }
+        }
+    }
+}

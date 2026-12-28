@@ -26,21 +26,34 @@ export function benchmarkBinary(bytes) {
 }
 
 // Own just the process started here. Never discover a port in an existing profile.
-export async function linkedWebViews(environment, run) {
-  const exe = resolve('target/release/osu-toolbox.exe');
+export async function linkedWebViews(environment, run, options) {
+  const { software = false, standalone = false } = options ?? {};
+  const pin = options?.path != null || options?.sha256 != null ? options : undefined;
+  const exe = resolve(
+    pin?.path ??
+      (standalone
+        ? 'target/release/osu-toolbox-replay-viewer.exe'
+        : 'target/release/osu-toolbox.exe'),
+  );
   if (process.platform !== 'win32' || !existsSync(exe))
-    throw Error('WebView2 requires Windows and an existing target/release/osu-toolbox.exe.');
+    throw Error('WebView2 requires Windows and the selected release executable.');
   const executableSha256 = benchmarkBinary(readFileSync(exe));
+  if (pin && executableSha256 !== pin.sha256) throw Error('Reference executable digest changed.');
   const profile = mkdtempSync(join(tmpdir(), 'toolbox-grid-'));
   const child = spawn(exe, [], {
     stdio: 'ignore',
     cwd: profile,
     env: {
       ...process.env,
+      APPDATA: profile,
+      LOCALAPPDATA: profile,
       [previewFlag]: '1',
       WEBVIEW2_USER_DATA_FOLDER: profile,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
-        '--remote-debugging-port=0 --remote-debugging-address=127.0.0.1 --mute-audio',
+        '--remote-debugging-port=0 --remote-debugging-address=127.0.0.1 --mute-audio' +
+        (software
+          ? ' --disable-gpu --disable-accelerated-2d-canvas --disable-gpu-compositing --disable-webgl --disable-software-rasterizer --disable-features=WebGPU'
+          : ''),
     },
   });
   let engine;

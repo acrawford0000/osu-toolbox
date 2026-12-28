@@ -1,0 +1,209 @@
+import { Action, Copy, Heading, Note, Palette, Panel } from "../../../packages/ui/native/controls.slint";
+import { ComboBox, ScrollView } from "std-widgets.slint";
+import { Slider } from "../../../packages/ui/native/adjustments.slint";
+import { ReplayHud } from "hud.slint";
+
+export global StudioState {
+    in-out property <image> frame;
+    in-out property <string> title: "Gameplay HUD";
+    in-out property <string> status: "Open a beatmap or try a sample to preview artwork.";
+    in-out property <[string]> choices;
+    in-out property <bool> busy;
+    in-out property <bool> drawing;
+    in-out property <bool> dirty;
+    in-out property <bool> playing;
+    in-out property <bool> looping: true;
+    in-out property <float> speed: 1;
+    in-out property <float> position;
+    in-out property <float> duration;
+    in-out property <float> ratio: 16 / 9;
+    in-out property <int> ratio-index;
+    in-out property <bool> replay;
+    in-out property <bool> lazer;
+    in-out property <int> keys: -1;
+    in-out property <int> count;
+    in-out property <string> combo;
+    in-out property <string> score;
+    in-out property <bool> grid;
+    in-out property <bool> hud: true;
+    in-out property <bool> original;
+    in-out property <float> dx: 0.5;
+    in-out property <float> dy: 0.5;
+    in-out property <float> size: 1;
+    in-out property <bool> locked;
+    out property <bool> ready: !busy && duration > 0 && choices.length == 0;
+    callback request(string, int);
+    public function seek(ms: float) {
+        position = clamp(ms, 0, duration);
+        dirty = true;
+    }
+    public function toggle() {
+        if ready {
+            if position >= duration { seek(0); }
+            if !playing { request("start", 0); }
+            playing = !playing;
+        }
+    }
+    public function move(x: float, y: float) {
+        if !locked {
+            dx = clamp(x, 0, 1);
+            dy = clamp(y, 0, 1);
+        }
+    }
+    public pure function stamp(ms: float) -> string {
+        return "\{floor(ms / 60000)}:" + (mod(floor(ms / 1000), 60) < 10 ? "0" : "") + "\{mod(floor(ms / 1000), 60)}";
+    }
+}
+
+component Stage inherits Rectangle {
+    in property <image> picture;
+    background: Palette.field;
+    clip: true;
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == " " {
+                if !e.repeat { StudioState.toggle(); }
+                return accept;
+            }
+            if root.picture.width > 0 && !StudioState.locked {
+                if e.text == Key.LeftArrow || e.text == Key.RightArrow {
+                    StudioState.move(StudioState.dx + (e.text == Key.LeftArrow ? -1 : 1) * (e.modifiers.shift ? 10 : 1) / (768 * StudioState.ratio), StudioState.dy);
+                    return accept;
+                }
+                if e.text == Key.UpArrow || e.text == Key.DownArrow {
+                    StudioState.move(StudioState.dx, StudioState.dy + (e.text == Key.UpArrow ? -1 : 1) * (e.modifiers.shift ? 10 : 1) / 768);
+                    return accept;
+                }
+            }
+            reject
+        }
+    }
+    Image { source: StudioState.frame; image-fit: fill; width: parent.width; height: parent.height; }
+    if StudioState.frame.width == 0 && root.picture.width == 0 : VerticalLayout {
+        alignment: center; spacing: 8px;
+        Heading { text: "Gameplay HUD"; horizontal-alignment: center; }
+        Note { text: "Choose a sample mode or open a local beatmap."; horizontal-alignment: center; }
+    }
+    if StudioState.hud && StudioState.frame.width > 0 : ReplayHud {
+        keys: StudioState.keys; lazer: StudioState.lazer;
+        combo: StudioState.replay ? StudioState.combo : "\{StudioState.count} objects";
+        score: StudioState.score;
+        player: StudioState.replay ? "Recording" : "Auto";
+    }
+    if StudioState.grid : Rectangle {
+        opacity: 0.3;
+        for i in 15 : Rectangle { width: 1px; x: parent.width * (i + 1) / 16; background: Palette.text; }
+        for i in 8 : Rectangle { height: 1px; y: parent.height * (i + 1) / 9; background: Palette.text; }
+    }
+    if root.picture.width > 0 : Image {
+        source: root.picture; image-fit: contain;
+        width: min(root.width * 0.75, root.picture.width * root.height / 768) * StudioState.size;
+        height: min(root.height * 0.75, root.picture.height * root.height / 768) * StudioState.size;
+        x: parent.width * StudioState.dx - self.width / 2;
+        y: parent.height * StudioState.dy - self.height / 2;
+    }
+    TouchArea {
+        enabled: root.picture.width > 0 && !StudioState.locked;
+        mouse-cursor: move;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                keys.focus();
+                StudioState.move(self.mouse-x / self.width, self.mouse-y / self.height);
+            }
+        }
+        moved => { if self.pressed { StudioState.move(self.mouse-x / self.width, self.mouse-y / self.height); } }
+    }
+    if keys.has-focus : Rectangle { border-width: 1px; border-color: Palette.accent; }
+}
+
+export component Studio inherits Rectangle {
+    in property <image> artwork;
+    in property <image> reference;
+    in property <string> asset-name;
+    background: Palette.bg;
+    changed visible => { if !self.visible { StudioState.playing = false; } }
+    Timer {
+        interval: 16ms;
+        running: root.visible && StudioState.ready && (StudioState.playing || StudioState.dirty);
+        triggered => { StudioState.request("draw", 0); }
+    }
+    ScrollView {
+        VerticalLayout {
+            padding: 12px; spacing: 9px; min-width: 632px; min-height: 420px;
+            HorizontalLayout {
+                spacing: 8px;
+                Heading { vertical-alignment: center; text: StudioState.title; horizontal-stretch: 1; }
+                Action { label: "Open beatmap"; primary: StudioState.duration <= 0; enabled: !StudioState.busy;
+                    clicked => { StudioState.request("map", 0); } }
+                Action { label: "Open replay"; enabled: StudioState.ready;
+                    clicked => { StudioState.request("replay", 0); } }
+                if StudioState.replay : Action { label: "Auto"; enabled: StudioState.ready;
+                    clicked => { StudioState.request("auto", 0); } }
+            }
+            if StudioState.choices.length > 0 : HorizontalLayout {
+                spacing: 6px;
+                difficulty := ComboBox { model: StudioState.choices; accessible-label: "Difficulty"; horizontal-stretch: 1; min-width: 100px; }
+                Action { label: "Preview"; primary: true; enabled: !StudioState.busy;
+                    clicked => { StudioState.request("choose", difficulty.current-index); } }
+                Action { label: "Cancel"; enabled: !StudioState.busy; clicked => { StudioState.request("cancel", 0); } }
+            }
+            HorizontalLayout {
+                spacing: 6px; alignment: start;
+                sample := ComboBox { model: ["osu!", "Taiko", "Catch", "Mania"]; accessible-label: "Sample mode"; }
+                Action { label: "Try sample"; enabled: !StudioState.busy; clicked => { StudioState.request("sample", sample.current-index); } }
+                ComboBox {
+                    model: ["16:9", "16:10", "4:3", "21:9", "32:9", "5:4", "3:2", "1:1", "9:16"];
+                    accessible-label: "Aspect ratio"; current-index: StudioState.ratio-index;
+                    selected(value) => {
+                        StudioState.ratio-index = self.current-index;
+                        StudioState.ratio = [16/9, 1.6, 4/3, 21/9, 32/9, 1.25, 1.5, 1.0, 9/16][self.current-index];
+                        StudioState.dirty = true;
+                    }
+                }
+                Action { label: "Grid"; primary: StudioState.grid; clicked => { StudioState.grid = !StudioState.grid; } }
+                Action { label: "HUD"; primary: StudioState.hud; clicked => { StudioState.hud = !StudioState.hud; } }
+                if root.reference.width > 0 : Action { label: StudioState.original ? "Skin 2" : "Working copy"; clicked => { StudioState.original = !StudioState.original; } }
+            }
+            Panel {
+                vertical-stretch: 1; min-height: 146px;
+                Stage {
+                    x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+                    width: min(parent.width - 8px, (parent.height - 8px) * StudioState.ratio);
+                    height: self.width / StudioState.ratio;
+                    picture: StudioState.original && root.reference.width > 0 ? root.reference : root.artwork;
+                }
+            }
+            if root.artwork.width > 0 : HorizontalLayout {
+                spacing: 8px;
+                Copy { vertical-alignment: center; text: root.asset-name; horizontal-stretch: 1; }
+                Note { text: "Drag or use arrows"; vertical-alignment: center; }
+                Slider { minimum: 0.25; maximum: 4; step: 0.05; enabled: !StudioState.locked;
+                    value <=> StudioState.size; accessible-label: "Artwork scale"; }
+                Copy { vertical-alignment: center; text: "\{round(StudioState.size * 100)}%"; }
+                Action { label: StudioState.locked ? "Unlock" : "Lock"; clicked => { StudioState.locked = !StudioState.locked; } }
+                Action { label: "Reset"; enabled: !StudioState.locked; clicked => { StudioState.move(0.5, 0.5); StudioState.size = 1; } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Copy { text: StudioState.stamp(StudioState.position); }
+                Slider { maximum: max(1, StudioState.duration); value <=> StudioState.position; step: 10; large-step: 1000;
+                    enabled: StudioState.ready; accessible-label: "Studio timeline";
+                    changed(v) => { StudioState.seek(v); } }
+                Copy { text: StudioState.stamp(StudioState.duration); }
+            }
+            HorizontalLayout {
+                spacing: 6px; alignment: center;
+                Action { label: "Restart"; enabled: StudioState.ready; clicked => { StudioState.seek(0); } }
+                Action { label: "−1 s"; enabled: StudioState.ready; clicked => { StudioState.seek(StudioState.position - 1000); } }
+                Action { label: StudioState.playing ? "Pause" : "Play"; enabled: StudioState.ready; primary: true; clicked => { StudioState.toggle(); } }
+                Action { label: "+1 s"; enabled: StudioState.ready; clicked => { StudioState.seek(StudioState.position + 1000); } }
+                Action { label: "Loop"; primary: StudioState.looping; clicked => { StudioState.looping = !StudioState.looping; } }
+                ComboBox { model: ["0.25×","0.5×","0.75×","1×","1.25×","1.5×","1.75×","2×"];
+                    current-index: round(StudioState.speed * 4) - 1; accessible-label: "Speed";
+                    selected(value) => { StudioState.speed = (self.current-index + 1) / 4; } }
+            }
+            Note { text: StudioState.busy ? "Opening…" : StudioState.status; vertical-stretch: 0; }
+        }
+    }
+}

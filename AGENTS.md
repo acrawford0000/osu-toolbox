@@ -27,9 +27,20 @@ For new apps, migrations, major redesigns or work spanning sessions or teams, [m
 
 For new apps, UI migrations and major navigation, layout or workflow redesigns, follow the [mandatory design gate](docs/new-program.md#before-scaffolding-or-implementation). Have `ui_designer` propose three distinct layouts. Render A/B/C, get independent visual review and **stop until the user explicitly chooses**. No scaffolding or implementation before recording approval. Check both hosts against the choice.
 
+## Scope searches by host
+
+After required discovery, start with the requested app and host. Pass these paths to searches and isolated workers. Read relevant excerpts and expand only for actual dependencies, reuse checks, cross-host changes, parity or required reviews.
+
+- Slint UI — `modules/<app>/native`, `apps/native`, `packages/ui/native`.
+- Tauri UI — `modules/<app>/src`, `apps/desktop/<app>`, `packages/ui/src`.
+- Shared Rust — start at the owning crate in `crates/` and its callers. Check both adapters when changing a shared contract. Skip generated builds, dependency trees and full logs unless diagnosing them.
+
+For explicit chat cleanup requests use the [Codex chat helper](tooling/manage-agent-chats.mjs) with Codex app tools. Preview by project-specific worker directory and title prefix, keep active and reusable threads, then archive only reviewed IDs. Store restore receipts outside Git. Never start a chat just for cleanup.
+
 ## Reuse the tooling
 
 - Use the [task tools](docs/development-tools.md#task-tools) as needed. Start unfamiliar tasks with `pnpm task:start`, locate symbols with `pnpm inspect`, and use `pnpm task:handoff` and `pnpm agent:brief` for concise isolated delegation. Review selected notes before sharing. Use `pnpm usage:report` for token comparisons.
+- Keep shared replay logic in `crates/replay-renderer`. When comparing separate host checkouts, run `pnpm replay:source <other-checkout> --require-clean` and reconcile any drift before claiming a common build. Rebuild the native adapter and WASM bundle as applicable. Verify which path the running viewer actually uses. See [renderer integration](crates/replay-renderer/README.md).
 - Plan checks with `pnpm verify:smart --plan`. Use `pnpm ui:review` for visual comparisons, `pnpm db:verify` for incremental storage and `pnpm replay:parity` for simulation changes. Keep required reviews and fresh full checks. Start release preparation with `pnpm release --plan`. Only dispatch authorized builds.
 
 When a deterministic procedure has been repeated several times, evaluate whether it should become a reusable repository script. Extend existing commands first. See [workflow commands](docs/development-tools.md) for flags, safety and limits.

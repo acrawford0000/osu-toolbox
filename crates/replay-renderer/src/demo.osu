@@ -1,0 +1,31 @@
+osu file format v14
+
+[General]
+Mode:0
+
+[Metadata]
+Title:Practice
+Artist:Toolbox
+Creator:Toolbox
+Version:Native preview
+
+[Difficulty]
+CircleSize:4
+ApproachRate:6
+OverallDifficulty:5
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,1,50,1,0
+
+[HitObjects]
+115,124,1000,1,0
+192,280,1400,1,0
+256,192,1800,2,0,L|396:192,2,140
+132,124,3100,1,0
+256,192,3500,2,0,L|396:192,2,140
+256,285,4800,2,0,B|132:280|100:136,1,200
+334,92,5800,1,0
+380,270,6200,1,0
+256,192,6650,8,0,8100

@@ -17,3 +17,7 @@ The shared two-column layout stacks in reading order on narrow screens. Score Ex
 The [settings tests](../../tests/global-settings.spec.ts) check Toolbox, Chart and Score Explorer with four synthetic installations at 1920×1040. They cover card order, the overlay and recording controls before scrolling, the expanded overlay editor at 320 px, and keyboard access with one installation at 1280×720, 1200×860 and 1920×1080.
 
 Integration owns full verification and native WebView checks. See the [Toolbox guide](../toolbox.md).
+
+## Native Slint migration
+
+The user approved the released design across both hosts and waived alternate designs. Preserve the four cards, installation-specific song paths and separate validation of player and account changes. Verify account actions with disposable credentials only. At dd7fdd9 the native host has theme and layout controls, folder registration and explicit API actions. Updater parity and the four-installation visibility check are pending. See [integration checks](../slint-port.md).

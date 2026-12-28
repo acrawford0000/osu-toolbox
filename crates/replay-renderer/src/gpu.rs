@@ -1,0 +1,1850 @@
+//! One ordered instance stream per replay tile, on the host's device and queue.
+use super::skin::{Palette, Skin, Sprite};
+use super::{Field, Frame, Point, RenderOptions, ReplayRenderer, position};
+use crate::wgpu;
+use std::{collections::HashMap, ops::Range, sync::Arc};
+
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+// Two Float32x4 attributes, Unorm8x4 tint and Uint16x4 atlas bounds.
+// The fixed-size record needs just one capacity check per instance.
+type Instance = [[u8; 4]; 11];
+const STRIDE: usize = size_of::<Instance>();
+const ATTRIBUTES: [wgpu::VertexAttribute; 4] =
+    wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Unorm8x4, 3 => Uint16x4];
+// These are packed vertex attributes. Only the vec4f storage array uses
+// WGSL host-shareable layout. Both upload streams need four-byte copies.
+const _: () = {
+    assert!(STRIDE == 44 && size_of::<Segment>() == 16);
+    assert!(ATTRIBUTES[0].offset == 0 && ATTRIBUTES[1].offset == 16);
+    assert!(ATTRIBUTES[2].offset == 32 && ATTRIBUTES[3].offset == 36);
+    assert!((STRIDE as u64).is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT));
+    assert!((size_of::<Segment>() as u64).is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT));
+};
+// Limit staging and vertex storage to 2.75 MiB each. Reject a whole oversized
+// frame before submission so the host can use the software renderer.
+const MAX_INSTANCES: usize = 65_536;
+const HIT_RING_MS: f64 = 90.;
+
+impl ReplayRenderer {
+    pub(super) fn scene(
+        &self,
+        time_ms: f64,
+        frames: &[Frame],
+        width: u32,
+        height: u32,
+    ) -> (Field, Range<usize>, f64, Option<Point>) {
+        let ar = self.map.ar.clamp(0., 10.);
+        let approach = 1200. + (5. - ar) * if ar > 5. { 150. } else { 120. };
+        let scale = (width as f32 / 640.).min(height as f32 / 480.);
+        let field = Field {
+            scale,
+            dx: width as f32 * 0.5 - 256. * scale,
+            dy: height as f32 * 0.5 - 192. * scale,
+            radius: (54.4 - 4.48 * self.map.cs.clamp(0., 10.) as f32) * 1.00041 * scale,
+        };
+        let objects = &self.map.objects;
+        let left = self
+            .ends
+            .partition_point(|&end| end + HIT_RING_MS < time_ms);
+        let right = objects.partition_point(|o| o.time <= time_ms + approach);
+        let cursor = self.cursor_at(time_ms, frames);
+        (field, left..right, approach, cursor)
+    }
+}
+
+// A tightly cropped shelf atlas, at most 16 MiB per viewport. Only the
+// selected images are uploaded. The default pipeline binds a 1x1 placeholder.
+const MAX_SIDE: u32 = 2048;
+
+#[derive(Clone, Copy, Debug)]
+struct Region {
+    origin: [u32; 2],
+    size: [u32; 2],
+    density: f32,
+}
+
+#[derive(Default)]
+struct Shelf {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
+impl Shelf {
+    fn place(&mut self, image: &Sprite, limit: u32) -> Option<Region> {
+        let (w, h) = (image.width, image.height);
+        if !(1..=limit).contains(&w)
+            || !(1..=limit).contains(&h)
+            || !matches!(image.density, 1 | 2)
+            || image.rgba.len() != (w * h * 4) as usize
+        {
+            return None;
+        }
+        let (x, y) = if self.x + w <= limit {
+            (self.x, self.y)
+        } else {
+            (0, self.height)
+        };
+        if y + h > limit {
+            return None;
+        }
+        self.x = x + w;
+        self.y = y;
+        self.width = self.width.max(self.x);
+        self.height = self.height.max(y + h);
+        Some(Region {
+            origin: [x, y],
+            size: [w, h],
+            density: f32::from(image.density),
+        })
+    }
+}
+
+#[derive(Clone, Default)]
+struct Art {
+    modes: super::modes::ModeArt,
+    mode_regions: Vec<Option<Region>>,
+    head: Option<Region>,
+    overlay: Option<Region>,
+    approach: Option<Region>,
+    imported: bool,
+    end: Option<Region>,
+    end_overlay: Option<Region>,
+    start: Option<Region>,
+    start_overlay: Option<Region>,
+    digits: [Option<Region>; 10],
+    digit_overlap: f32,
+    overlay_above: bool,
+    cursor: Option<Region>,
+    middle: Option<Region>,
+    trail: Option<Region>,
+    ball: Option<Region>,
+    follow: Option<Region>,
+    colors: Vec<Tint>,
+    track: Option<Tint>,
+    border: Option<Tint>,
+    ball_color: Option<Tint>,
+    ball_tint: bool,
+    cursor_corner: bool,
+    cursor_rotate: bool,
+}
+
+impl Art {
+    fn tint(&self, renderer: &ReplayRenderer, index: usize) -> Tint {
+        let combo = renderer.combo_index[index] as usize;
+        self.colors
+            .get(combo % self.colors.len().max(1))
+            .copied()
+            .unwrap_or(if index.is_multiple_of(2) {
+                [91, 181, 237]
+            } else {
+                [231, 100, 159]
+            })
+    }
+}
+
+// Only the upload path writes texels. Cloning these handles shares the
+// allocation, while replacing a skin leaves existing siblings untouched.
+#[derive(Clone)]
+struct Atlas {
+    view: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+}
+
+fn upload_atlas(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    skin: Option<&Skin>,
+    mode: Option<u8>,
+) -> (Art, Atlas) {
+    // Some mania sets contain several 1600 px stage textures. Bound
+    // the packed atlas separately from the per-sprite decode limit.
+    let side = if mode == Some(0) { MAX_SIDE } else { 4096 };
+    let limit = side.min(device.limits().max_texture_dimension_2d);
+    let mut shelf = Shelf::default();
+    let mut uploads = Vec::new();
+    let mut add = |name: &str| {
+        if matches!(mode, Some(1..=3)) {
+            return None;
+        }
+        let image = skin?.image(name)?;
+        let region = shelf.place(image, limit)?;
+        uploads.push((region, image));
+        Some(region)
+    };
+    let mut art = Art {
+        cursor: add("cursor"),
+        head: add("hitcircle"),
+        overlay: add("hitcircleoverlay"),
+        ball: add("sliderb"),
+        approach: add("approachcircle"),
+        middle: add("cursormiddle"),
+        start: add("sliderstartcircle"),
+        start_overlay: add("sliderstartcircleoverlay"),
+        trail: add("cursortrail"),
+        digits: std::array::from_fn(|n| add(&format!("{}-{n}", skin?.hit_circle_prefix))),
+        end: add("sliderendcircle"),
+        end_overlay: add("sliderendcircleoverlay"),
+        follow: add("sliderfollowcircle").map(|mut region| {
+            let limit = super::FOLLOW_SIZE * region.density as u32;
+            for (origin, size) in region.origin.iter_mut().zip(&mut region.size) {
+                *origin += size.saturating_sub(limit) / 2;
+                *size = (*size).min(limit);
+            }
+            region
+        }),
+        digit_overlap: skin.map_or(-2., |s| s.hit_circle_overlap),
+        overlay_above: skin.is_some_and(|s| s.overlay_above_number),
+        ..Default::default()
+    };
+    if let Some(skin) = skin {
+        if skin.palette != Palette::Toolbox {
+            art.colors.extend(skin.colors.iter().take(8).copied());
+        }
+        art.imported = skin.source != super::skin::Source::Toolbox
+            || art.head.is_some()
+            || art.approach.is_some();
+        art.track = skin.slider_track;
+        art.border = skin.slider_border;
+        art.ball_color = skin.slider_ball;
+        art.ball_tint = skin.slider_ball_tint;
+        art.cursor_corner = !skin.cursor_centre;
+        art.cursor_rotate = skin.cursor_rotate;
+        if mode != Some(0) {
+            art.modes = super::modes::ModeArt::new(skin);
+            art.mode_regions.resize(skin.images.len(), None);
+            if mode.is_none()
+                && let Some((index, _)) = skin
+                    .images
+                    .iter()
+                    .enumerate()
+                    .find(|(_, (name, _))| name.as_str() == "approachcircle")
+            {
+                art.mode_regions[index] = art.approach;
+            }
+            // Preserve sorted image indices even when packing by height. Keep the
+            // standard atlas untouched for hosts that know the chart is standard.
+            let references = super::skin::mania_references(skin);
+            let mut entries = skin
+                .images
+                .iter()
+                .enumerate()
+                .filter(|(_, (key, _))| {
+                    let taiko = key.starts_with("taiko")
+                        || key.as_str() == "spinner-circle"
+                        || (key.as_str() == "approachcircle" && mode == Some(1));
+                    let fruit = key.starts_with("fruit-");
+                    let mania = key.starts_with("mania-")
+                        || matches!(
+                            super::skin::mode_rank(key, &references),
+                            Some(11000 | 11002)
+                        );
+                    match mode {
+                        Some(1) => taiko,
+                        Some(2) => fruit,
+                        Some(3) => mania,
+                        _ => taiko || fruit || mania,
+                    }
+                })
+                .collect::<Vec<_>>();
+            entries.sort_unstable_by_key(|(index, (_, image))| {
+                (std::cmp::Reverse(image.height), *index)
+            });
+            for (index, (_, image)) in entries {
+                if let Some(region) = shelf.place(image, limit) {
+                    uploads.push((region, image));
+                    art.mode_regions[index] = Some(region);
+                }
+            }
+        }
+    }
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Replay skin"),
+        size: wgpu::Extent3d {
+            width: shelf.width.max(1),
+            height: shelf.height.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (region, image) in uploads {
+        let [x, y] = region.origin;
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                origin: wgpu::Origin3d { x, y, z: 0 },
+                ..texture.as_image_copy()
+            },
+            &image.rgba,
+            wgpu::TexelCopyBufferLayout {
+                bytes_per_row: Some(image.width * 4),
+                ..Default::default()
+            },
+            wgpu::Extent3d {
+                width: image.width,
+                height: image.height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+    let view = texture.create_view(&Default::default());
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        min_filter: wgpu::FilterMode::Linear,
+        mag_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+    (art, Atlas { view, sampler })
+}
+
+// WebGL2 has no fragment storage buffers. On the web each segment is one
+// RGBA32F texel, fetched at integer coordinates without filtering.
+#[cfg(target_arch = "wasm32")]
+type SegmentStore = wgpu::TextureView;
+#[cfg(not(target_arch = "wasm32"))]
+type SegmentStore = wgpu::Buffer;
+impl Atlas {
+    fn bind(
+        &self,
+        device: &wgpu::Device,
+        pipeline: &wgpu::RenderPipeline,
+        segments: &SegmentStore,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Replay skin"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&self.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    resource: segments.as_entire_binding(),
+                    #[cfg(target_arch = "wasm32")]
+                    resource: wgpu::BindingResource::TextureView(segments),
+                },
+            ],
+        })
+    }
+}
+
+// A tile blends once per slider. Its list only contains nearby segments.
+// At most 1 MiB each for segment staging and GPU storage, plus 512 KiB
+// for linked segment indices. Bin heads are bounded by the viewport tile count.
+const TILE: u32 = 32;
+type Segment = [[u8; 4]; 4];
+
+#[derive(Default)]
+struct Tracks {
+    // Each link points to the previous segment in that tile. Zero ends a list.
+    bins: Vec<(u32, u32)>,
+    heads: Vec<u32>,
+    touched: Vec<u32>,
+    segments: Vec<Segment>,
+    uploaded: usize,
+    owner: Option<Arc<()>>,
+    transform: (u32, u32, bool),
+    ranges: HashMap<usize, Range<usize>>,
+    templates: Vec<Instance>,
+}
+
+impl Tracks {
+    // An append-only atlas lets adjacent frames reuse both the tile list
+    // and GPU segment storage. Rebuild from visible objects on exhaustion.
+    fn reset(&mut self) {
+        self.segments.clear();
+        self.uploaded = 0;
+        self.templates.clear();
+        self.ranges.clear();
+    }
+}
+
+#[derive(Default)]
+struct Batch {
+    tracks: Tracks,
+    options: RenderOptions,
+    art: Art,
+    instances: Vec<Instance>,
+    scale: [[u8; 4]; 2],
+}
+
+type Pixel = (f32, f32);
+type Tint = [u8; 3];
+
+impl Batch {
+    // Attribute order must match the vertex buffer layout in new().
+    fn capsule(&mut self, a: Pixel, b: Pixel, outer: f32, inner: f32, tint: Tint) -> Option<()> {
+        if self.instances.len() >= MAX_INSTANCES {
+            return None;
+        }
+        self.instances.push([
+            a.0.to_le_bytes(),
+            a.1.to_le_bytes(),
+            b.0.to_le_bytes(),
+            b.1.to_le_bytes(),
+            outer.to_le_bytes(),
+            inner.to_le_bytes(),
+            self.scale[0],
+            self.scale[1],
+            [tint[0], tint[1], tint[2], 255],
+            [0; 4],
+            [0; 4],
+        ]);
+        Some(())
+    }
+
+    fn sprite(
+        &mut self,
+        region: Region,
+        center: Pixel,
+        scale: f32,
+        tint: Tint,
+        rotation: f32,
+        corner: bool,
+    ) -> Option<()> {
+        let [w, h] = region.size.map(|n| n as f32 * scale * 0.5 / region.density);
+        let (sin, cos) = rotation.sin_cos();
+        let center = if corner {
+            (center.0 + w * cos - h * sin, center.1 + w * sin + h * cos)
+        } else {
+            center
+        };
+        // For sprites the endpoint fields hold center and half-size. The
+        // radii become a rotation vector. A nonzero atlas width tags a sprite.
+        self.capsule(center, (w, h), cos, sin, tint)?;
+        self.set_region(region)
+    }
+
+    fn set_region(&mut self, region: Region) -> Option<()> {
+        let instance = self.instances.last_mut()?;
+        let pack = |[a, b]: [u32; 2]| (a | (b << 16)).to_le_bytes();
+        instance[9] = pack(region.origin);
+        instance[10] = pack(region.size);
+        Some(())
+    }
+
+    fn number(&mut self, mut n: u32, head: Pixel, scale: f32) -> Option<()> {
+        let mut images = [None; 10];
+        let overlap = self.art.digit_overlap;
+        let mut width = 0.;
+        let glyph_width = |image: Region| (image.size[0] as f32 / image.density).min(320.);
+        for slot in &mut images {
+            let Some(image) = self.art.digits[(n % 10) as usize] else {
+                return Some(());
+            };
+            *slot = Some(image);
+            width += glyph_width(image);
+            n /= 10;
+            if n == 0 {
+                break;
+            }
+            width -= overlap;
+        }
+        let mut x = head.0 - width * scale * 0.5;
+        for image in images.into_iter().rev().flatten() {
+            let w = glyph_width(image);
+            let limit = (320. * image.density / image.size[0].max(image.size[1]) as f32).min(1.);
+            self.sprite(
+                image,
+                (x + w * scale * 0.5, head.1),
+                scale * limit,
+                [255; 3],
+                0.,
+                false,
+            )?;
+            x += (w - overlap) * scale;
+        }
+        Some(())
+    }
+
+    fn disc(&mut self, center: Pixel, radius: f32, tint: Tint) -> Option<()> {
+        self.capsule(center, center, radius, -1., tint)
+    }
+
+    fn ring(&mut self, center: Pixel, radius: f32, stroke: f32, tint: Tint) -> Option<()> {
+        self.capsule(
+            center,
+            center,
+            radius + stroke * 0.5,
+            radius - stroke * 0.5,
+            tint,
+        )
+    }
+
+    fn track(&mut self, field: &Field, path: &[Point], tint: Tint, size: [u32; 2]) -> Option<()> {
+        if self.art.head.is_none() {
+            return self.flat_track(field, path);
+        }
+        let pad = field.radius + 0.5;
+        let tiles = |a: f32, b: f32, limit: u32| {
+            let lo = ((a.min(b) - pad).max(0.) as u32 / TILE).min(limit.div_ceil(TILE));
+            let hi = ((a.max(b) + pad).ceil() as u32).min(limit).div_ceil(TILE);
+            lo as u16..hi as u16
+        };
+        self.tracks.bins.clear();
+        self.tracks.touched.clear();
+        let columns = size[0].div_ceil(TILE);
+        self.tracks
+            .heads
+            .resize((columns * size[1].div_ceil(TILE)) as usize, 0);
+        self.tracks.heads.fill(0);
+        // Project each segment once. A tile can usually address a contiguous
+        // slice of this path, even when dozens of other tiles see the same line.
+        let base = self.tracks.segments.len();
+        if path.len().saturating_sub(1) > MAX_INSTANCES - base {
+            return None;
+        }
+        for (i, pair) in path.windows(2).enumerate() {
+            let a = field.screen(pair[0]);
+            let b = field.screen(pair[1]);
+            self.tracks
+                .segments
+                .push([a.0, a.1, b.0 - a.0, b.1 - a.1].map(f32::to_le_bytes));
+            let xs = tiles(a.0, b.0, size[0]);
+            // Reject corner tiles outside the padded segment rectangle.
+            // Distances to the rectangle are lower bounds on line distance.
+            let gap = |i: u16, a: f32, b: f32| {
+                let start = f32::from(i) * TILE as f32;
+                (start - a.max(b))
+                    .max(a.min(b) - (start + TILE as f32))
+                    .max(0.)
+            };
+            for y in tiles(a.1, b.1, size[1]) {
+                let dy = gap(y, a.1, b.1);
+                for x in xs.clone() {
+                    let dx = gap(x, a.0, b.0);
+                    if dx * dx + dy * dy > pad * pad {
+                        continue;
+                    }
+                    if self.tracks.bins.len() >= MAX_INSTANCES {
+                        return None;
+                    }
+                    let tile = u32::from(y) * columns + u32::from(x);
+                    let head = &mut self.tracks.heads[tile as usize];
+                    if *head == 0 {
+                        self.tracks.touched.push(tile);
+                    }
+                    self.tracks.bins.push((i as u32, *head));
+                    *head = self.tracks.bins.len() as u32;
+                }
+            }
+        }
+        let [red, green, blue] = self.art.border.unwrap_or([255; 3]);
+        for n in 0..self.tracks.touched.len() {
+            let tile = self.tracks.touched[n];
+            let head = self.tracks.heads[tile as usize];
+            let mut link = head;
+            let hi = self.tracks.bins[head as usize - 1].0;
+            let mut lo = hi;
+            let mut count = 0;
+            while link != 0 {
+                (lo, link) = self.tracks.bins[link as usize - 1];
+                count += 1;
+                if count > 256 {
+                    return None;
+                }
+            }
+            let span = hi - lo + 1;
+            // A skipped segment outside the padded tile cannot change the
+            // minimum distance. Allow short gaps but cap shader work per pixel.
+            let first = if span <= 256 && span <= count + 16 {
+                count = span;
+                base + lo as usize
+            } else {
+                let start = self.tracks.segments.len();
+                if count as usize > MAX_INSTANCES - start {
+                    return None;
+                }
+                link = head;
+                while link != 0 {
+                    let (index, previous) = self.tracks.bins[link as usize - 1];
+                    self.tracks
+                        .segments
+                        .push(self.tracks.segments[base + index as usize]);
+                    link = previous;
+                }
+                start
+            };
+            let x = ((tile % columns) * TILE) as f32;
+            let y = ((tile / columns) * TILE) as f32;
+            let count = count as u16;
+            self.capsule(
+                (x, y),
+                (TILE as f32, TILE as f32),
+                field.radius,
+                first as f32,
+                self.art.track.unwrap_or(tint),
+            )?;
+            let instance = self.instances.last_mut()?;
+            // Zero atlas width and positive height tag a track tile.
+            instance[9] = [red, green, blue, 0];
+            let [lo, hi] = count.to_le_bytes();
+            instance[10] = [0, 0, lo, hi];
+        }
+        Some(())
+    }
+
+    fn opacity(&mut self, from: usize, alpha: f64) {
+        let alpha = (alpha.clamp(0., 1.) * 255.).round() as u8;
+        for instance in &mut self.instances[from..] {
+            instance[8][3] = alpha;
+        }
+    }
+
+    fn flat_track(&mut self, field: &Field, path: &[Point]) -> Option<()> {
+        let count = path.len().saturating_sub(1) * 2;
+        if count > MAX_INSTANCES - self.instances.len() {
+            return None;
+        }
+        self.instances.reserve(count);
+        // Stroke the whole outline before the inset, including self-crossings.
+        for (radius, color) in [
+            (field.radius, self.art.border.unwrap_or([210, 222, 246])),
+            (field.radius * 0.9, self.art.track.unwrap_or([43, 50, 67])),
+        ] {
+            let mut points = path.iter().map(|&p| field.screen(p));
+            let mut start = points.next()?;
+            for end in points {
+                self.capsule(start, end, radius, -1., color)?;
+                start = end;
+            }
+        }
+        Some(())
+    }
+
+    fn sprite_trail(
+        &mut self,
+        image: Region,
+        center: Pixel,
+        scale: f32,
+        rotation: f32,
+        time: f64,
+        sample: impl Fn(f64) -> Option<Pixel>,
+    ) -> Option<()> {
+        let separated = self.art.middle.is_none();
+        let duration = if separated { 150. } else { 500. };
+        let step = 1000. / 60.;
+        let start = ((time - duration) / step).floor() * step;
+        let unit = scale / self.options.cursor_size;
+        let interval =
+            (image.size[0] as f32 * scale / image.density / self.options.cursor_size.max(1.) / 4.)
+                .max(unit);
+        // Bound both time samples and stamps across abrupt cursor jumps.
+        for i in 0..31 {
+            let t = start + f64::from(i) * step;
+            if t >= time {
+                break;
+            }
+            let Some(a) = sample(t) else { continue };
+            let b = if separated {
+                a
+            } else {
+                let Some(b) = sample((t + step).min(time)) else {
+                    continue;
+                };
+                b
+            };
+            let delta = (b.0 - a.0, b.1 - a.1);
+            let count = if separated {
+                1
+            } else {
+                (delta.0.hypot(delta.1) / interval).ceil().min(32.) as u32
+            };
+            for j in 0..count {
+                let f = j as f32 / count as f32;
+                let p = (a.0 + f * delta.0, a.1 + f * delta.1);
+                if !separated && (p.0 - center.0).hypot(p.1 - center.1) < interval {
+                    continue;
+                }
+                self.sprite(
+                    image,
+                    p,
+                    scale / 1.6,
+                    [255; 3],
+                    rotation,
+                    separated && self.art.cursor_corner,
+                )?;
+                self.instances.last_mut()?[8][3] =
+                    ((1. - (time - t) / duration) * 255.).round() as u8;
+            }
+        }
+        Some(())
+    }
+
+    fn primitive(&mut self, p: super::modes::Primitive) -> Option<()> {
+        if let Some(index) = p.sprite {
+            let region = (*self.art.mode_regions.get(index)?)?;
+            self.capsule(p.a, (p.b.0 * 0.5, p.b.1 * 0.5), 1., 0., p.tint)?;
+            self.set_region(region)?;
+        } else {
+            self.capsule(p.a, p.b, p.outer, p.inner, p.tint)?;
+        }
+        self.instances.last_mut()?[8][3] = p.alpha;
+        Some(())
+    }
+
+    fn prepare(
+        &mut self,
+        renderer: &ReplayRenderer,
+        time: f64,
+        frames: &[Frame],
+        width: u32,
+        height: u32,
+    ) -> Option<()> {
+        let key = (width, height, self.options.stable_field);
+        if self.tracks.transform != key
+            || self
+                .tracks
+                .owner
+                .as_ref()
+                .is_none_or(|id| !Arc::ptr_eq(id, &renderer.chart_identity))
+        {
+            self.tracks.reset();
+            self.tracks.transform = key;
+            self.tracks.owner = Some(renderer.chart_identity.clone());
+        }
+        let retry = !self.tracks.ranges.is_empty();
+        if self
+            .prepare_frame(renderer, time, frames, width, height)
+            .is_some()
+        {
+            return Some(());
+        }
+        self.tracks.reset();
+        if retry
+            && self
+                .prepare_frame(renderer, time, frames, width, height)
+                .is_some()
+        {
+            return Some(());
+        }
+        self.tracks.reset();
+        None
+    }
+
+    fn prepare_frame(
+        &mut self,
+        renderer: &ReplayRenderer,
+        time: f64,
+        frames: &[Frame],
+        width: u32,
+        height: u32,
+    ) -> Option<()> {
+        self.instances.clear();
+        self.scale = [2. / width as f32, -2. / height as f32].map(f32::to_le_bytes);
+        if renderer.map.mode != 0 {
+            let art = self.art.modes.clone();
+            return renderer.modes.draw_skinned(
+                &renderer.map,
+                time,
+                frames,
+                (width, height),
+                self.options,
+                &art,
+                |p| self.primitive(p),
+            );
+        }
+        let (mut field, visible, approach, cursor) = renderer.scene(time, frames, width, height);
+        field.align(self.options.stable_field);
+        let r = field.radius;
+        let held_cursor = cursor.filter(|_| renderer.is_held(time, frames));
+        let fade_ms = 400. * (approach / 450.).min(1.);
+        let decay = if self.art.imported { 240. } else { 175. };
+        let objects = &renderer.map.objects;
+        let left = renderer.ends.partition_point(|&end| end + decay < time);
+        let visible = left..visible.end;
+        for index in visible.clone().rev() {
+            let o = &objects[index];
+            let head = field.screen((o.x, o.y));
+            let until = o.time - time;
+            let lead = (until / approach).clamp(0., 1.) as f32;
+            let fade = ((approach - until) / fade_ms).clamp(0., 1.);
+            let alpha = fade * (1. + (o.end - time) / decay).clamp(0., 1.);
+            if alpha <= 0. {
+                continue;
+            }
+            let tint = self.art.tint(renderer, index);
+            let start = self.instances.len();
+            if !o.path.is_empty() {
+                if let Some(range) = self.tracks.ranges.get(&index) {
+                    if self.instances.len() + range.len() > MAX_INSTANCES {
+                        return None;
+                    }
+                    self.instances
+                        .extend_from_slice(&self.tracks.templates[range.clone()]);
+                } else {
+                    self.track(&field, &o.path, tint, [width, height])?;
+                    let offset = self.tracks.templates.len();
+                    if self.instances.len() - start > MAX_INSTANCES - offset
+                        || self.tracks.ranges.len() >= MAX_INSTANCES
+                    {
+                        return None;
+                    }
+                    self.tracks
+                        .templates
+                        .extend_from_slice(&self.instances[start..]);
+                    self.tracks
+                        .ranges
+                        .insert(index, offset..self.tracks.templates.len());
+                }
+                if time < o.end
+                    && let Some(image) = self.art.end.or(self.art.head)
+                {
+                    let phase =
+                        (time - o.time).max(0.) * f64::from(o.spans) / (o.end - o.time).max(1.);
+                    let tail = if phase as u32 % 2 == 1 {
+                        head
+                    } else {
+                        field.screen(*o.path.last()?)
+                    };
+                    self.sprite(image, tail, r / 64., tint, 0., false)?;
+                    let overlay = if self.art.end.is_some() {
+                        self.art.end_overlay
+                    } else {
+                        self.art.overlay
+                    };
+                    if let Some(image) = overlay {
+                        self.sprite(image, tail, r / 64., [255; 3], 0., false)?;
+                    }
+                }
+                if time >= o.time && time <= o.end {
+                    let ball = field.screen(position(o, time));
+                    if let Some(radius) = field.follow_radius(held_cursor, ball) {
+                        if let Some(image) = self.art.follow {
+                            self.sprite(image, ball, r / 64., [255; 3], 0., false)?;
+                        } else {
+                            let [red, green, blue, fill] = super::FOLLOW_FILL;
+                            self.disc(ball, radius, [red, green, blue])?;
+                            self.instances.last_mut()?[8][3] = fill;
+                            let [red, green, blue, edge] = super::FOLLOW_EDGE;
+                            self.ring(ball, radius, super::FOLLOW_STROKE, [red, green, blue])?;
+                            self.instances.last_mut()?[8][3] = edge;
+                        }
+                    }
+                    let color = if self.art.ball_tint {
+                        Some(tint)
+                    } else {
+                        self.art.ball_color
+                    };
+                    if let Some(image) = self.art.ball {
+                        self.sprite(image, ball, r / 64., color.unwrap_or([255; 3]), 0., false)?;
+                    } else {
+                        self.disc(ball, r * 0.88, color.unwrap_or(tint))?;
+                        self.ring(ball, r * 0.88, r * 0.12, [255; 3])?;
+                    }
+                }
+            }
+            if o.kind == "spinner" {
+                self.ring(
+                    field.screen((256., 192.)),
+                    field.scale * (60. + 90. * lead),
+                    3. * field.scale,
+                    tint,
+                )?;
+            }
+            // Active sliders are fully visible. Keep the follow artwork's own alpha.
+            if alpha < 1. {
+                self.opacity(start, alpha);
+            }
+            if o.kind != "spinner" && until > -decay {
+                let start = self.instances.len();
+                let slider = !o.path.is_empty();
+                let base = if slider {
+                    self.art.start.or(self.art.head)
+                } else {
+                    self.art.head
+                };
+                let overlay = if slider && self.art.start.is_some() {
+                    self.art.start_overlay
+                } else {
+                    self.art.overlay
+                };
+                if let Some(image) = base {
+                    self.sprite(image, head, r / 64., tint, 0., false)?;
+                } else {
+                    self.disc(head, r, tint)?;
+                    if overlay.is_none() {
+                        self.ring(head, r, r * 0.09, [250, 250, 255])?;
+                    }
+                }
+                if !self.art.overlay_above
+                    && let Some(image) = overlay
+                {
+                    self.sprite(image, head, r / 64., [255; 3], 0., false)?;
+                }
+                self.number(renderer.combo_number[index], head, r / 80.)?;
+                if self.art.overlay_above
+                    && let Some(image) = overlay
+                {
+                    self.sprite(image, head, r / 64., [255; 3], 0., false)?;
+                }
+                self.opacity(start, fade * (1. + until / decay).min(1.));
+            }
+        }
+        // Approach circles sit above all notes, even across stacked sliders.
+        for index in visible.rev() {
+            let o = &objects[index];
+            let until = o.time - time;
+            if until < 0. || o.kind == "spinner" {
+                continue;
+            }
+            let alpha = if self.art.imported {
+                0.9 * ((approach - until) / approach.min(2. * fade_ms)).clamp(0., 1.)
+            } else {
+                0.79 * ((1. - until / approach) * 2.).clamp(0., 1.)
+            };
+            if alpha <= 0. {
+                continue;
+            }
+            let start = self.instances.len();
+            let tint = self.art.tint(renderer, index);
+            let head = field.screen((o.x, o.y));
+            let radius = r * (1. + 3. * (until / approach) as f32);
+            if let Some(image) = self.art.approach {
+                self.sprite(image, head, radius / 64., tint, 0., false)?;
+            } else {
+                self.ring(head, radius, 1.9, tint)?;
+            }
+            self.opacity(start, alpha);
+        }
+        if let Some(point) = cursor {
+            let center = field.screen(point);
+            let scale = field.scale * self.options.cursor_size;
+            let rotation = if self.art.cursor_rotate {
+                (time % 10000. / 10000.) as f32 * std::f32::consts::TAU
+            } else {
+                0.
+            };
+            if self.options.trails {
+                let sample = |t| renderer.cursor_at(t, frames).map(|p| field.screen(p));
+                if let Some(image) = self.art.trail {
+                    self.sprite_trail(image, center, scale, rotation, time, sample)?;
+                } else {
+                    super::modes::trail(time, scale, [255, 193, 53], sample, |p| {
+                        self.primitive(p)
+                    })?;
+                }
+            }
+            if let Some(image) = self.art.cursor {
+                let scale = scale / 1.6;
+                self.sprite(
+                    image,
+                    center,
+                    scale,
+                    [255; 3],
+                    rotation,
+                    self.art.cursor_corner,
+                )?;
+                if let Some(middle) = self.art.middle {
+                    self.sprite(middle, center, scale, [255; 3], 0., self.art.cursor_corner)?;
+                }
+            } else {
+                self.disc(center, 10. * scale, [255, 193, 53])?;
+                self.disc(center, 5. * scale, [255, 255, 240])?;
+            }
+        }
+        Some(())
+    }
+}
+
+struct Target {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+/// Owns a reusable GPU texture and instance buffer for one replay viewport.
+pub struct GpuRenderer {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    pipeline: wgpu::RenderPipeline,
+    instances: wgpu::Buffer,
+    segments: SegmentStore,
+    batch: Batch,
+    atlas: Atlas,
+    binding: wgpu::BindGroup,
+    transparent: bool,
+    target: Option<Target>,
+}
+
+impl GpuRenderer {
+    /// Check the limits actually granted on the device before creating resources.
+    /// Hosts can select raster rendering if the fragment storage stream is unavailable.
+    #[must_use]
+    pub fn supports(limits: &wgpu::Limits) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        let segment_support = limits.max_storage_buffers_per_shader_stage >= 1
+            && limits.max_storage_buffer_binding_size
+                >= (MAX_INSTANCES * size_of::<Segment>()) as u64;
+        #[cfg(target_arch = "wasm32")]
+        let segment_support = limits.max_sampled_textures_per_shader_stage >= 2
+            && limits.max_texture_dimension_2d >= 256;
+        segment_support
+            && limits.max_buffer_size >= (MAX_INSTANCES * STRIDE) as u64
+            && limits.max_vertex_buffer_array_stride >= STRIDE as u32
+            && limits.max_vertex_attributes >= ATTRIBUTES.len() as u32
+            && limits.max_vertex_buffers >= 1
+            && limits.max_bind_groups >= 1
+            && limits.max_bindings_per_bind_group >= 3
+            && limits.max_samplers_per_shader_stage >= 1
+            && limits.max_sampled_textures_per_shader_stage >= 1
+    }
+
+    /// Create with the device and queue used for presentation by the host.
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Replay shapes"),
+            #[cfg(not(target_arch = "wasm32"))]
+            source: wgpu::ShaderSource::Wgsl(include_str!("gpu.wgsl").into()),
+            #[cfg(target_arch = "wasm32")]
+            source: wgpu::ShaderSource::Wgsl(
+                include_str!("gpu.wgsl")
+                    .replace(
+                        "var<storage, read> segments: array<vec4f>",
+                        "var segments: texture_2d<f32>",
+                    )
+                    .replace(
+                        "segments[index]",
+                        "textureLoad(segments,vec2i(vec2u(index%256u,index/256u)),0)",
+                    )
+                    .into(),
+            ),
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Replay shapes"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vertex"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: STRIDE as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &ATTRIBUTES,
+                })],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fragment"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: FORMAT,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        Self::viewport(
+            device,
+            queue,
+            pipeline,
+            upload_atlas(device, queue, None, None),
+        )
+    }
+
+    /// Share this pipeline and current skin with a new, independently configured viewport.
+    /// Later calls to [`Self::set_skin`] affect only the receiving viewport.
+    #[must_use]
+    pub fn sibling(&self) -> Self {
+        Self::viewport(
+            &self.device,
+            &self.queue,
+            self.pipeline.clone(),
+            (self.batch.art.clone(), self.atlas.clone()),
+        )
+    }
+
+    /// Share only the pipeline and upload a separate skin, or use procedural art for None.
+    #[must_use]
+    pub fn sibling_with_skin(&self, skin: Option<&Skin>) -> Self {
+        Self::viewport(
+            &self.device,
+            &self.queue,
+            self.pipeline.clone(),
+            upload_atlas(&self.device, &self.queue, skin, None),
+        )
+    }
+
+    /// Share the pipeline while packing only the active ruleset's artwork.
+    #[must_use]
+    pub fn sibling_for_mode(&self, skin: Option<&Skin>, mode: u8) -> Self {
+        Self::viewport(
+            &self.device,
+            &self.queue,
+            self.pipeline.clone(),
+            upload_atlas(&self.device, &self.queue, skin, Some(mode)),
+        )
+    }
+
+    /// Logical RGBA bytes excluding driver padding. Count shared atlases once per allocation.
+    #[must_use]
+    pub fn atlas_bytes(&self) -> u64 {
+        let size = self.atlas.view.texture().size();
+        u64::from(size.width) * u64::from(size.height) * 4
+    }
+
+    fn viewport(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pipeline: wgpu::RenderPipeline,
+        (art, atlas): (Art, Atlas),
+    ) -> Self {
+        let instances = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Replay instances"),
+            size: (STRIDE * MAX_INSTANCES) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        #[cfg(target_arch = "wasm32")]
+        let segments = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("Replay slider segments"),
+                size: wgpu::Extent3d {
+                    width: 256,
+                    height: MAX_INSTANCES.div_ceil(256) as u32,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        #[cfg(not(target_arch = "wasm32"))]
+        let segments = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Replay slider segments"),
+            size: (MAX_INSTANCES * size_of::<Segment>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let binding = atlas.bind(device, &pipeline, &segments);
+        Self {
+            atlas,
+            binding,
+            device: device.clone(),
+            queue: queue.clone(),
+            pipeline,
+            segments,
+            instances,
+            batch: Batch {
+                art,
+                instances: Vec::with_capacity(MAX_INSTANCES),
+                ..Default::default()
+            },
+            transparent: false,
+            target: None,
+        }
+    }
+
+    /// Set cursor scale (0.4 to 2), trails and mania speed (1 to 40, zero follows replay).
+    pub fn set_options(&mut self, cursor_size: f32, trails: bool, mania_speed: i32) {
+        self.batch.options = RenderOptions::new(cursor_size, trails, mania_speed);
+    }
+
+    /// Apply the same standard playfield origin as the raster renderer.
+    pub fn set_stable_field(&mut self, stable: bool) {
+        self.batch.options.stable_field = stable;
+    }
+
+    /// Leave unpainted pixels transparent for a shared background.
+    pub fn set_transparent(&mut self, enabled: bool) {
+        self.transparent = enabled;
+    }
+
+    /// Upload once when the selected skin changes, before encoding a frame.
+    /// Passing the default skin restores the original procedural renderer.
+    pub fn set_skin(&mut self, skin: &super::skin::Skin) {
+        self.install_skin(skin, None);
+    }
+
+    /// Upload a skin for a known chart mode. Call again when switching modes.
+    pub fn set_skin_for_mode(&mut self, skin: &Skin, mode: u8) {
+        self.install_skin(skin, Some(mode));
+    }
+
+    fn install_skin(&mut self, skin: &Skin, mode: Option<u8>) {
+        self.batch.tracks.reset();
+        (self.batch.art, self.atlas) = upload_atlas(&self.device, &self.queue, Some(skin), mode);
+        self.binding = self
+            .atlas
+            .bind(&self.device, &self.pipeline, &self.segments);
+    }
+
+    /// Render one absolute chart time. Returns None for invalid input or a frame
+    /// exceeding the device or instance budget. The next draw reuses this texture.
+    pub fn draw(
+        &mut self,
+        renderer: &ReplayRenderer,
+        time_ms: f64,
+        frames: &[Frame],
+        width: u32,
+        height: u32,
+    ) -> Option<wgpu::Texture> {
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let image = self.encode(&mut encoder, renderer, time_ms, frames, width, height)?;
+        self.queue.submit([encoder.finish()]);
+        Some(image)
+    }
+
+    /// Append one view to a shared frame. Use a distinct renderer for each
+    /// view because queue writes precede all passes in the submission. Submit
+    /// on the host's queue before presenting the images or reusing a renderer.
+    pub fn encode(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        renderer: &ReplayRenderer,
+        time_ms: f64,
+        frames: &[Frame],
+        width: u32,
+        height: u32,
+    ) -> Option<wgpu::Texture> {
+        let limit = self.device.limits().max_texture_dimension_2d.min(8192);
+        if !time_ms.is_finite()
+            || !(1..=limit).contains(&width)
+            || !(1..=limit).contains(&height)
+            || width * height > 16_777_216
+        {
+            return None;
+        }
+        self.batch
+            .prepare(renderer, time_ms, frames, width, height)?;
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        if self
+            .target
+            .as_ref()
+            .is_none_or(|t| t.texture.size() != size)
+        {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Replay playfield"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | if cfg!(test) {
+                        wgpu::TextureUsages::COPY_SRC
+                    } else {
+                        wgpu::TextureUsages::empty()
+                    },
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            self.target = Some(Target { texture, view });
+        }
+        let target = self.target.as_ref()?;
+        let image = target.texture.clone();
+        let tracks = &mut self.batch.tracks;
+        if tracks.uploaded < tracks.segments.len() {
+            #[cfg(target_arch = "wasm32")]
+            {
+                // Preserve the logical length for cached ranges. Upload only the changed
+                // suffix, splitting partial rows at each end of the segment texture.
+                let mut pos = tracks.uploaded;
+                while pos < tracks.segments.len() {
+                    let x = pos % 256;
+                    let left = tracks.segments.len() - pos;
+                    let width = left.min(256 - x);
+                    let height = if width == 256 { left / 256 } else { 1 };
+                    let end = pos + width * height;
+                    self.queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            origin: wgpu::Origin3d {
+                                x: x as u32,
+                                y: (pos / 256) as u32,
+                                z: 0,
+                            },
+                            ..self.segments.texture().as_image_copy()
+                        },
+                        tracks.segments[pos..end].as_flattened().as_flattened(),
+                        wgpu::TexelCopyBufferLayout {
+                            bytes_per_row: Some((width * size_of::<Segment>()) as u32),
+                            ..Default::default()
+                        },
+                        wgpu::Extent3d {
+                            width: width as u32,
+                            height: height as u32,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                    pos = end;
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            self.queue.write_buffer(
+                &self.segments,
+                (tracks.uploaded * size_of::<Segment>()) as u64,
+                tracks.segments[tracks.uploaded..]
+                    .as_flattened()
+                    .as_flattened(),
+            );
+            tracks.uploaded = tracks.segments.len();
+        }
+        let instances = &self.batch.instances;
+        if !instances.is_empty() {
+            self.queue
+                .write_buffer(&self.instances, 0, instances.as_flattened().as_flattened());
+        }
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Replay"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target.view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(if self.transparent {
+                            wgpu::Color::TRANSPARENT
+                        } else {
+                            wgpu::Color {
+                                r: 13. / 255.,
+                                g: 15. / 255.,
+                                b: 23. / 255.,
+                                a: 1.,
+                            }
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            if !instances.is_empty() {
+                pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0, &self.binding, &[]);
+                pass.set_vertex_buffer(0, self.instances.slice(..));
+                pass.draw(0..4, 0..instances.len() as u32);
+            }
+        }
+        Some(image)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn solid(size: u32, color: [u8; 4]) -> Sprite {
+        Sprite {
+            width: size,
+            height: size,
+            density: 1,
+            rgba: color.repeat((size * size) as usize),
+        }
+    }
+
+    #[test]
+    fn atlas_rejections_leave_space_for_later_sprites() {
+        let mut shelf = Shelf::default();
+        let large = solid(3, [255; 4]);
+        let small = solid(1, [255; 4]);
+        assert!(shelf.place(&large, 2).is_none());
+        let mut malformed = solid(2, [255; 4]);
+        malformed.rgba.pop();
+        assert!(shelf.place(&malformed, 4).is_none());
+        malformed.width = u32::MAX;
+        assert!(shelf.place(&malformed, 4).is_none());
+        assert_eq!(shelf.place(&large, 4).expect("first").origin, [0, 0]);
+        assert!(shelf.place(&large, 4).is_none());
+        assert_eq!(shelf.place(&small, 4).expect("beside").origin, [3, 0]);
+        assert_eq!(shelf.place(&small, 4).expect("below").origin, [0, 3]);
+        assert_eq!((shelf.width, shelf.height), (4, 4));
+    }
+
+    #[test]
+    fn hit_circle_digits_center_with_signed_logical_overlap() {
+        let mut batch = Batch::default();
+        batch.art.digits[1] = Some(Region {
+            origin: [0, 0],
+            size: [80, 96],
+            density: 2.,
+        });
+        batch.art.digits[2] = Some(Region {
+            origin: [80, 0],
+            size: [50, 48],
+            density: 1.,
+        });
+        for (overlap, expected) in [
+            (25., [75., 115.]),
+            (0., [50., 140.]),
+            (3., [53., 137.]),
+            (-2., [48., 142.]),
+        ] {
+            batch.art.digit_overlap = overlap;
+            batch.instances.clear();
+            batch.number(12, (100., 30.), 2.).expect("digits");
+            let centers: Vec<_> = batch
+                .instances
+                .iter()
+                .map(|i| f32::from_le_bytes(i[0]))
+                .collect();
+            assert_eq!(centers, expected);
+        }
+        batch.instances.clear();
+        batch.number(32, (100., 30.), 2.).expect("missing glyph");
+        assert!(batch.instances.is_empty());
+    }
+
+    #[test]
+    fn approach_layer_fades_independently_above_both_heads() {
+        let demo = ReplayRenderer::demo().expect("demo");
+        let mut batch = Batch::default();
+        let image = Region {
+            origin: [0, 0],
+            size: [128; 2],
+            density: 1.,
+        };
+        batch.art.head = Some(image);
+        batch.art.imported = true;
+        batch.art.approach = Some(Region {
+            origin: [128, 0],
+            ..image
+        });
+        // Before the first recorded input there is no cursor. The two notes
+        // have been visible for 600 and 200 ms respectively.
+        let frames = [(1000., 0., 0., 0)];
+        batch
+            .prepare(&demo, 550., &frames, 640, 480)
+            .expect("batch");
+        let order: Vec<_> = batch
+            .instances
+            .iter()
+            .map(|instance| {
+                (
+                    f32::from_le_bytes(instance[0]),
+                    instance[9][0],
+                    instance[8][3],
+                )
+            })
+            .collect();
+        assert_eq!(
+            order,
+            [
+                (256., 0, 128),
+                (179., 0, 255),
+                (256., 128, 57),
+                (179., 128, 172)
+            ]
+        );
+        batch.prepare(&demo, 350., &frames, 640, 480).expect("seek");
+        assert_eq!(batch.instances.len(), 2);
+    }
+
+    #[test]
+    fn track_templates_survive_seeks_but_do_not_cross_charts_or_transforms() {
+        let mut batch = Batch::default();
+        batch.art.head = Some(Region {
+            origin: [0; 2],
+            size: [128; 2],
+            density: 1.,
+        });
+        let chart = ReplayRenderer::demo().expect("chart");
+        batch.prepare(&chart, 2050., &[], 640, 480).expect("first");
+        let first = batch.instances.clone();
+        let segments = batch.tracks.segments.clone();
+        assert!(!segments.is_empty());
+        batch.tracks.uploaded = segments.len();
+        batch.prepare(&chart, 0., &[], 640, 480).expect("seek");
+        batch.prepare(&chart, 2050., &[], 640, 480).expect("return");
+        assert_eq!(first, batch.instances);
+        assert_eq!(segments, batch.tracks.segments);
+        assert_eq!(batch.tracks.uploaded, segments.len());
+        batch.options.stable_field = true;
+        batch.prepare(&chart, 2050., &[], 640, 480).expect("stable");
+        assert_ne!(segments, batch.tracks.segments);
+        assert_eq!(batch.tracks.uploaded, 0);
+        batch.tracks.uploaded = batch.tracks.segments.len();
+        let other = ReplayRenderer::demo().expect("second chart");
+        batch
+            .prepare(&other, 2050., &[], 640, 480)
+            .expect("replace");
+        assert_eq!(batch.tracks.uploaded, 0);
+        batch.prepare(&other, 2050., &[], 320, 240).expect("resize");
+        let mut fresh = Batch {
+            art: batch.art.clone(),
+            options: batch.options,
+            ..Default::default()
+        };
+        fresh.prepare(&other, 2050., &[], 320, 240).expect("cold");
+        assert_eq!(fresh.instances, batch.instances);
+        assert_eq!(fresh.tracks.segments, batch.tracks.segments);
+    }
+
+    #[test]
+    fn reject_devices_that_cannot_bind_the_complete_streams() {
+        let mut limits = wgpu::Limits::default();
+        assert!(GpuRenderer::supports(&limits));
+        limits.max_buffer_size = (MAX_INSTANCES * STRIDE) as u64 - 1;
+        assert!(!GpuRenderer::supports(&limits));
+        limits.max_buffer_size += 1;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            limits.max_storage_buffer_binding_size =
+                (MAX_INSTANCES * size_of::<Segment>()) as u64 - 1;
+            assert!(!GpuRenderer::supports(&limits));
+            limits.max_storage_buffer_binding_size += 1;
+            assert!(GpuRenderer::supports(&limits));
+            limits.max_storage_buffers_per_shader_stage = 0;
+            assert!(!GpuRenderer::supports(&limits));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            limits.max_sampled_textures_per_shader_stage = 1;
+            assert!(!GpuRenderer::supports(&limits));
+            limits.max_sampled_textures_per_shader_stage = 2;
+            limits.max_texture_dimension_2d = 255;
+            assert!(!GpuRenderer::supports(&limits));
+            limits.max_texture_dimension_2d = 256;
+            assert!(GpuRenderer::supports(&limits));
+        }
+    }
+
+    #[test]
+    fn stacked_tracks_share_contiguous_segments_across_tiles() {
+        let mut batch = Batch::default();
+        batch.art.head = Some(Region {
+            origin: [0, 0],
+            size: [128; 2],
+            density: 1.,
+        });
+        let field = Field {
+            dx: 0.,
+            dy: 0.,
+            scale: 1.,
+            radius: 44.,
+        };
+        let path: Vec<_> = (0..=200).map(|x| (100. + f64::from(x), 128.)).collect();
+        // The old per-tile duplication exhausted the entire frame budget.
+        for _ in 0..32 {
+            batch
+                .track(&field, &path, [50; 3], [960, 540])
+                .expect("stacked track");
+        }
+        assert_eq!(batch.tracks.segments.len(), 32 * 200);
+        for quad in &batch.instances {
+            let first = f32::from_le_bytes(quad[5]) as usize;
+            let count = u16::from_le_bytes([quad[10][2], quad[10][3]]) as usize;
+            assert!(count > 0 && first % 200 + count <= 200);
+        }
+    }
+
+    #[test]
+    fn crossing_segments_share_one_tile_per_slider_and_respect_work_limit() {
+        let mut batch = Batch::default();
+        batch.art.head = Some(Region {
+            origin: [0, 0],
+            size: [128; 2],
+            density: 1.,
+        });
+        let field = Field {
+            dx: 0.,
+            dy: 0.,
+            scale: 1.,
+            radius: 4.,
+        };
+        let path = [(6., 6.), (26., 26.), (26., 6.), (6., 26.)];
+        for _ in 0..2 {
+            batch
+                .track(&field, &path, [50; 3], [64; 2])
+                .expect("crossing");
+        }
+        assert_eq!(batch.instances.len(), 2);
+        assert_eq!(batch.instances[0][10], [0, 0, 3, 0]);
+        assert_eq!(f32::from_le_bytes(batch.instances[1][5]), 3.);
+        assert_eq!(batch.tracks.segments.len(), 6);
+        assert!(
+            batch
+                .track(&field, &[(10., 10.); 258], [50; 3], [64; 2])
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn follow_circle_tracks_held_input_and_auto_at_slider_ball() {
+        let demo = ReplayRenderer::demo().expect("demo");
+        let mut batch = Batch::default();
+        // At 2050 ms the demo ball is at chart (326,192), radius 36.5.
+        let cases: &[(&[Frame], bool)] = &[
+            (&[], true),
+            (&[(2000., 226., 192., 8), (2100., 426., 192., 0)], true),
+            (&[(2050., 413., 192., 1)], true),
+            (&[(2050., 414., 192., 1)], false),
+            (&[(2050., 326., 192., 16)], false),
+            (&[(2050., 326., 192., 2), (2050., 326., 192., 0)], false),
+        ];
+        for &(frames, visible) in cases {
+            batch
+                .prepare(&demo, 2050., frames, 640, 480)
+                .expect("frame");
+            let fill = batch
+                .instances
+                .iter()
+                .position(|i| i[8] == [208, 249, 255, 33]);
+            assert_eq!(fill.is_some(), visible);
+            if let Some(index) = fill {
+                let layers = &batch.instances[index..];
+                assert_eq!(layers[1][8], [228, 250, 255, 186]);
+                assert_eq!(layers[2][8][3], 255);
+                for layer in &layers[..3] {
+                    assert_eq!(f32::from_le_bytes(layer[0]), 390.);
+                    assert_eq!(f32::from_le_bytes(layer[1]), 240.);
+                }
+            }
+        }
+        batch.art.follow = Some(Region {
+            origin: [8, 12],
+            size: [640, 640],
+            density: 2.,
+        });
+        batch
+            .prepare(&demo, 2550., &[], 640, 480)
+            .expect("reverse span");
+        let sprite = batch
+            .instances
+            .iter()
+            .find(|i| i[9] == [8, 0, 12, 0])
+            .expect("follow sprite");
+        assert_eq!(f32::from_le_bytes(sprite[0]), 390.);
+        assert!((f32::from_le_bytes(sprite[2]) - 91.24).abs() < 0.1);
+        assert_eq!(sprite[8], [255; 4]);
+    }
+
+    #[test]
+    fn skinned_trail_fades_and_scales_with_cursor() {
+        let image = Region {
+            origin: [0, 0],
+            size: [32, 32],
+            density: 2.,
+        };
+        let mut batch = Batch {
+            art: Art {
+                cursor: Some(image),
+                trail: Some(image),
+                ..Art::default()
+            },
+            options: RenderOptions::new(2., true, 0),
+            ..Default::default()
+        };
+        let demo = ReplayRenderer::demo().expect("demo");
+        let frames = [(0., 10., 10., 0), (200., 210., 10., 0)];
+        batch
+            .prepare(&demo, 190., &frames, 640, 480)
+            .expect("trail");
+        let cursor = batch.instances.pop().expect("cursor");
+        assert_eq!(f32::from_le_bytes(cursor[2]), 10.);
+        let newest = batch.instances.pop().expect("latest trail stamp");
+        let older = batch.instances.pop().expect("previous trail stamp");
+        assert!(older[8][3] < newest[8][3] && newest[8][3] < cursor[8][3]);
+        assert_eq!(newest[2], cursor[2]);
+    }
+
+    #[test]
+    fn options_change_paused_pixels_and_gpu_instances() {
+        let mut demo = ReplayRenderer::demo().expect("demo");
+        let frames = [(0., 10., 10., 0), (180., 190., 10., 0)];
+        let mut batch = Batch::default();
+        let mut render = |size, trails| {
+            demo.set_options(size, trails, 0);
+            let mut rgba = vec![0; 640 * 480 * 4];
+            assert!(demo.render_into(
+                180.,
+                &frames,
+                super::super::Strategy::Direct,
+                640,
+                480,
+                &mut rgba
+            ));
+            batch.options = demo.options;
+            batch
+                .prepare(&demo, 180., &frames, 640, 480)
+                .expect("batch");
+            let pixel = |x: usize| rgba[(58 * 640 + x) * 4];
+            (
+                pixel(150),
+                pixel(269),
+                batch.instances.len(),
+                f32::from_le_bytes(batch.instances.last().expect("cursor")[4]),
+            )
+        };
+        let plain = render(1., false);
+        let trail = render(1., true);
+        assert!(trail.0 > plain.0);
+        assert_eq!(trail.2, plain.2 + 18);
+        let large = render(2., false);
+        assert_eq!(large.1, 255);
+        assert_ne!(plain.1, large.1);
+        assert_eq!(large.3, 10.);
+        assert_eq!(render(1., false), plain);
+    }
+
+    #[test]
+    #[ignore = "requires a native WGPU adapter"]
+    fn siblings_share_only_immutable_resources() -> Result<(), Box<dyn std::error::Error>> {
+        let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+        let instance = wgpu::Instance::default();
+        let adapter = runtime.block_on(instance.request_adapter(&Default::default()))?;
+        let (device, queue) = runtime.block_on(adapter.request_device(&Default::default()))?;
+        let mut first = GpuRenderer::new(&device, &queue);
+        let mut skin = Skin::default();
+        skin.images.insert("cursor".into(), solid(32, [255; 4]));
+        first.set_skin(&skin);
+        first.set_transparent(true);
+        let mut second = first.sibling();
+        let separate = first.sibling_with_skin(Some(&skin));
+        assert_eq!(first.atlas.view, second.atlas.view);
+        assert_ne!(first.atlas.view.texture(), separate.atlas.view.texture());
+        for sibling in [&second, &separate] {
+            assert_eq!(first.pipeline, sibling.pipeline);
+            assert_ne!(first.instances, sibling.instances);
+            assert_ne!(first.segments, sibling.segments);
+            assert_ne!(first.binding, sibling.binding);
+            assert!(!sibling.transparent);
+            assert_eq!(sibling.atlas_bytes(), 32 * 32 * 4);
+        }
+
+        let demo = ReplayRenderer::demo()?;
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let large = first
+            .encode(&mut encoder, &demo, 2050., &[], 640, 480)
+            .ok_or("large")?;
+        let small = second
+            .encode(&mut encoder, &demo, 2050., &[], 320, 240)
+            .ok_or("small")?;
+        queue.submit([encoder.finish()]);
+        assert_ne!(large, small);
+        assert_eq!((large.width(), large.height()), (640, 480));
+        assert_eq!((small.width(), small.height()), (320, 240));
+        first.set_skin(&Skin::default());
+        assert_eq!(first.atlas_bytes(), 4);
+        assert_eq!(second.atlas_bytes(), 32 * 32 * 4);
+        assert!(second.batch.art.cursor.is_some());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a native WGPU adapter"]
+    fn gpu_replay_pixels() -> Result<(), Box<dyn std::error::Error>> {
+        let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+        let instance = wgpu::Instance::default();
+        let adapter = runtime.block_on(instance.request_adapter(&Default::default()))?;
+        let (device, queue) = runtime.block_on(adapter.request_device(&Default::default()))?;
+        let mut gpu = GpuRenderer::new(&device, &queue);
+        let mut demo = ReplayRenderer::demo()?;
+        // At 2050 ms use 1450 ms preempt so the next head has faded in fully.
+        demo.map.ar = 5. - 250. / 120.;
+        // Sample right at a segment join to catch accumulated opacity.
+        demo.map.objects[2].path = vec![(256., 192.), (271., 192.), (396., 192.)];
+        assert!(gpu.draw(&demo, 0., &[], 0, 480).is_none());
+        let first = gpu.draw(&demo, 5400., &[], 320, 240).ok_or("first frame")?;
+        let frames = [(2000., 10., 10., 0), (2100., 30., 50., 0)];
+        let image = gpu
+            .draw(&demo, 2050., &frames, 640, 480)
+            .ok_or("recorded frame")?;
+        let texture = image;
+        assert_ne!(first, texture);
+        let auto = gpu.draw(&demo, 2050., &[], 640, 480).ok_or("auto frame")?;
+        assert_eq!(auto, texture);
+        let mut second = GpuRenderer::new(&device, &queue);
+        let mut skin = Skin {
+            palette: Palette::Ini,
+            colors: vec![[80, 120, 160]],
+            slider_track: Some([23, 45, 67]),
+            slider_ball: Some([45, 67, 89]),
+            ..Default::default()
+        };
+        for (stem, size, color) in [
+            ("cursor", 32, [20, 90, 170, 255]),
+            ("hitcircle", 128, [255; 4]),
+            ("hitcircleoverlay", 128, [240, 80, 40, 128]),
+            ("sliderb0", 128, [255; 4]),
+        ] {
+            skin.images.insert(stem.into(), solid(size, color));
+        }
+        second.set_skin(&skin);
+        gpu.set_skin(&skin);
+        gpu.set_skin(&Skin::default());
+        let mut encoder = device.create_command_encoder(&Default::default());
+        gpu.encode(&mut encoder, &demo, 2050., &frames, 640, 480)
+            .ok_or("seek")?;
+        let other = second
+            .encode(&mut encoder, &demo, 2050., &frames, 640, 480)
+            .ok_or("second view")?;
+        assert_ne!(other, texture);
+
+        // Read back only in this test, after the final submission.
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Replay test pixels"),
+            size: 2 * 640 * 480 * 4,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        for (source, offset) in [(&texture, 0), (&other, 640 * 480 * 4)] {
+            encoder.copy_texture_to_buffer(
+                source.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset,
+                        bytes_per_row: Some(640 * 4),
+                        ..Default::default()
+                    },
+                },
+                texture.size(),
+            );
+        }
+        queue.submit([encoder.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        buffer.map_async(wgpu::MapMode::Read, .., move |status| {
+            let _ = tx.send(status);
+        });
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+        rx.try_recv()??;
+        let pixels = buffer.get_mapped_range(..)?;
+        let pixel = |x: usize, y: usize| {
+            let start = (640 * y + x) * 4;
+            &pixels[start..start + 4]
+        };
+        assert_eq!(pixel(0, 0), [13, 15, 23, 255]);
+        assert_eq!(pixel(84, 78), [255, 255, 240, 255]); // interpolated cursor
+        assert_eq!(pixel(390, 240), [91, 181, 237, 255]); // slider ball
+        assert_eq!(pixel(335, 240), [43, 50, 67, 255]); // track
+        assert_eq!(pixel(196, 172), [231, 100, 159, 255]); // next head
+        assert_eq!(pixel(84, 480 + 78), [20, 90, 170, 255]);
+        assert_eq!(pixel(390, 480 + 240), [45, 67, 89, 255]);
+        // Brightest band at 70% opacity over the clear color, once.
+        let center = pixel(335, 480 + 240);
+        for (&actual, expected) in center.iter().zip([67, 84, 104, 255]) {
+            assert!(actual.abs_diff(expected) <= 1, "track {center:?}");
+        }
+        assert!(pixel(335, 480 + 260)[0] < center[0]);
+        assert_eq!(pixel(335, 480 + 271), [255; 4]);
+        let overlay = pixel(196, 480 + 172);
+        for (&actual, expected) in overlay.iter().zip([160, 100, 100, 255]) {
+            assert!(actual.abs_diff(expected) <= 1, "overlay {overlay:?}");
+        }
+        Ok(())
+    }
+}

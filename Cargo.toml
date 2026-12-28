@@ -1,6 +1,7 @@
 [workspace]
+exclude = ["third-party/i-slint-renderer-femtovg"]
 resolver = "3"
-members = ["crates/*", "packages/score-bridge", "packages/api-bridge", "packages/chart-bridge", "apps/desktop/*/src-tauri"]
+members = ["apps/native", "crates/*", "packages/score-bridge", "packages/api-bridge", "packages/chart-bridge", "apps/desktop/*/src-tauri"]
 
 [workspace.package]
 edition = "2024"
@@ -39,3 +40,6 @@ unused_dependencies = "deny"
 lto = "thin"
 codegen-units = 1
 strip = "debuginfo"
+
+[patch.crates-io]
+i-slint-renderer-femtovg = { path = "third-party/i-slint-renderer-femtovg" }

@@ -15,3 +15,23 @@ Keep the approved A editor. B playtest is the second choice for unobstructed vie
 Verify the transformed target and external fullscreen exit cases in `tests/skin-studio.spec.ts` in both hosts, plus `tests/studio-workspace-geometry.spec.ts` and `tests/fullscreen.spec.ts`. Test with synthetic art. The editor samples dynamic HUD widgets at most once per 100 ms of playback time and measures paused frames directly. Scratch reads are bounded to 64 widgets per pass. Missing paint and overflow use layout estimates. Recheck real native window restoration on release.
 
 Further checks cover external image opening, reverse copies, live detached editing, persistent empty folders and results-screen parity.
+
+## Slint migration
+
+User approved the released Toolbox layout for Toolbox and standalone and waived the A/B/C pause. Preserve newer behavior, accessibility and offline use. The skin-studio workstream owns the module. Parent owns the host, verification and sign-off.
+
+- Reuse Asset grants, Viewer and the shared native controls.
+- Inspect working copy, edit, undo and recover. Check cancellation, restart and failure recovery.
+- [Workflow evidence](../slint-workflows.md) and [integration status, revisions and reviews](../slint-port.md). Native parity is pending.
+
+### Compiled evidence
+
+- Run hosts15, ff44def, Toolbox and standalone, WGPU and software. The callback checks passed with temporary data. Checks skin.ini defaults, edit, undo and redo. Sample preview has a frame and duration and keeps the edit.
+- Next release comparison against v0.10.1, a1b3b61. Save a working copy, edit again and reopen after interruption. Distinguish the recovered draft from the saved version.
+- f98585e adds working-copy history shortcuts, the standard mod picker and nested HUD layer operations. Verify key routing inside editable fields.
+
+### Native mod and HUD workstream
+
+- Compared with v0.10.1 at a1b3b61. Stable F1 now offers four mode-specific selections, variant cycling, direct mania keys, an illustrative multiplier and working-copy PNG previews with fallback badges. Check that F1, 1, 2 and Escape stay inside the preview and that cycling D selects Nightcore artwork.
+- In Gameplay HUD, test nested locks, alignment, property edits, invalid input and history. Locks are session-only and travel with undo and redo. Unlock before replacing the HUD. Editing covers position, scale and rotation on explicit MainHUDComponents.json layers.
+- Slint 1.19.1 diagnostics and synthetic picker and property previews passed. Parent owns Rust execution and verification in both hosts. Standalone controls still differ from the full Song Select scene and the complete lazer canvas inspector.

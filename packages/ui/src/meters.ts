@@ -97,9 +97,27 @@ function footprint() {
   return { width, height, canvasBytes: pixels * 4, imageBytes, soundBytes };
 }
 
+// Only fixed renderer names enter profiler exports, never arbitrary page text.
+function activeRenderers() {
+  const counts = new Map<string, number>();
+  for (const canvas of document.querySelectorAll<HTMLCanvasElement>('canvas[data-renderer]')) {
+    const name = canvas.dataset.renderer;
+    if (
+      !canvas.clientWidth ||
+      !canvas.clientHeight ||
+      !name ||
+      !['WebGPU', 'WebGL 2', 'Canvas 2D'].includes(name)
+    )
+      continue;
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return Array.from(counts, ([name, n]) => (n > 1 ? name + ' ×' + n : name)).join(' + ');
+}
+
 export function sampleView(elapsed: number, includeSizes: boolean) {
   const sample = {
     ms: rounded(elapsed),
+    renderer: activeRenderers(),
     fps: frames ? rounded((1000 * frames) / elapsed) : null,
     draws: rounded((1000 * draws) / elapsed),
     frameMs: distribution(intervals),

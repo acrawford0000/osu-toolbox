@@ -1,0 +1,89 @@
+import { LineEdit, ListView } from "std-widgets.slint";
+import { Action, Copy, Heading, Note, Panel } from "../../../packages/ui/native/controls.slint";
+
+export struct SavedMoment {
+    time: int,
+    stamp: string,
+    note: string,
+}
+
+export global Bookmarks {
+    in property <[SavedMoment]> moments;
+    in property <string> notice;
+    in property <int> pending;
+    out property <bool> busy: pending > 0;
+    in property <int> generation;
+    in-out property <string> draft;
+    callback add(string);
+    callback remove(int);
+}
+
+export component BookmarkEditor inherits HorizontalLayout {
+    in property <bool> ready;
+    spacing: 8px;
+    note := LineEdit {
+        accessible-label: "Bookmark note";
+        placeholder-text: "Tricky section";
+        text <=> Bookmarks.draft;
+        enabled: root.ready && !Bookmarks.busy;
+        horizontal-stretch: 1;
+        accepted => { if self.enabled { Bookmarks.add(self.text); } }
+    }
+    Action {
+        label: "Bookmark";
+        enabled: note.enabled;
+        clicked => { Bookmarks.add(note.text); }
+    }
+}
+
+export component BookmarkPage inherits VerticalLayout {
+    in property <bool> ready;
+    in property <string> title;
+    in property <float> duration;
+    callback seek(int);
+    callback back();
+    spacing: 14px;
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Heading { text: "Bookmarks"; font-size: 24px; }
+            Note { text: root.title == "" ? "Open a replay to see bookmarks for that map." : root.title; }
+        }
+        Action { label: "Back to viewer"; clicked => { root.back(); } }
+    }
+    if root.title != "": Panel {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            Heading { text: "Saved moments"; }
+            BookmarkEditor { ready: root.ready; }
+            if Bookmarks.notice != "": Note { text: Bookmarks.notice; }
+            if Bookmarks.moments.length == 0 && !Bookmarks.busy: Note {
+                text: "Press B during playback or add a note above.";
+            }
+            ListView {
+                horizontal-scrollbar-policy: always-off;
+                for mark in Bookmarks.moments: HorizontalLayout {
+                    height: 42px;
+                    spacing: 8px;
+                    Action {
+                        label: mark.stamp;
+                        accessible-label: "Seek to " + mark.stamp + " " + mark.note;
+                        enabled: root.ready && mark.time <= ceil(root.duration);
+                        clicked => { root.seek(mark.time); }
+                    }
+                    Copy { text: mark.note; vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; }
+                    Action {
+                        label: "Remove";
+                        accessible-label: "Remove bookmark at " + mark.stamp;
+                        enabled: root.ready && !Bookmarks.busy;
+                        clicked => { Bookmarks.remove(mark.time); }
+                    }
+                }
+            }
+        }
+    }
+    if root.title == "": Rectangle { vertical-stretch: 1; }
+}

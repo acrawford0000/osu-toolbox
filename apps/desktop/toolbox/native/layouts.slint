@@ -1,0 +1,538 @@
+import { ComboBox } from "std-widgets.slint";
+import { Palette, Action, Panel, Copy, Heading, Note } from "../../../../packages/ui/native/controls.slint";
+import { Catalog, Entry } from "catalog.slint";
+
+// The release uses a different order for compact cards and for each task.
+global Compact {
+    out property <[int]> cards: [5, 13, 1, 2, 6, 12, 8, 3, 11, 7, 0, 9, 4, 10];
+    out property <[string]> summary: [
+        "Check for missing files and changed maps.",
+        "Check timing and compare map difficulties.",
+        "Browse installed maps by mode or gameplay tag.",
+        "Organize collections and restore backups.",
+        "Find strengths and check your jump aim.",
+        "Find near misses and compare personal bests.",
+        "Watch, loop or compare two attempts.",
+        "Find local recordings and duplicate copies.",
+        "Mix skin elements and preview them in motion.",
+        "Turn timed text into storyboard sprites.",
+        "Run a match and show a live scoreboard.",
+        "Check earned medals and find your next goal.",
+        "Find online scores and save their replays.",
+        "Compare player stats across four game modes.",
+    ];
+    out property <[string]> defaults: ["score-explorer", "replay-viewer", "skin-studio", "mapset-verifier"];
+    pure public function index(id: string) -> int {
+        if Catalog.entries[0].id == id { return 0; }
+        if Catalog.entries[1].id == id { return 1; }
+        if Catalog.entries[2].id == id { return 2; }
+        if Catalog.entries[3].id == id { return 3; }
+        if Catalog.entries[4].id == id { return 4; }
+        if Catalog.entries[5].id == id { return 5; }
+        if Catalog.entries[6].id == id { return 6; }
+        if Catalog.entries[7].id == id { return 7; }
+        if Catalog.entries[8].id == id { return 8; }
+        if Catalog.entries[9].id == id { return 9; }
+        if Catalog.entries[10].id == id { return 10; }
+        if Catalog.entries[11].id == id { return 11; }
+        if Catalog.entries[12].id == id { return 12; }
+        if Catalog.entries[13].id == id { return 13; }
+        return -1;
+    }
+
+    pure public function includes(ids: [string], id: string) -> bool {
+        return (ids.length > 0 && ids[0] == id) ||
+            (ids.length > 1 && ids[1] == id) ||
+            (ids.length > 2 && ids[2] == id) ||
+            (ids.length > 3 && ids[3] == id) ||
+            (ids.length > 4 && ids[4] == id) ||
+            (ids.length > 5 && ids[5] == id) ||
+            (ids.length > 6 && ids[6] == id) ||
+            (ids.length > 7 && ids[7] == id) ||
+            (ids.length > 8 && ids[8] == id) ||
+            (ids.length > 9 && ids[9] == id) ||
+            (ids.length > 10 && ids[10] == id) ||
+            (ids.length > 11 && ids[11] == id) ||
+            (ids.length > 12 && ids[12] == id) ||
+            (ids.length > 13 && ids[13] == id);
+    }
+}
+
+component Tile inherits Rectangle {
+    in property <Entry> app;
+    in property <int> mode;
+    in property <int> number;
+    in property <string> summary;
+    in property <bool> ready;
+    in property <bool> selected;
+    callback open();
+    callback reached();
+    private property <bool> group: mode == 1;
+    private property <bool> card: mode == 2;
+    private property <bool> pinned: mode == 3 && number > 0;
+    private property <bool> large: pinned && self.height >= 240px;
+    opacity: ready || card ? 1 : 0.55;
+    private property <bool> highlight: !card && (area.has-hover || keys.has-focus);
+    changed selected => { if selected { if card && ready { open-button.focus(); } else { keys.focus(); } } }
+    background: group || card ? Palette.panel : highlight ? Palette.hover : transparent;
+    border-radius: 12px;
+    border-width: highlight ? 2px : group || card ? 1px : 0px;
+    border-color: highlight ? Palette.accent : Palette.border;
+    accessible-role: button;
+    accessible-label: "Open " + app.title;
+    accessible-enabled: ready;
+    accessible-action-default => { if ready { root.open(); } }
+
+    keys := FocusScope {
+        enabled: !root.card || !root.ready;
+        changed has-focus => { if self.has-focus { root.reached(); } }
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " {
+                if root.ready { root.open(); }
+                return accept;
+            }
+            reject
+        }
+    }
+    area := TouchArea {
+        enabled: !root.card;
+        mouse-cursor: root.ready ? pointer : default;
+        clicked => { keys.focus(); if root.ready { root.open(); } }
+    }
+    Image {
+        width: root.group ? min(92px, parent.width * 0.46) : root.card ? parent.width * 0.31 :
+            root.large ? min(160px, parent.width * 0.67) : min(104px, parent.width * 0.75);
+        height: self.width * 0.71;
+        x: root.group || root.card ? parent.width - self.width - 7px : (parent.width - self.width) / 2;
+        y: root.group ? 6px : root.card ? parent.height * 0.54 - self.height / 2 : root.large ? 34px : 8px;
+        source: root.app.art;
+        image-fit: contain;
+    }
+    if group || card: Rectangle {
+        x: 14px; y: 14px; width: 32px; height: 32px; border-radius: 8px;
+        background: root.highlight ? Palette.accent : Palette.accent.transparentize(0.86);
+        Image { width: 18px; height: 18px; source: root.app.glyph; colorize: root.highlight ? Palette.onAccent : Palette.accent; }
+    }
+    if pinned: Rectangle {
+        x: 12px; y: root.large ? 24px : 10px; width: 24px; height: 24px;
+        background: Palette.accent.transparentize(0.86); border-width: 1px;
+        border-color: Palette.accent.transparentize(0.6); border-radius: 4px;
+        Copy { text: root.number; color: Palette.accent; horizontal-alignment: center; }
+    }
+    Heading {
+        x: root.card ? 56px : root.group ? 14px : 5px;
+        width: parent.width - self.x - 6px;
+        y: root.card ? 6px : root.group ? caption.y - self.height - 3px : root.large ? 150px : root.app.title.character-count > 23 ? 76px : 86px;
+        height: root.card ? 46px : root.large ? 50px : root.mode == 3 && root.app.title.character-count > 23 ? 54px : 40px;
+        vertical-alignment: root.group ? bottom : center;
+        horizontal-alignment: root.mode == 3 ? center : left;
+        wrap: word-wrap; font-size: root.card ? 18px : root.large ? 20px : root.mode == 3 && root.app.title.character-count > 23 ? 14px : 16px;
+        font-weight: 600; text: root.app.title;
+        color: root.mode == 3 && root.highlight ? Palette.accent : Palette.text;
+    }
+    caption := Note {
+        x: root.mode == 3 ? 4px : 14px;
+        width: root.card ? parent.width * 0.63 : parent.width - self.x * 2;
+        y: root.card ? 52px : root.group ? parent.height - self.height - 12px : root.large ? 204px : 129px;
+        height: min(36px, self.preferred-height);
+        text: root.card ? root.summary : root.app.caption;
+        horizontal-alignment: root.mode == 3 ? center : left;
+    }
+    open-button := Action {
+        visible: root.card;
+        x: 14px; y: parent.height - 44px; height: 30px;
+        width: min(self.min-width, parent.width - 26px);
+        label: root.ready ? "Open " + (root.app.title.character-count > 23 ? "app" : root.app.title) + "  →" : "Unavailable";
+        enabled: root.ready && root.card; primary: true;
+        changed focused => { if self.focused { root.reached(); } }
+        clicked => { root.open(); }
+    }
+}
+
+component Editor inherits Rectangle {
+    in-out property <[string]> shortcuts;
+    callback close();
+    background: Palette.bg.transparentize(0.16);
+    private property <[string]> draft: ["","","",""];
+    function load(ids: [string]) {
+        draft = [ids[0], ids.length > 1 ? ids[1] : "", ids.length > 2 ? ids[2] : "", ids.length > 3 ? ids[3] : ""];
+    }
+    function assign(i: int, id: string) {
+        let old = draft[i];
+        if id != "" {
+            if draft[0] == id { draft[0] = old; }
+            if draft[1] == id { draft[1] = old; }
+            if draft[2] == id { draft[2] = old; }
+            if draft[3] == id { draft[3] = old; }
+        }
+        draft[i] = id;
+    }
+    function save() {
+        if draft[0] == "" && draft[1] != "" { assign(0, draft[1]); }
+        if draft[0] == "" && draft[2] != "" { assign(0, draft[2]); }
+        if draft[0] == "" && draft[3] != "" { assign(0, draft[3]); }
+        if draft[1] == "" && draft[2] != "" { assign(1, draft[2]); }
+        if draft[1] == "" && draft[3] != "" { assign(1, draft[3]); }
+        if draft[2] == "" && draft[3] != "" { assign(2, draft[3]); }
+        shortcuts = draft[1] == "" ? [draft[0]] : draft[2] == "" ? [draft[0],draft[1]] :
+            draft[3] == "" ? [draft[0],draft[1],draft[2]] : [draft[0],draft[1],draft[2],draft[3]];
+        close();
+    }
+    init => { load(shortcuts.length > 0 ? shortcuts : Compact.defaults); modal.focus(); }
+    TouchArea { clicked => { root.close(); } }
+    Panel {
+        width: min(480px, root.width - 24px); height: form.preferred-height;
+        TouchArea {}
+        modal := FocusScope {
+            key-pressed(e) => { if e.text == Key.Escape { root.close(); return accept; } reject }
+            form := VerticalLayout {
+                padding: 22px; spacing: 14px;
+                Heading { text: "Edit shortcuts"; font-size: 19px; }
+                Note { text: "Choose one to four apps. Selecting an app already in use swaps its position. Saving removes gaps."; }
+                for i in 4: HorizontalLayout {
+                    spacing: 14px;
+                    Copy { width: 90px; text: "Shortcut " + (i+1); }
+                    ComboBox {
+                        accessible-label: "Shortcut " + (i+1);
+                        model: ["No shortcut",
+                            Catalog.entries[Catalog.alphabetical[0]].title,
+                            Catalog.entries[Catalog.alphabetical[1]].title,
+                            Catalog.entries[Catalog.alphabetical[2]].title,
+                            Catalog.entries[Catalog.alphabetical[3]].title,
+                            Catalog.entries[Catalog.alphabetical[4]].title,
+                            Catalog.entries[Catalog.alphabetical[5]].title,
+                            Catalog.entries[Catalog.alphabetical[6]].title,
+                            Catalog.entries[Catalog.alphabetical[7]].title,
+                            Catalog.entries[Catalog.alphabetical[8]].title,
+                            Catalog.entries[Catalog.alphabetical[9]].title,
+                            Catalog.entries[Catalog.alphabetical[10]].title,
+                            Catalog.entries[Catalog.alphabetical[11]].title,
+                            Catalog.entries[Catalog.alphabetical[12]].title,
+                            Catalog.entries[Catalog.alphabetical[13]].title];
+                        property <string> choice: root.draft[i] == "" ? "No shortcut" : Catalog.entries[Compact.index(root.draft[i])].title;
+                        current-value: self.choice;
+                        // Selecting a value can replace the binding. Keep swaps and resets visible.
+                        changed choice => { self.current-value = self.choice; }
+                        selected(value) => {
+                            root.assign(i, self.current-index == 0 ? "" : Catalog.entries[Catalog.alphabetical[self.current-index - 1]].id);
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    Action { label: "Reset to defaults"; clicked => { root.load(Compact.defaults); } }
+                }
+                HorizontalLayout {
+                    alignment: end; spacing: 10px;
+                    Action { label: "Cancel"; clicked => { root.close(); } }
+                    Action {
+                        label: "Save shortcuts"; primary: true;
+                        enabled: root.draft[0] + root.draft[1] + root.draft[2] + root.draft[3] != "";
+                        clicked => { root.save(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component Layouts inherits Rectangle {
+    preferred-width: 1140px;
+    preferred-height: 780px;
+    in property <int> layout: 1;
+    in property <[string]> available;
+    in-out property <string> favorites: "|score-explorer|replay-viewer|skin-studio|mapset-verifier|";
+    in-out property <[string]> shortcuts: Compact.defaults;
+    callback launch(string);
+    forward-focus: keys;
+    background: Palette.bg;
+    clip: true;
+
+    private property <bool> groups: layout == 1;
+    private property <bool> cards: layout == 2;
+    private property <bool> wide: body.width >= 960px;
+    private property <string> query: search.text.to-lowercase();
+    private property <bool> filtering: query != "";
+    private property <[bool]> collapsed: [false, false, false, false];
+    private property <bool> closed: collapsed[0] && collapsed[1] && collapsed[2] && collapsed[3];
+    private property <bool> editing;
+    private property <int> cursor: -1;
+    private property <int> target: -1;
+    changed query => { reset(); }
+    changed layout => { reset(); editing = false; }
+    function reset() { cursor = -1; target = -1; scroll.content-y = 0px; }
+
+    pure function pin(i: int) -> int {
+        return shortcuts.length > i ? Compact.index(shortcuts[i]) : -1;
+    }
+    private property <[int]> order: groups ? [6, 7, 12, 2, 3, 0, 1, 5, 13, 11, 4, 8, 9, 10] :
+        cards ? Compact.cards : [pin(0), pin(1), pin(2), pin(3),
+            Catalog.alphabetical[0], Catalog.alphabetical[1], Catalog.alphabetical[2],
+            Catalog.alphabetical[3], Catalog.alphabetical[4], Catalog.alphabetical[5],
+            Catalog.alphabetical[6], Catalog.alphabetical[7], Catalog.alphabetical[8],
+            Catalog.alphabetical[9], Catalog.alphabetical[10], Catalog.alphabetical[11],
+            Catalog.alphabetical[12], Catalog.alphabetical[13]];
+    pure function match(i: int) -> bool {
+        if i >= order.length || order[i] < 0 { return false; }
+        let item = Catalog.entries[order[i]];
+        if layout == 3 && i >= 4 && Compact.includes(shortcuts, item.id) { return false; }
+        let haystack = (item.title + " " + item.caption + " " + Compact.summary[order[i]] + " " + item.group).to-lowercase();
+        return !filtering || Catalog.match-words(haystack, query);
+    }
+    // Prefix counts keep filtered items contiguous, including empty branches.
+    pure function count(n: int) -> int {
+        return (n > 0 && match(0) ? 1 : 0) +
+            (n > 1 && match(1) ? 1 : 0) +
+            (n > 2 && match(2) ? 1 : 0) +
+            (n > 3 && match(3) ? 1 : 0) +
+            (n > 4 && match(4) ? 1 : 0) +
+            (n > 5 && match(5) ? 1 : 0) +
+            (n > 6 && match(6) ? 1 : 0) +
+            (n > 7 && match(7) ? 1 : 0) +
+            (n > 8 && match(8) ? 1 : 0) +
+            (n > 9 && match(9) ? 1 : 0) +
+            (n > 10 && match(10) ? 1 : 0) +
+            (n > 11 && match(11) ? 1 : 0) +
+            (n > 12 && match(12) ? 1 : 0) +
+            (n > 13 && match(13) ? 1 : 0) +
+            (n > 14 && match(14) ? 1 : 0) +
+            (n > 15 && match(15) ? 1 : 0) +
+            (n > 16 && match(16) ? 1 : 0) +
+            (n > 17 && match(17) ? 1 : 0);
+    }
+    private property <int> total: count(order.length);
+    private property <[int]> bounds: groups ? [0, 3, 7, 11, 14] : cards ? [0, 14] : [0, 4, 18];
+    pure function size(s: int) -> int { return count(bounds[s+1]) - count(bounds[s]); }
+    pure function expanded(s: int) -> bool { return !groups || filtering || !collapsed[s]; }
+    pure function rows(s: int) -> int { return expanded(s) ? ceil(size(s) / columns(s)) : 0; }
+    pure function columns(s: int) -> int {
+        if groups { return wide ? 4 : max(1, floor((body.width - 12px) / 194px)); }
+        if cards { return max(1, floor((body.width + 12px) / 324px)); }
+        return s == 0 ? max(1, min(size(s), floor(body.width / 176px))) : max(1, floor(body.width / 140px));
+    }
+    pure function start(s: int) -> int {
+        return (s > 0 && expanded(0) ? size(0) : 0) + (s > 1 && expanded(1) ? size(1) : 0) +
+            (s > 2 && expanded(2) ? size(2) : 0);
+    }
+    pure function adjacent(s: int, step: int) -> int {
+        let a = s + step;
+        let b = a + step;
+        let c = b + step;
+        if a >= 0 && a < bounds.length - 1 && rows(a) > 0 { return a; }
+        if b >= 0 && b < bounds.length - 1 && rows(b) > 0 { return b; }
+        if c >= 0 && c < bounds.length - 1 && rows(c) > 0 { return c; }
+        return -1;
+    }
+    function move(key: string) {
+        if cursor < 0 { target = 0; return; }
+        let s = groups && cursor >= start(3) ? 3 : groups && cursor >= start(2) ? 2 :
+            !cards && cursor >= start(1) ? 1 : 0;
+        let pos = cursor - start(s);
+        let column-index = mod(pos, columns(s));
+        if key == Key.LeftArrow || key == Key.RightArrow {
+            if key == Key.LeftArrow && column-index > 0 { target = cursor - 1; }
+            if key == Key.RightArrow && column-index + 1 < columns(s) && pos + 1 < size(s) { target = cursor + 1; }
+            return;
+        }
+        let step = key == Key.UpArrow ? -1 : 1;
+        let row = floor(pos / columns(s)) + step;
+        if row >= 0 && row < rows(s) {
+            target = start(s) + min(size(s) - 1, row * columns(s) + column-index);
+            return;
+        }
+        let next = adjacent(s, step);
+        if next >= 0 {
+            let dest = step == 1 ? 0 : (rows(next) - 1) * columns(next);
+            target = start(next) + min(size(next) - 1, dest + floor((column-index + 0.5) * columns(next) / columns(s)));
+        }
+    }
+    function clear() { search.text = ""; search.focus(); }
+
+    keys := FocusScope {
+        enabled: !root.editing;
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.clear(); return accept; }
+            if search.has-focus || e.modifiers.control || e.modifiers.alt || e.modifiers.shift { return reject; }
+            if e.text == "/" { search.focus(); return accept; }
+            if e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == Key.UpArrow || e.text == Key.DownArrow {
+                root.move(e.text); return accept;
+            }
+            if root.layout == 3 && (e.text == "1" || e.text == "2" || e.text == "3" || e.text == "4") {
+                let slot = e.text.to-float() - 1;
+                if slot >= 0 && slot < 4 && root.match(slot) && Compact.includes(root.available, root.shortcuts[slot]) {
+                    root.launch(root.shortcuts[slot]); return accept;
+                }
+            }
+            reject
+        }
+        scroll := Flickable {
+            x: 0px; y: 0px;
+            content-width: self.width;
+            content-height: max(self.height, body.preferred-height + 48px);
+            body := VerticalLayout {
+                x: 24px; y: 24px; width: scroll.width - 48px;
+                height: self.preferred-height;
+                spacing: root.groups && !root.wide ? 8px : 16px;
+                HorizontalLayout {
+                    height: 36px; spacing: 10px;
+                    Panel {
+                        width: min(304px, max(106px, body.width - (root.groups ? (body.width < 440px ? 222px : 282px) : 215px)));
+                        background: Palette.field; border-radius: 7px;
+                        border-color: search.has-focus ? Palette.accent : Palette.border;
+                        if search.text == "": Copy {
+                            x: 12px; width: parent.width - 42px;
+                            text: "Find an app or task"; color: Palette.muted;
+                        }
+                        search := TextInput {
+                            x: 12px; width: parent.width - 44px; height: 100%;
+                            color: Palette.text; font-size: 14px; vertical-alignment: center;
+                            accessible-label: "Find an app or task";
+                            accepted => { root.target = 0; }
+                        }
+                        Copy {
+                            x: parent.width - 30px; width: 30px; height: 100%;
+                            text: root.filtering ? "×" : "/"; color: Palette.muted;
+                            TouchArea { mouse-cursor: pointer; clicked => { root.clear(); } }
+                        }
+                    }
+                    if root.groups: Action {
+                        label: body.width < 440px ? "All apps" : "All apps   " + Catalog.entries.length;
+                        clicked => { root.collapsed = [false,false,false,false]; root.clear(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.groups && !root.filtering: Action {
+                        label: body.width < 440px ? (root.closed ? "Expand" : "Collapse") : root.closed ? "Expand all" : "Collapse all";
+                        clicked => {
+                            let close = !root.closed;
+                            root.collapsed = [close,close,close,close]; root.reset();
+                        }
+                    }
+                    edit := Action {
+                        visible: root.layout == 3;
+                        width: self.visible ? self.min-width : 0px;
+                        enabled: self.visible;
+                        label: "Edit shortcuts";
+                        clicked => { root.cursor = -1; root.target = -1; root.editing = true; }
+                    }
+                    if root.cards || root.filtering: Note { vertical-alignment: center; text: root.total + (root.total == 1 ? " app" : " apps"); }
+                }
+                if root.total == 0: VerticalLayout {
+                    padding-top: 48px; spacing: 14px;
+                    Heading { text: "No apps found"; horizontal-alignment: center; }
+                    HorizontalLayout {
+                        alignment: center;
+                        Action { label: "Clear search"; clicked => { root.clear(); } }
+                    }
+                }
+                for s in root.bounds.length - 1: section := Rectangle {
+                    property <bool> pins: root.layout == 3 && s == 0;
+                    property <length> gap: root.groups ? (root.wide ? 20px : 10px) : root.cards ? 12px : 0px;
+                    property <length> left: root.groups ? (root.wide ? 162px : 22px) : 0px;
+                    property <length> top: root.groups ? (root.wide ? 0px : 38px) : root.cards ? 0px : 40px;
+                    property <length> cell: (self.width - left + gap) / root.columns(s) - gap;
+                    property <length> tile-height: root.cards ? 150px : pins && self.width >= 768px ? 250px :
+                        root.groups ? (cell < 202px ? 158px : 140px) : 174px;
+                    property <length> grid-height: max(0px, root.rows(s) * (tile-height + gap) - gap);
+                    height: root.size(s) == 0 ? 0px : max(36px, top + grid-height);
+                    visible: root.size(s) > 0;
+                    if root.groups: Rectangle {
+                        y: root.wide ? (parent.height - 36px) / 2 : 0px; x: 0px;
+                        width: 156px; height: 36px;
+                        if !root.filtering && s < 3: Rectangle {
+                            x: 6px; y: 18px; width: 2px;
+                            height: root.wide ? section.height / 2 + 16px : section.height + 8px;
+                            background: Palette.muted.transparentize(0.35);
+                        }
+                        if !root.filtering && s > 0 && root.wide: Rectangle {
+                            x: 6px; y: 18px - self.height; width: 2px; height: section.height / 2;
+                            background: Palette.muted.transparentize(0.35);
+                        }
+                        Rectangle {
+                            x: 0px; width: 14px; height: 14px; border-radius: 7px;
+                            border-color: branch.has-hover || toggle.has-focus ? Palette.accent : Palette.muted;
+                            border-width: 3px; background: Palette.bg;
+                        }
+                        group-name := Copy {
+                            x: 21px; font-size: 15px; font-weight: 600;
+                            width: self.preferred-width;
+                            text: Catalog.entries[root.order[root.bounds[s]]].group;
+                            color: branch.has-hover || toggle.has-focus ? Palette.accent : Palette.text;
+                        }
+                        Path {
+                            x: group-name.x + group-name.width + 8px; y: (parent.height - 8px) / 2;
+                            commands: "M1 1 L6 6 L11 1"; stroke-width: 1.5px; stroke: group-name.color;
+                            width: 12px; height: 8px; transform-rotation: root.expanded(s) ? 0deg : -90deg;
+                        }
+                        toggle := FocusScope {
+                            enabled: !root.filtering;
+                            accessible-role: button; accessible-label: Catalog.entries[root.order[root.bounds[s]]].group;
+                            key-pressed(e) => {
+                                if e.text == Key.Return || e.text == " " { branch.clicked(); return accept; }
+                                reject
+                            }
+                        }
+                        branch := TouchArea {
+                            enabled: !root.filtering; mouse-cursor: pointer;
+                            clicked => { toggle.focus(); root.collapsed[s] = !root.collapsed[s]; root.cursor = -1; root.target = -1; }
+                        }
+                    }
+                    if root.layout == 3: HorizontalLayout {
+                        y: 0px; height: 28px;
+                        Heading { text: section.pins ? "My shortcuts" : root.size(0) > 0 ? "Other apps" : "All apps"; font-size: 18px; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Note { text: section.pins ? root.size(0) + " of 4" : "A–Z"; }
+                    }
+                    if pins: Panel { y: section.top; height: section.grid-height; border-radius: 16px; }
+                    for offset in root.bounds[s+1] - root.bounds[s]: slot := Rectangle {
+                        property <int> i: root.bounds[s] + offset;
+                        property <int> rank: root.count(i) - root.count(root.bounds[s]);
+                        property <int> column-index: mod(rank, root.columns(s));
+                        x: section.left + column-index * (section.cell + section.gap);
+                        y: section.top + floor(rank / root.columns(s)) * (section.tile-height + section.gap);
+                        width: section.cell; height: section.tile-height;
+                        if root.match(i) && root.expanded(s): Rectangle {
+                            if root.groups && root.wide: Rectangle {
+                                width: slot.column-index == 0 ? 12px : section.gap; x: -self.width;
+                                height: 1px; background: Palette.muted;
+                            }
+                            if section.pins && slot.column-index > 0 && section.width >= 768px: Rectangle {
+                                x: 0px; width: 1px; height: parent.height - 56px; background: Palette.border;
+                            }
+                            Tile {
+                                app: Catalog.entries[root.order[slot.i]];
+                                mode: root.layout; number: section.pins ? slot.i + 1 : 0;
+                                summary: Compact.summary[root.order[slot.i]];
+                                ready: Compact.includes(root.available, self.app.id);
+                                selected: root.target == root.start(s) + slot.rank;
+                                open => { root.launch(self.app.id); }
+                                reached => {
+                                    root.cursor = root.start(s) + slot.rank; root.target = -1;
+                                    let top = body.y + section.y + slot.y;
+                                    if top + scroll.content-y < 0px { scroll.content-y = -top + 8px; }
+                                    if top + slot.height + scroll.content-y > scroll.height {
+                                        scroll.content-y = scroll.height - top - slot.height - 8px;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if !root.cards && root.total > 0 && body.width >= 704px: VerticalLayout {
+                    spacing: 14px;
+                    Rectangle { height: 1px; background: Palette.border; }
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Note { text: root.groups ? "←   →    Move along a branch" : "1   2   3   4    Open shortcut"; }
+                        Note { text: root.groups ? "↑   ↓    Change group" : "↑   ↓    Change row"; }
+                        Note { text: "Enter    Open app"; }
+                    }
+                }
+            }
+        }
+    }
+    if editing: Editor {
+        x: 0px; y: 0px; width: root.width; height: root.height;
+        shortcuts <=> root.shortcuts;
+        close => { root.editing = false; edit.focus(); }
+    }
+}

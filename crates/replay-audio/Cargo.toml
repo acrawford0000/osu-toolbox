@@ -1,0 +1,21 @@
+[package]
+name = "replay-audio"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Bounded local playback and replay hitsound scheduling on a chart clock"
+
+[package.metadata.toolbox]
+layer = "adapter"
+
+[package.metadata.toolbox.capabilities]
+replay-audio = "replay_audio::AudioController"
+
+[dependencies]
+cpal = "=0.16.0"
+symphonia = { version = "=0.6.1", default-features = false, features = ["mp3","ogg","vorbis","wav","pcm","adpcm","flac","all-meta"] }
+osu-media = { path = "../osu-media" }
+
+[lints]
+workspace = true

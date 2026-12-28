@@ -6,3 +6,5 @@ target
 pnpm-lock.yaml
 playwright-report
 test-results
+third-party/i-slint-renderer-femtovg
+tooling/native-grid/web/pkg

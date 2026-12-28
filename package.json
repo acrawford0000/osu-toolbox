@@ -7,6 +7,10 @@
     "node": ">=24"
   },
   "scripts": {
+    "replay:source": "python tooling/replay-source.py",
+    "replay:tiles": "python tooling/replay-tiles.py",
+    "replay:check": "pwsh -NoProfile -File tooling/replay-check.ps1",
+    "slint": "pwsh -NoProfile -File tooling/slint.ps1",
     "chart": "pnpm --filter @osu-toolbox/chart tauri dev",
     "library": "cargo run -q --locked -p score-engine --bin score-library --",
     "prepare:lazer": "node runtime/lazer/prepare.mjs",
@@ -20,6 +24,7 @@
     "desktop": "pnpm --filter @osu-toolbox/toolbox tauri dev",
     "showcase": "pnpm --filter @osu-toolbox/showcase dev",
     "build": "pnpm --filter \"./apps/**\" --fail-if-no-match -r run build",
+    "build:replay-wasm": "node tooling/native-grid/build-viewer.mjs",
     "build:desktop": "pnpm --filter @osu-toolbox/toolbox tauri build --no-bundle",
     "check:ui": "node --test tooling/check-ui.test.mjs tooling/design-system.test.mjs tooling/new-program.test.mjs && node tooling/check-ui.mjs",
     "check": "pnpm test:tooling && pnpm check:ui && pnpm test:queries && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",

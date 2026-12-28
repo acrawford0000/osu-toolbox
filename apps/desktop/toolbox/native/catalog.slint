@@ -1,0 +1,124 @@
+// Release order and copy from ../src/catalog.ts. Artwork rendered from ToolIllustration.
+export struct Entry {
+    id: string, title: string, group: string, caption: string, description: string,
+    glyph: image, art: image, shot: image, stripe: color,
+}
+
+export global Catalog {
+    pure callback match-words(string, string) -> bool;
+    out property <[int]> alphabetical: [0, 2, 3, 9, 1, 11, 13, 4, 7, 6, 12, 5, 8, 10];
+    out property <[Entry]> entries: [
+        {
+            id: "beatmap-auditor", title: "Beatmap Auditor", group: "Explore maps",
+            caption: "Check local files", stripe: #76c6ff,
+            description: "Check indexed beatmaps for missing files, changed revisions and matching copies across installations.",
+            glyph: @image-url("assets/circle-check.svg"),
+            art: @image-url("assets/audit.svg"),
+            shot: @image-url("assets/beatmap-auditor-dark.jpg"),
+        },
+        {
+            id: "mapset-verifier", title: "Mapset Verifier", group: "Explore maps",
+            caption: "Check a mapset", stripe: #ffbf54,
+            description: "Check saved beatmaps, inspect timing conflicts and compare difficulties across an entire mapset.",
+            glyph: @image-url("assets/layers.svg"),
+            art: @image-url("assets/timing.svg"),
+            shot: @image-url("assets/mapset-verifier-dark.jpg"),
+        },
+        {
+            id: "beatmap-explorer", title: "Beatmap Explorer", group: "Explore maps",
+            caption: "Discover installed maps", stripe: #d1acff,
+            description: "Explore every installed difficulty by mode and gameplay tag, including maps you haven’t played.",
+            glyph: @image-url("assets/map.svg"),
+            art: @image-url("assets/atlas.svg"),
+            shot: @image-url("assets/beatmap-explorer-dark.jpg"),
+        },
+        {
+            id: "collection-manager", title: "Collection Manager", group: "Explore maps",
+            caption: "Organize your maps", stripe: #47dac2,
+            description: "Organize local copies of stable and lazer collections. Preview maps, review changes and restore backups.",
+            glyph: @image-url("assets/list.svg"),
+            art: @image-url("assets/collections.svg"),
+            shot: @image-url("assets/collection-manager-dark.jpg"),
+        },
+        {
+            id: "playstyle-analyzer", title: "Playstyle Analyzer", group: "Track progress",
+            caption: "Explore your playstyle", stripe: #ffa4c2,
+            description: "Explore strengths and practice areas from saved scores. Check jump aim and compare tablet areas with local replays.",
+            glyph: @image-url("assets/crosshair.svg"),
+            art: @image-url("assets/skills.svg"),
+            shot: @image-url("assets/playstyle-analyzer-dark.jpg"),
+        },
+        {
+            id: "score-explorer", title: "Score Explorer", group: "Track progress",
+            caption: "Browse your best plays", stripe: #76c6ff,
+            description: "Find near misses, compare personal bests and follow your progress across osu!stable and osu!lazer.",
+            glyph: @image-url("assets/chart-no-axes-combined.svg"),
+            art: @image-url("assets/scores.svg"),
+            shot: @image-url("assets/score-explorer-dark.jpg"),
+        },
+        {
+            id: "replay-viewer", title: "Replay Viewer", group: "Review plays",
+            caption: "Watch & compare plays", stripe: #ffbf54,
+            description: "Watch a replay, loop a tricky section or compare two attempts on the same beatmap.",
+            glyph: @image-url("assets/circle-play.svg"),
+            art: @image-url("assets/replay.svg"),
+            shot: @image-url("assets/replay-viewer-dark.jpg"),
+        },
+        {
+            id: "replay-manager", title: "Replay Manager", group: "Review plays",
+            caption: "Manage recordings", stripe: #d1acff,
+            description: "Find local recordings, inspect identical copies and save favorites across installations.",
+            glyph: @image-url("assets/list.svg"),
+            art: @image-url("assets/recordings.svg"),
+            shot: @image-url("assets/replay-manager-dark.jpg"),
+        },
+        {
+            id: "skin-studio", title: "Skin Studio", group: "Create",
+            caption: "Edit and preview skins", stripe: #47dac2,
+            description: "Build a skin for stable or lazer, mix favorite elements and compare the results in motion.",
+            glyph: @image-url("assets/palette.svg"),
+            art: @image-url("assets/studio.svg"),
+            shot: @image-url("assets/skin-studio-dark.jpg"),
+        },
+        {
+            id: "lyric-storyboard", title: "Lyrics to Storyboard Generator", group: "Create",
+            caption: "Create a lyric storyboard", stripe: #ffa4c2,
+            description: "Edit LRC or SRT timing, preview each line and export an osu! storyboard with its images.",
+            glyph: @image-url("assets/text-cursor-input.svg"),
+            art: @image-url("assets/lyrics.svg"),
+            shot: @image-url("assets/lyric-storyboard-dark.jpg"),
+        },
+        {
+            id: "tournament-client", title: "Tournament Client", group: "Create",
+            caption: "Run a live match", stripe: #76c6ff,
+            description: "Record map scores, manage a best-of series and open a separate scoreboard for your stream.",
+            glyph: @image-url("assets/trophy.svg"),
+            art: @image-url("assets/tournament.svg"),
+            shot: @image-url("assets/tournament-client-dark.jpg"),
+        },
+        {
+            id: "medal-browser", title: "Medal Browser", group: "Track progress",
+            caption: "Track your medals", stripe: #ffbf54,
+            description: "Browse medals, check earned dates and find the next challenge for your default player.",
+            glyph: @image-url("assets/trophy.svg"),
+            art: @image-url("assets/medals.svg"),
+            shot: @image-url("assets/medal-browser-dark.jpg"),
+        },
+        {
+            id: "score-downloader", title: "Score Downloader", group: "Review plays",
+            caption: "Download online scores", stripe: #d1acff,
+            description: "Explore best, pinned and #1 scores. Save replays or watch them in Replay Viewer.",
+            glyph: @image-url("assets/download.svg"),
+            art: @image-url("assets/download-art.svg"),
+            shot: @image-url("assets/score-downloader-dark.jpg"),
+        },
+        {
+            id: "chart", title: "osu! Chart", group: "Track progress",
+            caption: "Compare player progress", stripe: #47dac2,
+            description: "Compare players over time using saved stats from osu!track across all four game modes.",
+            glyph: @image-url("assets/chart-line.svg"),
+            art: @image-url("assets/chart.svg"),
+            shot: @image-url("assets/chart-dark.jpg"),
+        }
+    ];
+}

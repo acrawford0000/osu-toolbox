@@ -53,3 +53,16 @@ User delegated choice explicitly, without waiting for approval. Reviewed fiction
 - Builds and focused checks belong to this worktree. Cross-platform native capture, full verification and release belong to integration. Generated Toolbox icon and empty updater feed are provisional.
 
 Independent review caught a saved-match switch that could carry old feeds across teams. Keying capture to the match and testing a second desk fixed it. Both hosts passed the 11 tournament checks, including live resolution changes. A Windows WebView2 rehearsal with ten separate synthetic windows verified capture, 5v5 output and loss recovery. The two-frame queue reached roughly 30 fps at 1080p.
+
+## Slint migration
+
+User approved the released Toolbox layout for Toolbox and standalone and waived the A/B/C pause. Preserve newer behavior, accessibility and offline use. The tournament-client workstream owns the module. Parent owns the host, verification and sign-off.
+
+- Reuse Series, rounds, live output and the shared native controls.
+- Score an offline series and present an independent board. Check cancellation, restart and failure recovery.
+- [Workflow evidence](../slint-workflows.md) and [integration status, revisions and reviews](../slint-port.md). Native parity is pending.
+
+### Compiled evidence
+
+- Run hosts15, ff44def, Toolbox and standalone, WGPU and software. The callback checks passed with temporary data. Valid draft scores 1–0. Saved JSON contains the left total. Undo restores that input and the left point count.
+- Next release comparison against v0.10.1, a1b3b61. Open the board, correct an earlier map and verify the recalculated winner on both surfaces and after restarting the desk.

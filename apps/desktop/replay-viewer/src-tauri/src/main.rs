@@ -2,6 +2,20 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() -> tauri::Result<()> {
+    let context = tauri::generate_context!();
+    // Isolated WebView2 checks must start on the same fixed preview as Toolbox.
+    #[cfg(windows)]
+    let context = {
+        let mut context = context;
+        if std::env::var_os("OSU_TOOLBOX_GRID_BENCHMARK_V1").as_deref() == Some("1".as_ref())
+            && let Some(window) = context.config_mut().app.windows.first_mut()
+        {
+            window.url = tauri::WebviewUrl::App(
+                "index.html#preview-2-00000000-0000-4000-8000-000000000000".into(),
+            );
+        }
+        context
+    };
     api_bridge::updates::configure(tauri::Builder::default())
         .plugin(tauri_plugin_dialog::init())
         .manage(score_bridge::managed::Managed::default())
@@ -53,5 +67,5 @@ fn main() -> tauri::Result<()> {
                 score_bridge::managed::score_remove_source,
             ],
         ))
-        .run(tauri::generate_context!())
+        .run(context)
 }

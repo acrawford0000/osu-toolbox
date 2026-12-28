@@ -304,6 +304,7 @@
             <strong>{label}</strong>
             <LabelValue>{view.fps ?? '—'} FPS · rAF</LabelValue>
             <LabelValue>{view.draws} draws/s</LabelValue>
+            {#if view.renderer}<LabelValue>Renderer · {view.renderer}</LabelValue>{/if}
             {#if view.frameMs}<LabelValue>Frame p95 · {view.frameMs.p95} ms</LabelValue>{/if}
             {#if view.drawMs}<LabelValue>Draw p95 · {view.drawMs.p95} ms</LabelValue>{/if}
           </Layout>

@@ -1,3 +1,4 @@
+import { accelerationChoice } from './gpu';
 import { simulatedHealth } from './health';
 import { playback, profileTask } from '@osu-toolbox/ui';
 import { ReplayFilters } from './library.svelte';
@@ -509,8 +510,7 @@ export class Player {
     }
     this.hidden = manageSkins || stored<boolean>(this.prefix + 'hidden', false) === true;
     this.flashlight = manageSkins || stored<boolean>(this.prefix + 'flashlight', false) === true;
-    this.graphics =
-      stored<string>(this.prefix + 'acceleration', 'auto') === 'canvas' ? 'canvas' : 'auto';
+    this.graphics = accelerationChoice(stored<string>(this.prefix + 'acceleration', 'auto'));
     this.cursorTrails = stored<boolean>(this.prefix + 'trails', true) !== false;
     const cursor = stored(this.prefix + 'cursorSize', 1);
     if (Number.isFinite(cursor) && cursor >= 0.4 && cursor <= 2) this.cursorScale = cursor;

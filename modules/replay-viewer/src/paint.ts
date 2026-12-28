@@ -1,3 +1,5 @@
+import { sharedField } from './shared-renderer.ts';
+import { paintedRenderer, recordRenderer, sharedAvailable } from './gpu.ts';
 import { frameIndex, sample, type PaintView, type Replay, type Skin } from './model.ts';
 import { playfield, chart, clamp } from './playfield.ts';
 import { arc, fill, ink, light, rect, sprite, stroke, text, type Scene } from './brush.ts';
@@ -404,11 +406,14 @@ export function hasPlaybackHud(skin: Skin, mode: number): boolean {
 
 /** Draw a complete transparent frame in the 512 × 384 gameplay coordinate system.
  * Canvas dimensions are physical pixels. The host owns the background. */
+const latestView = new WeakMap<object, PaintView>();
 export function paint(ctx: CanvasRenderingContext2D, view: PaintView, batch?: object): void {
   const { width, height } = ctx.canvas;
   if (!width || !height) return;
+  if (sharedAvailable) latestView.set(ctx.canvas, view);
   beginTrackFrame(batch);
   if (view.stack && view.stack.length > 1) {
+    recordRenderer(ctx.canvas, 'Canvas 2D');
     const h = height / view.stack.length;
     const unit = clamp(Math.min(width / 850, h / 110), 0.8, 2);
     view.stack.forEach((t, i) => {
@@ -585,6 +590,23 @@ function fieldFrame(
     ctx.clip();
   }
   ctx.clearRect(x, y, width, height);
+  const rendered =
+    sharedAvailable &&
+    drawObjects &&
+    x === 0 &&
+    y === 0 &&
+    width === ctx.canvas.width &&
+    height === ctx.canvas.height &&
+    sharedField(ctx, view, width, height, () => {
+      if (
+        ctx.canvas.isConnected &&
+        latestView.get(ctx.canvas) === view &&
+        ctx.canvas.width === width &&
+        ctx.canvas.height === height
+      )
+        paint(ctx, view);
+    });
+  recordRenderer(ctx.canvas, paintedRenderer(rendered));
   ctx.translate(x + width / 2, y + height / 2);
   ctx.scale(scale, scale);
   ctx.translate(-256, -centerY);
@@ -592,7 +614,7 @@ function fieldFrame(
   ctx.lineJoin = 'round';
   ctx.globalAlpha = 1;
 
-  if (drawObjects) {
+  if (drawObjects && !rendered) {
     ctx.translate(0, shift);
     switch (replay.mode) {
       case 1:

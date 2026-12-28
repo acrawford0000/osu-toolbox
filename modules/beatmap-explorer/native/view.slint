@@ -1,0 +1,375 @@
+import { MusicState } from "../../../packages/ui/native/music.slint";
+import { LineEdit, ComboBox, CheckBox, ListView, ScrollView } from "std-widgets.slint";
+import { Action, Palette, Panel, Heading, Copy, Note } from "../../../packages/ui/native/controls.slint";
+
+export global BeatmapExplorerState {
+    in-out property <[string]> regions;
+    in-out property <[string]> landmarks;
+    in-out property <[float]> region-x;
+    in-out property <[float]> region-y;
+    in-out property <string> artist;
+    in-out property <string> ruleset;
+    in-out property <string> installed;
+    in-out property <string> origin;
+    in-out property <int> difficulties;
+    in-out property <[string]> copies: ["New Toolbox copy"];
+    in-out property <int> destination;
+    in-out property <string> copy-name;
+    in-out property <bool> busy;
+    in-out property <bool> cancellable;
+    in-out property <bool> linked;
+    in-out property <string> status: "Choose a folder to explore installed difficulties offline.";
+    in-out property <string> summary;
+    in-out property <string> search;
+    in-out property <int> mode;
+    in-out property <int> source;
+    in-out property <int> collection;
+    in-out property <int> tag;
+    in-out property <bool> estimates: true;
+    in-out property <[string]> sources: ["All installations"];
+    in-out property <[string]> collections: ["All collections"];
+    in-out property <[string]> tags: ["All gameplay tags"];
+    in-out property <[string]> rows;
+    in-out property <[string]> siblings;
+    in-out property <string> title;
+    in-out property <string> details;
+    in-out property <bool> inspecting;
+    in-out property <string> audio-revision;
+    in-out property <string> track-revision;
+    in-out property <string> track-title;
+    out property <bool> current-track: audio-revision != "" && audio-revision == track-revision
+        && track-title != "" && track-title == MusicState.title;
+    in-out property <int> selected: -1;
+    in-out property <bool> previous;
+    in-out property <bool> next;
+    in-out property <image> atlas;
+    in-out property <image> cover;
+    in-out property <float> target-x: 0.5;
+    in-out property <float> target-y: 0.5;
+    callback run(string, int, float, float);
+    callback cancel();
+    public function request(op: string, index: int) {
+        if !busy { run(op, index, 0, 0); }
+    }
+}
+
+component Row inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback choose();
+    height: 38px;
+    border-radius: 6px;
+    background: active ? Palette.hover : touch.has-hover ? Palette.field : transparent;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { root.choose(); }
+    border-width: keys.has-focus ? 1px : 0px;
+    border-color: Palette.accent;
+    Copy { x: 9px; width: parent.width - 18px; text: root.label; color: root.active ? Palette.accent : Palette.text; }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " { root.choose(); return accept; }
+            reject
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { keys.focus(); root.choose(); } }
+}
+
+component Scope inherits HorizontalLayout {
+    spacing: 8px; height: 34px;
+    ComboBox {
+        model: BeatmapExplorerState.sources;
+        current-index <=> BeatmapExplorerState.source;
+        enabled: BeatmapExplorerState.linked && !BeatmapExplorerState.busy;
+        selected(_) => { BeatmapExplorerState.request("filter", 0); }
+    }
+    ComboBox {
+        model: ["All modes", "osu!standard", "osu!taiko", "osu!catch", "osu!mania"];
+        current-index <=> BeatmapExplorerState.mode;
+        enabled: BeatmapExplorerState.linked && !BeatmapExplorerState.busy;
+        selected(_) => { BeatmapExplorerState.request("filter", 0); }
+    }
+}
+
+component CopyEditor inherits VerticalLayout {
+    in property <bool> empty;
+    spacing: 6px;
+    HorizontalLayout {
+        spacing: 6px;
+        if !root.empty : ComboBox {
+            model: BeatmapExplorerState.copies;
+            current-index <=> BeatmapExplorerState.destination;
+            enabled: !BeatmapExplorerState.busy;
+        }
+        if root.empty || BeatmapExplorerState.destination == 0 : LineEdit {
+            placeholder-text: "New copy name";
+            text <=> BeatmapExplorerState.copy-name;
+            enabled: !BeatmapExplorerState.busy;
+        }
+        Action {
+            label: root.empty ? "Create empty copy" : "Add to copy";
+            enabled: !BeatmapExplorerState.busy && ((!root.empty && BeatmapExplorerState.destination > 0) || BeatmapExplorerState.copy-name != "");
+            clicked => { BeatmapExplorerState.request(root.empty ? "empty" : BeatmapExplorerState.destination == 0 ? "create" : "append", 0); }
+        }
+    }
+}
+
+export component BeatmapExplorerView inherits Rectangle {
+    background: Palette.bg;
+    preferred-width: 960px; preferred-height: 720px;
+    private property <bool> filters;
+    private property <bool> list;
+    private property <bool> inspect <=> BeatmapExplorerState.inspecting;
+    private property <bool> compact: self.width < 820px;
+    private property <bool> ready: BeatmapExplorerState.linked && !BeatmapExplorerState.busy;
+    private property <bool> pending;
+    private property <bool> showing: self.visible;
+    changed showing => { if self.showing { BeatmapExplorerState.request("open",0); } else { BeatmapExplorerState.audio-revision = ""; } }
+    init => { if self.showing { BeatmapExplorerState.request("open",0); } }
+    debounce := Timer {
+        interval: 280ms; running: root.pending && root.ready;
+        triggered => { root.pending = false; BeatmapExplorerState.request("filter", 0); }
+    }
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == "/" && !root.inspect { search.focus(); return accept; }
+            if e.text == Key.Escape { root.inspect = false; root.filters = false; return accept; }
+            reject
+        }
+        VerticalLayout {
+            x: 0px; y: 0px; width: 100%; height: 100%;
+            padding: root.compact ? 10px : 20px; spacing: root.compact ? 6px : 12px;
+            HorizontalLayout {
+                spacing: 6px;
+                Heading { text: "Installed beatmaps"; font-size: root.compact ? 18px : 26px; horizontal-stretch: 1; }
+                Action { label: "Map"; primary: !root.list; clicked => { root.list = false; root.inspect = false; root.filters = false; } }
+                Action { label: "List"; primary: root.list; clicked => { root.list = true; root.inspect = false; root.filters = false; } }
+                if !BeatmapExplorerState.cancellable : Action {
+                    label: root.compact ? "Refresh" : "Refresh library"; enabled: root.ready;
+                    clicked => { BeatmapExplorerState.request("refresh",0); }
+                }
+                if BeatmapExplorerState.cancellable : Action { label: "Cancel"; clicked => { BeatmapExplorerState.cancel(); } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                search := LineEdit {
+                    horizontal-stretch: 1;
+                    placeholder-text: root.compact ? "Search beatmaps  /" : "Search songs, artists, difficulties, mappers, tags…   /";
+                    text <=> BeatmapExplorerState.search;
+                    edited(_) => { root.pending = true; if root.ready { debounce.restart(); } }
+                    accepted => { if root.ready { root.pending = false; BeatmapExplorerState.request("filter", 0); } }
+                }
+                if !root.compact : Scope { width: min(400px, root.width * 0.40); }
+                Action { label: "Filters"; primary: root.filters; clicked => { root.filters = !root.filters; if root.filters { root.inspect = false; } } }
+            }
+            if root.filters : Panel {
+                VerticalLayout {
+                    padding: 8px; spacing: 6px; alignment: start;
+                    if root.compact : Scope {}
+                    HorizontalLayout {
+                        spacing: 6px; height: 34px;
+                        ComboBox {
+                            model: BeatmapExplorerState.collections;
+                            current-index <=> BeatmapExplorerState.collection;
+                            enabled: root.ready;
+                            selected(_) => { BeatmapExplorerState.request("filter", 0); }
+                        }
+                        ComboBox {
+                            model: BeatmapExplorerState.tags;
+                            current-index <=> BeatmapExplorerState.tag;
+                            enabled: root.ready;
+                            selected(_) => { BeatmapExplorerState.request("filter", 0); }
+                        }
+                    }
+                    if BeatmapExplorerState.linked : CopyEditor { empty: true; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Action { label: "Reload copies"; enabled: root.ready; clicked => { BeatmapExplorerState.request("copies",0); } }
+                        Action { label: "Reset"; enabled: root.ready; clicked => {
+                            BeatmapExplorerState.search = "";
+                            BeatmapExplorerState.mode = 0;
+                            BeatmapExplorerState.source = 0;
+                            BeatmapExplorerState.collection = 0;
+                            BeatmapExplorerState.tag = 0;
+                            BeatmapExplorerState.request("filter", 0);
+                        } }
+                    }
+                }
+            }
+            if !BeatmapExplorerState.linked || root.filters : HorizontalLayout {
+                spacing: 6px;
+                client := ComboBox { model: ["Songs folder", "osu!stable", "osu!lazer"]; enabled: !BeatmapExplorerState.busy; }
+                Action { label: "Add shared folder"; primary: !BeatmapExplorerState.linked; enabled: !BeatmapExplorerState.busy;
+                    clicked => { BeatmapExplorerState.request("add", client.current-index); } }
+            }
+            if BeatmapExplorerState.linked && !root.filters : HorizontalLayout {
+                spacing: 8px;
+                Copy { text: BeatmapExplorerState.summary; font-weight: 600; horizontal-stretch: 1; }
+                CheckBox {
+                    accessible-label: "Include estimates"; text: ""; checked <=> BeatmapExplorerState.estimates;
+                    enabled: root.ready;
+                    toggled => { BeatmapExplorerState.request("filter", 0); }
+                }
+                Copy { text: root.compact ? "Estimates" : "Include estimates"; }
+                Action { label: root.compact ? "Analyze" : "Analyze local maps"; enabled: root.ready; clicked => { BeatmapExplorerState.request("analyze", 0); } }
+            }
+            if BeatmapExplorerState.status != "" : Note { text: BeatmapExplorerState.status; }
+            if !(root.inspect && root.height < 640px && BeatmapExplorerState.title != "") && !(root.filters && root.height < 560px) : Panel {
+                vertical-stretch: 1; clip: true;
+                if !BeatmapExplorerState.linked : VerticalLayout {
+                    alignment: center; padding: 18px; spacing: 8px;
+                    Heading { text: "Explore your beatmaps"; horizontal-alignment: center; }
+                    Note { text: "Add a Songs folder or installation. Toolbox shares folders across apps and reads local maps without importing scores. Your files stay unchanged."; horizontal-alignment: center; }
+                }
+                if BeatmapExplorerState.linked && !root.list : map := Rectangle {
+                    clip: true;
+                    property <float> zoom: 1;
+                    property <length> dx;
+                    property <length> dy;
+                    function center-selection() {
+                        self.dx = clamp(self.width * (0.5 - BeatmapExplorerState.target-x * self.zoom), self.width * (1 - self.zoom), 0px);
+                        self.dy = clamp(self.height * (0.5 - BeatmapExplorerState.target-y * self.zoom), self.height * (1 - self.zoom), 0px);
+                    }
+                    Image {
+                        source: BeatmapExplorerState.atlas; image-fit: fill;
+                        width: parent.width * parent.zoom; height: parent.height * parent.zoom;
+                        x: parent.dx; y: parent.dy;
+                    }
+                    for name[i] in BeatmapExplorerState.landmarks : Text {
+                        text: name; font-weight: 800; font-size: root.compact ? 13px : 17px;
+                        color: white; stroke: #141421; stroke-width: 1px;
+                        x: map.dx + map.width * map.zoom * BeatmapExplorerState.region-x[i] - self.width / 2;
+                        y: map.dy + map.height * map.zoom * BeatmapExplorerState.region-y[i] - self.height / 2
+                            - (abs(BeatmapExplorerState.region-y[i] - BeatmapExplorerState.target-y) * map.height * map.zoom < 25px && abs(BeatmapExplorerState.region-x[i] - BeatmapExplorerState.target-x) * map.width * map.zoom < 65px ? 28px : 0px);
+                    }
+                    if BeatmapExplorerState.title != "" && BeatmapExplorerState.selected >= 0 : Rectangle {
+                        width: 24px; height: 24px; border-radius: 12px; border-width: 2px; border-color: Palette.accent;
+                        x: map.dx + map.width * map.zoom * BeatmapExplorerState.target-x - 12px;
+                        y: map.dy + map.height * map.zoom * BeatmapExplorerState.target-y - 12px;
+                        Rectangle { x: 6px; y: 6px; width: 12px; height: 12px; background: Palette.accent; border-width: 2px; border-radius: 6px; border-color: white; }
+                    }
+                    drag := TouchArea {
+                        property <length> start-x;
+                        property <length> start-y;
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down { start-x = parent.dx; start-y = parent.dy; }
+                        }
+                        scroll-event(e) => {
+                            if e.delta-y == 0px { return reject; }
+                            let factor = clamp(map.zoom * (e.delta-y > 0px ? 1.25 : 0.8),1,8) / map.zoom;
+                            map.zoom *= factor;
+                            map.dx = clamp(self.mouse-x - (self.mouse-x - map.dx) * factor, self.width * (1 - map.zoom), 0px);
+                            map.dy = clamp(self.mouse-y - (self.mouse-y - map.dy) * factor, self.height * (1 - map.zoom), 0px);
+                            return accept;
+                        }
+                        moved => {
+                            if self.pressed {
+                                parent.dx = clamp(start-x + self.mouse-x - self.pressed-x, self.width * (1 - parent.zoom), 0px);
+                                parent.dy = clamp(start-y + self.mouse-y - self.pressed-y, self.height * (1 - parent.zoom), 0px);
+                            }
+                        }
+                        clicked => {
+                            if root.ready && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) < 5px {
+                                BeatmapExplorerState.run("point", 0, (self.mouse-x - parent.dx) / self.width / parent.zoom, (self.mouse-y - parent.dy) / self.height / parent.zoom);
+                            }
+                        }
+                    }
+                    if BeatmapExplorerState.regions.length > 0 : ComboBox {
+                        x: 12px; y: 12px; width: min(280px, parent.width - 24px);
+                        model: BeatmapExplorerState.regions;
+                        enabled: root.ready;
+                        selected(_) => {
+                            map.zoom = 3;
+                            map.dx = clamp(map.width * (0.5 - BeatmapExplorerState.region-x[self.current-index] * map.zoom), map.width * (1 - map.zoom), 0px);
+                            map.dy = clamp(map.height * (0.5 - BeatmapExplorerState.region-y[self.current-index] * map.zoom), map.height * (1 - map.zoom), 0px);
+                        }
+                    }
+                    if !root.compact : Copy {
+                        x: 14px; y: parent.height - 40px; height: 28px; width: parent.width - 334px;
+                        text: "Drag to pan    ·    Scroll to zoom    ·    Select a difficulty";
+                        font-size: 12px;
+                    }
+                    HorizontalLayout {
+                        x: parent.width - self.width - 12px; y: parent.height - 46px; width: 302px; spacing: 4px; height: 34px;
+                        Action { label: "−"; enabled: map.zoom > 1; clicked => { map.zoom = max(1,map.zoom / 2); map.center-selection(); } }
+                        Copy { text: round(map.zoom * 100) + "%"; horizontal-alignment: center; width: 48px; }
+                        Action { label: "+"; enabled: map.zoom < 8 && BeatmapExplorerState.title != ""; clicked => { map.zoom = min(8,map.zoom * 2); map.center-selection(); } }
+                        Action { label: "Locate"; enabled: BeatmapExplorerState.title != ""; clicked => { map.zoom = max(map.zoom, 2); map.center-selection(); } }
+                        Action { label: "Fit map"; enabled: map.zoom > 1; clicked => { map.zoom = 1; map.center-selection(); } }
+                    }
+                }
+                if root.list && BeatmapExplorerState.linked : VerticalLayout {
+                    padding: 8px; spacing: 4px;
+                    ListView {
+                        for item[i] in BeatmapExplorerState.rows : Row {
+                            label: item; active: i == BeatmapExplorerState.selected;
+                            choose => { BeatmapExplorerState.request("select", i); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Action { label: "Previous"; enabled: root.ready && BeatmapExplorerState.previous; clicked => { BeatmapExplorerState.request("page", -1); } }
+                        Action { label: "Next"; enabled: root.ready && BeatmapExplorerState.next; clicked => { BeatmapExplorerState.request("page", 1); } }
+                    }
+                }
+            }
+            if BeatmapExplorerState.title != "" && !root.filters : Panel {
+                HorizontalLayout {
+                    padding: 10px; spacing: 10px;
+                    if !root.compact && BeatmapExplorerState.cover.width > 0 : Image {
+                        width: 65px; height: 50px; source: BeatmapExplorerState.cover; image-fit: cover;
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        Heading { text: BeatmapExplorerState.title; }
+                        Copy { text: BeatmapExplorerState.artist; color: Palette.muted; font-size: 13px; }
+                    }
+                    if root.width > 830px : VerticalLayout {
+                        width: 100px;
+                        Note { text: "Mode"; }
+                        Copy { text: BeatmapExplorerState.ruleset; }
+                    }
+                    if root.width > 940px : VerticalLayout {
+                        width: 180px;
+                        Note { text: "Gameplay tag"; }
+                        Copy { text: BeatmapExplorerState.origin; }
+                    }
+                    if root.width > 1090px : VerticalLayout {
+                        width: 98px;
+                        Note { text: "Installed in"; }
+                        Copy { text: BeatmapExplorerState.installed; }
+                    }
+                    Action { enabled: root.inspect || (root.ready && !root.pending); label: root.inspect ? "Close" : root.compact ? "Details" : BeatmapExplorerState.difficulties == 1 ? "1 difficulty" : BeatmapExplorerState.difficulties + " difficulties"; primary: true;
+                        clicked => { root.inspect = !root.inspect; if root.inspect { root.filters = false; BeatmapExplorerState.request("inspect", 0); } } }
+                }
+            }
+            if root.inspect && BeatmapExplorerState.title != "" : Panel {
+                height: root.height < 640px ? max(90px,root.height - 250px) : min(230px, root.height * 0.36);
+                ScrollView {
+                    VerticalLayout {
+                        padding: 10px; spacing: 6px; alignment: start;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            if BeatmapExplorerState.cover.width > 0 : Image {
+                                width: min(130px, root.width * 0.22); height: 90px;
+                                source: BeatmapExplorerState.cover; image-fit: cover;
+                            }
+                            Note { text: BeatmapExplorerState.details; horizontal-stretch: 1; }
+                            Action {
+                                label: BeatmapExplorerState.audio-revision == "" ? "No audio"
+                                    : BeatmapExplorerState.current-track && MusicState.playing ? "Pause audio" : "Play audio";
+                                enabled: root.ready && !root.pending && !MusicState.loading && BeatmapExplorerState.audio-revision != "";
+                                clicked => { BeatmapExplorerState.request("audio", 0); }
+                            }
+                        }
+                        CopyEditor {}
+                        for name[i] in BeatmapExplorerState.siblings : Row {
+                            label: name; choose => { BeatmapExplorerState.request("sibling", i); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

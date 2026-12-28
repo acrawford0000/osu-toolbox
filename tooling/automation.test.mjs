@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { steps, reusable } from './smart.mjs';
-import { bumpFiles, validateRun, manifestDigest } from './release.mjs';
+import { bumpFiles, combine, validateRun, manifestDigest } from './release.mjs';
+import { inventory, checkArtifacts } from './release-prepare.mjs';
+import { createHash } from 'node:crypto';
 import { matrix, differences } from './ui-review.mjs';
 import { fixture, compare, reference, catchCounts } from './replay-parity.mjs';
 import { brief } from './task.mjs';
@@ -24,10 +26,26 @@ test('versions increase and lock edits are scoped', () => {
   assert.equal(bumpFiles('1.0.0', '1.0.1', [['Cargo.lock', s]])[0][1], s.slice(0, -2) + '1"');
   assert.throws(() => bumpFiles('1.0.0', '0.9.0', []));
 });
+test('a shared bump aligns both packages and checks the original Slint lock version', () => {
+  const native = 'name = "toolbox-slint"\r\nversion = "0.10.0"';
+  const tauri = 'name = "osu-toolbox"\r\nversion = "0.10.1"';
+  const other = 'name = "other"\r\nversion = "0.10.0"';
+  const files = [
+    ['apps/native/Cargo.toml', native],
+    ['apps/desktop/toolbox/src-tauri/Cargo.toml', tauri],
+    ['Cargo.lock', [other, tauri, native].join('\r\n')],
+  ];
+  const updated = bumpFiles('0.10.1', '0.11.0', files);
+  const hosts = [tauri, native].map((s) => s.replace(/0\.10\.\d/, '0.11.0'));
+  assert.equal(updated[0][1], hosts[1]);
+  assert.equal(updated[1][1], hosts[0]);
+  assert.equal(updated[2][1], [other, ...hosts].join('\r\n'));
+  files[2][1] = files[2][1].replace(native, native.replace('0.10.0', '0.9.9'));
+  assert.throws(() => bumpFiles('0.10.1', '0.11.0', files));
+});
 test('validate dispatch source and both remote build steps', () => {
   const job = {
     conclusion: 'success',
-    steps: [{ name: 'Build and verify packages', conclusion: 'success' }],
   };
   const info = {
     workflowName: 'Package Toolbox',
@@ -36,11 +54,68 @@ test('validate dispatch source and both remote build steps', () => {
     displayTitle: 'Package Toolbox abc',
     headBranch: 'main',
     conclusion: 'success',
-    jobs: ['linux', 'macos'].map((os) => ({ ...job, name: 'package (runner, ' + os + '-x64)' })),
+    jobs: ['linux', 'macos'].map((os) => ({
+      ...job,
+      name: 'package (runner, ' + os + '-x64)',
+      steps: [
+        {
+          name: os === 'linux' ? 'Build and verify Linux packages' : 'Build and verify macOS app',
+          conclusion: 'success',
+        },
+      ],
+    })),
   };
   validateRun(info, 'abc');
   assert.throws(() => validateRun({ ...info, displayTitle: 'Package Toolbox other' }, 'abc'));
   assert.throws(() => validateRun({ ...info, jobs: [] }, 'abc'));
+  assert.throws(() => validateRun(info, 'abc', 'both'));
+  for (const j of info.jobs)
+    j.steps.push({ name: 'Build and verify Slint package', conclusion: 'success' });
+  validateRun(info, 'abc', 'both');
+  assert.throws(() => validateRun(info, 'abc', 'slint'));
+  for (const j of info.jobs) j.steps[0].conclusion = 'skipped';
+  validateRun(info, 'abc', 'slint');
+  assert.throws(() => validateRun(info, 'abc'));
+  info.jobs[1].steps[1].conclusion = 'skipped';
+  assert.throws(() => validateRun(info, 'abc', 'slint'));
+});
+test('assemble and verify only the selected release packages across platforms', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'toolbox-test-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const version = '0.11.0';
+  const slint = inventory(version, 'all', 'slint');
+  assert.deepEqual(slint, [
+    'osu-toolbox-slint-0.11.0-windows-x64-portable.zip',
+    'osu-toolbox-slint-0.11.0-linux-x64.tar.gz',
+    'osu-toolbox-slint-0.11.0-macos-x64.zip',
+  ]);
+  assert.throws(() => inventory(version, 'all', 'invalid'), /host/);
+  const tauri = inventory(version, 'all');
+  assert.deepEqual(inventory(version, 'all', 'both'), [...tauri, ...slint]);
+  for (const host of ['tauri', 'slint', 'both']) {
+    const dirs = {};
+    for (const platform of ['windows-x64', 'linux-x64', 'macos-x64']) {
+      const dir = mkdtempSync(join(root, platform));
+      dirs[platform] = dir;
+      const manifest =
+        platform === 'windows-x64'
+          ? 'SHA256SUMS.txt'
+          : 'osu-toolbox-' + version + '-' + platform + '.sha256';
+      const lines = inventory(version, platform, host).map((name) => {
+        writeFileSync(join(dir, name), name);
+        return createHash('sha256').update(name).digest('hex') + '  ' + name;
+      });
+      writeFileSync(join(dir, manifest), lines.join('\n') + '\n');
+    }
+    const out = mkdtempSync(join(root, host));
+    await combine(version, dirs, out, host);
+    await checkArtifacts(out, inventory(version, 'all', host));
+    await assert.rejects(checkArtifacts(out, host === 'slint' ? tauri : slint), /count/);
+    await assert.rejects(
+      combine(version, dirs, mkdtempSync(join(root, 'wrong')), host === 'tauri' ? 'both' : 'tauri'),
+      /count/,
+    );
+  }
 });
 test('replacement manifest invalidates receipt', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'toolbox-test-'));

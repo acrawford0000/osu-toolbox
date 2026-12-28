@@ -1,0 +1,32 @@
+[package]
+name = "replay-renderer"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Replay playfields, judgments, skin loading and native GPU or raster rendering"
+
+[package.metadata.toolbox]
+layer = "adapter"
+capabilities = { replay-renderer = "replay_renderer::ReplayRenderer", replay-gpu = "replay_renderer::gpu::GpuRenderer", replay-raster = "replay_renderer::ReplayRenderer" }
+keywords = ["wgpu", "playfield", "rendering", "replay", "raster"]
+
+[dependencies]
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["webp","png","jpeg"] }
+osu-lazer = { path = "../osu-lazer" }
+osu-media = { path = "../osu-media" }
+osu-replay = { path = "../osu-replay" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.10"
+tiny-skia = { version = "=0.12.0", default-features = false, features = ["std"] }
+verifier-core = { path = "../verifier-core" }
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "wgsl", "dx12", "vulkan", "metal"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,17 @@
+{
+  "productName": "Linked grid probe",
+  "version": "0.1.0",
+  "identifier": "dev.toolbox.gridprobe",
+  "app": {
+    "windows": []
+  },
+  "build": {
+    "frontendDist": "assets"
+  },
+  "bundle": {
+    "icon": [
+      "../../apps/desktop/toolbox/src-tauri/icons/icon.ico",
+      "../../apps/desktop/toolbox/src-tauri/icons/icon.png"
+    ]
+  }
+}

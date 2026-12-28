@@ -10,7 +10,27 @@ const formats = {
   'macos-x64': ['.zip', '.dmg'],
 };
 
-export function toolboxVersion(root = 'apps/desktop/toolbox') {
+const slintFormats = {
+  'windows-x64': '-portable.zip',
+  'linux-x64': '.tar.gz',
+  'macos-x64': '.zip',
+};
+
+export function selectedHosts(host) {
+  if (host === 'both') return ['tauri', 'slint'];
+  if (host !== 'tauri' && host !== 'slint') throw Error('Choose --host tauri, slint or both.');
+  return [host];
+}
+
+export function slintVersion(cargo) {
+  const version = cargo.match(/^version = "(\d+\.\d+\.\d+)"$/m)?.[1];
+  if (!version || !/^name = "toolbox-slint"$/m.test(cargo))
+    throw Error('Check the toolbox-slint package name and version.');
+  return version;
+}
+
+export function toolboxVersion(root = 'apps/desktop/toolbox', host = 'tauri') {
+  selectedHosts(host);
   const version = JSON.parse(read(join(root, 'package.json'))).version;
   const cargo = read(join(root, 'src-tauri/Cargo.toml'));
   const tauri = JSON.parse(read(join(root, 'src-tauri/tauri.conf.json')));
@@ -24,15 +44,22 @@ export function toolboxVersion(root = 'apps/desktop/toolbox') {
     !tauri.plugins.updater.requireSignedVersion
   )
     throw Error('Check Toolbox package version, Cargo, bundle identity and signed-version policy.');
+  if (host !== 'tauri' && slintVersion(read(join(root, '../../native/Cargo.toml'))) !== version)
+    throw Error('Align Tauri and Slint versions with pnpm release --bump X.Y.Z before packaging.');
   return version;
 }
 
-export function inventory(version, platform) {
+export function inventory(version, platform, host = 'tauri') {
   if (platform !== 'all' && !Object.hasOwn(formats, platform))
     throw Error('Choose all or ' + Object.keys(formats).join(', '));
-  return Object.entries(formats)
-    .filter(([key]) => platform === 'all' || platform === key)
-    .flatMap(([key, suffixes]) => suffixes.map((s) => 'osu-toolbox-' + version + '-' + key + s));
+  const targets = platform === 'all' ? Object.keys(formats) : [platform];
+  return selectedHosts(host).flatMap((app) =>
+    targets.flatMap((key) =>
+      app === 'tauri'
+        ? formats[key].map((s) => 'osu-toolbox-' + version + '-' + key + s)
+        : ['osu-toolbox-slint-' + version + '-' + key + slintFormats[key]],
+    ),
+  );
 }
 
 export async function checkArtifacts(dir, expected) {
@@ -45,6 +72,7 @@ export async function checkArtifacts(dir, expected) {
     if (!match || sums.has(match[2])) throw Error('Malformed or duplicate SHA256SUMS.txt entry');
     sums.set(match[2], match[1].toLowerCase());
   }
+  if (sums.size !== expected.length) throw Error('Unexpected package count in SHA256SUMS.txt');
   for (const name of expected) {
     const path = join(dir, name);
     const stat = lstatSync(path);
@@ -58,16 +86,22 @@ export async function checkArtifacts(dir, expected) {
 
 if (main(import.meta.url)) {
   const {
-    values: { platform, artifacts },
+    values: { platform, artifacts, host },
   } = parseArgs({
-    options: { platform: { type: 'string', default: 'all' }, artifacts: { type: 'string' } },
+    options: {
+      host: { type: 'string', default: 'tauri' },
+      platform: { type: 'string', default: 'all' },
+      artifacts: { type: 'string' },
+    },
   });
-  const version = toolboxVersion();
-  const expected = inventory(version, platform);
+  const version = toolboxVersion(undefined, host);
+  const expected = inventory(version, platform, host);
   const dirty = git('status', '--porcelain', '--untracked-files=all');
   console.log(
     'Toolbox ' +
       version +
+      ' · ' +
+      host +
       ' · ' +
       git('rev-parse', 'HEAD') +
       ' · ' +

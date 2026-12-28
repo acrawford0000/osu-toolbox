@@ -25,3 +25,16 @@ Find a player, choose osu!, taiko, catch or mania, inspect Best, Pinned or #1s a
 - [ ] Test both hosts, four modes, numeric names, changed queries, cross-page selection and deduplication by score ID.
 - [ ] Test missing credentials, offline, missing file, throttling, cancellation and retry without overwriting saved files.
 - [ ] Check exact revisions in both clients, Viewer return, keyboard, compact layout and both themes. Run pnpm verify and native smoke tests.
+
+## Slint migration
+
+User approved the released Toolbox layout for Toolbox and standalone and waived the A/B/C pause. Preserve newer behavior, accessibility and offline use. The score-downloader workstream owns the module. Parent owns the host, verification and sign-off.
+
+- Reuse osu-api, downloads and the shared native controls.
+- Verify queue recovery with simulated destinations only. Check cancellation, restart and failure recovery.
+- [Workflow evidence](../slint-workflows.md) and [integration status, revisions and reviews](../slint-port.md). Native parity is pending.
+
+### Compiled evidence
+
+- Run hosts15, ff44def, Toolbox and standalone, WGPU and software. The callback checks passed with temporary data. Category index 2 and an empty filter result show local import guidance.
+- Next release comparison against v0.10.1, a1b3b61. Mock a lookup and two destinations. Fail one import, retry only that destination and verify the successful one receives no duplicate.

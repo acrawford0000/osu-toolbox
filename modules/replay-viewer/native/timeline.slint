@@ -1,0 +1,114 @@
+import { Action, Palette, Copy } from "../../../packages/ui/native/controls.slint";
+
+export global TimelineState {
+    in-out property <image> density;
+    in-out property <image> markers;
+    in-out property <image> inputs;
+    in-out property <int> misses;
+    in-out property <int> breaks;
+    in-out property <bool> recorded;
+    callback frame-step(float, bool) -> float;
+    callback issue(float, bool) -> float;
+    callback adjacent(float, bool, bool) -> float;
+}
+
+component InputLane inherits Rectangle {
+    in property <int> lane;
+    in property <float> position;
+    background: Palette.field;
+    height: 14px;
+    // Each group of four rows spans eight seconds, with a four-second overlap.
+    private property <int> strip: floor(root.position / 4000);
+    Image {
+        width: 100%; height: 100%;
+        source: TimelineState.inputs;
+        image-fit: fill;
+        image-rendering: pixelated;
+        colorize: Palette.accent;
+        source-clip-x: floor((root.position / 4000 - root.strip) * 512);
+        source-clip-y: root.strip * 4 + root.lane;
+        source-clip-width: 512;
+        source-clip-height: 1;
+    }
+    Rectangle { width: 1px; x: parent.width / 2; background: Palette.text; }
+}
+
+export component Timeline inherits Rectangle {
+    in property <float> position;
+    in property <float> duration;
+    in property <bool> lazer;
+    callback seek(float);
+    private property <float> time: clamp(root.position, 0, max(root.duration, 0));
+    height: 88px;
+    VerticalLayout {
+        spacing: 6px;
+        chart := Rectangle {
+            height: 44px;
+            private property <length> progress: self.width * root.time / max(1, root.duration);
+            Image {
+                width: 100%; height: 100%;
+                source: TimelineState.density;
+                image-fit: fill; colorize: Palette.muted; opacity: 0.6;
+            }
+            Rectangle {
+                width: chart.progress; clip: true;
+                Image {
+                    x: 0px; width: chart.width; height: 100%;
+                    source: TimelineState.density;
+                    image-fit: fill; colorize: Palette.accent;
+                }
+            }
+            Image {
+                width: 100%; height: 100%;
+                source: TimelineState.markers;
+                image-fit: fill;
+            }
+            Rectangle {
+                width: 2px; x: clamp(chart.progress - 1px, 0px, max(0px, parent.width - 2px));
+                background: Palette.text;
+            }
+            TouchArea {
+                enabled: root.duration > 0;
+                mouse-cursor: pointer;
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                        root.seek(clamp(self.mouse-x / max(1px, self.width), 0, 1) * root.duration);
+                    }
+                }
+                moved => {
+                    if self.pressed { root.seek(clamp(self.mouse-x / max(1px, self.width), 0, 1) * root.duration); }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            if TimelineState.inputs.width > 0: VerticalLayout {
+                spacing: 4px;
+                for channel in 2: HorizontalLayout {
+                    spacing: 4px;
+                    Copy { width: root.lazer ? 34px : 20px; font-size: 12px; text: root.lazer ? (channel == 0 ? "Left" : "Right") : "K" + (channel + 1); }
+                    InputLane { lane: channel + (root.lazer ? 2 : 0); position: root.time; horizontal-stretch: 1; }
+                }
+            }
+            for kind in 2: HorizontalLayout {
+                spacing: 3px;
+                Action {
+                    label: "‹"; accessible-label: kind == 0 ? "Previous miss" : "Previous break";
+                    enabled: (kind == 0 ? TimelineState.misses : TimelineState.breaks) > 0;
+                    clicked => { root.seek(TimelineState.adjacent(root.time, kind == 0, false)); }
+                }
+                Copy {
+                    text: kind == 0 ? "Miss · " + TimelineState.misses : "Break · " + TimelineState.breaks;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                    color: kind == 0 ? Palette.error : #fab741;
+                }
+                Action {
+                    label: "›"; accessible-label: kind == 0 ? "Next miss" : "Next break";
+                    enabled: (kind == 0 ? TimelineState.misses : TimelineState.breaks) > 0;
+                    clicked => { root.seek(TimelineState.adjacent(root.time, kind == 0, true)); }
+                }
+            }
+        }
+    }
+}

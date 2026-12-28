@@ -1,5 +1,11 @@
 # Toolbox roadmap
 
+## Native Slint migration
+
+- [ ] Close the [app and host gaps](docs/slint-coverage.md) against the [approved release](docs/slint-port.md). Check real side effects, accessibility, keyboard input and restart behavior in both hosts.
+- [ ] Capture paired release and native workflows in a disposable Windows environment. Keep private screenshots outside Git.
+- [ ] Validate sustained linked playback, judgment accuracy, skin assets and device audio across rulesets before signing off.
+
 ## Global Settings
 
 - [x] Implement the approved four-card layout in Toolbox and standalone apps. Keep Home layout above the grid in Toolbox. Pair Game installations with Default player and osu! API connection, then App updates with Performance. Verify four installations at 1920 × 1040 and narrow stacking.
@@ -38,6 +44,8 @@
 
 ## High priority — finish Replay Viewer gameplay
 
+- [ ] Validate the [native and web renderer probes](tooling/native-grid/README.md) against both desktop hosts. Keep the current viewer until linked controls, HUD, skin fidelity, sync, recovery and per-platform presentation pass.
+
 - [ ] Check the esu and osu!lazer GitHub repositories for gameplay behavior across rulesets. Benchmark mixed-client comparisons and investigate sharing one engine per client across modes, including three simultaneous lazer plays. Keep each replay's simulation state independent and verify judgement parity, CPU and memory use.
 
 - [ ] Complete stable and lazer playback for osu!standard, taiko, catch and mania. Verify timing, mods, judgements, combo, score, HP and failure behavior against real replays from both clients. Preserve per-play difficulty stats and stars across mods. Track the 90% exact score target in the [Replay Viewer brief](docs/briefs/replay-viewer.md).
@@ -48,6 +56,9 @@
 
 - [x] **Replay grid and GPU layers.** Give each mode a separate canvas, share a clock and use one WebGL 2 context per window for supported effects. Keep a Canvas fallback.
 - [ ] **Replay Viewer measurements.** Profile one, four and ten visible windows with different difficulties and skin sizes. Measure actual GPU engine usage, p95 frame time, missed frames, memory, seek latency and drift. Compare Canvas only with Automatic under the same workload before moving more drawing to the GPU. Keep a fallback, suspend hidden rendering and check visual parity before adopting it.
+- [ ] **Optimize every Replay Viewer renderer across Slint and Tauri.** Inventory the paths each build actually uses, including Slint software, Rust CPU raster, Tauri Canvas 2D, WebGL/WebGL2, browser WebGPU and native wgpu backends. Include fallback and device-loss recovery. Distinguish released and experimental paths.
+  - [ ] Identify shared work beyond wgpu first. Trace chart and replay parsing, visible-object selection, judgment and HUD updates, skin decoding, atlas uploads, geometry caches, audio sync and multi-view scheduling. Optimize common code once and verify both hosts on the same revision. Track host-specific work separately.
+  - [ ] Profile and optimize each path at full quality in all four rulesets. Compare VSync and uncapped playback where available with real lazer and stable skins, dense maps, solo, linked grid and larger rosters. Capture CPU/GPU time, memory, p99 and worst gaps, missed refresh budgets, sync and matched screenshots. Reject changes that drop objects, lose UI or compromise fallback.
 - [ ] **Interest-point maps next.** Evaluate GPU instancing and culling for Score Map and Beatmap Explorer with the same library, pan and zoom route. Keep text, picking and node placement stable. Compare frame times, upload cost, memory and power on integrated and discrete GPUs.
 
 ## Replay Viewer follow-up

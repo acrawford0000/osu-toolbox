@@ -52,10 +52,11 @@
   let options = $state(false);
   const renderers = new Map<HTMLCanvasElement, TileRenderer>();
   function accelerationStatus() {
-    const states = Array.from(renderers.values(), (r) => r.stats?.status);
-    return states.find((s) => s && s !== 'idle') ?? replayAcceleration().status;
+    const states = Array.from(renderers.values(), (r) => r.stats?.shared ?? r.stats?.status);
+    const active = new Set(states.filter((s) => s && s !== 'idle'));
+    return [...active].join(' + ') || replayAcceleration().status;
   }
-  let graphics = $state(replayAcceleration().status);
+  let graphics = $state<string>(replayAcceleration().status);
   $effect(() => {
     if (!options) return;
     graphics = accelerationStatus();

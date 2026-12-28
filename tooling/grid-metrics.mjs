@@ -95,7 +95,7 @@ export function gridStats(frameTimes, start, end) {
 
 // Run inside the actual linked preview. Only the clock, replay data and
 // small synthetic legacy skin come from the harness. No audio or user profile.
-async function playback({ plays, targets, count, session }) {
+async function playback({ plays, targets, count, session, background }) {
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const channel = new BroadcastChannel('osu-toolbox.preview.' + location.hash.slice(9));
   const remote = session && count === 1 && new BroadcastChannel('osu-toolbox.preview.1-' + session);
@@ -105,7 +105,7 @@ async function playback({ plays, targets, count, session }) {
   g.arc(64, 64, 61, 0, Math.PI * 2);
   g.fillStyle = 'white';
   g.fill();
-  const skin = {
+  const skin = window.fixtureSkins?.[0] ?? {
     name: 'benchmark',
     flat: false,
     colors: ['#e88bb1', '#e7bf77'],
@@ -121,8 +121,9 @@ async function playback({ plays, targets, count, session }) {
       shift: 0,
       flag: '',
       source: 'main',
-      material: 'one',
-      skin: i ? undefined : skin,
+      material: window.fixtureSkins ? id : 'one',
+      background,
+      skin: window.fixtureSkins?.[i] ?? (i ? undefined : skin),
       play: structuredClone({ map: beatmap, replay }),
     };
   });
@@ -155,7 +156,7 @@ async function playback({ plays, targets, count, session }) {
           ...cells[0].play,
           second: null,
           issues: [],
-          background: '',
+          background: background ?? '',
         });
         channel.postMessage({ type: 'skin', skin });
       }
@@ -176,7 +177,7 @@ async function playback({ plays, targets, count, session }) {
     }
   }
   document.documentElement.setAttribute('data-window-fullscreen', '');
-  const rest = Math.max(0, Math.min(...targets) - 4000);
+  const rest = background ? targets[0] : Math.max(0, Math.min(...targets) - 4000);
   tick(rest, 0, true);
   await delay(1400);
   const nodes = [...document.querySelectorAll('canvas')].filter((c) => c.width >= 700);
@@ -218,18 +219,35 @@ async function playback({ plays, targets, count, session }) {
       frames = nodes.map(() => []);
       const start = performance.now();
       await delay(1940);
-      runs.push({ trial, target, start, end: performance.now(), frames });
+      runs.push({
+        trial,
+        target,
+        start,
+        end: performance.now(),
+        frames,
+        sizes: nodes.map((c) => [c.width, c.height]),
+      });
       frames = undefined;
       if (!session || count === 1) tick(rest, 0);
       await delay(440);
     }
-  channel.close();
-  if (remote) remote.close();
+  // The verified reference can seek both windows for stills after every timing sample.
+  if (background && session && count === 1) {
+    window.seekForStill = (time) => tick(time, 0);
+    window.closeStillChannel = () => {
+      channel.close();
+      if (remote) remote.close();
+    };
+  } else {
+    channel.close();
+    if (remote) remote.close();
+  }
   if (session && hidden) throw Error('A WebView2 window was hidden during playback.');
   const gl = c.cloneNode().getContext('webgl2');
   const info = gl?.getExtension('WEBGL_debug_renderer_info');
   return {
     runs,
+    timeOrigin: performance.timeOrigin,
     sizes: nodes.map((c) => [c.width, c.height]),
     adapter: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unreported',
   };
@@ -272,15 +290,15 @@ export async function viewerBrowser(environment) {
   return { browser, open };
 }
 
-export async function gridMetrics(environment, forceSynthetic, webview2 = false) {
+export async function gridMetrics(environment, forceSynthetic, webview2 = false, reference) {
   environment.host = webview2 ? 'toolbox-linked-webview2' : 'standalone-chromium';
-  const { plays, targets } = workload(forceSynthetic);
+  const { plays, targets } = reference ?? workload(forceSynthetic);
   environment.fixture = createHash('sha256').update(JSON.stringify(plays)).digest('hex');
   environment.targets = targets;
   const samples = {},
     csv = ['tiles,target_ms,trial,tile,width,height,updates_per_s,p95_ms,worst_ms,gaps_over_33ms'];
   const viewports = [
-    { width: 1124, height: 632 },
+    { width: reference ? 1150 : 1124, height: reference ? 733 : 632 },
     { width: 1920, height: 1080 },
   ];
   async function measure(page, index, session) {
@@ -309,15 +327,17 @@ export async function gridMetrics(environment, forceSynthetic, webview2 = false)
     if (session) await page.reload();
     else await page.goto('http://localhost/#preview-1-11111111-1111-1111-1111-111111111111');
     await page.waitForFunction(() => window.previewReady);
-    const { runs, sizes, adapter } = await page.evaluate(playback, {
+    if (reference) await reference.setup(page, index);
+    const { runs, sizes, adapter, timeOrigin } = await page.evaluate(playback, {
       plays,
+      background: reference?.background,
       targets,
       count,
       session,
     });
     const workers = page.workers().length;
     if (count === 4 && workers !== 4) throw Error('Grid did not retain four independent workers.');
-    return { scene, count, sizes, workers, adapter, runs };
+    return { scene, count, sizes, workers, adapter, runs, timeOrigin };
   }
   function record({ scene, count, sizes, workers, adapter, runs }) {
     environment[scene] = { sizes, workers, adapter };
@@ -352,21 +372,26 @@ export async function gridMetrics(environment, forceSynthetic, webview2 = false)
   }
   let executableSha256;
   if (webview2) {
-    executableSha256 = await linkedWebViews(environment, async (pages, session) => {
-      // Both measured windows finish warming up before the owner sends each seek.
-      let waiting;
-      function ready() {
-        if (!waiting) {
-          waiting = Promise.withResolvers();
-          return waiting.promise;
+    executableSha256 = await linkedWebViews(
+      environment,
+      async (pages, session) => {
+        // Both measured windows finish warming up before the owner sends each seek.
+        let waiting;
+        function ready() {
+          if (!waiting) {
+            waiting = Promise.withResolvers();
+            return waiting.promise;
+          }
+          waiting.resolve();
+          waiting = undefined;
         }
-        waiting.resolve();
-        waiting = undefined;
-      }
-      await Promise.all(pages.map((p) => p.exposeFunction('gridReady', ready)));
-      const results = await Promise.all(pages.map((page, i) => measure(page, i, session)));
-      results.forEach(record);
-    });
+        await Promise.all(pages.map((p) => p.exposeFunction('gridReady', ready)));
+        const results = await Promise.all(pages.map((page, i) => measure(page, i, session)));
+        results.forEach(record);
+        if (reference) await reference.capture(pages, results);
+      },
+      reference?.pin,
+    );
   } else {
     const { browser, open } = await viewerBrowser(environment);
     try {

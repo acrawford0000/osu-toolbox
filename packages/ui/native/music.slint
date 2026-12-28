@@ -1,0 +1,297 @@
+import { Slider, LineEdit, ListView } from "std-widgets.slint";
+import { Palette, Copy, Panel, Action, Heading } from "controls.slint";
+
+export global MusicState {
+    in-out property <bool> floating;
+    in-out property <bool> expanded;
+    in-out property <bool> focus-placement;
+    in-out property <length> left: 260px;
+    in-out property <length> top: 100px;
+    in-out property <string> title;
+    in-out property <string> problem;
+    in-out property <bool> loading;
+    in-out property <bool> picking;
+    in-out property <bool> playing;
+    in-out property <float> position;
+    in-out property <float> duration-ms;
+    in-out property <float> volume: 0.5;
+    in-out property <[string]> results;
+    in-out property <string> query;
+    in-out property <string> queue-label;
+    in-out property <bool> can-previous;
+    in-out property <bool> can-next;
+    callback filter(string);
+    callback play-one(int);
+    callback play-all(bool);
+    callback step(bool);
+    callback browse();
+    callback toggle();
+    callback stop();
+    callback seek(float);
+    callback gain(float);
+
+    public pure function clock(ms: float) -> string {
+        return floor(ms / 60000) + ":" + (mod(floor(ms / 1000), 60) < 10 ? "0" : "") + mod(floor(ms / 1000), 60);
+    }
+}
+
+component MusicButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <bool> secondary;
+    in property <string> glyph;
+    callback clicked();
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-enabled: enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    border-radius: 7px;
+    border-color: Palette.accent;
+    border-width: keys.has-focus ? 2px : 0px;
+    background: (root.enabled && hit.has-hover) ? Palette.border : secondary ? Palette.hover : transparent;
+    opacity: !enabled ? 0.5 : hit.pressed ? 0.8 : 1;
+    if glyph != "": Path {
+        width: 16px; height: 16px;
+        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+        viewbox-width: 24; viewbox-height: 24;
+        stroke-width: 1.4px; stroke: Palette.text;
+        commands: root.glyph;
+    }
+    @children
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " { root.clicked(); return accept; }
+            reject
+        }
+    }
+    hit := TouchArea {
+        enabled: root.enabled; mouse-cursor: pointer;
+        clicked => { keys.focus(); root.clicked(); }
+    }
+}
+
+component MusicRange inherits VerticalLayout {
+    in property <string> label;
+    in property <string> caption;
+    in property <string> readout;
+    in-out property <float> amount;
+    in property <float> limit;
+    in property <float> step;
+    callback update(float);
+    HorizontalLayout {
+        Copy { text: root.caption; font-size: 12px; }
+        Copy { text: root.readout; horizontal-alignment: right; color: Palette.muted; font-size: 12px; }
+    }
+    Slider {
+        accessible-label: root.label; enabled: root.limit > 0;
+        height: 24px; maximum: max(root.limit, 1); value <=> root.amount; step: root.step;
+        changed(value) => { root.update(value); }
+    }
+}
+
+// The floating instance fills its host. Only the panel receives pointer events.
+export component MusicBar inherits Rectangle {
+    in property <bool> horizontal;
+    in property <bool> floating;
+    private property <bool> queued: MusicState.queue-label != "";
+    private property <length> button-width: queued ? min(32px, (transport.width - 10px) / 6) : 32px;
+    private property <length> bar-height: (horizontal ? 46px : floating ? 136px : 96px)
+        + (MusicState.expanded ? 100px : 0px);
+    height: bar-height;
+    min-width: 196px;
+    preferred-width: horizontal ? 448px : 204px;
+    init => {
+        if MusicState.focus-placement && root.floating == MusicState.floating {
+            placement.focus();
+            MusicState.focus-placement = false;
+        }
+    }
+    function move(dx: length, dy: length) {
+        MusicState.left = max(8px, min(card.x + dx, root.width - card.width - 8px));
+        MusicState.top = max(8px, min(card.y + dy, root.height - card.height - 8px));
+    }
+    card := Panel {
+        x: root.floating ? max(8px, min(MusicState.left, root.width - self.width - 8px)) : 0px;
+        y: root.floating ? max(8px, min(MusicState.top, root.height - self.height - 8px)) : 0px;
+        width: root.floating ? min(root.width - 16px, 288px) : root.width;
+        height: root.bar-height;
+        accessible-role: groupbox; accessible-label: "Music player";
+        if root.floating: TouchArea {}
+        if root.floating: grip := FocusScope {
+            x: 11px; y: 10px; height: 32px; width: card.width - 22px;
+            accessible-role: button; accessible-label: "Move music player with arrow keys";
+            key-pressed(e) => {
+                if e.text == Key.LeftArrow { root.move(-(e.modifiers.shift ? 4px : 16px), 0px); return accept; }
+                if e.text == Key.RightArrow { root.move((e.modifiers.shift ? 4px : 16px), 0px); return accept; }
+                if e.text == Key.UpArrow { root.move(0px, -(e.modifiers.shift ? 4px : 16px)); return accept; }
+                if e.text == Key.DownArrow { root.move(0px, (e.modifiers.shift ? 4px : 16px)); return accept; }
+                reject
+            }
+            Rectangle {
+                border-radius: 6px; background: grip.has-focus || drag.has-hover ? Palette.hover : transparent;
+                Path {
+                    x: 5px; y: 8px; width: 16px; height: 16px;
+                    stroke: Palette.muted; stroke-width: 2px;
+                    commands: "M1 3h2M7 3h2M13 3h2M1 9h2M7 9h2M13 9h2";
+                }
+                Copy { x: 28px; vertical-alignment: center; text: "Music player"; font-size: 13px; color: Palette.muted; }
+                drag := TouchArea {
+                    mouse-cursor: grab;
+                    pointer-event(ev) => { if ev.kind == PointerEventKind.down { grip.focus(); } }
+                    moved => { if self.pressed { root.move(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y); } }
+                }
+            }
+        }
+        library := PopupWindow {
+            close-policy: close-on-click-outside;
+            x: 8px; y: 8px; width: 360px; height: 368px;
+            Panel {
+                init => { search.focus(); }
+                VerticalLayout {
+                    padding: 12px; spacing: 8px;
+                    HorizontalLayout {
+                        Heading { text: "Music library"; vertical-alignment: center; horizontal-stretch: 1; }
+                        Action { width: 80px; label: "Close"; clicked => { library.close(); } }
+                    }
+                    Action {
+                        label: "Choose local files…";
+                        clicked => { library.close(); MusicState.browse(); }
+                    }
+                    Copy {
+                        text: "Pick one to play now or several for a new queue.";
+                        font-size: 12px; color: Palette.muted; height: 18px;
+                    }
+                    search := LineEdit {
+                        accessible-label: "Search selected songs";
+                        placeholder-text: "Search by filename";
+                        text <=> MusicState.query;
+                        edited(value) => { MusicState.filter(value); }
+                        accepted => {
+                            if MusicState.results.length > 0 { library.close(); MusicState.play-one(0); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Action {
+                            label: "Play all (" + MusicState.results.length + ")"; primary: true;
+                            enabled: MusicState.results.length > 0;
+                            clicked => { library.close(); MusicState.play-all(false); }
+                        }
+                        Action {
+                            label: "Shuffle"; enabled: MusicState.results.length > 1;
+                            clicked => { library.close(); MusicState.play-all(true); }
+                        }
+                    }
+                    if MusicState.results.length == 0: Copy {
+                        text: "No matching songs"; color: Palette.muted;
+                        horizontal-alignment: center; vertical-alignment: center;
+                    }
+                    if MusicState.results.length > 0: ListView {
+                        horizontal-scrollbar-policy: always-off;
+                        for song[index] in MusicState.results: MusicButton {
+                            height: 32px; label: "Play " + song;
+                            Copy { x: 6px; width: parent.width - 12px; text: song; vertical-alignment: center; }
+                            clicked => { MusicState.play-one(index); library.close(); }
+                        }
+                    }
+                }
+            }
+        }
+        private property <bool> browsing: library.is-open;
+        changed browsing => { if !self.browsing { browse.focus(); } }
+        browse := MusicButton {
+            x: 11px; y: root.horizontal ? 5px : root.floating ? 50px : 10px;
+            width: card.width - 22px - (root.horizontal ? 236px : 0px); height: 36px;
+            enabled: !MusicState.picking;
+            label: "Browse music " + MusicState.title + " " + MusicState.queue-label + " " + MusicState.problem;
+            clicked => { if root.queued { library.show(); } else { MusicState.browse(); } }
+            HorizontalLayout {
+                padding-left: 2px; padding-right: 2px; spacing: 8px;
+                Path {
+                    width: 16px; height: 16px; stroke: Palette.accent; stroke-width: 1.4px;
+                    viewbox-width: 24; viewbox-height: 24;
+                    commands: "M9 18V5L21 2V15M9 18a3.5 3 0 1 1-7 0a3.5 3 0 1 1 7 0M21 15a3.5 3 0 1 1-7 0a3.5 3 0 1 1 7 0";
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1; min-width: 0px;
+                    Copy {
+                        text: MusicState.title == "" ? "Your soundtrack" : MusicState.title;
+                        font-weight: 600; font-size: 12px;
+                    }
+                    Copy {
+                        text: MusicState.problem != "" ? MusicState.problem : MusicState.loading ? "Loading audio…" : root.queued ? MusicState.queue-label + "  ·  " + MusicState.clock(MusicState.position) : "Browse music";
+                        font-size: 12px; color: MusicState.problem != "" ? Palette.error : Palette.accent;
+                    }
+                }
+                Path {
+                    width: 14px; height: 14px; stroke: Palette.muted; stroke-width: 1.2px;
+                    viewbox-width: 24; viewbox-height: 24;
+                    commands: "M18 10a8 8 0 1 1-16 0a8 8 0 1 1 16 0M16 16l6 6";
+                }
+            }
+        }
+        transport := HorizontalLayout {
+            x: root.horizontal ? card.width - 235px : 11px;
+            y: root.horizontal ? 7px : browse.y + 44px;
+            width: root.horizontal ? 224px : card.width - 22px; height: 32px; spacing: 2px;
+            if root.queued: MusicButton {
+                width: root.button-width; label: "Previous song";
+                enabled: MusicState.can-previous && !MusicState.loading;
+                glyph: "M4 4v16M20 4L8 12l12 8z";
+                clicked => { MusicState.step(false); }
+            }
+            MusicButton {
+                width: root.button-width; secondary: true;
+                enabled: MusicState.duration-ms > 0;
+                label: MusicState.playing ? "Pause audio" : "Play audio";
+                glyph: MusicState.playing ? "M5 3h4v18H5zM15 3h4v18h-4z" : "M5 3L21 12L5 21z";
+                clicked => { MusicState.toggle(); }
+            }
+            if root.queued: MusicButton {
+                width: root.button-width; label: "Next song";
+                enabled: MusicState.can-next && !MusicState.loading;
+                glyph: "M20 4v16M4 4l12 8-12 8z";
+                clicked => { MusicState.step(true); }
+            }
+            MusicButton {
+                width: root.button-width; label: "Stop audio"; enabled: MusicState.loading || MusicState.title != "";
+                glyph: "M4 4h16v16H4z";
+                clicked => { browse.focus(); MusicState.stop(); }
+            }
+            if !root.queued: Copy {
+                horizontal-stretch: 1; horizontal-alignment: center; vertical-alignment: center; font-size: 12px;
+                text: MusicState.clock(MusicState.position); color: Palette.muted;
+            }
+            MusicButton {
+                width: root.button-width; label: MusicState.expanded ? "Collapse music controls" : "Expand music controls";
+                glyph: MusicState.expanded ? "M5 9l7 7 7-7" : "M5 15l7-7 7 7";
+                clicked => { MusicState.expanded = !MusicState.expanded; }
+            }
+            placement := MusicButton {
+                width: root.button-width; label: root.floating ? "Dock music player" : "Float music player";
+                glyph: root.floating ? "M2 3h20v18H2zM9 3v18M17 8l-4 4 4 4" : "M6 18L18 6M6 6h12v12";
+                clicked => {
+                    if !root.floating { MusicState.expanded = true; }
+                    MusicState.focus-placement = true;
+                    MusicState.floating = !root.floating;
+                }
+            }
+        }
+        if MusicState.expanded: VerticalLayout {
+            x: 11px; y: transport.y + 40px; width: card.width - 22px; height: 92px; spacing: 4px;
+            MusicRange {
+                label: "Song position"; caption: MusicState.clock(MusicState.position);
+                readout: "/ " + MusicState.clock(MusicState.duration-ms);
+                amount <=> MusicState.position; limit: MusicState.duration-ms; step: 100;
+                update(value) => { MusicState.seek(value); }
+            }
+            MusicRange {
+                label: "Music volume"; caption: "Volume"; readout: round(100 * MusicState.volume) + "%";
+                amount <=> MusicState.volume; limit: 1; step: 0.01;
+                update(value) => { MusicState.gain(value); }
+            }
+        }
+    }
+}

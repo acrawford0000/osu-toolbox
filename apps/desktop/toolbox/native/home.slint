@@ -1,0 +1,481 @@
+import { Palette, Action } from "../../../../packages/ui/native/controls.slint";
+import { Catalog, Entry } from "catalog.slint";
+
+export component Home inherits Rectangle {
+    in property <[string]> available;
+    callback launch(string);
+    out property <string> preview-id: active.id;
+    in property <image> thumbnail;
+    in property <string> loaded-id;
+    forward-focus: keys;
+    background: Palette.bg;
+    clip: true;
+
+    private property <bool> alphabetical;
+    private property <bool> favorites-only;
+    in-out property <string> favorites: "|score-explorer|replay-viewer|skin-studio|mapset-verifier|";
+    in-out property <string> selection: "replay-viewer";
+    private property <string> query: search.text.to-lowercase();
+    private property <bool> zoom;
+    private property <bool> tight: compact && body * 0.52 < 265px;
+
+    function dismiss() {
+        zoom = false;
+        enlarge.focus();
+    }
+
+    pure function contains(value: string, part: string) -> bool {
+        return part == "" || value.replace-all(part, "") != value;
+    }
+
+    pure function pinned(id: string) -> bool {
+        return contains(favorites, "|" + id + "|");
+    }
+
+    pure function app(i: int) -> Entry {
+        return Catalog.entries[alphabetical ? Catalog.alphabetical[i] : i];
+    }
+
+    pure function matches(i: int) -> bool {
+        let item = app(i);
+        return (!favorites-only || pinned(item.id)) &&
+            (query == "" || Catalog.match-words((item.title + " " + item.group + " " + item.description + " " + item.caption).to-lowercase(), query));
+    }
+
+    // Slint models have no filter operation. Keep a prefix count for each release slot.
+    pure function before(n: int) -> int {
+        if (!favorites-only && query == "") { return n; }
+        return (n > 0 && matches(0) ? 1 : 0) +
+            (n > 1 && matches(1) ? 1 : 0) +
+            (n > 2 && matches(2) ? 1 : 0) +
+            (n > 3 && matches(3) ? 1 : 0) +
+            (n > 4 && matches(4) ? 1 : 0) +
+            (n > 5 && matches(5) ? 1 : 0) +
+            (n > 6 && matches(6) ? 1 : 0) +
+            (n > 7 && matches(7) ? 1 : 0) +
+            (n > 8 && matches(8) ? 1 : 0) +
+            (n > 9 && matches(9) ? 1 : 0) +
+            (n > 10 && matches(10) ? 1 : 0) +
+            (n > 11 && matches(11) ? 1 : 0) +
+            (n > 12 && matches(12) ? 1 : 0) +
+            (n > 13 && matches(13) ? 1 : 0);
+    }
+
+    pure function position(rank: int) -> int {
+        if (!favorites-only && query == "") { return rank; }
+        if (before(1) > rank) { return 0; }
+        if (before(2) > rank) { return 1; }
+        if (before(3) > rank) { return 2; }
+        if (before(4) > rank) { return 3; }
+        if (before(5) > rank) { return 4; }
+        if (before(6) > rank) { return 5; }
+        if (before(7) > rank) { return 6; }
+        if (before(8) > rank) { return 7; }
+        if (before(9) > rank) { return 8; }
+        if (before(10) > rank) { return 9; }
+        if (before(11) > rank) { return 10; }
+        if (before(12) > rank) { return 11; }
+        if (before(13) > rank) { return 12; }
+        return 13;
+    }
+
+    pure function current() -> int {
+        if (app(0).id == selection && matches(0)) { return before(0); }
+        if (app(1).id == selection && matches(1)) { return before(1); }
+        if (app(2).id == selection && matches(2)) { return before(2); }
+        if (app(3).id == selection && matches(3)) { return before(3); }
+        if (app(4).id == selection && matches(4)) { return before(4); }
+        if (app(5).id == selection && matches(5)) { return before(5); }
+        if (app(6).id == selection && matches(6)) { return before(6); }
+        if (app(7).id == selection && matches(7)) { return before(7); }
+        if (app(8).id == selection && matches(8)) { return before(8); }
+        if (app(9).id == selection && matches(9)) { return before(9); }
+        if (app(10).id == selection && matches(10)) { return before(10); }
+        if (app(11).id == selection && matches(11)) { return before(11); }
+        if (app(12).id == selection && matches(12)) { return before(12); }
+        if (app(13).id == selection && matches(13)) { return before(13); }
+        return 0;
+    }
+
+    private property <int> count: before(Catalog.entries.length);
+    private property <int> index: current();
+    private property <Entry> active: app(position(index));
+
+    pure function integrated(id: string) -> bool {
+        return (available.length > 0 && available[0] == id) ||
+            (available.length > 1 && available[1] == id) ||
+            (available.length > 2 && available[2] == id) ||
+            (available.length > 3 && available[3] == id) ||
+            (available.length > 4 && available[4] == id) ||
+            (available.length > 5 && available[5] == id) ||
+            (available.length > 6 && available[6] == id) ||
+            (available.length > 7 && available[7] == id) ||
+            (available.length > 8 && available[8] == id) ||
+            (available.length > 9 && available[9] == id) ||
+            (available.length > 10 && available[10] == id) ||
+            (available.length > 11 && available[11] == id) ||
+            (available.length > 12 && available[12] == id) ||
+            (available.length > 13 && available[13] == id);
+    }
+
+    function open-app(id: string) {
+        if (count > 0 && integrated(id)) {
+            selection = id;
+            launch(id);
+        }
+    }
+
+    function step(delta: int) {
+        if (count > 0) {
+            selection = app(position(mod(index + delta + count, count))).id;
+        }
+    }
+
+    function scroll(dy: length) -> EventResult {
+        if (dy != 0px && !zoom) { step(dy < 0px ? 1 : -1); }
+        return accept;
+    }
+
+    function clear() {
+        search.text = "";
+        favorites-only = false;
+        search.focus();
+    }
+
+    private property <length> bottom: self.height > 748px ? 52px : 44px;
+    private property <length> body: self.height - bottom;
+    private property <bool> compact: self.width < 860px;
+    private property <length> split: compact ? 0px : self.width * 0.51;
+    private property <length> gap: self.height > 748px ? min(34px, self.height * 0.032) : 14px;
+
+    Image {
+        width: root.width;
+        height: root.body;
+        y: 0px;
+        source: @image-url("../../../../packages/ui/src/sunset.svg");
+        image-fit: cover;
+        opacity: 0.84;
+    }
+    Rectangle {
+        y: 0px;
+        height: root.body;
+        background: @linear-gradient(0deg, Palette.bg, Palette.bg.transparentize(1) 37%, Palette.bg.transparentize(0.24));
+        Rectangle {
+            background: @linear-gradient(90deg, Palette.bg.transparentize(0.22), Palette.bg.transparentize(1) 60%);
+        }
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape && root.query != "") { search.text = ""; search.focus(); return accept; }
+            if (event.text == "/" && !search.has-focus) { search.focus(); return accept; }
+            if (event.text == Key.UpArrow || (event.text == Key.LeftArrow && !search.has-focus)) {
+                root.step(-1);
+                if (!search.has-focus && root.count > 0) { preview.focus(); }
+                return accept;
+            }
+            if (event.text == Key.DownArrow || (event.text == Key.RightArrow && !search.has-focus)) {
+                root.step(1);
+                if (!search.has-focus && root.count > 0) { preview.focus(); }
+                return accept;
+            }
+            if (event.text == Key.Return) { root.open-app(root.active.id); return accept; }
+            return reject;
+        }
+
+        catalog := Rectangle {
+            x: root.split;
+            y: 0px;
+            width: root.width - self.x;
+            height: root.compact ? max(160px, root.body * 0.48) : root.body;
+            background: Palette.bg.transparentize(0.65);
+            filters := Rectangle {
+                x: parent.width * (root.width < 1020px ? 0.06 : 0.12);
+                y: root.height > 748px ? 17px : 10px;
+                width: parent.width - self.x - root.width * 0.02;
+                height: root.height > 748px ? 46px : 39px;
+                background: Palette.panel;
+                border-width: 1px;
+                border-color: search.has-focus ? Palette.accent : Palette.border;
+                border-radius: 10px;
+                Rectangle { x: 15px; width: 12px; height: 12px; border-radius: 6px; border-color: Palette.muted; border-width: 1.5px;
+                    Rectangle { x: 9px; y: 11px; width: 6px; height: 1.5px; transform-rotation: 45deg; background: Palette.muted; }
+                }
+                if search.text == "": Text {
+                    x: 40px; text: "Find an app or task"; color: Palette.muted; font-size: 15px;
+                }
+                search := TextInput {
+                    x: 40px; width: parent.width - 76px; height: parent.height;
+                    vertical-alignment: center;
+                    accessible-label: "Find an app or task";
+                    color: Palette.text;
+                    font-size: 15px;
+                    accepted => { root.open-app(root.active.id); }
+                }
+                if search.text == "": Text {
+                    x: parent.width - 34px; width: 30px; text: "/"; color: Palette.muted;
+                }
+                if search.text != "": Action {
+                    x: parent.width - 38px; width: 34px;
+                    accessible-label: "Clear find an app or task";
+                    label: "×";
+                    clicked => { search.text = ""; search.focus(); }
+                }
+            }
+            options := HorizontalLayout {
+                x: filters.x; y: filters.y + filters.height + 8px;
+                width: filters.width;
+                height: 34px;
+                spacing: 8px;
+                Action { width: 76px; label: "All apps"; primary: !root.favorites-only; clicked => { root.favorites-only = false; } }
+                Action { width: 104px; label: "☆ Favorites"; primary: root.favorites-only; clicked => { root.favorites-only = true; } }
+                Action { width: 54px; label: "A–Z"; accessible-label: "Sort alphabetically"; primary: root.alphabetical; clicked => { root.alphabetical = !root.alphabetical; } }
+                Text {
+                    horizontal-alignment: right; vertical-alignment: center; height: 32px;
+                    text: root.count < 2 ? (root.count == 0 ? "0 apps" : "1 app") : "\{root.index + 1} of \{root.count} apps";
+                    font-size: 12px; font-weight: 600; color: Palette.text;
+                }
+            }
+            reel := Rectangle {
+                y: options.y + options.height + 8px;
+                height: parent.height - self.y;
+                clip: true;
+                property <length> stride: clamp((root.height - 173px) / 8.25, 61px, 120px);
+                if root.count == 0: VerticalLayout {
+                    alignment: center;
+                    spacing: 14px;
+                    Text {
+                        text: root.favorites-only && root.favorites == "|" ? "No favorite apps yet" : "No matching apps";
+                        horizontal-alignment: center; color: Palette.text;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        Action { height: 36px; width: 144px; label: "Show all apps"; clicked => { root.clear(); } }
+                    }
+                }
+                // Stable keyboard targets under the animated tracks. The foreground
+                // areas handle pointer gestures, including double clicks mid-scroll.
+                preview := Action {
+                    x: parent.width * 0.055;
+                    width: parent.width - self.x - 52px; height: reel.stride - 2px;
+                    enabled: root.count > 0;
+                    background: transparent; border-width: 0px;
+                    accessible-label: "Preview " + root.active.title;
+                    clicked => { root.open-app(root.active.id); }
+                }
+                open := Action {
+                    x: parent.width - 52px; width: 36px; height: 36px;
+                    enabled: root.count > 0 && root.integrated(root.active.id);
+                    background: transparent; border-width: 0px;
+                    accessible-label: "Open " + root.active.title;
+                    clicked => { root.open-app(root.active.id); }
+                }
+                // Keep gaps between moving cards from activating the keyboard targets.
+                TouchArea { enabled: root.count > 0; scroll-event(e) => { return root.scroll(e.delta-y); } }
+                for entry[i] in Catalog.entries: Rectangle {
+                    visible: root.matches(i);
+                    property <Entry> item: root.app(i);
+                    property <int> distance: root.before(i) - root.index;
+                    property <bool> selected: distance == 0;
+                    property <length> inset: parent.width * (selected ? 0.055 : root.compact ? 0.09 :
+                        min(0.21, 0.11 + pow(abs(distance), 1.75) / 100));
+                    height: reel.stride;
+                    y: (parent.height - self.height) / 2 + self.distance * self.height;
+                    animate y { duration: 220ms; easing: ease-out; }
+                    opacity: clamp(min(self.y + self.height / 2, reel.height - self.y - self.height / 2) / (reel.height * 0.06), 0, 1);
+                    if selected: Text { x: parent.inset - 23px; text: "▶"; color: Palette.text; font-size: 15px; }
+                    track := Rectangle {
+                        x: parent.inset - (pick.has-hover ? 6px : 0px);
+                        width: parent.width - self.x + 8px;
+                        height: parent.height - (parent.selected ? 2px : 6px);
+                        border-radius: 14px;
+                        clip: true;
+                        background: Palette.panel;
+                        property <color> stripe: parent.item.stripe;
+                        property <bool> chosen: parent.selected;
+                        Image {
+                            source: @image-url("../../../../packages/ui/src/sunset.svg");
+                            image-fit: cover; opacity: 0.64;
+                        }
+                        Rectangle {
+                            background: track.chosen ?
+                                @linear-gradient(105deg, Palette.panel.mix(Palette.accent, 0.8), Palette.panel.mix(Palette.accent, 0.67) 48%, Palette.accent.transparentize(0.6)) :
+                                @linear-gradient(100deg, Palette.panel, Palette.panel.transparentize(0.14) 40%, track.stripe.transparentize(0.82));
+                            border-color: track.chosen && preview.focused ? Palette.text : track.chosen ? Palette.accent : Palette.border;
+                            border-width: track.chosen ? 2px : 1px;
+                            border-radius: 14px;
+                        }
+                        Rectangle { x: 0px; width: track.chosen ? 8px : 6px; background: track.stripe; }
+                        badge := Rectangle {
+                            x: 24px; width: root.width > 1200px ? 42px : 34px; height: self.width;
+                            border-radius: self.width / 2;
+                            background: Palette.panel.mix(track.stripe, 0.85);
+                            Image { width: 24px; height: 24px; source: track.parent-item.glyph; colorize: track.stripe; }
+                        }
+                        property <Entry> parent-item: parent.item;
+                        if root.width > 1020px: Image {
+                            width: parent.width * (root.width > 1200px ? 0.26 : 0.20);
+                            x: parent.width * 0.90 - self.width;
+                            source: track.parent-item.art;
+                            height: 100%; opacity: 0.86; image-fit: contain;
+                        }
+                        VerticalLayout {
+                            x: badge.x + badge.width + 12px;
+                            width: track.width - self.x - 68px;
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: track.parent-item.title;
+                                font-weight: track.chosen ? 820 : 700;
+                                font-size: root.compact ? 15px : track.chosen ? clamp(root.width * 0.017, 19px, 31px) : clamp(root.width * 0.0128, 16px, 23px);
+                                color: Palette.text; overflow: elide;
+                            }
+                            Text {
+                                text: track.parent-item.caption;
+                                font-size: clamp(root.width * 0.0094, 12px, 15px);
+                                color: Palette.text; overflow: elide;
+                            }
+                        }
+                        pick := TouchArea {
+                            x: 0px; width: parent.width - 60px;
+                            mouse-cursor: pointer;
+                            clicked => { root.selection = track.parent-item.id; preview.focus(); }
+                            scroll-event(e) => { return root.scroll(e.delta-y); }
+                            double-clicked => { root.open-app(track.parent-item.id); }
+                        }
+                        Rectangle {
+                            width: 36px; height: 36px; border-radius: 18px;
+                            x: parent.width - 60px;
+                            background: Palette.bg.transparentize(0.35);
+                            border-width: track.chosen && open.focused ? 2px : 0px;
+                            border-color: Palette.text;
+                            opacity: arrow.enabled ? 1 : 0.48;
+                            Text { text: "↗"; color: Palette.text; font-size: 20px; horizontal-alignment: center; }
+                            arrow := TouchArea {
+                                scroll-event(e) => { return root.scroll(e.delta-y); }
+                                enabled: root.integrated(track.parent-item.id);
+                                mouse-cursor: pointer;
+                                clicked => { root.open-app(track.parent-item.id); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            visible: root.count > 0;
+            x: root.width * 0.0435;
+            y: root.compact ? catalog.height : 0px;
+            width: (root.compact ? root.width : root.split) - root.width * 0.0615;
+            height: root.body - self.y;
+            property <bool> small: self.height < 490px;
+            VerticalLayout {
+                alignment: center;
+                spacing: parent.small ? 6px : root.gap;
+                VerticalLayout {
+                    spacing: root.height > 748px ? 8px : 4px;
+                    if !root.tight: HorizontalLayout {
+                        spacing: 10px; alignment: start;
+                        Image { width: 20px; height: 20px; source: root.active.glyph; colorize: Palette.accent; }
+                        Text { text: root.active.group.to-uppercase(); color: Palette.accent.mix(Palette.text, 0.4); font-size: 12px; font-weight: 800; letter-spacing: 1.75px; }
+                        Rectangle { height: 1px; width: 64px; background: @linear-gradient(90deg, Palette.accent, transparent); }
+                    }
+                    Text {
+                        text: root.active.title;
+                        font-size: root.compact ? 25px : min(root.height > 748px ? 69px : 44px, root.width * (root.active.title.character-count > 22 ? 0.027 : 0.0365));
+                        font-weight: 820; letter-spacing: -1.6px; color: Palette.text; wrap: word-wrap;
+                    }
+                    if !root.tight: Text {
+                        text: root.active.description;
+                        color: Palette.text; wrap: word-wrap; font-size: root.compact ? 13px : clamp(root.width * 0.0122, 15px, 20px);
+                    }
+                }
+                VerticalLayout {
+                    spacing: 8px;
+                    if !root.tight: Text { text: "App preview"; font-size: 18px; font-weight: 700; color: Palette.text; }
+                    shot := Rectangle {
+                        height: min(self.width * 0.625, root.compact
+                            ? max(46px, root.body - catalog.height - (root.tight ? 106px : 212px))
+                            : min(root.body - 288px, (root.height + 67px) * (root.height > 748px ? 0.44 : 0.40)));
+                        background: Palette.bg;
+                        border-radius: 14px; clip: true;
+                        Image { width: 100%; height: 100%; source: root.loaded-id == root.preview-id ? root.thumbnail : root.active.shot; image-fit: contain; }
+                        Rectangle {
+                            x: parent.width - 46px; y: parent.height - 46px; width: 36px; height: 36px;
+                            border-radius: 10px; background: Palette.panel;
+                            Text { text: "↗"; color: Palette.text; font-size: 20px; horizontal-alignment: center; }
+                        }
+                        enlarge := Action {
+                            width: 100%; height: 100%;
+                            enabled: root.count > 0;
+                            background: transparent;
+                            border-radius: 14px;
+                            border-color: self.focused ? Palette.accent : Palette.text.transparentize(0.72);
+                            border-width: self.focused ? 3px : 1px;
+                            accessible-label: "Enlarge " + root.active.title + " preview";
+                            clicked => { root.zoom = true; close.focus(); }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: start; spacing: 14px;
+                    Action {
+                        height: 48px;
+                        enabled: root.integrated(root.active.id);
+                        primary: true;
+                        label: self.enabled ? "Open " + root.active.title + "   ↗" : "Unavailable in this build";
+                        clicked => { root.open-app(root.active.id); }
+                    }
+                    Action {
+                        height: 48px; width: 48px;
+                        label: root.pinned(root.active.id) ? "★" : "☆";
+                        accessible-label: root.pinned(root.active.id) ? "Remove from favorites" : "Add to favorites";
+                        clicked => {
+                            let restore = root.favorites-only && root.pinned(root.active.id);
+                            let id = root.active.id;
+                            root.favorites = root.pinned(id) ? root.favorites.replace-all("|" + id + "|", "|") : root.favorites + id + "|";
+                            if root.count == 0 { search.focus(); }
+                            else if restore { preview.focus(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Rectangle {
+        y: root.body; height: root.bottom; background: Palette.panel;
+        Rectangle { y: 0px; height: 1px; background: Palette.border; }
+        HorizontalLayout {
+            padding-top: (root.bottom - 24px) / 2;
+            padding-left: root.width * 0.02;
+            alignment: start; spacing: 8px;
+            for hint in root.compact && root.integrated(root.active.id) ? ["↑", "↓", "Browse", "Enter", "Open", "/", "Search"] : root.integrated(root.active.id) ? ["↑", "↓", "←", "→", "Browse", "Enter", "Open", "Double-click an app to open", "/", "Search"] : ["↑", "↓", "←", "→", "Browse", "/", "Search"]: Rectangle {
+                property <bool> keycap: hint.character-count == 1 || hint == "Enter";
+                height: 24px; width: legend.preferred-width + (keycap ? 16px : 24px);
+                background: keycap ? Palette.bg : transparent;
+                border-radius: 6px; border-width: keycap ? 1px : 0px; border-color: Palette.border;
+                legend := Text { x: parent.keycap ? 8px : 0px; text: hint; color: parent.keycap ? Palette.text : Palette.muted; font-size: 13px; }
+            }
+        }
+    }
+    Rectangle {
+        visible: root.zoom;
+        background: Palette.bg.transparentize(0.08);
+        Image { width: parent.width * 0.9; height: parent.height * 0.84; source: root.loaded-id == root.preview-id ? root.thumbnail : root.active.shot; image-fit: contain; }
+        Text { y: 12px; x: parent.width * 0.05; text: root.active.title + "    ·    Esc to close"; color: Palette.text; }
+        TouchArea { clicked => { root.dismiss(); } }
+        FocusScope {
+            key-pressed(event) => {
+                if event.text == Key.Escape { root.dismiss(); }
+                return accept;
+            }
+            close := Action {
+                enabled: root.zoom;
+                x: parent.width - 88px; y: 4px; width: 76px;
+                label: "Close";
+                clicked => { root.dismiss(); }
+            }
+        }
+    }
+}

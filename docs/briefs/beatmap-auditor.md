@@ -26,3 +26,17 @@ Inspect indexed .osu locations in Toolbox or standalone without game writes, sco
 - [x] Nine browser cases passed across both production frontends with synthetic IPC. Coverage includes 17 affected difficulties, grouped recheck, filters, selection across views, keyboard focus after navigation, storage failure, retry, cancellation and compact evidence.
 - **Checked** Both Vite builds, Svelte diagnostics, public UI reuse, affected-test mapping, storage identity, audit and shared catalog tests. Toolbox emitted a large chunk warning.
 - **Unverified** Tauri compilation and native webviews, combined supported Realm and stable fixture, large-library timing, full verification and launcher baselines. See [host checks](../new-program.md#4-verify-both-entry-points).
+
+## Slint migration
+
+User approved the released Toolbox layout for Toolbox and standalone and waived the A/B/C pause. Preserve newer behavior, accessibility and offline use. The beatmap-auditor workstream owns the module. Parent owns the host, verification and sign-off.
+
+- Reuse Profile audit, folder grants and the shared native controls.
+- Scan approved copies, cancel and recheck missing files. Check cancellation, restart and failure recovery.
+- [Workflow evidence](../slint-workflows.md) and [integration status, revisions and reviews](../slint-port.md). Native parity is pending.
+
+### Compiled evidence
+
+- Run hosts15, ff44def, Toolbox and standalone, WGPU and software. The callback checks passed with temporary data. Reject excess search terms, scan two approved temporary maps, verify missing audio and recheck after repair.
+- Next release comparison against v0.10.1, a1b3b61. Check two copies with missing audio, cancel a recheck and verify the last complete evidence survives.
+- List and Cards preferences landed in 6d9941a. Verify independent host preferences.

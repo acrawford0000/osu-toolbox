@@ -1,0 +1,249 @@
+import { CheckBox, ComboBox, Slider, SpinBox, LineEdit } from "std-widgets.slint";
+import { Action, Copy, Note, Palette } from "controls.slint";
+
+export global MetricsState {
+    in property <string> render-api: "Software";
+    in property <bool> replay-raster;
+    in-out property <int> corner;
+    in-out property <int> size: 1;
+    in-out property <int> refresh: 1;
+    in-out property <int> duration-index: 1;
+    in-out property <bool> automatic: true;
+    in-out property <string> hex: "#ffffff";
+    in property <color> foreground: white;
+    in property <color> backdrop: black;
+    in property <bool> invalid;
+    callback tint(string);
+
+    in-out property <bool> fps: true;
+    in-out property <bool> pacing: true;
+    in-out property <bool> paint: true;
+    in-out property <bool> latency;
+    in-out property <bool> pixels;
+    in-out property <bool> host;
+    in-out property <bool> cpu;
+    in-out property <bool> commit;
+    out property <int> count: (fps ? 1 : 0) + (pacing ? 1 : 0) + (paint ? 1 : 0)
+        + (latency ? 1 : 0) + (pixels ? 1 : 0) + (host ? 1 : 0) + (cpu ? 1 : 0) + (commit ? 1 : 0);
+    public function preset(all: bool) {
+        fps = true; pacing = true; paint = true;
+        latency = all; pixels = all; host = all; cpu = all; commit = all;
+    }
+    in property <[string]> lines;
+    in property <int> remaining;
+    in property <int> samples;
+    in property <string> summary;
+    in property <string> point;
+    in property <string> status;
+    in property <string> storage-status;
+    in-out property <int> selected: 1;
+    callback tick(bool);
+    callback record();
+    callback inspect(int);
+    in-out property <int> metric;
+    in property <[float]> trend;
+    in property <string> range-label;
+    callback plot(int);
+    changed metric => { self.plot(self.metric); }
+    callback clear();
+    callback copy-profile();
+}
+
+component Toggle inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in-out property <bool> checked <=> toggle.checked;
+    height: 26px;
+    forward-focus: toggle;
+    out property <bool> focused: toggle.has-focus;
+    toggle := CheckBox {
+        width: 100%; height: 100%;
+        accessible-label: root.text;
+        enabled: root.enabled;
+        opacity: 0;
+    }
+    Rectangle {
+        width: 18px; height: 18px; x: 0px; y: 4px;
+        border-radius: 4px; border-width: toggle.has-focus ? 2px : 1px;
+        border-color: toggle.has-focus ? Palette.text : Palette.accent;
+        background: root.checked ? Palette.accent : Palette.field;
+        if root.checked: Path {
+            viewbox-width: 18; viewbox-height: 18;
+            stroke: Palette.onAccent; stroke-width: 2px;
+            commands: "M4 9L8 13L14 5";
+        }
+    }
+    Copy { x: 26px; width: parent.width - 26px; vertical-alignment: center; text: root.text; }
+}
+
+component MetricCheck inherits Toggle {
+    enabled: !self.checked || MetricsState.count > 1;
+}
+
+component Choice inherits HorizontalLayout {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <[string]> options;
+    in-out property <int> index <=> picker.current-index;
+    height: 34px;
+    spacing: 8px;
+    Copy { text: root.label; vertical-alignment: center; }
+    picker := ComboBox { enabled: root.enabled; accessible-label: root.label; model: root.options; width: 142px; }
+}
+
+export component MetricsOptions inherits VerticalLayout {
+    in-out property <bool> shown;
+    callback reveal(length, length);
+    private property <bool> expanded;
+    spacing: 8px;
+    Toggle { text: "Show performance overlay"; checked <=> root.shown;
+        changed focused => { if self.focused { root.reveal(self.y, self.height); } }
+    }
+    Note { text: "Press F9 in Replay Viewer to toggle live stats during playback."; }
+    Action {
+        label: root.expanded ? "Hide overlay options" : "Customize overlay";
+        changed focused => { if self.focused { root.reveal(self.y, self.height); } }
+        clicked => { root.expanded = !root.expanded; }
+    }
+    if root.expanded: VerticalLayout {
+        spacing: 6px;
+        Copy { text: "Visible metrics"; font-weight: 600; }
+        HorizontalLayout {
+            spacing: 8px;
+            Action { label: "Compact"; clicked => { MetricsState.preset(false); } }
+            Action { label: "Detailed"; clicked => { MetricsState.preset(true); } }
+        }
+        MetricCheck { text: "Rendered frames per second"; checked <=> MetricsState.fps; }
+        MetricCheck { text: "Frame p95, p99 and stutters"; checked <=> MetricsState.pacing; }
+        MetricCheck { text: "Draw time · p95"; checked <=> MetricsState.paint; }
+        MetricCheck { text: "Timer delay · p95"; checked <=> MetricsState.latency; }
+        MetricCheck { text: "Window resolution"; checked <=> MetricsState.pixels; }
+        MetricCheck { text: "Host resident memory"; checked <=> MetricsState.host; }
+        MetricCheck { text: "Host CPU · one core = 100%"; checked <=> MetricsState.cpu; }
+        MetricCheck { text: "Host private commit · Windows"; checked <=> MetricsState.commit; }
+        Choice { label: "Corner"; options: ["Bottom right", "Bottom left", "Top right", "Top left"]; index <=> MetricsState.corner; }
+        Choice { label: "Text size"; options: ["11 px", "13 px", "16 px", "20 px"]; index <=> MetricsState.size; }
+        Choice { label: "Refresh every"; options: ["500 ms", "1000 ms", "2000 ms"]; index <=> MetricsState.refresh; }
+        Toggle { text: "Automatic high contrast"; checked <=> MetricsState.automatic; }
+        if !MetricsState.automatic: HorizontalLayout {
+            spacing: 8px;
+            Copy { text: "Overlay text"; vertical-alignment: center; }
+            LineEdit {
+                accessible-label: "Overlay text"; text <=> MetricsState.hex;
+                edited(value) => { MetricsState.tint(value); }
+            }
+        }
+        if !MetricsState.automatic && MetricsState.invalid: Note { text: "Enter a hex color like #ffffff."; }
+        Note { text: "FPS counts window renders, including overlay updates. Frame gaps include idle time. Stutters count gaps over 50 ms per interval. The p95 and p99 values cover 95% and 99% of readings. Draw time excludes GPU completion. Timer delay measures late UI callbacks. A dash means no reading."; }
+    }
+    if MetricsState.storage-status != "": Note { text: MetricsState.storage-status; color: Palette.error; }
+    Copy { text: "Performance profiler"; font-weight: 600; }
+    Choice {
+        label: "Duration"; options: ["10 seconds", "30 seconds", "60 seconds", "120 seconds"];
+        index <=> MetricsState.duration-index; enabled: MetricsState.remaining == 0;
+    }
+    Action {
+        label: MetricsState.remaining > 0 ? "Stop recording · \{MetricsState.remaining} s" : "Start recording";
+        primary: MetricsState.remaining > 0;
+        changed focused => { if self.focused { root.reveal(self.y, self.height); } }
+        clicked => { MetricsState.record(); }
+    }
+    Note { text: "Record here, use any app in this window, then return to inspect one-second samples. Only the latest capture stays in memory. No audio, images, names or paths are recorded."; }
+    if MetricsState.samples > 0 && MetricsState.remaining == 0: VerticalLayout {
+        spacing: 8px;
+        Copy { text: "Last capture · \{MetricsState.samples} " + (MetricsState.samples == 1 ? "sample" : "samples"); font-weight: 600; }
+        HorizontalLayout {
+            spacing: 6px;
+            Action { label: "Copy profile"; clicked => { MetricsState.copy-profile(); } }
+            Action { label: "Clear profile"; clicked => { MetricsState.clear(); } }
+        }
+        if MetricsState.status != "": Note { text: MetricsState.status; }
+        Note { text: MetricsState.summary; }
+        if MetricsState.samples > 1: VerticalLayout {
+            spacing: 4px;
+            Choice {
+                label: "Profile metric";
+                options: ["Longest gap", "Slowest draw", "Timer delay", "Host RAM", "Host CPU", "Commit", "FPS", "Frame p95", "Frame p99", "Stutters >50 ms"];
+                index <=> MetricsState.metric;
+            }
+            Note { text: MetricsState.range-label; }
+            Rectangle {
+                height: 48px;
+                background: Palette.field;
+                for n[i] in MetricsState.trend: Rectangle {
+                    width: parent.width / max(1, MetricsState.samples);
+                    x: i * self.width;
+                    height: n < 0 ? 0px : max(3px, n * parent.height);
+                    y: parent.height - self.height;
+                    background: i + 1 == MetricsState.selected ? Palette.accent : Palette.muted;
+                    border-width: 0.5px;
+                    border-color: Palette.field;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        MetricsState.inspect(clamp(1 + floor(self.mouse-x / self.width * MetricsState.samples), 1, MetricsState.samples));
+                    }
+                }
+            }
+        }
+        if MetricsState.samples > 1: HorizontalLayout {
+            spacing: 8px;
+            height: 34px;
+            Slider {
+                accessible-label: "Profile sample";
+                minimum: 1; maximum: MetricsState.samples; step: 1;
+                private property <int> sample-index: MetricsState.selected;
+                value: self.sample-index;
+                changed sample-index => { self.value = self.sample-index; }
+                changed(v) => { MetricsState.inspect(round(v)); }
+            }
+            SpinBox {
+                accessible-label: "Sample number";
+                width: 94px;
+                minimum: 1; maximum: MetricsState.samples;
+                value <=> MetricsState.selected;
+                edited(v) => { MetricsState.inspect(v); }
+            }
+        }
+        Note { text: MetricsState.point; color: Palette.text; }
+    }
+}
+
+// Mounted for the window lifetime, including when Settings is closed.
+export component MetricsOverlay inherits Rectangle {
+    in property <bool> replay-visible;
+    in property <length> bottom-inset;
+    width: 100%; height: 100%;
+    in property <bool> shown;
+    private property <bool> active: shown || MetricsState.remaining > 0;
+    changed active => { MetricsState.tick(self.active); }
+    Timer { interval: 250ms; running: root.active; triggered => { MetricsState.tick(true); } }
+    if root.active: Rectangle {
+        border-radius: 8px;
+        background: MetricsState.automatic ? #000 : MetricsState.backdrop;
+        width: min(parent.width * 0.95, label.preferred-width + 20px);
+        height: label.preferred-height + 12px - (MetricsState.remaining > 0 ? 0px : label.font-size * 1.15);
+        x: mod(MetricsState.corner, 2) == 1 ? 8px : parent.width - self.width - 8px;
+        y: MetricsState.corner >= 2 ? 8px : max(8px, parent.height - self.height - 8px - root.bottom-inset);
+        label := Text {
+            x: 10px; y: 6px;
+            width: parent.width - 20px;
+            font-family: "Consolas";
+            font-size: [11px, 13px, 16px, 20px][MetricsState.size];
+            color: MetricsState.automatic ? #fff : MetricsState.foreground;
+            overflow: elide;
+            text: (root.replay-visible && MetricsState.replay-raster ? "Replay · CPU" : MetricsState.render-api)
+                + "\n" + (MetricsState.lines.length == 0 ? "Collecting…\n" : (
+                (MetricsState.fps ? MetricsState.lines[0] + "\n" : "")
+                + (MetricsState.pacing ? MetricsState.lines[1] + "\n" : "")
+                + (MetricsState.paint ? MetricsState.lines[2] + "\n" : "")
+                + (MetricsState.latency ? MetricsState.lines[3] + "\n" : "")
+                + (MetricsState.pixels ? MetricsState.lines[4] + "\n" : "")
+                + (MetricsState.host ? MetricsState.lines[5] + "\n" : "")
+                + (MetricsState.cpu ? MetricsState.lines[6] + "\n" : "")
+                + (MetricsState.commit ? MetricsState.lines[7] + "\n" : "")))
+                + (MetricsState.remaining > 0 ? "Recording · \{MetricsState.remaining} s" : "");
+        }
+    }
+}

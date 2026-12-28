@@ -1,3 +1,4 @@
+import { sharedAvailable } from './gpu.ts';
 import type { Skin, SkinFiles, InstalledSkin } from './model.ts';
 import { assetName, isSkinSidecar, object, readLazer, readLegacy, string } from './skin-layout.ts';
 import { base64Bytes, decodeSkinSound, isPreviewSample } from './skin-sounds.ts';
@@ -232,6 +233,15 @@ export async function parseSkin(
     base && base in baseColors ? baseColors[base as keyof typeof baseColors] : undefined;
   const skin: Skin = {
     name,
+    ...(sharedAvailable
+      ? {
+          rendererFiles: Object.fromEntries(
+            entries.filter(([key]) =>
+              /\.(?:png|jpe?g|webp)$|^(?:skin\.ini|skininfo\.json)$/.test(key),
+            ),
+          ),
+        }
+      : {}),
     client: validMetadata ? 'lazer' : 'stable',
     sceneFiles: Object.fromEntries(
       entries.filter(([file]) => /^(songselect|results|skininfo)\.json$/i.test(file)),

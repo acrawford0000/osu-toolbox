@@ -1,0 +1,6 @@
+interface:
+  display_name: "Native wgpu Performance"
+  short_description: "Profile Rust replay rendering and Vulkan frame pacing"
+  default_prompt: "Use $wgpu-performance to profile the linked replay renderer and validate one measured improvement."
+policy:
+  allow_implicit_invocation: false

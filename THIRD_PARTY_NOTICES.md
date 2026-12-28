@@ -1,5 +1,7 @@
 # Third-party notices
 
+- The native desktop preview is made with [Slint 1.19.1](https://slint.dev/). The locally modified [FemtoVG renderer](third-party/i-slint-renderer-femtovg/TOOLBOX.md) includes the [upstream licenses](third-party/i-slint-renderer-femtovg/LICENSES/). Its Inter typeface uses the [SIL Open Font License](packages/ui/native/Inter-LICENSE.txt).
+
 - Lyrics to Storyboard Generator bundles [fflate 0.8.2](https://github.com/101arrowz/fflate) under the [MIT license](licenses/fflate-0.8.2-MIT.txt). Native export validates images with [png 0.18.1](licenses/png-0.18.1-MIT.txt).
 
 - Replay Viewer and Skin Studio bundle [country-flag-icons 1.6.20](https://github.com/catamphetamine/country-flag-icons) under the [MIT license](licenses/country-flag-icons-1.6.20-MIT.txt).

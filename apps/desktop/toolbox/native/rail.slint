@@ -1,0 +1,327 @@
+import { MusicBar, MusicState } from "../../../../packages/ui/native/music.slint";
+import { ScrollView, ComboBox } from "std-widgets.slint";
+import { Palette, Action, Copy } from "../../../../packages/ui/native/controls.slint";
+import { ThemePicker } from "../../../../packages/ui/native/theme.slint";
+import { Catalog } from "catalog.slint";
+import { Draft } from "../../../../modules/lyric-storyboard/native/editor.slint";
+import { ChartState as Chart } from "../../../../modules/chart/native/view.slint";
+import { MapsetVerifierState as Verifier } from "../../../../modules/mapset-verifier/native/view.slint";
+import { CollectionManagerState as Copies } from "../../../../modules/collection-manager/native/view.slint";
+import { PlaystyleAnalyzerState as Analysis } from "../../../../modules/playstyle-analyzer/native/view.slint";
+import { MedalBrowserState as Medals } from "../../../../modules/medal-browser/native/view.slint";
+import { ScoreExplorerState as Scores } from "../../../../modules/score-explorer/native/view.slint";
+import { BeatmapExplorerState as Maps } from "../../../../modules/beatmap-explorer/native/view.slint";
+import { ReplayManagerState as Replays } from "../../../../modules/replay-manager/native/view.slint";
+import { ScoreDownloaderState as Downloader } from "../../../../modules/score-downloader/native/view.slint";
+import { SkinStudioState as Skins } from "../../../../modules/skin-studio/native/view.slint";
+
+component Group inherits VerticalLayout {
+    in property <string> label;
+    spacing: 3px;
+    Copy {
+        height: 22px; font-size: 11px; font-weight: 600;
+        letter-spacing: 1.1px; color: Palette.muted;
+        text: "   " + root.label;
+    }
+    @children
+}
+
+component Item inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <string> drawing;
+    in property <string> count;
+    in property <bool> current;
+    in property <bool> enabled: true;
+    callback clicked();
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: current ? label + ", current" : label;
+    accessible-enabled: enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    height: 34px;
+    border-radius: 10px;
+    border-width: keys.has-focus ? 2px : 0px;
+    border-color: Palette.accent;
+    background: current ? Palette.accent.mix(Palette.sidebar, 0.11)
+        : hit.has-hover ? Palette.hover : transparent;
+    opacity: enabled ? (hit.pressed ? 0.8 : 1) : 0.5;
+    private property <color> ink: current ? Palette.accent : Palette.muted;
+    if root.drawing == "": Image {
+        x: 13px; width: 16px; height: 16px;
+        source: root.icon; colorize: root.ink;
+    }
+    if root.drawing != "": Path {
+        x: 14px; y: 10px; width: 14px; height: 14px;
+        stroke: root.ink; stroke-width: 1.35px; commands: root.drawing;
+    }
+    Copy {
+        x: 39px; width: parent.width - 48px - tally.width;
+        text: root.label; font-weight: root.current ? 600 : 500;
+        letter-spacing: -0.3px;
+        color: root.current ? Palette.accent : Palette.text;
+    }
+    tally := Copy {
+        x: parent.width - 12px - self.width;
+        text: root.count; color: root.ink; font-size: 12px;
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " { root.clicked(); return accept; }
+            reject
+        }
+    }
+    hit := TouchArea {
+        enabled: root.enabled; mouse-cursor: pointer;
+        clicked => { keys.focus(); root.clicked(); }
+    }
+}
+
+export component Rail inherits Rectangle {
+    in property <string> route;
+    in property <bool> standalone;
+    in property <bool> settings-open;
+    in property <string> return-route;
+    in property <string> viewer-section: "viewer";
+    callback navigate(string);
+
+    width: 232px;
+    preferred-height: 800px;
+    background: Palette.sidebar;
+    Rectangle { x: parent.width - 1px; width: 1px; background: Palette.border; }
+    private property <bool> global-settings: route == "" || route == "beatmap-auditor"
+        || route == "beatmap-explorer" || route == "medal-browser" || route == "collection-manager"
+        || route == "skin-studio" || route == "replay-viewer";
+    private property <string> history-icon: "M2 2v5h5 M2 7a9 9 0 1 1 0 7 M11 5v6l4 3";
+    private property <string> grid-icon: "M0 0h6v6H0z M10 0h6v6h-6z M0 10h6v6H0z M10 10h6v6h-6z";
+    private property <string> gear-icon: "M8 0h4l1 3 2 1 3-1 2 4-2 2v2l2 2-2 4-3-1-2 1-1 3H8l-1-3-2-1-3 1-2-4 2-2V9L0 7l2-4 3 1 2-1z M7 10a3 3 0 1 0 6 0a3 3 0 1 0-6 0";
+    VerticalLayout {
+        padding: 14px; padding-top: 16px; padding-bottom: 16px;
+        spacing: 10px;
+        HorizontalLayout {
+            height: 52px; padding-left: 4px; spacing: 10px;
+            Rectangle {
+                width: 34px;
+                Image { source: @image-url("../../../../packages/ui/src/mark.svg"); width: 34px; height: 34px; }
+            }
+            Rectangle {
+                if root.route == "": Copy { x: 0; text: "osu! Toolbox"; font-size: 17px; font-weight: 700; }
+                for app in Catalog.entries: Rectangle {
+                    if app.id == root.route: Copy {
+                        width: parent.width; wrap: word-wrap;
+                        font-size: 17px; font-weight: 700; letter-spacing: -0.85px;
+                        text: app.id == "chart" ? app.title : app.id == "lyric-storyboard" ? "osu! Lyric Storyboard" : "osu! " + app.title;
+                    }
+                }
+            }
+        }
+        if !root.standalone && (root.route != "" || root.settings-open): Action {
+            accessible-label: "Back to Toolbox"; border-radius: 10px; height: 32px;
+            Copy { x: 66px; text: "Back to Toolbox"; font-size: 13px; font-weight: 500; }
+            enabled: !Draft.busy && !Draft.confirm;
+            clicked => { root.navigate("home"); }
+            Path {
+                x: 47px; y: 11px; width: 10px; height: 10px;
+                stroke: Palette.text; stroke-width: 1.3px; commands: "M5 0L0 5l5 5M0 5h10";
+            }
+        }
+        if root.route == "replay-viewer" && root.return-route != "": Action {
+            label: root.return-route == "playstyle-analyzer" ? "Back to Analyzer" : "Back to Replay Manager";
+            clicked => { root.navigate("return"); }
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            VerticalLayout {
+                width: parent.visible-width;
+                padding-top: 6px; spacing: 16px;
+                alignment: start;
+                if root.route == "": Group {
+                    label: "WORKSPACE";
+                    Item { label: "Tools"; drawing: root.grid-icon; current: !root.settings-open; clicked => { root.navigate("app"); } }
+                    Item { label: "About"; icon: @image-url("assets/circle-check.svg"); clicked => { root.navigate("about"); } }
+                }
+                if root.route == "replay-viewer": Group {
+                    label: "PLAYBACK";
+                    for name[i] in ["Viewer", "Compare attempts", "Viewer options", "Bookmarks"]: Item {
+                        private property <string> key: ["viewer", "compare", "options", "bookmarks"][i];
+                        label: name;
+                        icon: [@image-url("assets/circle-play.svg"), @image-url("assets/layers.svg"), @image-url("assets/palette.svg"), @image-url("assets/list.svg")][i];
+                        drawing: i == 2 ? root.gear-icon : "";
+                        current: !root.settings-open && root.viewer-section == self.key;
+                        clicked => { root.navigate(self.key); }
+                    }
+                }
+                if root.route == "playstyle-analyzer": Group {
+                    label: "ANALYSIS";
+                    for name[i] in ["Skills", "Aim", "Tablet history"]: Item {
+                        label: name; current: !root.settings-open && Analysis.page == i;
+                        icon: i == 0 ? @image-url("assets/chart-no-axes-combined.svg") : @image-url("assets/crosshair.svg");
+                        drawing: i == 2 ? root.history-icon : "";
+                        clicked => { Analysis.page = i; Analysis.run("filter"); root.navigate("app"); }
+                    }
+                }
+                if root.route == "mapset-verifier": Group {
+                    label: "MAPSET";
+                    for name[i] in ["Findings", "Timeline", "Matrix", "Overview", "Snapshots"]: Item {
+                        private property <int> page: i == 4 ? 5 : i;
+                        label: name; current: !root.settings-open && Verifier.page == self.page;
+                        icon: [@image-url("assets/layers.svg"), @image-url("assets/list.svg"), @image-url("assets/list.svg"), @image-url("assets/chart-line.svg"), @image-url("assets/list.svg")][i];
+                        drawing: i == 4 ? root.history-icon : i == 2 ? root.grid-icon : "";
+                        clicked => { Verifier.run("page", self.page); root.navigate("app"); }
+                    }
+                }
+                if root.route == "mapset-verifier": Group {
+                    label: "REFERENCE";
+                    Item {
+                        label: "Checks & criteria"; icon: @image-url("assets/circle-check.svg");
+                        current: !root.settings-open && Verifier.page == 4;
+                        clicked => { Verifier.run("page", 4); root.navigate("app"); }
+                    }
+                }
+                if root.route == "medal-browser": Group {
+                    label: "CATALOG";
+                    for name[i] in ["All medals", "Earned", "Remaining", "Newly earned"]: Item {
+                        label: name; enabled: i == 0 || Medals.known;
+                        current: !root.settings-open && Medals.status == i;
+                        icon: i == 0 ? @image-url("assets/trophy.svg") : @image-url("assets/circle-check.svg");
+                        drawing: i == 2 ? "M0 8a8 8 0 1 0 16 0a8 8 0 1 0-16 0" : "";
+                        clicked => { Medals.status = i; Medals.filter(); root.navigate("app"); }
+                    }
+                }
+                if root.route == "chart": Group {
+                    label: "WORKSPACE";
+                    for name[i] in ["Players", "Chart"]: Item {
+                        label: name; enabled: !Chart.busy; count: i == 0 ? "\{Chart.count}" : "";
+                        current: !root.settings-open && Chart.chart == (i == 1);
+                        icon: i == 0 ? @image-url("assets/list.svg") : @image-url("assets/chart-line.svg");
+                        clicked => { Chart.chart = i == 1; root.navigate("app"); }
+                    }
+                }
+                if root.route == "collection-manager": Group {
+                    label: "TOOLBOX COPIES";
+                    Item {
+                        label: Copies.name == "" ? "Current copy" : Copies.name;
+                        icon: @image-url("assets/layers.svg"); enabled: !Copies.busy;
+                        current: !root.settings-open && Copies.editing;
+                        clicked => { if !Copies.editing { Copies.send("back"); } root.navigate("app"); }
+                    }
+                    Item {
+                        label: "Local copies"; icon: @image-url("assets/list.svg");
+                        enabled: !Copies.busy && Copies.editing;
+                        clicked => { Copies.send("copies"); root.navigate("app"); }
+                    }
+                    Item {
+                        label: "Backups & restore"; drawing: root.history-icon;
+                        enabled: !Copies.busy && Copies.saved && Copies.editing;
+                        current: !root.settings-open && Copies.mode == "history";
+                        clicked => { Copies.send("history"); root.navigate("app"); }
+                    }
+                }
+                if root.route == "collection-manager": Group {
+                    label: "GAME SOURCES";
+                    Item {
+                        label: "Game collections"; icon: @image-url("assets/list.svg");
+                        enabled: !Copies.busy; current: !root.settings-open && Copies.mode == "game";
+                        clicked => { Copies.send("game"); root.navigate("app"); }
+                    }
+                }
+                if root.route == "replay-manager": Group {
+                    label: "LIBRARY";
+                    for name[i] in Replays.list-names: Item {
+                        label: name; icon: @image-url("assets/layers.svg");
+                        current: !root.settings-open && Replays.library == i;
+                        enabled: !Replays.busy && Replays.editor == "";
+                        clicked => { Replays.library = i; Replays.open-list(i); root.navigate("app"); }
+                    }
+                }
+                if root.route == "beatmap-explorer": Group {
+                    label: "LIBRARY";
+                    for name[i] in Maps.collections: Item {
+                        label: i == 0 ? "All beatmaps" : name;
+                        icon: i == 0 ? @image-url("assets/map.svg") : @image-url("assets/layers.svg");
+                        current: !root.settings-open && Maps.collection == i;
+                        enabled: !Maps.busy;
+                        clicked => {
+                            if Maps.linked { Maps.collection = i; Maps.request("filter", 0); }
+                            root.navigate("app");
+                        }
+                    }
+                }
+                if root.route == "score-explorer": Group {
+                    label: "LIBRARY";
+                    Item {
+                        label: "Explore scores"; icon: @image-url("assets/list.svg");
+                        current: !root.settings-open && Scores.outcome == 0;
+                        count: Scores.loaded ? "\{Scores.total}" : "";
+                        enabled: !Scores.busy;
+                        clicked => {
+                            if Scores.outcome != 0 { Scores.outcome = 0; Scores.refresh(0); }
+                            root.navigate("app");
+                        }
+                    }
+                }
+                if root.route == "score-explorer": Group {
+                    label: "DISCOVER";
+                    for name[i] in ["1× miss chokes", "Full combos", "SS scores", "Combo breaks", Scores.imported ? "With misses" : "Missing PP"]: Item {
+                        label: name; enabled: Scores.loaded && !Scores.busy && !Scores.choosing;
+                        current: !root.settings-open && Scores.outcome == i + 1;
+                        icon: [@image-url("assets/crosshair.svg"), @image-url("assets/trophy.svg"), @image-url("assets/circle-check.svg"), @image-url("assets/chart-line.svg"), @image-url("assets/list.svg")][i];
+                        clicked => { Scores.outcome = i + 1; Scores.refresh(0); root.navigate("app"); }
+                    }
+                }
+                if root.route == "score-downloader": Group {
+                    label: "WORKSPACE";
+                    for name[i] in ["Player scores", "Offline scores"]: Item {
+                        label: name; enabled: i == 0 ? !Downloader.running : !Downloader.busy;
+                        current: !root.settings-open && Downloader.online == (i == 0);
+                        icon: i == 0 ? @image-url("assets/list.svg") : @image-url("assets/download.svg");
+                        clicked => { Downloader.online = i == 0; root.navigate("app"); }
+                    }
+                }
+                if root.route == "skin-studio": Group {
+                    label: "SKIN STUDIO";
+                    Item { label: "Gameplay preview"; icon: @image-url("assets/circle-play.svg"); current: root.viewer-section == "studio" && !root.settings-open; clicked => { root.navigate("studio"); } }
+                    Item {
+                        label: "Skin library"; icon: @image-url("assets/palette.svg");
+                        enabled: !Skins.busy && !Skins.modified && !Skins.reviewing && !Skins.proposing;
+                        current: root.viewer-section != "studio" && !root.settings-open && Skins.library;
+                        clicked => { Skins.library = true; root.navigate("app"); }
+                    }
+                    Item {
+                        label: "Workspace"; drawing: root.grid-icon;
+                        enabled: !Skins.library || (Skins.title != "" && !Skins.busy);
+                        current: root.viewer-section != "studio" && !root.settings-open && !Skins.library;
+                        clicked => { Skins.library = false; root.navigate("app"); }
+                    }
+                }
+                if root.route == "beatmap-auditor" || root.route == "lyric-storyboard" || root.route == "tournament-client": Group {
+                    label: "WORKSPACE";
+                    Item {
+                        label: root.route == "beatmap-auditor" ? "Findings" : root.route == "lyric-storyboard" ? "Storyboard" : "Match";
+                        icon: root.route == "beatmap-auditor" ? @image-url("assets/list.svg") : root.route == "lyric-storyboard" ? @image-url("assets/text-cursor-input.svg") : @image-url("assets/trophy.svg");
+                        current: !root.settings-open;
+                        clicked => { root.navigate("app"); }
+                    }
+                }
+            }
+        }
+        if root.route == "chart": VerticalLayout {
+            spacing: 8px;
+            Copy { text: "Default game mode"; font-weight: 500; }
+            ComboBox {
+                accessible-label: "Default game mode";
+                enabled: !Chart.busy; model: Chart.games; current-index <=> Chart.new-mode;
+            }
+        }
+        if !MusicState.floating && root.height >= (MusicState.expanded ? 710px : 610px): MusicBar {}
+        if !MusicState.floating && root.height < (MusicState.expanded ? 710px : 610px): Action { label: "Audio"; clicked => { root.navigate("audio"); } }
+        Item {
+            label: root.global-settings ? "Global Settings" : root.route == "score-explorer" ? "Library & settings" : "Settings";
+            drawing: root.gear-icon; current: root.settings-open;
+            clicked => { root.navigate("settings"); }
+        }
+        ThemePicker { horizontal-stretch: 1; }
+    }
+}

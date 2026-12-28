@@ -1,0 +1,10 @@
+import { Home } from "home.slint";
+export component HomePreview inherits Window {
+    width: 1440px;
+    height: 833px;
+    forward-focus: home;
+    home := Home {
+        available: ["replay-viewer"];
+        launch(id) => { debug("Launch request", id); }
+    }
+}

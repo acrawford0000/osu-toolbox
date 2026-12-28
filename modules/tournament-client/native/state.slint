@@ -1,0 +1,47 @@
+import { Palette } from "../../../packages/ui/native/controls.slint";
+export global TournamentClientState {
+    callback act(string, int);
+    in-out property <int> theme: Palette.index;
+    changed theme => { act("theme", 0); }
+    in-out property <string> left;
+    in-out property <string> right;
+    in-out property <string> title;
+    in-out property <string> a;
+    in-out property <string> b;
+    in-out property <int> format: 2;
+    in-out property <int> layout;
+    in-out property <bool> started;
+    in-out property <bool> paused;
+    in-out property <bool> final-game;
+    in-out property <bool> swapped;
+    in-out property <bool> ready;
+    in-out property <bool> valid;
+    in-out property <bool> showing;
+    in-out property <int> lp;
+    in-out property <int> rp;
+    in-out property <string> phase;
+    in-out property <string> next;
+    in-out property <string> detail;
+    in-out property <string> prediction;
+    in-out property <string> message;
+    in-out property <string> failure;
+    in-out property <string> confirm;
+    in-out property <string> edit;
+    in-out property <string> first;
+    in-out property <string> second;
+    in-out property <string> correction;
+    in-out property <[string]> history;
+    in-out property <[string]> scores-a;
+    in-out property <[string]> scores-b;
+    in-out property <[string]> winners;
+    in-out property <string> last-a;
+    in-out property <string> last-b;
+    in-out property <string> pool;
+    in-out property <string> paste;
+    in-out property <[string]> slots;
+    in-out property <[string]> saved;
+    in-out property <int> selection;
+    in-out property <bool> exporting;
+    in-out property <bool> managing;
+    out property <string> series: "Best of " + (format * 2 + 1) + " · First to " + (format + 1);
+}

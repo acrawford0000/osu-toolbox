@@ -19,3 +19,17 @@ Edit supplied or original LRC/SRT offline, inspect silent playback, adjust style
 - Both frontend builds and both host Cargo checks passed. Native writer tests exercise path protection, no overwrite, image validation and ZIP contents. Both-host browser tests simulate cancellation, errors and retries for native saves. Independent review exercised both built hosts and checked ZIP CRCs, paths, PNGs and timings. Visual comparison found no material drift from A. Reviewed nine fictional home previews.
 - [Tests](../../tests/lyric-storyboard.spec.ts) cover offline import, keyboard seeking, preview, download, recovery and reopening. Review fixes cover the first visible frame, oversized pastes, keyboard focus during export, interrupted reads and wrapping long cues.
 - See the [app guide](../lyric-storyboard.md) for limits and [backlog](../../TODO.md#planned-apps) for follow-up. Native WebViews, client rendering, release registration and combined verification remain open.
+
+## Slint migration
+
+User approved the released Toolbox layout for Toolbox and standalone and waived the A/B/C pause. Preserve newer behavior, accessibility and offline use. The lyric-storyboard workstream owns the module. Parent owns the host, verification and sign-off.
+
+- Reuse Storyboard writer, file safeguards and the shared native controls.
+- Reopen v1 project, inspect cue sprites and verify cancellation. Check cancellation, restart and failure recovery.
+- [Workflow evidence](../slint-workflows.md) and [integration status, revisions and reviews](../slint-port.md). Native parity is pending.
+
+### Compiled evidence
+
+- Run hosts15, ff44def, Toolbox and standalone, WGPU and software. The callback checks passed with temporary data. Jumps reach 1400 and 3700 ms. ZIP cancellation keeps a playable draft. Invalid input stops playback.
+- Next release comparison against v0.10.1, a1b3b61. Cancel export and retry with the draft intact. Match storyboard.osb references to PNGs under sb/lyrics/ in the ZIP.
+- 21b32f2 adds an editable clock. Verify the last valid position survives malformed input.

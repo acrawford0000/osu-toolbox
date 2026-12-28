@@ -28,3 +28,16 @@
 - [x] Exercise stale import, failed backup, corruption, concurrent writes, an abandoned edit during a delayed lock and hidden update exclusion on fixtures.
 - **Evidence** [Browser cases](../../tests/collection-manager.spec.ts) and [engine cases](../../crates/score-engine/tests/collection_copies.rs). The external collection-manager evidence folder has both hosts’ PNGs and verification notes.
 - **Unverified** Installed app dialogs, actual updater operations, platform webviews, large libraries and real game snapshots. The integration owner runs the full suite.
+
+## Slint migration
+
+User approved the released Toolbox layout for Toolbox and standalone and waived the A/B/C pause. Preserve newer behavior, accessibility and offline use. The collection-manager workstream owns the module. Parent owns the host, verification and sign-off.
+
+- Reuse Collections, catalog, Viewer and the shared native controls.
+- Edit membership, undo and return from Auto. Check cancellation, restart and failure recovery.
+- [Workflow evidence](../slint-workflows.md) and [integration status, revisions and reviews](../slint-port.md). Native parity is pending.
+
+### Compiled evidence
+
+- Run hosts15, ff44def, Toolbox and standalone, WGPU and software. The callback checks passed with temporary data. Adding one hash enables undo. Save version 1, check clean state and reopen the ordered copy.
+- Next release comparison against v0.10.1, a1b3b61. Edit the same copy in two windows. Save one and verify the stale save preserves the other draft without overwriting.

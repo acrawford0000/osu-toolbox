@@ -1,0 +1,324 @@
+import { Action, Panel, Copy, Heading, Note, Palette } from "../../../packages/ui/native/controls.slint";
+import { ScrollView, ComboBox, TextEdit } from "std-widgets.slint";
+
+import { TournamentClientState as S } from "state.slint";
+export { S as TournamentClientState }
+
+component Team inherits VerticalLayout {
+    in property <string> name;
+    in property <int> points;
+    in property <color> tint;
+    in property <float> scale;
+    spacing: 6px * scale;
+    Rectangle { height: 4px * root.scale; background: root.tint; }
+    Copy { text: root.name; font-size: 16px * root.scale; horizontal-alignment: center; font-weight: 600; }
+    Heading { text: root.points; font-size: 32px * root.scale; horizontal-alignment: center; }
+    HorizontalLayout {
+        spacing: 4px;
+        for i in S.format + 1: Rectangle {
+            height: 7px * root.scale; border-radius: self.height / 2;
+            background: i < root.points ? root.tint : Palette.border;
+        }
+    }
+}
+
+component Score inherits Panel {
+    in property <float> scale: 1;
+    VerticalLayout {
+        padding: 14px * root.scale; spacing: 10px * root.scale;
+        HorizontalLayout {
+            spacing: 10px * root.scale; alignment: center;
+            Copy { text: S.phase; font-weight: 600; font-size: 14px * root.scale; color: Palette.accent; }
+            Copy { text: S.next; font-weight: 600; font-size: 14px * root.scale; }
+            Copy { text: S.series; color: Palette.muted; font-size: 14px * root.scale; }
+        }
+        for row in S.layout == 1 ? 2 : 1: HorizontalLayout {
+            spacing: 12px * root.scale;
+            for side in S.layout == 1 ? 1 : 2: Team {
+                name: row + side == 0 ? S.left : S.right;
+                points: row + side == 0 ? S.lp : S.rp;
+                scale: root.scale;
+                tint: (row + side == 0) != S.swapped ? #77c9ff : #ffc15b;
+            }
+        }
+        if S.layout != 2 && S.detail != "": VerticalLayout {
+            spacing: 4px * root.scale;
+            Copy { text: S.detail; horizontal-alignment: center; color: Palette.muted; font-size: 13px * root.scale; }
+            HorizontalLayout {
+                spacing: 12px * root.scale;
+                for score in [S.last-a, S.last-b]: Copy { text: score; color: Palette.muted; horizontal-stretch: 1; horizontal-alignment: center; font-size: 13px * root.scale; }
+            }
+        }
+    }
+}
+
+export component TournamentBoard inherits Window {
+    preferred-width: 1920px; preferred-height: 1080px;
+    no-frame: true; background: Palette.bg; title: "Tournament scoreboard";
+    in property <int> theme;
+    changed theme => { Palette.index = root.theme; }
+    forward-focus: shortcuts;
+    shortcuts := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape && root.full-screen { root.full-screen = false; return accept; }
+            if e.text == Key.F11 || (e.text == Key.Return && e.modifiers.alt) {
+                root.full-screen = !root.full-screen; return accept;
+            }
+            reject
+        }
+    }
+    if !S.started: Heading { text: "Waiting for a match"; font-size: 36px; horizontal-alignment: center; vertical-alignment: center; }
+    if S.started: Score {
+        width: parent.width;
+        scale: min(parent.width / 500px, parent.height / (S.layout == 1 ? 380px : 260px));
+        height: self.preferred-height;
+        y: S.layout == 2 ? 0px : (parent.height - self.height) / 2;
+    }
+}
+
+component Field inherits VerticalLayout {
+    in property <string> caption;
+    in-out property <string> value <=> field.text;
+    in property <bool> enabled: true;
+    forward-focus: field;
+    spacing: 6px; alignment: start;
+    preferred-width: 0px; min-width: 0px; horizontal-stretch: 1;
+    Copy { text: root.caption; font-weight: 600; }
+    Rectangle {
+        height: 36px; horizontal-stretch: 1; border-radius: 8px;
+        background: Palette.field; border-width: field.has-focus ? 2px : 1px;
+        border-color: field.has-focus ? Palette.accent : Palette.muted.transparentize(35%);
+        opacity: root.enabled ? 1 : 0.6;
+        field := TextInput {
+            x: 10px; width: parent.width - 20px; height: parent.height;
+            font-size: 14px; vertical-alignment: center;
+            enabled: root.enabled; accessible-label: root.caption; color: Palette.text;
+            selection-background-color: Palette.accent; selection-foreground-color: Palette.onAccent;
+            edited => { S.act("draft", 0); }
+        }
+    }
+}
+
+component Teams inherits VerticalLayout {
+    padding: 22px; spacing: 16px; alignment: start;
+    init => { left-team.focus(); }
+    Heading { text: "Teams and format"; }
+    HorizontalLayout {
+        spacing: 12px;
+        left-team := Field { caption: "Left team"; value <=> S.left; }
+        Field { caption: "Right team"; value <=> S.right; }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        Action { label: "Manage mappool"; clicked => { S.managing = true; } }
+        Note { text: S.slots.length + " maps · Prepare before starting the series."; }
+    }
+    Copy { text: "Series"; }
+    ComboBox {
+        accessible-label: "Series"; height: 36px;
+        model: ["Best of 1 · First to 1", "Best of 3 · First to 2", "Best of 5 · First to 3", "Best of 7 · First to 4",
+                "Best of 9 · First to 5", "Best of 11 · First to 6", "Best of 13 · First to 7", "Best of 15 · First to 8"];
+        current-index <=> S.format; selected(_) => { S.act("draft", 0); }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        Note { text: "Higher totals win a map. Ties replay without a point."; }
+        Action { label: "Start match"; primary: true; enabled: S.ready; clicked => { S.act("start", 0); } }
+    }
+}
+
+component Pool inherits VerticalLayout {
+    spacing: 12px;
+    HorizontalLayout {
+        Heading { text: "Manage mappool"; horizontal-stretch: 1; }
+        spacing: 8px;
+        Action { label: "New round"; clicked => { S.act("fresh-pool", 0); } }
+        Action { label: "Back to match"; clicked => { S.managing = false; S.message = ""; } }
+    }
+    Field { caption: "Round name"; value <=> S.pool; }
+    HorizontalLayout {
+        spacing: 8px;
+        Action { label: "Save round"; clicked => { S.act("save", 0); } }
+        ComboBox { accessible-label: "Saved rounds"; model: S.saved; current-index <=> S.selection; }
+        Action { label: "Load round"; enabled: S.saved.length > 0; clicked => { S.act("load", S.selection); } }
+        Action { label: "Delete saved"; enabled: S.selection >= 0 && S.saved.length > 0; clicked => { S.act("delete-pool", S.selection); } }
+    }
+    HorizontalLayout {
+        Copy { text: S.slots.length + " / 32 slots"; horizontal-stretch: 1; }
+        Action { label: "Reset picks and bans"; enabled: S.slots.length > 0; clicked => { S.act("reset", 0); } }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Copy { text: "Export"; font-weight: 600; horizontal-stretch: 1; }
+        Action { label: "Player ZIP"; enabled: !S.exporting && S.slots.length > 0; clicked => { S.act("player", 0); } }
+        Action { label: "Charts ZIP"; enabled: !S.exporting && S.slots.length > 0; clicked => { S.act("charts", 0); } }
+    }
+    Note { text: "Choose a folder, then select local .osz mapsets for players or .osu charts without audio. Both ZIPs include Mappool.csv and collection.db."; }
+    Note { text: "Paste links · One slot, difficulty ID or link and optional title per line. Example  NM1 12345 Glass Harbor"; }
+    TextEdit { height: 100px; text <=> S.paste; accessible-label: "Paste links"; }
+    Action { label: "Add maps"; primary: true; enabled: S.paste != ""; clicked => { S.act("add", 0); } }
+    for slot[i] in S.slots: HorizontalLayout {
+        spacing: 6px;
+        Copy { text: slot; horizontal-stretch: 1; }
+        Action { label: "Edit"; clicked => { S.act("edit-slot", i); } }
+        Action { label: "Pick"; clicked => { S.act("pick", i); } }
+        Action { label: "Ban"; clicked => { S.act("ban", i); } }
+        Action { label: "Clear"; clicked => { S.act("clear", i); } }
+        Action { label: "Remove"; clicked => { S.act("remove", i); } }
+    }
+}
+
+component ResultsRow inherits HorizontalLayout {
+    in property <int> entry: -1;
+    spacing: 10px; padding-left: 8px; padding-right: 8px;
+    for col in 4: Copy {
+        preferred-width: 0px; min-width: 0px; horizontal-stretch: col == 0 ? 3 : 2;
+        font-weight: root.entry < 0 ? 600 : 400;
+        text: root.entry < 0 ? ["Map", S.left, S.right, "Winner"][col]
+            : [S.history[root.entry], S.scores-a[root.entry], S.scores-b[root.entry], S.winners[root.entry]][col];
+    }
+    if entry < 0: Copy { width: 96px; text: "Action"; font-weight: 600; }
+    if entry >= 0: Action { width: 96px; label: "Correct"; enabled: !S.paused; clicked => { S.act("correct", root.entry); } }
+}
+
+component Desk inherits VerticalLayout {
+    spacing: 14px;
+    Panel {
+        HorizontalLayout {
+            padding: 10px; spacing: 10px;
+            Copy { text: S.final-game ? "Final" : S.phase; color: Palette.accent; }
+            Heading { text: S.left; horizontal-alignment: right; horizontal-stretch: 1; }
+            Heading { text: S.lp; font-size: 24px; color: Palette.accent; }
+            Rectangle { horizontal-stretch: 1; }
+            Note { text: S.series; }
+            Rectangle { horizontal-stretch: 1; }
+            Heading { text: S.rp; font-size: 24px; color: Palette.accent; }
+            Heading { text: S.right; horizontal-stretch: 1; }
+            Action { label: S.paused ? "Resume" : "Pause"; enabled: !S.final-game; clicked => { S.act("pause", 0); } }
+            Action { label: "Swap sides"; clicked => { S.act("swap", 0); } }
+        }
+    }
+    HorizontalLayout {
+        spacing: 14px;
+        VerticalLayout {
+            preferred-width: 0px; horizontal-stretch: 3;
+            Panel {
+                VerticalLayout {
+                    padding: 20px; spacing: 16px;
+                    Heading { text: S.next; }
+                    Field { caption: "Beatmap (optional)"; value <=> S.title; enabled: !S.paused && !S.final-game; }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        first := Field { caption: S.left + " total"; value <=> S.a; enabled: !S.paused && !S.final-game; }
+                        Field { caption: S.right + " total"; value <=> S.b; enabled: !S.paused && !S.final-game; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Note { text: S.prediction; horizontal-stretch: 1; }
+                        if !S.final-game: Action { label: "Record result"; primary: true; enabled: S.valid; clicked => { S.act("record", 0); if !S.final-game { first.focus(); } } }
+                    }
+                }
+            }
+            Rectangle { vertical-stretch: 1; }
+        }
+        Panel {
+            preferred-width: 0px; horizontal-stretch: 2;
+            VerticalLayout {
+                padding: 14px; spacing: 10px;
+                HorizontalLayout {
+                    Heading { text: "Scoreboard"; horizontal-stretch: 1; }
+                    if S.showing: Note { text: "Connected"; color: Palette.accent; }
+                }
+                Score {}
+                Copy { text: "Layout"; }
+                ComboBox { accessible-label: "Layout"; height: 36px; model: ["Horizontal", "Stacked", "Score strip"]; current-index <=> S.layout; selected(_) => { S.act("layout", 0); } }
+            }
+        }
+    }
+    Panel {
+        VerticalLayout {
+            padding: 16px; spacing: 10px;
+            HorizontalLayout {
+                Heading { text: "Results"; horizontal-stretch: 1; }
+                spacing: 8px;
+                Action { label: "Manage mappool"; clicked => { S.managing = true; } }
+                if S.history.length > 0: Action { label: "Export CSV"; enabled: !S.exporting; clicked => { S.act("results", 0); } }
+                Action { label: "Undo last"; enabled: !S.paused && S.history.length > 0; clicked => { S.act("undo", 0); } }
+            }
+            if S.history.length == 0: Note { text: "Record the first map to see results here."; }
+            if S.history.length > 0: Note { text: S.left + " " + S.lp + " – " + S.rp + " " + S.right; }
+            if S.history.length > 0: ResultsRow { height: 28px; }
+            for result[i] in S.history: VerticalLayout {
+                spacing: 7px;
+                Rectangle { height: 1px; background: Palette.border; }
+                ResultsRow { entry: i; height: 34px; }
+            }
+        }
+    }
+    init => { first.focus(); }
+}
+
+export component TournamentClientView inherits Rectangle {
+    background: Palette.bg;
+    FocusScope {
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape {
+                if S.edit != "" || S.confirm != "" { S.act("cancel", 0); return accept; }
+                if S.managing { S.managing = false; S.message = ""; return accept; }
+            }
+            if e.modifiers.control && e.text == Key.Return && S.valid && S.edit == "" && S.confirm == "" && !S.managing {
+                S.act("record", 0); return accept;
+            }
+            reject
+        }
+        ScrollView {
+            content-width: max(self.visible-width, 640px);
+            VerticalLayout {
+                padding: 20px; spacing: 14px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Heading { text: "Match"; font-size: 28px; horizontal-stretch: 1; }
+                    if S.started && !S.managing && S.edit == "" && S.confirm == "": Action { label: "Edit teams"; clicked => { S.act("rename", 0); } }
+                    if S.started && !S.managing && S.edit == "" && S.confirm == "": Action { label: "New match"; clicked => { S.act("new", 0); } }
+                    if S.started: Action { label: S.showing ? "Close scoreboard" : "Open scoreboard"; clicked => { S.act("board", 0); } }
+                }
+                if S.failure != "" && S.edit == "" && S.confirm == "": HorizontalLayout {
+                    spacing: 8px;
+                    Note { text: S.failure; color: Palette.error; }
+                    Action { label: "Retry save"; clicked => { S.act("retry", 0); } }
+                    Action { label: "Reload"; clicked => { S.act("reload", 0); } }
+                    Action { label: "Keep mine"; clicked => { S.act("replace", 0); } }
+                }
+                if S.exporting: Note { text: "Export in progress…"; color: Palette.accent; }
+                if S.message != "": Note { text: S.message; color: Palette.accent; }
+                if S.confirm != "": HorizontalLayout {
+                    spacing: 10px;
+                    Note { text: S.confirm; horizontal-stretch: 1; }
+                    Action { init => { self.focus(); } label: "Cancel"; clicked => { S.act("cancel", 0); } }
+                    Action { label: S.confirm == "Clear this match and its results?" ? "Clear match" : "Confirm"; primary: true; clicked => { S.act("confirm", 0); } }
+                }
+                if S.edit != "": Panel {
+                    VerticalLayout {
+                        padding: 18px; spacing: 12px;
+                        Heading { text: S.edit; }
+                        if S.edit != "Edit teams": Field { caption: S.edit == "Edit slot" ? "Title" : "Beatmap"; value <=> S.correction; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Field { init => { self.focus(); } caption: S.edit == "Edit slot" ? "Slot" : S.edit == "Edit teams" ? "Left team" : S.left + " total"; value <=> S.first; }
+                            Field { caption: S.edit == "Edit slot" ? "Beatmap ID or link" : S.edit == "Edit teams" ? "Right team" : S.right + " total"; value <=> S.second; }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Action { label: "Cancel"; clicked => { S.act("cancel", 0); } }
+                            Action { label: S.edit == "Correct result" ? "Save correction" : "Save changes"; primary: true; clicked => { S.act("apply", 0); } }
+                        }
+                    }
+                }
+                if S.confirm == "" && S.edit == "" && S.managing: Panel { Pool { padding: 20px; } }
+                if S.confirm == "" && S.edit == "" && !S.managing && !S.started: Panel { Teams {} }
+                if S.confirm == "" && S.edit == "" && !S.managing && S.started: Desk {}
+                Rectangle { vertical-stretch: 1; }
+            }
+        }
+    }
+}

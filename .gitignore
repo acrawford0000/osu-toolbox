@@ -21,3 +21,6 @@ __pycache__/
 *.pyc
 .idea/
 .vscode/
+
+# Optional upstream WebGPU skill, installed locally only.
+/.agents/skills/webgpu/

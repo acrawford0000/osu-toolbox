@@ -1,16 +1,53 @@
 import { spriteFragment, spriteVertex, trackFragment, trackVertex } from './gpu-shaders.ts';
 
-export type ReplayAcceleration = 'auto' | 'canvas';
+declare const __REPLAY_WASM__: boolean;
+export const sharedAvailable = typeof __REPLAY_WASM__ !== 'undefined' && __REPLAY_WASM__;
+export type ReplayAcceleration = 'auto' | 'canvas' | 'webgpu' | 'shared-gl' | 'legacy';
+export function accelerationChoice(v: string): ReplayAcceleration {
+  return v === 'canvas' ||
+    (sharedAvailable && (v === 'webgpu' || v === 'shared-gl' || v === 'legacy'))
+    ? v
+    : 'auto';
+}
+let playfield: 'loading' | 'webgpu' | 'webgl2' | 'fallback' = 'loading';
+export function sharedStatus(value: typeof playfield) {
+  playfield = value;
+}
+export function automaticRenderer() {
+  return preference === 'auto';
+}
+export function sharedPreference() {
+  if (!sharedAvailable) return;
+  if (preference === 'auto' || preference === 'webgpu') return 'webgpu';
+  if (preference === 'shared-gl') return 'webgl2';
+}
 type Status = 'idle' | 'webgl2' | 'unavailable' | 'software' | 'lost';
 let preference: ReplayAcceleration = 'auto';
 let status: Status = 'idle';
 const counts = { tints: 0, lights: 0, tracks: 0, fallbacks: 0 };
 let generation = 0;
+let renderer: 'WebGPU' | 'WebGL 2' | 'Canvas 2D' = 'Canvas 2D';
+
+export function recordRenderer(canvas: HTMLCanvasElement, name: typeof renderer) {
+  renderer = name;
+  // Workers send stats along with the bitmap. Publish only after the visible canvas accepts it.
+  if (canvas.dataset && canvas.dataset.renderer !== name) canvas.dataset.renderer = name;
+}
+
+export function paintedRenderer(shared: boolean): typeof renderer {
+  return shared ? (playfield === 'webgpu' ? 'WebGPU' : 'WebGL 2') : 'Canvas 2D';
+}
 
 /** Counts newly prepared layers across all panels in this WebView. A cache
  * hit needs only drawImage and does not submit another shader pass. */
 export function replayAcceleration() {
-  return { preference, status: preference === 'canvas' ? ('canvas' as const) : status, ...counts };
+  return {
+    preference,
+    renderer,
+    shared: sharedPreference() ? playfield : undefined,
+    status: preference === 'canvas' ? ('canvas' as const) : status,
+    ...counts,
+  };
 }
 
 export function graphicsGeneration() {
@@ -19,7 +56,8 @@ export function graphicsGeneration() {
 
 export function setReplayAcceleration(value: ReplayAcceleration) {
   if (preference === value) return;
-  preference = value;
+  preference = accelerationChoice(value);
+  playfield = 'loading';
   generation++;
 }
 
@@ -259,7 +297,7 @@ function prepare(
   draw: (device: Device) => void,
   scratchSize?: number,
 ) {
-  if (preference === 'canvas') return;
+  if (preference === 'canvas' || preference === 'webgpu' || preference === 'shared-gl') return;
   counts.fallbacks++;
   try {
     const active = acquire();

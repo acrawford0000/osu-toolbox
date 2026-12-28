@@ -1,0 +1,72 @@
+[package]
+default-run = "toolbox-slint"
+name = "toolbox-slint"
+version = "0.10.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.toolbox]
+layer = "desktop"
+
+[dependencies]
+i-slint-renderer-femtovg = { version = "=1.19.1", features = ["unstable-wgpu-30"] }
+replay-renderer = { path = "../../crates/replay-renderer" }
+sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }
+same-file = "1"
+replay-audio = { path = "../../crates/replay-audio" }
+base64 = "0.22"
+osu-api = { path = "../../crates/osu-api" }
+osu-lazer = { path = "../../crates/osu-lazer" }
+zeroize = "1"
+osu-track = { path = "../../crates/osu-track" }
+osu-scores = { path = "../../crates/osu-scores" }
+chart-data = { path = "../../crates/chart-data" }
+verifier-core = { path = "../../crates/verifier-core" }
+osu-media = { path = "../../crates/osu-media" }
+arboard = { version = "3.7", default-features = false }
+opener = "0.9"
+osekai = { path = "../../crates/osekai" }
+tokio = { version = "1", features = ["rt", "time", "net"] }
+toolbox-storage = { path = "../../crates/toolbox-storage" }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "backend-winit", "unstable-winit-030", "renderer-femtovg-wgpu", "unstable-wgpu-30", "renderer-software", "accessibility", "compat-1-2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.10"
+time = { version = "0.3", features = ["parsing","macros"] }
+md5 = "0.8"
+image = { version = "0.25", default-features = false, features = ["webp","png","jpeg"] }
+osu-replay = { path = "../../crates/osu-replay" }
+
+score-engine = { path = "../../crates/score-engine" }
+tiny-skia = { version = "=0.12.0", default-features = false, features = ["std"] }
+resvg = { version = "=0.49.0", default-features = false, features = ["text","memmap-fonts"] }
+rfd = "0.18"
+tempfile = "3"
+
+png = "0.18.1"
+chrono = "0.4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+
+[build-dependencies]
+slint-build = "=1.19.1"
+
+# Slint generates vtable macros with allow(unsafe_code). Keep handwritten modules forbidden.
+[lints.rust]
+unsafe_code = "deny"
+unexpected_cfgs = "warn"
+missing_docs = "warn"
+
+[lints.clippy]
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+missing_errors_doc = "warn"
+unwrap_used = "warn"
+
+[lints.cargo]
+unused_dependencies = "deny"

@@ -18,3 +18,16 @@ Workflow and component reviews identified AppShell, rail, SearchPicker, Select, 
 - Implemented both hosts, local score worker and replay adapter, plus dated tablet history. Review fixes include opposing direction agreement, native cancellation isolated from playback, excluding legacy lazer imports from device attribution, per-player drafts, failed-save recovery and keyboard focus restoration.
 - Both production web builds and native checks passed. Targeted Rust tests passed for tablet projection, shared storage, suite and tag adoption. Both-host synthetic browser tests cover keyboard navigation, launcher return, cancellation, correction, ranking and sparse results. Svelte diagnostics, UI and backend checks passed. Reviewed all nine home previews. The visual reviewer confirmed B in both hosts and C as an alternate.
 - Integration owns cross-app snapshots, full verification and release. Native WebView end-to-end operation, performance on large collections and the value of hardware trials remain unverified. Keep updater signing and distribution disabled until registered.
+
+## Slint migration
+
+User approved the released Toolbox layout for Toolbox and standalone and waived the A/B/C pause. Preserve newer behavior, accessibility and offline use. The playstyle-analyzer workstream owns the module. Parent owns the host, verification and sign-off.
+
+- Reuse History, replay analysis and the shared native controls.
+- Compare periods and review source plays. Check cancellation, restart and failure recovery.
+- [Workflow evidence](../slint-workflows.md) and [integration status, revisions and reviews](../slint-port.md). Native parity is pending.
+
+### Compiled evidence
+
+- Run hosts15, ff44def, Toolbox and standalone, WGPU and software. The callback checks passed with temporary data. Demo shows 72 plays and Precision has details.
+- Next release comparison against v0.10.1, a1b3b61. Compare All history with Local best using retries and two revisions. Check one best play per revision and inspect its evidence.

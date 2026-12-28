@@ -1,6 +1,6 @@
 # Performance overlay and profiler
 
-Open **Global Settings → Performance**. The overlay starts off. **Customize overlay** has Compact and Detailed presets, individual metric checkboxes, four corners, four font sizes, a 0.5, 1 or 2 second refresh and optional text color. Custom text uses the higher contrast black or white background. The overlay ignores clicks. Canvas recordings exclude it. A desktop screen capture can include it.
+Open **Global Settings → Performance**. The overlay starts off. Replay views show the active playfield renderer alongside draws per second in both presets. A mixed grid lists each renderer and how many tiles use it. The label follows the last displayed frame, including paused views and fallback after a device loss. The per-window profiler samples also include it. **Customize overlay** has Compact and Detailed presets, individual metric checkboxes, four corners, four font sizes, a 0.5, 1 or 2 second refresh and optional text color. Custom text uses the higher contrast black or white background. The overlay ignores clicks. Canvas recordings exclude it. A desktop screen capture can include it.
 
 **Start recording** captures this host and its live previews for 10, 30, 60 or 120 seconds. Leave settings, use the app, then return. Stop early or let it finish. Review the one-second samples, peak values and slow operations. **Copy profile** puts JSON on the clipboard. **Clear profile** releases the report. A new recording replaces it. A main window restart clears it. Only preferences persist.
 

@@ -1,0 +1,340 @@
+import { Action, Heading, Note, Copy, Palette, Panel } from "../../../packages/ui/native/controls.slint";
+import { ScrollView, ComboBox, LineEdit } from "std-widgets.slint";
+
+export global PlaystyleAnalyzerState {
+    in-out property <int> page;
+    in-out property <int> player;
+    in-out property <int> mode;
+    in-out property <int> sample;
+    in-out property <int> period;
+    in-out property <int> second;
+    in-out property <int> selected;
+    in-out property <int> finding;
+    in-out property <[int]> indices;
+    in-out property <[string]> findings;
+    in-out property <[string]> medians;
+    in-out property <[string]> rates;
+    in-out property <[string]> gaps;
+    in-out property <string> advice;
+    in-out property <int> offset;
+    in-out property <bool> more;
+    in-out property <bool> busy;
+    in-out property <bool> compare;
+    in-out property <bool> absolute;
+    in-out property <bool> observed;
+    in-out property <bool> editing;
+    in-out property <bool> demo;
+    in-out property <bool> clearing;
+    in-out property <int> client;
+    in-out property <string> setup;
+    in-out property <string> area;
+    in-out property <string> start;
+    in-out property <string> finish;
+    in-out property <string> status;
+    in-out property <string> details;
+    in-out property <string> heading;
+    in-out property <string> dates;
+    in-out property <string> pagination;
+    in-out property <[string]> players;
+    in-out property <[string]> periods;
+    in-out property <[string]> skills;
+    in-out property <[string]> metrics;
+    in-out property <[string]> titles;
+    in-out property <[string]> sources;
+    in-out property <[string]> dates-played;
+    in-out property <[string]> mods;
+    in-out property <[string]> accuracy;
+    in-out property <[string]> misses;
+    in-out property <[string]> pp;
+    in-out property <[string]> jumps;
+    in-out property <int> recording;
+    in-out property <int> jump-offset;
+    in-out property <bool> more-jumps;
+    in-out property <string> jump-range;
+    in-out property <[string]> jump-rows;
+    in-out property <[float]> trend;
+    in-out property <[bool]> watchable;
+    callback watch(int);
+    callback run(string);
+}
+
+component Picker inherits VerticalLayout {
+    in property <string> label;
+    in property <[string]> options;
+    in-out property <int> index;
+    callback picked();
+    spacing: 6px;
+    Copy { text: root.label; font-weight: 600; }
+    ComboBox {
+        min-width: 0px; horizontal-stretch: 1;
+        model: root.options; current-index <=> root.index;
+        selected(_) => { root.picked(); }
+    }
+}
+
+component Finding inherits Rectangle {
+    in property <string> value;
+    width: 76px; height: 26px;
+    border-radius: 10px;
+    background: Palette.hover;
+    Copy { text: root.value; font-size: 12px; font-weight: 600; horizontal-alignment: center;
+        color: root.value == "Practice" ? Palette.error : root.value == "Strength" ? Palette.accent : Palette.text; }
+}
+
+component SkillList inherits Panel {
+    VerticalLayout {
+        padding: 16px; spacing: 9px; alignment: start;
+        HorizontalLayout {
+            Heading { text: PlaystyleAnalyzerState.compare ? "Compare skills" : "Skills"; horizontal-stretch: 1; }
+            ComboBox {
+                width: 138px; model: ["All findings", "Strength", "Practice", "Mixed", "Sparse"];
+                current-index <=> PlaystyleAnalyzerState.finding;
+                selected(_) => { PlaystyleAnalyzerState.run("filter"); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Note { text: "Plays / maps · Tags can overlap"; horizontal-stretch: 1; }
+            if PlaystyleAnalyzerState.compare: Note { text: "Accuracy"; width: 82px; }
+            if PlaystyleAnalyzerState.compare: Note { text: "Misses / 1k"; width: 84px; }
+            if PlaystyleAnalyzerState.compare: Note { text: "Gap (pts)"; width: 78px; }
+            if PlaystyleAnalyzerState.compare: Note { text: "Finding"; width: 76px; }
+        }
+        if PlaystyleAnalyzerState.indices.length == 0: Note { text: "No skills match this finding. Choose All findings to see every skill."; }
+        for idx in PlaystyleAnalyzerState.indices: VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                Action {
+                    horizontal-stretch: 1;
+                    label: PlaystyleAnalyzerState.skills[idx];
+                    border-width: self.focused ? 2px : 0px;
+                    background: idx == PlaystyleAnalyzerState.selected ? Palette.accent.transparentize(0.86) : Palette.panel;
+                    clicked => { PlaystyleAnalyzerState.selected = idx; PlaystyleAnalyzerState.run("skill"); }
+                }
+                if PlaystyleAnalyzerState.compare: Copy { text: PlaystyleAnalyzerState.medians[idx]; width: 82px; }
+                if PlaystyleAnalyzerState.compare: Copy { text: PlaystyleAnalyzerState.rates[idx]; width: 84px; }
+                if PlaystyleAnalyzerState.compare: Copy { text: PlaystyleAnalyzerState.gaps[idx]; width: 78px; }
+                Finding { value: PlaystyleAnalyzerState.findings[idx]; }
+            }
+            Rectangle { height: 1px; background: Palette.border; }
+        }
+        Action { label: PlaystyleAnalyzerState.compare ? "Show skills" : "Compare skills"; clicked => { PlaystyleAnalyzerState.compare = !PlaystyleAnalyzerState.compare; PlaystyleAnalyzerState.run("compare"); } }
+    }
+}
+
+component Evidence inherits Panel {
+    VerticalLayout {
+        padding: 16px; spacing: 10px;
+        HorizontalLayout {
+            Heading { text: PlaystyleAnalyzerState.heading; horizontal-stretch: 1; }
+            Finding { value: PlaystyleAnalyzerState.findings[PlaystyleAnalyzerState.selected]; }
+        }
+        HorizontalLayout {
+            for label[i] in ["Median accuracy", "Misses / 1k", "vs similar maps (points)"]: VerticalLayout {
+                horizontal-stretch: 1; spacing: 5px;
+                Note { text: label; }
+                Heading { text: [PlaystyleAnalyzerState.medians[PlaystyleAnalyzerState.selected], PlaystyleAnalyzerState.rates[PlaystyleAnalyzerState.selected], PlaystyleAnalyzerState.gaps[PlaystyleAnalyzerState.selected]][i]; }
+            }
+        }
+        Note { text: PlaystyleAnalyzerState.details; }
+        Note { text: PlaystyleAnalyzerState.advice; }
+        HorizontalLayout {
+            spacing: 8px;
+            Copy { text: "Beatmap"; horizontal-stretch: 1; }
+            Copy { text: "Played"; width: 94px; }
+            Copy { text: "Mods"; width: 62px; }
+            Copy { text: "Accuracy"; width: 74px; }
+            Copy { text: "Misses"; width: 50px; }
+            Copy { text: "PP"; width: 52px; }
+        }
+        for name[i] in PlaystyleAnalyzerState.titles: VerticalLayout {
+            spacing: 6px;
+            Rectangle { background: Palette.border; height: 1px; }
+            HorizontalLayout {
+                spacing: 8px; height: 36px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    Copy { text: name; }
+                    Copy { text: PlaystyleAnalyzerState.sources[i]; color: Palette.muted; font-size: 12px; }
+                }
+                Copy { text: PlaystyleAnalyzerState.dates-played[i]; width: 94px; }
+                Copy { text: PlaystyleAnalyzerState.mods[i]; width: 62px; }
+                Copy { text: PlaystyleAnalyzerState.accuracy[i]; width: 74px; }
+                Copy { text: PlaystyleAnalyzerState.misses[i]; width: 50px; }
+                Copy { text: PlaystyleAnalyzerState.pp[i]; width: 52px; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Note { text: PlaystyleAnalyzerState.pagination; horizontal-stretch: 1; }
+            Action { label: "Previous"; enabled: PlaystyleAnalyzerState.offset > 0; clicked => { PlaystyleAnalyzerState.run("prev"); } }
+            Action { label: "Next"; enabled: PlaystyleAnalyzerState.more; clicked => { PlaystyleAnalyzerState.run("next"); } }
+        }
+    }
+}
+
+component Areas inherits Panel {
+    VerticalLayout {
+        padding: 18px; spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            Heading { text: PlaystyleAnalyzerState.editing ? "Edit tablet period" : "Confirm a tablet period"; horizontal-stretch: 1; }
+            if PlaystyleAnalyzerState.demo && !PlaystyleAnalyzerState.editing: Action {
+                label: "Simulate saved profile"; clicked => { PlaystyleAnalyzerState.run("simulate"); }
+            }
+            if PlaystyleAnalyzerState.observed || PlaystyleAnalyzerState.editing: Action {
+                label: "New manual entry"; clicked => { PlaystyleAnalyzerState.run("manual"); }
+            }
+        }
+        if PlaystyleAnalyzerState.observed: Note { text: "Sample OpenTabletDriver profile 1 · Dimensions and observation date are fixed."; color: Palette.accent; }
+        Note { text: "Confirmed periods are saved locally by player. Sample history stays separate. UTC dates include the start and exclude the end. Leave the end blank for an active period."; }
+        HorizontalLayout {
+            spacing: 12px;
+            Picker { width: 136px; label: "Client"; options: ["stable", "lazer"]; index <=> PlaystyleAnalyzerState.client; }
+            VerticalLayout {
+                Copy { text: "Device / profile / display"; }
+                LineEdit { text <=> PlaystyleAnalyzerState.setup; }
+            }
+            VerticalLayout {
+                Copy { text: "Width, height, X, Y (mm), rotation (°)"; }
+                LineEdit { enabled: !PlaystyleAnalyzerState.observed; text <=> PlaystyleAnalyzerState.area; placeholder-text: "100, 56.25, 50, 30, 0"; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            LineEdit { enabled: !PlaystyleAnalyzerState.observed; text <=> PlaystyleAnalyzerState.start; placeholder-text: "Start YYYY-MM-DD"; }
+            LineEdit { text <=> PlaystyleAnalyzerState.finish; placeholder-text: "End YYYY-MM-DD"; }
+        }
+        HorizontalLayout {
+            alignment: end; spacing: 10px;
+            Action { label: PlaystyleAnalyzerState.absolute ? "Absolute input confirmed" : "Confirm absolute input"; primary: PlaystyleAnalyzerState.absolute; clicked => { PlaystyleAnalyzerState.absolute = !PlaystyleAnalyzerState.absolute; } }
+            Action { label: "Save period"; primary: true; clicked => { PlaystyleAnalyzerState.run("save"); } }
+        }
+        for p[i] in PlaystyleAnalyzerState.periods: HorizontalLayout {
+            spacing: 8px;
+            if i > 0: Copy { text: p; horizontal-stretch: 1; }
+            if i > 0: Action { label: "Edit"; clicked => { PlaystyleAnalyzerState.period = i; PlaystyleAnalyzerState.run("edit"); } }
+            if i > 0: Action { label: "Remove"; clicked => { PlaystyleAnalyzerState.period = i; PlaystyleAnalyzerState.run("remove"); } }
+        }
+        HorizontalLayout {
+            alignment: end; spacing: 10px;
+            Action { label: "Reload history"; enabled: !PlaystyleAnalyzerState.busy; clicked => { PlaystyleAnalyzerState.run("reload"); } }
+            if PlaystyleAnalyzerState.clearing: Action { label: "Keep periods"; clicked => { PlaystyleAnalyzerState.clearing = false; } }
+            Action { label: PlaystyleAnalyzerState.clearing ? "Confirm clear history" : "Clear history";
+                enabled: PlaystyleAnalyzerState.periods.length > 1;
+                clicked => { PlaystyleAnalyzerState.run("clear"); } }
+        }
+    }
+}
+
+export component PlaystyleAnalyzerView inherits Rectangle {
+    background: Palette.bg;
+    private property <bool> compact: root.width < 930px;
+    ScrollView {
+        VerticalLayout {
+            min-width: 600px; padding: root.compact ? 12px : 24px; spacing: 14px; alignment: start;
+            HorizontalLayout {
+                spacing: 8px;
+                Heading { text: ["Skills", "Aim", "Tablet history"][PlaystyleAnalyzerState.page]; font-size: root.compact ? 22px : 28px; horizontal-stretch: 1; }
+                for section[i] in ["Skills", "Aim", "Tablet history"]: Action {
+                    label: section; primary: PlaystyleAnalyzerState.page == i;
+                    clicked => { PlaystyleAnalyzerState.page = i; PlaystyleAnalyzerState.run("filter"); }
+                }
+                if !root.compact: Action { label: "Analyze tags"; enabled: !PlaystyleAnalyzerState.busy; clicked => { PlaystyleAnalyzerState.run("tags"); } }
+                Action { label: "Open files…"; enabled: !PlaystyleAnalyzerState.busy; clicked => { PlaystyleAnalyzerState.run("open"); } }
+                Action { label: PlaystyleAnalyzerState.busy ? "Cancel" : "Refresh"; clicked => { PlaystyleAnalyzerState.run(PlaystyleAnalyzerState.busy ? "cancel" : "refresh"); } }
+            }
+            HorizontalLayout {
+                spacing: 12px; alignment: start;
+                Picker { width: root.compact ? 135px : 160px; label: "Player"; options: PlaystyleAnalyzerState.players; index <=> PlaystyleAnalyzerState.player; picked => { PlaystyleAnalyzerState.run("player"); } }
+                Picker { width: 116px; label: "Ruleset"; options: ["osu!", "taiko", "catch", "mania"]; index <=> PlaystyleAnalyzerState.mode; picked => { PlaystyleAnalyzerState.run("mode"); } }
+                Picker { width: 185px; label: "Sample"; options: ["Recent · latest 200", "Local best · top 200", "All history"]; index <=> PlaystyleAnalyzerState.sample; picked => { PlaystyleAnalyzerState.run("filter"); } }
+
+                if root.compact: Action { label: "Analyze tags"; enabled: !PlaystyleAnalyzerState.busy; clicked => { PlaystyleAnalyzerState.run("tags"); } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Note { text: PlaystyleAnalyzerState.status; color: PlaystyleAnalyzerState.busy ? Palette.accent : Palette.muted; horizontal-stretch: 1; }
+                if !PlaystyleAnalyzerState.demo: Action { label: "Sample data"; enabled: !PlaystyleAnalyzerState.busy; clicked => { PlaystyleAnalyzerState.run("demo"); } }
+            }
+            Panel {
+                height: 102px;
+                HorizontalLayout {
+                    for metric[i] in ["Saved plays", "Exact maps", "Usable recordings", "Matched to area"]: VerticalLayout {
+                        padding: root.compact ? 9px : 17px; spacing: 2px; horizontal-stretch: 1;
+                        Note { text: metric; }
+                        Heading { text: PlaystyleAnalyzerState.metrics[i]; font-size: 23px; }
+                        Copy { text: PlaystyleAnalyzerState.metrics[i + 4]; font-size: 12px; color: Palette.muted; }
+                    }
+                }
+            }
+            if PlaystyleAnalyzerState.page == 0 && !PlaystyleAnalyzerState.compare && !root.compact: HorizontalLayout {
+                spacing: 14px;
+                SkillList { width: max(286px, parent.width * 0.33); }
+                if PlaystyleAnalyzerState.indices.length > 0: Evidence { horizontal-stretch: 1; }
+            }
+            if PlaystyleAnalyzerState.page == 0 && (PlaystyleAnalyzerState.compare || root.compact): SkillList {}
+            if PlaystyleAnalyzerState.page == 0 && !PlaystyleAnalyzerState.compare && root.compact && PlaystyleAnalyzerState.indices.length > 0: Evidence {}
+            if PlaystyleAnalyzerState.page == 1: Panel {
+                VerticalLayout {
+                    padding: 16px; spacing: 10px;
+                    Heading { text: "Jump timing and aim"; }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Picker { label: "Period"; options: PlaystyleAnalyzerState.periods; index <=> PlaystyleAnalyzerState.period; picked => { PlaystyleAnalyzerState.run("filter"); } }
+                        Picker { label: "Compare with"; options: PlaystyleAnalyzerState.periods; index <=> PlaystyleAnalyzerState.second; picked => { PlaystyleAnalyzerState.run("filter"); } }
+                        Action { label: PlaystyleAnalyzerState.period > 0 ? "Analyze selected periods" : PlaystyleAnalyzerState.demo ? "Analyze sample replays" : "Analyze local replays"; enabled: !PlaystyleAnalyzerState.busy && PlaystyleAnalyzerState.mode == 0; clicked => { PlaystyleAnalyzerState.run("scan"); } }
+                    }
+                    Note { text: PlaystyleAnalyzerState.dates; }
+                    Rectangle {
+                        height: 86px; background: Palette.field;
+                        Rectangle { y: 43px; height: 1px; background: Palette.border; }
+                        for value[i] in PlaystyleAnalyzerState.trend: Rectangle {
+                            width: max(1px, parent.width / PlaystyleAnalyzerState.trend.length - 2px);
+                            x: i * parent.width / PlaystyleAnalyzerState.trend.length;
+                            height: max(1px, abs(value) * 28px);
+                            y: value > 0 ? 43px - self.height : 43px;
+                            background: value > 0 ? Palette.accent : Palette.muted;
+                        }
+                    }
+                    Note { text: "Oldest → newest · On-time median in circle radii · Above zero is overshoot, below is undershoot."; }
+                    for row[i] in PlaystyleAnalyzerState.jumps: HorizontalLayout {
+                        spacing: 8px;
+                        Action {
+                            horizontal-stretch: 1;
+                            label: row; primary: PlaystyleAnalyzerState.recording == i;
+                            clicked => { PlaystyleAnalyzerState.recording = i; PlaystyleAnalyzerState.run("jump"); }
+                        }
+                        if PlaystyleAnalyzerState.watchable[i]: Action {
+                            label: "Watch";
+                            accessible-label: "Watch " + row;
+                            enabled: !PlaystyleAnalyzerState.busy;
+                            clicked => { PlaystyleAnalyzerState.watch(i); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Note { text: PlaystyleAnalyzerState.pagination; horizontal-stretch: 1; }
+                        Action { label: "Previous"; enabled: PlaystyleAnalyzerState.offset > 0; clicked => { PlaystyleAnalyzerState.run("prev"); } }
+                        Action { label: "Next"; enabled: PlaystyleAnalyzerState.more; clicked => { PlaystyleAnalyzerState.run("next"); } }
+                    }
+                    Note { text: PlaystyleAnalyzerState.details; }
+                    if PlaystyleAnalyzerState.jump-rows.length > 0: VerticalLayout {
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Heading { text: "Supporting jumps"; horizontal-stretch: 1; }
+                            Note { text: PlaystyleAnalyzerState.jump-range; }
+                            Action { label: "Earlier"; enabled: PlaystyleAnalyzerState.jump-offset > 0; clicked => { PlaystyleAnalyzerState.run("earlier"); } }
+                            Action { label: "Later"; enabled: PlaystyleAnalyzerState.more-jumps; clicked => { PlaystyleAnalyzerState.run("later"); } }
+                        }
+                        for item in PlaystyleAnalyzerState.jump-rows: Copy { text: item; }
+                    }
+                }
+            }
+            if PlaystyleAnalyzerState.page == 2: Areas {}
+            Note { text: "Open .osr recordings and matching .osu difficulties together. Only selected files are read. Skill gaps compare exact revisions in the same half-star band, mods and scoring style. Missing measurements appear as —."; }
+        }
+    }
+}

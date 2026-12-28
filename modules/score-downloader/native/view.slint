@@ -1,0 +1,368 @@
+import { LineEdit, ComboBox, ScrollView, CheckBox } from "std-widgets.slint";
+import { Palette, Action, Panel, Note, Copy, Heading } from "../../../packages/ui/native/controls.slint";
+
+export global ScoreDownloaderState {
+    in-out property <string> query;
+    in-out property <int> mode: 0;
+    in property <[string]> rows;
+    in property <[string]> summaries;
+    in property <[bool]> marked;
+    in property <int> inspecting: -1;
+    in property <string> title;
+    in property <string> detail;
+    in property <string> progress;
+    in property <string> message;
+    in property <string> page;
+    in property <bool> previous;
+    in property <bool> next;
+    in property <bool> running;
+    in property <bool> stopping;
+    in property <bool> pending;
+    in property <bool> failed;
+    in property <int> selected;
+    in property <int> count;
+    in property <int> category;
+    in property <int> total;
+    in property <int> offset;
+    in property <bool> pinned;
+    in property <bool> verified;
+    in property <bool> retryable;
+    in property <bool> selected-failed;
+    in property <bool> all-selected;
+    callback action(string, int);
+    in-out property <bool> online: true;
+    in-out property <string> username;
+    in-out property <int> ruleset;
+    in-out property <int> list-kind;
+    in property <bool> busy;
+    in property <bool> more;
+    in property <bool> unfinished;
+    in property <bool> can-save;
+    in property <int> online-count;
+    in property <int> online-offset;
+    in property <int> online-current: -1;
+    in property <int> online-selected;
+    in property <int> available;
+    in property <string> online-status;
+    in property <string> online-error;
+    in property <string> online-detail;
+    in property <[string]> online-titles;
+    in property <[string]> online-summaries;
+    in property <[bool]> online-marked;
+    in property <[bool]> online-eligible;
+    callback public-action(string, int);
+}
+
+component Inspector inherits Panel {
+    VerticalLayout {
+        padding: 16px; spacing: 12px; alignment: start;
+        Heading { text: ScoreDownloaderState.title == "" ? "Score details" : ScoreDownloaderState.title; }
+        Copy {
+            wrap: word-wrap;
+            text: ScoreDownloaderState.detail == "" ? "Choose Details to inspect a recording without changing your selection." : ScoreDownloaderState.detail;
+        }
+        if ScoreDownloaderState.verified: Action {
+            label: ScoreDownloaderState.pinned ? "Unpin score" : "Pin score";
+            primary: !ScoreDownloaderState.pinned;
+            clicked => { ScoreDownloaderState.action("pin", 0); }
+        }
+        if ScoreDownloaderState.retryable && !ScoreDownloaderState.pending: Action {
+            label: "Retry this file"; primary: true;
+            clicked => { ScoreDownloaderState.action("retry-one", 0); }
+        }
+    }
+}
+
+component LocalScores inherits Rectangle {
+    background: Palette.bg;
+    forward-focus: search;
+    private property <bool> wide: self.width >= 760px;
+    ScrollView {
+        content-width: self.visible-width;
+        VerticalLayout {
+            padding: root.wide ? 24px : 12px; spacing: 12px; alignment: start;
+            HorizontalLayout {
+                spacing: 8px;
+                Action { label: "Online"; enabled: !ScoreDownloaderState.running; clicked => { ScoreDownloaderState.online = true; } }
+                Heading { text: "Offline"; font-size: root.wide ? 28px : 20px; horizontal-stretch: 1; }
+                Action { label: "Import .osr files"; enabled: !ScoreDownloaderState.running; clicked => { ScoreDownloaderState.action("pick", 0); } }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    spacing: 4px; horizontal-stretch: 1;
+                    search := LineEdit { min-width: 72px;
+                        accessible-label: "Player, score ID, official score URL, file or beatmap MD5";
+                        placeholder-text: "Search local scores";
+                        text <=> ScoreDownloaderState.query;
+                        accepted(_) => { ScoreDownloaderState.action("filter", 0); }
+                    }
+                }
+                VerticalLayout {
+                    spacing: 4px;
+                    ComboBox { min-width: 108px; preferred-width: 148px; max-width: root.wide ? root.width * 0.26 : 148px;
+                        accessible-label: "Game mode";
+                        model: ["All modes", "osu!standard", "osu!taiko", "osu!catch", "osu!mania"];
+                        current-index <=> ScoreDownloaderState.mode;
+                        selected(_) => { ScoreDownloaderState.action("filter", 0); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: end;
+                    Action { label: "Look up"; primary: true; clicked => { ScoreDownloaderState.action("filter", 0); } }
+                }
+            }
+            HorizontalLayout {
+                alignment: start; spacing: 6px;
+                for category[i] in ["All", "Best 200", "Pinned", "#1s"]: Action {
+                    label: category;
+                    background: ScoreDownloaderState.category == i ? Palette.hover : Palette.bg;
+                    border-color: self.focused ? Palette.text : ScoreDownloaderState.category == i ? Palette.border : Palette.bg;
+                    clicked => { ScoreDownloaderState.action("category", i); }
+                }
+            }
+            Note {
+                text: ScoreDownloaderState.category == 1 ? "Local best · Ranked by recorded score, across imported files."
+                    : ScoreDownloaderState.category == 2 ? "Local pins · Pin a score in Details to keep it here for this session."
+                    : ScoreDownloaderState.category == 3 ? "Local #1s · Highest recorded score per beatmap revision and mode, including ties."
+                    : "Offline · Search by player, score ID, official score URL, file name or beatmap MD5.";
+            }
+            if ScoreDownloaderState.message != "": Note { text: ScoreDownloaderState.message; color: Palette.error; }
+            if ScoreDownloaderState.count == 0: Panel {
+                height: 180px;
+                VerticalLayout {
+                    alignment: center; padding: 20px; spacing: 8px;
+                    Heading { text: "Find a player"; horizontal-alignment: center; }
+                    Note { text: "Import up to 200 saved .osr files to browse player scores in any mode. Choose Online to look up public scores."; horizontal-alignment: center; }
+                }
+            }
+            if ScoreDownloaderState.count > 0: VerticalLayout {
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Note { text: ScoreDownloaderState.progress; horizontal-stretch: 1; }
+                    Action {
+                        label: ScoreDownloaderState.all-selected ? "Deselect results" : "Select all (\{ScoreDownloaderState.total})";
+                        enabled: ScoreDownloaderState.total > 0;
+                        clicked => { ScoreDownloaderState.action("all", 0); }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: start; spacing: 8px;
+                    if ScoreDownloaderState.running: Action { label: ScoreDownloaderState.stopping ? "Stopping…" : "Stop after file"; enabled: !ScoreDownloaderState.stopping; clicked => { ScoreDownloaderState.action("stop", 0); } }
+                    if !ScoreDownloaderState.running && ScoreDownloaderState.pending: Action { label: "Resume"; clicked => { ScoreDownloaderState.action("resume", 0); } }
+                    if !ScoreDownloaderState.running && ScoreDownloaderState.pending: Action { label: "Discard pending"; clicked => { ScoreDownloaderState.action("discard", 0); } }
+                    if !ScoreDownloaderState.running && !ScoreDownloaderState.pending && ScoreDownloaderState.failed: Action { label: "Retry failed"; clicked => { ScoreDownloaderState.action("retry", 0); } }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        spacing: 8px; horizontal-stretch: 3;
+                        if ScoreDownloaderState.rows.length == 0: Note { text: "No matches. Change the player name or game mode."; }
+                        if ScoreDownloaderState.rows.length > 0: ScrollView {
+                            height: min(ScoreDownloaderState.rows.length * 76px, max(240px, root.height - 386px));
+                            content-width: self.visible-width;
+                            VerticalLayout {
+                                spacing: 10px;
+                                for name[i] in ScoreDownloaderState.rows: Panel {
+                                    height: 66px;
+                                    border-color: (ScoreDownloaderState.inspecting == i || ScoreDownloaderState.marked[i]) ? Palette.accent : Palette.border;
+                                    HorizontalLayout {
+                                        padding: 10px; spacing: 8px;
+                                        CheckBox {
+                                            accessible-label: "Select " + name;
+                                            checked: ScoreDownloaderState.marked[i];
+                                            toggled => { ScoreDownloaderState.action("select", i); }
+                                        }
+                                        Copy { text: "#" + (ScoreDownloaderState.offset + i + 1); font-weight: 600; width: 36px; vertical-alignment: center; }
+                                        if root.width > 910px: Copy { text: "♫"; color: Palette.accent; font-size: 26px; width: 36px; vertical-alignment: center; }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            Copy { text: name; font-weight: 600; }
+                                            Note { text: ScoreDownloaderState.summaries[i]; wrap: no-wrap; }
+                                        }
+                                        Action { label: "Details"; accessible-label: "Details for " + name; clicked => { ScoreDownloaderState.action("details", i); } }
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Action { label: "Previous"; enabled: ScoreDownloaderState.previous; clicked => { ScoreDownloaderState.action("previous", 0); } }
+                            Note { text: ScoreDownloaderState.page; horizontal-alignment: center; horizontal-stretch: 1; }
+                            Action { label: "Next"; enabled: ScoreDownloaderState.next; clicked => { ScoreDownloaderState.action("next", 0); } }
+                        }
+                    }
+                    if root.wide: Inspector { width: max(280px, root.width * 0.36); }
+                }
+                if !root.wide: Inspector {}
+                HorizontalLayout {
+                    spacing: 8px;
+                    Note { text: "\{ScoreDownloaderState.selected} selected"; horizontal-stretch: 1; }
+                    Action { label: "Clear"; enabled: ScoreDownloaderState.selected > 0; clicked => { ScoreDownloaderState.action("clear", 0); } }
+                    Action { label: "Remove selected"; enabled: ScoreDownloaderState.selected > 0 && !ScoreDownloaderState.running; clicked => { ScoreDownloaderState.action("remove", 0); } }
+                }
+                if ScoreDownloaderState.selected-failed && !ScoreDownloaderState.pending: Action {
+                    label: "Retry selected failures"; primary: true;
+                    clicked => { ScoreDownloaderState.action("retry-selected", 0); }
+                }
+                Note { text: "Removing scores only changes this session’s queue. Original files stay untouched."; }
+            }
+        }
+    }
+}
+
+component PublicInspector inherits Panel {
+    VerticalLayout {
+        padding: 16px; spacing: 14px; alignment: start;
+        Heading { text: "Score details"; }
+        Copy { wrap: word-wrap; text: ScoreDownloaderState.online-detail; }
+        Action {
+            label: "Save .osr"; primary: true;
+            enabled: !ScoreDownloaderState.busy && ScoreDownloaderState.can-save;
+            clicked => { ScoreDownloaderState.public-action("save", 0); }
+        }
+        Note { text: "Choose a folder outside osu! and Toolbox. Existing files stay untouched."; }
+    }
+}
+
+component PublicScores inherits Rectangle {
+    forward-focus: username;
+    private property <bool> wide: self.width >= 760px;
+    ScrollView {
+        content-width: self.visible-width;
+        VerticalLayout {
+            padding: root.wide ? 24px : 12px; spacing: 12px; alignment: start;
+            HorizontalLayout {
+                spacing: 8px;
+                Heading { text: "Player scores"; font-size: root.wide ? 28px : 20px; horizontal-stretch: 1; }
+                Action { label: "Offline"; enabled: !ScoreDownloaderState.busy; clicked => { ScoreDownloaderState.online = false; } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                username := LineEdit {
+                    min-width: 80px; horizontal-stretch: 1;
+                    accessible-label: "Player name";
+                    placeholder-text: "Enter an osu! username";
+                    text <=> ScoreDownloaderState.username;
+                    enabled: !ScoreDownloaderState.busy;
+                    accepted(_) => { ScoreDownloaderState.public-action("lookup", 0); }
+                }
+                ComboBox {
+                    min-width: 108px; preferred-width: root.wide ? root.width * 0.26 : 138px;
+                    horizontal-stretch: 0; accessible-label: "Game mode";
+                    model: ["osu!standard", "osu!taiko", "osu!catch", "osu!mania"];
+                    current-index <=> ScoreDownloaderState.ruleset;
+                    enabled: !ScoreDownloaderState.busy;
+                }
+                Action {
+                    label: "Look up"; primary: true;
+                    enabled: !ScoreDownloaderState.busy && ScoreDownloaderState.username != "";
+                    clicked => { ScoreDownloaderState.public-action("lookup", 0); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px; alignment: start;
+                for category[i] in ["Best 200", "Pinned", "#1s"]: Action {
+                    label: category;
+                    enabled: !ScoreDownloaderState.busy;
+                    background: ScoreDownloaderState.list-kind == i ? Palette.hover : Palette.bg;
+                    border-color: self.focused ? Palette.text : ScoreDownloaderState.list-kind == i ? Palette.border : Palette.bg;
+                    clicked => { ScoreDownloaderState.list-kind = i; }
+                }
+                if ScoreDownloaderState.busy: Action { label: "Stop"; clicked => { ScoreDownloaderState.public-action("stop", 0); } }
+            }
+            Note { text: ScoreDownloaderState.online-status; }
+            if ScoreDownloaderState.busy: Note { text: "Working… Stop prevents the next request."; }
+            if ScoreDownloaderState.online-error != "": Note { color: Palette.error; text: ScoreDownloaderState.online-error; }
+            if !ScoreDownloaderState.busy && (ScoreDownloaderState.more || ScoreDownloaderState.unfinished): HorizontalLayout {
+                alignment: start; spacing: 8px;
+                if ScoreDownloaderState.more: Action {
+                    label: ScoreDownloaderState.online-count == 0 ? "Retry lookup" : "Load next scores";
+                    clicked => { ScoreDownloaderState.public-action("more", 0); }
+                }
+                if ScoreDownloaderState.unfinished: Action {
+                    label: "Retry unsaved"; clicked => { ScoreDownloaderState.public-action("retry", 0); }
+                }
+            }
+            if ScoreDownloaderState.online-count == 0 && !ScoreDownloaderState.busy: Panel {
+                height: 156px;
+                VerticalLayout {
+                    alignment: center; padding: 16px; spacing: 8px;
+                    Heading { text: "Find a player"; horizontal-alignment: center; }
+                    Note {
+                        horizontal-alignment: center;
+                        text: "Choose a mode and score list, then select Look up. Browse up to 200 best scores, pinned plays or first places.";
+                    }
+                }
+            }
+            if ScoreDownloaderState.online-count > 0: VerticalLayout {
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        spacing: 8px; horizontal-stretch: 1;
+                        ScrollView {
+                            height: min(ScoreDownloaderState.online-titles.length * 76px, max(300px, root.height - 330px));
+                            content-width: self.visible-width;
+                            VerticalLayout {
+                                spacing: 10px;
+                                for name[i] in ScoreDownloaderState.online-titles: Panel {
+                                    height: 66px;
+                                    border-color: ScoreDownloaderState.online-marked[i] || ScoreDownloaderState.online-current == ScoreDownloaderState.online-offset + i ? Palette.accent : Palette.border;
+                                    HorizontalLayout {
+                                        padding: 10px; spacing: 8px;
+                                        CheckBox {
+                                            accessible-label: "Select " + name;
+                                            enabled: !ScoreDownloaderState.busy && ScoreDownloaderState.online-eligible[i];
+                                            checked: ScoreDownloaderState.online-marked[i];
+                                            toggled => { ScoreDownloaderState.public-action("mark", i); }
+                                        }
+                                        Copy { text: "#" + (ScoreDownloaderState.online-offset + i + 1); width: 40px; vertical-alignment: center; }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            Copy { text: name; font-weight: 600; }
+                                            Note { text: ScoreDownloaderState.online-summaries[i]; wrap: no-wrap; }
+                                        }
+                                        Action {
+                                            label: "Details"; accessible-label: "Details for " + name;
+                                            enabled: !ScoreDownloaderState.busy;
+                                            clicked => { ScoreDownloaderState.public-action("details", i); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Action { label: "Previous"; enabled: !ScoreDownloaderState.busy && ScoreDownloaderState.online-offset > 0; clicked => { ScoreDownloaderState.public-action("previous", 0); } }
+                            Note { text: "\{ScoreDownloaderState.online-offset + 1}–\{ScoreDownloaderState.online-offset + ScoreDownloaderState.online-titles.length} of \{ScoreDownloaderState.online-count}"; horizontal-alignment: center; horizontal-stretch: 1; }
+                            Action { label: "Next"; enabled: !ScoreDownloaderState.busy && ScoreDownloaderState.online-offset + 25 < ScoreDownloaderState.online-count; clicked => { ScoreDownloaderState.public-action("next", 0); } }
+                        }
+                    }
+                    if root.wide: PublicInspector { width: root.width * 0.36; }
+                }
+                if !root.wide: PublicInspector {}
+                HorizontalLayout {
+                    spacing: 8px;
+                    Note { text: "\{ScoreDownloaderState.online-selected} selected"; horizontal-stretch: 1; }
+                    Action { label: "Clear"; enabled: !ScoreDownloaderState.busy && ScoreDownloaderState.online-selected > 0; clicked => { ScoreDownloaderState.public-action("clear", 0); } }
+                    Action {
+                        label: ScoreDownloaderState.online-selected > 0 ? "Export selected .osr" : "Export loaded .osr";
+                        primary: true; enabled: !ScoreDownloaderState.busy && ScoreDownloaderState.available > 0;
+                        clicked => { ScoreDownloaderState.public-action("export", 0); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ScoreDownloaderView inherits Rectangle {
+    background: Palette.bg;
+    forward-focus: public-view;
+    public-view := PublicScores { visible: ScoreDownloaderState.online; }
+    local-view := LocalScores { visible: !ScoreDownloaderState.online; }
+    private property <bool> active-online: ScoreDownloaderState.online;
+    changed active-online => { if self.active-online { public-view.focus(); } else { local-view.focus(); } }
+}

@@ -1,0 +1,504 @@
+import { MetricsOptions } from "metrics.slint";
+import { ComboBox, ScrollView } from "std-widgets.slint";
+import { Action, Copy, Heading, Note, Palette, Panel } from "controls.slint";
+
+export global Preferences {
+    in-out property <int> layout;
+    in-out property <string> username;
+    in-out property <bool> overlay;
+    in-out property <string> status;
+    in-out property <[string]> folders;
+    in property <bool> folders-busy;
+    in property <string> folder-status;
+    callback detect-folders();
+    callback add-folder(string);
+    callback remove-folder(int);
+    callback save-username(string);
+
+    // Only the public snapshot is shared. Keep both editors local to the form.
+    in property <bool> api-known;
+    in property <bool> api-saved;
+    in property <bool> api-enabled;
+    in property <bool> api-connected;
+    in property <bool> api-busy;
+    in property <string> api-id;
+    in property <string> api-message;
+    callback api-status();
+    callback api-restore();
+    callback api-disconnect();
+    callback api-forget();
+    callback api-register();
+    callback api-connect(string, string);
+
+    // Keep an unfinished edit across route changes in this window.
+    in-out property <string> draft: username;
+    in-out property <string> original: username;
+    changed username => {
+        if draft == original || draft == username {
+            draft = username;
+            original = username;
+        }
+    }
+}
+
+// Keep the native popup, focus and keyboard handling under the Toolbox palette.
+component Choice inherits Rectangle {
+    in property <string> label;
+    in property <color> surface: Palette.bg;
+    in property <[string]> options;
+    in-out property <int> current-index <=> selector.current-index;
+    out property <bool> has-focus: selector.has-focus;
+    forward-focus: selector;
+    height: 34px;
+    selector := ComboBox {
+        width: parent.width - 2px; height: parent.height - 2px;
+        accessible-label: root.label;
+        model: root.options;
+    }
+    Rectangle {
+        background: root.surface;
+        Rectangle {
+            background: Palette.field;
+            border-radius: 7px; border-width: 1px;
+            border-color: root.has-focus ? Palette.accent : Palette.border;
+            Copy {
+                x: 12px; y: 0px; width: max(0px, parent.width - 40px); height: parent.height;
+                vertical-alignment: center; text: selector.current-value;
+            }
+            Path {
+                width: 12px; height: 8px; viewbox-width: 12; viewbox-height: 8;
+                x: parent.width - 24px; y: (parent.height - self.height) / 2;
+                commands: "M1 1 L6 6 L11 1"; stroke: Palette.muted; stroke-width: 1.5px;
+            }
+        }
+    }
+}
+
+component SectionTitle inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> icon;
+    spacing: 10px;
+    height: 22px;
+    Rectangle {
+        width: 18px;
+        Path {
+            width: 18px; height: 18px; y: 2px;
+            viewbox-width: 24; viewbox-height: 24;
+            stroke: Palette.accent; stroke-width: 1.6px;
+            commands: root.icon;
+        }
+    }
+    Heading { text: root.title; font-weight: 600; }
+}
+
+component Section inherits VerticalLayout {
+    padding: 12px;
+    padding-left: 20px;
+    padding-right: 20px;
+    spacing: 8px;
+    @children
+}
+
+component Credential inherits VerticalLayout {
+    in property <string> label;
+    in-out property <string> value <=> editor.text;
+    out property <bool> focused: editor.has-focus;
+    callback accepted();
+    forward-focus: editor;
+    spacing: 6px;
+    Copy { text: root.label; font-weight: 600; }
+    Rectangle {
+        height: 34px; clip: true;
+        background: Palette.field; border-radius: 7px;
+        border-width: 1px; border-color: editor.has-focus ? Palette.accent : Palette.border;
+        editor := TextInput {
+            x: 10px; width: parent.width - 20px; height: parent.height;
+            vertical-alignment: center;
+            color: Palette.text; font-size: 14px;
+            accessible-label: root.label;
+            input-type: password;
+            accepted => { root.accepted(); }
+        }
+    }
+}
+
+component Connection inherits VerticalLayout {
+    callback reveal(length, length);
+    private property <bool> confirming;
+    spacing: 8px;
+
+    function submit() {
+        if id.value != "" && !Preferences.api-busy && !root.confirming {
+            Preferences.api-connect(id.value, secret.value);
+            secret.value = "";
+            id.value = "";
+        }
+    }
+
+    fields := FlexboxLayout {
+        spacing: 12px;
+        flex-direction: self.width < 360px ? FlexboxLayoutDirection.column : FlexboxLayoutDirection.row;
+        flex-wrap: no-wrap;
+        alignment: stretch;
+        id := Credential {
+            label: "Client ID";
+            value: Preferences.api-id;
+            horizontal-stretch: 1;
+            accepted => { secret.focus(); }
+            changed focused => { if self.focused { root.reveal(fields.y, fields.height); } }
+        }
+        secret := Credential {
+            label: "Client secret";
+            horizontal-stretch: 1;
+            accepted => { root.submit(); }
+            changed focused => { if self.focused { root.reveal(fields.y, fields.height); } }
+        }
+    }
+    if Preferences.api-saved: Note {
+        text: "Leave the secret blank to reuse the saved client. Disconnect keeps its details and disables access across apps.";
+    }
+    actions := FlexboxLayout {
+        spacing: 8px;
+        Action {
+            width: self.min-width;
+            label: "Connect"; primary: true;
+            enabled: id.value != "" && !root.confirming && !Preferences.api-busy;
+            clicked => { root.submit(); }
+            changed focused => { if self.focused { root.reveal(actions.y, actions.height); } }
+        }
+        Action {
+            width: self.min-width;
+            label: "Check status";
+            enabled: !root.confirming && !Preferences.api-busy;
+            clicked => { Preferences.api-status(); }
+            changed focused => { if self.focused { root.reveal(actions.y, actions.height); } }
+        }
+        Action {
+            width: self.min-width;
+            label: "Register client ↗";
+            enabled: !root.confirming && !Preferences.api-busy;
+            clicked => { Preferences.api-register(); }
+            changed focused => { if self.focused { root.reveal(actions.y, actions.height); } }
+        }
+        if Preferences.api-enabled: Action {
+            width: self.min-width;
+            label: "Restore";
+            enabled: !root.confirming && !Preferences.api-busy;
+            clicked => { Preferences.api-restore(); }
+            changed focused => { if self.focused { root.reveal(actions.y, actions.height); } }
+        }
+    }
+    if Preferences.api-saved: saved := VerticalLayout {
+        spacing: 8px;
+        changed height => { if forget.focused { root.reveal(saved.y, saved.height); } }
+        if root.confirming: Note { text: "Forget the saved client for all Toolbox apps on this device?"; color: Palette.text; }
+        HorizontalLayout {
+            spacing: 8px; alignment: start;
+            if !root.confirming && Preferences.api-enabled: Action {
+                label: "Disconnect"; enabled: !Preferences.api-busy;
+                clicked => { Preferences.api-disconnect(); }
+                changed focused => { if self.focused { root.reveal(saved.y, saved.height); } }
+            }
+            forget := Action {
+                label: root.confirming ? "Cancel" : "Forget";
+                enabled: !Preferences.api-busy;
+                clicked => { root.confirming = !root.confirming; }
+                changed focused => { if self.focused { root.reveal(saved.y, saved.height); } }
+            }
+            if root.confirming: Action {
+                label: "Confirm forget"; enabled: !Preferences.api-busy;
+                clicked => { Preferences.api-forget(); }
+                changed focused => { if self.focused { root.reveal(saved.y, saved.height); } }
+            }
+        }
+    }
+}
+
+export component Settings inherits Rectangle {
+    in property <bool> standalone;
+    background: Palette.bg;
+    forward-focus: keys;
+    private property <bool> wide: root.width >= 800px;
+    private property <length> inset: root.width < 600px ? 12px : 24px;
+    private property <length> full: scroll.visible-width - 2 * inset;
+    private property <length> column: wide ? (full - 12px) / 2 : full;
+    private property <int> songs-choice;
+    private property <bool> dirty: Preferences.draft != Preferences.username;
+    private property <bool> conflict: dirty && Preferences.original != Preferences.username;
+
+    // Startup read failures concern the entire window. Subsequent save feedback
+    // belongs beside the username editor, including when the header is offscreen.
+    private property <bool> submitted;
+    function save-player() {
+        root.submitted = true;
+        Preferences.save-username(Preferences.draft);
+        root.reveal(player.y, username.height);
+    }
+
+    function reveal(top: length, extent: length) {
+        if top + scroll.content-y < 0px || top + extent + scroll.content-y > scroll.visible-height {
+            scroll.content-y = clamp(top + scroll.content-y < 0px || extent >= scroll.visible-height
+                ? -top : scroll.visible-height - top - extent,
+                min(0px, scroll.visible-height - scroll.content-height), 0px);
+        }
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.PageDown || event.text == Key.PageUp {
+                scroll.content-y = clamp(scroll.content-y + (event.text == Key.PageDown ? -1 : 1)
+                    * scroll.visible-height * 0.85, min(0px, scroll.visible-height - scroll.content-height), 0px);
+                return accept;
+            }
+            reject
+        }
+        scroll := ScrollView {
+            horizontal-scrollbar-policy: always-off;
+            content-width: self.visible-width;
+            content-height: max(updates.y + updates.height, performance.y + performance.height) + root.inset;
+
+            header := VerticalLayout {
+                x: root.inset; y: root.inset; width: root.full;
+                height: self.preferred-height;
+                spacing: 6px;
+                Heading { text: "Global Settings"; font-size: 30px; font-weight: 600; }
+                Note {
+                    font-size: 14px;
+                    text: "Manage game folders, updates, your default player, API connection and performance across apps.";
+                }
+                if !root.standalone: VerticalLayout {
+                    padding-top: 14px; spacing: 6px;
+                    Copy { text: "Home layout"; font-weight: 600; }
+                    Choice {
+                        label: "Home layout";
+                        options: ["Carousel with app previews", "Compact cards by task", "Compact cards", "Four shortcuts"];
+                        current-index <=> Preferences.layout;
+                        changed has-focus => { if self.has-focus { scroll.content-y = 0px; } }
+                    }
+                }
+                if !root.submitted && Preferences.status != "": Note { text: Preferences.status; color: Palette.text; }
+            }
+
+            games := Panel {
+                x: root.inset; y: header.y + header.height + 20px;
+                width: root.column; height: game-body.preferred-height;
+                game-body := Section {
+                    heading := Rectangle {
+                        private property <bool> stacked: self.width < 370px;
+                        height: self.stacked ? 64px : 34px;
+                        SectionTitle {
+                            x: 0px; y: heading.stacked ? 0px : 6px;
+                            width: heading.stacked ? heading.width : heading.width - detect.width - 8px;
+                            title: "Game installations";
+                            icon: "M2 13L5 4H19L22 13V20H2ZM2 13H22M6 16.5H8M10 16.5H12";
+                        }
+                        detect := Action {
+                            width: self.min-width;
+                            x: heading.stacked ? 0px : heading.width - self.width;
+                            y: heading.stacked ? 30px : 0px;
+                            label: "Detect installations";
+                            enabled: !Preferences.folders-busy;
+                            clicked => { Preferences.detect-folders(); }
+                            changed focused => { if self.focused { root.reveal(games.y, heading.height + 80px); } }
+                        }
+                    }
+                    Note {
+                        text: "All Toolbox apps share these folders. Detection checks only the folders listed here.";
+                    }
+                    if Preferences.folders.length == 0: Note { text: "No installations selected."; }
+                    for folder[i] in Preferences.folders: row := Rectangle {
+                        private property <bool> stacked: self.width < 320px || self.confirming;
+                        height: self.stacked ? path.height + 8px + buttons.height : max(path.height, buttons.height);
+                        private property <string> pending-removal;
+                        private property <bool> confirming: self.pending-removal != "" && self.pending-removal == folder;
+                        path := Note {
+                            x: 0px; y: 0px;
+                            width: row.stacked ? row.width : row.width - buttons.width - 8px;
+                            text: folder; color: Palette.text; wrap: char-wrap;
+                        }
+                        buttons := HorizontalLayout {
+                            x: row.stacked ? 0px : row.width - self.width;
+                            y: row.stacked ? path.height + 8px : (row.height - self.height) / 2;
+                            width: self.preferred-width; height: self.preferred-height;
+                            changed y => {
+                                if remove.focused { root.reveal(games.y + row.y + self.y, self.height + 8px); }
+                            }
+                            spacing: 8px; alignment: start;
+                            remove := Action {
+                                label: row.confirming ? "Confirm removal" : "Remove";
+                                enabled: !Preferences.folders-busy;
+                                accessible-label: self.label + " installation " + (i + 1);
+                                changed focused => {
+                                    if self.focused { root.reveal(games.y + row.y + buttons.y, buttons.height + 8px); }
+                                }
+                                clicked => {
+                                    if row.confirming {
+                                        row.pending-removal = "";
+                                        client.focus();
+                                        Preferences.remove-folder(i);
+                                    } else { row.pending-removal = folder; }
+                                }
+                            }
+                            if row.confirming: Action {
+                                label: "Cancel";
+                                changed focused => { if self.focused { root.reveal(games.y + row.y + buttons.y, buttons.height + 8px); } }
+                                clicked => { row.pending-removal = ""; remove.focus(); }
+                            }
+                        }
+                    }
+                    choices := FlexboxLayout {
+                        flex-direction: self.width < 400px ? FlexboxLayoutDirection.column : FlexboxLayoutDirection.row;
+                        flex-wrap: no-wrap;
+                        alignment: stretch;
+                        spacing: 12px;
+                        VerticalLayout {
+                            spacing: 6px;
+                            horizontal-stretch: 1;
+                            Copy { text: "Game client"; font-weight: 600; }
+                            client := Choice {
+                                label: "Game client"; surface: Palette.panel;
+                                options: ["osu!stable", "osu!lazer"];
+                                changed has-focus => {
+                                    if self.has-focus { root.reveal(games.y + choices.y, choices.height + 60px); }
+                                }
+                            }
+                        }
+                        if client.current-index == 0: VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 6px;
+                            Copy { text: "Beatmap folder"; font-weight: 600; }
+                            Choice {
+                                label: "Beatmap folder"; surface: Palette.panel;
+                                options: ["Default Songs folder", "Choose separately"];
+                                current-index <=> root.songs-choice;
+                                changed has-focus => {
+                                    if self.has-focus { root.reveal(games.y + choices.y, choices.height + 60px); }
+                                }
+                            }
+                        }
+                    }
+                    add-row := HorizontalLayout {
+                        alignment: start;
+                        Action {
+                            label: "Add installation";
+                            enabled: !Preferences.folders-busy;
+                            clicked => {
+                                Preferences.add-folder(client.current-index == 1 ? "lazer" :
+                                    root.songs-choice == 1 ? "stable-custom" : "stable");
+                            }
+                            changed focused => {
+                                if self.focused { root.reveal(games.y + add-row.y, add-row.height + 16px); }
+                            }
+                        }
+                    }
+                    if Preferences.folder-status != "": Note { text: Preferences.folder-status; color: Palette.text; }
+                    if client.current-index == 0: Note { text: "Adding an existing installation updates its Songs folder."; }
+                }
+            }
+
+            player := Panel {
+                x: games.x + (root.wide ? root.column + 12px : 0px);
+                y: games.y + (root.wide ? 0px : games.height + 12px);
+                width: root.column; height: player-body.preferred-height;
+                player-body := VerticalLayout {
+                    username := Section {
+                        SectionTitle {
+                            title: "Default player";
+                            icon: "M7 7A5 5 0 1 0 17 7A5 5 0 1 0 7 7M4 22V20Q4 15 9 15H15Q20 15 20 20V22";
+                        }
+                        Note { text: "Optional and shared across apps on this device. Saving won’t look up or link an account."; }
+                        Copy { text: "Default osu! username"; font-weight: 600; }
+                        FlexboxLayout {
+                            flex-direction: self.width < 320px ? FlexboxLayoutDirection.column : FlexboxLayoutDirection.row;
+                            flex-wrap: no-wrap;
+                            alignment: stretch;
+                            spacing: 8px;
+                            Rectangle {
+                                height: 34px;
+                                horizontal-stretch: 1;
+                                background: Palette.field; border-radius: 7px;
+                                border-width: 1px; border-color: input.has-focus ? Palette.accent : Palette.border;
+                                clip: true;
+                                input := TextInput {
+                                    x: 10px; width: parent.width - 20px; height: parent.height;
+                                    vertical-alignment: center;
+                                    color: Palette.text; font-size: 14px;
+                                    accessible-label: "Default osu! username";
+                                    text <=> Preferences.draft;
+                                    edited => { if !root.conflict { Preferences.original = Preferences.username; } }
+                                    accepted => { if root.dirty && !root.conflict { root.save-player(); } }
+                                    changed has-focus => { if self.has-focus { root.reveal(player.y, username.height); } }
+                                }
+                            }
+                            Action {
+                                width: self.min-width;
+                                primary: true; enabled: root.dirty;
+                                label: Preferences.draft == "" && root.dirty ? "Clear username" :
+                                    root.conflict ? "Replace saved name" : "Save username";
+                                clicked => { root.save-player(); }
+                                changed focused => { if self.focused { root.reveal(player.y, username.height); } }
+                            }
+                        }
+                        if root.submitted && Preferences.status != "": Note {
+                            text: Preferences.status; color: Palette.text;
+                        }
+                        if root.conflict: Note { text: "The saved username changed in another app. Your edit is unsaved."; }
+                        if root.conflict: Action {
+                            label: "Discard edit";
+                            changed focused => { if self.focused { root.reveal(player.y, username.height); } }
+                            clicked => {
+                                Preferences.original = Preferences.username;
+                                Preferences.draft = Preferences.username;
+                                input.focus();
+                            }
+                        }
+                    }
+                    Rectangle { height: 1px; background: Palette.border; }
+                    api := Section {
+                        SectionTitle {
+                            title: "osu! API connection";
+                            icon: "M14 14A6 6 0 1 0 10 10L2 18V22H6V19H9V16H12ZM16 7H18";
+                        }
+                        Note { text: "Public API access is optional. Connect saves these details in your system credential store for all Toolbox apps."; }
+                        Note {
+                            color: Palette.text; font-weight: 600;
+                            text: Preferences.api-busy ? "Working…" :
+                                !Preferences.api-known ? "Check status for a saved client" :
+                                Preferences.api-connected ? "Connected" :
+                                Preferences.api-enabled ? "Saved · Ready to restore" :
+                                Preferences.api-saved ? "Disconnected · Client saved" : "No client saved";
+                        }
+                        if Preferences.api-message != "": Note { text: Preferences.api-message; color: Palette.text; }
+                        // Destroy the editors and their undo history on dismissal or submission.
+                        if root.visible && !Preferences.api-busy: form := Connection {
+                            reveal(top, extent) => { root.reveal(player.y + api.y + form.y + top, extent + 8px); }
+                        }
+                    }
+                }
+            }
+
+            updates := Panel {
+                x: root.inset; y: max(player.y + player.height, games.y + games.height) + 12px;
+                width: root.column; height: updates-body.preferred-height;
+                updates-body := Section {
+                    SectionTitle {
+                        title: "App updates";
+                        icon: "M3 11A9 9 0 0 1 18 5L21 8M21 3V8H16M21 13A9 9 0 0 1 6 19L3 16M3 21V16H8";
+                    }
+                    Note { text: "This build can’t check for or install updates. Download updates manually from GitHub Releases."; }
+                }
+            }
+            performance := Panel {
+                x: player.x; y: updates.y + (root.wide ? 0px : updates.height + 12px);
+                width: root.column; height: performance-body.preferred-height;
+                performance-body := Section {
+                    SectionTitle {
+                        title: "Performance";
+                        icon: "M3 3V19Q3 21 5 21H21M7 15L10 12L14 16L20 10";
+                    }
+                    metrics := MetricsOptions { shown <=> Preferences.overlay; reveal(top, extent) => { root.reveal(performance.y + metrics.y + top, extent); } }
+                }
+            }
+        }
+    }
+}

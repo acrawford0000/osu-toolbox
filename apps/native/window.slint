@@ -1,0 +1,315 @@
+export { PlayReadout, TimingMark } from "../../modules/replay-viewer/native/hud.slint";
+import { BookmarkPage, Bookmarks, SavedMoment } from "../../modules/replay-viewer/native/bookmarks.slint";
+export { Bookmarks, SavedMoment }
+export { Catalog } from "../desktop/toolbox/native/catalog.slint";
+import { MusicBar, MusicState } from "../../packages/ui/native/music.slint";
+export { MusicState }
+import { MetricsState, MetricsOverlay } from "../../packages/ui/native/metrics.slint";
+export { MetricsState }
+import { TimelineState } from "../../modules/replay-viewer/native/timeline.slint";
+export { TimelineState }
+import "../../packages/ui/native/inter.ttf";
+import { PlaystyleAnalyzerView, PlaystyleAnalyzerState } from "../../modules/playstyle-analyzer/native/view.slint";
+export { PlaystyleAnalyzerState }
+import { CollectionManagerView, CollectionManagerState } from "../../modules/collection-manager/native/view.slint";
+export { CollectionManagerState }
+import { BeatmapExplorerView, BeatmapExplorerState } from "../../modules/beatmap-explorer/native/view.slint";
+export { BeatmapExplorerState }
+import { ScoreDownloaderView, ScoreDownloaderState } from "../../modules/score-downloader/native/view.slint";
+export { ScoreDownloaderState }
+import { ReplayManagerView, ReplayManagerState } from "../../modules/replay-manager/native/view.slint";
+export { ReplayManagerState }
+import { SkinStudioView, SkinStudioState } from "../../modules/skin-studio/native/view.slint";
+export { SkinStudioState }
+import { MedalBrowserView, MedalBrowserState } from "../../modules/medal-browser/native/view.slint";
+export { MedalBrowserState }
+import { ScoreExplorerView, ScoreExplorerState, ScoreExplorerRow } from "../../modules/score-explorer/native/view.slint";
+export { ScoreExplorerState, ScoreExplorerRow }
+import { MapsetVerifierView, MapsetVerifierState } from "../../modules/mapset-verifier/native/view.slint";
+export { MapsetVerifierState }
+import { TournamentClientView, TournamentClientState, TournamentBoard } from "../../modules/tournament-client/native/view.slint";
+export { TournamentClientState, TournamentBoard }
+import { ChartView, ChartState } from "../../modules/chart/native/view.slint";
+export { ChartState }
+import { BeatmapAuditorView, BeatmapAuditorState } from "../../modules/beatmap-auditor/native/view.slint";
+export { BeatmapAuditorState }
+import { Viewer, Player, LinkedViewer } from "../../modules/replay-viewer/native/view.slint";
+import { Rail } from "../desktop/toolbox/native/rail.slint";
+import { Options, ViewerOptions } from "../../modules/replay-viewer/native/options.slint";
+import { Roster, RosterState } from "../../modules/replay-viewer/native/roster.slint";
+import { Studio, StudioState } from "../../modules/replay-viewer/native/studio.slint";
+export { Player, LinkedViewer, ViewerOptions, RosterState, StudioState }
+import { Home } from "../desktop/toolbox/native/home.slint";
+import { AboutSlint, Palette as Widgets } from "std-widgets.slint";
+import { ThemePicker, ThemeDialog, ThemeState } from "../../packages/ui/native/theme.slint";
+import { Settings, Preferences } from "../../packages/ui/native/settings.slint";
+import { Layouts } from "../desktop/toolbox/native/layouts.slint";
+export { ThemeState, Preferences }
+import { Palette, Action, Copy, Heading, Note } from "../../packages/ui/native/controls.slint";
+import { Draft, Editor } from "../../modules/lyric-storyboard/native/editor.slint";
+export { Draft, Palette }
+export component Toolbox inherits Window {
+    no-frame: Player.matched-surface;
+    in-out property <string> route: "";
+    in-out property <string> return-route;
+    in property <bool> standalone;
+    private property <string> app-title: route == "" ? "osu! Toolbox" : route == "playstyle-analyzer" ? "Playstyle Analyzer" : route == "collection-manager" ? "Collection Manager" : route == "beatmap-explorer" ? "Beatmap Explorer" : route == "score-downloader" ? "Score Downloader" : route == "replay-manager" ? "Replay Manager" : route == "skin-studio" ? "Skin Studio" : route == "medal-browser" ? "Medal Browser" : route == "score-explorer" ? "Score Explorer" : route == "mapset-verifier" ? "Mapset Verifier" : route == "tournament-client" ? "Tournament Client" : route == "chart" ? "osu! Chart" : route == "beatmap-auditor" ? "Beatmap Auditor" : route == "replay-viewer" ? "Replay Viewer" : "Lyric Storyboard";
+    title: standalone ? app-title : "osu! Toolbox";
+    preferred-width: 1280px; preferred-height: 800px;
+    min-width: 480px; min-height: 420px;
+    default-font-family: "Inter"; background: Palette.bg;
+    private property <bool> wide: self.width >= 1200px;
+    forward-focus: home;
+    in-out property <string> viewer-section: "viewer";
+    changed viewer-section => { Player.playing = false; StudioState.playing = false; if self.viewer-section == "viewer" && root.route == "replay-viewer" { viewer.focus(); } }
+    changed route => { root.viewer-section = "viewer"; StudioState.playing = false; if root.route == "" { root.return-route = ""; } if root.route == "lyric-storyboard" { editor.focus(); } else if root.route == "replay-viewer" { viewer.focus(); } }
+    private property <bool> confirming: Draft.confirm;
+    changed confirming => { if !self.confirming { editor.focus(); } }
+    in-out property <bool> settings-open;
+    in-out property <bool> about;
+    in-out property <string> favorites <=> home.favorites;
+    in-out property <[string]> shortcuts <=> layouts.shortcuts;
+    out property <string> preview-id: home.preview-id;
+    out property <int> palette-index: Palette.index;
+    in property <string> loaded-id;
+    in property <image> thumbnail;
+    private property <bool> launcher: route == "" && Preferences.layout == 0 && !settings-open;
+    private property <int> choice: ThemeState.choice;
+    private property <int> resolved: choice == 0 ? (Widgets.color-scheme == ColorScheme.dark ? 0 : 1) : choice - 1;
+    changed resolved => { Palette.index = root.resolved; }
+    changed choice => {
+        Widgets.color-scheme = root.choice == 0 ? ColorScheme.unknown : (root.choice == 2 || root.choice == 7 ? ColorScheme.light : ColorScheme.dark);
+    }
+    init => { Palette.index = root.resolved; }
+    public function focus-page() {
+        if root.settings-open { settings.focus(); }
+        else if root.launcher { home.focus(); }
+        else if root.route == "" { layouts.focus(); }
+        else if root.route == "lyric-storyboard" { editor.focus(); }
+        else if root.route == "replay-viewer" { viewer.focus(); }
+    }
+    changed settings-open => {
+        if self.settings-open { StudioState.playing = false; Draft.playing = false; Player.playing = false; settings.focus(); }
+        else if root.route == "replay-viewer" && root.viewer-section == "viewer" { viewer.focus(); }
+        else if root.route == "" { if Preferences.layout == 0 { home.focus(); } else { layouts.focus(); } }
+    }
+    private property <bool> dock-header: !MusicState.floating && root.width >= 1120px && root.height >= 600px;
+    private property <length> bar-height: root.dock-header && MusicState.expanded ? 164px : 64px;
+    home := Home {
+        thumbnail: root.thumbnail; loaded-id: root.loaded-id;
+        visible: root.launcher;
+        x: 0; y: root.bar-height; height: parent.height - self.y; width: parent.width;
+        available: ["playstyle-analyzer","collection-manager","beatmap-explorer","score-downloader","replay-manager","skin-studio","medal-browser","score-explorer","mapset-verifier","tournament-client","chart","beatmap-auditor","lyric-storyboard","replay-viewer"];
+        launch(id) => { root.route = id; }
+    }
+    if root.launcher: Rectangle {
+        x: 0; y: 0; height: root.bar-height; width: parent.width; background: Palette.sidebar;
+        HorizontalLayout {
+            padding-top: 9px; padding-bottom: 9px; padding-left: root.wide ? 24px : 10px; padding-right: root.wide ? 24px : 10px;
+            spacing: 10px;
+            if root.width > 640px: Image { width: 34px; height: 34px; source: @image-url("../../packages/ui/src/mark.svg"); }
+            Heading { font-size: 18px; font-weight: 600; text: "osu! Toolbox"; vertical-alignment: center; }
+            if root.width > 740px: Rectangle { width: 1px; height: 32px; background: Palette.border; }
+            if root.width > 740px: Copy { text: "Tools"; color: Palette.accent; font-weight: 600; vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 1; }
+            if root.dock-header: MusicBar { horizontal: true; width: 448px; }
+            if !root.dock-header && !MusicState.floating: Action { label: "Audio"; clicked => { MusicState.floating = true; } }
+            if root.width >= 600px: Action { label: "About"; clicked => { root.about = true; } }
+            Action { label: "Global Settings"; clicked => { root.settings-open = true; } }
+            ThemePicker { compact: root.width < 640px; }
+        }
+    }
+    private property <bool> music-expanded: MusicState.expanded;
+    changed music-expanded => { if self.music-expanded && !root.launcher && root.height < 710px { MusicState.floating = true; } }
+    private property <bool> drawer;
+    private property <bool> floating-audio: MusicState.floating;
+    changed floating-audio => {
+        if self.floating-audio { root.drawer = false; }
+        else if !root.wide && !root.launcher && !root.drawer {
+            MusicState.focus-placement = false;
+            menu-button.focus();
+        }
+    }
+    changed wide => { root.drawer = false; }
+    changed drawer => { if !self.drawer && !root.wide && !MusicState.floating { menu-button.focus(); } }
+    header := Rectangle {
+        visible: !root.launcher && !root.wide;
+        x: 0; y: 0; width: parent.width; height: 60px; background: Palette.sidebar;
+        HorizontalLayout {
+            padding: 12px; spacing: 10px;
+            menu-button := Action { label: "Menu"; clicked => { root.drawer = true; } }
+            Heading { text: root.app-title; font-size: 16px; horizontal-stretch: 1; vertical-alignment: center; }
+            Action { label: root.settings-open ? "Back" : "Settings"; clicked => { root.settings-open = !root.settings-open; } }
+            ThemePicker { compact: true; }
+        }
+    }
+    layouts := Layouts {
+        visible: !root.settings-open && root.route == "" && Preferences.layout != 0;
+        layout: Preferences.layout; available: home.available; favorites <=> home.favorites;
+        x: editor.x; y: editor.y; width: editor.width; height: editor.height;
+        launch(id) => { root.route = id; }
+    }
+    settings := Settings {
+        visible: root.settings-open; standalone: root.standalone;
+        x: editor.x; y: editor.y; width: editor.width; height: editor.height;
+    }
+    editor := Editor {
+        visible: !root.settings-open && root.route == "lyric-storyboard";
+        x: root.wide ? 256px : 12px;
+        y: root.wide ? 24px : 72px;
+        width: parent.width - self.x - (root.wide ? 24px : 12px);
+        height: parent.height - self.y - 12px;
+    }
+    if root.route == "replay-viewer" && !root.settings-open && root.viewer-section == "bookmarks": BookmarkPage {
+        x: editor.x; y: editor.y; width: editor.width; height: editor.height;
+        ready: Player.ready; duration: Player.duration; title: Player.ready ? Player.title : "";
+        back => { root.viewer-section = "viewer"; viewer.focus(); }
+        seek(t) => { Player.playing = false; Player.seek(t); root.viewer-section = "viewer"; viewer.focus(); }
+    }
+    if Player.matched-surface: Image {
+        source: Player.frame;
+        width: 100%; height: 100%; image-fit: fill;
+    }
+    FocusScope {
+        forward-focus: viewer;
+        capture-key-pressed(e) => {
+            if e.text == Key.F9 && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && !e.modifiers.meta {
+                if !e.repeat { Preferences.overlay = !Preferences.overlay; }
+                return accept;
+            }
+            reject
+        }
+        visible: !Player.matched-surface && !root.settings-open && root.route == "replay-viewer" && root.viewer-section == "viewer";
+        x: Player.immersive ? 0px : editor.x; y: Player.immersive ? 0px : editor.y;
+        width: Player.immersive ? root.width : editor.width; height: Player.immersive ? root.height : editor.height;
+        viewer := Viewer { width: 100%; height: 100%; }
+    }
+    if root.route == "replay-viewer" && !root.settings-open && root.viewer-section == "compare": Roster { enabled: !Player.loading; x: editor.x; y: editor.y; width: editor.width; height: editor.height; }
+    if root.route == "replay-viewer" && !root.settings-open && root.viewer-section == "options": Options { x: editor.x; y: editor.y; width: editor.width; height: editor.height; }
+    if root.route == "skin-studio" && !root.settings-open && root.viewer-section == "studio": Studio { artwork: SkinStudioState.preview; reference: SkinStudioState.comparison; asset-name: SkinStudioState.selected; x: editor.x; y: editor.y; width: editor.width; height: editor.height; }
+    ChartView {
+        visible: !root.settings-open && root.route == "chart";
+        x: editor.x; y: editor.y; width: editor.width; height: editor.height;
+    }
+    BeatmapAuditorView {
+        visible: !root.settings-open && root.route == "beatmap-auditor";
+        x: editor.x; y: editor.y; width: editor.width; height: editor.height;
+    }
+    if root.route == "mapset-verifier": MapsetVerifierView {
+        visible: !root.settings-open && root.route == "mapset-verifier";
+        x: editor.x; y: editor.y; width: editor.width; height: editor.height;
+    }
+    if root.route == "tournament-client": TournamentClientView {
+        visible: !root.settings-open && root.route == "tournament-client";
+        x: editor.x; y: editor.y; width: editor.width; height: editor.height;
+    }
+    MedalBrowserView {
+        visible: !root.settings-open && root.route == "medal-browser";
+        x: editor.x; y: editor.y; width: editor.width; height: editor.height;
+    }
+    ScoreExplorerView {
+        visible: !root.settings-open && root.route == "score-explorer";
+        x: editor.x; y: editor.y; width: editor.width; height: editor.height;
+    }
+    CollectionManagerView {
+        visible: !root.settings-open && root.route == "collection-manager";
+        x: editor.x; y: editor.y; width: editor.width; height: editor.height;
+    }
+    BeatmapExplorerView {
+        visible: !root.settings-open && root.route == "beatmap-explorer";
+        x: editor.x; y: editor.y; width: editor.width; height: editor.height;
+    }
+    ScoreDownloaderView {
+        visible: !root.settings-open && root.route == "score-downloader";
+        x: editor.x; y: editor.y; width: editor.width; height: editor.height;
+    }
+    ReplayManagerView {
+        visible: !root.settings-open && root.route == "replay-manager";
+        x: editor.x; y: editor.y; width: editor.width; height: editor.height;
+    }
+    SkinStudioView {
+        visible: !root.settings-open && root.route == "skin-studio" && root.viewer-section != "studio";
+        x: editor.x; y: editor.y; width: editor.width; height: editor.height;
+    }
+    PlaystyleAnalyzerView {
+        visible: !root.settings-open && root.route == "playstyle-analyzer";
+        x: editor.x; y: editor.y; width: editor.width; height: editor.height;
+    }
+    if MusicState.floating: MusicBar { floating: true; width: parent.width; height: parent.height; }
+    if root.drawer && !root.wide: Rectangle {
+        background: #0009;
+        TouchArea { clicked => { root.drawer = false; } }
+        FocusScope {
+            init => { self.focus(); }
+            key-pressed(event) => { if event.text == Key.Escape { root.drawer = false; return accept; } reject }
+            Action { x: 244px; y: 12px; label: "Close menu"; clicked => { root.drawer = false; } }
+        }
+    }
+    if !root.launcher && (root.wide || root.drawer): FocusScope {
+        x: 0; y: 0; width: 232px; height: parent.height;
+        key-pressed(event) => { if root.drawer && event.text == Key.Escape { root.drawer = false; return accept; } reject }
+        Rail {
+        x: 0; y: 0; width: 232px; height: parent.height;
+        route: root.route; standalone: root.standalone; return-route: root.return-route; settings-open: root.settings-open; viewer-section: root.viewer-section;
+        navigate(key) => {
+            if Draft.busy && (key == "home" || key == "return") { return; }
+            root.drawer = false;
+            if key == "audio" { MusicState.focus-placement = true; MusicState.floating = true; return; }
+            if key == "settings" { root.settings-open = !root.settings-open; }
+            else if key == "about" { root.about = true; }
+            else {
+                root.settings-open = false;
+                if key == "home" || key == "return" { Draft.playing = false; Player.playing = false; root.route = key == "home" ? "" : root.return-route; root.return-route = ""; root.focus-page(); }
+                else { root.viewer-section = key == "app" ? "viewer" : key; }
+            }
+        }
+    }
+    }
+    if Draft.confirm: Rectangle {
+        background: #0009;
+        TouchArea {}
+        init => { cancel.focus(); }
+        keys := FocusScope {
+            key-pressed(e) => {
+                if e.text == Key.Escape { Draft.replace(false); return accept; }
+                if e.text == Key.Tab || e.text == Key.Backtab {
+                    if root.confirming && cancel.focused { proceed.focus(); } else { cancel.focus(); }
+                    return accept;
+                }
+                reject
+            }
+        Rectangle {
+            width: 424px; height: 152px; border-radius: 12px; background: Palette.panel;
+            VerticalLayout {
+                padding: 20px; spacing: 12px;
+                Heading { text: Draft.replacing ? "Replace this draft?" : "Clear this draft?"; }
+                Note { text: "Save a project first to keep a copy."; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    cancel := Action { label: "Cancel"; clicked => { Draft.replace(false); } }
+                    proceed := Action { label: Draft.replacing ? "Replace" : "Clear draft"; primary: true; clicked => { Draft.replace(true); } }
+                }
+            }
+        }
+        }
+    }
+    MetricsOverlay {
+        replay-visible: root.route == "replay-viewer" && root.viewer-section == "viewer" && !root.settings-open && Player.ready;
+        shown: Preferences.overlay;
+        bottom-inset: root.route == "replay-viewer" && Player.immersive && !root.settings-open ? 56px : 0px;
+    }
+    if root.about: Rectangle {
+        background: #0009; TouchArea { clicked => { root.about = false; } }
+        Rectangle {
+            width: min(380px, parent.width - 24px); height: 280px; background: Palette.panel; border-radius: 12px;
+            VerticalLayout {
+                padding: 20px; spacing: 10px;
+                Heading { text: "osu! Toolbox"; }
+                Note { text: "Native desktop preview"; }
+                AboutSlint { height: 116px; }
+                Action { label: "Close"; clicked => { root.about = false; } }
+            }
+        }
+    }
+    ThemeDialog { x: 0; y: 0; width: parent.width; height: parent.height; }
+}

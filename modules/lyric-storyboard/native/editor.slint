@@ -1,0 +1,217 @@
+import { TextEdit, LineEdit, Slider, ComboBox, ScrollView } from "std-widgets.slint";
+import { Palette, Panel, Heading, Copy, Note, Action } from "../../../packages/ui/native/controls.slint";
+
+export global Draft {
+    in-out property <string> source;
+    in-out property <string> offset: "0";
+    in-out property <string> tail: "3000";
+    in-out property <string> tint: "#ffffff";
+    in-out property <int> style;
+    in-out property <int> position;
+    in-out property <string> message;
+    in-out property <string> status;
+    in-out property <string> cue;
+    in-out property <string> badge;
+    in-out property <string> current-clock;
+    in-out property <string> end-clock;
+    in-out property <string> clock: current-clock + " / " + end-clock;
+    callback parse-clock(string) -> int;
+    in-out property <int> duration;
+    in-out property <int> time;
+    in-out property <float> progress;
+    in-out property <bool> previous;
+    in-out property <bool> next;
+    in-out property <[string]> choices;
+    in-out property <int> current;
+    callback choose(int);
+    in-out property <float> alpha;
+    in-out property <color> ink: white;
+    in-out property <bool> playing;
+    in-out property <bool> dirty;
+    in-out property <bool> busy;
+    in-out property <bool> rendering;
+    in-out property <bool> confirm;
+    in-out property <bool> replacing;
+    callback edit();
+    callback jump(int);
+    callback seek(int);
+    callback file(string);
+    callback replace(bool);
+}
+component SettingsField inherits VerticalLayout {
+    in property <string> label;
+    in-out property <string> value;
+    spacing: 5px;
+    Copy { text: root.label; }
+    LineEdit { enabled: !Draft.busy; text <=> root.value; accessible-label: root.label; edited(_) => { Draft.edit(); } }
+}
+component PreviewClock inherits VerticalLayout {
+    private property <bool> invalid;
+    private property <bool> edited;
+    private property <string> live: Draft.current-clock;
+    changed live => {
+        if !field.has-focus { field.text = self.live; root.invalid = false; }
+    }
+    function commit() {
+        if root.edited {
+            let target = Draft.parse-clock(field.text);
+            root.invalid = target < 0;
+            if target >= 0 { Draft.seek(target); }
+            root.edited = false;
+        }
+    }
+    spacing: 4px;
+    HorizontalLayout {
+        spacing: 8px;
+        Copy { text: "Time of " + Draft.end-clock; vertical-alignment: center; horizontal-stretch: 1; }
+        FocusScope {
+            width: 132px;
+            height: field.preferred-height;
+            forward-focus: field;
+            capture-key-pressed(event) => {
+                if event.text == Key.Escape {
+                    root.edited = false;
+                    root.invalid = false;
+                    field.clear-focus();
+                    return accept;
+                }
+                reject
+            }
+            field := LineEdit {
+                width: 100%;
+                enabled: !Draft.busy && !Draft.confirm;
+                accessible-label: "Time of " + Draft.end-clock;
+                horizontal-alignment: center;
+                text: root.live;
+                changed has-focus => {
+                    if self.has-focus {
+                        self.text = root.live;
+                        root.invalid = false;
+                        self.select-all();
+                    } else {
+                        root.commit();
+                        self.text = root.live;
+                    }
+                }
+                edited(_) => {
+                    Draft.playing = false;
+                    root.edited = true;
+                    root.invalid = false;
+                }
+                accepted(_) => {
+                    root.commit();
+                    if root.invalid { self.select-all(); } else { self.clear-focus(); }
+                }
+            }
+        }
+    }
+    if root.invalid: Note { text: "Use seconds or minutes:seconds, such as 1.25 or 0:01.250."; color: Palette.error; }
+}
+
+export component Editor inherits Rectangle {
+    forward-focus: source;
+    private property <bool> stacked: self.width < 920px;
+    ScrollView {
+        content-width: self.visible-width;
+        content-height: content.height;
+        content := VerticalLayout {
+            width: parent.width; height: self.preferred-height;
+            padding: 4px; spacing: 12px;
+            GridLayout {
+                spacing: 8px;
+                Heading { row: 0; col: 0; text: "Lyrics to Storyboard Generator"; font-size: root.stacked ? 22px : 30px; }
+                HorizontalLayout {
+                    row: root.stacked ? 1 : 0; col: root.stacked ? 0 : 1;
+                    spacing: 8px; alignment: start;
+                    Action { label: "Open file"; enabled: !Draft.busy && !Draft.confirm; clicked => { Draft.file("open"); } }
+                    Action { label: "Save project"; enabled: !Draft.busy && !Draft.confirm && (Draft.dirty || Draft.source != ""); clicked => { Draft.file("project"); } }
+                    Action {
+                        label: Draft.rendering ? "Cancel export" : "Save ZIP";
+                        primary: true;
+                        enabled: Draft.rendering || (!Draft.busy && !Draft.confirm && Draft.duration > 0);
+                        clicked => { Draft.file(Draft.rendering ? "cancel" : "zip"); }
+                    }
+                }
+            }
+            if Draft.status != "": Note { text: Draft.status; }
+            GridLayout {
+                spacing: 12px;
+                Panel {
+                    col: 0; row: 0; width: root.stacked ? content.width - 8px : (content.width - 20px) / 2;
+                    VerticalLayout {
+                        padding: 16px; spacing: 8px;
+                        HorizontalLayout {
+                            Heading { text: "Timed text"; horizontal-stretch: 1; }
+                            Action { label: "Clear"; enabled: !Draft.busy && !Draft.confirm && (Draft.dirty || Draft.source != ""); clicked => { Draft.confirm = true; Draft.replacing = false; Draft.playing = false; } }
+                        }
+                        source := TextEdit {
+                            accessible-label: "Paste LRC or SRT";
+                            text <=> Draft.source; enabled: !Draft.busy;
+                            height: max(320px, root.height * 0.52);
+                            font-family: "Consolas"; font-size: 14px;
+                            edited => { Draft.edit(); }
+                        }
+                        Note { text: Draft.source == "" ? "Open a project JSON or enter your own text using [mm:ss.xx] before each line." : Draft.message; color: Draft.duration == 0 && Draft.source != "" ? Palette.error : Palette.muted; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            VerticalLayout {
+                                Copy { text: "Style"; }
+                                ComboBox { enabled: !Draft.busy; accessible-label: "Style"; model: ["Fade","Bold fade","Cut"]; current-index <=> Draft.style; selected(_) => { Draft.edit(); } }
+                            }
+                            VerticalLayout {
+                                Copy { text: "Position"; }
+                                ComboBox { enabled: !Draft.busy; accessible-label: "Position"; model: ["Bottom","Center","Top"]; current-index <=> Draft.position; selected(_) => { Draft.edit(); } }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            SettingsField { label: "Offset (ms)"; value <=> Draft.offset; }
+                            SettingsField { label: "Last LRC cue (ms)"; value <=> Draft.tail; }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            SettingsField { label: "Text colour"; value <=> Draft.tint; }
+                            Action { label: "Reset settings"; enabled: !Draft.busy; clicked => { Draft.offset = "0"; Draft.tail = "3000"; Draft.style = 0; Draft.position = 0; Draft.tint = "#ffffff"; Draft.edit(); } }
+                        }
+                    }
+                }
+                Panel {
+                    col: root.stacked ? 0 : 1; row: root.stacked ? 1 : 0; width: root.stacked ? content.width - 8px : (content.width - 20px) / 2;
+                    VerticalLayout {
+                        padding: 16px; spacing: 12px; alignment: start;
+                        HorizontalLayout {
+                            Heading { text: "Silent preview"; }
+                            Note { text: Draft.badge == "" ? "640 × 480" : Draft.badge; horizontal-alignment: right; }
+                        }
+                        if Draft.duration == 0: Note { text: Draft.source == "" ? "Add timed text to play, scrub and check each line." : "Correct the timing to enable preview and export."; }
+                        if Draft.duration > 0: VerticalLayout {
+                            spacing: 10px;
+                            Rectangle {
+                                height: self.width * 0.75;
+                                background: #111217; clip: true;
+                                Text {
+                                    text: Draft.cue; color: Draft.ink; opacity: Draft.alpha;
+                                    font-size: parent.width * 0.045; font-weight: Draft.style == 1 ? 700 : 500;
+                                    width: parent.width * 0.95; height: 25%; wrap: word-wrap;
+                                    y: parent.height * (Draft.position == 0 ? 0.72 : Draft.position == 1 ? 0.375 : 0.03);
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                            }
+                            PreviewClock { }
+                            Slider { accessible-label: "Time of " + Draft.end-clock; maximum: Draft.duration; value <=> Draft.progress; step: 1; changed(v) => { Draft.seek(round(v)); } }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Action { label: "Previous"; enabled: Draft.previous; clicked => { Draft.jump(-1); } }
+                                Action { label: Draft.playing ? "Pause" : "Play"; primary: true; clicked => { if Draft.time >= Draft.duration { Draft.seek(0); } Draft.playing = !Draft.playing; } }
+                                Action { label: "Next"; enabled: Draft.next; clicked => { Draft.jump(1); } }
+                            }
+                            ComboBox { enabled: !Draft.busy; accessible-label: "Jump to cue"; model: Draft.choices; current-index <=> Draft.current; selected(_) => { Draft.choose(self.current-index); } }
+                            Note { text: Draft.cue == "" ? "No text at this time." : Draft.cue; }
+                        }
+                        Note { text: "Save outside osu! folders. Extract the ZIP and keep sb/lyrics beside storyboard.osb. Rename it to Artist - Title (Creator).osb. Merge events into any existing storyboard and check for image name conflicts before copying."; }
+                    }
+                }
+            }
+        }
+    }
+}

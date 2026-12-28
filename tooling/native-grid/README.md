@@ -1,0 +1,115 @@
+# Tauri replay presentation experiments
+
+These test executables leave Toolbox and standalone startup unchanged. Use a private
+working directory, local copies of inputs and PowerShell 7. Keep generated outputs
+outside Git. The native test enables Tauri's unstable WindowBuilder in this package
+only. It uses Vulkan and two borderless windows. It has no filesystem IPC command.
+
+```powershell
+cargo build --manifest-path tooling/native-grid/Cargo.toml --locked --release
+$exe = Join-Path $env:CARGO_TARGET_DIR 'release/linked.exe'
+& $exe auto crates/replay-renderer/src/demo.osu
+& tooling/native-grid/measure.ps1 -Fixtures $manifest -Exe $exe -OutputDirectory $folder -Case mayday
+python tooling/native-grid/summarize.py "$folder/mayday"
+```
+
+Without CARGO_TARGET_DIR use tooling/native-grid/target. The manifest contains
+mayday.chart and serious.chart, and four mayday.cells with skin and (first
+three only) replay. Every file record has path and sha256. Skin files are renderer
+snapshots. Match the Slint benchmark fixture. Mayday runs 210000–240271 ms
+and Serious runs 43500–69996 ms. The main view repeats A at 1122×631
+(850×477 on Serious). The grid contains four 960×540 tiles. Each has its own
+renderer. The grid covers part of the main view. One clock drives all five
+encodes and a single queue submission. The four tiles share a presentation call.
+
+- Use GRID_CPU=1 to bypass GPU initialization. GRID_TEST_LOSS=1 tears down
+  the device after 12 GPU frames. Both use the Rust rasterizer and softbuffer.
+- GRID_PAUSED_MS writes new main and grid PNGs for one seek in the working
+  directory. It reads back the composited playfield only. Never time this mode.
+- GRID_UNCAPPED requests automatic non-vsync presentation. It does not measure
+  physical frame delivery. Default runs use the surface default.
+- GRID_CONTROL enables stdin transport. Pipe newline-delimited sequence number,
+  chart milliseconds, rate and end milliseconds from transport.js (see follow.mjs) in a test preview. EOF stops both
+  windows. The CLI inputs must already match the selected chart and roster.
+  Only four zero-shift slots are supported. Stale clocks stop advancing after
+  500 ms, and the receiver clamps at the end of the song. Transit delay between
+  sending and receiving the sample is not compensated.
+  Never forward arbitrary commands, asset paths, or pixel buffers from the page.
+
+Use a fresh shell for each flag. The measurement script rejects CPU fallback.
+CSV GPU rows record frame number, chart time in milliseconds and elapsed
+microseconds at encode start, encode end, submission, main present return and
+grid present return. Completion callbacks are separate. Process samples cover
+this executable only. NVIDIA metrics cover the entire adapter. These timings
+exclude audio, HUD, media, Svelte UI and compositor scanout.
+
+`GRID_TEST_MINIMIZE` minimizes the grid after 12 frames, then restores it after 400 ms. Partial rows are excluded from valid paired timing runs.
+
+## Browser experiment
+
+Build web/Cargo.toml for wasm32-unknown-unknown, then use wasm-bindgen 0.2.130
+with --target web on web_grid_probe.wasm. Serve the generated files alongside
+web/probe.js on loopback. Call start(chartBytes, width, height, backend), then
+await draw(chartMilliseconds). The returned backend and error list reveal
+downgrades. Use lose() to exercise recovery and close() at teardown. The Auto
+probe uses a synthetic hit circle to exercise the segment texture path.
+For a private roster test, set GRID_MANIFEST to the same fixture manifest and
+optionally GRID_REFERENCES to the directory containing the four pairs of paused
+PNGs at 212000, 226959, 230662 and 239950 ms. The test passes verified skin
+snapshots and recordings into WASM, then returns per-view SHA-256 and channel
+difference statistics. Paused reference checks use the local test controller.
+Live presentation uses fresh canvases per attempt. Only software mode uploads raster pixels within the WebView.
+Run `node tooling/native-grid/web/check.mjs` from the repository root with
+the preview-enabled target/release/osu-toolbox.exe and bindings in web/pkg
+(or set GRID_WASM_DIR). Repeat with --software to disable GPU compositing,
+rasterization, WebGPU and WebGL in a temporary WebView2 profile. The harness
+only serves the static test entry point and bindings on ephemeral loopback.
+
+### Browser GPU pass timings
+
+With GRID_MANIFEST set, set GRID_TIMESTAMPS=1 and run web/check.mjs without
+--software. This requires the optional WebGPU timestamp-query feature. Only
+the isolated test page intercepts device creation and pass descriptors. The
+scalar reference skips the eight-segment loop and uses the same scalar tail
+for all segments. The order is scalar, batched, batched, scalar. Each trial
+warms 32 draws, then samples 480 chart times from 236000 to 240263.1 ms.
+The sum covers five playfield render passes across five devices, excluding
+final composites and presentation. Wait for submitted work every 32 draws,
+then resolve and read query buffers at the end. This measures GPU cost,
+not wall-clock latency. Browser timestamps may be quantized.
+
+## Desktop Toolbox and Replay Viewer builds
+
+Install the wasm32-unknown-unknown Rust target and wasm-bindgen CLI 0.2.130.
+Set WASM_BINDGEN if the CLI is outside PATH. From the workspace root run
+`pnpm build:replay-wasm`. It builds optimized executables for both Tauri hosts
+without packaging. Use `--reuse-bindings` only if the Rust source, lockfiles
+and generated JS/WASM have not changed. Normal Tauri builds also include these assets. Set OSU_REPLAY_COMPATIBILITY=1
+to build without WASM. Plain Vite previews use the compatibility renderer. Keep the generated
+web/pkg directory out of Git.
+
+Choose **Renderer → Automatic** (WebGPU first) or **WebGL 2**. The browser renderer uses a transparent offscreen surface
+inside each view or worker. It accepts the existing decoded chart, NM input
+frames or Auto, and visual skin files once per binding. The HUD stays in the
+viewer. No per-frame pixel transfer crosses Tauri IPC. Skin payloads are cloned
+across windows and workers. Rebinding each view after a resize can consume
+substantial memory. Do not treat the native Vulkan probe as the default viewer.
+
+For Windows smoke checks set GRID_MANIFEST to the private native manifest,
+GRID_MODES to a private JSON object with a cases array (Taiko, Catch, Mania 5K,
+Mania 7K in that order with id, time, chart, replay and skin), and REPLAY_CHECK
+to the replay_check decoder binary. File entries use path and sha256. Use local
+NM recordings and exported visual skin dictionaries. Run
+`node tooling/native-grid/check-viewer.mjs` from the repository root. Repeat with
+`--standalone`, `--eight` (includes generated Auto), `--mixed` (one unsupported slot) and `--software`. This uses
+the packaged frontend in isolated preview windows with injected preview messages.
+It checks committed bitmaps, visible canvas content and a paused seek after
+WebGPU device loss. It does not click through the library, measure refresh rate,
+or establish full HUD or cursor parity. Never check in fixture paths or outputs.
+
+For the separate opaque probe set GRID_REFERENCES to native captures from the
+same source and inputs (main and grid at 212000, 226959, 230662 and 239950 ms).
+The browser roster check requires all five views at each time. It permits at
+most three levels of error in any 8-bit channel and mean absolute error at most
+0.001 across all RGBA channels. This allows isolated rounding differences while
+rejecting shifted geometry, wrong skins and missing views.

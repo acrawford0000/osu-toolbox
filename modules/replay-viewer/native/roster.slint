@@ -1,0 +1,133 @@
+import { ComboBox, SpinBox, ScrollView } from "std-widgets.slint";
+import { Action, Copy, Heading, Note, Palette, Panel } from "../../../packages/ui/native/controls.slint";
+
+export global RosterState {
+    in-out property <string> beatmap;
+    in-out property <string> status: "Choose a beatmap and add local replays, or use Auto.";
+    in-out property <bool> busy;
+    in-out property <bool> saved;
+    in-out property <[string]> choices: ["Auto"];
+    in-out property <int> slot-a;
+    in-out property <int> offset-a;
+    in-out property <int> slot-b;
+    in-out property <int> offset-b;
+    in-out property <int> slot-c;
+    in-out property <int> offset-c;
+    in-out property <int> slot-d;
+    in-out property <int> offset-d;
+    in-out property <int> order;
+    in-out property <bool> ascending;
+    callback command(string);
+}
+
+component RosterSlot inherits HorizontalLayout {
+    in property <bool> ready;
+    in property <string> letter;
+    in-out property <int> assignment;
+    in-out property <int> offset;
+    spacing: 8px;
+    Heading { text: letter; width: 16px; color: Palette.accent; }
+    ComboBox {
+        enabled: root.ready;
+        accessible-label: "Replay " + letter;
+        min-width: 90px; horizontal-stretch: 1; height: 34px;
+        model: RosterState.choices;
+        current-index <=> root.assignment;
+    }
+    SpinBox {
+        enabled: root.ready;
+        accessible-label: "Offset " + letter + " in milliseconds";
+        width: 108px; height: 34px;
+        minimum: -3600000; maximum: 3600000;
+        value <=> root.offset;
+    }
+}
+
+export component Roster inherits Panel {
+    in property <bool> enabled: true;
+    private property <bool> ready: enabled && !RosterState.busy;
+    preferred-width: 450px;
+    preferred-height: 414px;
+    ScrollView {
+        x: 1px; y: 1px;
+        width: parent.width - 2px; height: parent.height - 2px;
+        VerticalLayout {
+            alignment: start;
+            padding: 12px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 6px;
+                Heading { text: "Compare attempts"; horizontal-stretch: 1; }
+                Action {
+                    label: "Add replay"; enabled: root.ready;
+                    clicked => { RosterState.command("add"); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Action {
+                    label: "Open beatmap"; enabled: root.ready;
+                    clicked => { RosterState.command("map"); }
+                }
+                Copy {
+                    horizontal-stretch: 1; min-width: 0px;
+                    color: RosterState.beatmap == "" ? Palette.muted : Palette.text;
+                    text: RosterState.beatmap == "" ? "No beatmap selected" : RosterState.beatmap;
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Copy { text: "Sort by"; color: Palette.muted; }
+                ComboBox {
+                    accessible-label: "Sort by";
+                    horizontal-stretch: 1; min-width: 100px;
+                    enabled: root.ready;
+                    model: ["Date played", "Score", "Combo", "Misses", "Legacy accuracy", "File name"];
+                    current-index <=> RosterState.order;
+                    selected(_) => { RosterState.command("sort"); }
+                }
+                Action {
+                    label: RosterState.ascending ? "Ascending" : "Descending";
+                    enabled: root.ready;
+                    clicked => {
+                        RosterState.ascending = !RosterState.ascending;
+                        RosterState.command("sort");
+                    }
+                }
+            }
+            HorizontalLayout {
+                Copy { text: "Replay"; horizontal-stretch: 1; color: Palette.muted; }
+                Copy { width: 108px; text: "Offset (ms)"; color: Palette.muted; }
+            }
+            RosterSlot {
+                letter: "A"; ready: root.ready;
+                assignment <=> RosterState.slot-a; offset <=> RosterState.offset-a;
+            }
+            RosterSlot {
+                letter: "B"; ready: root.ready;
+                assignment <=> RosterState.slot-b; offset <=> RosterState.offset-b;
+            }
+            RosterSlot {
+                letter: "C"; ready: root.ready;
+                assignment <=> RosterState.slot-c; offset <=> RosterState.offset-c;
+            }
+            RosterSlot {
+                letter: "D"; ready: root.ready;
+                assignment <=> RosterState.slot-d; offset <=> RosterState.offset-d;
+            }
+            Note { text: RosterState.busy ? "Reading replay details…" : RosterState.status; }
+            HorizontalLayout {
+                spacing: 6px;
+                Action {
+                    label: "Restore selection"; enabled: root.ready && RosterState.saved;
+                    clicked => { RosterState.command("restore"); }
+                }
+                Action {
+                    label: "Compare"; primary: true;
+                    enabled: root.ready && RosterState.beatmap != "";
+                    clicked => { RosterState.command("compare"); }
+                }
+            }
+        }
+    }
+}

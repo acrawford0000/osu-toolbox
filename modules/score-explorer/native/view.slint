@@ -1,0 +1,731 @@
+import { Preferences } from "../../../packages/ui/native/settings.slint";
+import { Palette, Action, Copy, Note, Heading, Panel } from "../../../packages/ui/native/controls.slint";
+import { ComboBox, LineEdit, ScrollView, ListView } from "std-widgets.slint";
+
+export struct ScoreExplorerRow {
+    play-id: string, pinned: bool, difference: string, gain: string,
+    title: string, subtitle: string, meta: string, performance: string,
+    cover: int, song: string, artist: string, difficulty: string, mods: string,
+    rating: string, accuracy: string, breakdown: string, combo: string, estimate: string,
+    stats: string, details: string, attempts: string,
+}
+
+export global ScoreExplorerState {
+    in-out property <bool> nearby-ready;
+    in-out property <bool> nearby;
+    in-out property <bool> nearby-local;
+    in-out property <string> award;
+    in-out property <string> award-player;
+    in-out property <string> award-id;
+    in-out property <string> earned;
+    in-out property <string> earned-utc;
+    in-out property <string> interval;
+    in-out property <int> radius: 1;
+    in-out property <int> nearby-ticket;
+    in-out property <int> nearby-page;
+    in-out property <int> nearby-total;
+    in-out property <bool> nearby-pending;
+    in-out property <bool> nearby-failed;
+    in-out property <string> nearby-message;
+    in-out property <[ScoreExplorerRow]> nearby-rows;
+    out property <bool> verified-player: award-player != "" && award-player == Preferences.username;
+    callback find-nearby(int);
+    callback back-to-medal();
+    callback nearby-hidden();
+    changed verified-player => {
+        if self.nearby { self.find-nearby(0); }
+    }
+    changed busy => {
+        if self.nearby && !self.busy {
+            if self.imported { self.nearby-local = true; }
+            self.find-nearby(0);
+        }
+    }
+    in-out property <[ScoreExplorerRow]> rows;
+    in-out property <int> view;
+    in-out property <bool> yearly;
+    in-out property <int> metric;
+    in-out property <bool> unique;
+    in-out property <string> period;
+    in-out property <[string]> periods;
+    in-out property <[string]> summaries;
+    in-out property <[float]> fractions;
+    in-out property <bool> ss-goal;
+    in-out property <int> retry-size: 20;
+    in-out property <[string]> pins;
+    in-out property <string> inspected;
+    in-out property <int> attempt-page;
+    in-out property <int> attempt-total;
+    in-out property <bool> any-mods;
+    in-out property <[ScoreExplorerRow]> comparisons;
+    callback compare();
+    callback toggle-pin(string);
+    in-out property <bool> loaded;
+    in-out property <string> error;
+    in-out property <string> query;
+    in-out property <int> mode;
+    in-out property <int> source;
+    in-out property <int> outcome;
+    in-out property <int> order;
+    in-out property <bool> reverse;
+    in-out property <bool> table;
+    in-out property <int> size: 36;
+    in-out property <int> page;
+    in-out property <int> pages: 1;
+    in-out property <int> total;
+    in-out property <[string]> players: ["All players"];
+    in-out property <bool> imported;
+    in-out property <bool> busy;
+    in-out property <int> import-count;
+    in-out property <string> notice;
+    in-out property <bool> searching;
+    in-out property <bool> exporting;
+    in-out property <string> export-status;
+    in-out property <bool> editing-filters;
+    in-out property <bool> filtered;
+    in-out property <[string]> limits;
+    in-out property <[string]> draft-limits;
+    in-out property <int> matching;
+    in-out property <int> draft-matching;
+    in-out property <string> search-name;
+    in-out property <string> search-message;
+    in-out property <bool> search-pending;
+    in-out property <[string]> search-names;
+    // List, apply draft, save draft, open or remove a named search.
+    callback manage-search(int, string);
+    callback export-results(bool);
+    callback refresh(int);
+    in-out property <bool> choosing;
+    in-out property <bool> scanning;
+    in-out property <string> progress;
+    in-out property <int> client;
+    callback import-file();
+    callback scan-folders(bool);
+    callback cancel-scan();
+    callback open-history(bool);
+    open-history(local) => {
+        self.view = 0;
+        self.period = "";
+        self.inspected = "";
+        self.imported = local;
+        self.choosing = false;
+        self.client = 0;
+        self.error = "";
+        self.editing-filters = false;
+        self.filtered = false;
+        self.limits = [];
+        self.matching = 0;
+        self.query = "";
+        self.mode = 0;
+        self.source = 0;
+        self.outcome = 0;
+        self.order = local ? 1 : 0;
+        self.reverse = false;
+        self.refresh(0);
+    }
+}
+
+component NearbyPlays inherits Rectangle {
+    private property <bool> compact: self.width < 620px;
+    private property <bool> sample: ScoreExplorerState.loaded && !ScoreExplorerState.nearby-local;
+    private property <bool> local: ScoreExplorerState.nearby-local && ScoreExplorerState.import-count > 0;
+    private property <bool> results: root.local && !ScoreExplorerState.busy && !ScoreExplorerState.nearby-pending && ScoreExplorerState.nearby-total > 0;
+    init => { back.focus(); }
+    VerticalLayout {
+        padding: root.compact ? 10px : 20px;
+        spacing: 8px;
+        HorizontalLayout {
+            Heading { text: "Nearby plays"; font-size: root.compact ? 20px : 26px; horizontal-stretch: 1; }
+            back := Action { label: "Back to medal"; clicked => { ScoreExplorerState.back-to-medal(); } }
+        }
+        Note { text: "Candidates only. A medal can depend on several plays."; }
+        if !ScoreExplorerState.verified-player: VerticalLayout {
+            alignment: start;
+            Heading { text: "Nearby plays unavailable"; }
+            Note { text: "Return to Medal Browser and choose an earned medal for your current default player."; }
+        }
+        if ScoreExplorerState.verified-player: ScrollView {
+            horizontal-scrollbar-policy: always-off;
+            VerticalLayout {
+                alignment: start; spacing: 8px; padding-right: 10px;
+                Panel {
+                    height: root.compact ? 142px : 102px;
+                    VerticalLayout {
+                        x: 12px; y: 10px;
+                        width: parent.width - (root.compact ? 24px : 210px); height: 80px;
+                        Heading { text: ScoreExplorerState.award; }
+                        Copy { text: ScoreExplorerState.award-player + " · osu! ID " + ScoreExplorerState.award-id; }
+                        Note { text: "Earned " + ScoreExplorerState.earned-utc + " UTC"; }
+                    }
+                    Copy {
+                        x: root.compact ? 12px : parent.width - 192px; y: root.compact ? 100px : 16px;
+                        width: 170px; height: 26px; text: "Time before and after";
+                    }
+                    ComboBox {
+                        x: parent.width - 184px; y: root.compact ? 96px : 44px; width: 168px;
+                        accessible-label: "Time before and after";
+                        model: ["5 minutes", "15 minutes", "30 minutes", "1 hour", "3 hours", "12 hours"];
+                        current-index <=> ScoreExplorerState.radius;
+                        selected => { ScoreExplorerState.find-nearby(0); }
+                    }
+                }
+                Note { text: ScoreExplorerState.interval; color: Palette.text; }
+                Note { text: "Local history can infer account IDs from previous names. Plays without an account ID are excluded."; }
+                if ScoreExplorerState.busy: HorizontalLayout {
+                    Copy { text: ScoreExplorerState.progress; horizontal-stretch: 1; }
+                    if ScoreExplorerState.scanning: Action { label: "Cancel scan"; clicked => { ScoreExplorerState.cancel-scan(); } }
+                }
+                if !ScoreExplorerState.busy && ScoreExplorerState.error != "": Note { color: Palette.error; text: ScoreExplorerState.error; }
+                if !ScoreExplorerState.busy && ScoreExplorerState.nearby-pending: Note { text: "Finding nearby plays…"; }
+                if !ScoreExplorerState.busy && !ScoreExplorerState.nearby-pending: Heading {
+                    text: root.sample ? "Sample scores are excluded" : !root.local ? "No local scores open" : ScoreExplorerState.nearby-message;
+                }
+                if ScoreExplorerState.nearby-failed: Action {
+                    label: "Retry"; clicked => { ScoreExplorerState.find-nearby(0); }
+                }
+                if !ScoreExplorerState.busy && !ScoreExplorerState.nearby-pending && !root.results: VerticalLayout {
+                    spacing: 8px;
+                    Note { text: "Try a wider interval or import local scores. Close osu! before scanning approved folders."; }
+                    if !root.local && ScoreExplorerState.import-count > 0: Action {
+                        label: "Open imported scores"; primary: true;
+                        clicked => { ScoreExplorerState.nearby-local = true; ScoreExplorerState.find-nearby(0); }
+                    }
+                    HorizontalLayout {
+                        alignment: start; spacing: 6px;
+                        Action { label: "Scan scores"; clicked => { ScoreExplorerState.scan-folders(true); } }
+                        Action { label: "Import score file"; clicked => { ScoreExplorerState.import-file(); } }
+                        Action { label: "Lazer folder"; clicked => { ScoreExplorerState.scan-folders(false); } }
+                    }
+                }
+                if root.results: VerticalLayout {
+                    spacing: 4px;
+                    HorizontalLayout {
+                        Heading { text: root.compact ? "Beatmap · Played (UTC)" : "Beatmap"; horizontal-stretch: 1; }
+                        if !root.compact: Heading { text: "Played (UTC)"; width: 210px; }
+                        Heading { text: "Accuracy"; width: 86px; horizontal-alignment: right; }
+                    }
+                    for row in ScoreExplorerState.nearby-rows: Panel {
+                        height: root.compact ? 82px : 62px;
+                        HorizontalLayout {
+                            padding: 8px; spacing: 6px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Copy { text: row.title; font-weight: 700; }
+                                Note { text: row.subtitle; wrap: no-wrap; }
+                                if root.compact: Copy { text: row.meta; }
+                            }
+                            if !root.compact: Copy { text: row.meta; width: 210px; }
+                            Copy { text: row.accuracy; width: 78px; horizontal-alignment: right; }
+                        }
+                    }
+                }
+            }
+        }
+        if ScoreExplorerState.verified-player && root.results && ScoreExplorerState.nearby-total > 12: HorizontalLayout {
+            spacing: 6px;
+            Copy { text: "Page " + (ScoreExplorerState.nearby-page + 1) + " of " + ceil(ScoreExplorerState.nearby-total / 12); horizontal-stretch: 1; }
+            Action { label: "Previous"; enabled: ScoreExplorerState.nearby-page > 0; clicked => { ScoreExplorerState.find-nearby(ScoreExplorerState.nearby-page - 1); } }
+            Action { label: "Next"; enabled: (ScoreExplorerState.nearby-page + 1) * 12 < ScoreExplorerState.nearby-total; clicked => { ScoreExplorerState.find-nearby(ScoreExplorerState.nearby-page + 1); } }
+        }
+    }
+}
+
+export component ScoreExplorerView inherits Rectangle {
+    x: 0px; y: 0px;
+    width: 940px; height: 680px;
+    background: Palette.bg;
+    private property <ScoreExplorerRow> selected;
+    private property <int> selected-index;
+    private property <int> reference;
+    private property <bool> retry: ScoreExplorerState.view >= 2;
+    private property <bool> trend: ScoreExplorerState.view == 1;
+    private property <bool> as-table: ScoreExplorerState.table || root.retry;
+    function inspect(index: int) {
+        root.selected-index = index;
+        root.selected = ScoreExplorerState.rows[index];
+        ScoreExplorerState.inspected = root.selected.play-id;
+        root.compare-page(0);
+    }
+    function compare-page(page: int) {
+        root.reference = 0;
+        ScoreExplorerState.attempt-page = page;
+        ScoreExplorerState.compare();
+    }
+    function switch-view(index: int) {
+        ScoreExplorerState.period = "";
+        ScoreExplorerState.view = index;
+        ScoreExplorerState.refresh(0);
+    }
+    private property <bool> narrow: self.width < 700px;
+
+    private property <bool> can-export: ScoreExplorerState.total > 0 && !ScoreExplorerState.searching && !ScoreExplorerState.exporting && !ScoreExplorerState.busy;
+    function show-export() {
+        ScoreExplorerState.export-status = "";
+        export-dialog.show();
+    }
+
+    changed visible => {
+        if !self.visible && ScoreExplorerState.nearby { ScoreExplorerState.nearby-hidden(); }
+    }
+    if ScoreExplorerState.nearby: NearbyPlays {}
+    if !ScoreExplorerState.nearby && (!ScoreExplorerState.loaded || ScoreExplorerState.choosing): ScrollView {
+        horizontal-scrollbar-policy: always-off;
+        VerticalLayout {
+            padding: root.narrow ? 12px : 24px; spacing: 12px; alignment: start;
+            Heading { text: "Explore scores"; font-size: 26px; }
+            Panel {
+                height: root.narrow ? 210px : 222px;
+                VerticalLayout {
+                    padding: root.narrow ? 12px : 18px; spacing: 8px; alignment: start;
+                    Heading { text: "Open your scores"; font-size: 19px; }
+                    Note { text: "Scan stable and lazer folders approved in Settings, or choose a file or folder for this session. Close osu! first."; }
+                    if ScoreExplorerState.error != "": Note { color: Palette.error; text: ScoreExplorerState.error; }
+                    if ScoreExplorerState.busy: Copy { text: ScoreExplorerState.progress; }
+                    if ScoreExplorerState.busy && ScoreExplorerState.scanning: Action {
+                        label: "Cancel scan"; clicked => { ScoreExplorerState.cancel-scan(); ScoreExplorerState.progress = "Cancelling…"; }
+                    }
+                    if !ScoreExplorerState.busy: HorizontalLayout {
+                        spacing: 6px; alignment: start;
+                        Action { label: "Scan scores"; primary: true; clicked => { ScoreExplorerState.scan-folders(true); } }
+                        Action { label: "Import score file"; clicked => { ScoreExplorerState.import-file(); } }
+                        Action { label: "Lazer folder"; clicked => { ScoreExplorerState.scan-folders(false); } }
+                    }
+                    if !ScoreExplorerState.busy: HorizontalLayout {
+                        spacing: 8px; alignment: start;
+                        if ScoreExplorerState.loaded: Action {
+                            label: "Return to scores";
+                            clicked => { ScoreExplorerState.error = ""; ScoreExplorerState.choosing = false; }
+                        }
+                        Action { label: "Try sample"; clicked => { ScoreExplorerState.open-history(false); } }
+                    }
+                }
+            }
+        }
+    }
+
+    if !ScoreExplorerState.nearby && ScoreExplorerState.editing-filters: VerticalLayout {
+        padding: root.narrow ? 8px : 16px; spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            Heading { text: "Filters"; horizontal-stretch: 1; }
+            Action { label: "Cancel"; enabled: !ScoreExplorerState.search-pending; clicked => { ScoreExplorerState.editing-filters = false; } }
+            Action { label: "Apply filters"; primary: true; enabled: !ScoreExplorerState.search-pending; clicked => { ScoreExplorerState.manage-search(1, ""); } }
+        }
+        if ScoreExplorerState.search-message != "": Note { text: ScoreExplorerState.search-message; color: Palette.error; }
+        ScrollView {
+            horizontal-scrollbar-policy: always-off;
+            VerticalLayout {
+                alignment: start; spacing: 8px; padding-right: 12px;
+                for pair[i] in ["Stars", "PP", "Accuracy %", "Mistakes", "Date"]: HorizontalLayout {
+                    spacing: 8px;
+                    Copy { width: 90px; text: pair; }
+                    LineEdit {
+                        placeholder-text: i == 4 ? "From YYYY-MM-DD" : i == 3 ? "Max misses" : "Minimum";
+                        accessible-label: pair + " " + self.placeholder-text;
+                        text: ScoreExplorerState.draft-limits[i*2];
+                        edited(value) => { ScoreExplorerState.draft-limits[i*2] = value; }
+                    }
+                    LineEdit {
+                        placeholder-text: i == 4 ? "Through YYYY-MM-DD" : i == 3 ? "Max non-300s" : "Maximum";
+                        accessible-label: pair + " " + self.placeholder-text;
+                        text: ScoreExplorerState.draft-limits[i*2+1];
+                        edited(value) => { ScoreExplorerState.draft-limits[i*2+1] = value; }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Copy { width: 90px; text: "Mods"; }
+                    LineEdit {
+                        accessible-label: "Mods"; placeholder-text: "HDDT, NM…";
+                        text: ScoreExplorerState.draft-limits[10];
+                        edited(value) => { ScoreExplorerState.draft-limits[10] = value; }
+                    }
+                    ComboBox { model: ["Exact", "Contains", "Exclude"]; current-index <=> ScoreExplorerState.draft-matching; }
+                }
+                Note { text: "Leave fields empty for any value. Mistake limits require at least one mistake."; }
+                Heading { text: "Saved searches"; }
+                Note { text: "Save these filters and sorting on this device. Open a search to return to Explore."; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    LineEdit { horizontal-stretch: 1; accessible-label: "Search name"; placeholder-text: "Name this search"; text <=> ScoreExplorerState.search-name; enabled: !ScoreExplorerState.search-pending; }
+                    Action {
+                        label: "Save current search";
+                        enabled: !ScoreExplorerState.search-pending && ScoreExplorerState.search-name != "" && ScoreExplorerState.search-names.length < 50;
+                        clicked => { ScoreExplorerState.manage-search(2, ScoreExplorerState.search-name); }
+                    }
+                }
+                if ScoreExplorerState.search-names.length >= 50: Note { text: "Remove a search before saving another."; }
+                for saved in ScoreExplorerState.search-names: HorizontalLayout {
+                    spacing: 8px;
+                    Copy { horizontal-stretch: 1; text: saved; }
+                    Action { label: "Open"; accessible-label: "Open " + saved; enabled: !ScoreExplorerState.search-pending; clicked => { ScoreExplorerState.manage-search(3, saved); } }
+                    Action { label: "Remove"; accessible-label: "Remove " + saved; enabled: !ScoreExplorerState.search-pending; clicked => { ScoreExplorerState.manage-search(4, saved); } }
+                }
+            }
+        }
+    }
+
+    if !ScoreExplorerState.nearby && ScoreExplorerState.loaded && !ScoreExplorerState.choosing && !ScoreExplorerState.editing-filters: VerticalLayout {
+        padding: root.narrow ? 8px : 16px; spacing: 8px;
+        HorizontalLayout {
+            spacing: 6px; height: 34px;
+            ComboBox {
+                horizontal-stretch: 1;
+                model: ["Explore scores", "Progression", "Retry list", "Pinned plays"];
+                current-index: ScoreExplorerState.view;
+                selected => { results.content-y = 0px; root.switch-view(self.current-index); }
+            }
+            Action {
+                label: "Import scores";
+                enabled: !ScoreExplorerState.busy;
+                clicked => { ScoreExplorerState.error = ""; ScoreExplorerState.choosing = true; }
+            }
+            if ScoreExplorerState.import-count > 0: Action {
+                label: ScoreExplorerState.imported ? "Try sample" : "Imported scores";
+                enabled: !ScoreExplorerState.busy;
+                clicked => { results.content-y = 0px; ScoreExplorerState.open-history(!ScoreExplorerState.imported); }
+            }
+            if !root.narrow && !root.trend: Action { label: "Export"; enabled: root.can-export; clicked => { root.show-export(); } }
+            if !root.retry && !root.trend && !root.narrow: Action { label: "Cards"; primary: !ScoreExplorerState.table; clicked => { ScoreExplorerState.table = false; results.content-y = 0px; } }
+            if !root.retry && !root.trend && !root.narrow: Action { label: "Table"; primary: ScoreExplorerState.table; clicked => { ScoreExplorerState.table = true; results.content-y = 0px; } }
+        }
+        if ScoreExplorerState.error != "": Note { text: ScoreExplorerState.error; color: Palette.error; }
+        HorizontalLayout {
+            spacing: 8px; height: 34px;
+            LineEdit {
+                horizontal-stretch: 1;
+                placeholder-text: ScoreExplorerState.imported ? "Search maps, players, mods, date…" : "Search maps, players, mods…";
+                text <=> ScoreExplorerState.query;
+                edited => { results.content-y = 0px; ScoreExplorerState.refresh(0); }
+            }
+            if ScoreExplorerState.imported: ComboBox {
+                width: 126px; model: ["All clients","stable","lazer"];
+                current-index <=> ScoreExplorerState.client;
+                selected => { results.content-y = 0px; ScoreExplorerState.refresh(0); }
+            }
+            Action {
+                label: root.narrow ? "Filters" : "Saved searches & filters";
+                accessible-label: "Saved searches and filters";
+                primary: ScoreExplorerState.filtered;
+                clicked => { ScoreExplorerState.manage-search(0, ""); }
+            }
+            if !root.narrow: Action { label: "Reset"; clicked => {
+                results.content-y = 0px;
+                ScoreExplorerState.open-history(ScoreExplorerState.imported);
+            } }
+        }
+        if root.narrow: HorizontalLayout {
+            spacing: 8px; height: 34px; alignment: end;
+            if !root.retry && !root.trend: Action { label: ScoreExplorerState.table ? "Cards" : "Table"; clicked => { ScoreExplorerState.table = !ScoreExplorerState.table; results.content-y = 0px; } }
+            if !root.trend: Action { label: "Export"; enabled: root.can-export; clicked => { root.show-export(); } }
+            Action { label: "Reset"; clicked => {
+                results.content-y = 0px;
+                ScoreExplorerState.open-history(ScoreExplorerState.imported);
+            } }
+        }
+        GridLayout {
+            spacing: 6px;
+            ComboBox {
+                row: 0; col: 0; width: (root.width - (root.narrow ? 28px : 44px)) / 3; model: ["All modes","osu!","taiko","catch","mania"];
+                current-index <=> ScoreExplorerState.mode;
+                selected => { results.content-y = 0px; ScoreExplorerState.refresh(0); }
+            }
+            ComboBox {
+                row: 0; col: 1; width: (root.width - (root.narrow ? 28px : 44px)) / 3; model: ScoreExplorerState.imported ? ScoreExplorerState.players : ["All clients","stable","lazer"];
+                current-index <=> ScoreExplorerState.source;
+                selected => { results.content-y = 0px; ScoreExplorerState.refresh(0); }
+            }
+            ComboBox {
+                row: 0; col: 2; width: (root.width - (root.narrow ? 28px : 44px)) / 3; model: ["All plays","1× miss","Full combo","SS","Combo break",ScoreExplorerState.imported ? "With misses" : "Missing PP",ScoreExplorerState.imported ? "Missing PP" : "With misses"];
+                current-index <=> ScoreExplorerState.outcome;
+                selected => { results.content-y = 0px; ScoreExplorerState.refresh(0); }
+            }
+        }
+        if !root.trend && ScoreExplorerState.view != 2: HorizontalLayout {
+            spacing: 6px;
+            ComboBox {
+                width: (root.width - (root.narrow ? 28px : 44px)) / 3; model: ScoreExplorerState.imported ? ["Player","Date","Accuracy","Score","Combo","Misses","Title","PP","Stars"] : ["PP","Date","Accuracy","Score","Combo","Stars","Title","Misses","Player"];
+                current-index <=> ScoreExplorerState.order;
+                selected => { results.content-y = 0px; ScoreExplorerState.refresh(0); }
+            }
+            Action {
+                width: (root.width - (root.narrow ? 28px : 44px)) / 3;
+                label: ScoreExplorerState.reverse == (ScoreExplorerState.order == 6 || (ScoreExplorerState.order == (ScoreExplorerState.imported ? 0 : 8))) ? "Descending" : "Ascending";
+                clicked => { results.content-y = 0px; ScoreExplorerState.reverse = !ScoreExplorerState.reverse; ScoreExplorerState.refresh(0); }
+            }
+            Copy { horizontal-stretch: 1; color: Palette.muted; text: ScoreExplorerState.imported ? "\{ScoreExplorerState.total} / \{ScoreExplorerState.import-count} scores" : "\{ScoreExplorerState.total} sample scores"; horizontal-alignment: right; }
+        }
+        if ScoreExplorerState.period != "": HorizontalLayout {
+            spacing: 8px;
+            Copy { text: ScoreExplorerState.period + " · Measured plays"; }
+            Action { label: "Back to progression"; clicked => { root.switch-view(1); } }
+        }
+        if root.trend: HorizontalLayout {
+            spacing: 6px;
+            ComboBox {
+                model: ["Monthly", "Yearly"]; current-index: ScoreExplorerState.yearly ? 1 : 0;
+                selected => { ScoreExplorerState.yearly = self.current-index == 1; ScoreExplorerState.refresh(0); }
+            }
+            ComboBox {
+                model: ["PP", "Accuracy", "Stars"]; current-index: ScoreExplorerState.metric;
+                selected => { ScoreExplorerState.metric = self.current-index; ScoreExplorerState.refresh(0); }
+            }
+            Action {
+                label: ScoreExplorerState.unique ? "Best per map + mods" : "All attempts";
+                primary: ScoreExplorerState.unique;
+                clicked => { ScoreExplorerState.unique = !ScoreExplorerState.unique; ScoreExplorerState.refresh(0); }
+            }
+        }
+        if root.trend: Note { text: ScoreExplorerState.periods.length == 0 ? "No matching plays. Try another search." : "Average by UTC period. Bars are relative to the highest average. Open a period to see the measured plays."; }
+        if root.trend: ListView {
+            vertical-stretch: 1;
+            for period[i] in ScoreExplorerState.periods: Rectangle {
+                height: 66px;
+                HorizontalLayout {
+                    padding: 6px; spacing: 14px;
+                    Action {
+                        label: period; enabled: !ScoreExplorerState.searching;
+                        clicked => { ScoreExplorerState.period = period; ScoreExplorerState.view = 0; results.content-y = 0px; ScoreExplorerState.refresh(0); }
+                    }
+                    VerticalLayout {
+                        spacing: 6px; horizontal-stretch: 1;
+                        Copy { text: ScoreExplorerState.summaries[i]; wrap: word-wrap; }
+                        Rectangle {
+                            height: 6px; background: Palette.field; border-radius: 3px;
+                            Rectangle { x: 0px; width: parent.width * ScoreExplorerState.fractions[i]; background: Palette.accent; border-radius: 3px; }
+                        }
+                    }
+                }
+            }
+        }
+        if root.retry: HorizontalLayout {
+            spacing: 6px;
+            if ScoreExplorerState.view == 2: Action { label: "PP"; primary: !ScoreExplorerState.ss-goal; clicked => { ScoreExplorerState.ss-goal = false; results.content-y = 0px; ScoreExplorerState.refresh(0); } }
+            if ScoreExplorerState.view == 2: Action { label: "SS"; primary: ScoreExplorerState.ss-goal; clicked => { ScoreExplorerState.ss-goal = true; results.content-y = 0px; ScoreExplorerState.refresh(0); } }
+            Action { label: ScoreExplorerState.view == 2 ? "Pinned plays" : "Recommendations"; clicked => { results.content-y = 0px; root.switch-view(ScoreExplorerState.view == 2 ? 3 : 2); } }
+            if ScoreExplorerState.view == 2: Copy { text: ScoreExplorerState.total == 1 ? "1 suggestion" : "\{ScoreExplorerState.total} suggestions"; color: Palette.muted; horizontal-alignment: right; horizontal-stretch: 1; }
+            if ScoreExplorerState.view == 3: Rectangle { horizontal-stretch: 1; }
+        }
+        if root.retry: Note {
+            text: ScoreExplorerState.view == 3 ? "Session pins follow your filters. Open a play to unpin it." :
+                ScoreExplorerState.ss-goal ? "Rated maps with 99% to under 100% accuracy and no SS with these mods. Open a play to pin it." :
+                "Rated maps with positive FC gain, at least 90% accuracy and 1–3 misses or 85% combo with no misses. Open a play to pin it.";
+        }
+        if !root.retry && !root.trend && ScoreExplorerState.imported && root.height > 400px: Copy { text: ScoreExplorerState.notice + "   ·   Raw score shown when PP is unavailable"; color: Palette.muted; }
+        results := ScrollView {
+            visible: !root.trend;
+            min-height: 0px;
+            max-height: root.trend ? 0px : root.height;
+            vertical-stretch: root.trend ? 0 : 1;
+            horizontal-scrollbar-policy: always-off;
+            private property <int> columns: root.as-table ? 1 : max(1, floor(self.visible-width / 288px));
+            private property <length> stride: root.as-table ? (root.narrow ? 84px : 62px) : (ScoreExplorerState.imported ? 136px : 294px);
+            content-height: ceil(ScoreExplorerState.rows.length / self.columns) * self.stride;
+            if ScoreExplorerState.total == 0: Note {
+                y: 20px; text: ScoreExplorerState.view == 2 ? "No eligible retries. Check filters, goal and available calculations." : ScoreExplorerState.view == 3 ? "No matching pins. Open a play and choose Pin for retry." : "No matching plays. Reset filters or try another search."; horizontal-alignment: center;
+            }
+            for play[i] in ScoreExplorerState.rows: Panel {
+                x: mod(i, results.columns) * (results.visible-width / results.columns);
+                y: floor(i / results.columns) * results.stride;
+                width: results.visible-width / results.columns - 6px;
+                height: results.stride - 6px;
+                border-color: keys.has-focus ? Palette.accent : Palette.border;
+                background: hit.has-hover ? Palette.hover : Palette.panel;
+                accessible-role: button;
+                accessible-label: play.title + " " + play.meta + " " + play.performance;
+                accessible-action-default => { if !ScoreExplorerState.searching { root.inspect(i); details.show(); } }
+                if !root.as-table && play.cover >= 0: VerticalLayout {
+                    padding: 1px;
+                    Rectangle {
+                        height: 138px; border-radius: 11px; clip: true;
+                        background: Palette.field;
+                        Image {
+                            source: [@image-url("../src/art/0.svg"), @image-url("../src/art/1.svg"), @image-url("../src/art/2.svg"), @image-url("../src/art/3.svg"), @image-url("../src/art/4.svg"), @image-url("../src/art/5.svg"), @image-url("../src/art/6.svg"), @image-url("../src/art/7.svg")][play.cover];
+                            image-fit: cover;
+                        }
+                        Rectangle { background: @linear-gradient(180deg, transparent 10%, Palette.bg.with-alpha(0.93) 100%); }
+                        VerticalLayout {
+                            padding: 12px; spacing: 2px;
+                            Rectangle {
+                                height: 24px;
+                                for item[index] in [play.rating, play.mods]: Rectangle {
+                                    x: index == 0 ? 0px : parent.width - self.width;
+                                    width: tag.preferred-width + 16px; height: 24px;
+                                    background: Palette.bg.with-alpha(0.9); border-radius: 8px;
+                                    tag := Copy { text: item; font-size: 12px; font-weight: 700; horizontal-alignment: center; }
+                                }
+                            }
+                            Rectangle { vertical-stretch: 1; }
+                            Copy { text: play.artist; font-size: 12px; font-weight: 600; }
+                            Heading { text: play.song; font-size: 20px; }
+                            Copy { text: play.difficulty; font-size: 12px; font-weight: 600; }
+                        }
+                    }
+                    VerticalLayout {
+                        padding: 12px; spacing: 4px;
+                        HorizontalLayout {
+                            Heading { text: play.performance; font-size: 24px; }
+                            Heading { text: play.accuracy; horizontal-alignment: right; }
+                        }
+                        HorizontalLayout {
+                            Copy { text: play.breakdown; font-size: 12px; }
+                            Copy { text: play.estimate; font-size: 12px; color: Palette.accent; horizontal-alignment: right; }
+                        }
+                        Copy { text: play.combo; font-size: 12px; color: Palette.muted; }
+                    }
+                    Rectangle { height: 1px; background: Palette.border; }
+                    HorizontalLayout {
+                        padding: 12px; height: 48px; spacing: 6px;
+                        Copy { text: play.meta; font-size: 12px; }
+                        Copy { text: "No replay"; font-size: 12px; color: Palette.muted; horizontal-alignment: right; }
+                    }
+                }
+                if !root.as-table && play.cover < 0: VerticalLayout {
+                    padding: 12px; spacing: 4px;
+                    Heading { text: play.title; }
+                    Copy { text: play.subtitle; color: Palette.muted; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Heading { text: play.performance; color: Palette.accent; }
+                        Copy { text: ScoreExplorerState.view == 2 && !ScoreExplorerState.ss-goal ? play.gain : play.stats; horizontal-alignment: right; }
+                    }
+                    Copy { text: play.meta; color: Palette.muted; font-size: 12px; }
+                }
+                if root.as-table: HorizontalLayout {
+                    padding: 8px; spacing: 6px;
+                    VerticalLayout {
+                        Heading { text: play.title; }
+                        Copy { text: play.subtitle; color: Palette.muted; }
+                        if root.narrow: Copy { text: play.meta; font-size: 12px; color: Palette.muted; }
+                    }
+                    if !root.narrow: Copy { text: play.meta; width: 230px; }
+                    VerticalLayout {
+                        width: 186px;
+                        Heading { text: play.performance; horizontal-alignment: right; color: Palette.accent; }
+                        Copy { text: ScoreExplorerState.view == 2 && !ScoreExplorerState.ss-goal ? play.gain : play.stats; horizontal-alignment: right; }
+                    }
+                }
+                keys := FocusScope {
+                    key-pressed(event) => {
+                        if event.text == Key.Return || event.text == " " {
+                            if !ScoreExplorerState.searching { root.inspect(i); details.show(); } return accept;
+                        }
+                        reject
+                    }
+                }
+                hit := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { keys.focus(); if !ScoreExplorerState.searching { root.inspect(i); details.show(); } }
+                }
+            }
+        }
+        if !root.trend: HorizontalLayout {
+            spacing: 8px;
+            if root.retry: ComboBox {
+                model: ["10 / page","20 / page","30 / page","40 / page","50 / page"];
+                current-index: ScoreExplorerState.retry-size / 10 - 1;
+                selected => { ScoreExplorerState.retry-size = (self.current-index + 1) * 10; ScoreExplorerState.refresh(0); results.content-y = 0px; }
+            }
+            if !root.retry: ComboBox {
+                model: ["12 / page","24 / page","36 / page","48 / page","72 / page","96 / page"];
+                current-index: ScoreExplorerState.size == 96 ? 5 : ScoreExplorerState.size == 72 ? 4 : ScoreExplorerState.size / 12 - 1;
+                selected => {
+                    ScoreExplorerState.size = [12,24,36,48,72,96][self.current-index];
+                    ScoreExplorerState.refresh(0); results.content-y = 0px;
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Action { label: "Previous"; enabled: ScoreExplorerState.page > 0; clicked => { ScoreExplorerState.refresh(-1); results.content-y = 0px; } }
+            Copy { text: "\{ScoreExplorerState.page + 1} / \{ScoreExplorerState.pages}"; }
+            Action { label: "Next"; enabled: ScoreExplorerState.page + 1 < ScoreExplorerState.pages; clicked => { ScoreExplorerState.refresh(1); results.content-y = 0px; } }
+        }
+    }
+
+    export-dialog := PopupWindow {
+        width: min(460px, root.width - 24px);
+        height: min(210px, root.height - 12px);
+        x: (root.width - self.width) / 2; y: (root.height - self.height) / 2;
+        close-policy: no-auto-close;
+        Rectangle { background: Palette.panel; }
+        VerticalLayout {
+            padding: 18px; spacing: 10px;
+            HorizontalLayout {
+                Heading { text: "Export results"; horizontal-stretch: 1; }
+                Action { label: "Close"; enabled: !ScoreExplorerState.exporting; clicked => { export-dialog.close(); } }
+            }
+            Note { text: "Export all \{ScoreExplorerState.total} matching plays to a new CSV file, or copy the \{ScoreExplorerState.rows.length} plays on this page as a text table."; }
+            HorizontalLayout {
+                spacing: 8px;
+                Action { label: "Export CSV"; primary: true; enabled: root.can-export; clicked => { ScoreExplorerState.export-results(false); } }
+                Action { label: "Copy page"; enabled: root.can-export; clicked => { ScoreExplorerState.export-results(true); } }
+            }
+            Note { text: ScoreExplorerState.export-status; }
+        }
+    }
+
+    details := PopupWindow {
+        width: min(740px, root.width - 24px); height: min(650px,root.height - 12px);
+        x: (root.width - self.width) / 2; y: (root.height - self.height) / 2;
+        Rectangle { background: Palette.panel; }
+        FocusScope {
+            capture-key-pressed(e) => {
+                if e.text == Key.Escape { details.close(); return accept; }
+                reject
+            }
+            VerticalLayout {
+                padding: 16px; spacing: 8px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Action { label: "Previous"; enabled: root.selected-index > 0; clicked => { root.inspect(root.selected-index - 1); body.content-y = 0px; } }
+                    Action { label: "Next"; enabled: root.selected-index + 1 < ScoreExplorerState.rows.length; clicked => { root.inspect(root.selected-index + 1); body.content-y = 0px; } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Action { label: root.selected.pinned ? "Unpin" : "Pin for retry"; clicked => { details.close(); ScoreExplorerState.toggle-pin(root.selected.play-id); } }
+                    Action { label: "Close"; clicked => { details.close(); } }
+                }
+                body := ScrollView {
+                    horizontal-scrollbar-policy: always-off;
+                    VerticalLayout {
+                        spacing: 8px; alignment: start;
+                        Heading { text: root.selected.title; wrap: word-wrap; font-size: 20px; }
+                        Copy { text: root.selected.subtitle; wrap: word-wrap; }
+                        Copy { text: root.selected.meta; color: Palette.muted; }
+                        Heading { text: root.selected.performance + "    " + root.selected.stats; color: Palette.accent; wrap: word-wrap; }
+                        Copy { text: root.selected.details; wrap: word-wrap; }
+                        Note { text: ScoreExplorerState.imported ? "Replay files are not included in this session." : "No replay in sample data"; }
+                        Rectangle { height: 1px; background: Palette.border; }
+                        HorizontalLayout {
+                            Heading { text: "Compare attempts"; horizontal-stretch: 1; }
+                            Action {
+                                label: ScoreExplorerState.any-mods ? "All mods" : "Same mods";
+                                clicked => { ScoreExplorerState.any-mods = !ScoreExplorerState.any-mods; root.compare-page(0); }
+                            }
+                        }
+                        if ScoreExplorerState.attempt-total <= 0: Note {
+                            text: ScoreExplorerState.attempt-total == -2 ? "History busy. Reopen the play to retry." : ScoreExplorerState.attempt-total == -1 ? "Loading attempts…" : "No other attempts for this player, difficulty and mode.";
+                        }
+                        if ScoreExplorerState.comparisons.length > 0: VerticalLayout {
+                            spacing: 6px;
+                            private property <ScoreExplorerRow> other: ScoreExplorerState.comparisons[root.reference];
+                            Copy { text: parent.other.meta + "   ·   " + parent.other.mods; }
+                            Copy { text: parent.other.performance + "   ·   " + parent.other.stats; }
+                            Copy { text: parent.other.details; wrap: word-wrap; }
+                            Note { text: "Selected play minus comparison"; }
+                            Heading { text: parent.other.difference; color: Palette.accent; wrap: word-wrap; }
+                        }
+                        if ScoreExplorerState.attempt-total > 0: HorizontalLayout {
+                            spacing: 6px;
+                            Copy { text: ScoreExplorerState.attempt-total == 1 ? "1 other attempt" : "\{ScoreExplorerState.attempt-total} other attempts"; horizontal-stretch: 1; }
+                            if ScoreExplorerState.attempt-total > 8: Action { label: "Newer"; enabled: ScoreExplorerState.attempt-page > 0; clicked => { root.compare-page(ScoreExplorerState.attempt-page - 1); } }
+                            if ScoreExplorerState.attempt-total > 8: Action { label: "Older"; enabled: (ScoreExplorerState.attempt-page + 1) * 8 < ScoreExplorerState.attempt-total; clicked => { root.compare-page(ScoreExplorerState.attempt-page + 1); } }
+                        }
+                        for attempt[i] in ScoreExplorerState.comparisons: HorizontalLayout {
+                            spacing: 8px;
+                            Copy { text: attempt.meta + "   ·   " + attempt.mods + "   ·   " + attempt.performance + "   ·   " + attempt.accuracy; horizontal-stretch: 1; wrap: word-wrap; }
+                            Action { label: "Compare"; primary: root.reference == i; clicked => { root.reference = i; } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,6 @@
+/gen/
+/target/
+/web/target/
+/web/pkg/
+*.png
+__pycache__/

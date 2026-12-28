@@ -1,0 +1,21 @@
+import { Palette, Panel, Heading, Note, Action } from "controls.slint";
+export component Gallery inherits Window {
+    title: "Toolbox controls"; background: Palette.bg;
+    width: 480px; height: 180px; default-font-family: "Segoe UI";
+    VerticalLayout {
+        padding: 16px;
+        Panel {
+            VerticalLayout {
+                padding: 16px; spacing: 8px;
+                Heading { text: "Silent preview"; }
+                Note { text: "Add timed text to play, scrub and check each line."; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Action { label: "Previous"; enabled: false; }
+                    Action { label: "Play"; primary: true; enabled: false; }
+                    Action { label: "Next theme"; clicked => { Palette.index = Math.mod(Palette.index + 1, 9); } }
+                }
+            }
+        }
+    }
+}

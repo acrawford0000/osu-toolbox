@@ -4,6 +4,8 @@
 
 Install [Node.js 24 or newer](https://nodejs.org/), pnpm 11.25.0 (`npm install --global pnpm@11.25.0`), [rustup](https://rustup.rs/) and the [Tauri desktop prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS. Use Python 3.11+ for agent checks. Rustup reads the pinned toolchain, Clippy, rustfmt and WebAssembly target from this repo.
 
+For Toolbox and Replay Viewer desktop builds install the matching CLI with `cargo install wasm-bindgen-cli --version 0.2.130 --locked` or point `WASM_BINDGEN` at that version. Set `OSU_REPLAY_COMPATIBILITY=1` for a build without the shared renderer. See the [desktop renderer checks](tooling/native-grid/README.md).
+
 ```sh
 pnpm install --frozen-lockfile
 pnpm desktop

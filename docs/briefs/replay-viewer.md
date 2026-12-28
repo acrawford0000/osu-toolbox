@@ -6,6 +6,8 @@
 
 ## User goal and scope
 
+Compare the shared [replay renderer](../../crates/replay-renderer/README.md) with the shipping WebView path using the [isolated Tauri probes](../../tooling/native-grid/README.md). Keep native, WebGPU, WebGL2 and CPU measurements separate.
+
 Use Rust for stable and lazer gameplay across standard, taiko, catch and mania. Keep both desktop hosts in sync and support [Score Downloader](score-downloader.md) entry.
 
 ## Decisions
@@ -48,3 +50,75 @@ Display PP and UR at each attempt's current time in the HUD and inspectors. Keep
 ## Shared Toolbox copies
 
 The approved incremental collection filter uses the [shared picker](../../packages/ui/src/components/CollectionPicker.svelte) and existing version database. Filter by immutable ID and version, preserve all ordered entries when appending and require a deliberate retry on conflict. See the [app guide](../replay-viewer.md) and both-host cases in [Playwright](../../tests/replay-viewer.spec.ts). Integration should run the native collection_copies and beatmap_atlas tests with the exchange workstream's create-from-hashes API.
+
+## Slint migration
+
+User approved the released Toolbox layout for Toolbox and standalone and waived the A/B/C pause. Preserve newer behavior, accessibility and offline use. The replay-viewer workstream owns the module. Parent owns the host, verification and sign-off.
+
+- Reuse osu-replay, media, Studio and the shared native controls.
+- Validate ordered recordings, Auto, skins and linked clocks. Check cancellation, restart and failure recovery.
+- [Workflow evidence](../slint-workflows.md) and [integration status, revisions and reviews](../slint-port.md). Native parity is pending.
+
+### Compiled evidence
+
+- Run hosts15, ff44def, Toolbox and standalone, WGPU and software. The callback checks passed with temporary data. Density width, midpoint seek, mute and paused resize from 1122 × 631 to 561 × 316 and back to 1122 wide.
+- Next release comparison against v0.10.1, a1b3b61. Compare two synthetic attempts with an offset. Seek and verify both event positions, then replace A and check comparison clears.
+- The official EXE ran in preview-only mode in release-grid4. Sizes matched on all 12 trials. Counts describe canvas updates only. Native 571f965 adds bookmarks and f992b7f updates fullscreen and floating input panels. Recheck the loaded 212000 ms frame and the exact three-recording plus Auto order.
+
+### Native skin verification
+
+The shared renderer uses a common list of positioned sprites for Vulkan, DX12 and software. Use the chart mode when installing a skin to avoid allocating texture space for unrelated artwork. Changing modes requires a new selection. Nonstandard skin validation covers real recorded input and does not imply judgment parity.
+
+The private mode manifest has a cases array. Each row needs a unique id, chart time in milliseconds as time, and chart, replay and skin objects containing path and sha256. The chart and replay also carry the same numeric mode. Use a local dictionary of image files and skin.ini encoded as base64. Keep all fixture inputs and manifests outside Git.
+
+```powershell
+pwsh -File tooling/slint-mode-skins.ps1 -Manifest ../mode-skins26.json -Output ../mode-check
+pwsh -File tooling/slint-viewer.ps1 -Manifest ../fixtures.json -Backend vulkan -Pump -GridOnly -MatchSurfaces -Trials 1 -EndMs 240271 -Output ../grid-vk
+pwsh -File tooling/slint-viewer.ps1 -Manifest ../fixtures.json -Backend dx12 -Pump -GridOnly -MatchSurfaces -Trials 1 -EndMs 240271 -Output ../grid-dx
+```
+
+At b3c7ac7 the 69 renderer tests passed, including native GPU readback. Private 960 × 540 comparisons of taiko, catch, 5K and 7K drew 23, 15, 32 and 39 sprite instances respectively. The same unskinned inputs drew zero sprites. Independent review flagged taiko strike orientation. Revision 80e64bc mirrors the appropriate strikes, moving catcher and upside-down mania sprites. Remaining comparisons include taiko legacy offsets, judgment flashes, animated overlays, catcher movement and hold clipping in both hosts. Do not infer parity with released WebView2 from agreement between native paths.
+
+### Desktop pacing and regression task
+
+During live GPU playback, press F8 in the main playfield or choose **Viewer options → Display → Uncap FPS**. A new session starts with VSync. Uncapped playback requests Immediate, then Mailbox, then FIFO on each surface. Higher energy use and tearing are possible. The temporary FPS display counts replay frames at Slint AfterRendering, before the compositor presents them. Enable **Show render FPS** to keep measuring with VSync. The CPU fallback keeps its existing pacing.
+
+The pinned desktop renderer in third-party/i-slint-renderer-femtovg exposes the presentation choice and preserves it across resizes. It leaves the shared playfield crate independent of Slint. Live textures use square clips so cached rounded layers cannot hide updated frames. At 524a495, all 71 renderer tests passed. The four local nonstandard mode fixtures each matched the software playfield to within a mean absolute RGB difference of 0.31 per channel on Vulkan, including default and installed skins.
+
+Use an idle Windows desktop and keep the fixture manifests private. The quick task packages once in the shared Cargo target and runs the Mayday ending at 236000–240271 ms on matched surfaces with VSync and uncapped. Extra trials alternate order. Supply the path to a previous executable with -Binary to skip compilation. Output defaults to a new ignored folder under .toolbox-work.
+
+```powershell
+pnpm replay:check -Manifest ../fixtures.json -Trials 2
+pnpm replay:check -Manifest ../fixtures.json -Binary target/release/toolbox-slint.exe -Backend dx12
+pnpm replay:check -Manifest ../fixtures.json -Full -Media ../media-fixtures.json -ModeSkins ../mode-skins26.json -PngjsPath ../node_modules/pngjs
+```
+
+-Full adds solo and linked Mayday and Serious Auto. -Media adds muted playback and four seeks. -ModeSkins independently compares Vulkan with software on both windows, even when the pacing test uses DX12. Supply pngjs if Node cannot resolve it. A full-frame mean absolute RGBA difference above 1 on the 0–255 scale fails this fixture check. Inspect the side-by-side and difference images for smaller local defects.
+
+Check results.csv for callback rates, tails and gaps above one and two 144 Hz periods. A callback just above budget does not prove a physical refresh was missed. Check run.json and the raw CSV and logs for binary identity, skew, audio and startup. Grid callbacks cover all four synchronized tiles together. An unavailable fast presentation mode fails the uncapped check.
+
+### Live diagnostics and HUD follow-up
+
+F9 toggles the performance overlay from the main Replay Viewer or linked playback window. In the main window, customize it in Settings. The profiler summarizes window render intervals, including p95, p99 and intervals over 50 ms. These gaps can include idle time. The linked overlay separately counts replay grid render callbacks, one per four-tile draw. F8 controls uncapped playback independently. The live diagnostics capture mode uses a readback, so exclude it from timing runs.
+
+The host now loads legacy scorebar background, fill and markers once per skin change. Recorded life is sampled with each slot’s offset. A missing fill uses a procedural health track. The native HUD also shows timing decorations, per-slot badges and computed scores for supported standard no-mod lazer replays. An unavailable PP estimate stays blank or marked unavailable. Full serialized lazer HUD layouts, animated scorebar frames, mod coverage and exact released control styling remain open.
+
+Release-candidate f5100f2 passed 38 host checks, 12 mode runs, 74 renderer tests, and all 20 real-skin and control comparisons in the selected local set. These comparisons establish GPU and software agreement. A separate comparison to Tauri v0.10.1 at 212000, 226959, 230662 and 239950 ms still shows differences in the HUD and grid labels. The performance task and synthetic offline trace checks are in tooling/replay-check.ps1 and tooling/replay-check.test.ps1.
+
+### Linked HUD and multi-view renderer checks
+
+The linked card now uses the release's 288 × 70 geometry, 32 px keys and a separate ruleset label. The meter anchors its UR value on the left. Add `-SnapshotWindowed` to a `tooling/slint-viewer.ps1 -SnapshotSeek` run for the normal 1120 × 700 linked window. Compare this with the default 1920 × 1080 capture. Preserve real player names, check truncation and confirm the corner cards clear the meter.
+
+Run `pnpm slint probe` and then `pnpm replay:tiles <private-manifest.json> <fresh-output-folder> --trials 3`. A private manifest has taiko, catch and mania objects, each with chart and replay paths, begin and end in chart milliseconds, numeric legacy mods and a skins array of snapshot paths. Use eight identical paths for taiko, eight distinct snapshots for catch and four distinct snapshots for mania. The runner measures both halves of the catch roster separately and all eight together. It checks rates, timestamps and per-pass totals, records input hashes, reverses trial order and saves CSV and adapter logs. Keep all library paths and user files outside Git.
+
+The Vulkan probe renders one recording on a shared chart clock into four or eight separate 960 × 540 textures with one submission per batch. It recognizes NM, taiko DT and catch NF+RX for these tests. DT scales the sampling clock. This is a playfield workload without mod-specific scoring, audio or presentation. The renderer supports more targets than the current four-tile UI. Timestamps span GPU passes. The wall interval includes the last work-done callback dispatch and can vary with scheduling. The three-trial local audit covered 38,880 samples and found no GPU pass batch above 0.189 ms. Do not extrapolate this to displayed FPS.
+
+The Slint host and experimental Tauri native and WASM probes use checkout-relative paths. Compare the renderer tree and local edits before attributing a fix to both hosts. Require the same source revision, clean renderer diff, tested backend and matching inputs for cross-host timing. A shared Cargo target only reuses build artifacts. The released Tauri WebGL2 and Canvas code has a separate implementation.
+
+## Shared renderer integration
+
+Keep the native two-window Vulkan experiment separate from the default Tauri WebView
+build. The latter draws the Rust playfield through WASM on the viewer canvas
+and linked workers. See [build and verification](../../tooling/native-grid/README.md).
+Continue to compare composed frames, check memory at eight tiles
+and confirm modded replay behavior, loss recovery and resize costs on each host.

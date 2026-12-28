@@ -1,0 +1,19 @@
+# Desktop presentation extension
+
+This directory contains the i-slint-renderer-femtovg 1.19.1 crate from crates.io.
+The original archive SHA-256 is 3f4efddbd0a02cc8f0ea1b9bb308e3ec7fe2feefdcf1bc43fb17d450e8285573.
+The normalized manifest, source, licenses, readme and tests are included.
+Only wgpu.rs has local code changes. The application uses a Cargo patch to keep
+the same Slint renderer for all desktop windows. No change to the Cargo registry
+or shared playfield library is required.
+
+Use FIFO by default. On the replay UI thread only, request Immediate or Mailbox
+during active uncapped playback. Use the capabilities of each surface and fall
+back to FIFO. Configure before acquiring the next frame and preserve the choice
+on resize. Read current_present_mode inside the rendering notifier only.
+
+On a Slint update, check for upstream presentation control before porting this
+change. Compare the original crate with this directory, retest both windows
+on Vulkan and DX12, and keep the software renderer independent of the switch.
+
+The Toolbox project modified `wgpu.rs` on 2026-12-28. The [release sources](https://github.com/acrawford0000/osu-toolbox/tags) include the complete changes.

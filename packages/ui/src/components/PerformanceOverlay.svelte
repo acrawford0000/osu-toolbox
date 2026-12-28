@@ -22,6 +22,7 @@
       lines.push('Frame p95  ' + (sample?.frameMs ? sample.frameMs.p95 + ' ms' : '…'));
     if (shown.includes('draws'))
       lines.push(sample ? sample.draws.toFixed(0) + ' draws/s' : '… draws/s');
+    if (shown.includes('draws') && sample?.renderer) lines.push('Renderer · ' + sample.renderer);
     if (shown.includes('paint'))
       lines.push('Draw p95  ' + (sample?.drawMs ? sample.drawMs.p95 + ' ms' : 'idle'));
     if (shown.includes('pixels'))

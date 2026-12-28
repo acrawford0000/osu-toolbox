@@ -1810,6 +1810,10 @@ test('performance overlay and profiler follow live previews and release them on 
   await expect(overlay(page)).toContainText('128.0 MiB');
   await expect(overlay(page)).toContainText('512.0 MiB');
   await expect(overlay(child)).not.toContainText('Host RAM');
+  await expect(overlay(child)).toContainText('Renderer · Canvas 2D');
+  await button(page, 'Compact').click();
+  await expect(overlay(child)).toContainText('Renderer · Canvas 2D');
+  await button(page, 'Detailed').click();
   await expect(overlay(page)).toContainText(/Previews\s+1/);
   await button(page, 'Start recording').click();
   await button(page, 'Search replays').click();

@@ -1,0 +1,19 @@
+[workspace]
+[package]
+name = "tauri-grid-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+[dependencies]
+tauri = { version = "=2.13.0", default-features=false, features=["wry","unstable","custom-protocol","x11","dbus"] }
+wgpu = {version="=30.0.2",default-features=false,features=["std","wgsl","dx12","vulkan","metal"]}
+replay-renderer = {path="../../crates/replay-renderer"}
+osu-replay = {path="../../crates/osu-replay"}
+osu-media = {path="../../crates/osu-media"}
+md5="0.8"
+image={version="0.25",default-features=false,features=["png"]}
+softbuffer="=0.4.8"
+[build-dependencies]
+tauri-build="2"
+[profile.release]
+debug=0

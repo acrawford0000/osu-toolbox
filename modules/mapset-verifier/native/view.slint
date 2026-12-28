@@ -1,0 +1,475 @@
+import { Action, Copy, Heading, Note, Panel, Palette } from "../../../packages/ui/native/controls.slint";
+import { ComboBox, LineEdit, CheckBox, ListView, ScrollView } from "std-widgets.slint";
+
+export global MapsetVerifierState {
+    in-out property <bool> ready;
+    in-out property <bool> busy;
+    in-out property <bool> snapshot-busy;
+    in-out property <bool> example;
+    in-out property <string> title;
+    in-out property <string> subtitle;
+    in-out property <string> status;
+    in-out property <[string]> scopes;
+    in-out property <[string]> categories;
+    in-out property <[string]> checks;
+    in-out property <int> scope;
+    in-out property <int> category;
+    in-out property <int> check;
+    in-out property <int> level;
+    in-out property <int> tier;
+    in-out property <int> page;
+    in-out property <bool> minor;
+    in-out property <bool> untimed;
+    in-out property <string> query;
+    in-out property <string> rule-query;
+    in-out property <string> inspector-title;
+    in-out property <string> inspector-meta;
+    in-out property <[string]> short-scopes;
+    in-out property <[string]> times;
+    in-out property <[bool]> collapsed;
+    in-out property <bool> has-closed;
+    in-out property <int> search-focus;
+    in-out property <[string]> rows;
+    in-out property <int> selected: -1;
+    in-out property <string> summary;
+    in-out property <string> detail;
+    in-out property <string> stamp;
+    in-out property <bool> linked;
+    in-out property <bool> confirm;
+    in-out property <bool> confirm-group;
+    in-out property <int> report-count;
+    in-out property <int> matrix-filter;
+    in-out property <int> grid-page;
+    in-out property <int> grid-pages;
+    in-out property <int> occurrence;
+    in-out property <int> occurrences;
+    in-out property <bool> by-category;
+    in-out property <[string]> columns;
+    in-out property <[string]> grid-labels;
+    in-out property <[string]> headers;
+    callback run(string, int);
+}
+
+component Command inherits Action {
+    in property <string> command;
+    in property <int> arg;
+    clicked => { MapsetVerifierState.run(command, arg); }
+}
+
+component SearchField inherits LineEdit {
+    private property <int> requested: MapsetVerifierState.search-focus;
+    changed requested => { self.focus(); }
+    edited(_) => { MapsetVerifierState.run("refresh", 0); }
+}
+
+component Matrix inherits VerticalLayout {
+    spacing: 10px;
+    Panel {
+        VerticalLayout {
+            padding: 12px; spacing: 8px;
+            HorizontalLayout {
+                height: 34px; spacing: 8px;
+                if root.width > 600px : Heading { text: "Across difficulties"; horizontal-stretch: 1; }
+                ComboBox {
+                    width: 188px; model: ["Needs attention", "Open findings", "All checks", "Skipped or partial"];
+                    current-index <=> MapsetVerifierState.matrix-filter;
+                    selected(_) => { MapsetVerifierState.run("grid-filter", 0); }
+                }
+                if root.width >= 720px : Command { label: MapsetVerifierState.confirm ? "Confirm copy" : "Copy report"; command: "bulk"; enabled: MapsetVerifierState.report-count > 0; }
+                Command { label: "Previous"; command: "grid-page"; arg: MapsetVerifierState.grid-page - 1; enabled: MapsetVerifierState.grid-page > 0; }
+                Command { label: "Next"; command: "grid-page"; arg: MapsetVerifierState.grid-page + 1; enabled: MapsetVerifierState.grid-page + 1 < MapsetVerifierState.grid-pages; }
+            }
+            grid := FocusScope {
+                vertical-stretch: 1;
+                accessible-role: table;
+                accessible-label: "Difficulty matrix";
+                property <int> count: max(1, MapsetVerifierState.columns.length);
+                property <int> current: MapsetVerifierState.selected;
+                property <length> pinned: min(210px, self.width * 0.29);
+                property <length> cell: max(116px, (scroll.visible-width - self.pinned) / self.count);
+                function reveal() {
+                    if self.current >= 0 {
+                        scroll.content-x = min(0px, max(scroll.visible-width - scroll.content-width, min(-mod(self.current, self.count) * self.cell, max(scroll.content-x, scroll.visible-width - self.pinned - (mod(self.current, self.count) + 1) * self.cell))));
+                        scroll.content-y = min(0px, max(scroll.visible-height - scroll.content-height, min(-floor(self.current / self.count) * 40px, max(scroll.content-y, scroll.visible-height - 44px - (floor(self.current / self.count) + 1) * 40px))));
+                    }
+                }
+                init => { self.focus(); self.reveal(); }
+                changed width => { self.reveal(); }
+                changed height => { self.reveal(); }
+                changed current => { self.reveal(); }
+                changed has-focus => { if self.has-focus { self.reveal(); } }
+                key-pressed(e) => {
+                    if self.current < 0 { return reject; }
+                    if e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == Key.UpArrow || e.text == Key.DownArrow {
+                        if e.text == Key.LeftArrow && mod(self.current,self.count) > 0 { MapsetVerifierState.run("select", self.current - 1); }
+                        if e.text == Key.RightArrow && mod(self.current,self.count) < self.count - 1 { MapsetVerifierState.run("select", self.current + 1); }
+                        if e.text == Key.UpArrow && self.current >= self.count { MapsetVerifierState.run("select", self.current - self.count); }
+                        if e.text == Key.DownArrow && self.current + self.count < MapsetVerifierState.rows.length { MapsetVerifierState.run("select", self.current + self.count); }
+                        return accept;
+                    }
+                    if e.text == Key.Return && MapsetVerifierState.linked { MapsetVerifierState.run("inspect", 0); return accept; }
+                    reject
+                }
+                scroll := ScrollView {
+                    content-width: grid.pinned + grid.cell * grid.count;
+                    content-height: 44px + 40px * MapsetVerifierState.grid-labels.length;
+                    for value[i] in MapsetVerifierState.rows : Rectangle {
+                        x: grid.pinned + mod(i, grid.count) * grid.cell;
+                        y: 44px + floor(i / grid.count) * 40px;
+                        width: grid.cell; height: 40px;
+                        property <bool> active: i == grid.current;
+                        property <bool> issue: value != "—" && value != "✓ 0" && value != "Hidden" && value != "Skipped" && value != "Partial";
+                        background: active ? Palette.accent.transparentize(0.84) : hit.has-hover ? Palette.hover : Palette.panel;
+                        border-width: active && grid.has-focus ? 2px : 1px;
+                        border-color: active ? Palette.accent : Palette.border;
+                        accessible-role: button;
+                        accessible-label: MapsetVerifierState.grid-labels[floor(i / grid.count)] + " · " + MapsetVerifierState.columns[mod(i,grid.count)] + " · " + value;
+                        accessible-action-default => { grid.focus(); MapsetVerifierState.run("select", i); }
+                        Copy {
+                            text: value; font-size: 13px; horizontal-alignment: center; vertical-alignment: center;
+                            color: parent.issue ? Palette.accent : value == "✓ 0" ? Palette.text : Palette.muted;
+                            font-weight: parent.issue ? 700 : 400;
+                        }
+                        hit := TouchArea { mouse-cursor: pointer; clicked => { grid.focus(); MapsetVerifierState.run("select", i); } }
+                    }
+                    for name[j] in MapsetVerifierState.grid-labels : Rectangle {
+                        x: -scroll.content-x; y: 44px + j * 40px; width: grid.pinned; height: 40px;
+                        background: link.has-hover ? Palette.hover : Palette.field;
+                        border-width: 1px; border-color: Palette.border;
+                        accessible-role: button; accessible-label: name + " criteria";
+                        accessible-action-default => { MapsetVerifierState.run("grid-rule", j); }
+                        Copy { x: 10px; width: parent.width - 20px; text: name; vertical-alignment: center; font-weight: 600; }
+                        link := TouchArea { mouse-cursor: pointer; clicked => { MapsetVerifierState.run("grid-rule", j); } }
+                    }
+                    for name[j] in MapsetVerifierState.columns : Rectangle {
+                        x: grid.pinned + j * grid.cell; y: -scroll.content-y; width: grid.cell; height: 44px; background: Palette.field;
+                        Copy { text: name; horizontal-alignment: center; vertical-alignment: center; font-size: 13px; font-weight: 600; }
+                        TouchArea {}
+                    }
+                    Rectangle {
+                        width: grid.pinned; height: 44px; x: -scroll.content-x; y: -scroll.content-y; background: Palette.field;
+                        Heading { x: 10px; text: "Check"; vertical-alignment: center; }
+                        TouchArea {}
+                    }
+                }
+            }
+            HorizontalLayout {
+                height: root.width < 720px ? 34px : 22px; spacing: 12px;
+                if root.width >= 720px : Note { text: "✓ 0 found    ·    — Not applicable    ·    Hidden by filters"; horizontal-stretch: 1; }
+                if root.width < 720px : Command { label: MapsetVerifierState.confirm ? "Confirm copy" : "Copy report"; command: "bulk"; enabled: MapsetVerifierState.report-count > 0; }
+                Copy { text: MapsetVerifierState.summary; }
+            }
+        }
+    }
+    Panel {
+        height: root.width < 720px ? 176px : 144px;
+        VerticalLayout {
+            padding: 12px; spacing: 8px;
+            HorizontalLayout {
+                spacing: 6px; height: 34px;
+                Command { label: "‹"; command: "step"; arg: -1; enabled: MapsetVerifierState.occurrence > 1; }
+                Copy { text: MapsetVerifierState.occurrence + " of " + MapsetVerifierState.occurrences; }
+                Command { label: "›"; command: "step"; arg: 1; enabled: MapsetVerifierState.occurrence < MapsetVerifierState.occurrences; }
+                Rectangle { horizontal-stretch: 1; }
+                if root.width >= 720px && MapsetVerifierState.stamp != "" : Command { label: "Copy time"; command: "time"; }
+                if root.width >= 720px && MapsetVerifierState.stamp != "" && !MapsetVerifierState.example : Command { label: "Jump in editor"; command: "jump"; }
+                if MapsetVerifierState.linked : Command { label: "Copy finding"; command: "copy"; }
+                if MapsetVerifierState.linked : Command { label: root.width < 720px ? "Inspect" : "Inspect findings"; command: "inspect"; primary: true; }
+            }
+            ScrollView { VerticalLayout { Copy { text: MapsetVerifierState.detail; wrap: word-wrap; } } }
+            if root.width < 720px && MapsetVerifierState.stamp != "" : HorizontalLayout {
+                spacing: 6px;
+                Command { label: "Copy time"; command: "time"; }
+                if !MapsetVerifierState.example : Command { label: "Jump in editor"; command: "jump"; }
+            }
+        }
+    }
+}
+
+component Review inherits VerticalLayout {
+    private property <bool> compact: self.width < 810px;
+    private property <bool> detailed-filters;
+    private property <bool> tabs: self.width >= 1020px && MapsetVerifierState.page < 2 && MapsetVerifierState.short-scopes.length > 0;
+    private property <bool> more: !self.tabs || self.detailed-filters;
+    private property <bool> inspector-hidden;
+    private property <bool> full-list: self.inspector-hidden && MapsetVerifierState.page < 2;
+    spacing: 10px;
+    Panel {
+        height: root.width >= 1020px && root.height >= 680px ? 126px : 104px;
+        clip: true;
+        if MapsetVerifierState.example : Image {
+            source: @image-url("../src/afterimage.svg"); image-fit: cover;
+        }
+        HorizontalLayout {
+            padding: 18px; spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                Copy { text: MapsetVerifierState.example ? "Example  ·  osu!standard" : "Saved mapset"; color: MapsetVerifierState.example ? white : Palette.muted; }
+                Heading { text: MapsetVerifierState.title; font-size: root.compact ? 24px : 30px; color: MapsetVerifierState.example ? white : Palette.text; }
+                Copy { text: MapsetVerifierState.subtitle; color: MapsetVerifierState.example ? white : Palette.text; }
+            }
+            if !MapsetVerifierState.busy : Command { label: root.compact ? "Change" : "Change set"; command: "change"; }
+            if !MapsetVerifierState.busy : Command { label: root.compact ? "Recheck" : "Recheck   F5"; primary: true; command: "recheck"; }
+            if MapsetVerifierState.busy : Command { label: "Cancel"; command: "cancel"; }
+        }
+    }
+    Panel {
+        height: 54px;
+        HorizontalLayout {
+            padding: 10px; spacing: 6px;
+            if root.compact : ComboBox {
+                width: 48%; model: ["Findings", "Timeline", "Matrix", "Overview", "Checks & criteria", "Snapshots"];
+                current-index: MapsetVerifierState.page;
+                selected(_) => { MapsetVerifierState.run("page", self.current-index); }
+            }
+            for tab[i] in root.compact ? [] : ["Findings", "Timeline", "Matrix", "Overview", "Checks & criteria", "Snapshots"] : Command {
+                label: tab; primary: MapsetVerifierState.page == i; command: "page"; arg: i;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if MapsetVerifierState.page < 3 || MapsetVerifierState.page == 5 : Copy { text: "Show negligible"; }
+            if MapsetVerifierState.page < 3 || MapsetVerifierState.page == 5 : CheckBox {
+                text: ""; checked <=> MapsetVerifierState.minor;
+                toggled => { MapsetVerifierState.run("refresh", 0); }
+            }
+        }
+    }
+    if MapsetVerifierState.page < 3 : Panel {
+        height: !root.compact ? (root.tabs && root.more ? 134px : 94px) : MapsetVerifierState.page == 2 ? 134px : 174px;
+        VerticalLayout {
+            padding: 10px; spacing: 6px;
+            if root.tabs : HorizontalLayout {
+                spacing: 6px;
+                for difficulty[n] in MapsetVerifierState.short-scopes : Command {
+                    label: difficulty; command: "difficulty"; arg: n; primary: MapsetVerifierState.scope == n;
+                    horizontal-stretch: 0;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Copy { text: "Interpret as"; }
+                ComboBox { width: 124px; enabled: MapsetVerifierState.scope > 1 && !MapsetVerifierState.busy; model: ["Auto", "Easy", "Normal", "Hard", "Insane", "Expert", "Ultra"]; current-index <=> MapsetVerifierState.tier; selected(_) => { MapsetVerifierState.run("tier", self.current-index); } }
+            }
+            if root.more : HorizontalLayout {
+                spacing: 8px;
+                if MapsetVerifierState.page != 2 && !root.compact && !root.tabs : ComboBox { width: 23%; model: MapsetVerifierState.scopes; current-index <=> MapsetVerifierState.scope; selected(_) => { MapsetVerifierState.run("scope", 0); } }
+                ComboBox { width: root.compact ? 41% : 20%; model: MapsetVerifierState.categories; current-index <=> MapsetVerifierState.category; selected(_) => { MapsetVerifierState.run("refresh", 0); } }
+                ComboBox { width: root.compact ? 51% : 32%; model: MapsetVerifierState.checks; current-index <=> MapsetVerifierState.check; selected(_) => { MapsetVerifierState.run("refresh", 0); } }
+                if !root.compact && !root.tabs : ComboBox { model: ["All levels", "Error", "Problem", "Warning", "Negligible", "Info"]; current-index <=> MapsetVerifierState.level; selected(_) => { MapsetVerifierState.run("refresh", 0); } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                SearchField { placeholder-text: "Filter findings"; text <=> MapsetVerifierState.query; horizontal-stretch: 1; }
+                if root.tabs : ComboBox { width: 146px; model: ["All levels", "Error", "Problem", "Warning", "Negligible", "Info"]; current-index <=> MapsetVerifierState.level; selected(_) => { MapsetVerifierState.run("refresh", 0); } }
+                if root.tabs : Action {
+                    label: root.more ? "Hide filters" : MapsetVerifierState.check != 0 || MapsetVerifierState.category != 0 ? "Filters active" : "More filters";
+                    clicked => { root.detailed-filters = !root.detailed-filters; }
+                }
+                if !root.compact : Copy { text: "Untimed only"; }
+                if !root.compact : CheckBox { text: ""; checked <=> MapsetVerifierState.untimed; toggled => { MapsetVerifierState.run("refresh", 0); } }
+                if MapsetVerifierState.page != 2 && !root.compact && !root.tabs : Copy { text: "Interpret as"; }
+                if MapsetVerifierState.page != 2 && !root.compact && !root.tabs : ComboBox { width: 120px; enabled: MapsetVerifierState.scope > 1 && !MapsetVerifierState.busy; model: ["Auto", "Easy", "Normal", "Hard", "Insane", "Expert", "Ultra"]; current-index <=> MapsetVerifierState.tier; selected(_) => { MapsetVerifierState.run("tier", self.current-index); } }
+                if MapsetVerifierState.page == 0 && !root.compact : Command { label: MapsetVerifierState.by-category ? "Group by check" : "Group by category"; command: "grouping"; }
+                Command { label: "Reset"; command: "reset"; }
+            }
+            if root.compact && MapsetVerifierState.page != 2 : HorizontalLayout {
+                spacing: 6px;
+                ComboBox { width: 46%; model: MapsetVerifierState.scopes; current-index <=> MapsetVerifierState.scope; selected(_) => { MapsetVerifierState.run("scope", 0); } }
+                ComboBox { width: 46%; accessible-label: "Difficulty tier"; enabled: MapsetVerifierState.scope > 1 && !MapsetVerifierState.busy; model: ["Auto", "Easy", "Normal", "Hard", "Insane", "Expert", "Ultra"]; current-index <=> MapsetVerifierState.tier; selected(_) => { MapsetVerifierState.run("tier", self.current-index); } }
+            }
+            if root.compact : HorizontalLayout {
+                spacing: 6px;
+                ComboBox { width: 38%; model: ["All levels", "Error", "Problem", "Warning", "Negligible", "Info"]; current-index <=> MapsetVerifierState.level; selected(_) => { MapsetVerifierState.run("refresh", 0); } }
+                Copy { text: "Untimed"; }
+                CheckBox { text: ""; checked <=> MapsetVerifierState.untimed; toggled => { MapsetVerifierState.run("refresh", 0); } }
+                if MapsetVerifierState.page == 0 : Command { label: MapsetVerifierState.by-category ? "By check" : "By category"; command: "grouping"; }
+            }
+        }
+    }
+    if MapsetVerifierState.page == 2 : Matrix {}
+    if MapsetVerifierState.page != 2 : Rectangle {
+        vertical-stretch: 1;
+        Panel {
+            x: 0px; y: 0px;
+            width: root.compact || root.full-list ? parent.width : parent.width * 0.59 - 12px;
+            height: root.compact && !root.full-list ? parent.height * 0.47 - 10px : parent.height;
+            VerticalLayout {
+                padding: 14px; spacing: 10px;
+                HorizontalLayout {
+                    spacing: 6px; height: 34px;
+                    Heading { text: MapsetVerifierState.summary; horizontal-stretch: 1; }
+                    Command { label: "‹"; command: "step"; arg: -1; enabled: MapsetVerifierState.selected > 0; }
+                    Command { label: "›"; command: "step"; arg: 1; enabled: MapsetVerifierState.selected + 1 < MapsetVerifierState.rows.length; }
+                    if MapsetVerifierState.has-closed && !root.compact : Command { label: "Expand all"; command: "expand"; }
+                    if root.full-list : Action { label: "Details"; clicked => { root.inspector-hidden = false; } }
+                    if MapsetVerifierState.page < 2 : Command { label: MapsetVerifierState.confirm ? "Confirm copy" : "Copy results"; command: "bulk"; enabled: MapsetVerifierState.rows.length > 0; }
+                }
+                if MapsetVerifierState.page == 4 : SearchField { placeholder-text: "Search checks and criteria"; text <=> MapsetVerifierState.rule-query; }
+                entries := FocusScope {
+                    vertical-stretch: 1;
+                    accessible-role: AccessibleRole.list;
+                    accessible-label: MapsetVerifierState.summary;
+                    key-pressed(e) => {
+                        if MapsetVerifierState.page == 0 && MapsetVerifierState.selected >= 0 {
+                            if e.text == " " || (e.text == Key.LeftArrow && !MapsetVerifierState.collapsed[MapsetVerifierState.selected]) || (e.text == Key.RightArrow && MapsetVerifierState.collapsed[MapsetVerifierState.selected]) {
+                                MapsetVerifierState.run("toggle", MapsetVerifierState.selected); return accept;
+                            }
+                            if e.text == Key.Return { root.inspector-hidden = false; return accept; }
+                        }
+                        if e.text == Key.UpArrow || e.text == Key.DownArrow {
+                            MapsetVerifierState.run("step", e.text == Key.UpArrow ? -1 : 1);
+                            return accept;
+                        }
+                        if e.text == Key.Home && MapsetVerifierState.rows.length > 0 {
+                            MapsetVerifierState.run("select", 0); return accept;
+                        }
+                        if e.text == Key.End && MapsetVerifierState.rows.length > 0 {
+                            MapsetVerifierState.run("select", MapsetVerifierState.rows.length - 1); return accept;
+                        }
+                        reject
+                    }
+                    list := ListView {
+                        changed current-item => {
+                            if self.current-item >= 0 {
+                                self.content-y = min(0px, max(self.height - self.content-height, -self.current-item * self.row-height + (self.height - self.row-height) / 2));
+                            }
+                        }
+                        property <length> row-height: MapsetVerifierState.page == 0 ? 100px : 64px;
+                        property <int> current-item: MapsetVerifierState.selected;
+
+                        for row[i] in MapsetVerifierState.rows : Rectangle {
+                            height: list.row-height;
+                            property <string> group-title: MapsetVerifierState.page == 0 ? MapsetVerifierState.headers[i] : "";
+                            property <bool> folded: MapsetVerifierState.page == 0 && MapsetVerifierState.collapsed[i];
+                            property <string> timestamp: MapsetVerifierState.page < 2 ? MapsetVerifierState.times[i] : "";
+                            border-radius: 7px; border-width: entries.has-focus && i == MapsetVerifierState.selected ? 2px : 1px;
+                            border-color: i == MapsetVerifierState.selected ? Palette.accent : Palette.border;
+                            background: i == MapsetVerifierState.selected ? Palette.accent.transparentize(0.88) : touch.has-hover ? Palette.hover : Palette.field;
+                            accessible-role: button; accessible-label: folded ? group-title + " collapsed" : timestamp + " " + row;
+                            accessible-action-default => { entries.focus(); MapsetVerifierState.run(folded ? "toggle" : "select", i); }
+                            if !folded && timestamp != "" : Copy {
+                                x: 12px; y: parent.group-title != "" ? 44px : 8px;
+                                width: 84px; height: 20px; text: parent.timestamp; color: Palette.accent; font-weight: 600;
+                            }
+                            if !folded : Copy { x: parent.timestamp != "" ? 100px : 12px; y: parent.group-title != "" ? 44px : 8px; height: parent.height - self.y - 4px; width: parent.width - self.x - 12px; text: row; wrap: word-wrap; color: i == MapsetVerifierState.selected ? Palette.accent : Palette.text; }
+                            touch := TouchArea {
+                                mouse-cursor: pointer;
+                                pointer-event(e) => {
+                                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                        self.copy-time = e.modifiers.control || e.modifiers.meta;
+                                    }
+                                }
+                                private property <bool> copy-time;
+                                clicked => {
+                                    entries.focus(); root.inspector-hidden = false;
+                                    MapsetVerifierState.run(parent.folded ? "toggle" : "select", i);
+                                    if self.copy-time && MapsetVerifierState.stamp != "" { MapsetVerifierState.run("time", 0); }
+                                }
+                            }
+                            if group-title != "" : group-head := Rectangle {
+                                property <string> caption: (parent.folded ? "›  " : "⌄  ") + parent.group-title;
+                                x: 8px; y: parent.folded ? 30px : 4px;
+                                width: parent.width - 16px; height: 34px;
+                                accessible-role: button;
+                                accessible-label: (parent.folded ? "Expand " : "Collapse ") + parent.group-title;
+                                accessible-action-default => { entries.focus(); MapsetVerifierState.run("toggle", i); }
+                                Copy {
+                                    x: 4px; width: parent.width - 104px; vertical-alignment: center;
+                                    text: group-head.caption;
+                                    font-weight: 700; color: toggle.has-hover ? Palette.accent : Palette.text;
+                                }
+                                toggle := TouchArea { width: parent.width - 100px; mouse-cursor: pointer; clicked => { entries.focus(); MapsetVerifierState.run("toggle", i); } }
+                                Command { x: parent.width - 96px; width: 96px; label: MapsetVerifierState.confirm-group && MapsetVerifierState.selected == i ? "Confirm" : "Copy all"; command: "header-copy"; arg: i; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !root.full-list : Panel {
+            width: root.compact ? parent.width : parent.width * 0.41;
+            height: root.compact ? parent.height * 0.53 : parent.height;
+            x: parent.width - self.width; y: parent.height - self.height;
+            VerticalLayout {
+                padding: 14px; spacing: 8px;
+                if MapsetVerifierState.inspector-title != "" : HorizontalLayout {
+                    height: 34px; spacing: 6px;
+                    Heading { text: MapsetVerifierState.inspector-title; horizontal-stretch: 1; }
+                    Action { label: "×"; accessible-label: "Close details"; clicked => { root.inspector-hidden = true; } }
+                }
+                if MapsetVerifierState.inspector-meta != "" : Copy { height: 20px; text: MapsetVerifierState.inspector-meta; color: Palette.accent; font-weight: 600; }
+                ScrollView {
+                    VerticalLayout {
+                        spacing: 10px;
+                        Copy { text: MapsetVerifierState.detail; wrap: word-wrap; }
+                    }
+                }
+                if MapsetVerifierState.page < 2 && MapsetVerifierState.selected >= 0 : HorizontalLayout {
+                    spacing: 6px;
+                    Command { label: "Copy finding"; command: "copy"; }
+                    Command { label: "Check details"; command: "rule"; }
+                }
+                if MapsetVerifierState.page < 2 && MapsetVerifierState.selected >= 0 : HorizontalLayout {
+                    spacing: 6px;
+                    Command { label: MapsetVerifierState.confirm-group ? "Confirm copy" : "Copy group"; command: "group"; }
+                    if MapsetVerifierState.page == 0 : Command { label: "Filter to group"; command: "narrow"; }
+                }
+                if MapsetVerifierState.stamp != "" : HorizontalLayout {
+                    spacing: 6px;
+                    Command { label: "Copy " + MapsetVerifierState.stamp; command: "time"; }
+                    if !MapsetVerifierState.example : Command { label: "Jump in editor"; command: "jump"; }
+                }
+                if MapsetVerifierState.page == 4 && MapsetVerifierState.linked : Command { label: "Wiki source"; command: "wiki"; }
+                if MapsetVerifierState.page == 5 : Command { label: "Pin session baseline"; command: "pin"; enabled: !MapsetVerifierState.snapshot-busy; }
+                if MapsetVerifierState.page == 5 : HorizontalLayout {
+                    spacing: 6px;
+                    Command { label: "Save snapshot"; command: "save"; enabled: !MapsetVerifierState.snapshot-busy && !MapsetVerifierState.busy; }
+                    Command { label: "Compare…"; command: "compare"; enabled: !MapsetVerifierState.snapshot-busy && !MapsetVerifierState.busy; }
+                }
+            }
+        }
+    }
+}
+
+export component MapsetVerifierView inherits Rectangle {
+    background: Palette.bg;
+    forward-focus: keys;
+    keys := FocusScope {
+        capture-key-pressed(e) => {
+            if MapsetVerifierState.ready && (e.modifiers.control || e.modifiers.meta) && e.text == "f" && (MapsetVerifierState.page < 3 || MapsetVerifierState.page == 4) {
+                MapsetVerifierState.search-focus += 1; return accept;
+            }
+            if MapsetVerifierState.ready && e.text == Key.F5 { MapsetVerifierState.run("recheck", 0); return accept; }
+            reject
+        }
+        key-pressed(e) => {
+            if MapsetVerifierState.ready && !e.modifiers.control && !e.modifiers.meta && !e.modifiers.alt {
+                if e.text == "[" || e.text == "]" { MapsetVerifierState.run("step", e.text == "[" ? -1 : 1); return accept; }
+            }
+            reject
+        }
+        VerticalLayout {
+            spacing: 8px;
+            if !MapsetVerifierState.ready : Panel {
+                VerticalLayout {
+                    alignment: center; spacing: 16px; padding: 24px;
+                    Heading { text: "Check a mapset"; font-size: 26px; horizontal-alignment: center; }
+                    Note { text: "Choose a folder with saved .osu files. Your files stay on this device and are read only."; horizontal-alignment: center; }
+                    HorizontalLayout {
+                        alignment: center; spacing: 10px;
+                        if !MapsetVerifierState.busy : Command { label: "Open mapset folder"; primary: true; command: "folder"; }
+                        if !MapsetVerifierState.busy : Command { label: "Try example"; command: "example"; }
+                        if MapsetVerifierState.busy : Command { label: "Cancel"; command: "cancel"; }
+                    }
+                    if MapsetVerifierState.title != "" : Command { label: "Return to report"; command: "return"; }
+                }
+            }
+            if MapsetVerifierState.ready : ScrollView {
+                content-width: max(430px, root.width - 16px);
+                content-height: max(MapsetVerifierState.page == 2 ? 730px : root.width - 16px < 810px ? 920px : 550px, root.height - 46px);
+                Review {
+                    min-width: 0px; min-height: 0px; x: 0px; y: 0px; width: max(430px, root.width - 16px);
+                    height: max(MapsetVerifierState.page == 2 ? 730px : self.width < 810px ? 920px : 550px, root.height - 46px);
+                }
+            }
+            Note { height: 38px; text: MapsetVerifierState.status; }
+        }
+    }
+}

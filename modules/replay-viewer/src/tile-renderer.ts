@@ -2,6 +2,7 @@ import type { PaintView, Skin } from './model';
 import type { GridClock } from './grid-sync';
 import { flagCode, flagImage } from './flags';
 import type { ReplayAcceleration, replayAcceleration } from './gpu';
+import { recordRenderer } from './gpu';
 import { paint } from './paint';
 
 type Art = Omit<Skin, 'images' | 'animations' | 'sounds'> & {
@@ -173,7 +174,6 @@ export class TileRenderer {
         return;
       }
       clearTimeout(this.timeout);
-      this.stats = data.stats;
       const { canvas } = this.ctx;
       try {
         if (
@@ -183,6 +183,10 @@ export class TileRenderer {
         ) {
           this.ctx.clearRect(0, 0, canvas.width, canvas.height);
           this.ctx.drawImage(data.bitmap, 0, 0);
+          this.stats = data.stats;
+          // Presentation must not depend on optional worker diagnostics.
+          if (data.stats?.renderer) recordRenderer(canvas, data.stats.renderer);
+          else delete canvas.dataset.renderer;
           f.done();
         }
       } catch {
@@ -260,6 +264,7 @@ export class TileRenderer {
     this.active = this.pending = undefined;
     this.source = undefined;
     this.stats = undefined;
+    if (this.ctx.canvas.dataset) delete this.ctx.canvas.dataset.renderer;
     this.badge = undefined;
   }
 }
