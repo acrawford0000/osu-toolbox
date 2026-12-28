@@ -790,31 +790,40 @@ test('packed tracks keep their individual pixels after a seek, page loss and a g
       };
     });
     const pages = new Set<OffscreenCanvas>();
+    // Inspect each source before scaling and blending. Fractional placement
+    // and compositing 18 translucent layers amplify backend rounding.
     const original = ctx.drawImage;
+    const scratch = new OffscreenCanvas(1, 1);
+    const copy = scratch.getContext('2d', { willReadFrequently: true })!;
+    let capture = false;
+    let tracks: { destination: unknown[]; pixels: Uint8ClampedArray }[] = [];
     Reflect.set(ctx, 'drawImage', (...args: unknown[]) => {
       const source = args[0];
-      if (args.length === 9 && source instanceof OffscreenCanvas && source.width === 1152) {
-        pages.add(source);
-        // Compare the exact slot contents. Sampling a fractional destination
-        // directly from a larger atlas uses backend-specific filtering.
-        const [, sx, sy, sw, sh] = args as [unknown, number, number, number, number];
-        const slot = new OffscreenCanvas(sw, sh);
-        slot.getContext('2d')!.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
-        Reflect.apply(original, ctx, [slot, ...args.slice(5)]);
-        return;
-      }
-      if (args.length === 5 && source instanceof ImageBitmap) {
-        const slot = new OffscreenCanvas(source.width, source.height);
-        slot.getContext('2d')!.drawImage(source, 0, 0);
-        Reflect.apply(original, ctx, [slot, ...args.slice(1)]);
-        return;
+      const packed =
+        args.length === 9 && source instanceof OffscreenCanvas && source.width === 1152;
+      const standalone = args.length === 5 && source instanceof ImageBitmap;
+      if (capture && (packed || standalone)) {
+        if (packed) pages.add(source);
+        const [sx, sy, w, h] = packed
+          ? (args.slice(1, 5) as [number, number, number, number])
+          : ([0, 0, source.width, source.height] as const);
+        if (scratch.width !== w) scratch.width = w;
+        if (scratch.height !== h) scratch.height = h;
+        copy.clearRect(0, 0, w, h);
+        copy.drawImage(source, sx, sy, w, h, 0, 0, w, h);
+        tracks.push({
+          destination: [w, h, ...args.slice(-4), ctx.globalAlpha],
+          pixels: copy.getImageData(0, 0, w, h).data,
+        });
       }
       Reflect.apply(original, ctx, args);
     });
     for (let t = 0; t < 20; t++) paint(ctx, { ...scene, time: t });
     const draw = () => {
+      tracks = [];
+      capture = true;
       paint(ctx, { ...scene, time: 1250 });
-      return ctx.getImageData(0, 0, 787, 443).data;
+      return tracks;
     };
     const packed = draw(),
       count = pages.size;
@@ -825,7 +834,7 @@ test('packed tracks keep their individual pixels after a seek, page loss and a g
     setReplayAcceleration('canvas');
     setReplayAcceleration('auto');
     const cold = draw();
-    function difference(other: Uint8ClampedArray) {
+    function difference(packed: Uint8ClampedArray, other: Uint8ClampedArray) {
       let max = 0,
         sum = 0,
         changed = 0;
@@ -841,12 +850,20 @@ test('packed tracks keep their individual pixels after a seek, page loss and a g
       }
       return { max, mean: sum / (packed.length / 4), changed };
     }
-    return { count, rebuilt, restored: difference(restored), cold: difference(cold) };
+    function compare(other: typeof tracks) {
+      const destination = (track: (typeof tracks)[number]) => track.destination;
+      const same =
+        JSON.stringify(packed.map(destination)) === JSON.stringify(other.map(destination));
+      if (!same) throw Error('Track size, position, opacity or draw order changed');
+      return packed.map((track, i) => difference(track.pixels, other[i]!.pixels));
+    }
+    return { count, rebuilt, restored: compare(restored), cold: compare(cold) };
   });
   expect(result.count).toBeGreaterThan(1);
   expect(result.rebuilt).toBe(18);
-  for (const diff of [result.restored, result.cold]) {
-    // GPU filtering at fractional destinations may round a channel differently.
+  expect(result.restored).toHaveLength(18);
+  for (const diff of [...result.restored, ...result.cold]) {
+    // Shader coordinates can round differently on the larger scratch surface.
     expect(diff.max).toBeLessThanOrEqual(5);
     expect(diff.mean).toBeLessThan(0.02);
     expect(diff.changed).toBeLessThan(150);
