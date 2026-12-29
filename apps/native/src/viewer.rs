@@ -1402,7 +1402,7 @@ pub(crate) fn connect(
     let mut mix_warning = None;
     let mut last_audio = Instant::now();
     let mut rate_start = Instant::now();
-    let mut rate_state = (false, false, false, false, false);
+    let mut rate_state = None;
     let mut raster_active = false;
     let widget_hud = trace.active() && std::env::args_os().any(|a| a == "--slint-hud");
     let disable_flight = trace.active() && std::env::args_os().any(|a| a == "--no-flying-notes");
@@ -1822,10 +1822,24 @@ pub(crate) fn connect(
         i_slint_renderer_femtovg::wgpu::request_uncapped(fast);
         let display = live && (options.get_uncapped() || options.get_show_fps());
         let grid_display = grid && live && options.get_show_fps();
-        let next_state = (display, fast, grid, raster_active, grid_display);
+        let next_state = Some((
+            display,
+            fast,
+            grid,
+            raster_active,
+            grid_display,
+            options.get_unlimited(),
+        ));
         if next_state != rate_state {
             rate_state = next_state;
             rate_start = pumped;
+            // A worker may have been running while the counter was hidden.
+            // Reset both numerator and clock at the same sample boundary.
+            previous_sets = gpu
+                .borrow()
+                .as_ref()
+                .and_then(|batch| batch.stream.as_ref())
+                .map_or(0, stream::Producer::count);
             for cell in &*pump.rates {
                 cell.set((0, cell.get().1));
             }
