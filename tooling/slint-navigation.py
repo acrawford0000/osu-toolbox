@@ -1,4 +1,9 @@
-"""Exercise native X buttons against only the disposable --workflows window on Windows."""
+"""Exercise native X buttons against only disposable --workflows windows.
+
+Run python tooling/slint-navigation.py [binary [manager analyzer medal home]].
+With no case names, also check the general and standalone history sequences.
+Add --screenshots to retain private link screenshots in the temp directory.
+"""
 import ctypes as c
 from ctypes import wintypes as w
 from pathlib import Path
@@ -37,6 +42,60 @@ def press(pid, forward):
             raise c.WinError(c.get_last_error())
 
 
+# Logical coordinates on the fixed 1200x900 software-rendered fixture.
+# Never send input to another application or to the foreground window.
+LINKS = {
+    "home": ("home", 140, 728),
+    "manager": ("replay-manager", 1039, 783),
+    "analyzer": ("playstyle-analyzer", 1114, 594),
+    "medal": ("medal-browser", 716, 286),
+}
+
+
+def click(pid, x, y):
+    handle, _ = find_window(pid)
+    bounds = w.RECT()
+    if not u.GetClientRect(handle, c.byref(bounds)):
+        raise c.WinError(c.get_last_error())
+    if (bounds.right, bounds.bottom) != (1200, 900):
+        raise RuntimeError(f"Unexpected client size {bounds.right} x {bounds.bottom}")
+    for message, flags in ((0x0200, 0), (0x0201, 1), (0x0202, 0)):
+        if not u.PostMessageW(handle, message, flags, x | (y << 16)):
+            raise c.WinError(c.get_last_error())
+
+
+def test_link(binary, case, screenshots):
+    name, x, y = LINKS[case]
+    cmd = [binary, "--software", "--capture", "--size=1200x900", "--workflows",
+           "--navigation-test", "--navigation-input", "--link-" + case]
+    if screenshots:
+        cmd.append("--link-screenshots")
+    events = []
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+        for data in process.stdout:
+            line = data.decode(errors="replace").strip()
+            print(line, flush=True)
+            if line == "Click " + name:
+                events.append("click")
+                click(process.pid, x, y)
+            elif line == "Return " + name:
+                events.append("return")
+                x, y = (1096, 60) if case == "medal" else (116, 138)
+                click(process.pid, x, y)
+            elif line.startswith("Input "):
+                forward = line.split()[-1] == "1"
+                events.append("forward" if forward else "back")
+                press(process.pid, forward)
+        expected = ["click", "back", "forward"]
+        if case != "home":
+            expected.append("return")
+        expected.append("back")
+        if case != "home":
+            expected.append("forward")
+        if process.wait() or events != expected:
+            raise RuntimeError(f"{name} cross-app navigation failed after {events}")
+
+
 def run(binary, args):
     cmd = [binary, "--software", "--capture", "--size=640x510", "--workflows", "--navigation-test", "--navigation-input", *args]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
@@ -53,5 +112,10 @@ def run(binary, args):
 
 if __name__ == "__main__":
     exe = Path(sys.argv[1] if len(sys.argv) > 1 else "target/debug/toolbox-slint.exe").resolve(strict=True)
-    run(exe, [])
-    run(exe, ["--score-explorer"])
+    screenshots = "--screenshots" in sys.argv[2:]
+    cases = [arg for arg in sys.argv[2:] if arg != "--screenshots"]
+    if not cases:
+        run(exe, [])
+        run(exe, ["--score-explorer"])
+    for case in cases or LINKS:
+        test_link(exe, case, screenshots)
