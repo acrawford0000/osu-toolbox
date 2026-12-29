@@ -213,6 +213,10 @@ impl Producer {
                                 label: Some("Linked replay stream"),
                             });
                         let mut images = Vec::with_capacity(5);
+                        // Encoding a cold slider can submit its own cache fill.
+                        // Exclude surface changes from the first such submission
+                        // through the final one, never during a completion wait.
+                        let batch_guard = i_slint_renderer_femtovg::wgpu::offscreen_batch();
                         for (i, view) in views.iter_mut().enumerate() {
                             view.swap_slot(&mut slots[slot][i]);
                             let Some(image) =
@@ -225,6 +229,7 @@ impl Producer {
                         }
                         drop(current);
                         let id = queue.submit([encoder.finish()]);
+                        drop(batch_guard);
                         pending.push_back((
                             id,
                             Frame {

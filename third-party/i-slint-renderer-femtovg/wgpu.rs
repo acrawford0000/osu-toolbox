@@ -36,6 +36,21 @@ thread_local! {
         const { std::cell::Cell::new(wgpu::PresentMode::Fifo) };
 }
 
+// wgpu 30 requires an empty queue when configuring a surface. Its idle
+// wait can fail if another thread submits between the fence and the check.
+// UI submissions already run on the configuring thread. Exclude worker
+// submission sequences during configuration, including cold cache updates.
+fn exclusive_surface_access() -> std::sync::MutexGuard<'static, ()> {
+    static ACCESS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ACCESS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Exclude surface configuration for a worker batch on the desktop device.
+/// Hold across the entire submit sequence, never across completion waits.
+pub fn offscreen_batch() -> std::sync::MutexGuard<'static, ()> {
+    exclusive_surface_access()
+}
+
 /// Request non-blocking presentation at the next surface acquisition.
 pub fn request_uncapped(enabled: bool) {
     UNCAPPED.set(enabled);
@@ -262,6 +277,7 @@ impl GraphicsBackend for WGPUBackend {
         self.with_surface(|surface, device, config| {
             if config.present_mode != desired {
                 config.present_mode = desired;
+                let _configuration = exclusive_surface_access();
                 surface.configure(device, config);
             }
             ACTIVE.set(desired);
@@ -290,7 +306,10 @@ impl GraphicsBackend for WGPUBackend {
                 drop(stale);
                 let mut device = self.device.borrow_mut();
                 let device = device.as_mut().unwrap();
-                surface.configure(device, self.surface_config.borrow().as_ref().unwrap());
+                {
+                    let _configuration = exclusive_surface_access();
+                    surface.configure(device, self.surface_config.borrow().as_ref().unwrap());
+                }
                 match surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(t) => t,
                     _ => return Ok(BeginRendering::Skipped(DrawOutcome::Occluded)),
@@ -376,6 +395,7 @@ impl GraphicsBackend for WGPUBackend {
             surface_config.width = width.get();
             surface_config.height = height.get();
 
+            let _configuration = exclusive_surface_access();
             surface.configure(device, surface_config);
         });
         Ok(())
@@ -434,6 +454,7 @@ impl FemtoVGRenderer<WGPUBackend> {
         self.graphics_backend.with_surface(|surface, device, surface_config| {
             if surface_config.alpha_mode != mode {
                 surface_config.alpha_mode = mode;
+                let _configuration = exclusive_surface_access();
                 surface.configure(device, surface_config);
             }
         });
@@ -491,6 +512,7 @@ impl FemtoVGRenderer<WGPUBackend> {
         // browser has laid out the canvas. The subsequent resize event will
         // re-configure with the real size.
         if size.width > 0 && size.height > 0 {
+            let _configuration = exclusive_surface_access();
             surface.configure(&device, &surface_config);
         }
 

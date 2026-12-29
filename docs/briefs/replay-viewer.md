@@ -293,3 +293,9 @@ the recorded standard grade with the shared review (classic slider tail or
 modern head) and draw it above approaches and below the cursor. Check skin
 animation, incomplete uploads, grade fallback and the zero-to-500 ms
 lifetime. The standard native task now accepts the web feedback directory.
+
+For the Slint background producer, serialize surface reconfiguration with
+the full sequence of worker submissions, including slider cache fills.
+Hold no surface guard while waiting for completion. Repeat cold starts
+with both --gpu-stream and --uncapped on DX12 and Vulkan. Verify both
+windows reach Immediate or Mailbox and recheck FIFO.
