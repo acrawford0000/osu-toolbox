@@ -163,7 +163,9 @@ mod tests {
 
         let (library, rows, partial) =
             Library::scan(&native, &AtomicBool::new(false)).ok_or("registered scan failed")?;
-        assert!(!partial);
+        // No imported replay_stamp yet. History is stale, but verified exports
+        // must still be searchable and playable from the registered folder.
+        assert!(partial);
         assert_eq!(rows.len(), 1);
         let copy = &rows[0].copies[0];
         assert_eq!(copy.client, "lazer");
