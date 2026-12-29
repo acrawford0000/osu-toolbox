@@ -409,6 +409,14 @@ fn interrupted_pin_cleanup_keeps_local_rows_and_retries_on_open() -> Test {
         DELETE FROM main.metadata WHERE key='suite_base';
         INSERT INTO main.beatmap_files(stamp,data,present) SELECT stamp,data,present FROM published.beatmap_files;
         CREATE TRIGGER interrupt BEFORE DELETE ON main.beatmap_files BEGIN SELECT RAISE(ABORT,'interrupted'); END;")?;
+    assert!(matches!(
+        Profile::shared_worker_snapshot(&shared),
+        Err(score_engine::Error::Version)
+    ));
+    assert_eq!(
+        db.query_row("PRAGMA main.user_version", [], |r| r.get::<_, i64>(0))?,
+        2
+    );
     assert!(Profile::open_suite(&shared, &[]).is_err());
     let rows = || {
         db.query_row("SELECT count(*) FROM main.beatmap_files", [], |r| {

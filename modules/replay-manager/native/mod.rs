@@ -6,7 +6,7 @@ mod library;
 mod lists;
 mod preferences;
 use crate::{ReplayManagerState as State, Toolbox};
-use catalog::{Catalog, Location, Occurrence, PAGE, Recording, Resume, Sources, timestamp};
+use catalog::{Catalog, Location, Occurrence, Recording, Resume, Sources, timestamp};
 use library::Library;
 use lists::Lists;
 use preferences::Preferences;
@@ -77,6 +77,17 @@ fn read_recording(path: &Path) -> Option<Recording> {
         copies: vec![Occurrence::manual(path.to_owned(), lazer)],
         chosen: Some(0),
         key: format!("{:x}", Sha256::digest(&bytes)),
+        revision: h.hash.unwrap_or_default().to_ascii_lowercase(),
+        title: String::new(),
+        artist: String::new(),
+        difficulty: String::new(),
+        mods: if h.mods == 0 {
+            String::new()
+        } else {
+            format!("Mods {}", h.mods)
+        },
+        name: h.player.unwrap_or_default().to_owned(),
+        available: None,
         file,
         player,
         stats,
@@ -104,6 +115,29 @@ fn render(s: &State<'_>, c: &Catalog) {
     let column = |get: fn(&Recording) -> &str| {
         model(page.iter().map(|&i| SharedString::from(get(&c.rows[i]))))
     };
+    s.set_metadata(model(page.iter().map(|&id| {
+        let r = &c.rows[id];
+        let badge = match r.available {
+            Some(false) => "Missing beatmap".to_owned(),
+            None => "Unchecked".to_owned(),
+            Some(true) if r.copies.len() == 1 => "1 copy".to_owned(),
+            Some(true) => format!("{} copies", r.copies.len()),
+        };
+        crate::bindings::RecordingCard {
+            title: r.title.as_str().into(),
+            artist: r.artist.as_str().into(),
+            difficulty: r.difficulty.as_str().into(),
+            mods: r.mods.as_str().into(),
+            name: r.name.as_str().into(),
+            played: timestamp(r.ticks).trim_end_matches(" UTC").into(),
+            accuracy: r
+                .accuracy
+                .map_or_else(|| "—".into(), |v| format!("{v:.2}%").into()),
+            combo: format!("{}×", r.combo).into(),
+            favorite: c.lists.favorites.contains(&r.key),
+            badge: badge.into(),
+        }
+    })));
     s.set_players(column(|r| &r.player));
     s.set_stats(model(page.iter().map(|&i| {
         let r = &c.rows[i];
@@ -122,8 +156,12 @@ fn render(s: &State<'_>, c: &Catalog) {
     s.set_can_undo(c.lists.undo.is_some());
     s.set_has_favorites(!c.lists.favorites.is_empty());
     checks(s, c);
+    s.invoke_artwork(column(|r| &r.revision), false);
     s.set_files(column(|r| &r.file));
     let end = c.offset + page.len();
+    s.set_page_size(c.size() as i32);
+    s.set_page_index((c.offset / c.size()) as i32);
+    s.set_total(c.matches.len() as i32);
     s.set_previous(c.offset > 0);
     s.set_next(end < c.matches.len());
     s.set_range(if page.is_empty() {
@@ -254,6 +292,7 @@ fn bind(
         ),
     ));
     s.set_installation(installation.map_or(0, |i| i as i32 + 1));
+    s.invoke_artwork(ModelRc::default(), true);
     update_lists(&s, &mut catalog);
     let current = catalog.restore(&resume);
     render(&s, &catalog);
@@ -458,17 +497,36 @@ fn bind(
         )
     });
     let run = update.clone();
-    s.on_page(move |direction| {
+    s.on_page(move |page| {
         run(
-            |s, c, d| {
-                if d < 0 {
-                    c.offset = c.offset.saturating_sub(PAGE);
-                } else if c.offset + PAGE < c.matches.len() {
-                    c.offset += PAGE;
+            |s, c, target| {
+                if s.get_busy()
+                    || target < 0
+                    || target as usize >= c.matches.len().div_ceil(c.size())
+                {
+                    return;
                 }
+                c.offset = target as usize * c.size();
+                c.selected.clear();
                 render(s, c);
             },
-            direction,
+            page,
+        )
+    });
+    let run = update.clone();
+    s.on_resize(move |index| {
+        run(
+            |s, c, i| {
+                if s.get_busy() {
+                    return;
+                }
+                let current = c.resize(i as usize, s.get_current());
+                render(s, c);
+                if let Some(row) = current {
+                    inspect(s, c, row as i32);
+                }
+            },
+            index,
         )
     });
     let run = update.clone();
@@ -678,6 +736,12 @@ fn watch(ui: &Toolbox, location: Location, key: String, library: Option<Arc<Libr
 }
 
 pub(crate) fn connect(ui: &Toolbox) {
+    ui.global::<State>().on_artwork(crate::artwork::loader(
+        ui,
+        (512, 288),
+        |ui| ui.global::<State>().get_covers(),
+        |ui, model| ui.global::<State>().set_covers(model),
+    ));
     let s = ui.global::<State>();
     let standalone = ui.get_standalone();
     let root = crate::data_root();

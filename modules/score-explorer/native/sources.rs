@@ -18,6 +18,7 @@ pub(super) enum Source {
     File(PathBuf),
     Lazer(PathBuf),
     Approved(PathBuf),
+    Shared(PathBuf),
 }
 
 struct Grants {
@@ -97,6 +98,36 @@ pub(super) fn load(
     cancel: &AtomicBool,
     progress: impl Fn(String),
 ) -> Result<(Snapshot, usize), &'static str> {
+    if let Source::Shared(base) = &source {
+        const EMPTY: &str = "No shared score history yet. Scan scores or import a score file.";
+        const READ: &str =
+            "Could not open the shared history. Close any active import and try again.";
+        let _guard = toolbox_storage::work()?;
+        let shared = toolbox_storage::shared_home(base);
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED);
+        }
+        let Some(data) = Profile::shared_worker_snapshot(&shared).map_err(|e|match e {
+            score_engine::Error::Version=>"Open Score Explorer in the current Tauri Toolbox to upgrade this score history, then retry.",
+            _=>READ,
+        })? else {
+            let status = Profile::history_status(&shared, &toolbox_storage::prior_homes(&shared))
+                .map_err(|_| READ)?;
+            return Err(if status.choices.is_empty() {
+                EMPTY
+            } else {
+                "Choose your previous score library in Toolbox before opening it here."
+            });
+        };
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED);
+        }
+        let snapshot = serde_json::from_slice(&data).map_err(|_| READ)?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED);
+        }
+        return Ok((snapshot, 0));
+    }
     if let Source::File(path) = &source {
         const INVALID: &str = "Choose a readable stable scores.db. Close osu! and try again.";
         return super::read_scores(path)
@@ -120,7 +151,7 @@ pub(super) fn load(
             let (grants, offline) = Grants::apply(&base, scratch.path(), &profile)?;
             (Some(grants), offline)
         }
-        Source::File(_) => return Err(FAILED),
+        Source::File(_) | Source::Shared(_) => return Err(FAILED),
     };
     let check = || {
         if cancel.load(Ordering::Relaxed) {

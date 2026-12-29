@@ -1,19 +1,66 @@
-import { Palette, Panel, Heading, Note, Action } from "controls.slint";
+import "inter.ttf";
+import { Action, ControlColors, Copy, Heading, Note, Palette, Panel } from "controls.slint";
+import { ThemeState } from "theme.slint";
+
 export component Gallery inherits Window {
-    title: "Toolbox controls"; background: Palette.bg;
-    width: 480px; height: 180px; default-font-family: "Segoe UI";
+    title: "Toolbox controls";
+    background: Palette.bg;
+    width: 520px; height: 328px;
+    default-font-family: "Inter";
+    private property <int> preview: 0;
+    private property <[string]> messages: ["Ready", "Check your settings", "Unable to load", "Saved"];
     VerticalLayout {
-        padding: 16px;
+        padding: 24px; spacing: 12px;
+        HorizontalLayout {
+            spacing: 10px;
+            Heading {
+                horizontal-stretch: 1;
+                text: ThemeState.names[Palette.index + 1];
+                vertical-alignment: center;
+            }
+            Action {
+                label: "Previous"; variant: ghost; size: small;
+                clicked => { Palette.index = Math.mod(Palette.index + 8, 9); }
+            }
+            Action {
+                label: "Next theme"; primary: true; size: regular;
+                clicked => { Palette.index = Math.mod(Palette.index + 1, 9); }
+            }
+        }
         Panel {
             VerticalLayout {
-                padding: 16px; spacing: 8px;
-                Heading { text: "Silent preview"; }
-                Note { text: "Add timed text to play, scrub and check each line."; }
+                padding: 20px; spacing: 12px;
+                Heading { text: "Status preview"; }
+                Note { text: "Choose a message to preview its color in this theme."; }
                 HorizontalLayout {
-                    spacing: 8px;
-                    Action { label: "Previous"; enabled: false; }
-                    Action { label: "Play"; primary: true; enabled: false; }
-                    Action { label: "Next theme"; clicked => { Palette.index = Math.mod(Palette.index + 1, 9); } }
+                    spacing: 10px;
+                    for status-name[i] in ["Info", "Warning", "Error", "Success"]: Action {
+                        label: status-name; variant: row; size: regular;
+                        row-selected: root.preview == i;
+                        clicked => { root.preview = i; }
+                    }
+                }
+                Copy {
+                    text: root.messages[root.preview];
+                    color: root.preview == 0 ? ControlColors.info : root.preview == 1 ? ControlColors.warning
+                        : root.preview == 2 ? Palette.error : ControlColors.success;
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Action {
+                        label: "Next message"; variant: secondary; size: regular;
+                        clicked => { root.preview = Math.mod(root.preview + 1, root.messages.length); }
+                    }
+                    Action {
+                        label: "Reset message"; variant: destructive; size: regular;
+                        enabled: root.preview != 0;
+                        clicked => { root.preview = 0; }
+                    }
+                    Action {
+                        label: "Reset theme"; size: regular;
+                        enabled: Palette.index != 0;
+                        clicked => { Palette.index = 0; }
+                    }
                 }
             }
         }

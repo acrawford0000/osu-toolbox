@@ -1,4 +1,4 @@
-import { Palette, Copy } from "controls.slint";
+import { Palette, Copy, Note, ControlColors, FocusRing, ThemeSample } from "controls.slint";
 
 // Same order as theme.ts. Only the host resolves System and persists the choice.
 export global ThemeState {
@@ -8,37 +8,6 @@ export global ThemeState {
         "System", "Explorer Dark", "Explorer Light", "Bento", "Serika Dark",
         "Nord", "Catppuccin", "Paper", "osu! Web Dark", "Discord Dark"
     ];
-}
-
-// Inactive palettes need their own colors. These are the data-swatch tokens
-// from tokens.css, including brand (which can differ from primary).
-struct Sample {
-    bg: color, brand: color, text: color, edge: color, selected: color,
-}
-
-global Samples {
-    out property <[Sample]> all: [
-        { bg: #101115, brand: #ee86b3, text: #ececf3, edge: #292c35, selected: #2b242e },
-        { bg: #f7f7fa, brand: #c34980, text: #242332, edge: #e2e1e9, selected: #fcf6f9 },
-        { bg: #2d394d, brand: #ff7a90, text: #fffaf8, edge: #455870, selected: #43445a },
-        { bg: #323437, brand: #e2b714, text: #d1d0c5, edge: #505359, selected: #47463b },
-        { bg: #242933, brand: #88c0d0, text: #eceff4, edge: #434c5e, selected: #36414e },
-        { bg: #1e1e2e, brand: #cba6f7, text: #cdd6f4, edge: #45475a, selected: #333048 },
-        { bg: #eeeeee, brand: #444444, text: #303030, edge: #cecece, selected: #efefef },
-        { bg: #1c1719, brand: #ff66aa, text: #f5e9ef, edge: #49323d, selected: #3f2933 },
-        { bg: #313338, brand: #8891ff, text: #f2f3f5, edge: #45474f, selected: #32354d },
-    ];
-}
-
-component FocusRing inherits Rectangle {
-    Rectangle {
-        x: -5px; y: -5px;
-        width: parent.width + 10px;
-        height: parent.height + 10px;
-        border-radius: 15px;
-        border-width: 2px;
-        border-color: Palette.accent;
-    }
 }
 
 export component ThemePicker inherits Rectangle {
@@ -94,7 +63,7 @@ export component ThemePicker inherits Rectangle {
 }
 
 component Swatch inherits Rectangle {
-    in property <Sample> sample;
+    in property <ThemeSample> sample;
     width: 48px; height: 24px;
     border-radius: 6px;
     background: @linear-gradient(90deg, sample.bg 33%, sample.brand 33%, sample.brand 67%, sample.text 67%);
@@ -154,14 +123,14 @@ export component ThemeDialog inherits Rectangle {
                 x: 24px; y: 22px; height: 20px;
                 text: "Choose a theme"; font-size: 16px; font-weight: 500;
             }
-            Copy {
-                x: 24px; y: 48px; height: 20px;
+            description := Note {
+                x: 24px; y: 48px; width: parent.width - 48px;
+                min-height: 20px;
                 text: "System follows your device’s light or dark setting.";
-                color: Palette.muted;
             }
             list := Flickable {
-                x: 16px; y: 76px;
-                width: parent.width - 32px; height: parent.height - 92px;
+                x: 16px; y: description.y + description.height + 8px;
+                width: parent.width - 32px; height: parent.height - self.y - 16px;
                 content-width: self.width;
                 content-height: 8px + 60px * root.count / root.columns;
 
@@ -181,14 +150,14 @@ export component ThemeDialog inherits Rectangle {
                     accessible-action-default => { root.select(i); }
                     border-width: 1px; border-radius: 10px;
                     border-color: selected ? Palette.accent : Palette.border;
-                    background: selected ? Samples.all[Palette.index].selected : hit.has-hover ? Palette.hover : transparent;
+                    background: selected ? ControlColors.selected : hit.has-hover ? Palette.hover : transparent;
                     if current: FocusRing {}
                     if i == 0: Path {
                         x: 28px; y: 17px; width: 18px; height: 18px;
                         stroke: Palette.text; stroke-width: 1.5px;
                         commands: "M2 0 H14 Q16 0 16 2 V10 Q16 12 14 12 H2 Q0 12 0 10 V2 Q0 0 2 0 Z M8 12 V16 M4 16 H12";
                     }
-                    if i > 0: Swatch { x: 13px; sample: Samples.all[i - 1]; }
+                    if i > 0: Swatch { x: 13px; sample: ControlColors.samples[i - 1]; }
                     Copy {
                         x: 73px; width: parent.width - 105px;
                         text: label; font-weight: 500;

@@ -52,3 +52,9 @@ User approved the released Toolbox layout for Toolbox and standalone and waived 
 - Registered Refresh, Table and Cards already exist. Toolbox and standalone now retain layout, mode, order, origin and client independently. Reset filters keeps the layout. Search text and installation labels stay in memory for privacy.
 - Each host writes a bounded preference file in Toolbox storage. Before either host saves, the older shared layout supplies the initial view. View changes continue updating the legacy file for compatibility.
 - Slint 1.19.1 diagnostics passed for the empty view. Parent to run the Rust preference tests, both host workflows and restart checks with temporary storage. Cover artwork and automatic list persistence remain open.
+
+### Shared search and results
+
+Dalton selected Tauri v0.10.1 (a1b3b61). See the [native interactions](../replay-manager.md#native-search-and-results) and [shared gallery](../../packages/ui/native/results-gallery.slint). Verify the compact search, separate inspection and checkbox actions, selection on resize and clearing marks on page jumps and the return from details. The standalone workflow and synthetic Slint event checks passed. Compared both hosts at 480 × 800 and 1200 × 760 in dark mode. Light mode was checked in Slint previews. Windows accessibility tree and light desktop captures remain open.
+
+Run shared artwork and paging checks with the [library evidence script](../../tooling/slint-library-check.ps1) and its `-Artwork` switch against a current debug build. It uses temporary approved folders with synthetic charts and covers.

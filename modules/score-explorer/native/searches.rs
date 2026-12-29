@@ -164,6 +164,8 @@ pub(super) struct Saved {
     name: String,
     query: String,
     player: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sample_player: Option<String>,
     client: i32,
     mode: i32,
     outcome: i32,
@@ -194,6 +196,13 @@ impl Saved {
             name,
             filters,
             query: s.get_query().to_string(),
+            sample_player: if !imported && s.get_sample_player() > 0 {
+                s.get_sample_players()
+                    .row_data(s.get_sample_player() as usize)
+                    .map(|v| v.to_string())
+            } else {
+                None
+            },
             player: if imported && source > 0 {
                 s.get_players()
                     .row_data(source as usize)
@@ -203,7 +212,7 @@ impl Saved {
             },
             client: if imported { s.get_client() } else { source },
             mode: s.get_mode(),
-            outcome: outcome(imported, s.get_outcome()),
+            outcome: outcome(imported, s.get_draft_outcome()),
             order: sort_key(imported, s.get_order()),
             reverse: s.get_reverse(),
         }
@@ -224,6 +233,21 @@ impl Saved {
         } else {
             0
         };
+        let sample_player = if let Some(name) = self.sample_player {
+            if s.get_imported() {
+                return Err("Open the sample to use this player search.");
+            }
+            s.get_sample_players()
+                .iter()
+                .skip(1)
+                .position(|v| v.as_str() == name)
+                .ok_or("Sample player unavailable.")? as i32
+                + 1
+        } else {
+            0
+        };
+        s.invoke_visit(-1, Default::default(), -1);
+        s.set_sample_player(sample_player);
         s.set_source(if s.get_imported() {
             player
         } else {
@@ -390,6 +414,7 @@ pub(super) fn connect(ui: &Toolbox, tx: SyncSender<super::Job>) {
                 0 => {
                     s.set_draft_limits(Filters::current(&s).fields());
                     s.set_draft_matching(s.get_matching());
+                    s.set_draft_outcome(s.get_outcome());
                     s.set_editing_filters(true);
                     Edit::List
                 }
@@ -399,6 +424,7 @@ pub(super) fn connect(ui: &Toolbox, tx: SyncSender<super::Job>) {
                         return;
                     };
                     if action == 1 {
+                        s.set_outcome(s.get_draft_outcome());
                         apply(&s, &f);
                         return;
                     }
@@ -433,6 +459,7 @@ mod tests {
             name: name.into(),
             query: "rin".into(),
             player: Some("Rin".into()),
+            sample_player: None,
             client: 1,
             mode: 1,
             outcome: 5,

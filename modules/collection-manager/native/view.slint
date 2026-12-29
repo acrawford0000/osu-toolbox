@@ -1,3 +1,8 @@
+import { MediaCard } from "../../../packages/ui/native/media-card.slint";
+import { MediaCover } from "../../../packages/ui/native/media-cover.slint";
+import { LibrarySearch } from "../../../packages/ui/native/library-search.slint";
+import { Pager } from "../../../packages/ui/native/pager.slint";
+import { StateView } from "../../../packages/ui/native/state-view.slint";
 import { Action, Palette, Panel, Copy, Note, Heading } from "../../../packages/ui/native/controls.slint";
 import { LineEdit, ComboBox, ScrollView, ListView } from "std-widgets.slint";
 
@@ -25,6 +30,11 @@ export global CollectionManagerState {
     in-out property <int> option: -1;
     in-out property <[string]> rows;
     in-out property <int> selected: -1;
+    in-out property <int> page-size: 20;
+    in-out property <[image]> covers;
+    callback artwork([string], bool);
+    in-out property <int> page-index;
+    in-out property <int> total;
     in-out property <bool> previous;
     in-out property <bool> next;
     in-out property <bool> missing;
@@ -185,44 +195,53 @@ component Entries inherits Panel {
             selected(value) => { CollectionManagerState.run("choose", self.current-index); }
         }
         Rectangle { height: 1px; background: Palette.border; }
-        if CollectionManagerState.rows.length == 0: VerticalLayout {
-            padding: 12px; spacing: 6px;
-            Heading { text: CollectionManagerState.missing ? "No missing difficulties" : CollectionManagerState.query != "" || root.catalog ? "No entries match" : "Empty collection"; }
-            Note { text: CollectionManagerState.missing || CollectionManagerState.query != "" ? "Clear the search or change the filter." : CollectionManagerState.editing ? "Use Add beatmap to find an installed difficulty." : "No entries to show."; }
+        if CollectionManagerState.rows.length == 0: StateView {
+            vertical-stretch: 1;
+            kind: CollectionManagerState.busy ? loading : empty;
+            title: CollectionManagerState.busy ? "Loading entries…" : CollectionManagerState.missing ? "No missing difficulties" : CollectionManagerState.query != "" || root.catalog ? "No entries match" : "Empty collection";
+            description: CollectionManagerState.busy ? "" : CollectionManagerState.missing || CollectionManagerState.query != "" ? "Clear the search or change the filter." : CollectionManagerState.editing ? "Use Add beatmap to find an installed difficulty." : "No entries to show.";
         }
-        ListView {
+        if CollectionManagerState.rows.length > 0: ListView {
+            private property <int> position: CollectionManagerState.page-index * 100 + CollectionManagerState.page-size;
+            changed position => { self.content-y = 0px; }
             min-height: 90px;
             for row[i] in CollectionManagerState.rows: Rectangle {
-                height: CollectionManagerState.details[i] == "" ? 42px : 66px;
-                background: i == CollectionManagerState.selected ? Palette.accent.with-alpha(0.12) : hit.has-hover ? Palette.hover : transparent;
-                accessible-role: button; accessible-label: row;
-                accessible-action-default => { CollectionManagerState.run("select", i); }
-                border-color: key.has-focus ? Palette.accent : transparent;
-                border-width: key.has-focus ? 1px : 0px;
-                if i == CollectionManagerState.selected: Rectangle { x: 0px; width: 3px; background: Palette.accent; }
-                HorizontalLayout {
-                    padding-left: 8px; padding-right: 8px; spacing: 10px;
-                    Copy { width: 48px; vertical-alignment: center; color: Palette.muted; text: CollectionManagerState.positions[i]; horizontal-alignment: center; }
-                    VerticalLayout {
-                        alignment: center; spacing: 4px;
-                        Copy { text: CollectionManagerState.titles[i]; font-weight: 600; font-size: 15px; }
-                        if CollectionManagerState.details[i] != "": Copy { text: CollectionManagerState.details[i]; color: Palette.muted; font-size: 13px; }
+                height: CollectionManagerState.details[i] == "" ? 48px : 74px;
+                MediaCard {
+                    x: 3px; y: 4px; width: parent.width - 6px; height: parent.height - 8px;
+                    label: row;
+                    selected: i == CollectionManagerState.selected;
+                    activated => { if !CollectionManagerState.busy { CollectionManagerState.run("select", i); } }
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px; spacing: 10px;
+                        Copy { width: 36px; vertical-alignment: center; text: CollectionManagerState.positions[i]; horizontal-alignment: center; }
+                        if CollectionManagerState.details[i] != "": VerticalLayout {
+                            alignment: center;
+                            MediaCover { thumbnail: true; width: 64px; height: 44px; cover: CollectionManagerState.covers[i]; }
+                        }
+                        VerticalLayout {
+                            alignment: center; spacing: 4px;
+                            Copy { text: CollectionManagerState.titles[i]; font-weight: 600; font-size: 15px; }
+                            if CollectionManagerState.details[i] != "": Copy { text: CollectionManagerState.details[i]; color: Palette.muted; font-size: 13px; }
+                        }
                     }
                 }
-                Rectangle { y: parent.height - 1px; height: 1px; background: Palette.border; }
-                key := FocusScope {
-                    key-pressed(e) => {
-                        if e.text == " " || e.text == Key.Return { CollectionManagerState.run("select", i); return accept; }
-                        reject
-                    }
-                }
-                hit := TouchArea { mouse-cursor: pointer; clicked => { key.focus(); CollectionManagerState.run("select", i); } }
             }
         }
-        if CollectionManagerState.previous || CollectionManagerState.next: HorizontalLayout {
-            spacing: 6px;
-            Action { label: "Previous"; enabled: CollectionManagerState.previous; clicked => { CollectionManagerState.send("prev"); } }
-            Action { label: "Next"; enabled: CollectionManagerState.next; clicked => { CollectionManagerState.send("next"); } }
+        if CollectionManagerState.total > 20 || (root.catalog && CollectionManagerState.total > 0): Pager {
+            page: CollectionManagerState.page-index;
+            total: CollectionManagerState.total;
+            size: CollectionManagerState.page-size;
+            size-label: root.catalog ? "Difficulties per page" : "Entries per page";
+            noun: root.catalog ? "difficulties" : "entries";
+            choices: root.catalog || CollectionManagerState.editing ? ["20 per page", "40 per page", "80 per page"] : [];
+            size-index: self.size == 20 ? 0 : self.size == 40 ? 1 : 2;
+            resize(i) => { CollectionManagerState.run("resize", i); }
+            jump(i) => { CollectionManagerState.run("jump", i); }
+            enabled: !CollectionManagerState.busy;
+            previous: CollectionManagerState.previous;
+            next: CollectionManagerState.next;
+            step(delta) => { CollectionManagerState.send(delta < 0 ? "prev" : "next"); }
         }
         if CollectionManagerState.editing && CollectionManagerState.can-move: HorizontalLayout {
             spacing: 6px;
@@ -270,6 +289,7 @@ component Toolbar inherits Rectangle {
 }
 
 export component CollectionManagerView inherits Rectangle {
+    preferred-width: 960px; preferred-height: 720px;
     background: Palette.bg;
     private property <bool> wide: self.width >= 785px;
     private property <length> side: min(390px, max(324px, self.width * 0.34));
@@ -278,7 +298,8 @@ export component CollectionManagerView inherits Rectangle {
         : CollectionManagerState.mode == "history" ? "Backups & restore" : CollectionManagerState.mode == "game" ? "Game collections" : CollectionManagerState.mode == "catalog" ? "Add beatmap" : "Import .osdb";
     forward-focus: keys;
     keys := FocusScope {
-        key-pressed(e) => { if e.text == "/" && !CollectionManagerState.busy { search.focus(); return accept; } reject }
+        x: 0px; y: 0px; width: root.width; height: root.height;
+        key-pressed(e) => { if search.shortcut(e) { return accept; } reject }
         VerticalLayout {
             padding: root.wide ? 20px : 12px; spacing: 10px;
             if root.edit && root.wide: HorizontalLayout {
@@ -308,33 +329,33 @@ export component CollectionManagerView inherits Rectangle {
             if root.edit && !root.wide && CollectionManagerState.unsaved: Note { text: "Unsaved"; color: Palette.accent; }
             if root.edit && root.wide: Note { text: "Toolbox copy · " + CollectionManagerState.origin + "Game files are read only"; }
             if CollectionManagerState.status != "": Note { text: CollectionManagerState.status; }
-            HorizontalLayout {
-                spacing: 7px;
-                search := LineEdit {
-                    height: 34px;
-                    placeholder-text: root.edit && CollectionManagerState.name != "" ? "Find an entry in " + root.title : "Search title, difficulty or MD5";
-                    accessible-label: "Find an entry";
-                    text <=> CollectionManagerState.query;
-                    enabled: !CollectionManagerState.busy;
-                    accepted => { CollectionManagerState.send("filter"); }
-                }
-                Action { label: "Search"; clicked => { CollectionManagerState.send("filter"); } }
+            search := LibrarySearch {
+                height: 34px;
+                placeholder-text: root.edit && CollectionManagerState.name != "" ? "Find an entry in " + root.title : "Search title, difficulty or MD5";
+                label: "Find an entry";
+                text <=> CollectionManagerState.query;
+                read-only: CollectionManagerState.busy;
+                accepted => { CollectionManagerState.send("filter"); }
+                cleared => { CollectionManagerState.send("filter"); }
+                Action { label: "Search"; enabled: !CollectionManagerState.busy; clicked => { CollectionManagerState.send("filter"); } }
                 if root.wide: Toolbar { width: 400px; height: 34px; }
             }
             if !root.wide: Toolbar { height: 34px; }
             ScrollView {
+                private property <length> list-height: CollectionManagerState.mode == "catalog"
+                    ? clamp(self.visible-height - 180px, 336px, 450px) : 450px;
                 content-width: self.visible-width;
                 content-height: max(self.visible-height, root.wide ? (CollectionManagerState.saved ? 566px : 478px) : 1040px);
                 Entries {
                     x: 0px; y: 0px;
                     width: root.wide ? parent.width - root.side - 16px : parent.width;
-                    height: root.wide ? parent.height : 450px;
+                    height: root.wide ? parent.height : parent.list-height;
                 }
                 Review {
                     x: root.wide ? parent.width - root.side : 0px;
-                    y: root.wide ? 0px : 462px;
+                    y: root.wide ? 0px : parent.list-height + 12px;
                     width: root.wide ? root.side : parent.width;
-                    height: root.wide ? parent.height : parent.height - 462px;
+                    height: root.wide ? parent.height : parent.height - self.y;
                 }
             }
         }

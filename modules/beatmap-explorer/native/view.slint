@@ -1,3 +1,7 @@
+import { MediaCover } from "../../../packages/ui/native/media-cover.slint";
+import { LibrarySearch } from "../../../packages/ui/native/library-search.slint";
+import { Pager } from "../../../packages/ui/native/pager.slint";
+import { StateView } from "../../../packages/ui/native/state-view.slint";
 import { MusicState } from "../../../packages/ui/native/music.slint";
 import { LineEdit, ComboBox, CheckBox, ListView, ScrollView } from "std-widgets.slint";
 import { Action, Palette, Panel, Heading, Copy, Note } from "../../../packages/ui/native/controls.slint";
@@ -18,6 +22,7 @@ export global BeatmapExplorerState {
     in-out property <bool> busy;
     in-out property <bool> cancellable;
     in-out property <bool> linked;
+    in-out property <bool> list-view;
     in-out property <string> status: "Choose a folder to explore installed difficulties offline.";
     in-out property <string> summary;
     in-out property <string> search;
@@ -40,10 +45,15 @@ export global BeatmapExplorerState {
     out property <bool> current-track: audio-revision != "" && audio-revision == track-revision
         && track-title != "" && track-title == MusicState.title;
     in-out property <int> selected: -1;
+    in-out property <int> page-size: 20;
+    in-out property <int> page-index;
+    in-out property <int> total;
     in-out property <bool> previous;
     in-out property <bool> next;
     in-out property <image> atlas;
-    in-out property <image> cover;
+    in-out property <[image]> covers;
+    out property <image> cover: covers[0];
+    callback artwork([string], bool);
     in-out property <float> target-x: 0.5;
     in-out property <float> target-y: 0.5;
     callback run(string, int, float, float);
@@ -78,12 +88,14 @@ component Row inherits Rectangle {
 component Scope inherits HorizontalLayout {
     spacing: 8px; height: 34px;
     ComboBox {
+        accessible-label: "Installation";
         model: BeatmapExplorerState.sources;
         current-index <=> BeatmapExplorerState.source;
         enabled: BeatmapExplorerState.linked && !BeatmapExplorerState.busy;
         selected(_) => { BeatmapExplorerState.request("filter", 0); }
     }
     ComboBox {
+        accessible-label: "Mode";
         model: ["All modes", "osu!standard", "osu!taiko", "osu!catch", "osu!mania"];
         current-index <=> BeatmapExplorerState.mode;
         enabled: BeatmapExplorerState.linked && !BeatmapExplorerState.busy;
@@ -118,7 +130,7 @@ export component BeatmapExplorerView inherits Rectangle {
     background: Palette.bg;
     preferred-width: 960px; preferred-height: 720px;
     private property <bool> filters;
-    private property <bool> list;
+    private property <bool> list <=> BeatmapExplorerState.list-view;
     private property <bool> inspect <=> BeatmapExplorerState.inspecting;
     private property <bool> compact: self.width < 820px;
     private property <bool> ready: BeatmapExplorerState.linked && !BeatmapExplorerState.busy;
@@ -133,7 +145,7 @@ export component BeatmapExplorerView inherits Rectangle {
     forward-focus: keys;
     keys := FocusScope {
         key-pressed(e) => {
-            if e.text == "/" && !root.inspect { search.focus(); return accept; }
+            if !root.inspect && search.shortcut(e) { return accept; }
             if e.text == Key.Escape { root.inspect = false; root.filters = false; return accept; }
             reject
         }
@@ -151,15 +163,13 @@ export component BeatmapExplorerView inherits Rectangle {
                 }
                 if BeatmapExplorerState.cancellable : Action { label: "Cancel"; clicked => { BeatmapExplorerState.cancel(); } }
             }
-            HorizontalLayout {
-                spacing: 8px;
-                search := LineEdit {
-                    horizontal-stretch: 1;
-                    placeholder-text: root.compact ? "Search beatmaps  /" : "Search songs, artists, difficulties, mappers, tags…   /";
-                    text <=> BeatmapExplorerState.search;
-                    edited(_) => { root.pending = true; if root.ready { debounce.restart(); } }
-                    accepted => { if root.ready { root.pending = false; BeatmapExplorerState.request("filter", 0); } }
-                }
+            search := LibrarySearch {
+                height: 34px;
+                label: "Search beatmaps";
+                placeholder-text: root.compact ? "Search beatmaps" : "Search songs, artists, difficulties, mappers, tags…";
+                text <=> BeatmapExplorerState.search;
+                edited(_) => { root.pending = true; if root.ready { debounce.restart(); } }
+                accepted => { if root.ready { root.pending = false; BeatmapExplorerState.request("filter", 0); } }
                 if !root.compact : Scope { width: min(400px, root.width * 0.40); }
                 Action { label: "Filters"; primary: root.filters; clicked => { root.filters = !root.filters; if root.filters { root.inspect = false; } } }
             }
@@ -170,12 +180,14 @@ export component BeatmapExplorerView inherits Rectangle {
                     HorizontalLayout {
                         spacing: 6px; height: 34px;
                         ComboBox {
+                            accessible-label: "Collection";
                             model: BeatmapExplorerState.collections;
                             current-index <=> BeatmapExplorerState.collection;
                             enabled: root.ready;
                             selected(_) => { BeatmapExplorerState.request("filter", 0); }
                         }
                         ComboBox {
+                            accessible-label: "Gameplay tag";
                             model: BeatmapExplorerState.tags;
                             current-index <=> BeatmapExplorerState.tag;
                             enabled: root.ready;
@@ -187,6 +199,7 @@ export component BeatmapExplorerView inherits Rectangle {
                         spacing: 6px;
                         Action { label: "Reload copies"; enabled: root.ready; clicked => { BeatmapExplorerState.request("copies",0); } }
                         Action { label: "Reset"; enabled: root.ready; clicked => {
+                            root.pending = false;
                             BeatmapExplorerState.search = "";
                             BeatmapExplorerState.mode = 0;
                             BeatmapExplorerState.source = 0;
@@ -217,10 +230,10 @@ export component BeatmapExplorerView inherits Rectangle {
             if BeatmapExplorerState.status != "" : Note { text: BeatmapExplorerState.status; }
             if !(root.inspect && root.height < 640px && BeatmapExplorerState.title != "") && !(root.filters && root.height < 560px) : Panel {
                 vertical-stretch: 1; clip: true;
-                if !BeatmapExplorerState.linked : VerticalLayout {
-                    alignment: center; padding: 18px; spacing: 8px;
-                    Heading { text: "Explore your beatmaps"; horizontal-alignment: center; }
-                    Note { text: "Add a Songs folder or installation. Toolbox shares folders across apps and reads local maps without importing scores. Your files stay unchanged."; horizontal-alignment: center; }
+                if !BeatmapExplorerState.linked : StateView {
+                    kind: BeatmapExplorerState.busy ? loading : empty;
+                    title: BeatmapExplorerState.busy ? "Reading beatmaps…" : "Explore your beatmaps";
+                    description: BeatmapExplorerState.busy ? "" : "Add a Songs folder or installation. Toolbox shares folders across apps and reads local maps without importing scores. Your files stay unchanged.";
                 }
                 if BeatmapExplorerState.linked && !root.list : map := Rectangle {
                     clip: true;
@@ -301,24 +314,42 @@ export component BeatmapExplorerView inherits Rectangle {
                 }
                 if root.list && BeatmapExplorerState.linked : VerticalLayout {
                     padding: 8px; spacing: 4px;
-                    ListView {
+                    if BeatmapExplorerState.rows.length == 0: StateView {
+                        vertical-stretch: 1;
+                        kind: BeatmapExplorerState.busy ? loading : empty;
+                        title: BeatmapExplorerState.busy ? "Reading beatmaps…" : "No matching beatmaps";
+                        description: BeatmapExplorerState.busy ? "" : "Try another search or reset filters.";
+                    }
+                    if BeatmapExplorerState.rows.length > 0: ListView {
+                        private property <int> position: BeatmapExplorerState.page-index * 100 + BeatmapExplorerState.page-size;
+                        changed position => { self.content-y = 0px; }
                         for item[i] in BeatmapExplorerState.rows : Row {
                             label: item; active: i == BeatmapExplorerState.selected;
                             choose => { BeatmapExplorerState.request("select", i); }
                         }
                     }
-                    HorizontalLayout {
-                        spacing: 6px;
-                        Action { label: "Previous"; enabled: root.ready && BeatmapExplorerState.previous; clicked => { BeatmapExplorerState.request("page", -1); } }
-                        Action { label: "Next"; enabled: root.ready && BeatmapExplorerState.next; clicked => { BeatmapExplorerState.request("page", 1); } }
+                    if BeatmapExplorerState.total > 0: Pager {
+                        page: BeatmapExplorerState.page-index;
+                        total: BeatmapExplorerState.total;
+                        noun: "difficulties";
+                        size: BeatmapExplorerState.page-size;
+                        choices: ["10 per page", "20 per page", "30 per page", "40 per page", "50 per page"];
+                        size-label: "Difficulties per page";
+                        size-index: self.size / 10 - 1;
+                        resize(i) => { BeatmapExplorerState.request("resize", i); }
+                        jump(i) => { BeatmapExplorerState.request("page", i); }
+                        enabled: root.ready;
+                        previous: BeatmapExplorerState.previous;
+                        next: BeatmapExplorerState.next;
+                        step(delta) => { BeatmapExplorerState.request("page", self.page + delta); }
                     }
                 }
             }
             if BeatmapExplorerState.title != "" && !root.filters : Panel {
                 HorizontalLayout {
                     padding: 10px; spacing: 10px;
-                    if !root.compact && BeatmapExplorerState.cover.width > 0 : Image {
-                        width: 65px; height: 50px; source: BeatmapExplorerState.cover; image-fit: cover;
+                    MediaCover {
+                        width: root.compact ? 52px : 72px; height: 52px; cover: BeatmapExplorerState.cover; thumbnail: true;
                     }
                     VerticalLayout {
                         horizontal-stretch: 1;
@@ -349,12 +380,14 @@ export component BeatmapExplorerView inherits Rectangle {
                 ScrollView {
                     VerticalLayout {
                         padding: 10px; spacing: 6px; alignment: start;
+                        MediaCover {
+                            height: 100px; banner: true;
+                            cover: BeatmapExplorerState.cover;
+                            heading: BeatmapExplorerState.title;
+                            detail: BeatmapExplorerState.artist;
+                        }
                         HorizontalLayout {
                             spacing: 8px;
-                            if BeatmapExplorerState.cover.width > 0 : Image {
-                                width: min(130px, root.width * 0.22); height: 90px;
-                                source: BeatmapExplorerState.cover; image-fit: cover;
-                            }
                             Note { text: BeatmapExplorerState.details; horizontal-stretch: 1; }
                             Action {
                                 label: BeatmapExplorerState.audio-revision == "" ? "No audio"

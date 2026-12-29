@@ -112,6 +112,13 @@ fn project(row: score_engine::Recording) -> Recording {
     });
     Recording {
         key: row.key,
+        revision: a.hash.to_ascii_lowercase(),
+        title: a.title,
+        artist: a.artist,
+        difficulty: a.difficulty,
+        mods: a.mods_display,
+        name: a.player,
+        available: row.map_available,
         copies,
         chosen: None,
         file,

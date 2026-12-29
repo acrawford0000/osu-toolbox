@@ -26,7 +26,7 @@ const RESTORE_FAILED: &str =
 const STORAGE: &str = "Could not open shared Toolbox storage. Check permissions and retry.";
 const SAVE: &str = "Save failed. Check the copy name and storage, or reload if another window saved first. Your draft is intact.";
 const STALE_SAVE: &str = "A newer version was saved. Your draft is intact. Reload to discard your edits and open the latest version.";
-const PAGE: usize = 50;
+const SIZES: [usize; 3] = [20, 40, 80];
 
 struct Store {
     profile: Profile,
@@ -138,6 +138,8 @@ struct Session {
     preview: Draft,
     option: usize,
     filter: Filter,
+    editor_size: usize,
+    catalog_size: usize,
     metadata: HashMap<String, score_engine::collection_copies::Map>,
     known: HashSet<String>,
     rows: Vec<(usize, Option<String>)>,
@@ -156,9 +158,19 @@ impl Session {
             preview: Draft::default(),
             option: 0,
             filter: Filter::default(),
+            editor_size: SIZES[0],
+            catalog_size: SIZES[0],
             metadata: HashMap::new(),
             known: HashSet::new(),
             rows: Vec::new(),
+        }
+    }
+
+    fn size(&self) -> usize {
+        match self.mode {
+            Mode::Edit => self.editor_size,
+            Mode::Catalog(..) => self.catalog_size,
+            _ => SIZES[0],
         }
     }
 
@@ -268,7 +280,7 @@ impl Session {
                 collection_revision: scope.revision.clone(),
                 search: f.search.clone(),
                 offset: f.offset as u32,
-                limit: PAGE as u32,
+                limit: self.catalog_size as u32,
                 sort: match f.sort {
                     1 => Sort::Artist,
                     3 => Sort::Difficulty,
@@ -521,14 +533,29 @@ impl Session {
             "order" => {
                 self.filter = Filter {
                     ungrouped: true,
-                    offset: self.local().draft.selected.unwrap_or_default() / PAGE * PAGE,
+                    offset: self.local().draft.selected.unwrap_or_default() / self.editor_size
+                        * self.editor_size,
                     ..Filter::default()
                 };
             }
             "expand" => {
                 self.filter.closed.clear();
             }
-            "filter" | "sort" | "direction" | "missing" | "next" | "prev" => {
+            "filter" | "sort" | "direction" | "missing" | "next" | "prev" | "resize" | "jump" => {
+                let size = self.size();
+                if cmd == "resize" {
+                    let value = *SIZES.get(index).ok_or("Unknown page size.")?;
+                    match self.mode {
+                        Mode::Edit => self.editor_size = value,
+                        Mode::Catalog(..) => self.catalog_size = value,
+                        _ => return Err("Fixed page size."),
+                    }
+                }
+                if cmd == "jump"
+                    && matches!(self.mode, Mode::Catalog(_, total) if index >= total.div_ceil(size))
+                {
+                    return Err("Page no longer available.");
+                }
                 let f = &mut self.filter;
                 if !matches!(cmd, "next" | "prev") {
                     f.offset = 0;
@@ -546,8 +573,10 @@ impl Session {
                     }
                     "direction" => f.reverse = !f.reverse,
                     "missing" => f.missing = !f.missing,
-                    "next" => f.offset += PAGE,
-                    _ => f.offset = f.offset.saturating_sub(PAGE),
+                    "next" => f.offset += size,
+                    "jump" => f.offset = index.saturating_mul(size),
+                    "prev" => f.offset = f.offset.saturating_sub(size),
+                    _ => {}
                 }
                 if matches!(self.mode, Mode::Catalog(..)) {
                     if self.filter.sort == 0 {
@@ -596,15 +625,17 @@ impl Session {
                     self.reset(Mode::Edit);
                 }
                 if matches!(cmd, "up" | "down" | "move") {
-                    self.filter.offset =
-                        self.local().draft.selected.unwrap_or_default() / PAGE * PAGE;
+                    self.filter.offset = self.local().draft.selected.unwrap_or_default()
+                        / self.editor_size
+                        * self.editor_size;
                 }
                 if cmd == "add" {
                     self.filter = Filter {
                         ungrouped: true,
                         ..Filter::default()
                     };
-                    self.filter.offset = (self.local().draft.entries.len() - 1) / PAGE * PAGE;
+                    self.filter.offset = (self.local().draft.entries.len() - 1) / self.editor_size
+                        * self.editor_size;
                 }
             }
             _ => return Err("Unknown command."),
@@ -715,8 +746,9 @@ impl Session {
             }
         }
         let total = all.len();
-        let offset = f.offset.min(total.saturating_sub(1) / PAGE * PAGE);
-        let rows: Vec<_> = all.into_iter().skip(offset).take(PAGE).collect();
+        let size = self.size();
+        let offset = f.offset.min(total.saturating_sub(1) / size * size);
+        let rows: Vec<_> = all.into_iter().skip(offset).take(size).collect();
         let names = rows
             .iter()
             .map(|(i, key)| {
@@ -758,6 +790,7 @@ impl Session {
         mut status: String,
         clear: bool,
         resolved: bool,
+        refresh: bool,
     ) -> impl FnOnce(Toolbox) + Send + 'static + use<> {
         let (rows, total, missing) = self.page();
         let d = self.draft();
@@ -935,8 +968,10 @@ impl Session {
         let mut positions = Vec::new();
         let mut details = Vec::new();
         let mut titles = Vec::new();
+        let mut revisions = Vec::with_capacity(rows.len());
         for (row, (i, key)) in rows.iter().zip(&self.rows) {
             if key.is_some() {
+                revisions.push(String::new());
                 positions.push(String::new());
                 titles.push(row.clone());
                 details.push(String::new());
@@ -946,6 +981,11 @@ impl Session {
                 Mode::Catalog(items, _) => items.get(*i),
                 _ => self.metadata.get(&d.entries[*i]).map(|m| &m.beatmap),
             };
+            revisions.push(
+                map.filter(|m| m.has_background)
+                    .map(|m| m.revision.clone())
+                    .unwrap_or_default(),
+            );
             positions.push((*i + 1 + if mode == "catalog" { f.offset } else { 0 }).to_string());
             if let Some(map) = map {
                 titles.push(map.title.clone());
@@ -974,7 +1014,9 @@ impl Session {
             }
         }
         let prev = f.offset > 0;
-        let next = f.offset + PAGE < total;
+        let size = self.size();
+        let page = f.offset / size;
+        let next = f.offset + size < total;
         let mut summary = if mode == "catalog" {
             format!("{total} installed difficulties")
         } else {
@@ -989,11 +1031,7 @@ impl Session {
             )
         };
         if prev || next {
-            summary.push_str(&format!(
-                " · Page {} of {}",
-                f.offset / PAGE + 1,
-                total.div_ceil(PAGE)
-            ));
+            summary.push_str(&format!(" · Page {} of {}", page + 1, total.div_ceil(size)));
         }
         if !resolved {
             status.push_str(" Map details unavailable. Hashes are preserved.");
@@ -1003,6 +1041,7 @@ impl Session {
             s.set_mode(mode.into());
             s.set_options(model(options));
             s.set_option(option as i32);
+            s.invoke_artwork(model(revisions), refresh);
             s.set_positions(model(positions));
             s.set_titles(model(titles));
             s.set_details(model(details));
@@ -1032,6 +1071,9 @@ impl Session {
             s.set_ready(ready);
             s.set_has_undo(undo);
             s.set_can_move(can_move);
+            s.set_total(total as i32);
+            s.set_page_index(page as i32);
+            s.set_page_size(size as i32);
             s.set_previous(prev);
             s.set_next(next);
             s.set_sorting(sort_index as i32);
@@ -1108,7 +1150,12 @@ fn worker(rx: mpsc::Receiver<Job>, ui: slint::Weak<Toolbox>) {
             lease = None;
         }
         if ui
-            .upgrade_in_event_loop(session.render(status, clear, resolved))
+            .upgrade_in_event_loop(session.render(
+                status,
+                clear,
+                resolved,
+                job.command == "refresh" || job.command == "catalog",
+            ))
             .is_err()
         {
             break;
@@ -1126,6 +1173,12 @@ fn confirm(title: &str, detail: &str) -> bool {
 }
 
 pub(crate) fn connect(ui: &Toolbox) {
+    ui.global::<State>().on_artwork(crate::artwork::loader(
+        ui,
+        (160, 112),
+        |ui| ui.global::<State>().get_covers(),
+        |ui, model| ui.global::<State>().set_covers(model),
+    ));
     let (tx, rx) = mpsc::sync_channel(1);
     let weak = ui.as_weak();
     std::thread::spawn(move || worker(rx, weak));

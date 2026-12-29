@@ -1,0 +1,134 @@
+import { LineEdit, ListView } from "std-widgets.slint";
+import { Palette, ControlColors, FocusRing, Panel, Copy } from "controls.slint";
+
+// The host supplies matching source indices so duplicate labels stay distinct.
+export component SearchablePicker inherits Rectangle {
+    in property <string> label;
+    in property <string> search-label;
+    in property <[string]> model;
+    in property <int> current-index;
+    in property <bool> enabled: true;
+    pure callback filter([string], string) -> [int];
+    callback selected(int);
+
+    private property <string> initial;
+    private property <bool> expanded: popup.is-open;
+    changed expanded => { if !self.expanded && root.enabled { trigger.focus(); } }
+    forward-focus: trigger;
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: caption.text;
+    accessible-enabled: root.enabled;
+    accessible-expandable: true;
+    accessible-expanded: root.expanded;
+    accessible-action-expand => { if root.enabled { root.open(""); } }
+    min-width: 92px;
+    min-height: 32px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: ControlColors.input;
+    background: click.has-hover ? Palette.hover : Palette.field;
+    opacity: root.enabled ? 1 : 0.5;
+    if trigger.has-focus || root.expanded: FocusRing { radius: root.border-radius; }
+    HorizontalLayout {
+        padding-left: 11px; padding-right: 10px; spacing: 6px;
+        caption := Copy {
+            text: root.current-index >= 0 && root.current-index < root.model.length ? root.model[root.current-index] : root.label;
+            horizontal-stretch: 1; vertical-alignment: center;
+        }
+        Copy { text: "⌄"; color: Palette.muted; vertical-alignment: center; }
+    }
+    function open(seed: string) {
+        root.initial = seed;
+        popup.show();
+    }
+    trigger := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " || e.text == Key.DownArrow || e.text == Key.UpArrow {
+                root.open("");
+                return accept;
+            }
+            // Slint encodes navigation and function keys in the private-use range.
+            if !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && e.text >= " " && e.text < "\u{f700}" {
+                root.open(e.text);
+                return accept;
+            }
+            reject
+        }
+    }
+    click := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { trigger.focus(); root.open(""); }
+    }
+    popup := PopupWindow {
+        x: 0px; y: root.height + 4px;
+        width: max(root.width, 220px); height: 252px;
+        close-policy: close-on-click-outside;
+        forward-focus: search;
+        Panel {
+            scope := FocusScope {
+                private property <[int]> matches: root.filter(root.model, search.text);
+                private property <int> active: -1;
+                function choose(row: int) {
+                    if row >= 0 && row < self.matches.length {
+                        let original = self.matches[row];
+                        popup.close();
+                        root.selected(original);
+                    }
+                }
+                function move-to(row: int) {
+                    if self.matches.length > 0 {
+                        self.active = row.clamp(0, self.matches.length - 1);
+                        list.ensure-row-visible(self.active, ScrollBehavior.instant);
+                    }
+                }
+                init => {
+                    search.text = root.initial;
+                    search.focus();
+                    search.set-selection-offsets(root.initial.character-count, root.initial.character-count);
+                }
+                capture-key-pressed(e) => {
+                    if e.text == Key.Escape || e.text == Key.Tab { popup.close(); return accept; }
+                    if e.text == Key.DownArrow { self.move-to(self.active + 1); return accept; }
+                    if e.text == Key.UpArrow { self.move-to(self.active < 0 ? self.matches.length - 1 : self.active - 1); return accept; }
+                    if e.text == Key.Return { self.choose(max(0, self.active)); return accept; }
+                    reject
+                }
+                VerticalLayout {
+                    padding: 9px; spacing: 6px;
+                    search := LineEdit {
+                        accessible-label: root.search-label;
+                        placeholder-text: root.search-label;
+                        edited => { scope.active = -1; list.content-y = 0px; }
+                    }
+                    if scope.matches.length == 0: Copy {
+                        text: "No matches"; color: Palette.muted; horizontal-alignment: center;
+                        vertical-alignment: center; vertical-stretch: 1;
+                    }
+                    list := ListView {
+                        visible: scope.matches.length > 0;
+                        horizontal-scrollbar-policy: always-off;
+                        for source[i] in scope.matches: Rectangle {
+                            height: 32px;
+                            border-radius: 5px;
+                            background: scope.active == i ? Palette.accent : hit.has-hover ? Palette.hover : transparent;
+                            accessible-role: list-item;
+                            accessible-label: root.model[source];
+                            accessible-item-selected: source == root.current-index;
+                            accessible-action-default => { scope.choose(i); }
+                            Copy {
+                                x: 8px; width: parent.width - 16px; height: 100%;
+                                text: (source == root.current-index ? "✓  " : "") + root.model[source];
+                                color: scope.active == i ? Palette.onAccent : Palette.text;
+                                vertical-alignment: center;
+                            }
+                            hit := TouchArea { mouse-cursor: pointer; clicked => { scope.choose(i); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

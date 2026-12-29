@@ -1,0 +1,163 @@
+import { Action, Copy, Heading, Palette } from "controls.slint";
+import { ThemePicker } from "theme.slint";
+
+export global NavigationMetrics {
+    out property <length> desktop-width: 1200px;
+    out property <length> rail-width: 232px;
+    out property <length> drawer-width: 272px;
+    out property <length> header-height: 60px;
+}
+
+// The host supplies labels, icons and actions. Rows have no knowledge of routes.
+export component RailGroup inherits VerticalLayout {
+    in property <string> label;
+    accessible-role: groupbox;
+    accessible-label: root.label;
+    spacing: 3px;
+    HorizontalLayout {
+        height: 22px; padding-left: 12px; padding-right: 12px;
+        Copy {
+            font-size: 11px; font-weight: 600;
+            letter-spacing: 1.1px; color: Palette.muted;
+            text: root.label;
+        }
+    }
+    @children
+}
+
+export component RailItem inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <string> drawing;
+    in property <string> count;
+    in property <bool> current;
+    in property <bool> enabled: true;
+    callback clicked();
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: root.label + (root.count == "" ? "" : ", " + root.count)
+        + (root.current ? ", current" : "");
+    accessible-enabled: enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    height: max(42px, caption.preferred-height + 16px);
+    border-radius: 10px;
+    border-width: keys.has-focus ? 2px : 0px;
+    border-color: Palette.accent;
+    background: current ? Palette.accent.mix(Palette.sidebar, 0.11)
+        : hit.has-hover ? Palette.hover : transparent;
+    opacity: enabled ? (hit.pressed ? 0.8 : 1) : 0.5;
+    private property <color> ink: current ? Palette.accent : Palette.muted;
+    if root.drawing == "": Image {
+        x: 13px; width: 16px; height: 16px;
+        source: root.icon; colorize: root.ink;
+    }
+    if root.drawing != "": Path {
+        x: 14px; width: 14px; height: 14px;
+        stroke: root.ink; stroke-width: 1.35px; commands: root.drawing;
+    }
+    caption := Copy {
+        x: 39px; width: max(0px, parent.width - 51px - (root.count == "" ? 0px : tally.width + 10px));
+        wrap: word-wrap;
+        text: root.label; font-weight: root.current ? 600 : 500;
+        letter-spacing: -0.3px;
+        color: root.current ? Palette.accent : Palette.text;
+    }
+    tally := Copy {
+        x: parent.width - 12px - self.width;
+        text: root.count; color: root.ink; font-size: 12px;
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " {
+                if root.enabled && !e.repeat { root.clicked(); }
+                return accept;
+            }
+            reject
+        }
+    }
+    hit := TouchArea {
+        enabled: root.enabled; mouse-cursor: pointer;
+        clicked => { keys.focus(); root.clicked(); }
+    }
+}
+
+// Keep the menu trigger mounted so the host can restore focus on dismissal.
+export component NavigationHeader inherits Rectangle {
+    in property <string> title;
+    in property <bool> show-home;
+    in property <bool> home-enabled: true;
+    in property <bool> settings-open;
+    callback open-menu();
+    callback go-home();
+    callback toggle-settings();
+    forward-focus: menu-button;
+    height: NavigationMetrics.header-height;
+    background: Palette.sidebar;
+    HorizontalLayout {
+        padding: 12px; spacing: 10px;
+        menu-button := Action {
+            label: "Menu";
+            accessible-label: "Open navigation";
+            clicked => { root.open-menu(); }
+        }
+        if root.width >= 660px: Image {
+            width: 32px; height: 32px;
+            source: @image-url("../src/mark.svg");
+        }
+        Heading {
+            text: root.title;
+            min-width: 176px; horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+        if root.show-home: Action {
+            label: root.width >= 720px ? "Back to Toolbox" : "Toolbox";
+            accessible-label: "Back to Toolbox";
+            enabled: root.home-enabled;
+            clicked => { root.go-home(); }
+        }
+        Action {
+            label: root.settings-open ? "Back" : "Settings";
+            clicked => { root.toggle-settings(); }
+        }
+        // On the narrowest windows the same picker is available in Menu.
+        // Leave enough space for Collection Manager and Score Downloader.
+        if root.width >= 620px: ThemePicker { compact: true; width: 136px; }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Palette.border; }
+}
+
+// One content slot for the host's navigation, including its independently
+// scrolling sections and fixed footer. Desktop occupies only the rail width.
+export component NavigationRail inherits FocusScope {
+    in property <bool> compact;
+    callback dismiss();
+    focus-on-tab-navigation: false;
+    accessible-role: groupbox;
+    accessible-label: "Navigation";
+    key-pressed(event) => {
+        if root.compact && event.text == Key.Escape {
+            root.dismiss();
+            return accept;
+        }
+        reject
+    }
+    if root.compact: Rectangle {
+        background: #0009;
+        TouchArea { clicked => { root.dismiss(); } }
+        Action {
+            x: NavigationMetrics.drawer-width + 12px; y: 12px;
+            label: "Close menu";
+            init => { self.focus(); }
+            clicked => { root.dismiss(); }
+        }
+    }
+    Rectangle {
+        x: 0; y: 0;
+        width: root.compact ? NavigationMetrics.drawer-width : NavigationMetrics.rail-width;
+        height: parent.height;
+        // Empty space within the rail must not dismiss the drawer.
+        TouchArea {}
+        @children
+    }
+}

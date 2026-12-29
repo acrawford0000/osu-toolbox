@@ -1,0 +1,111 @@
+import "inter.ttf";
+import { ComboBox, Palette as Widgets } from "std-widgets.slint";
+import { Action, Copy, Heading, Note, Palette } from "controls.slint";
+import { LibrarySearch } from "library-search.slint";
+import { Pager } from "pager.slint";
+import { MediaCard } from "media-card.slint";
+import { MediaRow } from "media-row.slint";
+import { StateView } from "state-view.slint";
+
+// Offline keyboard fixture. Search by prefix, change collection, inspect with
+// Enter and try the footer action independently of the card.
+export component ResultsGallery inherits Window {
+    title: "Toolbox results";
+    preferred-width: 880px; preferred-height: 472px;
+    min-width: 440px; min-height: 460px;
+    default-font-family: "Inter";
+    background: Palette.bg;
+    private property <int> page;
+    private property <int> state;
+    private property <int> selected: -1;
+    private property <int> pinned: -1;
+    private property <string> track: collection.current-index == 1 ? "Blue Hour" : "Sea of Glass";
+    private property <int> count: root.track.to-lowercase().starts-with(search.text.to-lowercase()) ? 32 : 0;
+    private property <int> index: root.page * 2;
+    private property <string> heading: root.track + " · Take " + (root.index + 1);
+    private property <bool> light;
+    function theme() {
+        Palette.index = root.light ? 1 : 0;
+        Widgets.color-scheme = root.light ? ColorScheme.light : ColorScheme.dark;
+    }
+    init => { root.theme(); }
+    forward-focus: search;
+    FocusScope {
+        x: 0px; y: 0px; width: root.width; height: root.height;
+        key-pressed(e) => { if search.shortcut(e) { return accept; } reject }
+        VerticalLayout {
+            padding: 20px; spacing: 12px;
+            HorizontalLayout {
+                spacing: 8px;
+                Heading { text: "Recordings"; horizontal-stretch: 1; vertical-alignment: center; }
+                ComboBox {
+                    accessible-label: "Result state";
+                    model: ["Ready", "Loading", "Error"];
+                    current-index <=> root.state;
+                }
+                Action {
+                    label: root.light ? "Dark theme" : "Light theme";
+                    clicked => { root.light = !root.light; root.theme(); }
+                }
+            }
+            search := LibrarySearch {
+                height: 40px; controls-width: 156px;
+                label: "Search recordings";
+                placeholder-text: "Search recordings";
+                edited => { root.page = 0; }
+                collection := ComboBox {
+                    accessible-label: "Collection";
+                    model: ["Warm-up", "Practice"];
+                    selected => { root.page = 0; root.selected = -1; root.pinned = -1; }
+                }
+            }
+            if root.state != 0 || root.count == 0: StateView {
+                vertical-stretch: 1;
+                kind: root.state == 1 ? loading : root.state == 2 ? error : empty;
+                title: root.state == 1 ? "Loading recordings…" : root.state == 2 ? "Could not open the collection" : "No matching recordings";
+                description: root.state == 0 ? "Try the title “" + root.track + "”." : "";
+                action: root.state == 2 ? "Retry" : "Clear search";
+                activated => {
+                    if root.state == 2 { root.state = 0; } else { search.text = ""; }
+                    search.focus();
+                }
+            }
+            if root.state == 0 && root.count > 0: VerticalLayout {
+                spacing: 12px; vertical-stretch: 1;
+                MediaCard {
+                    label: "Inspect " + root.heading;
+                    selected: root.selected == root.index;
+                    activated => { root.selected = root.index; }
+                    VerticalLayout {
+                        padding: 16px; spacing: 8px;
+                        Heading { text: root.heading; }
+                        Note { text: "Tidal Shift  ·  Expert  ·  98.62%"; }
+                        Rectangle { height: 1px; background: Palette.border; }
+                        HorizontalLayout {
+                            Copy { text: "1,042×"; horizontal-stretch: 1; vertical-alignment: center; }
+                            Action {
+                                label: root.pinned == root.index ? "Unpin" : "Pin";
+                                clicked => { root.pinned = root.pinned == root.index ? -1 : root.index; }
+                            }
+                        }
+                    }
+                }
+                MediaRow {
+                    heading: root.track + " · Take " + (root.index + 2);
+                    action: "Inspect";
+                    selected: root.selected == root.index + 1;
+                    activated => { root.selected = root.index + 1; }
+                }
+            }
+            if root.state == 0 && root.count > 0: Note {
+                accessible-live-region: polite;
+                text: root.selected < 0 ? "Choose a recording to inspect." : "Inspecting take " + (root.selected + 1);
+            }
+            if root.state == 0 && root.count > 0: Pager {
+                page: root.page; size: 2; total: root.count; noun: "recordings";
+                step(delta) => { root.page += delta; }
+                jump(index) => { root.page = index; }
+            }
+        }
+    }
+}

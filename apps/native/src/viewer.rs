@@ -15,7 +15,9 @@ use crate::bindings::{LinkedViewer, Palette, ViewerOptions};
 use crate::replay_native::{gpu::GpuRenderer, skin};
 use std::path::PathBuf;
 #[path = "../../../modules/replay-viewer/native/background.rs"]
-mod background;
+pub(crate) mod background;
+#[path = "../../../modules/replay-viewer/native/library.rs"]
+mod library;
 
 use crate::bindings::{PlayReadout, TimingMark};
 use crate::replay_native::live_hud::LiveHud;
@@ -88,13 +90,13 @@ struct Art {
     players: [Details; 4],
     timeline: crate::timeline::TimelineData,
     mix: Option<Mix>,
-    song: Option<PathBuf>,
+    song: Option<crate::audio::Song>,
     sound_source: usize,
     playable: [bool; 4],
     keep_position: bool,
 }
 struct Mix {
-    song: Option<PathBuf>,
+    song: Option<crate::audio::Song>,
     waves: Vec<Vec<u8>>,
     events: Vec<crate::audio::HitEvent>,
 }
@@ -492,7 +494,8 @@ fn open(session: &mut Option<Session>, action: &str) -> Result<(String, f32), &'
                 rfd::FileDialog::new()
                     .add_filter("Audio", &["mp3", "ogg", "wav", "flac"])
                     .pick_file()
-                    .ok_or("Open cancelled.")?,
+                    .ok_or("Open cancelled.")?
+                    .into(),
             );
         }
         "hits-a" | "hits-b" | "hits-c" | "hits-d" => {
@@ -577,8 +580,10 @@ fn open_recording(
         return Err("Choose a NM recording.");
     }
     if !session.as_ref().is_some_and(|s| s.hash == r.hash) {
-        let mut next = None;
-        open(&mut next, "map")?;
+        let mut next = library::installed_chart(&r.hash).ok();
+        if next.is_none() {
+            open(&mut next, "map")?;
+        }
         if !next.as_ref().is_some_and(|s| s.hash == r.hash) {
             return Err("Select the exact matching revision.");
         }
@@ -628,7 +633,7 @@ pub(crate) fn watch(ui: &Toolbox, path: std::path::PathBuf, key: String) {
     }) {
         p.set_loading(true);
         p.set_playing(false);
-        p.set_status("Choose the matching beatmap revision.".into());
+        p.set_status("Looking for the matching beatmap revision…".into());
         ui.set_return_route(ui.get_route());
         ui.set_route("replay-viewer".into());
     } else {
@@ -712,7 +717,7 @@ fn load_fixture(
         ));
     }
     if plays.len() == 9 {
-        s.art.song = Some(plays[8].clone());
+        s.art.song = Some(plays[8].clone().into());
         s.art.sound_source = 1;
         s.art.mix = Some(prepare_mix(&s, true)?);
     }
@@ -798,6 +803,7 @@ impl InstalledSkins {
 }
 
 enum Request {
+    Library(Box<library::Selection>),
     Installed([i32; 4]),
     Roster(PathBuf, [Option<PathBuf>; 4], [i32; 4]),
     Fixture(std::path::PathBuf, Vec<std::path::PathBuf>),
@@ -958,6 +964,7 @@ pub(crate) fn connect(
     let (tx, rx) = sync_channel(1);
     let (out, results) = sync_channel(1);
     HANDOFF.set(Some(tx.clone()));
+    library::connect(ui, tx.clone());
     let shared = Arc::new(Mutex::new(None::<Session>));
     let worker = shared.clone();
     std::thread::spawn(move || {
@@ -966,9 +973,11 @@ pub(crate) fn connect(
             let Ok(mut session) = worker.lock() else {
                 break;
             };
-            let keep = matches!(&job, Request::Installed(_))
+            let keep = matches!(&job, Request::Library(item) if !matches!(item.as_ref(),library::Selection::Play(..)))
+                || matches!(&job, Request::Installed(_))
                 || matches!(&job,Request::Open(action) if keeps_position(action));
             let reply = match job {
+                Request::Library(item) => Reply::Opened(item.apply(&mut session)),
                 Request::Fixture(map, plays) => {
                     Reply::Opened(load_fixture(&mut session, map, &plays))
                 }
@@ -1526,6 +1535,7 @@ pub(crate) fn connect(
             || ui.window().is_minimized()
             || ui.get_route() != "replay-viewer"
             || p.get_skin_picker()
+            || p.get_library_visible()
             || p.get_loading();
         let accelerated = gpu.borrow().is_some();
         options.set_gpu_available(accelerated);

@@ -11,7 +11,7 @@ fn sample_map(dir: &tempfile::TempDir) -> PathBuf {
 }
 
 // Stable envelope around the decoder suite's synthetic frame stream.
-fn recording(dir: &tempfile::TempDir, mode: u8, mods: u32, chart: &[u8]) -> PathBuf {
+pub(super) fn recording(dir: &tempfile::TempDir, mode: u8, mods: u32, chart: &[u8]) -> PathBuf {
     let mut bytes = vec![mode];
     bytes.extend(20250107_u32.to_le_bytes());
     bytes.extend([11, 32]);
@@ -205,4 +205,34 @@ fn transport_includes_linked_tail_and_applies_offsets_once() {
     assert_eq!(loaded.duration(), (end + 2200.) as f32);
     loaded.offsets[3] = 500;
     assert_eq!(loaded.duration(), (end + 1600.) as f32);
+}
+
+#[test]
+fn installed_track_preserves_primary_and_rejects_a_different_revision() {
+    let dir = tempfile::tempdir().expect("test directory");
+    let mut session = None;
+    load_fixture(&mut session, sample_map(&dir), &[]).expect("load sample chart");
+    let read = |chart: &[u8]| {
+        let path = recording(&dir, 0, 0, chart);
+        Box::new(
+            osu_replay::decode(&fs::read(path).expect("read replay fixture"))
+                .expect("decode replay"),
+        )
+    };
+    library::Selection::Track(read(MAP), 2)
+        .apply(&mut session)
+        .expect("attach compatible track");
+    let prior = session.as_ref().expect("session before failed selection");
+    assert!(prior.frames.is_empty());
+    let c = prior.input(3).to_vec();
+    assert!(!c.is_empty());
+    assert!(
+        library::Selection::Track(read(b"different"), 2)
+            .apply(&mut session)
+            .is_err()
+    );
+    let current = session.as_ref().expect("session after failed selection");
+    assert_eq!(current.input(3), c);
+    assert!(current.input(2).is_empty());
+    assert!(current.input(4).is_empty());
 }

@@ -1,0 +1,48 @@
+import { Palette, ControlColors, Heading } from "controls.slint";
+
+// Use an image supplied by the host only. The fallback must remain distinct
+// from real artwork, including while a library is still being indexed.
+export component MediaCover inherits Rectangle {
+    in property <image> cover;
+    in property <string> heading;
+    in property <bool> thumbnail;
+    in property <bool> banner;
+    in property <string> byline;
+    in property <string> detail;
+    in property <string> tag;
+    border-radius: thumbnail ? 8px : 12px;
+    clip: true;
+    background: @linear-gradient(45deg, Palette.sidebar, ControlColors.selected, Palette.hover);
+    if root.cover.width > 0: Image {
+        width: 100%; height: 100%;
+        source: root.cover;
+        image-fit: ImageFit.cover;
+    }
+    if root.cover.width == 0 && !root.banner: Image {
+        width: root.thumbnail ? 24px : 32px; height: self.width;
+        y: root.thumbnail ? (parent.height - self.height) / 2 : 20px;
+        source: @image-url("icons/eighth-notes.svg");
+        colorize: Palette.accent;
+    }
+    if !root.thumbnail && root.heading != "": Rectangle {
+        // Media ink and shade from packages/ui/src/tokens.css are fixed across themes.
+        background: @linear-gradient(0deg, #080e1bf2, #080e1ba6 35%, transparent);
+        VerticalLayout {
+            alignment: end;
+            padding-left: 14px; padding-right: 14px; padding-bottom: 12px; spacing: 3px;
+            if root.byline != "": Heading { text: root.byline; font-size: 12px; color: #ffffff; }
+            Heading {
+                text: root.heading; color: #ffffff; font-size: 19px;
+                wrap: root.detail == "" ? no-wrap : word-wrap;
+                max-height: 46px;
+            }
+            if root.detail != "": Heading { text: root.detail; font-size: 12px; color: #ffffff; }
+        }
+    }
+    if root.tag != "": Rectangle {
+        x: parent.width - self.width - 12px; y: 12px;
+        height: 24px; width: min(parent.width - 24px, badge.preferred-width + 16px);
+        background: #080e1be0; border-radius: 8px;
+        badge := Heading { text: root.tag; color: #ffffff; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+    }
+}

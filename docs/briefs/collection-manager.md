@@ -41,3 +41,9 @@ User approved the released Toolbox layout for Toolbox and standalone and waived 
 
 - Run hosts15, ff44def, Toolbox and standalone, WGPU and software. The callback checks passed with temporary data. Adding one hash enables undo. Save version 1, check clean state and reopen the ordered copy.
 - Next release comparison against v0.10.1, a1b3b61. Edit the same copy in two windows. Save one and verify the stale save preserves the other draft without overwriting.
+
+### Shared search and results
+
+Dalton selected Tauri v0.10.1 (a1b3b61). See the [native interactions](../collection-manager.md#native-search-and-results) and [shared gallery](../../packages/ui/native/results-gallery.slint). Check draft versus applied search, clear, undo and paging without changing collection membership. The standalone workflow and synthetic Slint event checks passed. Compared both hosts at 480 × 800 and 1200 × 760 in dark mode. Light mode was checked in Slint previews. Windows accessibility tree and light desktop captures remain open.
+
+Run shared artwork and paging checks with the [library evidence script](../../tooling/slint-library-check.ps1) and its `-Artwork` switch against a current debug build. It uses temporary approved folders with synthetic charts and covers.

@@ -49,13 +49,13 @@ if ($Task -eq 'package') {
       'Native preferences live in dev.acrawford.osu-toolbox.slint under local app data.',
       'Account operations are opt-in and can affect shared login state. Do not use a live account in tests.',
       'Release parity remains under review. Keep backups of source data.') | Set-Content (Join-Path $out.FullName 'README.txt')
-    & $portable --software --workflows
+    & $portable --software --workflows | Out-Host
     if ($LASTEXITCODE) { throw 'Portable callback checks failed' }
     foreach ($name in $standalone) {
-        & $portable --software "--$name" --workflows
+        & $portable --software "--$name" --workflows | Out-Host
         if ($LASTEXITCODE) { throw "Portable standalone check failed for $name" }
     }
-    & $portable --smoke
+    & $portable --smoke | Out-Host
     if ($LASTEXITCODE) { throw 'Portable keyboard smoke failed' }
     $zip=$out.FullName+'.zip'
     Compress-Archive -LiteralPath $out.FullName -DestinationPath $zip
@@ -65,9 +65,9 @@ if ($Task -eq 'package') {
 $options=@()
 if ($Software) { $options+='--software' }
 if ($Task -eq 'smoke') {
-    & $binary @options --smoke
+    & $binary @options --smoke | Out-Host
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
-    & $binary @options --lyric-storyboard --smoke
+    & $binary @options --lyric-storyboard --smoke | Out-Host
     exit $LASTEXITCODE
 }
 if ($App) {
@@ -76,5 +76,5 @@ if ($App) {
 }
 if ($Task -eq 'workflows') { $options+='--workflows' }
 if ($Task -eq 'capture') { $options+='--capture' }
-& $binary @options
+& $binary @options | Out-Host
 exit $LASTEXITCODE

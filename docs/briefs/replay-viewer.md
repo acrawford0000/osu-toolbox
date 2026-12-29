@@ -17,6 +17,8 @@ Use Rust for stable and lazer gameplay across standard, taiko, catch and mania. 
 
 ## Current work
 
+- **Installed library in Slint** — Dalton chose the released Tauri layout for both contexts. Reuse the shared folder registry, exact-revision score engine reads and renderer skin loaders. Replays, Beatmaps and Skins must work without manual file export. Validate source revocation, partial or unavailable media, stale searches, keyboard recovery, Auto playback and replacing a linked track without disturbing other tracks. Native modded and converted replay playback remains a separate gap.
+
 - **Replay search performance** — A separate metadata queue batches 16 visible revisions, revalidates 128 recent previews and ignores late replies. The native search index is scoped to one observed history version. Verify cross-host results, removal, refresh and repeated literal queries with the [card benchmark](../card-benchmark.md) and replay search tests.
 
 - **Done** Native Rust score and health curves, map conversion for taiko and mania, sampled PP and optional ranked status. The viewer projects frame input to judgements. Timing, combo, health and failure are not a full port of either client.

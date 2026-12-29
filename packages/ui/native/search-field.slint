@@ -1,0 +1,92 @@
+import { Action, ControlColors, Copy, FocusRing, Palette } from "controls.slint";
+
+// The active view routes unhandled shortcuts here. Submit-only searches
+// receive edits separately from Enter and the explicit clear action.
+export component SearchField inherits Rectangle {
+    in property <string> label;
+    in property <string> placeholder-text;
+    in property <bool> enabled: true;
+    in property <bool> read-only;
+    in-out property <string> text <=> editor.text;
+    out property <bool> has-focus: editor.has-focus;
+    callback edited(string);
+    callback accepted(string);
+    callback cleared();
+    forward-focus: editor;
+    min-width: 0px;
+    preferred-width: 220px;
+    preferred-height: 40px;
+    horizontal-stretch: 1;
+    background: Palette.field;
+    border-color: ControlColors.input;
+    border-width: 1px;
+    border-radius: 10px;
+    opacity: enabled ? 1 : 0.5;
+
+    public function shortcut(e: KeyEvent) -> bool {
+        if root.enabled && !root.read-only && !editor.has-focus && e.text == "/" && !e.modifiers.control
+            && !e.modifiers.meta && !e.modifiers.alt {
+            editor.focus();
+            editor.select-all();
+            return true;
+        }
+        return false;
+    }
+
+    if editor.has-focus: FocusRing { gap: 1px; }
+    if root.width > 140px: Image {
+        x: 12px; width: 16px; height: 16px;
+        source: @image-url("icons/search.svg");
+        colorize: Palette.muted;
+    }
+    ContextMenuArea {
+        x: root.width > 140px ? 36px : 10px;
+        width: max(0px, root.width - self.x - 38px);
+        enabled: root.enabled;
+        Menu {
+            MenuItem { title: "Cut"; enabled: editor.has-selection && !root.read-only; activated => { editor.cut(); } }
+            MenuItem { title: "Copy"; enabled: editor.has-selection; activated => { editor.copy(); } }
+            MenuItem { title: "Paste"; enabled: !root.read-only; activated => { editor.paste(); } }
+            MenuItem { title: "Select all"; activated => { editor.select-all(); } }
+        }
+        Rectangle {
+            clip: true;
+            if root.text == "": Copy {
+                x: 0px; width: parent.width;
+                text: root.placeholder-text;
+                color: Palette.muted;
+            }
+            editor := TextInput {
+                width: 100%; height: 100%;
+                enabled: root.enabled;
+                read-only: root.read-only;
+                single-line: true;
+                vertical-alignment: center;
+                color: Palette.text;
+                font-size: 14px;
+                selection-background-color: Palette.accent;
+                selection-foreground-color: Palette.onAccent;
+                accessible-label: root.label;
+                edited => { root.edited(self.text); }
+                accepted => { if !root.read-only { root.accepted(self.text); } }
+            }
+        }
+    }
+    if root.text == "": Rectangle {
+        x: root.width - 30px; width: 20px; height: 20px;
+        background: Palette.panel; border-width: 1px; border-color: Palette.border; border-radius: 4px;
+        Copy { text: "/"; font-size: 12px; color: Palette.muted; }
+    }
+    if root.text != "": Action {
+        x: root.width - 34px; width: 32px;
+        label: "×"; variant: ghost; size: small;
+        accessible-label: "Clear " + root.label.to-lowercase();
+        enabled: root.enabled && !root.read-only;
+        clicked => {
+            editor.focus();
+            root.text = "";
+            root.edited("");
+            root.cleared();
+        }
+    }
+}

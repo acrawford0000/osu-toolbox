@@ -149,11 +149,25 @@ impl Drop for AudioController {
     }
 }
 
+/// A user-selected file or a recording from a verified installed library.
+#[derive(Clone)]
+pub enum Song {
+    /// A local file selected with the native picker.
+    File(PathBuf),
+    /// Encoded audio resolved from the installed beatmap catalog.
+    Library(Arc<Vec<u8>>),
+}
+impl From<PathBuf> for Song {
+    fn from(path: PathBuf) -> Self {
+        Self::File(path)
+    }
+}
+
 impl AudioController {
     /// Replace the track with a file selected by the native picker.
-    pub fn open(&self, path: PathBuf) {
+    pub fn open(&self, path: impl Into<Song>) {
         self.replace(Some(Request {
-            song: Some(path),
+            song: Some(path.into()),
             ..Default::default()
         }));
     }
@@ -166,7 +180,7 @@ impl AudioController {
     /// request. Decode and event errors surface asynchronously in AudioStatus.
     pub fn open_with_hitsounds(
         &self,
-        song: Option<PathBuf>,
+        song: Option<Song>,
         waves: Vec<Vec<u8>>,
         events: Vec<HitEvent>,
     ) -> Result<()> {
@@ -285,7 +299,7 @@ pub struct HitEvent {
 
 #[derive(Default)]
 struct Request {
-    song: Option<PathBuf>,
+    song: Option<Song>,
     waves: Vec<Vec<u8>>,
     events: Vec<HitEvent>,
 }
@@ -579,7 +593,13 @@ fn open_track(request: Request, state: &Shared, generation: u64) -> Result<(cpal
     let cancelled = || !state.lock().is_ok_and(|s| s.generation == generation);
     let hits = Hitsounds::prepare(request.waves, request.events, &cancelled)?;
     let track = match request.song {
-        Some(path) => read_song(path, &cancelled)?,
+        Some(Song::File(path)) => read_song(path, &cancelled)?,
+        Some(Song::Library(bytes)) => {
+            if bytes.len() > MAX_BYTES {
+                return Err(LIMIT);
+            }
+            decode(Arc::unwrap_or_clone(bytes), cancelled)?
+        }
         None => Track {
             samples: Vec::new(),
             channels: 1,

@@ -1,10 +1,81 @@
 import { Palette } from "palette.slint";
 export { Palette }
 
+// Swatches need inactive themes too. Keep these roles in tokens.css order.
+// CSS accent is the selection surface. Palette.accent is the primary color.
+export struct ThemeSample {
+    bg: color, brand: color, text: color, edge: color, selected: color,
+    input: color, success: color, warning: color, info: color,
+}
+
+export global ControlColors {
+    out property <[ThemeSample]> samples: [
+        // dark
+        { bg: #101115, brand: #ee86b3, text: #ececf3, edge: #292c35, selected: #2b242e,
+          input: #707278, success: #8bd5b2, warning: #f7be62, info: #7fbeff },
+        // light
+        { bg: #f7f7fa, brand: #c34980, text: #242332, edge: #e2e1e9, selected: #fcf6f9,
+          input: #88878c, success: #2c6e53, warning: #915200, info: #205cac },
+        // bento
+        { bg: #2d394d, brand: #ff7a90, text: #fffaf8, edge: #455870, selected: #43445a,
+          input: #8f9ba9, success: #abd9bd, warning: #f8c572, info: #abd4ff },
+        // serika
+        { bg: #323437, brand: #e2b714, text: #d1d0c5, edge: #505359, selected: #47463b,
+          input: #939498, success: #b1d0b0, warning: #f7be62, info: #9accff },
+        // nord
+        { bg: #242933, brand: #88c0d0, text: #eceff4, edge: #434c5e, selected: #36414e,
+          input: #8a909b, success: #b4caa1, warning: #f7be62, info: #8ec6ff },
+        // catppuccin
+        { bg: #1e1e2e, brand: #cba6f7, text: #cdd6f4, edge: #45475a, selected: #333048,
+          input: #7d7e8c, success: #a6e3a1, warning: #f7be62, info: #7fbeff },
+        // paper
+        { bg: #eeeeee, brand: #444444, text: #303030, edge: #cecece, selected: #efefef,
+          input: #7e7e7e, success: #31654a, warning: #874c00, info: #1f59a7 },
+        // osu-web
+        { bg: #1c1719, brand: #ff66aa, text: #f5e9ef, edge: #49323d, selected: #3f2933,
+          input: #87787f, success: #88d9ae, warning: #f7be62, info: #7fbeff },
+        // discord
+        { bg: #313338, brand: #8891ff, text: #f2f3f5, edge: #45474f, selected: #32354d,
+          input: #84868b, success: #74dba7, warning: #f7be62, info: #7fbeff }
+    ];
+    private property <ThemeSample> current: samples[Palette.index];
+    out property <color> input: current.input;
+    out property <color> selected: current.selected;
+    out property <color> success: current.success;
+    out property <color> warning: current.warning;
+    out property <color> info: current.info;
+    out property <color> ring: Palette.accent;
+}
+
+// Keep the ring outside the control so focus never changes its layout.
+export component FocusRing inherits Rectangle {
+    in property <length> radius: 10px;
+    in property <length> gap: 3px;
+    in property <color> ink: ControlColors.ring;
+    Rectangle {
+        private property <length> extent: root.gap + 2px;
+        x: -self.extent; y: -self.extent;
+        width: parent.width + 2 * self.extent;
+        height: parent.height + 2 * self.extent;
+        border-radius: root.radius + self.extent;
+        border-width: 2px;
+        border-color: root.ink;
+    }
+}
+
+export enum ActionVariant { outline, primary, secondary, ghost, destructive, row }
+// Existing host rows and fields allocate 34px. New layouts can request the
+// released small (32), regular (36) or large (40) button dimensions.
+export enum ActionSize { fitted, small, regular, large }
+
 export component Action inherits Rectangle {
     in property <string> label;
     in property <bool> primary;
     in property <bool> enabled: true;
+    in property <ActionVariant> variant: primary ? ActionVariant.primary : ActionVariant.outline;
+    in property <ActionSize> size: fitted;
+    in property <bool> row-selected;
+    private property <bool> hovered: enabled && area.has-hover;
     callback clicked();
     forward-focus: keys;
     out property <bool> focused: keys.has-focus;
@@ -12,16 +83,33 @@ export component Action inherits Rectangle {
     accessible-label: label;
     accessible-enabled: enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
-    min-width: caption.preferred-width + 24px;
-    height: 34px;
-    border-radius: 7px;
-    border-width: keys.has-focus ? 2px : 1px;
-    border-color: keys.has-focus ? Palette.text : primary ? Palette.accent : Palette.border;
-    background: primary ? Palette.accent : area.has-hover ? Palette.hover : Palette.panel;
+    accessible-checkable: variant == ActionVariant.row;
+    accessible-checked: row-selected;
+    min-width: caption.preferred-width + (size == large ? 40px : size == regular ? 28px : 24px);
+    height: size == small ? 32px : size == regular ? 36px : size == large ? 40px : 34px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: variant == outline ? ControlColors.input : transparent;
+    background: variant == ActionVariant.primary ? Palette.accent
+        : variant == secondary ? Palette.hover
+        : variant == destructive ? Palette.error.with-alpha(hovered ? 0.15 : 0.1)
+        : variant == ActionVariant.row ? (row-selected || hovered ? ControlColors.selected : transparent)
+        : hovered ? Palette.hover : transparent;
     opacity: enabled ? (area.pressed ? 0.8 : 1) : 0.5;
+    if root.focused: FocusRing { radius: root.border-radius; }
+    if root.hovered && !root.focused && (root.variant == ActionVariant.primary || root.variant == secondary): FocusRing {
+        radius: root.border-radius;
+        gap: 0px;
+        ink: ControlColors.ring.with-alpha(0.4);
+    }
     caption := Text {
-        text: root.label; color: root.primary ? Palette.onAccent : Palette.text;
-        font-size: 14px; font-weight: 600; horizontal-alignment: center;
+        text: root.label;
+        color: root.variant == ActionVariant.primary ? Palette.onAccent
+            : root.variant == destructive ? Palette.error
+            : root.variant == ActionVariant.row && root.row-selected ? Palette.accent : Palette.text;
+        font-size: root.size == small ? 12px : 14px;
+        font-weight: 500;
+        horizontal-alignment: center;
     }
     keys := FocusScope {
         enabled: root.enabled;
@@ -40,7 +128,7 @@ export component Panel inherits Rectangle {
     background: Palette.panel;
     border-color: Palette.border;
     border-width: 1px;
-    border-radius: 12px;
+    border-radius: 14px;
 }
 export component Copy inherits Text {
     color: Palette.text;
@@ -50,8 +138,8 @@ export component Copy inherits Text {
 export component Note inherits Copy {
     color: Palette.muted;
     wrap: word-wrap;
-    font-size: 13px;
+    font-size: 14px;
 }
 export component Heading inherits Copy {
-    font-size: 16px; font-weight: 700;
+    font-size: 16px; font-weight: 600;
 }

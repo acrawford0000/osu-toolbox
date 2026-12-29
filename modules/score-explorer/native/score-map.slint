@@ -1,0 +1,277 @@
+import { Action, Copy, Heading, Note, Palette, Panel } from "../../../packages/ui/native/controls.slint";
+import { MediaCover } from "../../../packages/ui/native/media-cover.slint";
+import { SearchablePicker } from "../../../packages/ui/native/searchable-picker.slint";
+import { StateView } from "../../../packages/ui/native/state-view.slint";
+
+export struct MapLabel { title: string, x: float, y: float }
+
+component PlayMetric inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: 3px;
+    alignment: center;
+    Note { text: root.label; font-size: 12px; wrap: no-wrap; }
+    Copy { text: root.value; font-weight: 700; min-width: 0px; }
+}
+
+export component ScoreMap inherits Rectangle {
+    in property <image> raster;
+    in property <[MapLabel]> labels;
+    in property <float> zoom: 1;
+    in property <float> px: -1;
+    in property <float> py: -1;
+    in property <[string]> groups;
+    in property <int> group;
+    in property <image> cover;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> mods;
+    in property <string> pp;
+    in property <string> accuracy;
+    in property <string> misses;
+    in property <string> combo;
+    in property <bool> busy;
+    in property <bool> empty;
+    in property <int> attempts;
+    in property <bool> pinned;
+    callback pin();
+    callback compare();
+    callback inspect();
+    callback reveal(length, length);
+    pure callback filter([string], string) -> [int];
+    callback action(int, float, float, float);
+
+    private property <bool> compact: self.width < 720px;
+    private property <bool> narrow: self.width < 430px;
+    private property <bool> ready: !busy && !empty;
+    private property <bool> marker: px >= 0 && py >= 0 && px * 1px < plot.width && py * 1px < plot.height;
+    private property <bool> selected: ready && title != "";
+    private property <length> strip: empty ? 0px : compact ? 128px : 82px;
+    private property <bool> wide: self.width >= 900px;
+    private property <length> metrics-left: compact ? 14px : max(252px, self.width - (self.wide ? 590px : 526px));
+    min-width: 0px;
+    min-height: 352px + (empty ? 0px : strip + 12px);
+    preferred-width: 456px;
+    preferred-height: 492px;
+    vertical-stretch: 1;
+    forward-focus: map-keys;
+
+    function magnify(factor: float) {
+        root.action(3, root.marker ? root.px : plot.width / 2px,
+            root.marker ? root.py : plot.height / 2px, factor);
+    }
+
+    plot := Panel {
+        y: 0px;
+        height: root.height - (root.empty ? 0px : root.strip + 12px);
+        clip: true;
+
+        function resize() {
+            if plot.width >= 1px && plot.height >= 1px {
+                root.action(0, plot.width / 1px, plot.height / 1px, 0);
+            }
+        }
+        init => { self.resize(); }
+        changed width => { self.resize(); }
+        changed height => { self.resize(); }
+
+        if root.ready: Image {
+            width: 100%; height: 100%; source: root.raster;
+            image-fit: fill;
+        }
+        if map-keys.has-focus: Rectangle {
+            border-width: 2px; border-radius: plot.border-radius;
+            border-color: Palette.accent;
+        }
+        for label in root.labels: Text {
+            visible: root.ready;
+            x: label.x * 1px - self.width / 2; y: label.y * 1px - self.height / 2;
+            text: label.title;
+            font-size: label.title == "Untagged" && abs(label.x * 1px - plot.width / 2) > plot.width / 4 ? 14px : clamp(plot.width / 56, 14px, 20px); font-weight: 700;
+            // Raster artwork uses the same media ink and shade on every theme.
+            color: white; stroke: #080e1b; stroke-width: 1.5px;
+        }
+        if root.selected && root.marker: Rectangle {
+            x: clamp(root.px * 1px - self.width / 2, 6px, plot.width - self.width - 6px);
+            y: root.py > 104 && root.py * 1px + 52px > plot.height - 56px
+                ? root.py * 1px - 48px : max(58px, root.py * 1px + 20px);
+            width: min(224px, plot.width - 12px, caption.preferred-width + 20px);
+            height: 26px;
+            background: Palette.panel; border-color: Palette.accent;
+            border-radius: 9px; border-width: 1px;
+            caption := Copy {
+                width: parent.width - 20px;
+                text: root.title + (root.pp != "" ? " · " + root.pp : "");
+                font-size: 12px; font-weight: 600;
+            }
+        }
+
+        map-keys := FocusScope {
+            enabled: root.ready;
+            accessible-role: groupbox;
+            accessible-label: "Score map";
+            accessible-description: "Arrow keys select plays. Shift and arrows pan. Enter opens details. Plus and minus zoom. Home fits the map.";
+            changed has-focus => { if self.has-focus { root.reveal(0px, plot.height); } }
+            key-pressed(e) => {
+                if e.modifiers.control || e.modifiers.alt || e.modifiers.meta { return reject; }
+                let dx = e.text == Key.LeftArrow ? -1 : e.text == Key.RightArrow ? 1 : 0;
+                let dy = e.text == Key.UpArrow ? -1 : e.text == Key.DownArrow ? 1 : 0;
+                if dx != 0 || dy != 0 {
+                    if e.modifiers.shift { root.action(2, dx * 48, dy * 48, 0); }
+                    else { root.action(5, dx, dy, 0); }
+                    return accept;
+                }
+                if e.text == Key.Home || e.text == "0" { root.action(4, 0, 0, 0); return accept; }
+                if e.text == "+" || e.text == "=" { root.magnify(1.5); return accept; }
+                if e.text == "-" { root.magnify(1 / 1.5); return accept; }
+                if e.text == Key.Return && root.selected { root.inspect(); return accept; }
+                reject
+            }
+            TouchArea {
+                enabled: root.ready;
+                mouse-cursor: self.pressed ? grabbing : grab;
+                private property <length> last-x;
+                private property <length> last-y;
+                private property <bool> dragged;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                        map-keys.focus();
+                        self.last-x = self.mouse-x;
+                        self.last-y = self.mouse-y;
+                        self.dragged = false;
+                    }
+                }
+                moved => {
+                    if self.pressed && (self.dragged || abs(self.mouse-x - self.pressed-x) >= 4px || abs(self.mouse-y - self.pressed-y) >= 4px) {
+                        self.dragged = true;
+                        root.action(2, (self.mouse-x - self.last-x) / 1px, (self.mouse-y - self.last-y) / 1px, 0);
+                        self.last-x = self.mouse-x;
+                        self.last-y = self.mouse-y;
+                    }
+                }
+                clicked => {
+                    if !self.dragged { root.action(1, self.mouse-x / 1px, self.mouse-y / 1px, 0); }
+                }
+                scroll-event(e) => {
+                    if e.delta-y == 0px || e.modifiers.control || e.modifiers.meta { return reject; }
+                    root.action(3, self.mouse-x / 1px, self.mouse-y / 1px, e.delta-y > 0px ? 1.25 : 0.8);
+                    accept
+                }
+            }
+        }
+
+        if root.ready: SearchablePicker {
+            x: 12px; y: 12px; height: 40px; width: min(280px, parent.width - 24px);
+            label: "Jump to region"; search-label: "Search regions";
+            model: root.groups; current-index: root.group;
+            filter(names, query) => { root.filter(names, query) }
+            selected(index) => { root.action(6, index, 0, 0); }
+        }
+        if root.ready && plot.width > 575px: Rectangle {
+            x: 12px; y: parent.height - self.height - 12px;
+            width: hint.preferred-width + 16px; height: 28px; border-radius: 6px;
+            background: Palette.sidebar.with-alpha(0.85);
+            hint := Copy { text: "Drag to pan   ·   Scroll to zoom   ·   Select a play"; font-size: 12px; }
+        }
+        if root.ready: bar := Panel {
+            x: parent.width - self.width - 12px; y: parent.height - self.height - 12px;
+            width: min(202px, parent.width - 24px); height: 34px;
+            border-radius: 10px; background: Palette.field;
+            HorizontalLayout {
+                padding-left: 2px; padding-right: 2px;
+                Action {
+                    label: "−"; size: small; variant: ghost;
+                    accessible-label: "Zoom out"; enabled: root.zoom > 1;
+                    clicked => { root.magnify(1 / 1.5); }
+                    changed focused => { if self.focused { root.reveal(bar.y - 6px, 46px); } }
+                }
+                Copy {
+                    text: round(root.zoom * 100) + "%"; width: 50px;
+                    font-weight: 600; font-size: 12px;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+                Action {
+                    label: "+"; size: small; variant: ghost;
+                    accessible-label: "Zoom in"; enabled: root.zoom < 96;
+                    clicked => { root.magnify(1.5); }
+                    changed focused => { if self.focused { root.reveal(bar.y - 6px, 46px); } }
+                }
+                Rectangle { width: 1px; Rectangle { height: 16px; background: Palette.border; } }
+                Action {
+                    label: "Fit map"; size: small; variant: ghost;
+                    clicked => { root.action(4, 0, 0, 0); }
+                    changed focused => { if self.focused { root.reveal(bar.y - 6px, 46px); } }
+                }
+            }
+        }
+        if root.busy: StateView { kind: loading; title: "Loading score map…"; }
+        if !root.busy && root.empty: StateView {
+            title: "No matching plays";
+            description: "Try another search or clear the map filters.";
+        }
+    }
+
+    if root.selected: Panel {
+        y: plot.height + 12px; height: root.strip;
+        accessible-role: groupbox;
+        accessible-live-region: polite;
+        accessible-label: root.title + " · " + root.subtitle + " · " + root.pp;
+        HorizontalLayout {
+            x: 14px; y: 15px; height: 52px; spacing: 12px;
+            width: root.compact ? parent.width - (root.narrow ? 130px : 28px) : root.metrics-left - (root.wide ? 146px : 26px);
+            MediaCover { width: root.narrow ? 50px : 72px; height: 52px; thumbnail: true; cover: root.cover; }
+            VerticalLayout {
+                min-width: 0px; horizontal-stretch: 1; alignment: center; spacing: 4px;
+                HorizontalLayout {
+                    spacing: 6px; alignment: start;
+                    Heading { text: root.title; min-width: 0px; }
+                    if root.mods != "" && !root.narrow: Rectangle {
+                        background: Palette.hover; border-radius: 8px;
+                        width: min(78px, tag.preferred-width + 12px); height: 20px;
+                        tag := Copy {
+                            text: root.mods; font-size: 11px; font-weight: 600;
+                            width: parent.width - 12px;
+                        }
+                    }
+                }
+                Copy {
+                    text: (root.narrow && root.mods != "" ? root.mods + " · " : "") + root.subtitle;
+                    color: Palette.muted; font-size: 12px; min-width: 0px;
+                }
+            }
+        }
+        if root.wide: Action {
+            x: root.metrics-left - 122px; y: 23px; width: 108px;
+            label: root.attempts == 1 ? "1 attempt" : root.attempts + " attempts";
+            variant: ghost; size: small; enabled: root.ready;
+            clicked => { root.compare(); }
+        }
+        if root.wide: Action {
+            x: details.x - 79px; y: 23px; width: 72px;
+            label: root.pinned ? "Unpin" : "Pin";
+            accessible-label: root.pinned ? "Unpin play" : "Pin for retry";
+            enabled: root.ready;
+            clicked => { root.pin(); }
+        }
+        HorizontalLayout {
+            x: root.metrics-left; y: root.compact ? 77px : 22px;
+            width: parent.width - self.x - (root.narrow ? 14px : details.width + (root.wide ? 105px : 26px)); height: 38px;
+            spacing: root.narrow ? 6px : 12px;
+            for metric[index] in ["PP", "Accuracy", "Misses", "Combo"]: PlayMetric {
+                label: metric;
+                value: [root.pp, root.accuracy, root.misses, root.combo][index];
+                min-width: 0px;
+                horizontal-stretch: index == 3 ? 2 : 1;
+            }
+        }
+        details := Action {
+            x: parent.width - self.width - 14px; y: root.narrow ? 25px : root.compact ? 80px : 23px;
+            width: root.compact ? 92px : 108px;
+            label: "Play details"; primary: true;
+            size: root.compact ? small : regular;
+            accessible-label: "Play details for " + root.title;
+            clicked => { root.inspect(); }
+            changed focused => { if self.focused { root.reveal(plot.height + 12px, root.strip); } }
+        }
+    }
+}

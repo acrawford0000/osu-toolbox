@@ -1,0 +1,43 @@
+import { ControlColors, FocusRing, Palette, Panel } from "controls.slint";
+
+// A keyboard-selectable surface. Place content and independent footer controls
+// above the hit target, so an action never also activates the card.
+export component MediaCard inherits Panel {
+    in property <string> label;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    // Only an explicit close should restore focus. A filter may also clear
+    // selection while the user is still editing the search field.
+    in property <bool> restore-focus;
+    callback focus-restored();
+    changed restore-focus => {
+        if root.restore-focus { keys.focus(); root.focus-restored(); }
+    }
+    callback activated();
+    callback space-pressed();
+    space-pressed => { root.activated(); }
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { if root.enabled { root.activated(); } }
+    border-color: selected || hit.has-hover ? Palette.accent : Palette.border;
+    background: selected ? ControlColors.selected : hit.has-hover ? Palette.hover : Palette.panel;
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.Return { root.activated(); return accept; }
+            if e.text == " " { root.space-pressed(); return accept; }
+            reject
+        }
+    }
+    hit := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { keys.focus(); root.activated(); }
+    }
+    @children
+    if keys.has-focus: FocusRing { radius: root.border-radius; gap: 0px; }
+}

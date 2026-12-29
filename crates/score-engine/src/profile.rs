@@ -534,9 +534,30 @@ impl Profile {
         // commit can cause one extra refresh, never a missed one.
         let revision = self.revision()?;
         let mut reader = self.music_reader()?;
+        let bytes = Self::read_worker_history(&mut reader, self.private_lock.is_none())?;
+        self.observed
+            .store(revision, std::sync::atomic::Ordering::Release);
+        Ok(bytes)
+    }
+
+    /// Read an existing shared history without adopting, creating, or upgrading it.
+    /// The same size limit and path redaction as [Self::worker_snapshot] apply.
+    ///
+    /// # Errors
+    /// Rejects inaccessible, incompatible or oversized histories.
+    pub fn shared_worker_snapshot(shared: &std::path::Path) -> Result<Option<Vec<u8>>, Error> {
+        Self::suite_reader(shared)?
+            .map(|mut db| Self::read_worker_history(&mut db, true))
+            .transpose()
+    }
+
+    fn read_worker_history(
+        reader: &mut rusqlite::Connection,
+        suite_db: bool,
+    ) -> Result<Vec<u8>, Error> {
         let mut history = {
             let tx = reader.transaction().map_err(crate::collections::sql)?;
-            if self.private_lock.is_none() {
+            if suite_db {
                 suite::validate(&tx, suite::SCHEMA)?;
             }
             let mut history = library::project_library::<false>(&tx)?;
@@ -550,10 +571,7 @@ impl Profile {
                 "Some local data was unavailable. Check the configured folders and rescan.".into(),
             ];
         }
-        let bytes = worker_json(&history, MAX_WORKER_BYTES)?;
-        self.observed
-            .store(revision, std::sync::atomic::Ordering::Release);
-        Ok(bytes)
+        worker_json(&history, MAX_WORKER_BYTES)
     }
 
     /// Return import progress and consume at most 1,000 committed calculator updates.

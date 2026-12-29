@@ -41,14 +41,21 @@ pub(crate) fn load(map_path: &Path, map_bytes: &[u8]) -> Option<RgbaImage> {
 
 pub(crate) fn selected(path: &Path) -> Option<RgbaImage> {
     let data = osu_media::read_file(path, MAX_BYTES).ok()?;
-    let format = image::guess_format(&data).ok()?;
+    from_bytes(&data)
+}
+
+pub(crate) fn from_bytes(data: &[u8]) -> Option<RgbaImage> {
+    if data.len() > MAX_BYTES {
+        return None;
+    }
+    let format = image::guess_format(data).ok()?;
     if !matches!(
         format,
         ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP
     ) {
         return None;
     }
-    decode(&data, format)
+    decode(data, format)
 }
 
 fn decode(bytes: &[u8], format: ImageFormat) -> Option<RgbaImage> {

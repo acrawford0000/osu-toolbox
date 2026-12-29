@@ -215,49 +215,87 @@ const WORKFLOWS: &[Workflow] = &[
                 .row_data(0)
                 .ok_or("comparison missing")?;
             check(
-                s.get_attempt_total() == 1 && other.play_id == "sample-9",
+                s.get_attempt_total() == 2 && other.play_id == "earlier",
                 "same-player same-map attempt",
             )?;
             s.set_inspected(Default::default());
             return Ok(Done);
         }
         s.set_size(12);
+        let roster = slint::ModelRc::<slint::SharedString>::from([
+            "All players".into(),
+            "Ada".into(),
+            "Noa Star".into(),
+            "noA".into(),
+        ]);
+        let hits = s.invoke_matching_players(roster.clone(), "  oA  ".into());
+        check(
+            hits.iter().eq([2, 3])
+                && s.invoke_matching_players(roster.clone(), "star NOA".into())
+                    .row_data(0)
+                    == Some(2)
+                && s.invoke_matching_players(roster, "missing".into())
+                    .row_count()
+                    == 0,
+            "player search retains unfiltered indices",
+        )?;
         s.invoke_open_history(false);
         check(
-            s.get_total() == 16 && s.get_pages() == 2 && s.get_rows().row_count() == 12,
+            s.get_total() == 73
+                && s.get_pages() == 7
+                && s.get_rows().row_count() == 12
+                && s.get_rows()
+                    .row_data(0)
+                    .is_some_and(|row| row.play_id == "cover-0"),
             "sample pagination",
         )?;
-        s.invoke_refresh(1);
+        s.invoke_refresh(6);
         check(
-            s.get_page() == 1 && s.get_rows().row_count() == 4,
+            s.get_page() == 6 && s.get_rows().row_count() == 1,
             "last sample page",
         )?;
-        s.set_outcome(5);
-        s.invoke_refresh(0);
-        check(
-            s.get_total() == 3 && s.get_rows().row_count() == 3,
-            "sample outcome filter",
-        )?;
         s.set_outcome(0);
+        s.invoke_refresh(0);
+        check(s.get_total() == 75, "sample Nori roster")?;
+        s.set_sample_player(0);
+        s.set_mode(0);
+        s.invoke_refresh(0);
+        check(s.get_total() == 123, "sample all players")?;
+        s.set_sample_player(s.get_default_sample_player());
+        s.set_query("Afterglow".into());
+        s.invoke_refresh(0);
+        check(s.get_total() == 3, "sample player and song filter")?;
+        s.set_query("".into());
         s.set_view(1);
         s.invoke_refresh(0);
         check(
-            s.get_periods().row_count() > 0
-                && s.get_periods().row_count() == s.get_summaries().row_count(),
+            s.get_points().row_count() > 0
+                && s.get_points()
+                    .iter()
+                    .all(|p| p.known + p.missing == p.plays),
             "progression summaries",
         )?;
         s.set_view(2);
         s.invoke_refresh(0);
         check(
-            s.get_total() > 0 && s.get_total() <= s.get_retry_size(),
-            "ranked retry suggestions",
+            s.get_total() == 73 && s.get_rows().row_count() == s.get_retry_size() as usize,
+            "ranked retry suggestions across 73 eligible maps",
         )?;
-        s.invoke_toggle_pin("sample-1".into());
+        let first = s.get_rows().row_data(0).ok_or("missing top retry")?;
+        s.invoke_refresh(1);
+        check(
+            s.get_page() == 1
+                && s.get_rows()
+                    .row_data(0)
+                    .is_some_and(|row| row.play_id != first.play_id),
+            "second retry page",
+        )?;
+        s.invoke_toggle_pin("cover-0".into());
         s.set_view(3);
         s.invoke_refresh(0);
         let pin = s.get_rows().row_data(0).ok_or("pinned attempt missing")?;
         check(
-            s.get_total() == 1 && pin.pinned && pin.play_id == "sample-1",
+            s.get_total() == 1 && pin.pinned && pin.play_id == "cover-0",
             "pinned attempts",
         )?;
         s.invoke_toggle_pin(pin.play_id.clone());
@@ -277,7 +315,7 @@ const NORMAL: &str = "osu file format v14\n[General]\nMode:0\nAudioFilename: abs
     [Metadata]\nArtist:Summer\nTitle:Harbor\nVersion:Normal\nCreator:Ink\nBeatmapSetID:7\n\
     [Difficulty]\nCircleSize:4\n[TimingPoints]\n0,500,4,0,0,100,1,0\n[HitObjects]\n64,192,500,1,0\n";
 
-fn seed_maps() -> Result<()> {
+fn seed_maps(chart: &str) -> Result<()> {
     let (root, _) = sandbox()?;
     let installation = root.join("fixture");
     std::fs::create_dir(&installation)?;
@@ -285,7 +323,7 @@ fn seed_maps() -> Result<()> {
     std::fs::create_dir(installation.join("Songs"))?;
     std::fs::create_dir(&set)?;
     check(osu_media::pinned_directory(&set), "unsafe fixture folder")?;
-    File::create_new(set.join("normal.osu"))?.write_all(NORMAL.as_bytes())?;
+    File::create_new(set.join("normal.osu"))?.write_all(chart.as_bytes())?;
     File::create_new(set.join("hard.osu"))?
         .write_all(NORMAL.replace("Version:Normal", "Version:Hard").as_bytes())?;
     shared_profile()?.add(score_engine::Installation::Stable(&installation, None))?;
@@ -607,7 +645,6 @@ fn collection(ui: &Toolbox, phase: usize) -> Result<Step> {
 
 // Use the decoder suite's synthetic frames in two byte-identical stable exports.
 fn seed_recordings() -> Result<()> {
-    const FRAMES: &[u8] = include_bytes!("../../../crates/osu-replay/tests/fixtures/stable.lzma");
     let (root, _) = sandbox()?;
     let fixture = root.join("fixture");
     check(
@@ -621,10 +658,19 @@ fn seed_recordings() -> Result<()> {
         "unsafe replay exports",
     )?;
 
+    let bytes = recording(NORMAL)?;
+    for name in ["first.osr", "second.osr"] {
+        File::create_new(exports.join(name))?.write_all(&bytes)?;
+    }
+    Ok(())
+}
+
+fn recording(chart: &str) -> Result<Vec<u8>> {
+    const FRAMES: &[u8] = include_bytes!("../../../crates/osu-replay/tests/fixtures/stable.lzma");
     let mut bytes = vec![0];
     bytes.extend(20250107_u32.to_le_bytes());
     bytes.extend([11, 32]);
-    bytes.extend(format!("{:x}", md5::compute(NORMAL.as_bytes())).bytes());
+    bytes.extend(format!("{:x}", md5::compute(chart.as_bytes())).bytes());
     bytes.extend([11, 3, b'A', b'B', b'C', 0]);
     for count in [9_u16, 0, 0, 0, 0, 1] {
         bytes.extend(count.to_le_bytes());
@@ -636,10 +682,623 @@ fn seed_recordings() -> Result<()> {
     bytes.extend(u32::try_from(FRAMES.len())?.to_le_bytes());
     bytes.extend_from_slice(FRAMES);
     bytes.extend(1234_u64.to_le_bytes());
-    for name in ["first.osr", "second.osr"] {
-        File::create_new(exports.join(name))?.write_all(&bytes)?;
+    Ok(bytes)
+}
+
+// Optional populated desktop evidence in the same temporary workflow sandbox.
+const ARTWORK_CASES: &[Workflow] = &[
+    ("replay-manager", artwork_replays),
+    ("collection-manager", artwork_collections),
+    ("beatmap-explorer", artwork_maps),
+];
+
+// These tests feed the actual approved-folder importer, including player lookup.
+const LOCAL_CASES: &[Workflow] = &[("score-explorer", local_scores)];
+
+fn local_scores(ui: &Toolbox, phase: usize) -> Result<Step> {
+    let s = ui.global::<ScoreExplorerState>();
+    if s.get_busy() || s.get_searching() {
+        return Ok(Wait);
     }
+    match phase {
+        0 => s.invoke_shared_history(),
+        1 => {
+            check(
+                s.get_imported() && s.get_total() >= 24,
+                "could not load snapshot or insufficient scores",
+            )?;
+            eprintln!("Snapshot loaded {} plays", s.get_total());
+            s.set_size(12);
+            s.invoke_refresh(1);
+        }
+        2 => {
+            check(s.get_page() == 1, "snapshot page two")?;
+            if std::env::args_os().any(|s| s == "--score-snapshot-artwork") {
+                let count = s
+                    .get_covers()
+                    .iter()
+                    .filter(|image| image.size().width > 0)
+                    .count();
+                if count == 0 {
+                    return Ok(Wait);
+                }
+                eprintln!("Snapshot artwork loaded on page two");
+            }
+            s.set_active_play(s.get_rows().row_data(1).ok_or("missing score")?.play_id);
+            s.set_scroll_y(-90.);
+            s.invoke_visit(1, Default::default(), -1);
+        }
+        3 => {
+            check(s.get_points().row_count() > 0, "snapshot progression")?;
+            s.set_metric(1);
+            s.set_trend_span(0.5);
+            s.invoke_visit(
+                0,
+                s.get_points().row_data(0).ok_or("missing period")?.period,
+                -1,
+            );
+        }
+        4 | 5 => s.invoke_traverse(-1),
+        6 => {
+            check(
+                s.get_page() == 1
+                    && s.get_size() == 12
+                    && s.get_scroll_y() < -80.
+                    && s.get_metric() == 0
+                    && s.get_rows()
+                        .row_data(1)
+                        .is_some_and(|p| p.play_id == s.get_active_play()),
+                "snapshot Back state",
+            )?;
+            s.invoke_traverse(1);
+        }
+        7 => {
+            check(
+                s.get_view() == 1 && s.get_metric() == 1 && s.get_trend_span() == 0.5,
+                "snapshot chart restore",
+            )?;
+            s.invoke_traverse(1);
+        }
+        8 => {
+            check(!s.get_period().is_empty(), "snapshot Forward state")?;
+            s.invoke_visit(4, Default::default(), -1);
+        }
+        _ => return map_check(ui, phase - 9, false),
+    }
+    Ok(Advance)
+}
+
+fn map_check(ui: &Toolbox, phase: usize, capture: bool) -> Result<Step> {
+    thread_local! {
+        static SELECTION: std::cell::RefCell<slint::SharedString> = std::cell::RefCell::default();
+    }
+    let s = ui.global::<ScoreExplorerState>();
+    if s.get_searching() || s.get_map_pending() {
+        return Ok(Wait);
+    }
+    match phase {
+        0 => {
+            check(
+                s.get_view() == 4
+                    && s.get_map_raster().size().width > 300
+                    && s.get_total() == s.get_library_total()
+                    && s.get_map_groups().row_count() > 0
+                    && !s.get_active_play().is_empty()
+                    && s.get_camera_zoom() == 1.,
+                "score map initial layout",
+            )?;
+            if capture {
+                evidence(ui, "score-map")?;
+            }
+            SELECTION.set(s.get_active_play());
+            s.invoke_map_action(5, 1., 0., 0.);
+            s.invoke_map_action(3, s.get_map_width() / 2., s.get_map_height() / 2., 1.5);
+        }
+        1 => {
+            check(s.get_camera_zoom() == 1.5, "score map zoom")?;
+            check(
+                SELECTION.replace(s.get_active_play()) != s.get_active_play(),
+                "score map selection changed",
+            )?;
+            s.invoke_map_action(2, 24., 0., 0.);
+        }
+        2 => {
+            check(s.get_camera_x() < 550., "score map pan")?;
+            s.invoke_traverse(-1);
+        }
+        3 => {
+            check(
+                if capture {
+                    s.get_page() == 1 && s.get_size() == 12
+                } else {
+                    !s.get_period().is_empty()
+                },
+                "Back from map restores scores",
+            )?;
+            s.invoke_traverse(1);
+        }
+        4 => {
+            check(
+                s.get_view() == 4
+                    && s.get_camera_zoom() == 1.5
+                    && SELECTION.take() == s.get_active_play()
+                    && s.get_camera_x() < 550.
+                    && s.get_rows()
+                        .row_data(0)
+                        .is_some_and(|p| p.play_id == s.get_active_play()),
+                "Forward restores map camera and selection",
+            )?;
+            s.invoke_map_action(4, 0., 0., 0.);
+        }
+        5 => {
+            check(s.get_camera_zoom() == 1., "fit map")?;
+            s.set_map_list(true);
+            s.invoke_refresh(0);
+        }
+        6 => {
+            check(s.get_rows().row_count() == 12, "score map list")?;
+            s.invoke_refresh(1);
+        }
+        _ => {
+            check(
+                s.get_page() == 1 && s.get_rows().row_count() == 12,
+                "score map second page",
+            )?;
+            return Ok(Done);
+        }
+    }
+    Ok(Advance)
+}
+
+const SCORE_CASES: &[Workflow] = &[("score-explorer", score_evidence)];
+
+fn seed_scores(chart: &str) -> Result<()> {
+    let (root, _) = sandbox()?;
+    let fixture = root.join("fixture");
+    check(
+        osu_media::pinned_directory(&fixture),
+        "unsafe score fixture",
+    )?;
+    let set = root.join(SET);
+    check(osu_media::pinned_directory(&set), "unsafe map fixture")?;
+    poster(&set, 0)?;
+    shared_profile()?.refresh_beatmaps()?;
+    let hash = format!("{:x}", md5::compute(chart.as_bytes()));
+    let mut data = 20250107_u32.to_le_bytes().to_vec();
+    data.extend(1_u32.to_le_bytes());
+    data.extend([11, 32]);
+    data.extend(hash.bytes());
+    data.extend(4_u32.to_le_bytes());
+    for (i, name) in ["Rin", "Noa", "Aki", "Mika"].iter().enumerate() {
+        data.push(0);
+        data.extend(20250107_u32.to_le_bytes());
+        data.extend([11, 32]);
+        data.extend(hash.bytes());
+        data.extend([11, name.len() as u8]);
+        data.extend(name.bytes());
+        data.push(0);
+        for hits in [15_u16, 0, 0, 0, 0, 1] {
+            data.extend(hits.to_le_bytes());
+        }
+        data.extend((1000 + i as u32).to_le_bytes());
+        data.extend(16_u16.to_le_bytes());
+        data.push(0);
+        data.extend(8_u32.to_le_bytes());
+        data.push(0);
+        let time = chrono::DateTime::parse_from_rfc3339(&format!("2026-06-{}T17:20:00Z", 27 - i))?;
+        data.extend(((time.timestamp() + 62_135_596_800) * 10_000_000).to_le_bytes());
+        data.extend(u32::MAX.to_le_bytes());
+        data.extend(0_u64.to_le_bytes());
+    }
+    File::create_new(fixture.join("scores.db"))?.write_all(&data)?;
     Ok(())
+}
+
+fn score_evidence(ui: &Toolbox, phase: usize) -> Result<Step> {
+    let s = ui.global::<ScoreExplorerState>();
+    if s.get_busy() || s.get_searching() || (phase == 3 && s.get_attempt_total() == -1) {
+        return Ok(Wait);
+    }
+    match phase {
+        0 => {
+            check(
+                s.get_sample_covers().row_count() == 0,
+                "sample artwork stays lazy",
+            )?;
+            evidence(ui, "start")?;
+            s.invoke_open_history(false);
+        }
+        1 => {
+            if s.get_sample_covers().row_count() != 8
+                || s.get_sample_covers().iter().any(|i| i.size().width == 0)
+            {
+                return Ok(Wait);
+            }
+            evidence(ui, "sample")?;
+            s.set_size(12);
+            s.invoke_refresh(0);
+            let timer = Instant::now();
+            s.invoke_refresh(1);
+            eprintln!(
+                "Score sample page callback (us) {}",
+                timer.elapsed().as_micros()
+            );
+        }
+        2 => {
+            check(
+                s.get_page() == 1 && s.get_total() == 73 && s.get_rows().row_count() == 12,
+                "second page of sample scores",
+            )?;
+            evidence(ui, "page2")?;
+            let score = s.get_rows().row_data(0).ok_or("no second-page scores")?;
+            // Exercise the same card and popup as a click. Assigning the inspected
+            // ID directly would only query attempts without opening the dialog.
+            use slint::platform::{PointerEventButton, WindowEvent};
+            let window = ui.window();
+            let size = window.size().to_logical(window.scale_factor());
+            let position = if size.width >= 1200. {
+                slint::LogicalPosition::new(338., 265.)
+            } else {
+                slint::LogicalPosition::new(110., 475.)
+            };
+            let button = PointerEventButton::Left;
+            window.dispatch_event(WindowEvent::PointerMoved { position });
+            window.dispatch_event(WindowEvent::PointerPressed { position, button });
+            window.dispatch_event(WindowEvent::PointerReleased { position, button });
+            check(
+                s.get_inspected() == score.play_id,
+                "open first play on second page",
+            )?;
+        }
+        3 => {
+            evidence(ui, "details")?;
+            let opener = s.get_inspected();
+            s.invoke_adjacent(-1);
+            check(
+                s.get_detail_rank() == 11 && s.get_page() == 1 && s.get_inspected() != opener,
+                "details across page boundary",
+            )?;
+            s.invoke_adjacent(1);
+            check(
+                s.get_detail_rank() == 12
+                    && s.get_inspected() == opener
+                    && s.get_active_play() == opener,
+                "return to details opener",
+            )?;
+            s.invoke_traverse(-1);
+        }
+        4 => {
+            check(
+                !s.get_details_open() && s.get_can_forward() && s.get_page() == 1,
+                "Back closes details",
+            )?;
+            s.invoke_traverse(1);
+        }
+        5 => {
+            check(
+                s.get_details_open()
+                    && s.get_detail_rank() == 12
+                    && s.get_inspected() == s.get_active_play(),
+                "Forward reopens details",
+            )?;
+            use slint::platform::{Key, WindowEvent};
+            ui.window().dispatch_event(WindowEvent::KeyPressed {
+                text: Key::Escape.into(),
+            });
+            ui.window().dispatch_event(WindowEvent::KeyReleased {
+                text: Key::Escape.into(),
+            });
+            check(s.get_page() == 1, "close score details keeps page")?;
+            s.set_scroll_y(-90.);
+            s.invoke_visit(1, Default::default(), -1);
+        }
+        6 => {
+            check(!s.get_details_open(), "Escape dismisses details")?;
+            evidence(ui, "progression")?;
+            let period = s
+                .get_points()
+                .row_data(0)
+                .ok_or("no sample periods")?
+                .period;
+            s.set_metric(1);
+            s.set_trend_span(0.5);
+            s.invoke_visit(0, period.clone(), -1);
+            s.invoke_traverse(-1);
+            check(
+                s.get_view() == 1 && s.get_metric() == 1 && s.get_trend_span() == 0.5,
+                "Back restores Progression",
+            )?;
+            s.invoke_traverse(-1);
+            check(
+                s.get_view() == 0
+                    && s.get_page() == 1
+                    && s.get_size() == 12
+                    && s.get_metric() == 0
+                    && s.get_rows()
+                        .row_data(0)
+                        .is_some_and(|p| p.play_id == s.get_active_play())
+                    && s.get_pending_y() == -90.,
+                "Back restores Explore page, offset and play",
+            )?;
+            s.invoke_traverse(1);
+            s.invoke_traverse(1);
+            check(
+                s.get_period() == period && s.get_metric() == 1,
+                "Forward restores period",
+            )?;
+            s.invoke_traverse(-1);
+            s.invoke_traverse(-2);
+            check(s.get_page() == 1, "Back to scores restores second page")?;
+            s.invoke_visit(4, Default::default(), -1);
+            check(!s.get_can_forward(), "branch clears forward")?;
+        }
+        7..=13 => return map_check(ui, phase - 7, true),
+        14 => {
+            map_check(ui, 7, true)?;
+            let selected = s.get_active_play();
+            s.invoke_traverse(-1);
+            s.invoke_visit(4, Default::default(), -1);
+            check(
+                s.get_map_list() && s.get_page() == 1 && s.get_active_play() == selected,
+                "map re-entry restores list and selection",
+            )?;
+            s.invoke_traverse(-2);
+            s.set_size(36);
+            s.invoke_scan_folders(true);
+        }
+        15 => {
+            if !s.get_imported() || s.get_import_count() != 4 {
+                return Err(format!("score scan: {} {}", s.get_error(), s.get_notice()).into());
+            }
+            if s.get_covers().row_count() != 4 || s.get_covers().iter().any(|i| i.size().width == 0)
+            {
+                return Ok(Wait);
+            }
+            evidence(ui, "imported")?;
+            let index = s
+                .get_players()
+                .iter()
+                .position(|label| label == "Noa")
+                .ok_or("Noa missing")?;
+            s.set_source(index as i32);
+            s.invoke_refresh(0);
+        }
+        _ => {
+            check(
+                s.get_total() == 1
+                    && s.get_rows().row_count() == 1
+                    && s.get_rows()
+                        .row_data(0)
+                        .is_some_and(|row| row.played == "26 Jun 2026")
+                    && s.get_players()
+                        .row_data(s.get_source() as usize)
+                        .is_some_and(|name| name == "Noa"),
+                "filtered imported score",
+            )?;
+            if !s
+                .get_covers()
+                .row_data(0)
+                .is_some_and(|i| i.size().width > 0)
+            {
+                return Ok(Wait);
+            }
+            evidence(ui, "filtered")?;
+            return Ok(Done);
+        }
+    }
+    Ok(Advance)
+}
+
+fn poster(set: &std::path::Path, i: u32) -> Result<()> {
+    let poster = image::RgbImage::from_fn(320, 180, |x, y| {
+        let hue = (i * 53) % 130;
+        let ridge = 75 + (x + 23 * i).abs_diff(160 + i * 21) / 3;
+        let color = if (x as i32 - 218).pow(2) + (y as i32 - 62).pow(2) < 30 * 30 {
+            [255, 235, 176]
+        } else if y > ridge {
+            [26, 39, 75]
+        } else {
+            [
+                (55 + hue + y / 3) as u8,
+                (90 + y / 2) as u8,
+                (230 - hue / 2) as u8,
+            ]
+        };
+        image::Rgb(color)
+    });
+    poster.write_to(
+        &mut File::create_new(set.join(format!("{i}.png")))?,
+        image::ImageFormat::Png,
+    )?;
+    Ok(())
+}
+
+fn seed_artwork() -> Result<()> {
+    let (root, _) = sandbox()?;
+    let set = root.join(SET);
+    let exports = root.join("fixture/Replays");
+    std::fs::create_dir(&exports)?;
+    check(
+        osu_media::pinned_directory(&exports) && osu_media::pinned_directory(&set),
+        "unsafe artwork fixture",
+    )?;
+    for i in 0..25u32 {
+        let title = ["Azure", "Crescent", "Dawn", "Estuary", "Florence"][i as usize % 5];
+        let chart = NORMAL
+            .replace("Title:Harbor", &format!("Title:{title} {:02}", i / 5 + 1))
+            .replace("BeatmapSetID:7", &format!("BeatmapSetID:{}", 20 + i))
+            .replace(
+                "[TimingPoints]",
+                &format!("[Events]\n0,0,\"{i}.png\",0,0\n[TimingPoints]"),
+            );
+        File::create_new(set.join(format!("{i}.osu")))?.write_all(chart.as_bytes())?;
+        File::create_new(exports.join(format!("{title}-{i:02}.osr")))?
+            .write_all(&recording(&chart)?)?;
+        poster(&set, i)?;
+    }
+    shared_profile()?.refresh_beatmaps()?;
+    Ok(())
+}
+
+fn evidence(ui: &Toolbox, name: &str) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let start = Instant::now();
+    crate::smoke::capture(ui, dir.path(), name)?;
+    eprintln!(
+        "Capture {name} with PNG (ms) {}",
+        start.elapsed().as_millis()
+    );
+    eprintln!("Artwork evidence {name} {}", dir.keep().display());
+    Ok(())
+}
+
+fn artwork_replays(ui: &Toolbox, phase: usize) -> Result<Step> {
+    let s = ui.global::<ReplayManagerState>();
+    if s.get_busy() {
+        return Ok(Wait);
+    }
+    match phase {
+        0 => {
+            s.invoke_change_view(true);
+            s.invoke_refresh();
+        }
+        1 => {
+            check(
+                s.get_total() == 25 && s.get_files().row_count() == 12,
+                "initial replay page",
+            )?;
+            s.invoke_page(1);
+            s.invoke_inspect(2);
+            s.invoke_select_page();
+            s.invoke_resize(1);
+            check(
+                s.get_current() == 14 && s.get_page_size() == 24 && s.get_count() == 12,
+                "resize keeps inspection and marks",
+            )?;
+            s.invoke_page(1);
+            check(
+                s.get_current() == -1 && s.get_count() == 0 && s.get_files().row_count() == 1,
+                "final page clears inspection and marks",
+            )?;
+            s.invoke_resize(2);
+            check(s.get_files().row_count() == 25, "enlarged replay page")?;
+            s.invoke_resize(0);
+        }
+        _ => {
+            if !s.get_covers().iter().all(|img| img.size().width > 0) {
+                return Ok(Wait);
+            }
+            check(
+                s.get_covers().row_count() == 12,
+                "cover count after rapid replay paging",
+            )?;
+            evidence(ui, "replay-manager")?;
+            return Ok(Done);
+        }
+    }
+    Ok(Advance)
+}
+
+fn artwork_collections(ui: &Toolbox, phase: usize) -> Result<Step> {
+    let s = ui.global::<CollectionManagerState>();
+    if s.get_busy() {
+        return Ok(Wait);
+    }
+    match phase {
+        0 => s.invoke_run("catalog".into(), 0),
+        1 => {
+            check(s.get_rows().row_count() == 20, "initial catalog page")?;
+            s.invoke_run("next".into(), 0);
+        }
+        2 => {
+            check(
+                s.get_page_index() == 1 && s.get_rows().row_count() == 7,
+                "last catalog page",
+            )?;
+            s.invoke_run("resize".into(), 2);
+        }
+        _ => {
+            check(
+                s.get_page_size() == 80
+                    && s.get_page_index() == 0
+                    && s.get_rows().row_count() == 27,
+                "resize catalog to first page",
+            )?;
+            if s.get_covers()
+                .iter()
+                .filter(|img| img.size().width > 0)
+                .count()
+                != 25
+            {
+                return Ok(Wait);
+            }
+            for (index, title) in s.get_titles().iter().enumerate() {
+                let image = s.get_covers().row_data(index).ok_or("no cover slot")?;
+                if title == "Harbor" {
+                    check(image.size().width == 0, "absent map art must remain empty")?;
+                    continue;
+                }
+                let (name, number) = title.split_once(' ').ok_or("unexpected fixture title")?;
+                let i = ["Azure", "Crescent", "Dawn", "Estuary", "Florence"]
+                    .iter()
+                    .position(|&label| label == name)
+                    .ok_or("unexpected fixture")?
+                    + (number.parse::<usize>()? - 1) * 5;
+                let pixels = image.to_rgba8().ok_or("no art pixels")?;
+                check(
+                    pixels.as_bytes()[0] == (55 + (i * 53) % 130) as u8,
+                    "artwork follows catalog sort and resize",
+                )?;
+            }
+            evidence(ui, "collection-manager")?;
+            return Ok(Done);
+        }
+    }
+    Ok(Advance)
+}
+
+fn artwork_maps(ui: &Toolbox, phase: usize) -> Result<Step> {
+    let s = ui.global::<BeatmapExplorerState>();
+    if s.get_busy() {
+        return Ok(Wait);
+    }
+    match phase {
+        0 => {
+            s.set_list_view(true);
+            s.invoke_run("refresh".into(), 0, 0., 0.);
+        }
+        1 => {
+            check(s.get_rows().row_count() == 20, "initial difficulty page")?;
+            s.invoke_run("page".into(), 1, 0., 0.);
+        }
+        2 => {
+            check(
+                s.get_page_index() == 1 && s.get_rows().row_count() == 7,
+                "last difficulty page",
+            )?;
+            s.invoke_run("resize".into(), 0, 0., 0.);
+        }
+        3 => {
+            check(
+                s.get_page_index() == 0 && s.get_rows().row_count() == 10,
+                "resize difficulty list to first page",
+            )?;
+            let index = s
+                .get_rows()
+                .iter()
+                .position(|row| !row.contains("Harbor"))
+                .ok_or("no art row")?;
+            s.invoke_run("select".into(), index as i32, 0., 0.);
+        }
+        _ => {
+            if s.get_cover().size().width == 0 {
+                return Ok(Wait);
+            }
+            evidence(ui, "beatmap-explorer")?;
+            return Ok(Done);
+        }
+    }
+    Ok(Advance)
 }
 
 fn replay_manager(ui: &Toolbox, phase: usize) -> Result<Step> {
@@ -872,7 +1531,7 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             p.invoke_seek(1799.);
             p.set_playing(true);
         }
-        _ => {
+        9 => {
             if p.get_time() >= 1799. {
                 return Ok(Wait);
             }
@@ -885,6 +1544,56 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             )?;
             p.set_playing(false);
             p.set_looping(false);
+            shared_profile()?.refresh_beatmaps()?;
+            p.invoke_browse(1);
+            p.set_library_query("no-such-map".into());
+            p.invoke_library(0, 0);
+            p.set_library_query("Harbor".into());
+            p.invoke_library(0, 0);
+        }
+        10 => {
+            if p.get_library_busy() {
+                return Ok(Wait);
+            }
+            check(
+                p.get_library_rows().row_count() == 2,
+                "installed beatmaps and stale search rejection",
+            )?;
+            if std::env::args_os().any(|s| s == "--library-evidence") {
+                let dir = tempfile::tempdir()?;
+                crate::smoke::capture(ui, dir.path(), "library")?;
+                eprintln!("Library evidence {}", dir.keep().display());
+            }
+            p.invoke_library(2, 0);
+        }
+        11 => {
+            if p.get_library_busy() {
+                return Ok(Wait);
+            }
+            check(
+                !p.get_library_visible() && p.get_title().contains("Harbor"),
+                "installed Auto playback",
+            )?;
+            p.invoke_browse(0);
+        }
+        12 => {
+            if p.get_library_busy() {
+                return Ok(Wait);
+            }
+            check(
+                p.get_library_rows().row_count() > 0,
+                "installed replay search",
+            )?;
+            p.invoke_library(2, 0);
+        }
+        _ => {
+            if p.get_library_busy() {
+                return Ok(Wait);
+            }
+            check(
+                !p.get_library_visible() && p.get_title().contains("Normal"),
+                "installed replay exact revision",
+            )?;
             return Ok(Done);
         }
     }
@@ -994,18 +1703,99 @@ pub fn run(ui: &Toolbox) -> Result<()> {
     seed_catalog()?;
     let standalone = ui.get_standalone();
     let route = ui.get_route();
-    if !standalone
+    let artwork = std::env::args_os().any(|s| s == "--artwork-evidence");
+    let scores = std::env::args_os().any(|s| s == "--score-evidence");
+    if scores
+        || artwork
+        || !standalone
         || matches!(
             route.as_str(),
-            "beatmap-auditor" | "beatmap-explorer" | "replay-manager"
+            "beatmap-auditor" | "beatmap-explorer" | "replay-manager" | "replay-viewer"
         )
     {
-        seed_maps()?;
+        if scores {
+            let chart = NORMAL.replace(
+                "[TimingPoints]",
+                "[Events]\n0,0,\"0.png\",0,0\n[TimingPoints]",
+            );
+            seed_maps(&chart)?;
+            seed_scores(&chart)?;
+        } else {
+            seed_maps(NORMAL)?;
+        }
     }
-    let mut cases = WORKFLOWS
-        .iter()
-        .copied()
-        .filter(move |(name, _)| !standalone || route.as_str() == *name);
+    if standalone && route == "replay-viewer" {
+        shared_profile()?.refresh_beatmaps()?;
+        seed_recordings()?;
+    }
+    if artwork {
+        seed_artwork()?;
+        ui.global::<crate::bindings::ThemeState>().set_choice(
+            if std::env::args_os().any(|s| s == "--light") {
+                2
+            } else {
+                1
+            },
+        );
+    }
+    if scores {
+        ui.global::<crate::bindings::ThemeState>().set_choice(
+            if std::env::args_os().any(|s| s == "--light") {
+                2
+            } else {
+                1
+            },
+        );
+    }
+    if !standalone && (scores || artwork) {
+        // Evidence-only suites skip the viewer case but still verify preference restart.
+        let options = ui.global::<crate::bindings::ViewerOptions>();
+        options.set_muted(true);
+        options.set_cursor_size(1.5);
+        options.set_quality(1.);
+        ui.global::<crate::bindings::MetricsState>().set_corner(2);
+    }
+    let local = std::env::args_os().any(|s| s == "--score-snapshot");
+    if local {
+        check(
+            standalone && route == "score-explorer" && !scores && !artwork,
+            "snapshot requires standalone offline workflow",
+        )?;
+        let (_, home) = sandbox()?;
+        let dest = home.join("score-explorer-v1");
+        std::fs::create_dir(&dest)?;
+        let from = std::path::PathBuf::from(
+            std::env::var_os("TOOLBOX_SCORE_SNAPSHOT").ok_or("missing snapshot")?,
+        );
+        check(osu_media::pinned_directory(&from), "unsafe snapshot")?;
+        for file in [".toolbox-profile", "library.sqlite"] {
+            let source = osu_media::safe_file(&from, std::path::Path::new(file))
+                .ok_or("invalid snapshot")?;
+            std::fs::copy(source, dest.join(file))?;
+        }
+        if std::env::args_os().any(|s| s == "--score-snapshot-artwork") {
+            // Use the copied catalog only with the corresponding grant list.
+            // No scan, download, game write or publishing to a shared profile.
+            for file in ["game-folders-v1.json", "beatmaps-v1.sqlite"] {
+                let source = osu_media::safe_file(&from, std::path::Path::new(file))
+                    .ok_or("invalid artwork snapshot")?;
+                let mut target = File::create_new(home.join(file))?;
+                std::io::copy(&mut File::open(source)?, &mut target)?;
+            }
+        }
+    }
+    let mut cases = (if local {
+        LOCAL_CASES
+    } else if scores {
+        SCORE_CASES
+    } else if artwork {
+        ARTWORK_CASES
+    } else {
+        WORKFLOWS
+    })
+    .iter()
+    .copied()
+    .filter(move |(name, _)| !standalone || route.as_str() == *name);
     let mut current = cases.next().ok_or("unknown standalone workflow")?;
     let result = Rc::new(RefCell::new(None));
     let completed = Rc::clone(&result);
@@ -1017,14 +1807,27 @@ pub fn run(ui: &Toolbox) -> Result<()> {
     timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
         let Some(ui) = weak.upgrade() else { return };
         let (name, step) = current;
-        let outcome = if start.elapsed() > Duration::from_secs(30) {
-            Err("timed out waiting for callback".into())
+        let outcome = if start.elapsed()
+            > Duration::from_secs(if scores || local { 90 } else { 30 })
+        {
+            if local && phase == 2 && std::env::args_os().any(|s| s == "--score-snapshot-artwork") {
+                Err("no matching cover loaded on page two".into())
+            } else {
+                Err("timed out waiting for callback".into())
+            }
         } else {
             step(&ui, phase)
         };
         let finished = match outcome {
             Ok(Wait) => return,
             Ok(Advance) => {
+                if scores || artwork || local {
+                    eprintln!(
+                        "Evidence {name} phase {phase} elapsed (ms) {}",
+                        start.elapsed().as_millis()
+                    );
+                    start = Instant::now();
+                }
                 phase += 1;
                 return;
             }

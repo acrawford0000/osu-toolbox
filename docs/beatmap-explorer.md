@@ -105,3 +105,7 @@ These early experiments motivated the compact overview. Use the native results a
 
 - The [Map of Reddit](https://github.com/anvaka/map-of-reddit) and its [small-node discussion](https://github.com/anvaka/map-of-reddit/issues/2) informed the exact search and list fallback. [Tag population stutter in lazer](https://github.com/ppy/osu/issues/37210) and the [follow-up fix](https://github.com/ppy/osu/pull/37228) informed keeping tag work off the launch path.
 - Profile a visible high-DPI window on other platforms. Consider a filter for **No imported play** with an explicit score scope. Missing history cannot prove a map was never played.
+
+## Native search and results
+
+Press `/` to select the search query. Editing or clearing it schedules a filter after 280 ms. Enter applies the search immediately when the library is ready. Source, mode, collection and gameplay tag remain separate filters. List view starts with 20 difficulties per page. Choose 10, 20, 30, 40 or 50 to return to the first page without losing the inspected difficulty. The selection and details use the same installed background when available.

@@ -1,13 +1,21 @@
 use super::lists::Lists;
 use std::{collections::BTreeSet, path::PathBuf};
 
-pub(super) const PAGE: usize = 12;
+const PAGE: usize = 12;
+const SIZES: [usize; 3] = [PAGE, 24, 48];
 
 #[derive(Default)]
 pub(super) struct Recording {
     pub copies: Vec<Occurrence>,
     pub chosen: Option<usize>,
     pub key: String,
+    pub revision: String,
+    pub title: String,
+    pub artist: String,
+    pub difficulty: String,
+    pub mods: String,
+    pub name: String,
+    pub available: Option<bool>,
     pub file: String,
     pub player: String,
     pub stats: String,
@@ -28,12 +36,14 @@ pub(super) struct Catalog {
     pub matches: Vec<usize>,
     pub selected: BTreeSet<usize>,
     pub offset: usize,
+    pub(super) size_index: usize,
 }
 
 #[derive(Default)]
 pub(super) struct Resume {
     pub selected: BTreeSet<String>,
     pub offset: usize,
+    size_index: usize,
     pub inspected: Option<String>,
     pub installation: Option<String>,
     choices: std::collections::BTreeMap<String, Option<Location>>,
@@ -143,11 +153,26 @@ impl Recording {
     }
 }
 impl Catalog {
+    pub fn size(&self) -> usize {
+        SIZES[self.size_index]
+    }
+
+    pub fn resize(&mut self, index: usize, current: i32) -> Option<usize> {
+        let inspected = (current >= 0 && (current as usize) < self.page().len())
+            .then(|| self.offset + current as usize);
+        if index < SIZES.len() {
+            self.size_index = index;
+            self.offset = inspected.unwrap_or(self.offset) / self.size() * self.size();
+        }
+        inspected.map(|i| i - self.offset)
+    }
+
     pub fn resume(&self, index: i32) -> Resume {
         Resume {
             selected: self.selected_keys(),
             installation: self.sources.installation.clone(),
             offset: self.offset,
+            size_index: self.size_index,
             inspected: self
                 .page()
                 .get(index as usize)
@@ -169,14 +194,15 @@ impl Catalog {
         let target = pos
             .unwrap_or(resume.offset)
             .min(self.matches.len().saturating_sub(1));
-        self.offset = target / PAGE * PAGE;
+        self.size_index = resume.size_index;
+        self.offset = target / self.size() * self.size();
         self.selected = self
             .matches
             .iter()
             .copied()
             .filter(|&id| resume.selected.contains(&self.rows[id].key))
             .collect();
-        pos.map(|p| p % PAGE)
+        pos.map(|p| p % self.size())
     }
 
     pub fn filter(&mut self, search: &str, mode: i32, order: i32) {
@@ -233,12 +259,13 @@ impl Catalog {
     }
 
     pub fn page(&self) -> &[usize] {
-        &self.matches[self.offset..self.matches.len().min(self.offset + PAGE)]
+        &self.matches[self.offset..self.matches.len().min(self.offset + self.size())]
     }
 
     pub fn select_page(&mut self) {
+        let size = self.size();
         self.selected
-            .extend(self.matches.iter().skip(self.offset).take(PAGE).copied());
+            .extend(self.matches.iter().skip(self.offset).take(size).copied());
     }
 }
 
@@ -293,6 +320,32 @@ pub(super) fn timestamp(ticks: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resize_tracks_inspection_marks_and_refresh() {
+        let mut c = Catalog {
+            rows: (0..51)
+                .map(|i| Recording {
+                    key: i.to_string(),
+                    ..Default::default()
+                })
+                .collect(),
+            matches: (0..51).collect(),
+            offset: 36,
+            ..Default::default()
+        };
+        c.select_page();
+        assert_eq!(c.resize(2, 7), Some(43));
+        assert_eq!(c.page().len(), 48);
+        assert_eq!(c.selected.len(), 12);
+        let saved = c.resume(43);
+        c.resize(0, -1);
+        assert_eq!(c.restore(&saved), Some(43));
+        assert_eq!(c.resize(1, 43), Some(19));
+        assert_eq!(c.offset, 24);
+        c.resize(0, -1);
+        assert_eq!(c.offset, 24);
+    }
+
     #[test]
     fn renamed_and_unavailable_members() -> Result<(), &'static str> {
         let mut c = Catalog::default();

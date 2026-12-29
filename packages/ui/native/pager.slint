@@ -1,0 +1,117 @@
+import { ComboBox } from "std-widgets.slint";
+import { Action, Copy, Palette } from "controls.slint";
+
+// The caller commits the new page. Cursor-based hosts supply only previous,
+// next and their existing range. Indexed hosts can also jump and resize.
+export component Pager inherits Rectangle {
+    in property <int> page;
+    in property <int> size;
+    in property <int> total;
+    in property <string> noun;
+    in property <[string]> choices;
+    in property <int> size-index;
+    in property <string> size-label: "Results per page";
+    in property <bool> enabled: true;
+    in property <bool> previous: page > 0;
+    in property <bool> next: page + 1 < pages;
+    in property <string> summary: size > 0
+        ? "\{total == 0 ? 0 : page * size + 1}–\{min(total, (page + 1) * size)} of \{total} \{noun}" : "";
+    callback step(int);
+    callback jump(int);
+    callback resize(int);
+    private property <int> pages: size > 0 ? ceil(total / max(1, size)) : 0;
+    private property <int> start: max(0, min(page - 1, pages - 4));
+    private property <bool> numbers: pages > 1 && self.width >= (choices.length > 0 ? 780px : 620px);
+    accessible-role: groupbox;
+    accessible-label: "Pagination";
+    min-width: 0px;
+    preferred-width: 300px;
+    height: 34px;
+
+    // Keep keyboard paging usable across busy transitions and boundary pages.
+    private property <int> pending-focus;
+    function restore() {
+        if !root.enabled || root.pending-focus == 0 { return; }
+        if root.previous && (root.pending-focus < 0 || !root.next) { back.focus(); }
+        else if root.next { forward.focus(); }
+        root.pending-focus = 0;
+    }
+    function go(target: int) {
+        root.pending-focus = target > root.page ? 1 : -1;
+        root.jump(target);
+        root.restore();
+    }
+    function turn(delta: int) {
+        root.pending-focus = delta;
+        root.step(delta);
+        root.restore();
+    }
+    changed enabled => { root.restore(); }
+
+    HorizontalLayout {
+        x: 0px; y: 0px; width: root.width; height: root.height;
+        spacing: 6px;
+        if root.summary != "" && (root.choices.length == 0 || root.width >= 330px || root.pages <= 1): Copy {
+            min-width: 0px;
+            horizontal-stretch: 1;
+            text: root.size > 0 && root.width < 410px && root.pages > 1
+                ? "Page \{root.page + 1} of \{root.pages}" : root.summary;
+            accessible-live-region: polite;
+            vertical-alignment: center;
+            font-size: 13px;
+            color: Palette.muted;
+        }
+        if root.choices.length > 0: ComboBox {
+            width: 130px;
+            accessible-label: root.size-label;
+            enabled: root.enabled;
+            model: root.choices;
+            // A user choice writes current-index. Reapply later committed
+            // changes, such as switching between list and gallery defaults.
+            private property <int> committed: root.size-index;
+            init => { self.current-index = self.committed; }
+            changed committed => { self.current-index = self.committed; }
+            changed enabled => { if self.enabled { self.current-index = self.committed; } }
+            selected => { root.resize(self.current-index); }
+        }
+        back := Action {
+            visible: root.size == 0 || root.pages > 1;
+            label: root.width < 410px || root.numbers ? "‹" : "Previous";
+            accessible-label: "Previous page";
+            enabled: root.enabled && root.previous;
+            size: small;
+            clicked => { root.turn(-1); }
+        }
+        if root.numbers: HorizontalLayout {
+            spacing: 2px;
+            if root.start > 0: Action {
+                label: "1"; size: small; variant: ghost;
+                accessible-label: "First page"; enabled: root.enabled;
+                clicked => { root.go(0); }
+            }
+            if root.start > 1: Copy { text: "…"; vertical-alignment: center; }
+            for i in min(4, root.pages): Action {
+                private property <int> target: root.start + i;
+                label: "\{self.target + 1}";
+                accessible-label: "Page " + self.label;
+                size: small; variant: row; row-selected: root.page == self.target;
+                enabled: root.enabled;
+                clicked => { if !self.row-selected { root.go(self.target); } }
+            }
+            if root.start + 5 < root.pages: Copy { text: "…"; vertical-alignment: center; }
+            if root.start + 4 < root.pages: Action {
+                label: "\{root.pages}"; size: small; variant: ghost;
+                accessible-label: "Last page"; enabled: root.enabled;
+                clicked => { root.go(root.pages - 1); }
+            }
+        }
+        forward := Action {
+            visible: root.size == 0 || root.pages > 1;
+            label: root.width < 410px || root.numbers ? "›" : "Next";
+            accessible-label: "Next page";
+            enabled: root.enabled && root.next;
+            size: small;
+            clicked => { root.turn(1); }
+        }
+    }
+}

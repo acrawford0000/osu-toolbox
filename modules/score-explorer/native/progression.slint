@@ -1,0 +1,435 @@
+import { Action, Copy, Note, Heading, Panel, Palette } from "../../../packages/ui/native/controls.slint";
+import { Pager } from "../../../packages/ui/native/pager.slint";
+import { StateView } from "../../../packages/ui/native/state-view.slint";
+import { ScrollView } from "std-widgets.slint";
+
+// Newest first, matching the tables. The time axis uses UTC days, and
+// neighbours link measured periods across gaps without treating them as zero.
+export struct ProgressionPoint {
+    period: string, date: string, day: int, average: string, value: float,
+    known: int, missing: int, plays: int, fc: int,
+    mean-accuracy: string, known-accuracy: int, best-pp: string, known-pp: int,
+    older: int, newer: int, floor: float, step: float,
+}
+
+component Trend inherits Panel {
+    in property <[ProgressionPoint]> points;
+    in property <int> metric;
+    in property <bool> yearly;
+    in property <bool> enabled;
+    callback choose(string);
+    callback reveal(length, length);
+    private property <string> title: ["Performance points", "Accuracy", "Stars"][metric];
+    private property <string> unit: [" pp", "%", " ★"][metric];
+    private property <bool> compact: self.width < 570px;
+    private property <length> pad: compact ? 16px : 20px;
+    private property <int> latest: points[0].known > 0 ? 0 : points[0].older;
+    private property <int> last: max(0, points.length - 1);
+    private property <int> first: points[last].known > 0 ? last : points[last].newer;
+    private property <float> duration: max(1, points[latest].day - points[first].day);
+    in-out property <bool> shown: true;
+    in-out property <float> start: 0;
+    in-out property <float> span: 1;
+    private property <float> origin;
+    private property <length> press-x;
+    in-out property <int> selection: -1;
+    private property <int> selected: -1;
+    init => {
+        if root.selection >= 0 && root.selection <= root.last {
+            root.selected = root.selection;
+            chart-keys.focus();
+        }
+    }
+    private property <bool> details: selected >= 0 && selected <= last && shown && self.pos(selected) >= 0 && self.pos(selected) <= 1;
+    private property <string> reading: details ? points[selected].period + "  ·  " + points[selected].average + "  ·  " + points[selected].known + " measured" : "";
+    height: (compact ? 265px : 222px) + plot.height;
+    min-width: 0px;
+
+    pure function pos(i: int) -> float {
+        if root.first == root.latest { return 0.5; }
+        return ((root.points[i].day - root.points[root.first].day) / root.duration - root.start) / root.span;
+    }
+    pure function ordinate(i: int) -> length {
+        return plot.height * (1 - (root.points[i].value - root.points[i].floor) / max(0.0001, root.points[i].step * 5));
+    }
+    function magnify(factor: float, anchor: float) {
+        if root.first == root.latest { return; }
+        let next = clamp(root.span * factor, min(1, 1 / root.duration), 1);
+        root.start = clamp(root.start + (root.span - next) * anchor, 0, 1 - next);
+        root.span = next;
+    }
+    function inspect(index: int) {
+        if index < 0 || index > root.last { return; }
+        root.selected = index;
+        let x = root.pos(index);
+        if x < 0 || x > 1 {
+            root.start = clamp(root.start + (x - 0.5) * root.span, 0, 1 - root.span);
+        }
+    }
+    changed points => {
+        root.selected = -1;
+    }
+    Heading {
+        x: root.pad; y: 18px;
+        width: root.width - 2 * root.pad - (root.compact ? 0px : tools.width);
+        text: root.title + " over time"; font-size: 18px;
+    }
+    Copy {
+        x: root.pad; y: 46px; color: Palette.muted;
+        text: (root.yearly ? "Yearly" : "Monthly") + " averages · UTC";
+    }
+    tools := HorizontalLayout {
+        x: root.compact ? root.pad : root.width - self.width - root.pad;
+        y: root.compact ? 76px : 23px;
+        width: self.preferred-width; height: 36px; spacing: 8px;
+        Action {
+            label: "−"; accessible-label: "Zoom out"; size: small;
+            enabled: root.span < 1;
+            clicked => { root.magnify(2, 0.5); }
+            changed focused => { if self.focused { root.reveal(0px, 124px); } }
+        }
+        Action {
+            label: "+"; accessible-label: "Zoom in"; size: small;
+            enabled: root.duration * root.span > 1;
+            clicked => { root.magnify(0.5, 0.5); }
+            changed focused => { if self.focused { root.reveal(0px, 124px); } }
+        }
+        Action {
+            label: "↺  Reset zoom"; size: regular; enabled: root.span < 1;
+            clicked => { root.magnify(root.duration, 0.5); }
+            changed focused => { if self.focused { root.reveal(0px, 124px); } }
+        }
+    }
+    line := Rectangle {
+        x: 0px; y: root.compact ? 126px : 81px; height: 1px;
+        background: Palette.border;
+    }
+    Rectangle {
+        x: root.pad; y: line.y + 23px;
+        width: 10px; height: 10px; border-radius: 5px;
+        background: root.shown ? Palette.accent : Palette.muted;
+    }
+    legend := Action {
+        x: root.pad + 8px; y: line.y + 11px;
+        width: self.min-width; label: root.title; variant: ghost;
+        accessible-label: (root.shown ? "Hide " : "Show ") + root.title;
+        accessible-checkable: true; accessible-checked: root.shown;
+        opacity: root.shown ? 1 : 0.6;
+        clicked => { root.shown = !root.shown; root.selected = -1; }
+        changed focused => { if self.focused { root.reveal(0px, line.y + 46px); } }
+    }
+    if root.width > 435px: Copy {
+        x: legend.x + legend.width; y: legend.y; height: legend.height;
+        text: "Average"; font-size: 13px; color: Palette.muted; vertical-alignment: center;
+    }
+    Copy {
+        x: legend.x + legend.width + (root.width > 435px ? 62px : 0px); y: legend.y; height: legend.height;
+        width: max(0px, root.width - self.x - root.pad);
+        text: root.points[root.first].date + " – " + root.points[root.latest].date;
+        font-size: 13px; horizontal-alignment: right; color: Palette.muted; vertical-alignment: center;
+    }
+    for i in 6: Copy {
+        x: 3px; width: plot.x - 14px;
+        y: plot.y + plot.height * (1 - i / 5) - self.height / 2;
+        text: round((root.points[0].floor + root.points[0].step * i) * 100) / 100 + root.unit;
+        font-size: 13px; color: Palette.muted; horizontal-alignment: right;
+    }
+    plot := Rectangle {
+        x: root.compact ? 76px : 82px; y: line.y + 72px;
+        width: max(10px, root.width - self.x - (root.compact ? 34px : 56px));
+        height: root.compact ? 300px : 470px;
+        for i in 6: Rectangle {
+            height: 1px; y: i * parent.height / 5; background: Palette.border;
+        }
+        if chart-keys.has-focus: Rectangle {
+            x: -5px; y: -5px; width: plot.width + 10px; height: plot.height + 10px;
+            border-color: Palette.accent; border-width: 2px; border-radius: 6px;
+        }
+        if !root.shown: Copy { text: "Select " + root.title + " to show the average."; color: Palette.muted; }
+        if root.shown: Rectangle {
+            x: -4px; y: -4px; width: plot.width + 8px; height: plot.height + 8px; clip: true;
+            for p[i] in root.points: Rectangle {
+                property <length> xpos: root.pos(i) * plot.width + 4px;
+                property <length> ypos: root.ordinate(i) + 4px;
+                property <length> right: p.newer < 0 ? plot.width + 4px : root.pos(p.newer) * plot.width + 4px;
+                property <length> left: p.older < 0 ? 4px : root.pos(p.older) * plot.width + 4px;
+                // Software rendering ignores rectangle rotation. Clip each segment
+                // before rasterization so a deep zoom never creates a giant path.
+                if p.known > 0 && p.newer >= 0 && self.right >= 4px && self.xpos <= plot.width + 4px: Path {
+                    private property <length> left-edge: max(4px, parent.xpos);
+                    private property <length> right-edge: min(plot.width + 4px, parent.right);
+                    private property <float> slope: (root.ordinate(p.newer) - root.ordinate(i)) / max(0.001px, parent.right - parent.xpos);
+                    private property <length> from-y: parent.ypos + (self.left-edge - parent.xpos) * self.slope;
+                    private property <length> to-y: parent.ypos + (self.right-edge - parent.xpos) * self.slope;
+                    x: self.left-edge - 2px; y: min(self.from-y, self.to-y) - 2px;
+                    width: self.right-edge - self.left-edge + 4px; height: abs(self.to-y - self.from-y) + 4px;
+                    fit: preserve;
+                    stroke: Palette.accent; stroke-width: 2.5px;
+                    MoveTo { x: 2; y: (parent.from-y - parent.y) / 1px; }
+                    LineTo { x: parent.width / 1px - 2; y: (parent.to-y - parent.y) / 1px; }
+                }
+                if p.known > 0 && self.xpos >= 3px && self.xpos <= plot.width + 5px: Rectangle {
+                    x: parent.xpos - 3px; y: parent.ypos - 3px;
+                    width: 6px; height: 6px; border-radius: 3px; background: Palette.accent;
+                }
+                if p.known > 0: TouchArea {
+                    x: max(0px, p.older < 0 ? 0px : (parent.xpos + parent.left) / 2);
+                    width: max(0px, min(plot.width + 8px, p.newer < 0 ? plot.width + 8px : (parent.right + parent.xpos) / 2) - self.x);
+                    enabled: root.enabled;
+                    mouse-cursor: pointer;
+                    changed has-hover => {
+                        if self.has-hover { root.selected = i; }
+                        else if root.selected == i && !chart-keys.has-focus { root.selected = -1; }
+                    }
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down {
+                            root.origin = root.start;
+                            root.press-x = self.x + self.mouse-x;
+                            chart-keys.focus();
+                            root.selected = i;
+                        }
+                    }
+                    moved => {
+                        if self.pressed {
+                            root.start = clamp(root.origin - (self.mouse-x + self.x - root.press-x) / plot.width * root.span, 0, 1 - root.span);
+                        } else { root.selected = i; }
+                    }
+                    clicked => {
+                        if abs(self.mouse-x + self.x - root.press-x) < 4px { root.selection = i; root.choose(p.period); }
+                    }
+                    scroll-event(e) => {
+                        if e.delta-y == 0px || e.modifiers.control || e.modifiers.meta || root.duration <= 1 { return reject; }
+                        root.magnify(e.delta-y > 0px ? 0.8 : 1.25, clamp(root.pos(i), 0, 1));
+                        accept
+                    }
+                }
+            }
+        }
+        for p[i] in root.points: Copy {
+            private property <float> place: root.pos(i);
+            private property <float> gap: 1 / max(1, floor(plot.width / 154px));
+            private property <float> tick: round(self.place / self.gap) * self.gap;
+            private property <float> distance: abs(self.place - self.tick);
+            visible: p.known > 0 && self.place >= 0 && self.place <= 1 &&
+                (i == root.first || i == root.latest ||
+                 (self.place >= self.gap / 2 && self.place <= 1 - self.gap / 2
+                  && self.distance <= self.gap / 4
+                  && self.distance < abs(root.pos(max(0, p.older)) - self.tick)
+                  && self.distance <= abs(root.pos(max(0, p.newer)) - self.tick)));
+            x: clamp(self.place * plot.width - self.width / 2, -32px, plot.width - self.width + 30px);
+            width: 70px; y: plot.height + 12px; text: p.period; font-size: 13px;
+            color: Palette.muted; horizontal-alignment: center;
+        }
+        if root.details: Rectangle {
+            x: root.pos(root.selected) * plot.width; width: 1px; background: Palette.accent;
+            Rectangle {
+                y: root.ordinate(root.selected) - 5px; width: 10px; height: 10px;
+                background: Palette.accent; border-radius: 5px; border-color: Palette.panel; border-width: 1px;
+            }
+        }
+        if root.details: Panel {
+            background: Palette.hover; width: min(220px, plot.width); height: 62px;
+            x: clamp(root.pos(root.selected) * plot.width + (root.pos(root.selected) > 0.5 ? -self.width - 12px : 12px), 0px, plot.width - self.width);
+            y: clamp(root.ordinate(root.selected) - 31px, 0px, plot.height - self.height);
+            VerticalLayout {
+                padding: 10px;
+                Copy { text: root.points[root.selected].period + " UTC"; font-weight: 600; }
+                Copy { text: root.points[root.selected].average + "  ·  " + root.points[root.selected].known + " measured"; }
+            }
+        }
+    }
+    chart-keys := FocusScope {
+        enabled: root.enabled && root.shown;
+        accessible-role: slider;
+        accessible-label: root.title + " over time";
+        accessible-description: root.reading + ". Arrow keys inspect periods. Enter opens measured plays.";
+        changed has-focus => {
+            if self.has-focus { root.reveal(plot.y - 12px, plot.height + 60px); }
+            else { root.selected = -1; }
+        }
+        key-pressed(e) => {
+            if e.modifiers.control || e.modifiers.alt || e.modifiers.meta { return reject; }
+            if e.text == Key.Escape { root.selected = -1; return accept; }
+            if e.text == Key.LeftArrow || e.text == Key.DownArrow {
+                root.inspect(root.selected < 0 ? root.latest : root.points[root.selected].older); return accept;
+            }
+            if e.text == Key.RightArrow || e.text == Key.UpArrow {
+                root.inspect(root.selected < 0 ? root.first : root.points[root.selected].newer); return accept;
+            }
+            if e.text == Key.Home || e.text == Key.End {
+                root.inspect(e.text == Key.Home ? root.first : root.latest); return accept;
+            }
+            if e.text == Key.PageUp || e.text == Key.PageDown {
+                root.start = clamp(root.start + (e.text == Key.PageUp ? -0.5 : 0.5) * root.span, 0, 1 - root.span);
+                root.selected = -1; return accept;
+            }
+            if e.text == "+" || e.text == "=" || e.text == "-" || e.text == "0" {
+                root.magnify(e.text == "0" ? root.duration : e.text == "-" ? 2 : 0.5, root.details ? root.pos(root.selected) : 0.5);
+                return accept;
+            }
+            if e.text == Key.Return && root.details {
+                root.selection = root.selected;
+                root.choose(root.points[root.selected].period); return accept;
+            }
+            reject
+        }
+    }
+    Copy {
+        x: root.pad; width: root.width - 2 * root.pad;
+        y: plot.y + plot.height + 47px; color: Palette.muted; font-size: 13px;
+        text: "Scroll to zoom · Drag to pan · ← → to inspect";
+    }
+}
+
+component Figure inherits Copy {
+    min-width: 0px;
+    horizontal-stretch: 1;
+    horizontal-alignment: right;
+    vertical-alignment: center;
+    font-size: 13px;
+}
+
+export component Progression inherits Rectangle {
+    in property <[ProgressionPoint]> points;
+    in property <int> metric;
+    in property <bool> yearly;
+    in property <bool> enabled: true;
+    in-out property <length> content-y <=> scroll.content-y;
+    callback choose(string);
+    in-out property <int> page;
+    in-out property <int> selection: -1;
+    in-out property <float> start: 0;
+    in-out property <float> span: 1;
+    in-out property <bool> shown: true;
+    private property <int> offset: min(root.page, max(0, ceil(root.points.length / 18) - 1));
+    private property <int> count: max(0, min(18, root.points.length - root.offset * 18));
+    private property <bool> has-data: root.points.length > 0 && (root.points[0].known > 0 || root.points[0].older >= 0);
+    private property <bool> compact: scroll.visible-width < 630px;
+    min-height: 0px;
+    min-width: 0px;
+    preferred-width: 720px;
+    preferred-height: 540px;
+    vertical-stretch: 1;
+
+    function reveal(top: length, extent: length) {
+        if top + scroll.content-y < 0px || top + extent + scroll.content-y > scroll.visible-height {
+            scroll.content-y = clamp(top + scroll.content-y < 0px || extent >= scroll.visible-height
+                ? -top : scroll.visible-height - top - extent,
+                min(0px, scroll.visible-height - scroll.content-height), 0px);
+        }
+    }
+    function turn(target: int) {
+        root.page = target;
+        // The shared Pager restores button focus after dispatch. Reveal its
+        // new position once layout reflects the shorter or longer page.
+        settle.running = true;
+    }
+    settle := Timer {
+        interval: 1ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.reveal(paging.y - 6px, paging.height + 12px);
+        }
+    }
+
+    scroll := ScrollView {
+        horizontal-scrollbar-policy: always-off;
+        content-width: self.visible-width;
+        VerticalLayout {
+            padding: 2px; spacing: 16px;
+            alignment: LayoutAlignment.start;
+            @children
+            if root.points.length == 0: StateView {
+                title: root.enabled ? "No progress to show" : "Loading progression…";
+                kind: root.enabled ? empty : loading;
+                description: root.enabled ? "Try a different mode or clear your search filters." : "";
+            }
+            if root.has-data: Trend {
+                selection <=> root.selection;
+                start <=> root.start; span <=> root.span; shown <=> root.shown;
+                points: root.points; metric: root.metric; yearly: root.yearly;
+                enabled: root.enabled;
+                choose(label) => { root.choose(label); }
+                reveal(top, extent) => { root.reveal(self.y + top, extent); }
+            }
+            if root.points.length > 0 && !root.has-data: Note {
+                text: "No measured averages for this metric. Choose another average or review coverage below.";
+            }
+            periods := VerticalLayout {
+                visible: root.points.length > 0;
+                spacing: 4px;
+                HorizontalLayout {
+                    padding-left: 8px; padding-right: 8px; height: 38px; spacing: 6px;
+                    Figure { text: "Period · UTC"; width: 88px; horizontal-alignment: left; color: Palette.muted; }
+                    Figure { text: "Average"; color: Palette.muted; horizontal-stretch: 2; }
+                    Figure { text: "Known"; color: Palette.muted; }
+                    Figure { text: root.compact ? "Missing" : "Unavailable"; color: Palette.muted; }
+                }
+                for row in root.count: Rectangle {
+                    private property <ProgressionPoint> p: root.points[root.offset * 18 + row];
+                    height: 42px;
+                    Rectangle { y: 0px; height: 1px; background: Palette.border; }
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px; height: 42px; spacing: 6px;
+                        Action {
+                            width: 88px; size: small; label: p.period;
+                            accessible-label: "Open " + p.known + " measured plays in " + p.period;
+                            enabled: root.enabled && p.known > 0;
+                            clicked => { root.selection = -1; root.choose(p.period); }
+                            changed focused => { if self.focused { root.reveal(periods.y + 42px + row * 46px, 48px); } }
+                        }
+                        Figure { text: p.average; horizontal-stretch: 2; }
+                        Figure { text: p.known; }
+                        Figure { text: p.missing; }
+                    }
+                }
+            }
+            paging := Rectangle {
+                height: root.points.length > 0 ? 34px : 0px;
+                if root.points.length > 0: Pager {
+                    size: 18; total: root.points.length; page: root.offset; noun: "periods";
+                    enabled: root.enabled;
+                    step(delta) => { root.turn(root.offset + delta); }
+                    jump(target) => { root.turn(target); }
+                }
+            }
+            if root.points.length > 0: Panel {
+                height: coverage.preferred-height;
+                coverage := VerticalLayout {
+                    padding: root.compact ? 12px : 20px;
+                    Heading { text: root.yearly ? "Yearly progress" : "Monthly progress"; height: 32px; }
+                    Note { text: "All matching plays per UTC period, including those with missing estimates."; }
+                    if !root.compact: HorizontalLayout {
+                        spacing: 8px; height: 36px;
+                        for caption in ["Period", "Plays", "Full combos", "Mean accuracy", "Known accuracy", "Best PP", "Known PP"]: Figure {
+                            text: caption; color: Palette.muted; wrap: word-wrap;
+                            horizontal-alignment: caption == "Period" ? left : right;
+                        }
+                    }
+                    for row in root.count: Rectangle {
+                        private property <ProgressionPoint> p: root.points[root.offset * 18 + row];
+                        visible: p.plays > 0;
+                        height: p.plays == 0 ? 0px : root.compact ? 84px : 46px;
+                        Rectangle { y: 0px; height: 1px; background: Palette.border; }
+                        if p.plays > 0 && !root.compact: HorizontalLayout {
+                            spacing: 8px;
+                            for value[i] in [p.period, "\{p.plays}", "\{p.fc}", p.mean-accuracy, "\{p.known-accuracy}", p.best-pp, "\{p.known-pp}"]: Figure {
+                                text: value; horizontal-alignment: i == 0 ? left : right;
+                            }
+                        }
+                        if p.plays > 0 && root.compact: VerticalLayout {
+                            padding-top: 6px; spacing: 2px;
+                            HorizontalLayout {
+                                Copy { text: p.period; font-weight: 600; }
+                                Figure { text: p.plays + " plays  ·  " + p.fc + " full combos"; }
+                            }
+                            Copy { text: "Mean accuracy   " + p.mean-accuracy + "   ·   " + p.known-accuracy + " known"; color: Palette.muted; }
+                            Copy { text: "Best PP   " + p.best-pp + "   ·   " + p.known-pp + " known"; color: Palette.muted; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

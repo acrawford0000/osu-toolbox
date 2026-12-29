@@ -17,14 +17,14 @@ import { BeatmapExplorerView, BeatmapExplorerState } from "../../modules/beatmap
 export { BeatmapExplorerState }
 import { ScoreDownloaderView, ScoreDownloaderState } from "../../modules/score-downloader/native/view.slint";
 export { ScoreDownloaderState }
-import { ReplayManagerView, ReplayManagerState } from "../../modules/replay-manager/native/view.slint";
-export { ReplayManagerState }
+import { ReplayManagerView, ReplayManagerState, RecordingCard } from "../../modules/replay-manager/native/view.slint";
+export { ReplayManagerState, RecordingCard }
 import { SkinStudioView, SkinStudioState } from "../../modules/skin-studio/native/view.slint";
 export { SkinStudioState }
 import { MedalBrowserView, MedalBrowserState } from "../../modules/medal-browser/native/view.slint";
 export { MedalBrowserState }
-import { ScoreExplorerView, ScoreExplorerState, ScoreExplorerRow } from "../../modules/score-explorer/native/view.slint";
-export { ScoreExplorerState, ScoreExplorerRow }
+import { ScoreExplorerView, ScoreExplorerState, ScoreExplorerRow, ProgressionPoint, MapLabel } from "../../modules/score-explorer/native/view.slint";
+export { ScoreExplorerState, ScoreExplorerRow, ProgressionPoint, MapLabel }
 import { MapsetVerifierView, MapsetVerifierState } from "../../modules/mapset-verifier/native/view.slint";
 export { MapsetVerifierState }
 import { TournamentClientView, TournamentClientState, TournamentBoard } from "../../modules/tournament-client/native/view.slint";
@@ -34,6 +34,7 @@ export { ChartState }
 import { BeatmapAuditorView, BeatmapAuditorState } from "../../modules/beatmap-auditor/native/view.slint";
 export { BeatmapAuditorState }
 import { Viewer, Player, LinkedViewer } from "../../modules/replay-viewer/native/view.slint";
+import { NavigationHeader, NavigationMetrics, NavigationRail } from "../../packages/ui/native/navigation.slint";
 import { Rail } from "../desktop/toolbox/native/rail.slint";
 import { Options, ViewerOptions } from "../../modules/replay-viewer/native/options.slint";
 import { Roster, RosterState } from "../../modules/replay-viewer/native/roster.slint";
@@ -58,7 +59,9 @@ export component Toolbox inherits Window {
     preferred-width: 1280px; preferred-height: 800px;
     min-width: 480px; min-height: 420px;
     default-font-family: "Inter"; background: Palette.bg;
-    private property <bool> wide: self.width >= 1200px;
+    private property <bool> wide: self.width >= NavigationMetrics.desktop-width;
+    private property <bool> show-navigation: !root.launcher && !Player.matched-surface
+        && !(root.route == "replay-viewer" && root.viewer-section == "viewer" && !root.settings-open && Player.immersive);
     forward-focus: home;
     in-out property <string> viewer-section: "viewer";
     changed viewer-section => { Player.playing = false; StudioState.playing = false; if self.viewer-section == "viewer" && root.route == "replay-viewer" { viewer.focus(); } }
@@ -86,7 +89,8 @@ export component Toolbox inherits Window {
         else if root.launcher { home.focus(); }
         else if root.route == "" { layouts.focus(); }
         else if root.route == "lyric-storyboard" { editor.focus(); }
-        else if root.route == "replay-viewer" { viewer.focus(); }
+        else if root.route == "replay-viewer" && root.viewer-section == "viewer" { viewer.focus(); }
+        else if !root.wide && root.show-navigation && !root.drawer { header.focus(); }
     }
     changed settings-open => {
         if self.settings-open { StudioState.playing = false; Draft.playing = false; Player.playing = false; settings.focus(); }
@@ -106,17 +110,24 @@ export component Toolbox inherits Window {
         x: 0; y: 0; height: root.bar-height; width: parent.width; background: Palette.sidebar;
         HorizontalLayout {
             padding-top: 9px; padding-bottom: 9px; padding-left: root.wide ? 24px : 10px; padding-right: root.wide ? 24px : 10px;
-            spacing: 10px;
+            spacing: root.width < 600px ? 6px : 10px;
             if root.width > 640px: Image { width: 34px; height: 34px; source: @image-url("../../packages/ui/src/mark.svg"); }
-            Heading { font-size: 18px; font-weight: 600; text: "osu! Toolbox"; vertical-alignment: center; }
+            Heading { min-width: 118px; font-size: 18px; font-weight: 600; text: "osu! Toolbox"; vertical-alignment: center; }
             if root.width > 740px: Rectangle { width: 1px; height: 32px; background: Palette.border; }
             if root.width > 740px: Copy { text: "Tools"; color: Palette.accent; font-weight: 600; vertical-alignment: center; }
             Rectangle { horizontal-stretch: 1; }
             if root.dock-header: MusicBar { horizontal: true; width: 448px; }
             if !root.dock-header && !MusicState.floating: Action { label: "Audio"; clicked => { MusicState.floating = true; } }
             if root.width >= 600px: Action { label: "About"; clicked => { root.about = true; } }
-            Action { label: "Global Settings"; clicked => { root.settings-open = true; } }
-            ThemePicker { compact: root.width < 640px; }
+            Action {
+                label: root.width < 540px ? "Settings" : "Global Settings";
+                accessible-label: "Global Settings";
+                clicked => { root.settings-open = true; }
+            }
+            ThemePicker {
+                compact: root.width < 700px || (root.dock-header && !root.wide);
+                min-width: self.compact ? 136px : 192px;
+            }
         }
     }
     private property <bool> music-expanded: MusicState.expanded;
@@ -125,23 +136,56 @@ export component Toolbox inherits Window {
     private property <bool> floating-audio: MusicState.floating;
     changed floating-audio => {
         if self.floating-audio { root.drawer = false; }
-        else if !root.wide && !root.launcher && !root.drawer {
+        else if !root.wide && root.show-navigation && !root.drawer {
             MusicState.focus-placement = false;
-            menu-button.focus();
+            header.focus();
         }
     }
-    changed wide => { root.drawer = false; }
-    changed drawer => { if !self.drawer && !root.wide && !MusicState.floating { menu-button.focus(); } }
-    header := Rectangle {
-        visible: !root.launcher && !root.wide;
-        x: 0; y: 0; width: parent.width; height: 60px; background: Palette.sidebar;
-        HorizontalLayout {
-            padding: 12px; spacing: 10px;
-            menu-button := Action { label: "Menu"; clicked => { root.drawer = true; } }
-            Heading { text: root.app-title; font-size: 16px; horizontal-stretch: 1; vertical-alignment: center; }
-            Action { label: root.settings-open ? "Back" : "Settings"; clicked => { root.settings-open = !root.settings-open; } }
-            ThemePicker { compact: true; }
+    changed wide => {
+        if root.drawer { root.drawer = false; root.focus-page(); }
+    }
+    changed show-navigation => { if !root.show-navigation { root.drawer = false; } }
+    // Cancel returns to the trigger. A successful command keeps destination focus.
+    function dismiss-menu() {
+        root.drawer = false;
+        if !root.wide && root.show-navigation { header.focus(); }
+    }
+    function navigate(key: string) {
+        if (Draft.busy || Draft.confirm) && (key == "home" || key == "return") { return; }
+        root.drawer = false;
+        if key == "audio" {
+            MusicState.focus-placement = true;
+            MusicState.floating = true;
+            return;
         }
+        if key == "settings" {
+            root.settings-open = !root.settings-open;
+            root.focus-page();
+            return;
+        }
+        if key == "about" { root.about = true; return; }
+        root.settings-open = false;
+        if key == "home" || key == "return" {
+            Draft.playing = false;
+            Player.playing = false;
+            root.route = key == "home" ? "" : root.return-route;
+            root.return-route = "";
+            root.focus-page();
+        } else {
+            root.viewer-section = key == "app" ? "viewer" : key;
+            root.focus-page();
+        }
+    }
+    header := NavigationHeader {
+        visible: root.show-navigation && !root.wide;
+        x: 0; y: 0; width: parent.width;
+        title: root.app-title;
+        show-home: !root.standalone && (root.route != "" || root.settings-open);
+        home-enabled: !Draft.busy && !Draft.confirm;
+        settings-open: root.settings-open;
+        open-menu => { root.drawer = true; }
+        go-home => { root.navigate("home"); }
+        toggle-settings => { root.navigate("settings"); }
     }
     layouts := Layouts {
         visible: !root.settings-open && root.route == "" && Preferences.layout != 0;
@@ -155,8 +199,8 @@ export component Toolbox inherits Window {
     }
     editor := Editor {
         visible: !root.settings-open && root.route == "lyric-storyboard";
-        x: root.wide ? 256px : 12px;
-        y: root.wide ? 24px : 72px;
+        x: root.wide ? NavigationMetrics.rail-width + 24px : 12px;
+        y: root.wide ? 24px : NavigationMetrics.header-height + 12px;
         width: parent.width - self.x - (root.wide ? 24px : 12px);
         height: parent.height - self.y - 12px;
     }
@@ -236,34 +280,23 @@ export component Toolbox inherits Window {
         x: editor.x; y: editor.y; width: editor.width; height: editor.height;
     }
     if MusicState.floating: MusicBar { floating: true; width: parent.width; height: parent.height; }
-    if root.drawer && !root.wide: Rectangle {
-        background: #0009;
-        TouchArea { clicked => { root.drawer = false; } }
-        FocusScope {
-            init => { self.focus(); }
-            key-pressed(event) => { if event.text == Key.Escape { root.drawer = false; return accept; } reject }
-            Action { x: 244px; y: 12px; label: "Close menu"; clicked => { root.drawer = false; } }
-        }
-    }
-    if !root.launcher && (root.wide || root.drawer): FocusScope {
-        x: 0; y: 0; width: 232px; height: parent.height;
-        key-pressed(event) => { if root.drawer && event.text == Key.Escape { root.drawer = false; return accept; } reject }
+    if root.show-navigation && (root.wide || root.drawer): NavigationRail {
+        x: 0; y: 0;
+        width: root.wide ? NavigationMetrics.rail-width : parent.width;
+        height: parent.height;
+        compact: !root.wide;
+        dismiss => { root.dismiss-menu(); }
         Rail {
-        x: 0; y: 0; width: 232px; height: parent.height;
-        route: root.route; standalone: root.standalone; return-route: root.return-route; settings-open: root.settings-open; viewer-section: root.viewer-section;
-        navigate(key) => {
-            if Draft.busy && (key == "home" || key == "return") { return; }
-            root.drawer = false;
-            if key == "audio" { MusicState.focus-placement = true; MusicState.floating = true; return; }
-            if key == "settings" { root.settings-open = !root.settings-open; }
-            else if key == "about" { root.about = true; }
-            else {
-                root.settings-open = false;
-                if key == "home" || key == "return" { Draft.playing = false; Player.playing = false; root.route = key == "home" ? "" : root.return-route; root.return-route = ""; root.focus-page(); }
-                else { root.viewer-section = key == "app" ? "viewer" : key; }
-            }
+            x: 0; y: 0;
+            width: root.wide ? NavigationMetrics.rail-width : NavigationMetrics.drawer-width;
+            height: parent.height;
+            route: root.route;
+            standalone: root.standalone;
+            return-route: root.return-route;
+            settings-open: root.settings-open;
+            viewer-section: root.viewer-section;
+            navigate(key) => { root.navigate(key); }
         }
-    }
     }
     if Draft.confirm: Rectangle {
         background: #0009;

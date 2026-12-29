@@ -1,0 +1,41 @@
+import { SearchField } from "search-field.slint";
+
+// Keep filter identity, query scheduling and the choice of controls in the
+// caller. Filters follow the query in both visual and keyboard order.
+export component LibrarySearch inherits Rectangle {
+    in property <string> label;
+    in property <string> placeholder-text;
+    in property <bool> enabled: true;
+    in property <bool> read-only;
+    in-out property <string> text <=> query.text;
+    callback edited(string);
+    callback accepted(string);
+    callback cleared();
+    forward-focus: query;
+    in property <bool> stack;
+    in property <length> controls-width: filters.preferred-width;
+    preferred-width: 480px;
+    min-width: 0px;
+    public function shortcut(e: KeyEvent) -> bool { return query.shortcut(e); }
+
+    query := SearchField {
+        x: 0px; y: 0px;
+        width: root.stack ? root.width : max(0px, root.width - filters.width - 8px);
+        height: root.stack ? (root.height - 8px) / 2 : root.height;
+        label: root.label;
+        placeholder-text: root.placeholder-text;
+        enabled: root.enabled;
+        read-only: root.read-only;
+        edited(value) => { root.edited(value); }
+        accepted(value) => { root.accepted(value); }
+        cleared => { root.cleared(); }
+    }
+    filters := HorizontalLayout {
+        x: root.stack ? 0px : root.width - self.width;
+        y: root.stack ? query.height + 8px : 0px;
+        width: root.stack ? root.width : min(root.controls-width, max(0px, root.width - 120px));
+        height: query.height;
+        spacing: 8px;
+        @children
+    }
+}

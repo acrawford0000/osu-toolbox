@@ -2,7 +2,10 @@
 //! JSON.stringify(sample(), null, 2) and a trailing newline.
 #![forbid(unsafe_code)]
 
+mod atlas;
 mod export;
+mod history;
+mod map;
 mod nearby;
 pub(crate) use nearby::connect_nearby;
 mod reports;
@@ -70,8 +73,13 @@ struct Play {
     n300: u32,
     n100: u32,
     n50: u32,
+    #[serde(default)]
     n_geki: u32,
+    #[serde(default)]
     n_katu: u32,
+    #[serde(skip)]
+    preview: bool,
+    replay_hash: Option<String>,
     misses: u32,
     combo: u32,
     max_combo: Option<u32>,
@@ -141,14 +149,14 @@ impl Play {
             3 => self.ss,
             4 => self.misses == 0 && !self.fc,
             5 => {
-                if self.id.starts_with("sample-") {
+                if self.preview || self.id.starts_with("sample-") {
                     self.pp.is_none()
                 } else {
                     self.misses > 0
                 }
             }
             6 => {
-                if self.id.starts_with("sample-") {
+                if self.preview || self.id.starts_with("sample-") {
                     self.misses > 0
                 } else {
                     self.pp.is_none()
@@ -208,9 +216,6 @@ impl Play {
     }
 
     fn performance(&self) -> String {
-        if !self.id.starts_with("sample-") && self.pp.is_none() {
-            return self.raw_score.to_string();
-        }
         self.pp
             .map_or_else(|| "— pp".into(), |v| format!("{v:.1} pp"))
     }
@@ -275,19 +280,27 @@ impl Play {
             play_id: self.id.as_str().into(),
             pinned: false,
             difference: "".into(),
-            gain: self.gain().map_or_else(String::new, |gain| format!("{gain:+.1} pp if FC")).into(),
-            cover: self.id.strip_prefix("sample-").and_then(|s|s.parse::<i32>().ok()).map_or(-1,|i|i%8),
+            gain: self.gain().map_or_else(String::new, |gain| format!("{gain:+.1}")).into(),
+            played: chrono::NaiveDate::parse_from_str(self.date.get(..10).unwrap_or_default(),"%Y-%m-%d").map(|d|d.format("%-d %b %Y").to_string()).unwrap_or_default().into(),
+            replay: if self.preview {"No replay"} else if self.replay_hash.as_ref().is_some_and(|v| !v.is_empty()) {"Unverified"} else {"Not checked"}.into(),
+            cover: if self.preview {
+                match i32::from_str_radix(&self.map_hash,16).unwrap_or_default(){
+                    i @ 1..=8 => i-1,
+                    i @ 10..=74 => (i-10+3)%8,
+                    _=>-1,
+                }
+            } else {-1},
             song: self.title.as_str().into(),
             artist: self.artist.as_str().into(),
             difficulty: self.difficulty.as_str().into(),
             mods: self.mods().into(),
-            rating: self.stars.map_or_else(||"—".to_owned(),|v|format!("★ {v:.2}")).into(),
+            rating: self.stars.map_or_else(||"—".to_owned(),|v|format!("{v:.2}")).into(),
             accuracy: acc.as_str().into(),
             breakdown: format!("{} / {} / {} / {grade}", self.n300,self.n100,self.n50).into(),
-            combo: format!("{} / {max}× combo",self.combo).into(),
-            estimate: self.fc_pp.map_or_else(String::new,|v|format!("{v:.1} pp if FC")).into(),
+            combo: format!("{} / {max}×",self.combo).into(),
+            estimate: self.fc_pp.map_or_else(String::new,|v|format!("{v:.1}")).into(),
             title: title.into(), subtitle: subtitle.into(),
-            meta: format!("{}  ·  {}  ·  {}", self.player, self.clients(), &self.date[..10]).into(),
+            meta: format!("{}  ·  {}", self.player, self.clients()).into(),
             performance: self.performance().into(),
             stats: format!("{acc}   ·   {}×   ·   {grade}",self.combo).into(),
             details: format!("{info}{base}\n{} UTC   ·   Score {}   ·   Combo {} / {max}\n300: {}    100: {}    50: {}    Geki: {}    Katu: {}    Miss: {}",
@@ -299,6 +312,18 @@ impl Play {
 
 type History = Vec<Arc<Play>>;
 
+fn preview() -> serde_json::Result<History> {
+    let plays: Vec<Play> = serde_json::from_str(include_str!("preview.json"))?;
+    Ok(plays
+        .into_iter()
+        .map(|mut p| {
+            p.preview = true;
+            p.indexed()
+        })
+        .collect())
+}
+
+#[cfg(test)]
 fn sample() -> serde_json::Result<History> {
     let plays: Vec<Play> = serde_json::from_str(include_str!("sample.json"))?;
     Ok(plays.into_iter().map(Play::indexed).collect())
@@ -322,7 +347,11 @@ fn read_scores(path: &Path) -> Result<Snapshot, Box<dyn std::error::Error>> {
     Ok(serde_json::from_slice(&snapshot)?)
 }
 
-fn merge(history: &mut History, snapshot: Snapshot) -> Result<usize, &'static str> {
+fn merge(
+    history: &mut History,
+    snapshot: Snapshot,
+    cancel: &AtomicBool,
+) -> Result<usize, &'static str> {
     if snapshot.scores.is_empty() {
         return Err("No saved scores found. Try another score source.");
     }
@@ -336,6 +365,9 @@ fn merge(history: &mut History, snapshot: Snapshot) -> Result<usize, &'static st
     let mut bytes: usize = history.iter().map(|p| p.search.len()).sum();
     let mut added = Vec::new();
     for p in snapshot.scores {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled. Previous scores are unchanged.");
+        }
         if p.player.len() > 512 {
             return Err("A player name exceeds the supported length.");
         }
@@ -367,6 +399,9 @@ fn merge(history: &mut History, snapshot: Snapshot) -> Result<usize, &'static st
             added.push(p);
         }
     }
+    if cancel.load(Ordering::Acquire) {
+        return Err("Cancelled. Previous scores are unchanged.");
+    }
     let count = added.len();
     for (i, p) in updated {
         history[i] = p;
@@ -382,6 +417,7 @@ struct Query {
     query: String,
     mode: i32,
     source: i32,
+    sample_player: Option<String>,
     outcome: i32,
     client: i32,
     order: i32,
@@ -392,6 +428,8 @@ struct Query {
 }
 
 struct Page {
+    library_total: i32,
+    coverage: String,
     periods: Vec<reports::Period>,
     pins: HashSet<String>,
     total: i32,
@@ -422,12 +460,20 @@ impl Query {
                 .to_lowercase(),
             mode: state.get_mode(),
             source: state.get_source(),
+            sample_player: if !state.get_imported() && state.get_sample_player() > 0 {
+                state
+                    .get_sample_players()
+                    .row_data(state.get_sample_player() as usize)
+                    .map(|name| name.to_string())
+            } else {
+                None
+            },
             outcome: state.get_outcome(),
             client: state.get_client(),
             order: state.get_order(),
             reverse: state.get_reverse(),
             page: state.get_page(),
-            size: if state.get_view() >= 2 {
+            size: if matches!(state.get_view(), 2 | 3) {
                 state.get_retry_size().clamp(10, 50)
             } else {
                 state.get_size().clamp(1, 96)
@@ -443,7 +489,7 @@ impl Query {
             };
             Some(name)
         } else {
-            None
+            self.sample_player.as_ref()
         };
         let source = if self.imported {
             self.client
@@ -462,8 +508,17 @@ impl Query {
             self.reports.drill(&mut matches);
         }
         if self.reports.view == 2 {
-            self.reports
-                .retries(plays, &mut matches, chrono::Utc::now().timestamp_millis());
+            // Keep the released sample's ranking stable as the real calendar advances.
+            let now = if self.imported {
+                chrono::Utc::now().timestamp_millis()
+            } else {
+                use chrono::TimeZone;
+                chrono::Utc
+                    .with_ymd_and_hms(2026, 10, 19, 0, 0, 0)
+                    .single()
+                    .map_or(0, |day| day.timestamp_millis())
+            };
+            self.reports.retries(plays, &mut matches, now);
             return matches;
         }
         if self.reports.view == 3 {
@@ -534,7 +589,23 @@ impl Query {
         let rows = visible
             .map(|p| (Arc::clone(p), groups[&p.key()].join("\n")))
             .collect();
+        let maps = matches
+            .iter()
+            .map(|p| (p.map_hash.as_str(), p.mode))
+            .collect::<HashSet<_>>()
+            .len();
+        let fcs = matches.iter().filter(|p| p.fc).count();
+        let years = matches
+            .iter()
+            .filter_map(|p| p.date.get(..4))
+            .collect::<HashSet<_>>()
+            .len();
         Page {
+            library_total: plays.len() as i32,
+            coverage: format!(
+                "{maps} maps · {fcs} FCs · {years} {}",
+                if years == 1 { "year" } else { "years" }
+            ),
             periods,
             pins: self.reports.pins.clone(),
             total: matches.len() as i32,
@@ -593,6 +664,9 @@ fn difference(play: &Play, other: &Play) -> String {
 }
 
 enum Job {
+    Map(Box<map::Request>),
+    DropMap,
+    Detail(i32, Query),
     Nearby(nearby::Request),
     Searches(searches::Edit),
     Attempts(Attempts),
@@ -604,15 +678,37 @@ enum Job {
 fn worker(ui: slint::Weak<Toolbox>, rx: mpsc::Receiver<Job>, revision: Arc<AtomicUsize>) {
     let mut history = Vec::new();
     let mut players = Vec::new();
+    let mut scene = None;
     for job in rx {
         match job {
+            Job::Map(request) => request.run(&ui, &history, &players, &mut scene, &revision),
+            Job::DropMap => scene = None,
+            Job::Detail(ticket, query) => {
+                let rank = query.page;
+                let play = query
+                    .all(&history, &players)
+                    .get(rank as usize)
+                    .map(|p| Arc::clone(p));
+                if ui
+                    .upgrade_in_event_loop(move |ui| {
+                        let state = ui.global::<ScoreExplorerState>();
+                        if state.get_detail_ticket() != ticket || !state.get_details_open() {
+                            return;
+                        }
+                        show_adjacent(&state, rank, play.as_deref());
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
             Job::Nearby(request) => request.run(&ui, &history),
             Job::Searches(edit) => edit.run(&ui),
             Job::Attempts(request) => {
                 let (total, rows) = if request.imported {
                     request.find(&history)
                 } else {
-                    sample()
+                    preview()
                         .map(|plays| request.find(&plays))
                         .unwrap_or_default()
                 };
@@ -655,15 +751,14 @@ fn worker(ui: slint::Weak<Toolbox>, rx: mpsc::Receiver<Job>, revision: Arc<Atomi
                     }
                 })
                 .and_then(|(snapshot, issues)| {
-                    merge(&mut history, snapshot).map(|new| (new, issues))
+                    merge(&mut history, snapshot, &cancel).map(|new| (new, issues))
                 });
                 let count = history.len() as i32;
                 let choices = if result.is_ok() {
+                    scene = None;
                     players = history.iter().map(|p| p.player.clone()).collect();
                     players.sort();
                     players.dedup();
-                    // Very large rosters remain searchable through the text field.
-                    players.truncate(1000);
                     players.clone()
                 } else {
                     Vec::new()
@@ -685,6 +780,7 @@ fn worker(ui: slint::Weak<Toolbox>, rx: mpsc::Receiver<Job>, revision: Arc<Atomi
                                 let old = state.get_source();
                                 let player = state.get_players().row_data(old as usize);
                                 let position = player.and_then(|name| labels.iter().skip(1).position(|v| *v == name));
+                                state.invoke_clear_history();
                                 state.set_players(ModelRc::new(VecModel::from(labels)));
                                 state.set_notice(
                                     format!("{new} new · {count} imported this session").into(),
@@ -752,35 +848,133 @@ fn worker(ui: slint::Weak<Toolbox>, rx: mpsc::Receiver<Job>, revision: Arc<Atomi
 
 fn display(ui: &Toolbox, result: Page) {
     let state = ui.global::<ScoreExplorerState>();
+    if result.rows.iter().any(|(play, _)| play.preview) {
+        crate::artwork::load_samples(
+            ui,
+            [
+                include_bytes!("../src/art/0.svg"),
+                include_bytes!("../src/art/1.svg"),
+                include_bytes!("../src/art/2.svg"),
+                include_bytes!("../src/art/3.svg"),
+                include_bytes!("../src/art/4.svg"),
+                include_bytes!("../src/art/5.svg"),
+                include_bytes!("../src/art/6.svg"),
+                include_bytes!("../src/art/7.svg"),
+            ],
+            |ui| ui.global::<ScoreExplorerState>().get_sample_covers(),
+            |ui, images| ui.global::<ScoreExplorerState>().set_sample_covers(images),
+        );
+    }
+    state.set_library_total(result.library_total);
+    state.set_coverage(result.coverage.into());
+    let keys: Vec<slint::SharedString> = result
+        .rows
+        .iter()
+        .map(|(p, _)| {
+            if p.preview {
+                Default::default()
+            } else {
+                p.map_hash.as_str().into()
+            }
+        })
+        .collect();
+    state.invoke_artwork(ModelRc::new(VecModel::from(keys)), false);
     let rows: Vec<_> = result
         .rows
         .into_iter()
         .map(|(p, attempts)| {
             let mut row = p.row(attempts);
+            if (state.get_imported() && state.get_source() > 0)
+                || (!state.get_imported() && state.get_sample_player() > 0)
+            {
+                row.meta = format!("{} · {}", p.clients(), p.mode()).into();
+            }
             row.pinned = result.pins.contains(&p.id);
             row
         })
         .collect();
-    let labels: Vec<slint::SharedString> = result
+    let points: Vec<_> = result
         .periods
-        .iter()
-        .map(|p| p.label.as_str().into())
+        .into_iter()
+        .map(|p| crate::bindings::ProgressionPoint {
+            period: p.label.into(),
+            date: chrono::NaiveDate::from_num_days_from_ce_opt(p.day)
+                .map(|d| d.format("%b %-d, %Y").to_string())
+                .unwrap_or_default()
+                .into(),
+            day: p.day,
+            average: p.average.into(),
+            value: p.value,
+            known: p.known,
+            missing: p.missing,
+            plays: p.plays,
+            fc: p.fc,
+            mean_accuracy: p.mean_accuracy.into(),
+            known_accuracy: p.known_accuracy,
+            best_pp: p.best_pp.into(),
+            known_pp: p.known_pp,
+            older: p.older,
+            newer: p.newer,
+            floor: p.floor,
+            step: p.step,
+        })
         .collect();
-    let summaries: Vec<slint::SharedString> = result
-        .periods
-        .iter()
-        .map(|p| p.summary.as_str().into())
-        .collect();
-    let fractions: Vec<f32> = result.periods.iter().map(|p| p.fraction).collect();
-    state.set_summaries(ModelRc::new(VecModel::from(summaries)));
-    state.set_fractions(ModelRc::new(VecModel::from(fractions)));
-    state.set_periods(ModelRc::new(VecModel::from(labels)));
+    state.set_points(ModelRc::new(VecModel::from(points)));
     state.set_searching(false);
     state.set_rows(ModelRc::new(VecModel::from(rows)));
     state.set_total(result.total);
     state.set_page(result.page);
     state.set_pages(result.pages);
+    if state.get_restoring() {
+        state.set_restoring(false);
+        state.set_restored(state.get_restored().wrapping_add(1));
+    }
     state.set_loaded(true);
+}
+
+// Keep the original row numbers. Both the score query and saved searches resolve
+// the selected player against the unfiltered roster, including row zero.
+fn matching_players(
+    players: ModelRc<slint::SharedString>,
+    query: slint::SharedString,
+) -> ModelRc<i32> {
+    let query = query.trim();
+    if query.is_empty() {
+        return ModelRc::new(players.row_count());
+    }
+    if query.len() > 512 {
+        return ModelRc::default();
+    }
+    let query = query.to_lowercase();
+    let words: Vec<_> = query.split_whitespace().collect();
+    let indices: Vec<_> = players
+        .iter()
+        .enumerate()
+        .filter_map(|(index, player)| {
+            let name = player.to_lowercase();
+            words
+                .iter()
+                .all(|word| name.contains(*word))
+                .then_some(index as i32)
+        })
+        .collect();
+    ModelRc::new(VecModel::from(indices))
+}
+
+fn show_adjacent(state: &ScoreExplorerState<'_>, rank: i32, play: Option<&Play>) {
+    state.set_detail_pending(false);
+    if let Some(play) = play {
+        let mut row = play.row(String::new());
+        row.pinned = state.get_pins().iter().any(|id| id == row.play_id);
+        state.set_detail_rank(rank);
+        state.set_inspected(row.play_id.clone());
+        state.set_detail_row(row);
+        state.set_attempt_page(0);
+        state.set_any_mods(false);
+        state.invoke_compare();
+    } else {
+        state.set_detail_error("Could not open that play.".into());
+    }
 }
 
 pub(crate) fn connect(ui: &Toolbox) {
@@ -789,6 +983,29 @@ pub(crate) fn connect(ui: &Toolbox) {
     let background = Arc::clone(&revision);
     let weak = ui.as_weak();
     let state = ui.global::<ScoreExplorerState>();
+    state.on_matching_players(matching_players);
+    state.on_artwork(crate::artwork::loader(
+        ui,
+        (384, 216),
+        |ui| ui.global::<ScoreExplorerState>().get_covers(),
+        |ui, m| ui.global::<ScoreExplorerState>().set_covers(m),
+    ));
+    let samples = std::cell::OnceCell::new();
+    if let Ok(rows) = samples.get_or_init(preview) {
+        let mut labels = vec![slint::SharedString::from("All players")];
+        let players = rows
+            .iter()
+            .map(|p| p.player.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        labels.extend(players.into_iter().map(slint::SharedString::from));
+        state.set_default_sample_player(
+            labels
+                .iter()
+                .position(|label| label.as_str() == "Nori")
+                .unwrap_or_default() as i32,
+        );
+        state.set_sample_players(ModelRc::new(VecModel::from(labels)));
+    }
     if std::thread::Builder::new()
         .name("score-explorer".into())
         .spawn(move || worker(weak, rx, background))
@@ -798,6 +1015,8 @@ pub(crate) fn connect(ui: &Toolbox) {
         return;
     }
     let weak = ui.as_weak();
+    map::connect(ui, tx.clone(), revision.clone());
+    history::connect(ui);
     searches::connect(ui, tx.clone());
     nearby::connect(ui, tx.clone());
     let cancel = Arc::new(AtomicBool::new(false));
@@ -805,6 +1024,34 @@ pub(crate) fn connect(ui: &Toolbox) {
     state.on_cancel_scan(move || signal.store(true, Ordering::Relaxed));
     let folders = tx.clone();
     let signal = Arc::clone(&cancel);
+    let shared_ui = ui.as_weak();
+    let shared_tx = tx.clone();
+    let shared_cancel = cancel.clone();
+    state.on_shared_history(move || {
+        let Some(ui) = shared_ui.upgrade() else {
+            return;
+        };
+        let s = ui.global::<ScoreExplorerState>();
+        if s.get_busy() {
+            return;
+        }
+        let Some(base) = crate::data_root() else {
+            s.set_error("Storage unavailable.".into());
+            return;
+        };
+        shared_cancel.store(false, Ordering::Relaxed);
+        if shared_tx
+            .try_send(Job::Import(Source::Shared(base), shared_cancel.clone()))
+            .is_err()
+        {
+            s.set_error("Score worker busy. Try again.".into());
+            return;
+        }
+        s.set_error("".into());
+        s.set_progress("Opening imported scores…".into());
+        s.set_scanning(true);
+        s.set_busy(true);
+    });
     state.on_scan_folders(move |approved| {
         let Some(ui) = weak.upgrade() else { return };
         let state = ui.global::<ScoreExplorerState>();
@@ -938,11 +1185,64 @@ pub(crate) fn connect(ui: &Toolbox) {
         state.invoke_refresh(0);
     });
     let weak = ui.as_weak();
-    let samples = std::cell::OnceCell::new();
+    let detail_jobs = tx.clone();
+    let detail_ui = ui.as_weak();
+    state.on_adjacent(move |delta| {
+        let Some(ui) = detail_ui.upgrade() else {
+            return;
+        };
+        let state = ui.global::<ScoreExplorerState>();
+        let rank = state.get_detail_rank().saturating_add(delta);
+        if !state.get_details_open()
+            || state.get_detail_rank() < 0
+            || state.get_detail_pending()
+            || !(0..state.get_total()).contains(&rank)
+        {
+            return;
+        }
+        state.set_detail_error(Default::default());
+        let ticket = state.get_detail_ticket().wrapping_add(1);
+        state.set_detail_ticket(ticket);
+        let mut q = Query::current(&ui);
+        // Fetch the adjacent rank independently. Keep the grid, artwork,
+        // scroll offset and opener intact even when crossing a page boundary.
+        q.page = rank;
+        q.size = 1;
+        if q.imported {
+            state.set_detail_pending(true);
+            if detail_jobs.try_send(Job::Detail(ticket, q)).is_err() {
+                show_adjacent(&state, rank, None);
+            }
+        } else {
+            let rows = preview().unwrap_or_default();
+            let matches = q.all(&rows, &[]);
+            show_adjacent(&state, rank, matches.get(rank as usize).map(|p| p.as_ref()));
+        }
+    });
     state.on_refresh(move |delta| {
         let Some(ui) = weak.upgrade() else { return };
         let state = ui.global::<ScoreExplorerState>();
+        if !state.get_restoring() && state.get_can_forward() {
+            state.invoke_detail_branch();
+        }
+        if state.get_view() == 4 && !state.get_map_list() {
+            state.set_searching(true);
+            state.invoke_map_action(-1, 0., 0., 0.);
+            return;
+        }
+        if state.get_map_raster().size().width > 0 || state.get_map_pending() {
+            state.set_map_pending(false);
+            state.set_map_raster(Default::default());
+            let _ = tx.try_send(Job::DropMap);
+        }
         let mut query = Query::current(&ui);
+        if state.get_view() == 1 && !state.get_restoring() {
+            state.set_trend_start(0.);
+            state.set_trend_span(1.);
+            state.set_trend_page(0);
+            state.set_trend_selection(-1);
+            state.set_trend_shown(true);
+        }
         query.page = if delta == 0 {
             0
         } else {
@@ -951,8 +1251,8 @@ pub(crate) fn connect(ui: &Toolbox) {
         state.set_searching(true);
         let ticket = revision.fetch_add(1, Ordering::Relaxed) + 1;
         if !query.imported {
-            // Keep the fixed sixteen-row sample immediately available to either host.
-            match samples.get_or_init(sample) {
+            // Keep the released sample immediately available to either host.
+            match samples.get_or_init(preview) {
                 Ok(plays) => display(&ui, query.run(plays, &[])),
                 Err(_) => {
                     state.set_searching(false);
@@ -961,6 +1261,7 @@ pub(crate) fn connect(ui: &Toolbox) {
             }
         } else if tx.try_send(Job::Search(ticket, query)).is_err() {
             state.set_searching(false);
+            state.set_restoring(false);
             state.set_error("Search busy. Please edit the search to retry.".into());
         }
     });
@@ -968,6 +1269,91 @@ pub(crate) fn connect(ui: &Toolbox) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn username_filter_preserves_roster_indices_and_reset_choice() {
+        let players = ModelRc::from([
+            "All players".into(),
+            "Rin".into(),
+            "Noa Star".into(),
+            "NOA".into(),
+            "Étoile".into(),
+        ]);
+        let matches = |query: &str| {
+            matching_players(players.clone(), query.into())
+                .iter()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(matches("  "), [0, 1, 2, 3, 4]);
+        assert_eq!(matches("all"), [0]);
+        assert_eq!(matches("oA"), [2, 3]);
+        assert_eq!(matches(" STAR   no "), [2]);
+        assert_eq!(matches("éT"), [4]);
+        assert!(matches("missing").is_empty());
+    }
+
+    #[test]
+    fn username_search_reaches_the_end_of_a_large_roster() {
+        let mut names = vec!["All players".into()];
+        names.extend((0..1_500).map(|i| slint::SharedString::from(format!("User {i:04}"))));
+        let players = ModelRc::new(VecModel::from(names));
+        let rows = matching_players(players, "1499".into());
+        assert_eq!(rows.row_count(), 1);
+        assert_eq!(rows.row_data(0), Some(1_500));
+    }
+
+    #[test]
+    fn shared_import_reads_the_tauri_suite_and_preserves_source()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let parent = tempfile::tempdir()?;
+        let base = parent.path().join("dev.acrawford.osu-toolbox.slint");
+        std::fs::create_dir(&base)?;
+        let shared =
+            toolbox_storage::shared_home(&parent.path().join(toolbox_storage::SCORE_HOSTS[0]));
+        let cancel = AtomicBool::new(false);
+        assert!(sources::load(Source::Shared(base.clone()), &cancel, |_| {}).is_err());
+        let peer = Profile::open_suite(&shared, &[])?;
+        let path = parent.path().join("scores.db");
+        std::fs::write(&path, stable_fixture())?;
+        peer.import_score_file(&path)?;
+        let before = peer.worker_snapshot()?;
+        let (snapshot, _) = sources::load(Source::Shared(base.clone()), &cancel, |_| {})?;
+        assert_eq!(snapshot.scores.len(), 2);
+        assert_eq!(before, peer.worker_snapshot()?);
+        cancel.store(true, Ordering::Relaxed);
+        assert!(sources::load(Source::Shared(base), &cancel, |_| {}).is_err());
+        assert_eq!(std::fs::read(path)?, stable_fixture());
+        Ok(())
+    }
+
+    #[test]
+    fn released_preview_has_matching_players_and_scores() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let rows = preview()?;
+        assert_eq!(rows.len(), 123);
+        assert_eq!(
+            rows.iter()
+                .filter(|p| p.player == "Nori" && p.misses == 1)
+                .count(),
+            73
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|p| p.row(String::new()).cover >= 0)
+                .count(),
+            107
+        );
+        let selected = Attempts {
+            id: "cover-0".into(),
+            any_mods: false,
+            page: 0,
+            imported: false,
+        };
+        let (total, other) = selected.find(&rows);
+        assert_eq!(total, 2);
+        assert_eq!(other[1].id, "earlier");
+        Ok(())
+    }
 
     fn stable_fixture() -> Vec<u8> {
         let version = 20250107_u32.to_le_bytes();
@@ -1010,7 +1396,7 @@ mod tests {
         assert_eq!(issues, 0);
         assert_eq!(snapshot.scores.len(), 1);
         let mut history = Vec::new();
-        merge(&mut history, snapshot)?;
+        merge(&mut history, snapshot, &AtomicBool::default())?;
         assert!(history[0].matches("synthetic hd", 0, 2, 0));
         assert!(!history[0].matches("", 0, 1, 0));
         assert_eq!(std::fs::read(&path)?, before);
@@ -1060,8 +1446,14 @@ mod tests {
         let data = stable_fixture();
         std::fs::write(&picked, &data)?;
         let mut history = Vec::new();
-        assert_eq!(merge(&mut history, read_scores(&picked)?)?, 2);
-        assert_eq!(merge(&mut history, read_scores(&picked)?)?, 0);
+        assert_eq!(
+            merge(&mut history, read_scores(&picked)?, &AtomicBool::default())?,
+            2
+        );
+        assert_eq!(
+            merge(&mut history, read_scores(&picked)?, &AtomicBool::default())?,
+            0
+        );
         assert!(read_scores(&sibling).is_err());
         assert_eq!(std::fs::read(&picked)?, data);
         let mut query = Query {
@@ -1070,6 +1462,7 @@ mod tests {
             query: "rin hd abc".into(),
             mode: 1,
             source: 1,
+            sample_player: None,
             outcome: 2,
             client: 1,
             order: 3,

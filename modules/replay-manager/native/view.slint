@@ -1,7 +1,19 @@
+import { MediaCover } from "../../../packages/ui/native/media-cover.slint";
+import { LibrarySearch } from "../../../packages/ui/native/library-search.slint";
+import { Pager } from "../../../packages/ui/native/pager.slint";
+import { StateView } from "../../../packages/ui/native/state-view.slint";
+import { MediaCard } from "../../../packages/ui/native/media-card.slint";
 import { CheckBox, LineEdit, ScrollView, ComboBox } from "std-widgets.slint";
 import { Palette, Panel, Action, Heading, Copy, Note } from "../../../packages/ui/native/controls.slint";
 
+export struct RecordingCard {
+    title: string, artist: string, difficulty: string, mods: string,
+    name: string, played: string, accuracy: string, combo: string,
+    favorite: bool, badge: string,
+}
+
 export global ReplayManagerState {
+    in-out property <[RecordingCard]> metadata;
     in-out property <[string]> files;
     in-out property <[string]> players;
     in-out property <[string]> stats;
@@ -19,6 +31,11 @@ export global ReplayManagerState {
     in-out property <int> client;
     callback change-view(bool);
     in-out property <int> count;
+    in-out property <int> page-size: 12;
+    in-out property <[image]> covers;
+    callback artwork([string], bool);
+    in-out property <int> page-index;
+    in-out property <int> total;
     in-out property <bool> previous;
     in-out property <bool> next;
     in-out property <bool> busy;
@@ -50,46 +67,48 @@ export global ReplayManagerState {
     callback cancel();
     callback filter(bool);
     callback page(int);
+    callback resize(int);
     callback inspect(int);
+    in-out property <int> return-index: -1;
+    public function close-details() {
+        return-index = current;
+        inspect(-1);
+    }
     callback toggle(int);
     callback select-page();
     callback clear();
 }
 
-component Recording inherits Panel {
+component Recording inherits MediaCard {
     in property <int> idx;
+    private property <RecordingCard> info: ReplayManagerState.metadata[idx];
     private property <bool> active: ReplayManagerState.current == idx;
     private property <bool> card: ReplayManagerState.cards;
-    border-color: keys.has-focus ? Palette.text : active ? Palette.accent : Palette.border;
-    background: active || hit.has-hover ? Palette.hover : Palette.panel;
-    accessible-role: button;
-    accessible-label: ReplayManagerState.files[idx];
-    accessible-action-default => { ReplayManagerState.inspect(root.idx); }
-    keys := FocusScope {
-        key-pressed(e) => {
-            if e.text == " " { ReplayManagerState.toggle(root.idx); return accept; }
-            if e.text == Key.Return { ReplayManagerState.inspect(root.idx); return accept; }
-            reject
-        }
-    }
-    hit := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { keys.focus(); ReplayManagerState.inspect(root.idx); }
-    }
-    if root.card: Rectangle {
-        x: 1px; y: 1px; width: parent.width - 2px; height: 68px;
-        border-radius: 11px;
-        background: @linear-gradient(145deg, Palette.accent.with-alpha(0.18), Palette.hover);
-        Heading {
-            x: 14px; width: parent.width - 28px; text: ReplayManagerState.files[root.idx];
-            vertical-alignment: center; wrap: word-wrap; height: parent.height;
-        }
+    label: "Inspect " + ReplayManagerState.files[idx];
+    selected: active;
+    restore-focus: ReplayManagerState.return-index == idx;
+    focus-restored => { ReplayManagerState.return-index = -1; }
+    activated => { ReplayManagerState.inspect(root.idx); }
+    space-pressed => { ReplayManagerState.toggle(root.idx); }
+    if root.card: MediaCover {
+        x: 1px; y: 1px; width: parent.width - 2px; height: 130px;
+        cover: ReplayManagerState.covers[root.idx];
+        heading: root.info.title != "" ? root.info.title : ReplayManagerState.files[root.idx];
+        byline: root.info.artist == "" ? "Unknown artist" : root.info.artist;
+        detail: root.info.difficulty;
+        tag: root.info.mods == "" ? "NM" : root.info.mods;
     }
     VerticalLayout {
         padding: 12px; spacing: 4px;
-        if root.card: Rectangle { height: 58px; }
-        if root.card: Copy { text: ReplayManagerState.players[root.idx]; color: Palette.muted; font-size: 13px; }
-        if root.card: Heading { text: ReplayManagerState.stats[root.idx]; }
+        if root.card: Rectangle { height: 120px; }
+        if root.card: HorizontalLayout {
+            Copy { text: root.info.name == "" ? "Unknown player" : root.info.name; font-size: 14px; horizontal-stretch: 1; }
+            Heading { text: root.info.accuracy; font-size: 16px; }
+        }
+        if root.card: HorizontalLayout {
+            Copy { text: root.info.played; color: Palette.muted; font-size: 12px; horizontal-stretch: 1; }
+            Copy { text: root.info.combo; color: Palette.muted; font-size: 12px; }
+        }
         if root.card: Rectangle { height: 1px; background: Palette.border; }
         HorizontalLayout {
             spacing: 8px;
@@ -99,8 +118,8 @@ component Recording inherits Panel {
                 toggled => { ReplayManagerState.toggle(root.idx); }
             }
             if !root.card: Heading { text: ReplayManagerState.files[root.idx]; horizontal-stretch: 1; font-size: 14px; }
-            if root.card: Copy { text: ReplayManagerState.checked[root.idx] ? "Selected" : "Select"; color: Palette.accent; horizontal-stretch: 1; }
-            if root.card: Action { label: "Inspect"; clicked => { keys.focus(); ReplayManagerState.inspect(root.idx); } }
+            if root.card: Copy { vertical-alignment: center; text: (root.info.favorite ? "★ " : "") + root.info.badge; horizontal-alignment: center; font-size: 12px; color: Palette.accent; horizontal-stretch: 1; }
+            if root.card: Action { label: "Inspect"; variant: secondary; size: small; accessible-label: "Inspect " + ReplayManagerState.files[root.idx]; clicked => { root.focus(); root.activated(); } }
             if !root.card: Copy { text: ReplayManagerState.stats[root.idx]; color: Palette.accent; }
         }
         if !root.card: Copy { text: ReplayManagerState.players[root.idx]; color: Palette.muted; font-size: 13px; }
@@ -113,7 +132,7 @@ export component ReplayManagerView inherits Rectangle {
     background: Palette.bg;
     private property <bool> narrow: self.width < 720px;
     private property <int> columns: ReplayManagerState.cards ? max(1, floor((self.width - 48px) / 278px)) : 1;
-    private property <length> stride: ReplayManagerState.cards ? 202px : 78px;
+    private property <length> stride: ReplayManagerState.cards ? 274px : 78px;
     private property <bool> manage <=> ReplayManagerState.manage;
     private property <bool> editing: ReplayManagerState.editor != "";
     private property <bool> naming: ReplayManagerState.editor == "create" || ReplayManagerState.editor == "rename";
@@ -132,11 +151,11 @@ export component ReplayManagerView inherits Rectangle {
     forward-focus: scope;
     scope := FocusScope {
         key-pressed(e) => {
-            if e.text == "/" && !search.has-focus { search.focus(); return accept; }
+            if search.shortcut(e) { return accept; }
             if e.text == Key.Escape {
                 if root.editing { root.start(""); }
                 else if root.manage { root.manage = false; }
-                else { ReplayManagerState.inspect(-1); }
+                else { ReplayManagerState.close-details(); }
                 return accept;
             }
             reject
@@ -155,22 +174,24 @@ export component ReplayManagerView inherits Rectangle {
                     clicked => { if ReplayManagerState.busy { ReplayManagerState.cancel(); } else { ReplayManagerState.choose(); } }
                 }
             }
-            HorizontalLayout {
-                spacing: 10px; height: 36px;
-                search := LineEdit {
-                    min-width: 60px; horizontal-stretch: 1;
-                    placeholder-text: "Search file, player or revision    /";
-                    text <=> ReplayManagerState.query;
-                    edited(_) => { ReplayManagerState.filter(false); }
-                }
+            search := LibrarySearch {
+                stack: root.narrow && root.height >= 620px;
+                controls-width: root.narrow ? 268px : 358px;
+                height: self.stack ? 82px : 40px;
+                label: "Search recordings";
+                placeholder-text: "Search file, player or revision";
+                text <=> ReplayManagerState.query;
+                edited(_) => { ReplayManagerState.filter(false); }
                 ComboBox {
-                    width: root.narrow ? 130px : 175px;
+                    accessible-label: "Mode";
+                    min-width: 0px;
                     model: ["All modes", "osu!", "Taiko", "Catch", "Mania"];
                     current-index <=> ReplayManagerState.mode;
                     selected(_) => { ReplayManagerState.filter(false); }
                 }
                 ComboBox {
-                    width: root.narrow ? 130px : 175px;
+                    min-width: 0px;
+                    accessible-label: "Sort recordings";
                     model: ["Newest first", "Oldest first", "Accuracy", "Combo"];
                     current-index <=> ReplayManagerState.order;
                     selected(_) => { ReplayManagerState.filter(true); }
@@ -222,7 +243,7 @@ export component ReplayManagerView inherits Rectangle {
                 Action { label: root.narrow ? "Reset" : "Reset filters"; clicked => {
                     ReplayManagerState.query = ""; ReplayManagerState.mode = 0;
                     ReplayManagerState.installation = 0; ReplayManagerState.origin = 0; ReplayManagerState.client = 0;
-                    ReplayManagerState.order = 0; ReplayManagerState.filter(false);
+                    ReplayManagerState.order = 0; ReplayManagerState.filter(false); search.focus();
                 } }
                 if ReplayManagerState.can-undo: Action { label: "Undo"; enabled: !ReplayManagerState.busy; clicked => { ReplayManagerState.favorite(true); } }
                 if !root.narrow: Note { text: ReplayManagerState.status; horizontal-stretch: 1; }
@@ -279,28 +300,36 @@ export component ReplayManagerView inherits Rectangle {
                 }
             }
             Panel {
-                vertical-stretch: 1; clip: true; background: Palette.field;
-                if ReplayManagerState.files.length == 0: VerticalLayout {
-                    alignment: center; spacing: 8px;
-                    Heading { horizontal-alignment: center; text: ReplayManagerState.busy ? "Reading headers…" : ReplayManagerState.loaded ? "No matching recordings" : "No recordings yet"; }
-                    Note { horizontal-alignment: center; text: ReplayManagerState.loaded ? "Try another search or reset filters." : "Refresh history and exports, or open .osr files."; }
+                vertical-stretch: 1; clip: true; background: ReplayManagerState.cards ? Palette.bg : Palette.field;
+                border-color: ReplayManagerState.cards ? transparent : Palette.border;
+                if ReplayManagerState.files.length == 0: StateView {
+                    kind: ReplayManagerState.busy ? loading : empty;
+                    show-icon: root.height >= 540px && !root.manage;
+                    title: ReplayManagerState.busy ? "Reading headers…" : ReplayManagerState.loaded ? "No matching recordings" : "No recordings yet";
+                    description: ReplayManagerState.busy ? "" : ReplayManagerState.loaded ? "Try another search or reset filters." : "Refresh history and exports, or open .osr files.";
                 }
                 if ReplayManagerState.files.length > 0: ScrollView {
+                    private property <int> position: ReplayManagerState.page-index * 100 + ReplayManagerState.page-size;
+                    changed position => { self.content-y = min(0px, -floor(ReplayManagerState.current / root.columns) * root.stride); }
                     content-height: ceil(ReplayManagerState.files.length / root.columns) * root.stride;
                     for file[i] in ReplayManagerState.files: Recording {
                         idx: i;
-                        width: parent.width / root.columns - 8px;
-                        height: root.stride - 8px;
-                        x: 4px + mod(i, root.columns) * (self.width + 8px);
-                        y: 4px + floor(i / root.columns) * root.stride;
+                        width: parent.width / root.columns - 12px;
+                        height: root.stride - 12px;
+                        x: 6px + mod(i, root.columns) * (self.width + 12px);
+                        y: 6px + floor(i / root.columns) * root.stride;
                     }
                 }
             }
             if ReplayManagerState.current >= 0 && !root.manage: Panel {
-                height: root.narrow ? 114px : 100px;
+                height: root.narrow ? 132px : 114px;
                 VerticalLayout {
                     padding: 10px; spacing: 6px;
-                    Note { text: ReplayManagerState.detail; color: Palette.text; vertical-stretch: 1; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        MediaCover { thumbnail: true; width: 64px; height: 44px; cover: ReplayManagerState.covers[ReplayManagerState.current]; }
+                        Note { text: ReplayManagerState.detail; color: Palette.text; vertical-stretch: 1; horizontal-stretch: 1; }
+                    }
                     HorizontalLayout {
                         spacing: 6px; height: 34px;
                         if ReplayManagerState.copies.length > 2 || ReplayManagerState.copy-index == 0: ComboBox {
@@ -320,17 +349,36 @@ export component ReplayManagerView inherits Rectangle {
                             label: "Watch"; primary: true; enabled: !ReplayManagerState.busy && ReplayManagerState.copy-index > 0;
                             clicked => { ReplayManagerState.watch(ReplayManagerState.current); }
                         }
-                        Action { label: "Close"; clicked => { ReplayManagerState.inspect(-1); } }
+                        Action { label: "Close"; clicked => { ReplayManagerState.close-details(); } }
                     }
                 }
             }
-            if ReplayManagerState.loaded: HorizontalLayout {
+            if ReplayManagerState.loaded && root.narrow: HorizontalLayout {
                 spacing: 8px;
                 Action { label: "Select page"; enabled: ReplayManagerState.files.length > 0; clicked => { ReplayManagerState.select-page(); } }
                 Action { label: "Clear (" + ReplayManagerState.count + ")"; enabled: ReplayManagerState.count > 0; clicked => { ReplayManagerState.clear(); } }
-                Note { horizontal-stretch: 1; text: ReplayManagerState.range; horizontal-alignment: center; }
-                Action { label: "Prev"; enabled: ReplayManagerState.previous; clicked => { ReplayManagerState.page(-1); } }
-                Action { label: "Next"; enabled: ReplayManagerState.next; clicked => { ReplayManagerState.page(1); } }
+                Copy { horizontal-stretch: 1; vertical-alignment: center; text: ReplayManagerState.range; }
+            }
+            if ReplayManagerState.loaded: HorizontalLayout {
+                spacing: 8px;
+                if !root.narrow: Action { label: "Select page"; enabled: ReplayManagerState.files.length > 0; clicked => { ReplayManagerState.select-page(); } }
+                if !root.narrow: Action { label: "Clear (" + ReplayManagerState.count + ")"; enabled: ReplayManagerState.count > 0; clicked => { ReplayManagerState.clear(); } }
+                Pager {
+                    horizontal-stretch: 1;
+                    summary: root.narrow ? "" : ReplayManagerState.range;
+                    page: ReplayManagerState.page-index;
+                    size: ReplayManagerState.page-size;
+                    total: ReplayManagerState.total;
+                    choices: ["12 per page", "24 per page", "48 per page"];
+                    size-label: "Recordings per page";
+                    size-index: self.size == 12 ? 0 : self.size == 24 ? 1 : 2;
+                    resize(i) => { ReplayManagerState.resize(i); }
+                    jump(i) => { ReplayManagerState.page(i); }
+                    enabled: !ReplayManagerState.busy;
+                    previous: ReplayManagerState.previous;
+                    next: ReplayManagerState.next;
+                    step(delta) => { ReplayManagerState.page(self.page + delta); }
+                }
             }
         }
     }

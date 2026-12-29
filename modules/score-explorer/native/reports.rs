@@ -17,44 +17,131 @@ pub(super) struct Reports {
     pub period: String,
 }
 
+#[derive(Default)]
 pub(super) struct Period {
     pub label: String,
-    pub summary: String,
-    pub fraction: f32,
+    pub day: i32,
+    pub average: String,
+    pub value: f32,
+    pub known: i32,
+    pub missing: i32,
+    pub plays: i32,
+    pub fc: i32,
+    pub mean_accuracy: String,
+    pub known_accuracy: i32,
+    pub best_pp: String,
+    pub known_pp: i32,
+    pub older: i32,
+    pub newer: i32,
+    pub floor: f32,
+    pub step: f32,
+}
+
+fn average(sum: f64, count: i32, unit: &str) -> String {
+    if count == 0 {
+        return "—".into();
+    }
+    format!("{:.2}{unit}", sum / f64::from(count))
 }
 
 impl Reports {
     pub fn progression(&self, matches: &[&Arc<Play>]) -> Vec<Period> {
+        use chrono::{Datelike, Months, NaiveDate};
         let mut groups = BTreeMap::<_, Vec<_>>::new();
         for p in matches {
-            let label = &p.date[..if self.yearly { 4 } else { 7 }];
-            groups.entry(label).or_default().push(p.as_ref());
-        }
-        let mut peak = 0.0_f64;
-        let mut periods = Vec::with_capacity(groups.len());
-        for (label, rows) in groups.into_iter().rev() {
-            let fc = rows.iter().filter(|p| p.fc).count();
-            let count = rows.len();
-            let rows = self.measured(rows);
-            let known = rows.len();
-            let mean = rows.iter().filter_map(|p| self.value(p)).sum::<f64>() / known.max(1) as f64;
-            peak = peak.max(mean);
-            let unit = [" pp", "%", " ★"][self.metric as usize];
-            let average = if known == 0 {
-                "—".into()
-            } else {
-                format!("{mean:.2}{unit}")
+            let Some(date) = p
+                .date
+                .get(..10)
+                .and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
+            else {
+                continue;
             };
-            periods.push(Period {
-                label: label.into(),
-                summary: format!(
-                    "{average}   ·   {known} measured   ·   {count} plays   ·   {fc} FC"
-                ),
-                fraction: mean as f32,
-            });
+            let month = if self.yearly { 1 } else { date.month() };
+            if let Some(start) = NaiveDate::from_ymd_opt(date.year(), month, 1) {
+                groups.entry(start).or_default().push(p.as_ref());
+            }
         }
-        for period in &mut periods {
-            period.fraction /= peak.max(f64::EPSILON) as f32;
+        // Keep the period table continuous. Months without plays are omitted
+        // from coverage and skipped by the chart's neighbour links.
+        if let (Some(&first), Some(&last)) = (groups.keys().next(), groups.keys().next_back()) {
+            let stride = Months::new(if self.yearly { 12 } else { 1 });
+            let mut cursor = first;
+            while cursor < last {
+                groups.entry(cursor).or_default();
+                let Some(next) = cursor.checked_add_months(stride) else {
+                    break;
+                };
+                cursor = next;
+            }
+        }
+        let mut periods = Vec::with_capacity(groups.len());
+        let mut min = f32::INFINITY;
+        let mut max = f32::NEG_INFINITY;
+        let mut newer = -1;
+        for (start, rows) in groups.into_iter().rev() {
+            let mut period = Period {
+                label: start
+                    .format(if self.yearly { "%Y" } else { "%Y-%m" })
+                    .to_string(),
+                day: start.num_days_from_ce(),
+                plays: rows.len() as i32,
+                older: -1,
+                newer,
+                ..Period::default()
+            };
+            let mut sum_accuracy = 0.;
+            let mut best_pp = None::<f64>;
+            for p in &rows {
+                period.fc += i32::from(p.fc);
+                if let Some(value) = p.accuracy {
+                    period.known_accuracy += 1;
+                    sum_accuracy += value;
+                }
+                if let Some(value) = p.pp {
+                    period.known_pp += 1;
+                    best_pp = Some(best_pp.unwrap_or(value).max(value));
+                }
+            }
+            period.mean_accuracy = average(sum_accuracy, period.known_accuracy, "%");
+            period.best_pp = best_pp.map_or_else(|| "—".into(), |v| format!("{v:.2} pp"));
+
+            // Missing estimates count once per map and mods in unique mode,
+            // even when every attempt on that difficulty lacks the metric.
+            let mut measured = self.attempts(rows);
+            let eligible = measured.len() as i32;
+            measured.retain(|p| self.value(p).is_some());
+            period.known = measured.len() as i32;
+            period.missing = eligible - period.known;
+            let sum = measured.iter().filter_map(|p| self.value(p)).sum::<f64>();
+            period.average = average(sum, period.known, [" pp", "%", " ★"][self.metric as usize]);
+            if period.known > 0 {
+                period.value = (sum / f64::from(period.known)) as f32;
+                min = min.min(period.value);
+                max = max.max(period.value);
+                newer = periods.len() as i32;
+            }
+            periods.push(period);
+        }
+        if newer < 0 {
+            return periods;
+        }
+        // A five-interval axis with readable ticks, including a flat series.
+        let raw = ((max - min) / 4.).max(0.01);
+        let power = 10_f32.powf(raw.log10().floor());
+        let step = (raw / power).ceil() * power;
+        let floor = if max - min < 0.01 {
+            (min - 2. * step).max(0.)
+        } else {
+            (min / step).floor() * step
+        };
+        let mut older = -1;
+        for (index, period) in periods.iter_mut().enumerate().rev() {
+            period.older = older;
+            period.floor = floor;
+            period.step = step;
+            if period.known > 0 {
+                older = index as i32;
+            }
         }
         periods
     }
@@ -67,8 +154,7 @@ impl Reports {
         }
     }
 
-    fn measured<'a>(&self, mut rows: Vec<&'a Play>) -> Vec<&'a Play> {
-        rows.retain(|p| self.value(p).is_some());
+    fn attempts<'a>(&self, rows: Vec<&'a Play>) -> Vec<&'a Play> {
         if self.unique {
             let mut best = HashMap::new();
             for p in rows {
@@ -83,14 +169,18 @@ impl Reports {
     }
 
     pub fn drill(&self, rows: &mut Vec<&Arc<Play>>) {
-        let measured = self.measured(
+        let measured = self.attempts(
             rows.iter()
                 .filter(|p| p.date.starts_with(&self.period))
                 .copied()
                 .map(Arc::as_ref)
                 .collect(),
         );
-        let ids: HashSet<_> = measured.iter().map(|p| p.id.as_str()).collect();
+        let ids: HashSet<_> = measured
+            .iter()
+            .filter(|p| self.value(p).is_some())
+            .map(|p| p.id.as_str())
+            .collect();
         rows.retain(|p| ids.contains(p.id.as_str()));
     }
 
@@ -198,7 +288,8 @@ impl Play {
 
     fn eligible(&self, ss: bool) -> bool {
         if !self.stars.is_some_and(|s| s > 0.)
-            || !(self.id.starts_with("sample-")
+            || !(self.preview
+                || self.id.starts_with("sample-")
                 || matches!(self.status.as_str(), "Ready" | "cached"))
         {
             return false;
@@ -253,11 +344,15 @@ mod tests {
         let months = reports.progression(&rows);
         assert_eq!(months.len(), 2);
         assert_eq!(months[0].label, "2026-06");
-        assert!(
-            months[0]
-                .summary
-                .starts_with("209.20 pp   ·   2 measured   ·   3 plays")
+        assert_eq!(months[0].average, "209.20 pp");
+        assert_eq!(
+            (months[0].known, months[0].missing, months[0].plays),
+            (2, 1, 3)
         );
+        assert_eq!(months[0].best_pp, "318.40 pp");
+        assert_eq!(months[0].older, 1);
+        assert_eq!(months[1].newer, 0);
+        assert_eq!(months[0].day - months[1].day, 31);
         reports.yearly = true;
         reports.metric = 1;
         assert_eq!(reports.progression(&rows).len(), 1);
@@ -267,6 +362,40 @@ mod tests {
         reports.drill(&mut rows);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, "best");
+        Ok(())
+    }
+
+    #[test]
+    fn progression_skips_unknown_values_but_keeps_coverage_and_calendar_gaps()
+    -> serde_json::Result<()> {
+        let mut old = fixture("old", 1)?;
+        old.date = "2026-03-01T00:00:00.000Z".into();
+        old.pp = Some(0.);
+        let mut missing = fixture("missing", 2)?;
+        missing.date = "2026-05-01T00:00:00.000Z".into();
+        missing.pp = None;
+        missing.fc = true;
+        let mut invalid = fixture("invalid", 1)?;
+        invalid.date.clear();
+        let history = [
+            old.indexed(),
+            missing.indexed(),
+            fixture("recent", 4)?.indexed(),
+            invalid.indexed(),
+        ];
+        let months = Reports::default().progression(&history.iter().collect::<Vec<_>>());
+
+        assert_eq!(months.len(), 4);
+        assert_eq!(months[0].older, 3);
+        assert_eq!(months[1].average, "—");
+        assert_eq!(
+            (months[1].missing, months[1].known_accuracy, months[1].fc),
+            (1, 1, 1)
+        );
+        assert_eq!(months[2].label, "2026-04");
+        assert_eq!((months[2].plays, months[2].missing), (0, 0));
+        assert_eq!(months[3].average, "0.00 pp");
+        assert_eq!(months[3].newer, 0);
         Ok(())
     }
 

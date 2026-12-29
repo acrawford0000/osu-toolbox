@@ -17,7 +17,7 @@ use std::{
     sync::{Arc, mpsc},
 };
 
-const PAGE: usize = 40;
+const SIZES: [usize; 5] = [10, 20, 30, 40, 50];
 type Result<T> = std::result::Result<T, &'static str>;
 const EXPIRED: &str = "Catalog unavailable. Reconnect the folder and refresh.";
 
@@ -53,9 +53,12 @@ struct View {
     details: String,
     audio_revision: String,
     selected: i32,
+    page: usize,
+    size: usize,
+    total: usize,
     previous: bool,
     next: bool,
-    cover: Option<Vec<u8>>,
+    revision: String,
     pixels: Option<Vec<u8>>,
     regions: Vec<(String, f32, f32, i32)>,
     copies: Vec<String>,
@@ -105,12 +108,11 @@ impl View {
         s.set_title(self.title.into());
         s.set_details(self.details.into());
         s.set_audio_revision(self.audio_revision.into());
-        let cover = self
-            .cover
-            .as_deref()
-            .and_then(|bytes| Image::load_from_data(bytes, None).ok());
-        s.set_cover(cover.unwrap_or_default());
+        s.invoke_artwork(model(vec![self.revision]), self.reset);
         s.set_selected(self.selected);
+        s.set_total(self.total as i32);
+        s.set_page_index(self.page as i32);
+        s.set_page_size(self.size as i32);
         s.set_previous(self.previous);
         s.set_next(self.next);
         s.set_target_x(self.x);
@@ -158,6 +160,7 @@ struct Library {
     siblings: Vec<String>,
     selected: Option<usize>,
     offset: usize,
+    size: usize,
     estimates: bool,
     sources: Vec<String>,
     collections: Vec<String>,
@@ -188,6 +191,7 @@ impl Library {
             siblings: vec![],
             selected: None,
             offset: 0,
+            size: SIZES[1],
             estimates: true,
             sources: vec![],
             collections: vec![],
@@ -259,7 +263,11 @@ impl Library {
             return Err("Reload copies or refresh the library before continuing.");
         }
         self.published_copy = false;
+        let paging = (self.offset, self.size);
         let result = self.apply(r);
+        if result.is_err() && matches!(r.op.as_str(), "page" | "resize") {
+            (self.offset, self.size) = paging;
+        }
         self.synced = result.is_ok();
         if result.is_err() && self.published_copy {
             return Err("Copy saved. Reload copies to see the new version.");
@@ -470,11 +478,16 @@ impl Library {
         }
         let points = &self.atlas.points;
         match r.op.as_str() {
+            "resize" => {
+                self.size = *SIZES.get(r.index as usize).ok_or(EXPIRED)?;
+                self.offset = 0;
+            }
             "page" => {
-                self.offset = self
-                    .offset
-                    .saturating_add_signed(r.index as isize * PAGE as isize);
-                self.selected = self.matches.get(self.offset).copied();
+                let page = r.index as usize;
+                if page >= self.matches.len().div_ceil(self.size) {
+                    return Err(EXPIRED);
+                }
+                self.offset = page * self.size;
             }
             "select" => self.selected = self.matches.get(self.offset + r.index as usize).copied(),
             "point" => {
@@ -492,12 +505,17 @@ impl Library {
             _ => {}
         }
         let position = self.matches.iter().position(|&i| Some(i) == self.selected);
-        self.offset = position.unwrap_or_default() / PAGE * PAGE;
+        if view.reset || matches!(r.op.as_str(), "filter" | "point" | "sibling") {
+            self.offset = position.unwrap_or_default() / self.size * self.size;
+        }
+        view.page = self.offset / self.size;
+        view.size = self.size;
+        view.total = self.matches.len();
         let ids: Vec<_> = self
             .matches
             .iter()
             .skip(self.offset)
-            .take(PAGE)
+            .take(self.size)
             .map(|&i| points[i].id.clone())
             .collect();
         if !ids.is_empty() {
@@ -510,7 +528,7 @@ impl Library {
                 .collect();
         }
         view.previous = self.offset > 0;
-        view.next = self.offset + PAGE < self.matches.len();
+        view.next = self.offset + self.size < self.matches.len();
         view.summary = if self.matches.len() == points.len() {
             format!("{} installed difficulty revisions", points.len())
         } else {
@@ -542,7 +560,9 @@ impl Library {
             let p = &points[i];
             view.x = p.x;
             view.y = p.y;
-            view.selected = position.map_or(-1, |v| (v % PAGE) as i32);
+            view.selected = position
+                .filter(|&v| v / self.size == view.page)
+                .map_or(-1, |v| (v % self.size) as i32);
             let set = self
                 .profile
                 .difficulty_set(&self.atlas.token, &p.id, installation, 0)
@@ -554,14 +574,7 @@ impl Library {
                 .ok_or(EXPIRED)?;
             view.title = format!("{}   {}", row.title, row.difficulty);
             if row.has_background {
-                view.cover = self
-                    .profile
-                    .beatmap_cover(&p.id)
-                    .ok()
-                    .flatten()
-                    .filter(|b| {
-                        b.starts_with(b"\x89PNG\r\n\x1a\n") || b.starts_with(&[0xff, 0xd8, 0xff])
-                    });
+                view.revision.clone_from(&p.id);
             }
             let names = row
                 .installations
@@ -743,6 +756,12 @@ impl Worker {
 
 pub(crate) fn connect(ui: &Toolbox) {
     let state = ui.global::<State>();
+    state.on_artwork(crate::artwork::loader(
+        ui,
+        (640, 360),
+        |ui| ui.global::<State>().get_covers(),
+        |ui, model| ui.global::<State>().set_covers(model),
+    ));
     let active = Rc::new(RefCell::new(Arc::new(BeatmapRefresh::default())));
     let cancel = active.clone();
     state.on_cancel(move || cancel.borrow().cancel());
@@ -788,7 +807,7 @@ pub(crate) fn connect(ui: &Toolbox) {
                 "audio" => "Opening local audio…",
                 "add" | "refresh" => "Refreshing local beatmaps…",
                 "analyze" => "Analyzing local beatmaps…",
-                "filter" | "select" | "point" | "sibling" | "page" => "",
+                "filter" | "select" | "point" | "sibling" | "page" | "resize" => "",
                 _ => "Loading difficulties…",
             }
             .into(),

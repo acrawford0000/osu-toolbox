@@ -1,0 +1,51 @@
+import { Action, Copy, Palette, Panel } from "controls.slint";
+
+// Compact library result with a separate, keyboard-accessible primary action.
+export component MediaRow inherits Panel {
+    in property <string> heading;
+    in property <string> action;
+    in property <bool> enabled: true;
+    in property <bool> selected;
+    in property <image> cover;
+    out property <bool> action-focused: button.focused;
+    callback activated();
+
+    private property <bool> compact: self.width < 560px;
+    background: selected || button.focused ? Palette.hover : Palette.panel;
+    border-color: selected || button.focused ? Palette.accent : Palette.border;
+    HorizontalLayout {
+        padding: root.compact ? 8px : 12px;
+        spacing: root.compact ? 8px : 12px;
+        if root.width >= 380px: Rectangle {
+            width: root.compact ? 52px : 72px;
+            height: 52px;
+            border-radius: 8px;
+            clip: true;
+            background: @linear-gradient(45deg, Palette.sidebar, Palette.accent.with-alpha(0.22), Palette.hover);
+            if root.cover.width > 0: Image {
+                width: 100%; height: 100%; source: root.cover; image-fit: ImageFit.cover;
+            }
+            if root.cover.width == 0: Path {
+                width: 24px; height: 24px;
+                viewbox-width: 24; viewbox-height: 24;
+                stroke: Palette.accent; stroke-width: 2px; stroke-line-join: round;
+                commands: "M9 18V5L21 2V15M9 18a3.5 3 0 1 1-7 0a3.5 3 0 1 1 7 0M21 15a3.5 3 0 1 1-7 0a3.5 3 0 1 1 7 0";
+            }
+        }
+        Copy {
+            text: root.heading;
+            min-width: 0px; horizontal-stretch: 1;
+            wrap: word-wrap; vertical-alignment: center;
+            font-size: root.compact ? 13px : 15px; font-weight: 600;
+        }
+        VerticalLayout {
+            alignment: center;
+            button := Action {
+                label: root.action; primary: true;
+                accessible-label: root.action + " · " + root.heading;
+                enabled: root.enabled;
+                clicked => { root.activated(); }
+            }
+        }
+    }
+}

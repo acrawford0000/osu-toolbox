@@ -1,3 +1,4 @@
+import { NavigationMetrics, RailGroup, RailItem } from "../../../../packages/ui/native/navigation.slint";
 import { MusicBar, MusicState } from "../../../../packages/ui/native/music.slint";
 import { ScrollView, ComboBox } from "std-widgets.slint";
 import { Palette, Action, Copy } from "../../../../packages/ui/native/controls.slint";
@@ -15,69 +16,6 @@ import { ReplayManagerState as Replays } from "../../../../modules/replay-manage
 import { ScoreDownloaderState as Downloader } from "../../../../modules/score-downloader/native/view.slint";
 import { SkinStudioState as Skins } from "../../../../modules/skin-studio/native/view.slint";
 
-component Group inherits VerticalLayout {
-    in property <string> label;
-    spacing: 3px;
-    Copy {
-        height: 22px; font-size: 11px; font-weight: 600;
-        letter-spacing: 1.1px; color: Palette.muted;
-        text: "   " + root.label;
-    }
-    @children
-}
-
-component Item inherits Rectangle {
-    in property <string> label;
-    in property <image> icon;
-    in property <string> drawing;
-    in property <string> count;
-    in property <bool> current;
-    in property <bool> enabled: true;
-    callback clicked();
-    forward-focus: keys;
-    accessible-role: button;
-    accessible-label: current ? label + ", current" : label;
-    accessible-enabled: enabled;
-    accessible-action-default => { if root.enabled { root.clicked(); } }
-    height: 34px;
-    border-radius: 10px;
-    border-width: keys.has-focus ? 2px : 0px;
-    border-color: Palette.accent;
-    background: current ? Palette.accent.mix(Palette.sidebar, 0.11)
-        : hit.has-hover ? Palette.hover : transparent;
-    opacity: enabled ? (hit.pressed ? 0.8 : 1) : 0.5;
-    private property <color> ink: current ? Palette.accent : Palette.muted;
-    if root.drawing == "": Image {
-        x: 13px; width: 16px; height: 16px;
-        source: root.icon; colorize: root.ink;
-    }
-    if root.drawing != "": Path {
-        x: 14px; y: 10px; width: 14px; height: 14px;
-        stroke: root.ink; stroke-width: 1.35px; commands: root.drawing;
-    }
-    Copy {
-        x: 39px; width: parent.width - 48px - tally.width;
-        text: root.label; font-weight: root.current ? 600 : 500;
-        letter-spacing: -0.3px;
-        color: root.current ? Palette.accent : Palette.text;
-    }
-    tally := Copy {
-        x: parent.width - 12px - self.width;
-        text: root.count; color: root.ink; font-size: 12px;
-    }
-    keys := FocusScope {
-        enabled: root.enabled;
-        key-pressed(e) => {
-            if e.text == Key.Return || e.text == " " { root.clicked(); return accept; }
-            reject
-        }
-    }
-    hit := TouchArea {
-        enabled: root.enabled; mouse-cursor: pointer;
-        clicked => { keys.focus(); root.clicked(); }
-    }
-}
-
 export component Rail inherits Rectangle {
     in property <string> route;
     in property <bool> standalone;
@@ -86,7 +24,7 @@ export component Rail inherits Rectangle {
     in property <string> viewer-section: "viewer";
     callback navigate(string);
 
-    width: 232px;
+    width: NavigationMetrics.rail-width;
     preferred-height: 800px;
     background: Palette.sidebar;
     Rectangle { x: parent.width - 1px; width: 1px; background: Palette.border; }
@@ -137,14 +75,14 @@ export component Rail inherits Rectangle {
                 width: parent.visible-width;
                 padding-top: 6px; spacing: 16px;
                 alignment: start;
-                if root.route == "": Group {
+                if root.route == "": RailGroup {
                     label: "WORKSPACE";
-                    Item { label: "Tools"; drawing: root.grid-icon; current: !root.settings-open; clicked => { root.navigate("app"); } }
-                    Item { label: "About"; icon: @image-url("assets/circle-check.svg"); clicked => { root.navigate("about"); } }
+                    RailItem { label: "Tools"; drawing: root.grid-icon; current: !root.settings-open; clicked => { root.navigate("app"); } }
+                    RailItem { label: "About"; icon: @image-url("assets/circle-check.svg"); clicked => { root.navigate("about"); } }
                 }
-                if root.route == "replay-viewer": Group {
+                if root.route == "replay-viewer": RailGroup {
                     label: "PLAYBACK";
-                    for name[i] in ["Viewer", "Compare attempts", "Viewer options", "Bookmarks"]: Item {
+                    for name[i] in ["Viewer", "Compare attempts", "Viewer options", "Bookmarks"]: RailItem {
                         private property <string> key: ["viewer", "compare", "options", "bookmarks"][i];
                         label: name;
                         icon: [@image-url("assets/circle-play.svg"), @image-url("assets/layers.svg"), @image-url("assets/palette.svg"), @image-url("assets/list.svg")][i];
@@ -153,18 +91,18 @@ export component Rail inherits Rectangle {
                         clicked => { root.navigate(self.key); }
                     }
                 }
-                if root.route == "playstyle-analyzer": Group {
+                if root.route == "playstyle-analyzer": RailGroup {
                     label: "ANALYSIS";
-                    for name[i] in ["Skills", "Aim", "Tablet history"]: Item {
+                    for name[i] in ["Skills", "Aim", "Tablet history"]: RailItem {
                         label: name; current: !root.settings-open && Analysis.page == i;
                         icon: i == 0 ? @image-url("assets/chart-no-axes-combined.svg") : @image-url("assets/crosshair.svg");
                         drawing: i == 2 ? root.history-icon : "";
                         clicked => { Analysis.page = i; Analysis.run("filter"); root.navigate("app"); }
                     }
                 }
-                if root.route == "mapset-verifier": Group {
+                if root.route == "mapset-verifier": RailGroup {
                     label: "MAPSET";
-                    for name[i] in ["Findings", "Timeline", "Matrix", "Overview", "Snapshots"]: Item {
+                    for name[i] in ["Findings", "Timeline", "Matrix", "Overview", "Snapshots"]: RailItem {
                         private property <int> page: i == 4 ? 5 : i;
                         label: name; current: !root.settings-open && Verifier.page == self.page;
                         icon: [@image-url("assets/layers.svg"), @image-url("assets/list.svg"), @image-url("assets/list.svg"), @image-url("assets/chart-line.svg"), @image-url("assets/list.svg")][i];
@@ -172,17 +110,17 @@ export component Rail inherits Rectangle {
                         clicked => { Verifier.run("page", self.page); root.navigate("app"); }
                     }
                 }
-                if root.route == "mapset-verifier": Group {
+                if root.route == "mapset-verifier": RailGroup {
                     label: "REFERENCE";
-                    Item {
+                    RailItem {
                         label: "Checks & criteria"; icon: @image-url("assets/circle-check.svg");
                         current: !root.settings-open && Verifier.page == 4;
                         clicked => { Verifier.run("page", 4); root.navigate("app"); }
                     }
                 }
-                if root.route == "medal-browser": Group {
+                if root.route == "medal-browser": RailGroup {
                     label: "CATALOG";
-                    for name[i] in ["All medals", "Earned", "Remaining", "Newly earned"]: Item {
+                    for name[i] in ["All medals", "Earned", "Remaining", "Newly earned"]: RailItem {
                         label: name; enabled: i == 0 || Medals.known;
                         current: !root.settings-open && Medals.status == i;
                         icon: i == 0 ? @image-url("assets/trophy.svg") : @image-url("assets/circle-check.svg");
@@ -190,55 +128,55 @@ export component Rail inherits Rectangle {
                         clicked => { Medals.status = i; Medals.filter(); root.navigate("app"); }
                     }
                 }
-                if root.route == "chart": Group {
+                if root.route == "chart": RailGroup {
                     label: "WORKSPACE";
-                    for name[i] in ["Players", "Chart"]: Item {
+                    for name[i] in ["Players", "Chart"]: RailItem {
                         label: name; enabled: !Chart.busy; count: i == 0 ? "\{Chart.count}" : "";
                         current: !root.settings-open && Chart.chart == (i == 1);
                         icon: i == 0 ? @image-url("assets/list.svg") : @image-url("assets/chart-line.svg");
                         clicked => { Chart.chart = i == 1; root.navigate("app"); }
                     }
                 }
-                if root.route == "collection-manager": Group {
+                if root.route == "collection-manager": RailGroup {
                     label: "TOOLBOX COPIES";
-                    Item {
+                    RailItem {
                         label: Copies.name == "" ? "Current copy" : Copies.name;
                         icon: @image-url("assets/layers.svg"); enabled: !Copies.busy;
                         current: !root.settings-open && Copies.editing;
                         clicked => { if !Copies.editing { Copies.send("back"); } root.navigate("app"); }
                     }
-                    Item {
+                    RailItem {
                         label: "Local copies"; icon: @image-url("assets/list.svg");
                         enabled: !Copies.busy && Copies.editing;
                         clicked => { Copies.send("copies"); root.navigate("app"); }
                     }
-                    Item {
+                    RailItem {
                         label: "Backups & restore"; drawing: root.history-icon;
                         enabled: !Copies.busy && Copies.saved && Copies.editing;
                         current: !root.settings-open && Copies.mode == "history";
                         clicked => { Copies.send("history"); root.navigate("app"); }
                     }
                 }
-                if root.route == "collection-manager": Group {
+                if root.route == "collection-manager": RailGroup {
                     label: "GAME SOURCES";
-                    Item {
+                    RailItem {
                         label: "Game collections"; icon: @image-url("assets/list.svg");
                         enabled: !Copies.busy; current: !root.settings-open && Copies.mode == "game";
                         clicked => { Copies.send("game"); root.navigate("app"); }
                     }
                 }
-                if root.route == "replay-manager": Group {
+                if root.route == "replay-manager": RailGroup {
                     label: "LIBRARY";
-                    for name[i] in Replays.list-names: Item {
+                    for name[i] in Replays.list-names: RailItem {
                         label: name; icon: @image-url("assets/layers.svg");
                         current: !root.settings-open && Replays.library == i;
                         enabled: !Replays.busy && Replays.editor == "";
                         clicked => { Replays.library = i; Replays.open-list(i); root.navigate("app"); }
                     }
                 }
-                if root.route == "beatmap-explorer": Group {
+                if root.route == "beatmap-explorer": RailGroup {
                     label: "LIBRARY";
-                    for name[i] in Maps.collections: Item {
+                    for name[i] in Maps.collections: RailItem {
                         label: i == 0 ? "All beatmaps" : name;
                         icon: i == 0 ? @image-url("assets/map.svg") : @image-url("assets/layers.svg");
                         current: !root.settings-open && Maps.collection == i;
@@ -249,56 +187,66 @@ export component Rail inherits Rectangle {
                         }
                     }
                 }
-                if root.route == "score-explorer": Group {
+                if root.route == "score-explorer": RailGroup {
                     label: "LIBRARY";
-                    Item {
+                    RailItem {
                         label: "Explore scores"; icon: @image-url("assets/list.svg");
-                        current: !root.settings-open && Scores.outcome == 0;
-                        count: Scores.loaded ? "\{Scores.total}" : "";
+                        current: !root.settings-open && Scores.view == 0 && Scores.outcome == 0;
+                        count: Scores.loaded ? "\{Scores.library-total}" : "";
                         enabled: !Scores.busy;
                         clicked => {
-                            if Scores.outcome != 0 { Scores.outcome = 0; Scores.refresh(0); }
+                            if Scores.outcome != 0 || Scores.view != 0 || Scores.period != "" { Scores.visit(0, "", 0); }
+                            root.navigate("app");
+                        }
+                    }
+                    for title[i] in ["Progression","Retry list","Score map"]: RailItem {
+                        label: title;
+                        current: !root.settings-open && (i == 0 ? Scores.view == 1 : i == 1 ? (Scores.view == 2 || Scores.view == 3) : Scores.view == 4);
+                        icon: i == 0 ? @image-url("assets/chart-line.svg") : i == 1 ? @image-url("assets/crosshair.svg") : @image-url("assets/map.svg");
+                        enabled: Scores.loaded && !Scores.busy && !Scores.choosing;
+                        clicked => {
+                            if !self.current { Scores.visit(i == 2 ? 4 : i + 1, "", -1); }
                             root.navigate("app");
                         }
                     }
                 }
-                if root.route == "score-explorer": Group {
+                if root.route == "score-explorer": RailGroup {
                     label: "DISCOVER";
-                    for name[i] in ["1× miss chokes", "Full combos", "SS scores", "Combo breaks", Scores.imported ? "With misses" : "Missing PP"]: Item {
+                    for name[i] in ["1× miss chokes", "Full combos", "SS scores", "Combo breaks", Scores.imported ? "With misses" : "Missing PP"]: RailItem {
                         label: name; enabled: Scores.loaded && !Scores.busy && !Scores.choosing;
-                        current: !root.settings-open && Scores.outcome == i + 1;
+                        current: !root.settings-open && Scores.view == 0 && Scores.outcome == i + 1;
                         icon: [@image-url("assets/crosshair.svg"), @image-url("assets/trophy.svg"), @image-url("assets/circle-check.svg"), @image-url("assets/chart-line.svg"), @image-url("assets/list.svg")][i];
-                        clicked => { Scores.outcome = i + 1; Scores.refresh(0); root.navigate("app"); }
+                        clicked => { Scores.visit(0, "", i + 1); root.navigate("app"); }
                     }
                 }
-                if root.route == "score-downloader": Group {
+                if root.route == "score-downloader": RailGroup {
                     label: "WORKSPACE";
-                    for name[i] in ["Player scores", "Offline scores"]: Item {
+                    for name[i] in ["Player scores", "Offline scores"]: RailItem {
                         label: name; enabled: i == 0 ? !Downloader.running : !Downloader.busy;
                         current: !root.settings-open && Downloader.online == (i == 0);
                         icon: i == 0 ? @image-url("assets/list.svg") : @image-url("assets/download.svg");
                         clicked => { Downloader.online = i == 0; root.navigate("app"); }
                     }
                 }
-                if root.route == "skin-studio": Group {
+                if root.route == "skin-studio": RailGroup {
                     label: "SKIN STUDIO";
-                    Item { label: "Gameplay preview"; icon: @image-url("assets/circle-play.svg"); current: root.viewer-section == "studio" && !root.settings-open; clicked => { root.navigate("studio"); } }
-                    Item {
+                    RailItem { label: "Gameplay preview"; icon: @image-url("assets/circle-play.svg"); current: root.viewer-section == "studio" && !root.settings-open; clicked => { root.navigate("studio"); } }
+                    RailItem {
                         label: "Skin library"; icon: @image-url("assets/palette.svg");
                         enabled: !Skins.busy && !Skins.modified && !Skins.reviewing && !Skins.proposing;
                         current: root.viewer-section != "studio" && !root.settings-open && Skins.library;
                         clicked => { Skins.library = true; root.navigate("app"); }
                     }
-                    Item {
+                    RailItem {
                         label: "Workspace"; drawing: root.grid-icon;
                         enabled: !Skins.library || (Skins.title != "" && !Skins.busy);
                         current: root.viewer-section != "studio" && !root.settings-open && !Skins.library;
                         clicked => { Skins.library = false; root.navigate("app"); }
                     }
                 }
-                if root.route == "beatmap-auditor" || root.route == "lyric-storyboard" || root.route == "tournament-client": Group {
+                if root.route == "beatmap-auditor" || root.route == "lyric-storyboard" || root.route == "tournament-client": RailGroup {
                     label: "WORKSPACE";
-                    Item {
+                    RailItem {
                         label: root.route == "beatmap-auditor" ? "Findings" : root.route == "lyric-storyboard" ? "Storyboard" : "Match";
                         icon: root.route == "beatmap-auditor" ? @image-url("assets/list.svg") : root.route == "lyric-storyboard" ? @image-url("assets/text-cursor-input.svg") : @image-url("assets/trophy.svg");
                         current: !root.settings-open;
@@ -317,7 +265,7 @@ export component Rail inherits Rectangle {
         }
         if !MusicState.floating && root.height >= (MusicState.expanded ? 710px : 610px): MusicBar {}
         if !MusicState.floating && root.height < (MusicState.expanded ? 710px : 610px): Action { label: "Audio"; clicked => { root.navigate("audio"); } }
-        Item {
+        RailItem {
             label: root.global-settings ? "Global Settings" : root.route == "score-explorer" ? "Library & settings" : "Settings";
             drawing: root.gear-icon; current: root.settings-open;
             clicked => { root.navigate("settings"); }

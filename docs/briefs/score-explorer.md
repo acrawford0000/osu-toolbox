@@ -6,6 +6,12 @@
 
 The approved incremental collection filter uses the [shared picker](../../packages/ui/src/components/CollectionPicker.svelte) and existing version database. Filter by immutable ID and version, preserve all ordered entries when appending and require a deliberate retry on conflict. See the [app guide](../score-explorer.md) and both-host cases in [Playwright](../../tests/score-explorer.spec.ts). Integration should run the native collection_copies and beatmap_atlas tests with the exchange workstream's create-from-hashes API.
 
+## Slint parity pass
+
+- Dalton selected the released Tauri layout. Compare identical 123-row preview data, first page of 73 Nori one-miss scores, full and compact standalone and Toolbox. Keep the original small test fixture for regression cases. Generate the released fixture with tooling/score-preview.mjs.
+- Reuse the native searchable picker, pager, media cover, artwork worker and rail. Score Explorer reads an explicitly requested shared snapshot passively, without adopting or upgrading old databases. Folder scans and new imports still live in the session. Older libraries require upgrading in Tauri.
+- Current checks include player IDs across searches, first-page and last-page counts, two other matching attempts, cancellation, passive reads and mode filters. Verify the matched memory report separately from frame timing. Further gaps include Score Map, cross-player comparison, complete navigation history and full artwork parity.
+
 ## Slint migration
 
 User approved the released Toolbox layout for Toolbox and standalone and waived the A/B/C pause. Preserve newer behavior, accessibility and offline use. The score-explorer workstream owns the module. Parent owns the host, verification and sign-off.
@@ -31,3 +37,13 @@ User approved the released Toolbox layout for Toolbox and standalone and waived 
 - The Medal Browser shortcut opens the current shared player’s award in Score Explorer. Check the name against Preferences on entry and while open. Query only imported session scores by assigned numeric ID, across all modes, with both UTC endpoints included. The six released intervals start at ±15 minutes. Results are newest first with 12 per page.
 - Use synthetic histories to verify a midnight award, offset timestamps, mismatched and unassigned IDs, missing imports, sample exclusion, changed default player, scan cancellation and a second page. Return to the filtered medal and reopen Explore to check the previous search. Standalone has no shortcut.
 - The native host keeps its own window’s preferences and session imports. Cross-window player updates, persisted managed histories and restoring keyboard focus to the originating medal need integration review. Parent owns compiled checks and captures.
+
+### Native navigation and report comparison
+
+- The native history keeps up to 64 screens in memory. Check the selected play, page, page size, filters, and scroll offset after Back and Forward. Opening a new screen discards the forward branch. Changing libraries or rebuilding the roster clears history.
+- Use `./tooling/slint-library-check.ps1 -Run scoreReports` for matched standalone and Toolbox screenshots at 480 and 1440 logical pixels. Add `-LocalScores` to check a temporary copy of the installed database. Keep the comparison report synthetic.
+- The first compiled navigation pass restored a selected play and scroll position on page two through Progression, a period drill-down, two Back actions and two Forward actions. The four synthetic host and size cases and the local snapshot passed.
+- The Windows software-renderer run checked cross-page details, Back and Forward through the popup, period drill-down, zoom state and selection, pan, Fit map and List paging. Score Map re-entry restores the previous list or camera. The chart uses clipped paths because software rendering ignored rotated rectangles. The comparison checks the sample curve’s vertical extent. Native grouping uses rulesets and revisions until gameplay tags are available.
+
+- Evidence runs `scoreReports` and `scoreLight` each matched eight synthetic states across four Windows host and size cases. The offline overlay and navigation checks passed. The optional installed-history run found an approved local cover on page two and restored a different selected play and the map camera. It produced no screenshots. Use `-LocalArtwork` with a current debug build to repeat.
+- Still open for Tauri parity are the audio shortcut, gameplay tag grouping, linked-player behavior, exact shared select styling and the remaining rail destinations. Compare the narrow map strip by scrolling to its actions.

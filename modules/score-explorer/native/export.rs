@@ -1,5 +1,7 @@
 //! Score Explorer's filtered CSV and current-page table, matching score-queries.
-use super::{History, Play, Query, sample};
+#[cfg(test)]
+use super::sample;
+use super::{History, Play, Query};
 use crate::destination::Guard;
 use score_engine::Client;
 use std::{
@@ -31,7 +33,7 @@ pub(super) fn output(
     let plays = if query.imported {
         history
     } else {
-        fixture = sample().map_err(|_| "Sample scores unavailable.")?;
+        fixture = super::preview().map_err(|_| "Sample scores unavailable.")?;
         &fixture
     };
     let rows = query.all(plays, players);
@@ -260,6 +262,7 @@ mod tests {
             query: String::new(),
             mode: 0,
             source: 0,
+            sample_player: None,
             client: 0,
             outcome: 0,
             order: 1,

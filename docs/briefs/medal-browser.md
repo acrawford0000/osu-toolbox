@@ -49,3 +49,7 @@ User approved the released Toolbox layout for Toolbox and standalone and waived 
 - Both layouts and the inspector use the validated Osekai picture cache. A single background worker checks saved slots first, then retries gaps independently of catalog and player refresh. Leaving the view stops scheduling new requests. Replacement catalogs invalidate pending UI updates.
 - The Toolbox host enables the shortcut with `MedalBrowserState.set_nearby_available(true)` after registering `on_open_nearby`. Arguments are medal name, shared username, decimal player ID and UTC RFC3339 award time. Return without reloading the catalog to preserve selection. Imported history has no verified shared player.
 - Slint 1.19.1 diagnostics passed for the saved view and a synthetic populated inspector. Parent verification remains due for Rust regressions, host navigation, offline artwork and both native renderers.
+
+### Shared search and results
+
+Dalton selected Tauri v0.10.1 (a1b3b61). See the [native interactions](../medal-browser.md#native-search-and-results) and [shared gallery](../../packages/ui/native/results-gallery.slint). Use the 12-match fixture with 6 earned medals. Check page-size and view changes with a selected medal, Escape focus return, retry and stale-catalog recovery. The standalone workflow and synthetic Slint event checks passed. Compared both hosts at 480 × 800 and 1200 × 760 in dark mode. Light mode was checked in Slint previews. Windows accessibility tree and light desktop captures remain open.

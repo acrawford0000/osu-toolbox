@@ -203,13 +203,18 @@ fn filter(ui: &Toolbox, browser: &Browser) {
         rows.iter()
             .map(|m| format!("{}  ·  {}", m.category, m.mode).into()),
     ));
+    // Count every filtered match before Slint pages the results. Reuse the
+    // same lookup that drives the earned badge and the inspector date.
+    let mut matched_earned = 0;
     s.set_awards(model(rows.iter().map(|m| {
-        history
-            .and_then(|h| h.awards.get(&m.id))
+        let award = history.and_then(|h| h.awards.get(&m.id));
+        matched_earned += i32::from(award.is_some());
+        award
             .map(|time| time.format("%b %-d, %Y, %H:%M UTC").to_string())
             .unwrap_or_default()
             .into()
     })));
+    s.set_matched_earned(matched_earned);
     s.set_hints(model(rows.iter().map(|m| m.description.as_str().into())));
     s.set_names(model(rows.iter().map(|m| m.name.as_str().into())));
 }
