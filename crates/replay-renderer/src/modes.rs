@@ -1,12 +1,13 @@
 //! Native non-standard playfields. Input and geometry share an absolute chart
 //! clock. These are visual projections, not judgements or score simulation.
-use super::{Frame, RenderOptions, circle, paint, recorded};
+use super::{Frame, RenderOptions, circle_rgba, paint, recorded};
 use osu_replay::{Beatmap, HitObject};
 use tiny_skia::{LineCap, PathBuilder, PixmapMut, Stroke, Transform};
 
 mod drum;
 mod fruit;
 pub use fruit::ViewerFruit;
+mod feedback;
 mod mania;
 use super::skin::Skin;
 use std::collections::BTreeMap;
@@ -128,6 +129,7 @@ const VISIBLE: usize = 1024;
 /// negative) or a ring. Emit in painter's order on either backend.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Primitive {
+    pub(super) additive: bool,
     pub(super) rotation: f32,
     /// Sprite index, with a = pixel center and b = signed pixel size (negative mirrors that axis).
     pub(super) sprite: Option<usize>,
@@ -150,7 +152,8 @@ impl Primitive {
             } else {
                 (self.outer, None)
             };
-            circle(canvas, self.a, r, stroke, self.tint);
+            let [red, green, blue] = self.tint;
+            circle_rgba(canvas, self.a, r, stroke, [red, green, blue, self.alpha]);
         } else {
             let [r, g, b] = self.tint;
             let mut brush = paint(self.tint);
@@ -190,6 +193,7 @@ pub(super) fn trail(
         {
             let weight = i as f32 / 18.;
             emit(Primitive {
+                additive: false,
                 rotation: 0.,
                 sprite: None,
                 a,
@@ -206,6 +210,8 @@ pub(super) fn trail(
 }
 
 struct Scene<'a> {
+    reactions: &'a feedback::Track,
+    additive: bool,
     viewer: bool,
     rotation: f32,
     line_alpha: u8,
@@ -222,6 +228,7 @@ struct Scene<'a> {
 impl Scene<'_> {
     fn sprite(&mut self, image: Image, a: Pixel, b: Pixel, tint: Tint, alpha: u8) -> Option<()> {
         (self.emit)(Primitive {
+            additive: self.additive,
             rotation: self.rotation,
             sprite: Some(image.index),
             a,
@@ -234,6 +241,7 @@ impl Scene<'_> {
     }
     fn line(&mut self, a: Pixel, b: Pixel, r: f32, tint: Tint) -> Option<()> {
         (self.emit)(Primitive {
+            additive: false,
             rotation: 0.,
             sprite: None,
             a,
@@ -249,6 +257,7 @@ impl Scene<'_> {
     }
     fn ring(&mut self, p: Pixel, r: f32, width: f32, tint: Tint) -> Option<()> {
         (self.emit)(Primitive {
+            additive: false,
             rotation: 0.,
             sprite: None,
             a: p,
@@ -270,6 +279,7 @@ impl Scene<'_> {
 /// visible list on the stack even for pathological overlapping holds.
 #[derive(Default)]
 pub(super) struct Modes {
+    recordings: [feedback::Track; 4],
     pub(super) hidden: bool,
     pub(super) standard: Option<(f32, f64)>,
     pub(super) viewer_scroll: Option<(f64, bool)>,
@@ -285,6 +295,13 @@ pub(super) struct Modes {
 }
 
 impl Modes {
+    pub(super) fn outcomes(&self, slot: usize) -> &[super::ViewerTiming] {
+        if self.timings.is_empty() {
+            &self.recordings[slot].timings
+        } else {
+            &self.timings
+        }
+    }
     pub(super) fn new(map: &Beatmap) -> Self {
         let mut data = Self::default();
         if map.mode == 2 {
@@ -384,6 +401,8 @@ impl Modes {
             return None;
         }
         let mut scene = Scene {
+            reactions: &self.recordings[options.recording],
+            additive: false,
             viewer: !self.timings.is_empty(),
             rotation: 0.,
             line_alpha: 255,
@@ -448,7 +467,7 @@ impl Modes {
             }
             if o.end + 90. < s.time
                 || self
-                    .timings
+                    .outcomes(s.options.recording)
                     .get(i)
                     .and_then(|t| t.head)
                     .is_some_and(|j| j.time <= s.time)
@@ -511,6 +530,7 @@ impl Modes {
         if !self.timings.is_empty() {
             return Some(());
         }
+        s.drum_reactions(target, y, height)?;
         if let Some(bar) = s.art.get("taiko-bar-left", s.time) {
             s.sprite(bar, (90. * unit, y), (180. * unit, height), PLAIN, 255)?;
             return s.strikes(keys, unit, y);
@@ -543,7 +563,7 @@ impl Modes {
 
     fn mania(&self, s: &mut Scene<'_>) -> Option<()> {
         let map = s.map;
-        let lanes = map.cs.round_ties_even().clamp(1., 18.) as usize;
+        let lanes = (map.cs.round_ties_even() as usize).clamp(1, 18);
         let unit = s.h / 480.;
         let stage = s.art.stages.get(&lanes);
         let width = (56. * unit).min(s.w / lanes as f32);
@@ -561,7 +581,10 @@ impl Modes {
         };
         let mut keys = s
             .input()
-            .filter(|_| self.timings.is_empty() || s.frames.last().is_some_and(|f| s.time <= f.0))
+            .filter(|_| {
+                self.outcomes(s.options.recording).is_empty()
+                    || s.frames.last().is_some_and(|f| s.time <= f.0)
+            })
             .map_or(0, |f| f.1 as u32);
         let recorded_speed = s.input().map_or(0., |f| {
             (f64::from(f.2) * 6000. / self.dominant).round() / 10.
@@ -581,11 +604,12 @@ impl Modes {
         let scroll = |t| if constant { t } else { self.scroll_at(map, t) };
         let now = scroll(s.time);
         let y = |t| line - ((scroll(t) - now) * scale) as f32;
+        let mut flashes = [None; 18];
         let mut notes = [(0_usize, 0., 0., false, 255); VISIBLE];
         let mut count = 0;
-        let first = self.ends.partition_point(|&end| end + 120. < s.time);
+        let first = self.ends.partition_point(|&end| end + 320. < s.time);
         for (i, o) in map.objects.iter().enumerate().skip(first) {
-            if o.end + 120. < s.time {
+            if o.end + 320. < s.time {
                 continue;
             }
             let lane = ((o.x * lanes as f64 / 512.) as usize).min(lanes - 1);
@@ -593,16 +617,24 @@ impl Modes {
                 keys |= 1 << lane;
             }
             let hold = o.end > o.time;
-            let (head, alpha) = if let Some(timing) = self.timings.get(i) {
+            let (head, alpha) = if let Some(timing) = self.outcomes(s.options.recording).get(i) {
                 let judged = timing.head.filter(|j| j.time <= s.time);
                 let outcome = if hold { timing.tail } else { timing.head };
-                if outcome.is_some_and(|j| j.hit && j.time <= s.time) {
-                    continue;
-                }
                 let held = hold
                     && judged.is_some_and(|j| j.hit)
                     && keys & (1 << lane) != 0
                     && s.time <= o.end;
+                if !s.viewer
+                    && let Some(j) = timing.tail.filter(|t| t.time <= s.time).or(judged)
+                    && j.hit
+                    && (held || s.time - j.time < 160.)
+                    && flashes[lane].is_none_or(|(at, _)| at < j.time)
+                {
+                    flashes[lane] = Some((j.time, held));
+                }
+                if o.end + 120. < s.time || outcome.is_some_and(|j| j.hit && j.time <= s.time) {
+                    continue;
+                }
                 let mut opacity = (1. + (o.end - s.time) / 120.).clamp(0., 1.)
                     * if hold && judged.is_some() && !held {
                         0.46
@@ -642,7 +674,7 @@ impl Modes {
             }
         }
         if let Some(stage) = stage {
-            return stage.paint(s, keys, &notes[..count], y);
+            return stage.paint(s, keys, &notes[..count], y, &flashes);
         }
         for i in 0..lanes {
             let pressed = keys & (1 << i) != 0;

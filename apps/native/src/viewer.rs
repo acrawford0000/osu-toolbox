@@ -7,7 +7,11 @@ use std::{
     cell::{Cell, RefCell},
     io::Read,
     rc::Rc,
-    sync::{Arc, Mutex, mpsc::sync_channel},
+    sync::{
+        Arc, RwLock,
+        atomic::{AtomicU64, Ordering},
+        mpsc::sync_channel,
+    },
     time::{Duration, Instant},
 };
 
@@ -18,6 +22,9 @@ use std::path::PathBuf;
 pub(crate) mod background;
 #[path = "../../../modules/replay-viewer/native/library.rs"]
 mod library;
+#[path = "viewer_stream.rs"]
+mod stream;
+pub(crate) use stream::shutdown as stop_stream;
 
 use crate::bindings::{PlayReadout, TimingMark};
 use crate::replay_native::live_hud::LiveHud;
@@ -225,8 +232,32 @@ struct Batch {
     device: wgpu::Device,
     queue: wgpu::Queue,
     views: Vec<GpuRenderer>,
+    stream: Option<stream::Producer>,
 }
 impl Batch {
+    fn encode_view(
+        view: &mut GpuRenderer,
+        encoder: &mut wgpu::CommandEncoder,
+        s: &Session,
+        t: f32,
+        i: usize,
+        cfg: RenderSettings,
+    ) -> Option<wgpu::Texture> {
+        view.set_transparent(s.art.background.is_some());
+        let (w, h) = cfg.size(i);
+        view.set_options(cfg.cursor, cfg.trails, cfg.mania);
+        view.select_recording(i.saturating_sub(1));
+        view.set_stable_field(s.stable_field(i));
+        view.encode(
+            encoder,
+            &s.renderer,
+            f64::from(t) + f64::from(s.offsets[i.saturating_sub(1)]),
+            s.input(i),
+            w,
+            h,
+        )
+    }
+
     fn render(
         &mut self,
         s: &Session,
@@ -246,7 +277,7 @@ impl Batch {
                 let start = Instant::now();
                 let skin = s.art.skins.get(i.saturating_sub(1));
                 let reuse = self.sharing == Sharing::Atlas && i == 1;
-                let mut view = if reuse {
+                let view = if reuse {
                     // Main and linked A have the same material. Writes stay per-view.
                     self.views[0].sibling()
                 } else if i > 0 && self.sharing != Sharing::Separate {
@@ -265,20 +296,9 @@ impl Batch {
                         if reuse { 0 } else { view.atlas_bytes() }
                     );
                 }
-                view.set_transparent(s.art.background.is_some());
                 self.views.push(view);
             }
-            let (w, h) = cfg.size(i);
-            self.views[i].set_options(cfg.cursor, cfg.trails, cfg.mania);
-            self.views[i].set_stable_field(s.stable_field(i));
-            let texture = self.views[i].encode(
-                &mut encoder,
-                &s.renderer,
-                f64::from(t) + f64::from(s.offsets[i.saturating_sub(1)]),
-                s.input(i),
-                w,
-                h,
-            )?;
+            let texture = Self::encode_view(&mut self.views[i], &mut encoder, s, t, i, cfg)?;
             images.push(slint::Image::try_from(texture).ok()?);
         }
         self.queue.submit([encoder.finish()]);
@@ -425,6 +445,10 @@ impl Session {
             if let Some(path) = path {
                 (labels[index], inputs[index]) = read(path)?;
             }
+        }
+        for (slot, (input, player)) in inputs.iter().zip(&players).enumerate() {
+            self.renderer
+                .set_recorded_input(slot, input, player.lazer, Some(&player.live));
         }
         let [first, b, c, d] = inputs;
         self.frames = first;
@@ -602,6 +626,14 @@ fn open_recording(
         Details::default(),
         Details::default(),
     ];
+    for (slot, player) in s.art.players.iter().enumerate() {
+        s.renderer.set_recorded_input(
+            slot,
+            if slot == 0 { &r.frames } else { &[] },
+            player.lazer,
+            Some(&player.live),
+        );
+    }
     s.frames = r.frames;
     s.others = None;
     s.offsets = [0; 4];
@@ -967,14 +999,19 @@ pub(crate) fn connect(
     let (out, results) = sync_channel(1);
     HANDOFF.set(Some(tx.clone()));
     library::connect(ui, tx.clone());
-    let shared = Arc::new(Mutex::new(None::<Session>));
+    let shared = Arc::new(RwLock::new(None::<Session>));
+    let version = Arc::new(AtomicU64::new(0));
+    let changing = version.clone();
     let worker = shared.clone();
     std::thread::spawn(move || {
         let mut installed: Option<InstalledSkins> = None;
         while let Ok(job) = rx.recv() {
-            let Ok(mut session) = worker.lock() else {
+            let Ok(mut session) = worker.write() else {
                 break;
             };
+            if !matches!(&job, Request::Draw(..)) {
+                changing.fetch_add(1, Ordering::AcqRel);
+            }
             let keep = matches!(&job, Request::Library(item) if !matches!(item.as_ref(),library::Selection::Play(..)))
                 || matches!(&job, Request::Installed(_))
                 || matches!(&job,Request::Open(action) if keeps_position(action));
@@ -1023,6 +1060,7 @@ pub(crate) fn connect(
                             (2..=4, Some(pair)) => &pair[i - 2],
                             _ => &[],
                         };
+                        s.renderer.select_recording(i.saturating_sub(1));
                         s.renderer.set_stable_field(s.stable_field(i));
                         if !s.renderer.render_skinned(
                             f64::from(t) + f64::from(s.offsets[i.saturating_sub(1)]),
@@ -1196,6 +1234,7 @@ pub(crate) fn connect(
                     device: device.clone(),
                     queue: queue.clone(),
                     views: Vec::new(),
+                    stream: None,
                 }));
                 eprintln!("WGPU 30 rendering initialized");
             }
@@ -1221,6 +1260,9 @@ pub(crate) fn connect(
     let mut rate_start = Instant::now();
     let mut rate_state = (false, false, false, false, false);
     let mut raster_active = false;
+    let use_stream = std::env::args_os().any(|a| a == "--gpu-stream");
+    let mut previous_sets = 0u64;
+    let mut failed_stream = None;
     let direct_sync = std::env::var_os("TOOLBOX_REPLAY_DIRECT_SYNC").is_some();
     ui.global::<ViewerOptions>()
         .set_uncapped(std::env::args_os().any(|a| a == "--uncapped"));
@@ -1233,6 +1275,7 @@ pub(crate) fn connect(
     let bookmarks = crate::bookmarks::Store::new(ui);
     let mut selected_chart = None;
     let mut position = 0_f64;
+    let mut deferred_reply = None;
     *tick.borrow_mut() = Some(Box::new(move || {
         if trace.finished() {
             return;
@@ -1341,7 +1384,7 @@ pub(crate) fn connect(
         };
         last = now;
         playing = p.get_playing();
-        if let Ok(reply) = results.try_recv() {
+        if let Some(reply) = deferred_reply.take().or_else(|| results.try_recv().ok()) {
             match reply {
                 Reply::Catalog(names) => {
                     p.set_loading(false);
@@ -1375,9 +1418,13 @@ pub(crate) fn connect(
                             }
                             p.set_audio_status("".into());
                             if let Some(batch) = gpu.borrow_mut().as_mut() {
+                                batch.stream = None;
                                 batch.views.clear();
                             }
-                            let Ok(mut loaded) = shared.try_lock() else {
+                            let Ok(mut loaded) = shared.try_write() else {
+                                // A retiring stream may still be releasing its last read.
+                                deferred_reply = Some(Reply::Opened(Ok((title, duration))));
+                                p.set_loading(true);
                                 return;
                             };
                             let Some(session) = loaded.as_mut() else {
@@ -1547,6 +1594,14 @@ pub(crate) fn connect(
         options.set_gpu_available(accelerated);
         let live = accelerated && !paused && p.get_playing();
         let fast = live && options.get_uncapped() && !raster_active;
+        let streaming = use_stream && live && grid && !raster_active && p.get_standard();
+        if !streaming {
+            if let Some(batch) = gpu.borrow_mut().as_mut() {
+                batch.stream = None;
+            }
+            previous_sets = 0;
+            failed_stream = None;
+        }
         i_slint_renderer_femtovg::wgpu::request_uncapped(fast);
         let display = live && (options.get_uncapped() || options.get_show_fps());
         let grid_display = grid && live && options.get_show_fps();
@@ -1599,6 +1654,16 @@ pub(crate) fn connect(
                         .set_fps_text(format!("Grid {rate}").into());
                 }
                 text.push_str(&format!("  /  Grid {rate}"));
+                if let Some(batch) = gpu.borrow().as_ref()
+                    && let Some(worker) = &batch.stream
+                {
+                    let n = worker.count();
+                    text.push_str(&format!(
+                        "  /  GPU {:.0} sets/s",
+                        n.saturating_sub(previous_sets) as f64 / seconds
+                    ));
+                    previous_sets = n;
+                }
             }
             if display {
                 options.set_fps_text(text.into());
@@ -1671,8 +1736,61 @@ pub(crate) fn connect(
         if paused || p.get_duration() <= 0. {
             return;
         }
-        let key = (epoch.get(), p.get_time(), grid, cfg);
+        let mut key = (epoch.get(), p.get_time(), grid, cfg);
         if !busy && !waiting.get() && !outstanding.get() && requested != Some(key) {
+            let loaded = shared.try_read();
+            let mut ready = None;
+            if streaming
+                && loaded.as_ref().is_ok_and(|guard| guard.is_some())
+                && p.get_playing()
+                && failed_stream != Some(key.0)
+                && let Some(batch) = gpu.borrow_mut().as_mut()
+                && batch.views.len() == 5
+            {
+                let end = if p.get_looping() && p.get_loop_end() > p.get_loop_start() {
+                    p.get_loop_end()
+                } else {
+                    p.get_duration()
+                };
+                let clock = stream::Clock {
+                    epoch: key.0,
+                    chart: key.1,
+                    end,
+                    rate: p.get_speed(),
+                    at: now,
+                    cfg,
+                };
+                if batch
+                    .stream
+                    .as_ref()
+                    .is_some_and(stream::Producer::finished)
+                {
+                    batch.stream = None;
+                    failed_stream = Some(key.0);
+                } else {
+                    if batch.stream.is_none() {
+                        batch.stream = stream::Producer::start(
+                            batch,
+                            shared.clone(),
+                            version.clone(),
+                            clock,
+                            trace.active(),
+                        );
+                        if batch.stream.is_none() {
+                            failed_stream = Some(key.0);
+                        }
+                    }
+                    let minimum = requested
+                        .filter(|old| old.0 == key.0)
+                        .map_or(-1., |old| old.1);
+                    if let Some(worker) = &batch.stream
+                        && let Some((sample, images)) = worker.take(clock, minimum)
+                    {
+                        key.1 = sample;
+                        ready = Some(images);
+                    }
+                }
+            }
             p.set_clock(
                 format!(
                     "{} / {}",
@@ -1682,7 +1800,7 @@ pub(crate) fn connect(
                 .into(),
             );
             let mut hardware = false;
-            if let Ok(loaded) = shared.try_lock()
+            if let Ok(loaded) = loaded
                 && let Some(s) = loaded.as_ref()
             {
                 let keys = |i| {
@@ -1797,7 +1915,7 @@ pub(crate) fn connect(
                 }
                 let encoding = Instant::now();
                 if let Some(g) = gpu.borrow_mut().as_mut()
-                    && let Some(image) = g.render(s, key.1, grid, cfg)
+                    && let Some(image) = ready.or_else(|| g.render(s, key.1, grid, cfg))
                 {
                     trace.submit(key.1, grid, pumped, encoding);
                     waiting.set(grid);

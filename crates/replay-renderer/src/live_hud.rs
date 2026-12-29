@@ -1,6 +1,6 @@
 //! Prefixes on the exported replay clock. The caller adds the slot offset once.
 use super::{
-    Analysis, Frame, ReplayRenderer, SoundPlan,
+    Analysis, Frame, Judgement, ReplayRenderer, SoundPlan, ViewerTiming,
     judgments::{self, LAZER, Part, Review},
 };
 use osu_replay::{Beatmap, Replay};
@@ -29,6 +29,7 @@ pub struct LiveHud(Arc<History>);
 
 #[derive(Default)]
 struct History {
+    timings: Vec<ViewerTiming>,
     events: Vec<Prefix>,
     inputs: Vec<Input>,
     first: f64,
@@ -197,6 +198,9 @@ fn lazer_curve(map: &Beatmap, review: &Review, version: u32) -> Option<Vec<u32>>
 }
 
 impl LiveHud {
+    pub(super) fn timings(&self) -> &[ViewerTiming] {
+        &self.0.timings
+    }
     fn new(map: &Beatmap, review: &Review, frames: &[Frame], version: u32, auto: bool) -> Self {
         let lazer = version >= LAZER;
         let curve = if lazer && !auto {
@@ -274,6 +278,18 @@ impl LiveHud {
             inputs.push(input);
         }
         Self(Arc::new(History {
+            timings: review
+                .heads
+                .iter()
+                .map(|h| ViewerTiming {
+                    head: h.as_ref().map(|e| Judgement {
+                        time: e.time,
+                        hit: e.result > 0,
+                    }),
+                    tail: None,
+                })
+                .collect(),
+
             events,
             inputs,
             first: map.objects.first().map_or(0., |o| o.time),

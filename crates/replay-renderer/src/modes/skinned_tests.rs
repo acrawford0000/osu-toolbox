@@ -365,3 +365,103 @@ fn viewer_catch_contact_visibility_rotation_and_seek() {
     assert!(render(&renderer, 900.).is_empty());
     assert!(!render(&renderer, 300.).is_empty());
 }
+
+#[test]
+fn native_mania_feedback_uses_real_edges_per_player_and_resets_on_auto() {
+    let map = chart(3, "64,192,1000,1,0\n64,192,1500,128,0,1800:0:0:0:0:");
+    let frames = [
+        (0., 0., 0., 0),
+        (1025., 1., 0., 0),
+        (1070., 0., 0., 0),
+        (1500., 1., 0., 0),
+        (1800., 0., 0., 0),
+        (2100., 0., 0., 0),
+    ];
+    let mut skin = Skin::default();
+    for key in [
+        "mania-key1",
+        "lightingn",
+        "lightingl",
+        "mania-hit300",
+        "mania-hit300g",
+    ] {
+        insert(&mut skin, key, 96, 48, 1);
+    }
+    let art = ModeArt::new(&skin);
+    let mut chart = crate::ReplayRenderer::new(map).expect("mania");
+    chart.set_recorded_input(2, &frames, false, None);
+    let draw = |chart: &crate::ReplayRenderer, time: f64, recording: usize| {
+        let mut out = Vec::new();
+        chart
+            .modes
+            .draw_skinned(
+                &chart.map,
+                time,
+                &frames,
+                (800, 480),
+                RenderOptions {
+                    recording,
+                    ..Default::default()
+                },
+                &art,
+                |p| {
+                    out.push(p);
+                    Some(())
+                },
+            )
+            .expect("valid stage");
+        out
+    };
+    let first = draw(&chart, 1050., 2);
+    assert!(find(&skin, &first, "lightingn").additive);
+    assert!(!find(&skin, &first, "mania-hit300").additive);
+    let hold = draw(&chart, 1710., 2);
+    assert!(find(&skin, &hold, "lightingl").additive);
+    let release = draw(&chart, 1820., 2);
+    assert!(!find(&skin, &release, "mania-hit300g").additive);
+    assert_eq!(draw(&chart, 1050., 2), first);
+    assert!(!draw(&chart, 1050., 0).iter().any(|p| p.additive));
+    chart.set_recorded_input(2, &[], false, None);
+    assert_eq!(draw(&chart, 1050., 2), draw(&chart, 1050., 0));
+}
+
+#[test]
+fn native_taiko_flight_follows_the_strike_and_expires_after_800_ms() {
+    let mut chart = crate::ReplayRenderer::new(chart(1, "256,192,1000,1,0")).expect("taiko");
+    let frames = [
+        (0., 0., 0., 0),
+        (980., 0., 0., 1),
+        (990., 0., 0., 0),
+        (2000., 0., 0., 0),
+    ];
+    chart.set_recorded_input(0, &frames, false, None);
+    let mut skin = Skin::default();
+    insert(&mut skin, "taikohitcircle", 128, 128, 1);
+    let art = ModeArt::new(&skin);
+    let draw = |time| {
+        let mut out = Vec::new();
+        chart
+            .modes
+            .draw_skinned(
+                &chart.map,
+                time,
+                &frames,
+                (800, 480),
+                RenderOptions::default(),
+                &art,
+                |p| {
+                    out.push(p);
+                    Some(())
+                },
+            )
+            .expect("valid lane");
+        out
+    };
+    let start = draw(980.);
+    let apex = draw(1280.);
+    let a = find(&skin, &start, "taikohitcircle");
+    let b = find(&skin, &apex, "taikohitcircle");
+    assert!(b.a.1 < a.a.1 && b.alpha < a.alpha && b.b.0 < a.b.0);
+    assert!(!draw(1780.).iter().any(|p| p.sprite == a.sprite));
+    assert_eq!(draw(980.), start);
+}

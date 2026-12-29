@@ -399,6 +399,7 @@ fn desktop(
         ui.run().map_err(Into::into)
     };
     _viewer.stop();
+    viewer::stop_stream();
     if testing {
         eprintln!("Stopped event loop");
     }

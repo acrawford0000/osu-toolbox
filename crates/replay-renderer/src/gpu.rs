@@ -351,9 +351,7 @@ fn upload_atlas(
 // RGBA32F texel, fetched at integer coordinates without filtering.
 #[cfg(target_arch = "wasm32")]
 type SegmentStore = wgpu::TextureView;
-#[cfg(target_arch = "wasm32")]
 mod tile_cache;
-#[cfg(any(target_arch = "wasm32", test))]
 mod tile_slots;
 #[cfg(not(target_arch = "wasm32"))]
 type SegmentStore = wgpu::Buffer;
@@ -423,6 +421,7 @@ impl Tracks {
 
 #[derive(Default)]
 struct Batch {
+    glow: Option<std::ops::Range<u32>>,
     tracks: Tracks,
     options: RenderOptions,
     art: Art,
@@ -434,6 +433,43 @@ type Pixel = (f32, f32);
 type Tint = [u8; 3];
 
 impl Batch {
+    fn viewer_style(&mut self, frames: Option<usize>, flat: bool, trail_rotate: bool) -> bool {
+        let art = &mut self.art;
+        art.cursor_rotate = trail_rotate;
+        art.viewer_flat = Some(flat);
+        // Leave incomplete fonts to the viewer, including its text fallback.
+        for image in [
+            &mut art.head,
+            &mut art.overlay,
+            &mut art.start,
+            &mut art.start_overlay,
+            &mut art.end,
+            &mut art.end_overlay,
+            &mut art.approach,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            *image = image.cropped(256);
+        }
+        for image in art.digits.iter_mut().flatten() {
+            *image = image.cropped(320);
+        }
+        if art.digits.iter().any(Option::is_none) {
+            art.digits.fill(None);
+        }
+        art.viewer_balls = !art.missing_follow
+            && frames.is_some_and(|n| n == art.ball_frames.len())
+            && art.ball.is_some();
+        self.tracks.reset();
+        art.viewer_balls
+    }
+
+    /// Whether every combo digit is available for in-order GPU drawing.
+    fn has_combo_font(&self) -> bool {
+        self.art.digits.iter().all(Option::is_some)
+    }
+
     // Attribute order must match the vertex buffer layout in new().
     fn capsule(&mut self, a: Pixel, b: Pixel, outer: f32, inner: f32, tint: Tint) -> Option<()> {
         if self.instances.len() >= MAX_INSTANCES {
@@ -753,6 +789,14 @@ impl Batch {
     }
 
     fn primitive(&mut self, p: super::modes::Primitive) -> Option<()> {
+        if p.additive {
+            let n = self.instances.len() as u32;
+            let run = self.glow.get_or_insert(n..n);
+            if run.end != n {
+                return None;
+            }
+            run.end += 1;
+        }
         if let Some(index) = p.sprite {
             let region = (*self.art.mode_regions.get(index)?)?;
             let (sin, cos) = p.rotation.sin_cos();
@@ -881,6 +925,7 @@ impl Batch {
         height: u32,
     ) -> Option<()> {
         self.instances.clear();
+        self.glow = None;
         self.scale = [2. / width as f32, -2. / height as f32].map(f32::to_le_bytes);
         if renderer.map.mode != 0 {
             let art = self.art.modes.clone();
@@ -907,11 +952,8 @@ impl Batch {
         };
         let decay = if self.art.imported { 240. } else { 175. };
         let objects = &renderer.map.objects;
-        let history = if renderer.modes.timings.is_empty() {
-            decay
-        } else {
-            700.
-        };
+        let timings = renderer.modes.outcomes(self.options.recording);
+        let history = if timings.is_empty() { decay } else { 700. };
         let left = renderer.ends.partition_point(|&end| end + history < time);
         let visible = left..visible.end;
         for index in visible.clone().rev() {
@@ -925,14 +967,10 @@ impl Batch {
             if hidden && !o.path.is_empty() {
                 alpha *= ((o.end - time) / (o.end - o.time + 0.6 * approach)).clamp(0., 1.);
             }
-            let judgement = renderer.modes.timings.get(index).and_then(|t| t.head);
-            let elapsed = judgement.map_or(-until, |j| time - j.time);
-            let lifetime = if judgement.is_some_and(|j| !j.hit) {
-                75.
-            } else {
-                decay
-            };
-            if fade <= 0. || (alpha <= 0. && (o.kind == "spinner" || elapsed >= lifetime)) {
+            let judgement = timings.get(index).and_then(|t| t.head);
+            let (reaction_alpha, head_scale, burst) =
+                super::head_reaction(judgement, time, until, decay);
+            if fade <= 0. || (alpha <= 0. && (o.kind == "spinner" || reaction_alpha <= 0.)) {
                 continue;
             }
             let tint = self.art.tint(renderer, index);
@@ -1030,15 +1068,10 @@ impl Batch {
             let head_alpha = if hidden {
                 ((until / approach - 0.3) / 0.3).clamp(0., 1.)
             } else {
-                (1. - elapsed / lifetime).clamp(0., 1.)
+                reaction_alpha
             };
             if o.kind != "spinner" && head_alpha > 0. {
-                let burst = judgement.is_some_and(|j| j.hit) && elapsed > 0.;
-                let r = if burst {
-                    r * (1. + 0.4 * (1. - (1. - elapsed / decay).powi(2))) as f32
-                } else {
-                    r
-                };
+                let r = r * head_scale;
                 let start = self.instances.len();
                 let slider = !o.path.is_empty();
                 let base = if slider {
@@ -1082,9 +1115,7 @@ impl Batch {
             if (hidden && index != 0)
                 || until < 0.
                 || o.kind == "spinner"
-                || renderer
-                    .modes
-                    .timings
+                || timings
                     .get(index)
                     .and_then(|t| t.head)
                     .is_some_and(|j| j.time <= time)
@@ -1160,6 +1191,11 @@ impl Batch {
     }
 }
 
+/// A reusable playfield target. Hosts retain the displayed slot until the
+/// consumers have submitted their draws on this renderer's queue.
+#[derive(Default)]
+pub struct RenderSlot(Option<Target>);
+
 struct Target {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
@@ -1169,7 +1205,6 @@ struct Target {
 struct Pipelines {
     render: wgpu::RenderPipeline,
     format: wgpu::TextureFormat,
-    #[cfg(target_arch = "wasm32")]
     compute: Option<wgpu::ComputePipeline>,
 }
 
@@ -1177,19 +1212,17 @@ mod beam;
 pub use beam::{BeamRenderer, BeamView};
 
 impl Pipelines {
-    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Replay shapes"),
-            #[cfg(not(target_arch = "wasm32"))]
-            source: wgpu::ShaderSource::Wgsl(include_str!("gpu.wgsl").into()),
-            #[cfg(target_arch = "wasm32")]
-            source: wgpu::ShaderSource::Wgsl(tile_cache::shader(device).into()),
-        });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    fn pipeline(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        shader: &wgpu::ShaderModule,
+        blend: wgpu::BlendState,
+    ) -> wgpu::RenderPipeline {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Replay shapes"),
             layout: None,
             vertex: wgpu::VertexState {
-                module: &shader,
+                module: shader,
                 entry_point: Some("vertex"),
                 compilation_options: Default::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout {
@@ -1205,22 +1238,29 @@ impl Pipelines {
             depth_stencil: None,
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &shader,
+                module: shader,
                 entry_point: Some("fragment"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    blend: Some(blend),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
             multiview_mask: None,
             cache: None,
+        })
+    }
+
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Replay shapes"),
+            source: wgpu::ShaderSource::Wgsl(tile_cache::shader(device).into()),
         });
+        let pipeline = Self::pipeline(device, format, &shader, wgpu::BlendState::ALPHA_BLENDING);
         Pipelines {
             render: pipeline,
             format,
-            #[cfg(target_arch = "wasm32")]
             compute: tile_cache::pipeline(device, &shader),
         }
     }
@@ -1304,12 +1344,12 @@ fn upload_tracks(queue: &wgpu::Queue, segments: &SegmentStore, tracks: &mut Trac
 
 /// Owns a reusable GPU texture and instance buffer for one replay viewport.
 pub struct GpuRenderer {
+    glow: Option<(wgpu::RenderPipeline, wgpu::BindGroup)>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipelines: Pipelines,
     instances: wgpu::Buffer,
     segments: SegmentStore,
-    #[cfg(target_arch = "wasm32")]
     cache: Option<tile_cache::Cache>,
     batch: Batch,
     atlas: Atlas,
@@ -1319,6 +1359,12 @@ pub struct GpuRenderer {
 }
 
 impl GpuRenderer {
+    /// Exchange this view's current target with a slot owned by the same
+    /// renderer. Store the result back after encoding, before selecting another.
+    pub fn swap_slot(&mut self, slot: &mut RenderSlot) {
+        std::mem::swap(&mut self.target, &mut slot.0);
+    }
+
     /// Check the limits actually granted on the device before creating resources.
     /// Hosts can select raster rendering if the fragment storage stream is unavailable.
     #[must_use]
@@ -1425,7 +1471,6 @@ impl GpuRenderer {
         });
         let segments = segment_store(device);
         let binding = atlas.bind(device, &pipelines.render, &segments);
-        #[cfg(target_arch = "wasm32")]
         let cache = pipelines
             .compute
             .as_ref()
@@ -1433,10 +1478,10 @@ impl GpuRenderer {
         Self {
             atlas,
             binding,
+            glow: None,
             device: device.clone(),
             queue: queue.clone(),
             pipelines,
-            #[cfg(target_arch = "wasm32")]
             cache,
             segments,
             instances,
@@ -1448,6 +1493,11 @@ impl GpuRenderer {
             transparent: false,
             target: None,
         }
+    }
+
+    /// Select this view's precomputed native replay feedback.
+    pub fn select_recording(&mut self, slot: usize) {
+        self.batch.options.recording = slot.min(3);
     }
 
     /// Set cursor scale (0.4 to 2), trails and mania speed (1 to 40, zero follows replay).
@@ -1479,43 +1529,16 @@ impl GpuRenderer {
     /// Bind the viewer's presentation choices after uploading a standard skin.
     /// Returns true only if the complete requested ball animation fits the atlas.
     pub fn viewer_style(&mut self, frames: Option<usize>, flat: bool, trail_rotate: bool) -> bool {
-        let art = &mut self.batch.art;
-        art.cursor_rotate = trail_rotate;
-        art.viewer_flat = Some(flat);
-        // Leave incomplete fonts to the viewer, including its text fallback.
-        for image in [
-            &mut art.head,
-            &mut art.overlay,
-            &mut art.start,
-            &mut art.start_overlay,
-            &mut art.end,
-            &mut art.end_overlay,
-            &mut art.approach,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            *image = image.cropped(256);
-        }
-        for image in art.digits.iter_mut().flatten() {
-            *image = image.cropped(320);
-        }
-        if art.digits.iter().any(Option::is_none) {
-            art.digits.fill(None);
-        }
-        art.viewer_balls = !art.missing_follow
-            && frames.is_some_and(|n| n == art.ball_frames.len())
-            && art.ball.is_some();
-        self.batch.tracks.reset();
-        art.viewer_balls
+        self.batch.viewer_style(frames, flat, trail_rotate)
     }
 
     /// Whether every combo digit is available for in-order GPU drawing.
     pub fn has_combo_font(&self) -> bool {
-        self.batch.art.digits.iter().all(Option::is_some)
+        self.batch.has_combo_font()
     }
 
     fn install_skin(&mut self, skin: &Skin, mode: Option<u8>) {
+        self.glow = None;
         self.batch.tracks.reset();
         (self.batch.art, self.atlas) = upload_atlas(&self.device, &self.queue, Some(skin), mode);
         self.binding = self
@@ -1584,6 +1607,20 @@ impl GpuRenderer {
         let target = self.target.as_ref()?;
         let view = target.view.clone();
         let image = target.texture.clone();
+        // A caller can abandon this encoder if a later view fails. Fill new
+        // slots on our queue before advertising a hit in a subsequent frame.
+        // Warm frames need neither a second encoder nor a second submission.
+        if let (Some(cache), Some(compute)) = (&mut self.cache, &self.pipelines.compute)
+            && !self.batch.tracks.segments.is_empty()
+        {
+            upload_tracks(&self.queue, &self.segments, &mut self.batch.tracks);
+            cache.prepare_owned(
+                compute,
+                &self.device,
+                &self.queue,
+                &mut self.batch.instances,
+            );
+        }
         self.record(encoder, &view);
         Some(image)
     }
@@ -1611,7 +1648,6 @@ impl GpuRenderer {
         }
         self.prepare(renderer, time_ms, frames, target.width(), target.height())?;
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        #[cfg(target_arch = "wasm32")]
         if let (Some(cache), Some(compute)) = (&mut self.cache, &self.pipelines.compute)
             && !self.batch.tracks.segments.is_empty()
         {
@@ -1647,7 +1683,6 @@ impl GpuRenderer {
             .prepare(renderer, time_ms, frames, width, height)?;
         // Geometry is append-only between resets. Invalidate before either
         // presentation path can upload a replacement under the same indices.
-        #[cfg(target_arch = "wasm32")]
         if self.batch.tracks.uploaded == 0
             && !self.batch.tracks.segments.is_empty()
             && let Some(cache) = &mut self.cache
@@ -1659,6 +1694,36 @@ impl GpuRenderer {
 
     fn record(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
         upload_tracks(&self.queue, &self.segments, &mut self.batch.tracks);
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.batch.glow.is_some() && self.glow.is_none() {
+            // Lighting uses the unmodified sprite shader with additive colour.
+            // No slider cache bindings are needed for this run of sprites.
+            let shader = self
+                .device
+                .create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("Replay lighting"),
+                    source: wgpu::ShaderSource::Wgsl(include_str!("gpu.wgsl").into()),
+                });
+            let add = wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            };
+            let pipeline = Pipelines::pipeline(
+                &self.device,
+                self.pipelines.format,
+                &shader,
+                wgpu::BlendState {
+                    color: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::SrcAlpha,
+                        ..add
+                    },
+                    alpha: add,
+                },
+            );
+            let binding = self.atlas.bind(&self.device, &pipeline, &self.segments);
+            self.glow = Some((pipeline, binding));
+        }
         let instances = &self.batch.instances;
         if !instances.is_empty() {
             self.queue
@@ -1690,12 +1755,27 @@ impl GpuRenderer {
             if !instances.is_empty() {
                 pass.set_pipeline(&self.pipelines.render);
                 pass.set_bind_group(0, &self.binding, &[]);
-                #[cfg(target_arch = "wasm32")]
                 if let Some(cache) = &self.cache {
                     pass.set_bind_group(1, &cache.read, &[]);
                 }
                 pass.set_vertex_buffer(0, self.instances.slice(..));
-                pass.draw(0..4, 0..instances.len() as u32);
+                let end = instances.len() as u32;
+                if let (Some(range), Some((pipeline, binding))) = (&self.batch.glow, &self.glow) {
+                    pass.draw(0..4, 0..range.start);
+                    pass.set_pipeline(pipeline);
+                    pass.set_bind_group(0, binding, &[]);
+                    pass.draw(0..4, range.clone());
+                    if range.end < end {
+                        pass.set_pipeline(&self.pipelines.render);
+                        pass.set_bind_group(0, &self.binding, &[]);
+                        if let Some(cache) = &self.cache {
+                            pass.set_bind_group(1, &cache.read, &[]);
+                        }
+                        pass.draw(0..4, range.end..end);
+                    }
+                } else {
+                    pass.draw(0..4, 0..end);
+                }
             }
         }
     }

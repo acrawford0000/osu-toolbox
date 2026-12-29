@@ -12,12 +12,18 @@ window events, background composition, audio, HUD and transport.
    for another. Each view has isolated writable resources. Configure every view
    with `set_options(cursor_scale, trails, mania_speed)`, `set_stable_field(bool)`
    and `set_transparent(has_background)`.
+   For NM comparison, call `set_recorded_input` on the chart after changing
+   each recording, including empty slots. Select the corresponding slot on the
+   renderer after setting options. These visual events do not affect scoring.
 3. Sample one chart clock. For each view call
    `encode(&mut encoder, &chart, chart_ms + offset_ms, frames, width, height)`.
    Frames are ordered `&[(f64, f32, f32, u32)]` (milliseconds, x, y, keys).
    An empty slice selects Auto. The result is an optional sampleable RGBA8Unorm
    texture handle reused until resize. Composite before reuse. Encode each view
-   once per batch, then submit once on the same queue. Never copy pixels to the
+   once per batch, then submit once on the same queue. A cold dense slider can
+   submit an extra compute fill before returning from encode. The fill survives
+   an abandoned frame. Warm frames reuse the cached tile distances.
+   Never copy pixels to the
    CPU in the display loop. `draw` submits immediately for a single view.
 4. If a device or any texture is unavailable, discard the incomplete batch and
    render all views via mutable `chart.render_skinned(time_ms, frames,

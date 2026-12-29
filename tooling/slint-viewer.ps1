@@ -10,6 +10,7 @@ param(
     [ValidateSet('vulkan','dx12','software')][string]$Backend='vulkan',
     [switch]$Pump,
     [switch]$Uncapped,
+    [switch]$Stream,
     [string]$Binary,
     [switch]$SnapshotSeek,
     [switch]$SnapshotPerformance,
@@ -244,6 +245,10 @@ if ($Uncapped) {
     if (!$Pump -or $Backend -eq 'software' -or $SnapshotSeek) {throw 'Use -Uncapped with a live GPU -Pump trace'}
     $flags+='--uncapped'
 }
+if ($Stream) {
+    if (!$GridOnly -or !$Pump -or $Backend -eq 'software' -or $SnapshotSeek) {throw 'Stream requires a live GPU grid with -Pump'}
+    $flags+='--gpu-stream'
+}
 if ($Pump) { $flags+='--frame-pump' }
 if ($Case -eq 'serious') { $flags+='--playfield=850x477' }
 foreach ($file in $inputs) {
@@ -254,7 +259,7 @@ $folder=New-Item -ItemType Directory -Path $Output
 $meta=[ordered]@{
     sharing=$env:TOOLBOX_REPLAY_SHARING;gridOnly=$GridOnly.IsPresent
     matchedSurfaces=$MatchSurfaces.IsPresent
-    version=2;uncapped=$Uncapped.IsPresent;backend=$Backend;pump=$Pump.IsPresent;beginMs=$begin;endMs=$end
+    version=2;stream=$Stream.IsPresent;uncapped=$Uncapped.IsPresent;backend=$Backend;pump=$Pump.IsPresent;beginMs=$begin;endMs=$end
     revision=(git -C "$PSScriptRoot/.." rev-parse HEAD)
     binary=(Get-FileHash -LiteralPath $exe).Hash
     input=(Get-FileHash -LiteralPath $manifestPath).Hash
@@ -314,6 +319,15 @@ for ($i=0;$i -lt $Trials;$i++) {
         }
         $expected=if($Uncapped){'^(Immediate|Mailbox)$'}else{'^Fifo$'}
         $summary=Measure-ReplayTrace "$prefix.csv" $mode $i $begin ([bool]$Media) $expected
+        if ($Stream) {
+            $streams=@([regex]::Matches($report,'(?m)^Five-view GPU (.+)$')|ForEach-Object {$_.Groups[1].Value|ConvertFrom-Json})
+            if (!$streams.Count -or !$streams[-1].sampled -or $streams[-1].repeated) {throw 'Missing or invalid GPU stream evidence'}
+            $producer=$streams[-1]
+            if ($streams.Count -ne 1 -or $producer.firstMs -gt $begin+250 -or $producer.lastMs -lt [double]$summary.lastMs-250) {
+                throw 'Partial GPU producer run'
+            }
+            $summary['producer']=$producer
+        }
         $summary|ConvertTo-Json -Depth 4 | Set-Content "$prefix.json"
         $summary|ConvertTo-Json -Depth 4 -Compress
         }

@@ -173,7 +173,11 @@ impl Sprites {
         let paint = PixmapPaint {
             opacity: f32::from(p.alpha) / 255.,
             quality: FilterQuality::Bilinear,
-            ..Default::default()
+            blend_mode: if p.additive {
+                tiny_skia::BlendMode::Plus
+            } else {
+                tiny_skia::BlendMode::SourceOver
+            },
         };
         canvas.draw_pixmap(0, 0, pixels.as_ref(), &paint, transform, None);
         Some(())
@@ -409,6 +413,9 @@ impl<'a> Art<'a> {
         mut n: u32,
         opacity: f32,
     ) {
+        if n == 0 {
+            return;
+        }
         let mut glyphs = [None; 10];
         let mut width = 0.;
         let overlap = self.skin.hit_circle_overlap;
@@ -776,6 +783,7 @@ mod tests {
             rgba: [120, 80, 40, 255].repeat(2049 * 256),
         };
         let p = crate::modes::Primitive {
+            additive: false,
             rotation: 0.,
             sprite: Some(0),
             a: (32., 8.),

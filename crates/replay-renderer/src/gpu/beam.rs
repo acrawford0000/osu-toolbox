@@ -27,7 +27,6 @@ struct Layer {
     batch: Batch,
     segments: SegmentStore,
     binding: wgpu::BindGroup,
-    #[cfg(target_arch = "wasm32")]
     cache: Option<super::tile_cache::Cache>,
 }
 
@@ -83,7 +82,6 @@ impl BeamRenderer {
                     art,
                     ..Default::default()
                 },
-                #[cfg(target_arch = "wasm32")]
                 cache: pipelines.compute.as_ref().map(|compute| {
                     super::tile_cache::Cache::new(device, &pipelines.render, compute, &segments)
                 }),
@@ -105,6 +103,20 @@ impl BeamRenderer {
             vertices,
             stream: Vec::with_capacity(4096),
         })
+    }
+
+    /// Configure one viewer skin after upload. The returned pair identifies
+    /// which slider balls and combo digits are already drawn by this lane.
+    pub fn viewer_style(
+        &mut self,
+        lane: usize,
+        frames: Option<usize>,
+        flat: bool,
+        trail_rotate: bool,
+    ) -> Option<(bool, bool)> {
+        let batch = &mut self.layers.get_mut(lane)?.batch;
+        let balls = batch.viewer_style(frames, flat, trail_rotate);
+        Some((balls, batch.has_combo_font()))
     }
 
     /// Draw into the host's acquired linear surface. A rejected set issues no GPU work.
@@ -151,7 +163,6 @@ impl BeamRenderer {
         self.stream.clear();
         for layer in &mut self.layers {
             let batch = &mut layer.batch;
-            #[cfg(target_arch = "wasm32")]
             if let (Some(cache), Some(compute)) = (&mut layer.cache, &self.pipelines.compute)
                 && !batch.tracks.segments.is_empty()
             {
@@ -195,7 +206,6 @@ impl BeamRenderer {
                 pass.set_viewport(x as f32, y as f32, width as f32, height as f32, 0., 1.);
                 pass.set_scissor_rect(x, y, width, height);
                 pass.set_bind_group(0, &layer.binding, &[]);
-                #[cfg(target_arch = "wasm32")]
                 if let Some(cache) = &layer.cache {
                     pass.set_bind_group(1, &cache.read, &[]);
                 }
@@ -229,7 +239,8 @@ mod tests {
         let instance = wgpu::Instance::default();
         let adapter = runtime.block_on(instance.request_adapter(&Default::default()))?;
         let (device, queue) = runtime.block_on(adapter.request_device(&Default::default()))?;
-        let chart = ReplayRenderer::demo()?;
+        let mut chart = ReplayRenderer::demo()?;
+        chart.set_viewer_standard(24., 620.)?;
         let frames = [(1800., 10., 30., 0), (2100., 290., 70., 0)];
         let skins = [30, 90, 140, 210].map(|red| Skin {
             slider_track: Some([red, 50, 120]),
@@ -238,6 +249,13 @@ mod tests {
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let mut grid =
             BeamRenderer::new(&device, &queue, format, skins.each_ref()).ok_or("grid")?;
+        assert_eq!(grid.viewer_style(4, None, false, false), None);
+        for i in 0..4 {
+            assert_eq!(
+                grid.viewer_style(i, None, false, i % 2 == 0),
+                Some((false, false))
+            );
+        }
         let mut reference = GpuRenderer::new(&device, &queue);
         reference.set_transparent(true);
         let views = |time: f64| {
@@ -280,6 +298,7 @@ mod tests {
             });
             for (i, view) in views(time).into_iter().enumerate() {
                 reference.set_skin_for_mode(&skins[i], 0);
+                assert!(!reference.viewer_style(None, false, i % 2 == 0));
                 reference.set_options(view.cursor, view.trails, 0);
                 reference.set_stable_field(view.stable);
                 let single = reference

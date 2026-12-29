@@ -517,7 +517,9 @@ fn asset_stem(value: &str) -> Option<String> {
 }
 
 pub(super) fn mania_references(skin: &Skin) -> BTreeSet<String> {
-    let mut references = BTreeSet::new();
+    // Root lighting sprites are implicit even without a LightingN/L key
+    // in skin.ini. This also admits their numbered animation frames.
+    let mut references = BTreeSet::from(["lightingn".to_owned(), "lightingl".to_owned()]);
     for (field, value) in skin.mania.values().flatten() {
         if !(field.starts_with("noteimage")
             || field.starts_with("keyimage")
