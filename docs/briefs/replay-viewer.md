@@ -249,3 +249,41 @@ input label M1 had a recurring 63-pixel raster difference. Both arms had
 minor changes on the return seek. Both windows recovered to independent
 WebGPU workers after forced device loss. Keep Beam opt-in pending further
 hardware, long-tail, HUD rasterization and cross-window pacing checks.
+
+### Beam and linked monitor follow-up
+
+The private experiment uses the viewer projection and skin feedback from
+9ceeb8c. Unlimited FPS on supported standard grids sends one synchronized
+submission through WebGPU. Two outstanding sets bound queue age. Both main
+and grid compose the destination-dependent feedback and HUD over the field
+before transferring a complete bitmap. Visible draws stay on rAF. The optional
+deferred overlay trial counts only playfields until the visible commit.
+Report these boundaries separately and exclude diagnostic readbacks from timings.
+
+Slint reuses the shared F9 overlay on the linked window. Sample the two
+windows separately, share one process sampler and leave recordings on the
+main window. The Windows renderer preference applies on restart to both.
+Exercise the persisted preference and the actual backend, F9, live pop-out
+captures and the native hardware tests before handing off. The native GPU
+experiment reuses the dense slider cache on devices with sufficient storage
+bindings. Cache fills precede any frame that may use their indices.
+
+The WebView2 feedback task captures real graded events, additive mania
+lighting and a return seek. The taiko note reaction uses the recorded
+judgement time and the lane height. Keep captures and manifests local.
+
+Native five-view tests now distinguish each window's AfterRendering rate
+from full five-playfield GPU completions. The optional `--gpu-stream` producer
+reuses the five skin atlases and a fixed pool of four target sets. Two
+submissions can be in flight. The two window callbacks own the displayed
+slot until both draws are submitted. Reject stale clocks after seeks and
+settings changes. Keep the ordinary render path for bootstrap and fallback.
+The HUD and chrome update on presentation. Recheck both backends and default
+FIFO alongside uncapped windows. Compare input handling and sampled ages.
+
+Native NoMod feedback is visual only. Reconstruct events off the UI thread
+per recording, select the corresponding timeline on all five views and keep
+the browser's own judgement feed authoritative on WebView2. Check procedural
+taiko opacity, Stepmania additive lighting and the two 300 variants on actual
+inputs. Use the same frames as the WebView2 captures via the optional feedback
+directory on the existing Slint mode capture task.

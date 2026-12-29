@@ -1,16 +1,18 @@
-import type { Field } from './unlimited';
+import { supportedReplay } from './shared-renderer';
+import type { FieldStyle } from './paint';
+import type { Field, Clock } from './unlimited';
 import type { BeamRequest } from './beam.worker';
 import { artwork, type TileMessage } from './tile-renderer';
 import { flagImage, flagCode } from './flags';
 import { sharedAvailable, type ReplayAcceleration } from './gpu';
 
-type Reply = (bitmap?: ImageBitmap, hud?: ImageBitmap) => void;
+type Reply = (bitmap?: ImageBitmap, styles?: FieldStyle[], sampled?: number) => void;
 
-// Experimental, opt-in for a whole WebView. Other arrangements keep independent workers.
+// Only used with Unlimited FPS enabled. A zero depth restores independent workers.
 export function beamDepth(): number {
   try {
     const depth = localStorage.getItem('replay.beam');
-    return depth === '2' ? 2 : depth === '1' ? 1 : 0;
+    return depth === '0' ? 0 : depth === '1' ? 1 : depth === '3' ? 3 : 2;
   } catch {
     return 0;
   }
@@ -18,7 +20,7 @@ export function beamDepth(): number {
 
 export function beamMainEnabled() {
   try {
-    return localStorage.getItem('replay.beam.main') === '1';
+    return localStorage.getItem('replay.beam.main') !== '0';
   } catch {
     return false;
   }
@@ -51,8 +53,7 @@ export function compatibleSet(fields: Field[], acceleration: ReplayAcceleration)
       view.showHidden === first.view.showHidden &&
       view.showFlashlight === first.view.showFlashlight &&
       replay.mode === 0 &&
-      replay.mods === (replay.auto ? 2048 : 0) &&
-      !replay.lazer?.mods?.some((m) => !replay.auto || m.acronym !== 'AT') &&
+      supportedReplay(replay) &&
       (replay.auto || replay.frames.length > 0)
     );
   });
@@ -72,7 +73,7 @@ export class BeamClient {
   constructor(fields: Field[]) {
     const { width, height } = fields[0]!.ctx.canvas;
     const single = fields.length === 1;
-    this.layers = single || localStorage.getItem('replay.beam.layers') === '1';
+    this.layers = localStorage.getItem('replay.beam.layers') === '1';
     this.width = width;
     this.height = height;
     this.flags = fields.map(({ view }) => {
@@ -88,34 +89,36 @@ export class BeamClient {
       this.stop();
     };
     worker.onmessageerror = () => this.stop();
-    worker.onmessage = ({ data }: MessageEvent<{ bitmap?: ImageBitmap; hud?: ImageBitmap }>) => {
-      const { bitmap, hud } = data;
+    worker.onmessage = ({
+      data,
+    }: MessageEvent<{ bitmap?: ImageBitmap; styles?: FieldStyle[]; sampled?: number }>) => {
+      const { bitmap, styles } = data;
       if (
         !bitmap ||
-        !!hud !== this.layers ||
-        (hud && (hud.width !== bitmap.width || hud.height !== bitmap.height)) ||
+        !Number.isFinite(data.sampled) ||
+        !!styles !== this.layers ||
+        (styles && styles.length !== fields.length) ||
         bitmap.width !== width + (single ? 0 : Math.ceil(width / 32) * 32) ||
         bitmap.height !== height + (single ? 0 : Math.ceil(height / 32) * 32)
       ) {
-        hud?.close();
         bitmap?.close();
         this.stop();
         return;
       }
       const reply = this.pending.shift();
       if (!reply) {
-        hud?.close();
         bitmap.close();
         return;
       }
       clearTimeout(this.timer);
       if (this.pending.length) this.watch();
-      reply(bitmap, hud);
+      reply(bitmap, styles, data.sampled);
     };
     this.load = this.upload(fields);
   }
 
   matches(fields: Field[]) {
+    if (fields.length !== this.flags.length) return false;
     return fields.every(({ view, ctx }, i) => {
       const code = flagCode(view.replay);
       return (
@@ -165,7 +168,7 @@ export class BeamClient {
     this.timer = setTimeout(() => this.stop(), 15000);
   }
 
-  draw(fields: Field[], time: number, origin: number, done: Reply) {
+  draw(fields: Field[], clock: Clock, done: Reply) {
     if (this.stopped) return done();
     if (!this.pending.length) this.watch();
     this.pending.push(done);
@@ -175,7 +178,8 @@ export class BeamClient {
         if (!this.stopped)
           this.worker.postMessage({
             type: 'frame',
-            times: fields.map(({ view }) => time + (view.time - origin)),
+            clock,
+            offsets: fields.map(({ view }) => view.time - clock.time),
             colors: fields.map(({ view }) => view.colors),
             cursorSize,
             trails,

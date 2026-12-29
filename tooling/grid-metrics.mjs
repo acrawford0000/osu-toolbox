@@ -334,12 +334,14 @@ async function playback({
       const commits = [];
       const oldPresent = metrics?.onpresent;
       if (metrics)
-        metrics.onpresent = (at, time, beam) => {
+        metrics.onpresent = (at, time, beam, deferred, depth) => {
           commits.push([
             at,
             time,
             at + performance.timeOrigin - anchor.at - (time - anchor.time) / anchor.rate,
             beam,
+            deferred,
+            depth,
           ]);
         };
       if (metrics) {
@@ -408,10 +410,10 @@ async function playback({
   if (inspectLive) {
     window.armLive = (target) => {
       window.liveCommit = undefined;
-      window.__replayFrames.onpresent = (at, time, beam) => {
+      window.__replayFrames.onpresent = (at, time, beam, deferred, depth) => {
         window.liveCommit =
           time === target
-            ? { at, time, beam, renderers: nodes.map((n) => n.dataset.renderer) }
+            ? { at, time, beam, deferred, depth, renderers: nodes.map((n) => n.dataset.renderer) }
             : undefined;
       };
     };
@@ -521,12 +523,12 @@ export async function gridMetrics(
     }
     await page.addInitScript(
       ({ unlimited, beam, layers, mainLayer }) => {
-        if (mainLayer) localStorage.setItem('replay.beam.main', '1');
-        else localStorage.removeItem('replay.beam.main');
-        if (layers) localStorage.setItem('replay.beam.layers', '1');
-        else localStorage.removeItem('replay.beam.layers');
-        if (beam) localStorage.setItem('replay.beam', String(beam));
-        else localStorage.removeItem('replay.beam');
+        if (Number(mainLayer) === 1) localStorage.removeItem('replay.beam.main');
+        else localStorage.setItem('replay.beam.main', String(Number(mainLayer || 0)));
+        if (!layers) localStorage.removeItem('replay.beam.layers');
+        else localStorage.setItem('replay.beam.layers', String(Number(layers || 0)));
+        if (Number(beam) === 2) localStorage.removeItem('replay.beam');
+        else localStorage.setItem('replay.beam', String(Number(beam || 0)));
         if (unlimited) localStorage.setItem('replay.unlimited', 'true');
         localStorage.setItem('replay.grid.inputs.dock', '"float"');
         const channel = new BroadcastChannel('osu-toolbox.preview.' + location.hash.slice(9));
@@ -573,7 +575,12 @@ export async function gridMetrics(
         runs.some(
           (r) =>
             r.commits.length !== r.counters.displayed ||
-            r.commits.some((row) => !row[3]) ||
+            r.commits.some(
+              (row) =>
+                !row[3] ||
+                row[4] !== !!reference.layers ||
+                row[5] !== (count === 1 ? 2 : reference.beam),
+            ) ||
             r.renderers.some((name) => name !== 'WebGPU'),
         )
       )

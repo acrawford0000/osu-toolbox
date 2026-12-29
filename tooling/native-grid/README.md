@@ -184,24 +184,25 @@ exclusive timing lock.
 pnpm replay:beam -Manifest $manifest -Media $media -Output $out -Lock $lock -Live -ProfileGpu
 ```
 
-A uses the four independent workers. B opts into Beam with one set outstanding
-by default. Use `-Depth 2` to test overlap. The default order is ABBA per height.
-Select `-Height 540` or `-Height 455` and `-Order AB` for a short comparison.
-Each run calls `slint-reference-grid.mjs --current` with `--unlimited`. B adds
-`--beam=1` or `--beam=2`. The task checks the actual worker count, surface sizes,
-WebGPU path, build hash and fixture identity. For manual testing set
-`replay.beam` in preview local storage to `1` or `2` and reload. Remove the key
-and reload to restore the default.
+A uses four independent workers. B uses one packed worker, at depth two by
+default. The task runs ABBA per height. Select `-Height 540` or `-Height 455`
+and `-Order AB` for a short comparison. Each run calls
+`slint-reference-grid.mjs --current` with `--unlimited`. Use `-Depth 1`,
+`-Depth 2` or `-Depth 3` to bound the pending work. The task checks worker
+count, composition mode, surface sizes, WebGPU, build hash and fixture identity.
 
-`-Artwork` decodes the manifest background into a page-local blob and checks
-the CSS background in each cell. Without it the historical harness still sends
-a data URL, which the grid rejects. `-Layers` enables the separate HUD bitmap
-experiment for B. Set `replay.beam.layers` to `1` to use it manually.
-`-MainLayer` additionally routes B's single standard view through a worker that
-returns the playfield and HUD together for composition at display time. This
-retains the three-frame main pipeline. Set `replay.beam.main` to `1` to test this
-option independently. `-Solo` adds one main-only run using the first skin and
-respects `-MainLayer` when set.
+Pass `-MainLayer -Artwork` for the application defaults in B and verified CSS
+background art. Without `-MainLayer`, the main uses the independent renderer.
+The default Beam compositor preserves blend order by drawing feedback over
+the ready field in the worker. `-Layers` is a diagnostic variant that applies
+all feedback on the visible canvas for each refresh. Its worker completions
+count GPU playfields only. Compare complete frames using the post-draw
+commit series. The displayed FPS counter uses those commits in deferred mode.
+`-Solo` adds one main-only run with the first skin. Set preview local storage
+`replay.beam` and `replay.beam.main` to `0` to disable the grid and main paths.
+Remove the keys and reload to restore the default. The diagnostic variant
+uses `replay.beam.layers` set to `1`.
+
 `-Continuous` replaces the twelve timed seeks with a single 30.6 s interval
 starting near 210000 ms. Run continuous and live checks separately.
 
@@ -222,3 +223,38 @@ count excludes superseded ready images. A PNG mismatch requires a decoded
 pixel comparison before judging fidelity. The task reports both raw channel
 differences and premultiplied differences to account for low-alpha edges.
 Keep all raw output private.
+
+### Packaged feedback checks
+
+Build the release hosts with `pnpm build:replay-wasm` and the decoder with
+`cargo build --locked -p score-engine --example replay_check`. Use local
+digest-verified manifests in the same format as `check-viewer.mjs`.
+Keep reference images, captures and player inputs outside Git.
+
+```powershell
+& ./tooling/native-grid/validate-viewer.ps1 -Manifest $manifest -Modes $modes -Output $out -Stepmania -Extended -AdditionalMania @($first,$second) -Reference $reference
+```
+
+The optional Stepmania case expects the four-key skin's perfect and
+marvelous sprites. The two checks sample actual 300 and MAX events. The
+reference folder contains the Tauri captures from the matching fixtures.
+A changed PNG digest warrants a decoded comparison, including the position
+of any dynamic performance overlay. `-Extended` includes the second host,
+software fallback, larger and mixed grids, mods, Hidden and spinner cases.
+For native evidence pass `-GridOnly -Pump -Short -SnapshotPerformance` to
+`tooling/slint-viewer.ps1`. Its two readbacks invalidate timings.
+
+Use `-ExtendedOnly` to rerun the extended checks separately.
+`tooling/slint-mode-skins.ps1` accepts `-FeedbackDir $out -Backend vulkan`
+to replay the actual event times from the web checks. Each case can set
+`webCase` to its corresponding subdirectory name. Without that field the
+case ID selects the subdirectory. Native-only control captures still accept
+a single time and compare default and supplied skins.
+
+For the native GPU producer, pass `-GridOnly -Pump -Stream` to
+`tooling/slint-viewer.ps1`. Add `-Uncapped` to measure immediate presentation
+when supported. The JSON producer entry contains completion observations,
+selected samples and synchronous draws. Gaps and render time include host
+scheduling and the observation delay of at most two pending submissions.
+The Slint main and grid entries measure AfterRendering callbacks, before
+presentation. Timing runs use a single exclusive external GPU lease.

@@ -1,13 +1,16 @@
-import { bindings, material } from './shared-renderer';
-import { paintGridHud } from './paint';
+import { bindings, material, standardStyle } from './shared-renderer';
+import { playfield } from './playfield';
+import { paintGridHud, type FieldStyle } from './paint';
 import { restoreTile } from './tile-art';
 import type { TileMessage } from './tile-renderer';
+import type { Clock } from './unlimited';
 import type { PaintView } from './model';
 
 type Load = Extract<TileMessage, { type: 'load' }>;
 export type DrawSet = {
   type: 'frame';
-  times: number[];
+  offsets: number[];
+  clock: Clock;
   cursorSize: number;
   trails: boolean;
   colors: PaintView['colors'][];
@@ -33,19 +36,33 @@ async function open({ width, height, tiles, layers }: Extract<BeamRequest, { typ
   const y = single ? 0 : Math.ceil(height / 32) * 32;
   const fields = new OffscreenCanvas(width + x, height + y);
   const times = new Float64Array(players.length);
+  const styles: FieldStyle[] = [];
+  const hidden = games.reduce(
+    (bits, g, i) => (playfield(g.map, g.replay).hidden ? bits | (1 << i) : bits),
+    0,
+  );
   let render: (data: DrawSet) => void;
   if (single) {
     const player = players[0]!;
     await player.connect(fields, false);
+    styles.push({
+      balls: player.viewer_style(...standardStyle(games[0]!.skin)),
+      digits: player.has_combo_font(),
+    });
     render = (data) => {
-      player.options(data.cursorSize, data.trails, 0);
+      player.options(data.cursorSize, data.trails, 0, false, data.showHidden && !!hidden);
       player.draw(times[0]!);
     };
   } else {
     if (players.length !== 4) throw Error('Invalid view count');
     const engine = new api.Beam(players[0]!, players[1]!, players[2]!, players[3]!);
     await engine.connect(fields);
-    render = (data) => engine.draw(times, data.cursorSize, data.trails);
+    for (const [i, game] of games.entries()) {
+      const bits = engine.viewer_style(i, ...standardStyle(game.skin));
+      styles.push({ balls: !!(bits & 1), digits: !!(bits & 2) });
+    }
+    render = (data) =>
+      engine.draw(times, data.cursorSize, data.trails, data.showHidden ? hidden : 0);
   }
   const device = (fields.getContext('webgpu') as GPUCanvasContext | null)?.getConfiguration()
     ?.device;
@@ -53,17 +70,27 @@ async function open({ width, height, tiles, layers }: Extract<BeamRequest, { typ
   let lost = false;
   void device.lost.then(() => (lost = true));
   device.addEventListener('uncapturederror', () => (lost = true));
-  const composed = new OffscreenCanvas(fields.width, fields.height);
-  composed.addEventListener('contextlost', () => {
+  // In refresh-paced mode the window draws every overlay onto the chosen
+  // playfield at its sampled timestamp. Underlays and additive blends need
+  // the original destination, so never flatten them onto a transparent HUD.
+  const composed = layers ? undefined : new OffscreenCanvas(fields.width, fields.height);
+  composed?.addEventListener('contextlost', () => {
     lost = true;
     fail();
   });
-  const context = composed.getContext('2d');
-  if (!context) throw Error('Missing HUD context');
+  const context = composed?.getContext('2d');
+  if (composed && !context) throw Error('Missing HUD context');
   const ctx = context as unknown as CanvasRenderingContext2D;
   return (data: DrawSet) => {
-    if (lost || context.isContextLost()) throw Error('Grid context lost');
-    times.set(data.times);
+    if (lost || context?.isContextLost()) throw Error('Grid context lost');
+    // Sample after message delivery. A busy host can release several credits
+    // in one task. Reusing their send times would draw duplicate old frames.
+    const { clock } = data;
+    const sampled = Math.min(
+      clock.end,
+      clock.time + Math.max(0, performance.timeOrigin + performance.now() - clock.at) * clock.rate,
+    );
+    for (let i = 0; i < times.length; i++) times[i] = sampled + data.offsets[i]!;
     render(data);
     // Arm the real playfield queue before composing. No other device or synthetic fence.
     const fence = device.queue.onSubmittedWorkDone().then(
@@ -71,7 +98,8 @@ async function open({ width, height, tiles, layers }: Extract<BeamRequest, { typ
       () => false,
     );
     const bitmap = fields.transferToImageBitmap();
-    if (!layers) {
+    if (!composed) return { bitmap, styles, fence, sampled };
+    {
       try {
         ctx.drawImage(bitmap, 0, 0);
       } finally {
@@ -95,11 +123,12 @@ async function open({ width, height, tiles, layers }: Extract<BeamRequest, { typ
         (i >> 1) * y,
         width,
         height,
+        styles[i]!,
       );
     }
     // transferToImageBitmap replaces the 2D backing store with transparent black.
     const output = composed.transferToImageBitmap();
-    return layers ? { bitmap, hud: output, fence } : { bitmap: output, hud: undefined, fence };
+    return { bitmap: output, styles: undefined, fence, sampled };
   };
 }
 
@@ -117,16 +146,15 @@ self.onmessage = ({ data }: MessageEvent<BeamRequest>) => {
   if (!rendering) return fail();
   void rendering
     .then((draw) => {
-      const { bitmap, hud, fence } = draw(data);
+      const { bitmap, styles, fence, sampled } = draw(data);
       replies = replies
         .then(async () => {
           if (!(await fence)) {
-            hud?.close();
             bitmap.close();
             fail();
             return;
           }
-          self.postMessage({ bitmap, hud }, { transfer: hud ? [bitmap, hud] : [bitmap] });
+          self.postMessage({ bitmap, styles, sampled }, { transfer: [bitmap] });
         })
         .catch(fail);
     })

@@ -11,7 +11,13 @@ const [directory, manifest, media, output, ...flags] = process.argv.slice(2);
 const current = directory === '--current';
 const solo = flags.includes('--solo');
 const unlimited = flags.includes('--unlimited');
-const beam = flags.includes('--beam=2') ? 2 : flags.includes('--beam=1') ? 1 : 0;
+const beam = flags.includes('--beam=3')
+  ? 3
+  : flags.includes('--beam=2')
+    ? 2
+    : flags.includes('--beam=1')
+      ? 1
+      : 0;
 const inspectLive = flags.includes('--live');
 const profile = flags.includes('--profile');
 const continuous = flags.includes('--continuous');
@@ -21,11 +27,11 @@ const artwork = flags.includes('--artwork');
 const tileHeight = flags.includes('--tile-height=455') ? 455 : 540;
 if (
   !output ||
-  (layers && !beam) ||
+  (layers && !beam && !mainLayer) ||
   (mainLayer && (!unlimited || !(solo || beam))) ||
   (continuous && (!unlimited || inspectLive)) ||
   ((beam || inspectLive || profile) && (!unlimited || solo)) ||
-  (flags.includes('--beam=2') && flags.includes('--beam=1')) ||
+  flags.filter((flag) => flag.startsWith('--beam=')).length > 1 ||
   (solo && tileHeight !== 540) ||
   new Set(flags).size !== flags.length ||
   flags.some(
@@ -37,6 +43,7 @@ if (
         '--tile-height=455',
         '--beam=1',
         '--beam=2',
+        '--beam=3',
         '--live',
         '--profile',
         '--layers',
@@ -47,7 +54,7 @@ if (
   )
 )
   throw Error(
-    'Use <reference directory> or --current, then <manifest> <media> <output>. Only --current accepts --solo, --unlimited, --tile-height=455, --beam=1 or --beam=2, --live, --layers, --main-layer, --artwork, --continuous and --profile.',
+    'Use <reference directory> or --current, then <manifest> <media> <output>. Only --current accepts --solo, --unlimited, --tile-height=455, --beam=1, --beam=2 or --beam=3, --live, --layers, --main-layer, --artwork, --continuous and --profile.',
   );
 const read = (p) => JSON.parse(readFileSync(p, 'utf8').replace(/^\uFEFF/, ''));
 const pin = current
@@ -189,11 +196,17 @@ const result = await gridMetrics(
           if (
             primary.commit.time !== time ||
             primary.commit.beam !== mainLayer ||
+            primary.commit.deferred !== (mainLayer && layers) ||
             primary.tiles.length !== 1
           )
             throw Error('Wrong main renderer or time');
           const { commit, tiles } = await grid.evaluate(() => window.captureLive());
-          if (commit.time !== time || commit.beam !== !!beam || tiles.length !== 4)
+          if (
+            commit.time !== time ||
+            commit.beam !== !!beam ||
+            commit.deferred !== (!!beam && layers) ||
+            tiles.length !== 4
+          )
             throw Error('Wrong live renderer or time');
           const label = records.length + '-' + time;
           writeFileSync(

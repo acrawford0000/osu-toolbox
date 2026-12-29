@@ -1,4 +1,5 @@
 // Real Tauri origin, frontend, worker and CSP. No live osu! installation access.
+import { feedback } from './feedback.mjs';
 import { linkedWebViews } from '../grid-webview2.mjs';
 import { limited } from '../replay-parity.mjs';
 import { spawnSync } from 'node:child_process';
@@ -25,6 +26,12 @@ if (focus) {
   const index = cases.findIndex((c) => c.id === focus);
   assert.ok(index >= 0, 'Unknown focus fixture');
   [cases[0], cases[index]] = [cases[index], cases[0]];
+}
+const override = process.argv.find((arg) => arg.startsWith('--focus-ms='))?.slice(11);
+if (override !== undefined) {
+  const value = Number(override);
+  assert.ok(Number.isFinite(value) && value >= 0 && value < 241000);
+  cases[0].time = value;
 }
 const sample = cases[0].time;
 function bytes(item, max) {
@@ -66,6 +73,8 @@ const fixture = (
 )[0].output[0].code;
 // Optional local parity evidence. Hold all backends at the same replay sample.
 const capture = process.env.REPLAY_PARITY_DIR;
+const inspect = process.argv.includes('--feedback');
+if (inspect) assert.ok(capture, 'Set a private capture directory');
 const software = process.argv.includes('--software');
 const standalone = process.argv.includes('--standalone');
 const mixed = process.argv.includes('--mixed') && !software;
@@ -225,6 +234,10 @@ await linkedWebViews(
                 ]),
               ),
             };
+            if (i === 0)
+              window.feedbackNames = new Map(
+                Object.entries(visual.images).map(([name, url]) => [url, name]),
+              );
             const id = String.fromCharCode(65 + i);
             window.cells.push({
               id,
@@ -372,6 +385,8 @@ await linkedWebViews(
       assert.deepEqual(results.filter(Boolean), wanted);
       if (!software && acceleration !== 'canvas') assert.ok(paints > 0);
       else assert.equal(paints, 0);
+      if (inspect && !software && acceleration !== 'shared-gl')
+        await feedback(main, capture, acceleration, sample);
       if (hidden && !software && acceleration === 'auto') {
         // Paused inspection must change the painted frame without losing the device.
         const snapshot = () =>

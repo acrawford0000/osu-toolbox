@@ -44,7 +44,29 @@ impl Beam {
         Ok(())
     }
 
-    pub fn draw(&mut self, times: &[f64], cursor: f32, trails: bool) -> Result<(), JsValue> {
+    // Bit 0 means slider balls, bit 1 means a complete combo font.
+    pub fn viewer_style(
+        &mut self,
+        index: usize,
+        frames: i32,
+        flat: bool,
+        rotate: bool,
+    ) -> Result<u8, JsValue> {
+        let (balls, digits) = self
+            .output
+            .as_mut()
+            .and_then(|(_, r)| r.viewer_style(index, usize::try_from(frames).ok(), flat, rotate))
+            .ok_or_else(|| error("Missing grid skin"))?;
+        Ok(u8::from(balls) | (u8::from(digits) << 1))
+    }
+
+    pub fn draw(
+        &mut self,
+        times: &[f64],
+        cursor: f32,
+        trails: bool,
+        hidden: u8,
+    ) -> Result<(), JsValue> {
         if times.len() != 4 {
             return Err(error("Expected four chart times"));
         }
@@ -52,6 +74,9 @@ impl Beam {
             .output
             .as_mut()
             .ok_or_else(|| error("Missing grid device"))?;
+        for (i, p) in self.players.iter_mut().enumerate() {
+            p.chart.set_viewer_hidden((hidden & (1 << i)) != 0);
+        }
         let frame = target.acquire()?;
         let views = std::array::from_fn(|i| {
             let p = &self.players[i];

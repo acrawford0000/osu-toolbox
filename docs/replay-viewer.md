@@ -98,10 +98,11 @@ The **Performance overlay** separates three rates.
 Only independent, recorded or Auto playfields use Unlimited FPS. Combined
 views, live feeds and unsupported workers retain refresh-synced rendering.
 If a worker fails, toggle the option off and on to retry. Completion rates
-disappear when sampling stops. After the first complete WebGPU sample, up
-to three frames can be in flight for one playfield. Multi-tile grids draw
-their tiles in parallel and wait for each complete set before starting the
-next. Compatibility renderers start one sample at a time. Only the newest
+disappear when sampling stops. In this build, supported single and four-view
+standard WebGPU layouts use a worker with two sets in flight. The grid
+shares a single submission across four independent skins. Each tile keeps
+its own clock offset, animation settings, input and HUD. Mixed grids or
+incompatible settings retain independent tile workers. Only the newest
 complete set waits for display. Seeking invalidates earlier samples.
 
 On WebGPU the worker waits for the playfield queue and transfers the composed
@@ -333,12 +334,31 @@ describes the drawing API and does not guarantee software rasterization.
 The [compatibility build](../tooling/native-grid/README.md) and plain Vite
 preview keep the original Canvas playfield with optional WebGL 2 effects.
 
-### Experimental four-view WebGPU renderer
+### Unlimited playback on the experimental renderer branch
 
-Developers can enable [Beam](../tooling/native-grid/README.md#beam-comparison)
-for four equal-size standard views in Tauri Unlimited mode. One worker
-renders the set at a shared clock sample, applies each recording offset and
-draws each skin's HUD. The main window, paused seeks, other rulesets and
-unsupported layouts use the existing renderers. Closing the worker or losing
-its GPU device during playback returns the grid to independent workers.
-This experiment is off by default.
+In the WebView2 hosts, Unlimited uses [Beam](../tooling/native-grid/README.md#beam-comparison)
+for a supported standard main view and for groups of four equal-size
+standard playfields. The four views share one sampled time with each
+recording's offset. A packed worker draws the feedback over each skin.
+The window displays the newest complete frame on its refresh callback.
+Unsupported layouts, paused seeks and device recovery keep the existing
+renderers. The other rulesets retain their own effects and HUD.
+
+### Slint viewer
+
+Press F9 to toggle the performance overlay in both windows. The pop-out
+shows its own render samples. The main window owns performance recordings.
+Choose a renderer in **Viewer options → Display** and restart. Automatic,
+Vulkan, DirectX 12 and software are available in the Windows build.
+The active renderer label shows the backend in use.
+
+F8 requests uncapped presentation when the GPU supports it. On this
+experimental branch launch `toolbox-slint.exe --gpu-stream` to decouple
+full-resolution standard playfield rendering from both linked windows.
+Keep F8 off for refresh-paced presentation. The producer uses four target
+sets and waits for completed work on a background thread. It discards stale
+frames after a seek. The HUD follows the selected playfield sample. The GPU
+sets per second readout describes five playfields together. F9 measures
+window rendering, which includes the HUD and may run at a different rate.
+Native feedback reconstructs visual events from unmodified recordings.
+It does not replace saved results or establish scoring parity.

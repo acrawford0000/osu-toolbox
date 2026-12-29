@@ -1,3 +1,4 @@
+import { paintGridHud, type FieldStyle } from './paint';
 import { BeamClient, beamDepth, beamMainEnabled, compatibleSet } from './beam';
 import { finishDraw, startDraw, finishSample } from '@osu-toolbox/ui';
 import type { PaintView } from './model';
@@ -5,19 +6,20 @@ import { TileRenderer, type TileResult } from './tile-renderer';
 import { recordRenderer, type ReplayAcceleration } from './gpu';
 
 export type Field = { ctx: CanvasRenderingContext2D; view: PaintView };
-type Clock = { at: number; time: number; rate: number; end: number; frameEpoch?: number };
+export type Clock = { at: number; time: number; rate: number; end: number; frameEpoch?: number };
 type Job = { fields: Field[]; clock: Clock; acceleration: ReplayAcceleration; revision: number };
 type Output = { ctx: CanvasRenderingContext2D; result: TileResult };
 type Atlas = {
   bitmap: ImageBitmap;
-  hud?: ImageBitmap;
+  styles?: FieldStyle[];
+  origin: number;
   fields: Field[];
   width: number;
   height: number;
 };
 type Ready = { time: number; frames: Output[]; atlas?: Atlas };
 type Metrics = {
-  onpresent?: (now: number, time: number, beam: boolean) => void;
+  onpresent?: (now: number, time: number, beam: boolean, deferred: boolean, depth: number) => void;
   completed: number;
   tiles: number;
   displayed: number;
@@ -159,7 +161,6 @@ export class Unlimited {
   private release() {
     if (!this.ready) return;
     this.ready.atlas?.bitmap.close();
-    this.ready.atlas?.hud?.close();
     close(this.ready.frames);
     this.ready = undefined;
   }
@@ -192,7 +193,7 @@ export class Unlimited {
           )
         )
           return;
-        for (const [i, { ctx }] of fields.entries()) {
+        for (const [i, { ctx, view }] of fields.entries()) {
           ctx.clearRect(0, 0, width, height);
           const blit = (source: ImageBitmap) =>
             ctx.drawImage(
@@ -207,7 +208,16 @@ export class Unlimited {
               height,
             );
           blit(bitmap);
-          if (atlas.hud) blit(atlas.hud);
+          if (atlas.styles)
+            paintGridHud(
+              ctx,
+              { ...view, time: time + (view.time - atlas.origin) },
+              0,
+              0,
+              width,
+              height,
+              atlas.styles[i]!,
+            );
           recordRenderer(ctx.canvas, 'WebGPU');
         }
       }
@@ -218,13 +228,24 @@ export class Unlimited {
       }
       const metrics = window.__replayFrames!;
       metrics.displayed++;
+      if (atlas?.styles) finishSample(atlas.fields.length);
       try {
-        metrics.onpresent?.(performance.now(), time, !!atlas);
+        metrics.onpresent?.(
+          performance.now(),
+          time,
+          !!atlas,
+          !!atlas?.styles,
+          atlas ? (atlas.fields.length === 1 ? 2 : this.depth) : 1,
+        );
       } catch {
         /* optional benchmark */
       }
     } catch {
-      this.fail();
+      if (atlas) {
+        this.beamFailed = true;
+        this.stop();
+        this.fallback();
+      } else this.fail();
     } finally {
       this.release();
     }
@@ -236,7 +257,7 @@ export class Unlimited {
     const metrics = window.__replayFrames!;
     metrics.completed++;
     metrics.tiles += count;
-    finishSample(count);
+    if (!ready.atlas?.styles) finishSample(count);
     try {
       metrics.oncomplete?.(performance.now(), ready.time, count);
     } catch {
@@ -262,18 +283,16 @@ export class Unlimited {
     const beam = this.beam;
     if (beam) {
       const starts = fields.map(({ ctx, view }) => startDraw(ctx.canvas, view.skin));
-      beam.draw(fields, time, clock.time, (bitmap, hud) =>
+      beam.draw(fields, clock, (bitmap, styles, sampled) =>
         queueMicrotask(() => {
           this.pending--;
           if (generation !== this.generation || document.hidden) {
             bitmap?.close();
-            hud?.close();
             window.__replayFrames!.dropped++;
-          } else if (!bitmap || !beam.matches(fields)) {
+          } else if (!bitmap || sampled === undefined || !beam.matches(fields)) {
             // A flag or backing size can change before Svelte processes the update.
             // Rebind on fresh fields rather than polling a retired worker.
             bitmap?.close();
-            hud?.close();
             window.__replayFrames!.dropped++;
             this.beamFailed = !bitmap;
             this.stop();
@@ -283,9 +302,16 @@ export class Unlimited {
             for (const start of starts) finishDraw(start);
             this.publish(
               {
-                time,
+                time: sampled,
                 frames: [],
-                atlas: { bitmap, hud, fields, width: beam.width, height: beam.height },
+                atlas: {
+                  bitmap,
+                  styles,
+                  origin: clock.time,
+                  fields,
+                  width: beam.width,
+                  height: beam.height,
+                },
               },
               fields.length,
             );
@@ -293,7 +319,7 @@ export class Unlimited {
           const depth =
             beam === this.beam && generation === this.generation
               ? fields.length === 1
-                ? 3
+                ? 2
                 : this.depth
               : 1;
           for (let i = this.pending; i < depth; i++) this.sample();

@@ -31,6 +31,11 @@ export function summarize(runs, count) {
     )
       throw Error('Missing or inconsistent presentation samples');
     const canvas = frames.map((f) => gridStats(f, start, end));
+    const posted = gridStats(
+      commits.map((c) => c[0]),
+      start,
+      end,
+    );
     const commitAge = commits.map((p) => p[2]).sort(sort);
     const delta = run.completed.slice(1).map((p, i) => p - run.completed[i]);
     return {
@@ -41,6 +46,9 @@ export function summarize(runs, count) {
       worst: stats['complete-worst-ms'],
       age50: stats['age-p50-ms'],
       age95: stats['age-p95-ms'],
+      commit99: posted.p99,
+      commitWorst: posted.worst,
+      commitOver10Pct: posted.over10Pct,
       commitRate: stats['displayed-per-s'],
       commitAge50: median(commitAge),
       commitAge95: commitAge[Math.ceil(0.95 * commitAge.length) - 1],
@@ -61,7 +69,7 @@ export function summarize(runs, count) {
     ...Object.fromEntries(
       Object.keys(rows[0]).map((k) => [
         k,
-        k === 'worst' || k === 'canvasWorst'
+        k === 'worst' || k === 'canvasWorst' || k === 'commitWorst'
           ? round(Math.max(...rows.map((r) => r[k])))
           : median(rows.map((r) => r[k])),
       ]),

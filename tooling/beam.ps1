@@ -6,7 +6,7 @@ param(
   [Parameter(Mandatory)][string]$Lock,
   [ValidateSet('540','455','both')][string]$Height='both',
   [ValidateSet('AB','BA','ABBA','A','B')][string]$Order='ABBA',
-  [ValidateRange(1,2)][int]$Depth=1,
+  [ValidateRange(1,3)][int]$Depth=2,
   [switch]$Live,
   [switch]$ProfileGpu,
   [switch]$Layers,
@@ -58,6 +58,7 @@ foreach ($h in $heights) {
     if ($Solo) {
       $options=@('--unlimited','--solo')
       if ($MainLayer) { $options+='--main-layer' }
+      if ($Layers) { $options+='--layers' }
       if ($Continuous) { $options+='--continuous' }
       if ($Artwork) { $options+='--artwork' }
       node tooling/slint-reference-grid.mjs --current $Manifest $Media (Join-Path $dest solo) @options

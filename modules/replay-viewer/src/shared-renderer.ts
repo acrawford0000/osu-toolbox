@@ -34,7 +34,8 @@ interface Bindings {
     d: Engine,
   ) => {
     connect(canvas: OffscreenCanvas): Promise<void>;
-    draw(times: Float64Array, cursor: number, trails: boolean): void;
+    viewer_style(index: number, frames: number, flat: boolean, rotate: boolean): number;
+    draw(times: Float64Array, cursor: number, trails: boolean, hidden: number): void;
   };
   Player: {
     from_view(
@@ -80,6 +81,21 @@ export function bindings() {
 }
 const slots = new WeakMap<object, Slot>();
 const utf8 = new TextEncoder();
+
+export function standardStyle(skin: Skin) {
+  const { images, animations, legacy, flat } = skin;
+  // Special blend layers and animated follow rings use the original sprites.
+  const overlay =
+    images['sliderb-spec'] ||
+    images['sliderb-nd'] ||
+    animations?.sliderfollowcircle?.length ||
+    !(images.sliderb || images.sliderb0);
+  return [
+    overlay ? -1 : (animations?.sliderb?.length ?? 0),
+    flat,
+    legacy?.cursorRotate !== false && legacy?.cursorTrailRotate !== false,
+  ] as const;
+}
 
 export function material(
   s: Pick<Slot, 'map' | 'skin' | 'replay' | 'width' | 'height'>,
@@ -219,18 +235,7 @@ async function build(owner: object, s: Slot) {
           return;
         }
         if (s.replay.mode === 0) {
-          const { images, animations, legacy, flat } = s.skin;
-          // Special blend layers and animated follow rings use the original sprites.
-          const overlay =
-            images['sliderb-spec'] ||
-            images['sliderb-nd'] ||
-            animations?.sliderfollowcircle?.length ||
-            !(images.sliderb || images.sliderb0);
-          const balls = engine.viewer_style(
-            overlay ? -1 : (animations?.sliderb?.length ?? 0),
-            flat,
-            legacy?.cursorRotate !== false && legacy?.cursorTrailRotate !== false,
-          );
+          const balls = engine.viewer_style(...standardStyle(s.skin));
           s.standard = { balls, digits: engine.has_combo_font() };
         }
         s.engine = engine;

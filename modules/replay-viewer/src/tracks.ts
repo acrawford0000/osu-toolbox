@@ -286,7 +286,6 @@ export function taiko(s: Scene) {
   const { ctx, skin, map, time } = s;
   const { lane, target, visible, distance } = motion;
   const { unit } = lane;
-  const simple = !skin.lazer && !skin.legacy;
   const y = lane.y + lane.height / 2;
   ctx.save();
   ctx.beginPath();
@@ -298,7 +297,6 @@ export function taiko(s: Scene) {
     if ((heads[i]?.time ?? Infinity) <= time) continue;
     const long = object.kind === 'slider' || object.kind === 'spinner';
     const strong = !!(object.sound & 4);
-    const rim = !!(object.sound & 10);
     // TaikoHitObject sizes are fractions of the lane height. Legacy sprites
     // keep their alpha padding within the same drawable bounds.
     const diameter = (0.475 * lane.height) / (strong ? 0.65 : 1);
@@ -312,49 +310,99 @@ export function taiko(s: Scene) {
       if (!sprite(ctx, roll, (end + x) / 2, y, end - x, 0.67 * diameter))
         rect(ctx, x, y - 0.32 * diameter, end - x, 0.64 * diameter, 4 * unit, '#d5af43');
     }
-    const color = long ? '#ffbf4f' : rim ? '#438eac' : '#eb452c';
-    const main = strong ? 'taikobigcircle' : 'taikohitcircle';
-    const base =
-      long && object.kind === 'spinner'
-        ? skin.images['spinner-circle']
-        : (skin.images[main] ?? skin.images.taikohitcircle);
-    if (!sprite(ctx, base, x, y, diameter, diameter, color)) {
-      if (simple) {
-        arc(ctx, x, y, diameter * 0.49);
-        fill(ctx, '#16161b');
-        arc(ctx, x, y, diameter * 0.428);
-        fill(ctx, long ? '#ffc743' : rim ? '#48bde8' : '#f45340');
-        stroke(ctx, '#fff9ec', diameter * 0.058);
-      } else orb(s, x, y, diameter / 2, color);
-    }
-    const overlayName = main + 'overlay';
-    const overlay =
-      skin.animations?.[overlayName]?.[frame] ??
-      animated(skin, overlayName) ??
-      animated(skin, 'taikohitcircleoverlay');
-    if (!sprite(ctx, overlay, x, y, diameter) && !skin.lazer && !skin.legacy) {
-      if (long) text(ctx, object.kind === 'spinner' ? 'Spin' : 'Roll', x, y, 18 * unit, ink);
-      else {
-        // Keep the features inside the central half so the rim stays legible
-        // in fast patterns. Large notes get a wider smile.
-        for (const dir of [-1, 1]) {
-          arc(ctx, x + dir * diameter * 0.138, y - diameter * 0.054, diameter * 0.038);
-          fill(ctx, ink);
-        }
-        ctx.beginPath();
-        ctx.arc(
-          x,
-          y - diameter * 0.045,
-          diameter * (strong ? 0.195 : 0.15),
-          0.19 * Math.PI,
-          0.81 * Math.PI,
-        );
-        stroke(ctx, ink, diameter * 0.029);
-      }
-    }
+    drumFace(s, object, x, y, diameter, unit, frame);
   }
   ctx.restore();
   drumControls(s, lane);
+}
+
+function drumFace(
+  s: Scene,
+  object: Scene['map']['objects'][number],
+  x: number,
+  y: number,
+  diameter: number,
+  unit: number,
+  frame: number,
+) {
+  const { ctx, skin } = s;
+  const strong = !!(object.sound & 4),
+    rim = !!(object.sound & 10);
+  const long = object.kind === 'spinner' || object.kind === 'slider';
+  const simple = !skin.lazer && !skin.legacy;
+  const color = long ? '#ffbf4f' : rim ? '#438eac' : '#eb452c';
+  const main = strong ? 'taikobigcircle' : 'taikohitcircle';
+  const base =
+    long && object.kind === 'spinner'
+      ? skin.images['spinner-circle']
+      : (skin.images[main] ?? skin.images.taikohitcircle);
+  if (!sprite(ctx, base, x, y, diameter, diameter, color)) {
+    if (simple) {
+      arc(ctx, x, y, diameter * 0.49);
+      fill(ctx, '#16161b');
+      arc(ctx, x, y, diameter * 0.428);
+      fill(ctx, long ? '#ffc743' : rim ? '#48bde8' : '#f45340');
+      stroke(ctx, '#fff9ec', diameter * 0.058);
+    } else orb(s, x, y, diameter / 2, color);
+  }
+  const overlayName = main + 'overlay';
+  const overlay =
+    skin.animations?.[overlayName]?.[frame] ??
+    animated(skin, overlayName) ??
+    animated(skin, 'taikohitcircleoverlay');
+  if (!sprite(ctx, overlay, x, y, diameter) && !skin.lazer && !skin.legacy) {
+    if (long) text(ctx, object.kind === 'spinner' ? 'Spin' : 'Roll', x, y, 18 * unit, ink);
+    else {
+      // Keep the features inside the central half so the rim stays legible
+      // in fast patterns. Large notes get a wider smile.
+      for (const dir of [-1, 1]) {
+        arc(ctx, x + dir * diameter * 0.138, y - diameter * 0.054, diameter * 0.038);
+        fill(ctx, ink);
+      }
+      ctx.beginPath();
+      ctx.arc(
+        x,
+        y - diameter * 0.045,
+        diameter * (strong ? 0.195 : 0.15),
+        0.19 * Math.PI,
+        0.81 * Math.PI,
+      );
+      stroke(ctx, ink, diameter * 0.029);
+    }
+  }
+}
+
+// Use the replay clock so a seek, a pause and a live draw give the same
+// position. Vertical distances are relative to the 200-unit drum lane.
+// https://github.com/ppy/osu/blob/master/osu.Game.Rulesets.Taiko/Objects/Drawables/DrawableHit.cs
+export function drumReaction(age: number, hit: boolean, rate: number) {
+  if (age < 0 || age >= (hit ? 800 : 100)) return;
+  if (!hit) return { lift: 0, scale: 1, opacity: 1 - age / 100 };
+  const phase = age / (300 * (rate > 0 ? rate : 1));
+  const lift = phase <= 1 ? 1 - (1 - phase) ** 2 : 1 - 3 * clamp((phase - 1) / 2) ** 2;
+  return { lift, scale: 0.8 + 0.2 * clamp(1 - phase / 2) ** 2, opacity: 1 - age / 800 };
+}
+
+function drumReactions(s: Scene, lane: SkinArea) {
+  if (s.replay.live) return;
+  const { ctx, time, map, replay } = s;
+  const { events } = analysisFor(map, replay);
+  const end = before(events, time);
+  const start = Math.max(before(events, time - 800), end - 128);
+  const target = lane.x + 256 * lane.unit;
+  ctx.save();
+  for (let i = start; i < end; i++) {
+    const event = events[i]!;
+    if (event.drumIndex === undefined || !event.counts) continue;
+    const object = map.objects[event.drumIndex];
+    if (object?.kind !== 'circle') continue;
+    const motion = drumReaction(time - event.time, event.result > 0, replay.rate);
+    if (!motion) continue;
+    const diameter = (motion.scale * lane.height * 0.475) / (object.sound & 4 ? 0.65 : 1);
+    ctx.globalAlpha = motion.opacity;
+    drumFace(s, object, target, lane.y + (0.5 - motion.lift) * lane.height, diameter, lane.unit, 0);
+  }
+  ctx.restore();
 }
 
 function taikoGrade(s: Scene, lane: SkinArea) {
@@ -389,6 +437,7 @@ export function taikoFeedback(s: Scene) {
 
 function drumControls(s: Scene, lane: SkinArea) {
   const { skin } = s;
+  drumReactions(s, lane);
   const simple = !skin.lazer && !skin.legacy;
   legacyDrum(s, lane);
   const useCustomKeys = [...(skin.lazer?.hud[1] ?? []), ...(skin.lazer?.overlays[1] ?? [])].some(
