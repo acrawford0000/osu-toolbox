@@ -1,5 +1,8 @@
-//! Main-window diagnostics with persisted options and session-only recordings. Render hooks never call back into Slint.
-use crate::{Toolbox, bindings::MetricsState};
+//! Per-window diagnostics with persisted options and session-only recordings. Render hooks never call back into Slint.
+use crate::{
+    Toolbox,
+    bindings::{LinkedViewer, MetricsState},
+};
 use serde::Serialize;
 use slint::{Color, ComponentHandle, SharedString, VecModel};
 use std::{
@@ -125,28 +128,36 @@ struct Counters {
 
 thread_local! {
     static COUNTERS: RefCell<Counters> = RefCell::default();
+    // Both windows share one process and UI thread. Only sample the PID once.
+    static HOST: RefCell<HostSampler> = RefCell::default();
 }
 
-pub(crate) fn rendering() {
-    COUNTERS.with_borrow_mut(|c| {
-        if c.display.is_some() || c.capture.is_some() {
-            c.before = Some(Instant::now());
+impl Counters {
+    fn rendering(&mut self) {
+        if self.display.is_some() || self.capture.is_some() {
+            self.before = Some(Instant::now());
         }
-    });
-}
+    }
 
-pub(crate) fn rendered() {
-    COUNTERS.with_borrow_mut(|c| {
-        c.observed = true;
-        if c.display.is_none() && c.capture.is_none() {
+    fn rendered(&mut self) {
+        self.observed = true;
+        if self.display.is_none() && self.capture.is_none() {
             return;
         }
         let now = Instant::now();
-        let draw = c.before.take().map(|start| now.duration_since(start));
-        for bucket in [&mut c.display, &mut c.capture].into_iter().flatten() {
+        let draw = self.before.take().map(|start| now.duration_since(start));
+        for bucket in [&mut self.display, &mut self.capture].into_iter().flatten() {
             bucket.frame(now, draw);
         }
-    });
+    }
+}
+
+pub(crate) fn rendering() {
+    COUNTERS.with_borrow_mut(Counters::rendering);
+}
+
+pub(crate) fn rendered() {
+    COUNTERS.with_borrow_mut(Counters::rendered);
 }
 
 #[derive(Default, Clone, Copy, Serialize)]
@@ -263,7 +274,6 @@ impl Sample {
 
 #[derive(Default)]
 struct Session {
-    host: HostSampler,
     last_tick: Option<Instant>,
     display: Option<Instant>,
     deadline: Option<Instant>,
@@ -403,25 +413,49 @@ impl Session {
         let state = ui.global::<MetricsState>();
         let now = Instant::now();
         if self.deadline.is_some() {
-            self.update(ui, now, true);
+            COUNTERS.with(|c| self.update(&state, ui.window().size(), c, now, true));
             return;
         }
         self.reset(&state);
         let seconds = [10, 30, 60, 120][state.get_duration_index().clamp(0, 3) as usize];
         self.deadline = Some(now + Duration::from_secs(seconds));
         self.period = Some(now);
-        self.host.poll(now);
+        HOST.with_borrow_mut(|host| host.poll(now));
         COUNTERS.with_borrow_mut(|c| c.capture = Some(Bucket::default()));
         state.set_remaining(seconds as i32);
     }
 
-    fn update(&mut self, ui: &Toolbox, now: Instant, stop: bool) {
-        let state = ui.global::<MetricsState>();
-        let size = ui.window().size();
+    fn tick(
+        &mut self,
+        state: &MetricsState<'_>,
+        window: &slint::Window,
+        counters: &RefCell<Counters>,
+        active: bool,
+    ) {
+        if active {
+            self.update(state, window.size(), counters, Instant::now(), false);
+        } else {
+            self.last_tick = None;
+            self.display = None;
+            let mut c = counters.borrow_mut();
+            c.display = None;
+            c.before = None;
+            state.set_lines(Default::default());
+        }
+    }
+
+    fn update(
+        &mut self,
+        state: &MetricsState<'_>,
+        size: slint::PhysicalSize,
+        counters: &RefCell<Counters>,
+        now: Instant,
+        stop: bool,
+    ) {
         let host =
             if self.deadline.is_some() || state.get_cpu() || state.get_host() || state.get_commit()
             {
-                self.host.poll(now)
+                HOST.with_borrow_mut(|host| host.poll(now))
             } else {
                 Host::default()
             };
@@ -434,7 +468,9 @@ impl Session {
             .replace(now)
             .map(|t| now.duration_since(t).saturating_sub(TICK));
         let mut done = false;
-        COUNTERS.with_borrow_mut(|c| {
+        {
+            let mut counters = counters.borrow_mut();
+            let c = &mut *counters;
             let observed = c.observed;
             let live = c.display.get_or_insert_default();
             if let Some(d) = delay.filter(|_| !stop) {
@@ -470,9 +506,9 @@ impl Session {
                     state.set_remaining(remaining);
                 }
             }
-        });
+        }
         if done {
-            self.finish(&state);
+            self.finish(state);
         }
     }
 }
@@ -497,6 +533,53 @@ fn colors(text: &str) -> Option<(Color, Color)> {
     Some((Color::from_rgb_u8(r, g, b), Color::from_rgb_u8(bg, bg, bg)))
 }
 
+/// Slint globals belong to a single top-level component. Mirror preferences
+/// only at overlay refresh time. Each linked window owns its samples and is
+/// never included in the main window's profiler recording.
+pub(crate) fn connect_linked(
+    main: &Toolbox,
+    linked: &LinkedViewer,
+) -> impl Fn(&slint::RenderingState) + use<> {
+    let counters = Rc::new(RefCell::new(Counters::default()));
+    let samples = counters.clone();
+    let session = RefCell::new(Session::default());
+    let host = main.as_weak();
+    let remote = linked.as_weak();
+    linked.global::<MetricsState>().on_tick(move |active| {
+        let (Some(main), Some(linked)) = (host.upgrade(), remote.upgrade()) else {
+            return;
+        };
+        let state = linked.global::<MetricsState>();
+        if active {
+            let source = main.global::<MetricsState>();
+            state.set_render_api(source.get_render_api());
+            state.set_replay_raster(source.get_replay_raster());
+            state.set_corner(source.get_corner());
+            state.set_size(source.get_size());
+            state.set_refresh(source.get_refresh());
+            state.set_automatic(source.get_automatic());
+            state.set_foreground(source.get_foreground());
+            state.set_backdrop(source.get_backdrop());
+            state.set_fps(source.get_fps());
+            state.set_pacing(source.get_pacing());
+            state.set_paint(source.get_paint());
+            state.set_latency(source.get_latency());
+            state.set_pixels(source.get_pixels());
+            state.set_host(source.get_host());
+            state.set_cpu(source.get_cpu());
+            state.set_commit(source.get_commit());
+        }
+        session
+            .borrow_mut()
+            .tick(&state, linked.window(), &samples, active);
+    });
+    move |phase| match phase {
+        slint::RenderingState::BeforeRendering => counters.borrow_mut().rendering(),
+        slint::RenderingState::AfterRendering => counters.borrow_mut().rendered(),
+        _ => {}
+    }
+}
+
 /// Retain this timer until the event loop exits, then drop it before the window.
 pub(crate) fn connect(ui: &Toolbox) -> slint::Timer {
     let session = Rc::new(RefCell::new(Session::default()));
@@ -517,18 +600,10 @@ pub(crate) fn connect(ui: &Toolbox) -> slint::Timer {
     let data = Rc::clone(&session);
     state.on_tick(move |active| {
         if let Some(ui) = weak.upgrade() {
-            let mut data = data.borrow_mut();
-            if active {
-                data.update(&ui, Instant::now(), false);
-            } else {
-                data.last_tick = None;
-                data.display = None;
-                COUNTERS.with_borrow_mut(|c| {
-                    c.display = None;
-                    c.before = None;
-                });
-                ui.global::<MetricsState>().set_lines(Default::default());
-            }
+            COUNTERS.with(|c| {
+                data.borrow_mut()
+                    .tick(&ui.global::<MetricsState>(), ui.window(), c, active)
+            });
         }
     });
     let weak = ui.as_weak();
@@ -964,6 +1039,38 @@ mod options {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linked_window_does_not_count_main_frames_or_reuse_closed_windows() {
+        let live = || Counters {
+            display: Some(Bucket::default()),
+            ..Default::default()
+        };
+        let mut main = live();
+        main.capture = Some(Bucket::default());
+        let mut linked = live();
+        main.rendering();
+        linked.rendering();
+        linked.rendered();
+        linked.rendering();
+        linked.rendered();
+        main.rendered();
+        assert_eq!(main.display.as_ref().expect("main display").frames, 1);
+        assert_eq!(main.capture.as_ref().expect("main recording").frames, 1);
+        assert_eq!(linked.display.as_ref().expect("linked display").frames, 2);
+        assert_eq!(
+            linked
+                .display
+                .as_ref()
+                .expect("linked display")
+                .draw
+                .recent
+                .len(),
+            2
+        );
+        assert!(linked.capture.is_none());
+        assert_eq!(live().display.expect("new linked display").frames, 0);
+    }
 
     #[test]
     fn nearest_rank_and_reset() {

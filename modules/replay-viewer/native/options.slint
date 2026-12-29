@@ -1,3 +1,4 @@
+import { MetricsState } from "../../../packages/ui/native/metrics.slint";
 import { ComboBox, ScrollView } from "std-widgets.slint";
 import { CheckBox, Slider } from "../../../packages/ui/native/adjustments.slint";
 import { Copy, Heading, Note, Palette, Panel } from "../../../packages/ui/native/controls.slint";
@@ -96,11 +97,12 @@ export component Options inherits Panel {
             VerticalLayout {
                 spacing: 4px;
                 Copy { text: "Renderer"; }
+                Note { text: "Active in both windows · " + MetricsState.render-api; }
                 ComboBox {
                     changed has-focus => { if self.has-focus { root.reveal(parent.absolute-position.y, parent.height); } }
                     accessible-label: "Renderer";
                     model: ViewerOptions.windows
-                        ? ["Automatic · Recommended", "Vulkan · High performance", "DirectX 12 · Windows GPU", "Software · Highest compatibility"]
+                        ? ["Automatic · Recommended", "Vulkan · High performance", "DirectX 12 (DX12) · Windows GPU", "Software · Highest compatibility"]
                         : ["Automatic · Recommended", "Software · Highest compatibility"];
                     current-index: ViewerOptions.windows ? ViewerOptions.renderer : ViewerOptions.renderer == 3 ? 1 : 0;
                     selected(_) => { ViewerOptions.renderer = !ViewerOptions.windows && self.current-index == 1 ? 3 : self.current-index; }
@@ -113,7 +115,7 @@ export component Options inherits Panel {
                         "Tries DirectX 12 first, then Vulkan and software.";
                 }
                 if ViewerOptions.renderer != ViewerOptions.original-renderer: Note {
-                    text: "Restart this app to apply the renderer. Press F9 to see the active renderer.";
+                    text: "Restart this app to apply the renderer to both windows.";
                     color: Palette.accent;
                 }
             }

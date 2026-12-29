@@ -1,3 +1,4 @@
+import { MetricsOverlay } from "../../../packages/ui/native/metrics.slint";
 import { MediaRow } from "../../../packages/ui/native/media-row.slint";
 import { ComboBox, ScrollView, ListView, LineEdit } from "std-widgets.slint";
 import { Bookmarks, BookmarkEditor } from "bookmarks.slint";
@@ -860,6 +861,7 @@ component Tile inherits Rectangle {
 }
 
 export component LinkedViewer inherits Window {
+    in property <bool> show-metrics;
     no-frame: Player.matched-surface;
     title: "Linked windows · " + Player.title;
     preferred-width: 1120px; preferred-height: 700px;
@@ -909,5 +911,19 @@ export component LinkedViewer inherits Window {
     }
     if ViewerOptions.fps-text != "" && !Player.matched-surface: RenderRate {
         x: (parent.width - self.width) / 2; y: Player.immersive ? 5px : 50px;
+    }
+    MetricsOverlay {
+        // Keep the default corner readouts and the bottom timing meter clear.
+        // Dragging a card remains unrestricted.
+        private property <length> card: ViewerOptions.show-hud
+            ? (ViewerOptions.show-keys && Player.standard && grid.width * 0.48 >= 142px ? 70px : 34px)
+                + (grid.width < 1700px ? clamp(grid.height * 0.065, 24px, 48px) : 0.01 * grid.height) + 8px
+            : 0px;
+        top-inset: card;
+        bottom-inset: card;
+        y: Player.immersive ? 0px : 42px;
+        height: parent.height - self.y;
+        shown: root.show-metrics && !Player.matched-surface;
+        replay-visible: true;
     }
 }

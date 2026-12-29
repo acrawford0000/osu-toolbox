@@ -922,7 +922,9 @@ fn open_link(
     });
     let done = waiting.clone();
     let linked_trace = trace.clone();
+    let metrics = crate::metrics::connect_linked(ui, &linked);
     let notifier = linked.window().set_rendering_notifier(move |state, _| {
+        metrics(&state);
         if matches!(
             state,
             slint::RenderingState::AfterRendering | slint::RenderingState::RenderingTeardown
@@ -1290,6 +1292,10 @@ pub(crate) fn connect(
         if let Some(linked) = &link.0 {
             let remote = linked.global::<Player>();
             let other = linked.global::<ViewerOptions>();
+            let shown = grid && ui.global::<crate::bindings::Preferences>().get_overlay();
+            if linked.get_show_metrics() != shown {
+                linked.set_show_metrics(shown);
+            }
             other.set_show_hud(options.get_show_hud());
             other.set_show_keys(options.get_show_keys());
             other.set_show_score(options.get_show_score());
@@ -1543,8 +1549,7 @@ pub(crate) fn connect(
         let fast = live && options.get_uncapped() && !raster_active;
         i_slint_renderer_femtovg::wgpu::request_uncapped(fast);
         let display = live && (options.get_uncapped() || options.get_show_fps());
-        let grid_display =
-            grid && live && ui.global::<crate::bindings::Preferences>().get_overlay();
+        let grid_display = grid && live && options.get_show_fps();
         let next_state = (display, fast, grid, raster_active, grid_display);
         if next_state != rate_state {
             rate_state = next_state;
