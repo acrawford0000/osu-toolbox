@@ -210,7 +210,20 @@ export function report(dir) {
             )
               mismatches.push(file);
           }
-        results[key].live = { compared: base.length * 5, nonidenticalPngs: mismatches };
+        const repeated = (run) => {
+          const first = base[0].time;
+          if (first !== base.at(-1).time) throw Error('Missing repeated seek');
+          return [0, 1, 2, 3, 'main'].filter((tile) => {
+            const image = (i) =>
+              readFileSync(join(dir, run, i + '-' + first + '-' + tile + '.png'));
+            return !image(0).equals(image(base.length - 1));
+          });
+        };
+        results[key].live = {
+          compared: base.length * 5,
+          nonidenticalPngs: mismatches,
+          changedOnReturn: { control: repeated(reference), candidate: repeated(live) },
+        };
       }
     }
   }
