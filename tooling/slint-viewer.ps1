@@ -55,7 +55,7 @@ function Measure-ReplayIntervals([long[]]$Samples){
     }
 }
 
-function Measure-ReplayTrace($Path,$Mode,$Trial,$StartMs,$WithAudio,$Expected=$null) {
+function Measure-ReplayTrace($Path,$Mode,$Trial,$StartMs,$WithAudio,$Expected,$StopMs) {
     $rows=@(Import-Csv -LiteralPath $Path)
     if (!$rows.Count) {throw 'Empty replay trace'}
     $columns=$rows[0].PSObject.Properties.Name
@@ -110,7 +110,10 @@ function Measure-ReplayTrace($Path,$Mode,$Trial,$StartMs,$WithAudio,$Expected=$n
             $preparedIndex=$index
             continue
         }
-        if ($Expected -and $chart -gt $StartMs+250 -and $index -lt $rows.Count-1 -and
+        # The stop request can switch the two windows back to FIFO on
+        # consecutive redraws. Keep the terminal intervals in the timings,
+        # but require the requested mode only during the playback window.
+        if ($Expected -and $chart -gt $StartMs+250 -and $chart -lt $StopMs -and $index -lt $rows.Count-1 -and
             ($row.main_present -notmatch $Expected -or ($linked -and $row.grid_present -notmatch $Expected))) {
             throw "Unexpected presentation mode in $Mode at row $index ($chart ms): $($row.main_present) / $($row.grid_present)"
         }
@@ -195,7 +198,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Offline') {
         'fifo' {'^Fifo$'}
         'fast' {'^(Immediate|Mailbox)$'}
     }
-    Measure-ReplayTrace $TraceCsv $Layout 0 $begin $null $expected | ConvertTo-Json -Depth 4
+    Measure-ReplayTrace $TraceCsv $Layout 0 $begin $null $expected $end | ConvertTo-Json -Depth 4
     return
 }
 
@@ -341,7 +344,7 @@ for ($i=0;$i -lt $Trials;$i++) {
             continue
         }
         $expected=if($Uncapped){'^(Immediate|Mailbox)$'}else{'^Fifo$'}
-        $summary=Measure-ReplayTrace "$prefix.csv" $mode $i $begin ([bool]$Media) $expected
+        $summary=Measure-ReplayTrace "$prefix.csv" $mode $i $begin ([bool]$Media) $expected $end
         if ($Stream) {
             $streams=@([regex]::Matches($report,'(?m)^Five-view GPU (.+)$')|ForEach-Object {$_.Groups[1].Value|ConvertFrom-Json})
             if (!$streams.Count -or !$streams[-1].sampled -or $streams[-1].repeated) {throw 'Missing or invalid GPU stream evidence'}
