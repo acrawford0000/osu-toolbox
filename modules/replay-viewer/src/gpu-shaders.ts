@@ -10,10 +10,12 @@ void main() {
 export const spriteFragment = `#version 300 es
 precision highp float;
 uniform sampler2D image;
+uniform int spriteHeight;
 uniform vec3 tint;
 out vec4 result;
 void main() {
-  vec4 pixel = texelFetch(image, ivec2(gl_FragCoord.xy), 0);
+  ivec2 cell = ivec2(gl_FragCoord.xy);
+  vec4 pixel = texelFetch(image, ivec2(cell.x, spriteHeight - 1 - cell.y), 0);
   // A mania light replaces alpha with the brightest premultiplied
   // channel. Black disappears while additive RGB stays unchanged.
   if (tint.r < 0.0)

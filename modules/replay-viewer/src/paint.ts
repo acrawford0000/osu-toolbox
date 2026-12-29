@@ -1,10 +1,19 @@
-import { sharedField } from './shared-renderer.ts';
+import { sharedField, sharedStandard } from './shared-renderer.ts';
 import { paintedRenderer, recordRenderer, sharedAvailable } from './gpu.ts';
 import { frameIndex, sample, type PaintView, type Replay, type Skin } from './model.ts';
 import { playfield, chart, clamp } from './playfield.ts';
 import { arc, fill, ink, light, rect, sprite, stroke, text, type Scene } from './brush.ts';
-import { standard } from './standard.ts';
-import { mania, taiko, fruit, catchLine, drawCatchObject, taikoArea } from './tracks.ts';
+import { standard, standardFeedback } from './standard.ts';
+import {
+  mania,
+  taiko,
+  taikoBackdrop,
+  taikoFeedback,
+  fruit,
+  catchLine,
+  drawCatchObject,
+  taikoArea,
+} from './tracks.ts';
 import { simulatedHealth } from './health.ts';
 import { skinJudgements, skinLayer } from './skin-hud.ts';
 import { finite, playbackHud } from './skin-layout.ts';
@@ -597,15 +606,37 @@ function fieldFrame(
     y === 0 &&
     width === ctx.canvas.width &&
     height === ctx.canvas.height &&
-    sharedField(ctx, view, width, height, () => {
-      if (
-        ctx.canvas.isConnected &&
-        latestView.get(ctx.canvas) === view &&
-        ctx.canvas.width === width &&
-        ctx.canvas.height === height
-      )
-        paint(ctx, view);
-    });
+    sharedField(
+      ctx,
+      view,
+      width,
+      height,
+      () => {
+        if (
+          ctx.canvas.isConnected &&
+          latestView.get(ctx.canvas) === view &&
+          ctx.canvas.width === width &&
+          ctx.canvas.height === height
+        )
+          paint(ctx, view);
+      },
+      scene.hidden,
+      replay.mode === 1
+        ? () => {
+            ctx.save();
+            ctx.translate(width / 2, height / 2);
+            ctx.scale(scale, scale);
+            ctx.translate(-256, -centerY);
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            try {
+              return taikoBackdrop(scene);
+            } finally {
+              ctx.restore();
+            }
+          }
+        : undefined,
+    );
   recordRenderer(ctx.canvas, paintedRenderer(rendered));
   ctx.translate(x + width / 2, y + height / 2);
   ctx.scale(scale, scale);
@@ -614,7 +645,29 @@ function fieldFrame(
   ctx.lineJoin = 'round';
   ctx.globalAlpha = 1;
 
-  if (drawObjects && !rendered) {
+  if (rendered) {
+    ctx.translate(0, shift);
+    if (replay.mode === 0) standardFeedback(scene, undefined, sharedStandard(ctx.canvas));
+    if (replay.mode === 1) taikoFeedback(scene);
+    if (replay.mode === 2 && !scene.skin.legacy) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-over';
+      rect(ctx, -8, catchLine(viewport), 528, 2, 1, '#ffffff47');
+      ctx.restore();
+    }
+    if (replay.mode === 3) mania(scene, true);
+    if (field.flashlight && view.showFlashlight) flashlight(scene, shift);
+    // The GPU already drew the trail. Composite the animated marker last so
+    // it remains visible over judgement sprites, spinner art and Flashlight.
+    if (replay.mode === 0 && scene.frames[0]) {
+      const [, cx, cy, keys] = scene.frames[0];
+      ctx.save();
+      marker(scene, 0, cx, cy, (keys & 15 ? 10.25 : 8.8) * scene.cursorSize);
+      ctx.restore();
+    }
+    if (replay.mode === 2) cursors(scene);
+    ctx.translate(0, -shift);
+  } else if (drawObjects) {
     ctx.translate(0, shift);
     switch (replay.mode) {
       case 1:

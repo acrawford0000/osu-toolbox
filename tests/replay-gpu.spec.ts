@@ -7,7 +7,8 @@ import type { TileMessage } from '../modules/replay-viewer/src/tile-renderer.ts'
 // in the viewer. The only mocked WebGL capability is adapter selection.
 test.use({ launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } });
 
-type Renderer = typeof import('../modules/replay-viewer/src/paint.ts') &
+type Renderer = typeof import('../modules/replay-viewer/src/shared-renderer.ts') &
+  typeof import('../modules/replay-viewer/src/paint.ts') &
   typeof import('../modules/replay-viewer/src/gpu.ts') &
   typeof import('../modules/replay-viewer/src/brush.ts') &
   typeof import('../modules/replay-viewer/src/tile-renderer.ts') &
@@ -36,7 +37,7 @@ test.beforeAll(async () => {
           if (id.endsWith('/paint.ts'))
             return (
               code +
-              '\nexport * from "./gpu.ts"; export * from "./brush.ts"; export * from "./skin-layout.ts";' +
+              '\nexport * from "./shared-renderer.ts"; export * from "./gpu.ts"; export * from "./brush.ts"; export * from "./skin-layout.ts";' +
               '\nexport * from "./tile-renderer.ts";'
             );
         },
@@ -291,6 +292,35 @@ test('one context prepares all four modes and reuses independent slider layers a
     if (index >= 2) expect(diff.changed).toBeLessThan(0.002);
     expect(diff.worst).toBeLessThan(index < 2 ? 85 : 48);
   }
+});
+
+test('worker bitmaps keep the same vertical orientation for mania lighting and tinted arrows', async ({
+  page,
+}) => {
+  const differences = await page.evaluate(async () => {
+    const image = await createImageBitmap(probe.image);
+    Object.defineProperties(image, {
+      naturalWidth: { value: image.width },
+      naturalHeight: { value: image.height },
+    });
+    const pixels = (tint: string | null) => {
+      const layer = ReplayGPU.skinTexture(image as unknown as HTMLImageElement, tint);
+      const ctx = new OffscreenCanvas(image.width, image.height).getContext('2d')!;
+      ctx.drawImage(layer, 0, 0);
+      return ctx.getImageData(0, 0, image.width, image.height).data;
+    };
+    const colors = [null, '#7183b5'];
+    const gpu = colors.map(pixels);
+    const active = ReplayGPU.replayAcceleration().status;
+    ReplayGPU.setReplayAcceleration('canvas');
+    const worst = colors.map((tint, i) =>
+      pixels(tint).reduce((max, value, j) => Math.max(max, Math.abs(value - gpu[i]![j]!)), 0),
+    );
+    image.close();
+    return { active, worst };
+  });
+  expect(differences.active).toBe('webgl2');
+  for (const delta of differences.worst) expect(delta).toBeLessThanOrEqual(3);
 });
 
 test('unscaled tints and lights preserve partial alpha and bound oversized texture uploads', async ({
@@ -997,4 +1027,32 @@ test('losing a resolved tint releases old lights and restarts ball preparation',
     };
   });
   expect(result).toEqual({ before: 2, after: 4, closed: true, fresh: true });
+});
+
+test('shared renderer accepts projected mods and leaves unsupported attempts on Canvas', async ({
+  page,
+}) => {
+  expect(
+    await page.evaluate(() => {
+      const check = (mode: number, mods: number, names: string[] = [], auto = false) =>
+        ReplayGPU.supportedReplay({
+          ...probe.view(mode, '#123456').replay,
+          mods,
+          auto,
+          lazer: { mods: names.map((acronym) => ({ acronym })) },
+        });
+      return [
+        check(0, 16 | 64 | 8),
+        check(0, 2 | 256 | 1024),
+        check(0, 2048 | 16, ['AT', 'HR'], true),
+        check(1, 16, ['CS']),
+        check(3, 1 << 30, ['MR', 'DA', 'CS']),
+        check(2, 8 | 16),
+        check(3, 1 << 21),
+        check(0, 0, ['RD']),
+        check(0, 2048),
+        check(0, 0, ['CS']),
+      ];
+    }),
+  ).toEqual([true, true, true, true, true, true, false, false, false, false]);
 });

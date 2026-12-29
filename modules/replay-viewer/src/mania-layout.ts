@@ -33,8 +33,8 @@ export function recordedScroll(replay: Replay, map: Beatmap, time: number) {
 // DrawableManiaRuleset.ComputeScrollTime uses 11485 ms at speed 1.
 // The 402-unit default target fixes the physical speed even when a skin
 // changes HitPosition. chart.scroll integrates relative to a 500 ms beat.
-export function maniaMotion(s: Pick<Scene, 'map' | 'replay' | 'data' | 'time' | 'maniaSpeed'>) {
-  const { map, replay, data, time } = s;
+export function maniaScroll(s: Pick<Scene, 'map' | 'replay' | 'time' | 'maniaSpeed'>) {
+  const { map, replay, time } = s;
   const speed = clamp(
     s.maniaSpeed ?? recordedScroll(replay, map, time) ?? defaultManiaSpeed,
     1,
@@ -43,6 +43,12 @@ export function maniaMotion(s: Pick<Scene, 'map' | 'replay' | 'data' | 'time' | 
   const base = map.timing?.length ? constantVelocity(map) / 2 : 1;
   const constant = replay.lazer?.mods?.some((mod) => mod.acronym === 'CS');
   const units = (402 * speed) / (11485 * rateAt(map, replay, time) * (constant ? 1 : base));
+  return { units, constant };
+}
+
+export function maniaMotion(s: Pick<Scene, 'map' | 'replay' | 'data' | 'time' | 'maniaSpeed'>) {
+  const { data, time } = s;
+  const { units, constant } = maniaScroll(s);
   const now = constant ? time : data.scroll(time);
   const distance = (t: number) => ((constant ? t : data.scroll(t)) - now) * units;
   const limit = constant ? now + 480 / units : data.scroll(now + 480 / units, true);

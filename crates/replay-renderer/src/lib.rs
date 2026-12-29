@@ -15,6 +15,7 @@ mod judgments;
 /// Per-recording HUD prefixes shared by the CPU and GPU viewers.
 pub mod live_hud;
 mod modes;
+pub use modes::ViewerFruit;
 mod raster_skin;
 
 /// A recording's judgment times and the skin samples requested at those times.
@@ -332,6 +333,24 @@ impl Default for RenderOptions {
     }
 }
 
+/// One attempt's object-indexed outcomes. Missing events are not misses.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ViewerTiming {
+    /// Tap or start of a long note.
+    pub head: Option<Judgement>,
+    /// End of a long note.
+    pub tail: Option<Judgement>,
+}
+
+/// Resolved outcome from replay analysis.
+#[derive(Clone, Copy, Debug)]
+pub struct Judgement {
+    /// Replay clock in milliseconds.
+    pub time: f64,
+    /// True for any successful grade.
+    pub hit: bool,
+}
+
 /// Per-ruleset chart geometry and reusable raster layers.
 pub struct ReplayRenderer {
     // A handle survives moves without retaining a previously rendered beatmap.
@@ -351,8 +370,75 @@ pub struct ReplayRenderer {
 }
 
 impl ReplayRenderer {
+    /// Bind the projected standard field. The viewer composites animated
+    /// slider balls, spinner artwork and the cursor above the GPU playfield.
+    ///
+    /// # Errors
+    /// Rejects incompatible charts or invalid logical dimensions.
+    pub fn set_viewer_standard(&mut self, radius: f32, preempt: f64) -> Result<(), &'static str> {
+        if self.map.mode != 0 || !(1.0..=64.).contains(&radius) || !(1.0..=3000.).contains(&preempt)
+        {
+            return Err("Invalid standard geometry");
+        }
+        self.modes.standard = Some((radius, preempt));
+        self.chart_identity = Default::default();
+        Ok(())
+    }
+
+    /// Supply the current mania speed in logical units per scroll millisecond.
+    ///
+    /// # Errors
+    /// Rejects incompatible charts and non-positive or unbounded scales.
+    pub fn set_viewer_scroll(&mut self, units: f64, constant: bool) -> Result<(), &'static str> {
+        if self.map.mode != 3 || !units.is_finite() || units <= 0. || units > 1e6 {
+            return Err("Invalid mania scroll scale");
+        }
+        self.modes.viewer_scroll = Some((units, constant));
+        Ok(())
+    }
+
+    /// Toggle the recorded Hidden effect on a paused or playing viewer.
+    pub fn set_viewer_hidden(&mut self, hidden: bool) {
+        self.modes.hidden = hidden;
+    }
+
+    /// Select the second taiko face frame on combo-dependent beats.
+    pub fn set_drum_pulse(&mut self, active: bool) {
+        self.modes.drum_pulse = active;
+    }
+
+    /// Bind this instance to one viewer attempt. The host composites grades,
+    /// drum controls and lighting. Native chart-only instances stay independent.
+    ///
+    /// # Errors
+    /// Rejects a different object count or non-finite judgement times.
+    pub fn set_viewer_timings(&mut self, timings: Vec<ViewerTiming>) -> Result<(), &'static str> {
+        if timings.len() != self.map.objects.len()
+            || timings.iter().any(|t| {
+                [t.head, t.tail]
+                    .into_iter()
+                    .flatten()
+                    .any(|j| !j.time.is_finite())
+            })
+        {
+            return Err("Invalid viewer timings");
+        }
+        self.modes.timings = timings;
+        Ok(())
+    }
+
     /// Accept a decoded native map, in chart order.
     pub fn new(map: Beatmap) -> Option<Self> {
+        Self::build(map, false)
+    }
+
+    /// Create a per-attempt renderer. Catch hosts supply their converted stream
+    /// via [Self::set_viewer_catch] before drawing, avoiding a second conversion.
+    pub fn for_viewer(map: Beatmap) -> Option<Self> {
+        Self::build(map, true)
+    }
+
+    fn build(map: Beatmap, viewer: bool) -> Option<Self> {
         if map.mode > 3 || map.objects.is_empty() {
             return None;
         }
@@ -381,7 +467,11 @@ impl ReplayRenderer {
             .collect();
         Some(Self {
             chart_identity: Default::default(),
-            modes: modes::Modes::new(&map),
+            modes: if viewer && map.mode == 2 {
+                modes::Modes::default()
+            } else {
+                modes::Modes::new(&map)
+            },
             auto: auto::Motion::new(&map),
             options: RenderOptions::default(),
             map,

@@ -34,13 +34,16 @@ impl ReplayRenderer {
         height: u32,
     ) -> (Field, Range<usize>, f64, Option<Point>) {
         let ar = self.map.ar.clamp(0., 10.);
-        let approach = 1200. + (5. - ar) * if ar > 5. { 150. } else { 120. };
+        let (radius, approach) = self.modes.standard.unwrap_or((
+            (54.4 - 4.48 * self.map.cs.clamp(0., 10.) as f32) * 1.00041,
+            1200. + (5. - ar) * if ar > 5. { 150. } else { 120. },
+        ));
         let scale = (width as f32 / 640.).min(height as f32 / 480.);
         let field = Field {
             scale,
             dx: width as f32 * 0.5 - 256. * scale,
             dy: height as f32 * 0.5 - 192. * scale,
-            radius: (54.4 - 4.48 * self.map.cs.clamp(0., 10.) as f32) * 1.00041 * scale,
+            radius: radius * scale,
         };
         let objects = &self.map.objects;
         let left = self
@@ -61,6 +64,17 @@ struct Region {
     origin: [u32; 2],
     size: [u32; 2],
     density: f32,
+}
+
+impl Region {
+    fn cropped(mut self, logical_limit: u32) -> Self {
+        let limit = logical_limit * self.density as u32;
+        for (origin, size) in self.origin.iter_mut().zip(&mut self.size) {
+            *origin += size.saturating_sub(limit) / 2;
+            *size = (*size).min(limit);
+        }
+        self
+    }
 }
 
 #[derive(Default)]
@@ -120,6 +134,11 @@ struct Art {
     middle: Option<Region>,
     trail: Option<Region>,
     ball: Option<Region>,
+    ball_frames: Vec<Region>,
+    ball_flip: bool,
+    viewer_balls: bool,
+    missing_follow: bool,
+    viewer_flat: Option<bool>,
     follow: Option<Region>,
     colors: Vec<Tint>,
     track: Option<Tint>,
@@ -186,14 +205,7 @@ fn upload_atlas(
         digits: std::array::from_fn(|n| add(&format!("{}-{n}", skin?.hit_circle_prefix))),
         end: add("sliderendcircle"),
         end_overlay: add("sliderendcircleoverlay"),
-        follow: add("sliderfollowcircle").map(|mut region| {
-            let limit = super::FOLLOW_SIZE * region.density as u32;
-            for (origin, size) in region.origin.iter_mut().zip(&mut region.size) {
-                *origin += size.saturating_sub(limit) / 2;
-                *size = (*size).min(limit);
-            }
-            region
-        }),
+        follow: add("sliderfollowcircle").map(|region| region.cropped(super::FOLLOW_SIZE)),
         digit_overlap: skin.map_or(-2., |s| s.hit_circle_overlap),
         overlay_above: skin.is_some_and(|s| s.overlay_above_number),
         ..Default::default()
@@ -209,6 +221,40 @@ fn upload_atlas(
         art.border = skin.slider_border;
         art.ball_color = skin.slider_ball;
         art.ball_tint = skin.slider_ball_tint;
+        if mode == Some(0) {
+            // Pack optional frames last. A partial sequence must never change
+            // the animation speed. The host can still use the original images.
+            art.missing_follow =
+                skin.images.contains_key("sliderfollowcircle") && art.follow.is_none();
+            art.ball_flip = skin.slider_ball_flip;
+            // Ping-pong animations repeat decoded frames. Keep every time slot
+            // while sharing atlas rectangles for byte-identical sprites.
+            let mut packed = HashMap::new();
+            for i in 0..skin.images.len() {
+                let name = format!("sliderb{i}");
+                let Some(image) = skin.images.get(&name) else {
+                    break;
+                };
+                let key = (
+                    image.width,
+                    image.height,
+                    image.density,
+                    image.rgba.as_slice(),
+                );
+                if let Some(&frame) = packed.get(&key) {
+                    art.ball_frames.push(frame);
+                    continue;
+                }
+                let frame = if i == 0 && !skin.images.contains_key("sliderb") {
+                    art.ball
+                } else {
+                    add(&name)
+                };
+                let Some(frame) = frame else { break };
+                packed.insert(key, frame);
+                art.ball_frames.push(frame);
+            }
+        }
         art.cursor_corner = !skin.cursor_centre;
         art.cursor_rotate = skin.cursor_rotate;
         if mode != Some(0) {
@@ -360,6 +406,7 @@ struct Tracks {
     transform: (u32, u32, bool),
     ranges: HashMap<usize, Range<usize>>,
     templates: Vec<Instance>,
+    distances: HashMap<usize, Vec<f64>>,
 }
 
 impl Tracks {
@@ -369,6 +416,7 @@ impl Tracks {
         self.segments.clear();
         self.uploaded = 0;
         self.templates.clear();
+        self.distances.clear();
         self.ranges.clear();
     }
 }
@@ -487,7 +535,7 @@ impl Batch {
 
     fn track(&mut self, field: &Field, path: &[Point], tint: Tint, size: [u32; 2]) -> Option<()> {
         if self.art.head.is_none() {
-            return self.flat_track(field, path);
+            return self.flat_track(field, path, tint);
         }
         let pad = field.radius + 0.5;
         let tiles = |a: f32, b: f32, limit: u32| {
@@ -605,17 +653,36 @@ impl Batch {
         }
     }
 
-    fn flat_track(&mut self, field: &Field, path: &[Point]) -> Option<()> {
-        let count = path.len().saturating_sub(1) * 2;
+    fn flat_track(&mut self, field: &Field, path: &[Point], tint: Tint) -> Option<()> {
+        let mut layers = [
+            (field.radius, self.art.border.unwrap_or([210, 222, 246])),
+            (field.radius * 0.9, self.art.track.unwrap_or([43, 50, 67])),
+            (0., [0; 3]),
+        ];
+        let count = if let Some(flat) = self.art.viewer_flat {
+            let ink = [12, 22, 42];
+            let accent = self.art.track.unwrap_or(tint);
+            let weight = if flat { 0.42 } else { 0.23 };
+            let fill = std::array::from_fn(|i| {
+                (f32::from(ink[i]) * (1. - weight) + f32::from(accent[i]) * weight).round() as u8
+            });
+            layers = [
+                (field.radius, self.art.border.unwrap_or([242, 248, 255])),
+                (field.radius * 0.91, ink),
+                (field.radius * 0.78, fill),
+            ];
+            3
+        } else {
+            2
+        };
+        let strokes = &layers[..count];
+        let count = path.len().saturating_sub(1) * count;
         if count > MAX_INSTANCES - self.instances.len() {
             return None;
         }
         self.instances.reserve(count);
         // Stroke the whole outline before the inset, including self-crossings.
-        for (radius, color) in [
-            (field.radius, self.art.border.unwrap_or([210, 222, 246])),
-            (field.radius * 0.9, self.art.track.unwrap_or([43, 50, 67])),
-        ] {
+        for &(radius, color) in strokes {
             let mut points = path.iter().map(|&p| field.screen(p));
             let mut start = points.next()?;
             for end in points {
@@ -688,7 +755,8 @@ impl Batch {
     fn primitive(&mut self, p: super::modes::Primitive) -> Option<()> {
         if let Some(index) = p.sprite {
             let region = (*self.art.mode_regions.get(index)?)?;
-            self.capsule(p.a, (p.b.0 * 0.5, p.b.1 * 0.5), 1., 0., p.tint)?;
+            let (sin, cos) = p.rotation.sin_cos();
+            self.capsule(p.a, (p.b.0 * 0.5, p.b.1 * 0.5), cos, sin, p.tint)?;
             self.set_region(region)?;
         } else {
             self.capsule(p.a, p.b, p.outer, p.inner, p.tint)?;
@@ -736,6 +804,74 @@ impl Batch {
         None
     }
 
+    // Viewer animation follows chart time, including seeks and reverse spans.
+    fn animated_ball(
+        &mut self,
+        index: usize,
+        o: &super::HitObject,
+        time: f64,
+        field: &Field,
+        tint: Tint,
+        held: Option<Point>,
+    ) -> Option<()> {
+        let distances = self
+            .tracks
+            .distances
+            .entry(index)
+            .or_insert_with(|| super::auto::path_distance(o));
+        let elapsed = time - o.time;
+        let duration = (o.end - o.time).max(1.);
+        let spans = f64::from(o.spans.max(1));
+        let phase = spans * (elapsed / duration).clamp(0., 1.);
+        let reverse = (phase.floor().min(spans - 1.) as u32) % 2 == 1;
+        let t = 1. - (phase % 2. - 1.).abs();
+        let at = |u| super::auto::path_at(o, distances, u);
+        let (x, y) = at(t);
+        let (a, b) = at(if t > 0.999 { t - 0.001 } else { t + 0.001 });
+        let mut angle = (b - y).atan2(a - x);
+        if reverse != (t > 0.999) {
+            angle += std::f64::consts::PI;
+        }
+        let speed = distances.last().copied().unwrap_or(0.) * spans / duration;
+        let delay = (0.15 / speed.max(1e-6)).max(1.) * 1000. / 60.;
+        let frames = &self.art.ball_frames;
+        let image = frames
+            .get((elapsed / delay) as usize % frames.len().max(1))
+            .copied()
+            .or(self.art.ball)?
+            .cropped(384);
+        let ball = field.screen((x, y));
+        let r = field.radius;
+        if let Some(radius) = field.follow_radius(held, ball) {
+            if let Some(image) = self.art.follow {
+                self.sprite(image, ball, r / 64., [255; 3], 0., false)?;
+            } else {
+                let [red, green, blue, fill] = super::FOLLOW_FILL;
+                self.disc(ball, radius, [red, green, blue])?;
+                self.instances.last_mut()?[8][3] = fill;
+                let [red, green, blue, edge] = super::FOLLOW_EDGE;
+                self.ring(
+                    ball,
+                    radius,
+                    super::FOLLOW_STROKE * field.scale,
+                    [red, green, blue],
+                )?;
+                self.instances.last_mut()?[8][3] = edge;
+            }
+        }
+        let color = if self.art.ball_tint {
+            tint
+        } else {
+            self.art.ball_color.unwrap_or([255; 3])
+        };
+        self.sprite(image, ball, r / 64., color, angle as f32, false)?;
+        if reverse && self.art.ball_flip {
+            let width = &mut self.instances.last_mut()?[2];
+            *width = (-f32::from_le_bytes(*width)).to_le_bytes();
+        }
+        Some(())
+    }
+
     fn prepare_frame(
         &mut self,
         renderer: &ReplayRenderer,
@@ -761,25 +897,47 @@ impl Batch {
         let (mut field, visible, approach, cursor) = renderer.scene(time, frames, width, height);
         field.align(self.options.stable_field);
         let r = field.radius;
+        let viewer = renderer.modes.standard.is_some();
         let held_cursor = cursor.filter(|_| renderer.is_held(time, frames));
-        let fade_ms = 400. * (approach / 450.).min(1.);
+        let hidden = renderer.modes.hidden;
+        let fade_ms = if viewer && !self.art.imported {
+            (approach * 0.85).min(400.)
+        } else {
+            400. * (approach / 450.).min(1.)
+        };
         let decay = if self.art.imported { 240. } else { 175. };
         let objects = &renderer.map.objects;
-        let left = renderer.ends.partition_point(|&end| end + decay < time);
+        let history = if renderer.modes.timings.is_empty() {
+            decay
+        } else {
+            700.
+        };
+        let left = renderer.ends.partition_point(|&end| end + history < time);
         let visible = left..visible.end;
         for index in visible.clone().rev() {
             let o = &objects[index];
             let head = field.screen((o.x, o.y));
             let until = o.time - time;
             let lead = (until / approach).clamp(0., 1.) as f32;
-            let fade = ((approach - until) / fade_ms).clamp(0., 1.);
-            let alpha = fade * (1. + (o.end - time) / decay).clamp(0., 1.);
-            if alpha <= 0. {
+            let fade =
+                ((approach - until) / if hidden { 0.4 * approach } else { fade_ms }).clamp(0., 1.);
+            let mut alpha = fade * (1. + (o.end - time) / decay).clamp(0., 1.);
+            if hidden && !o.path.is_empty() {
+                alpha *= ((o.end - time) / (o.end - o.time + 0.6 * approach)).clamp(0., 1.);
+            }
+            let judgement = renderer.modes.timings.get(index).and_then(|t| t.head);
+            let elapsed = judgement.map_or(-until, |j| time - j.time);
+            let lifetime = if judgement.is_some_and(|j| !j.hit) {
+                75.
+            } else {
+                decay
+            };
+            if fade <= 0. || (alpha <= 0. && (o.kind == "spinner" || elapsed >= lifetime)) {
                 continue;
             }
             let tint = self.art.tint(renderer, index);
             let start = self.instances.len();
-            if !o.path.is_empty() {
+            if alpha > 0. && !o.path.is_empty() {
                 if let Some(range) = self.tracks.ranges.get(&index) {
                     if self.instances.len() + range.len() > MAX_INSTANCES {
                         return None;
@@ -821,34 +979,8 @@ impl Batch {
                         self.sprite(image, tail, r / 64., [255; 3], 0., false)?;
                     }
                 }
-                if time >= o.time && time <= o.end {
-                    let ball = field.screen(position(o, time));
-                    if let Some(radius) = field.follow_radius(held_cursor, ball) {
-                        if let Some(image) = self.art.follow {
-                            self.sprite(image, ball, r / 64., [255; 3], 0., false)?;
-                        } else {
-                            let [red, green, blue, fill] = super::FOLLOW_FILL;
-                            self.disc(ball, radius, [red, green, blue])?;
-                            self.instances.last_mut()?[8][3] = fill;
-                            let [red, green, blue, edge] = super::FOLLOW_EDGE;
-                            self.ring(ball, radius, super::FOLLOW_STROKE, [red, green, blue])?;
-                            self.instances.last_mut()?[8][3] = edge;
-                        }
-                    }
-                    let color = if self.art.ball_tint {
-                        Some(tint)
-                    } else {
-                        self.art.ball_color
-                    };
-                    if let Some(image) = self.art.ball {
-                        self.sprite(image, ball, r / 64., color.unwrap_or([255; 3]), 0., false)?;
-                    } else {
-                        self.disc(ball, r * 0.88, color.unwrap_or(tint))?;
-                        self.ring(ball, r * 0.88, r * 0.12, [255; 3])?;
-                    }
-                }
             }
-            if o.kind == "spinner" {
+            if !viewer && o.kind == "spinner" {
                 self.ring(
                     field.screen((256., 192.)),
                     field.scale * (60. + 90. * lead),
@@ -856,11 +988,57 @@ impl Batch {
                     tint,
                 )?;
             }
-            // Active sliders are fully visible. Keep the follow artwork's own alpha.
+            // Hidden fades the path, never the tracking ball or follow ring.
             if alpha < 1. {
                 self.opacity(start, alpha);
             }
-            if o.kind != "spinner" && until > -decay {
+            if viewer
+                && self.art.viewer_balls
+                && !o.path.is_empty()
+                && time >= o.time
+                && time <= o.end
+            {
+                self.animated_ball(index, o, time, &field, tint, held_cursor)?;
+            }
+            if !viewer && !o.path.is_empty() && time >= o.time && time <= o.end {
+                let ball = field.screen(position(o, time));
+                if let Some(radius) = field.follow_radius(held_cursor, ball) {
+                    if let Some(image) = self.art.follow {
+                        self.sprite(image, ball, r / 64., [255; 3], 0., false)?;
+                    } else {
+                        let [red, green, blue, fill] = super::FOLLOW_FILL;
+                        self.disc(ball, radius, [red, green, blue])?;
+                        self.instances.last_mut()?[8][3] = fill;
+                        let [red, green, blue, edge] = super::FOLLOW_EDGE;
+                        self.ring(ball, radius, super::FOLLOW_STROKE, [red, green, blue])?;
+                        self.instances.last_mut()?[8][3] = edge;
+                    }
+                }
+                let color = if self.art.ball_tint {
+                    Some(tint)
+                } else {
+                    self.art.ball_color
+                };
+                if let Some(image) = self.art.ball {
+                    self.sprite(image, ball, r / 64., color.unwrap_or([255; 3]), 0., false)?;
+                } else {
+                    self.disc(ball, r * 0.88, color.unwrap_or(tint))?;
+                    self.ring(ball, r * 0.88, r * 0.12, [255; 3])?;
+                }
+            }
+
+            let head_alpha = if hidden {
+                ((until / approach - 0.3) / 0.3).clamp(0., 1.)
+            } else {
+                (1. - elapsed / lifetime).clamp(0., 1.)
+            };
+            if o.kind != "spinner" && head_alpha > 0. {
+                let burst = judgement.is_some_and(|j| j.hit) && elapsed > 0.;
+                let r = if burst {
+                    r * (1. + 0.4 * (1. - (1. - elapsed / decay).powi(2))) as f32
+                } else {
+                    r
+                };
                 let start = self.instances.len();
                 let slider = !o.path.is_empty();
                 let base = if slider {
@@ -886,20 +1064,31 @@ impl Batch {
                 {
                     self.sprite(image, head, r / 64., [255; 3], 0., false)?;
                 }
-                self.number(renderer.combo_number[index], head, r / 80.)?;
+                if !burst {
+                    self.number(renderer.combo_number[index], head, r / 80.)?;
+                }
                 if self.art.overlay_above
                     && let Some(image) = overlay
                 {
                     self.sprite(image, head, r / 64., [255; 3], 0., false)?;
                 }
-                self.opacity(start, fade * (1. + until / decay).min(1.));
+                self.opacity(start, fade * head_alpha);
             }
         }
         // Approach circles sit above all notes, even across stacked sliders.
         for index in visible.rev() {
             let o = &objects[index];
             let until = o.time - time;
-            if until < 0. || o.kind == "spinner" {
+            if (hidden && index != 0)
+                || until < 0.
+                || o.kind == "spinner"
+                || renderer
+                    .modes
+                    .timings
+                    .get(index)
+                    .and_then(|t| t.head)
+                    .is_some_and(|j| j.time <= time)
+            {
                 continue;
             }
             let alpha = if self.art.imported {
@@ -917,11 +1106,18 @@ impl Batch {
             if let Some(image) = self.art.approach {
                 self.sprite(image, head, radius / 64., tint, 0., false)?;
             } else {
-                self.ring(head, radius, 1.9, tint)?;
+                self.ring(
+                    head,
+                    radius,
+                    if viewer { 1.9 * field.scale } else { 1.9 },
+                    tint,
+                )?;
             }
             self.opacity(start, alpha);
         }
-        if let Some(point) = cursor {
+        if let Some(point) = cursor
+            && (!viewer || frames.last().is_some_and(|f| time <= f.0))
+        {
             let center = field.screen(point);
             let scale = field.scale * self.options.cursor_size;
             let rotation = if self.art.cursor_rotate {
@@ -938,6 +1134,9 @@ impl Batch {
                         self.primitive(p)
                     })?;
                 }
+            }
+            if viewer {
+                return Some(());
             }
             if let Some(image) = self.art.cursor {
                 let scale = scale / 1.6;
@@ -1213,6 +1412,45 @@ impl GpuRenderer {
     /// Upload a skin for a known chart mode. Call again when switching modes.
     pub fn set_skin_for_mode(&mut self, skin: &Skin, mode: u8) {
         self.install_skin(skin, Some(mode));
+    }
+
+    /// Bind the viewer's presentation choices after uploading a standard skin.
+    /// Returns true only if the complete requested ball animation fits the atlas.
+    pub fn viewer_style(&mut self, frames: Option<usize>, flat: bool, trail_rotate: bool) -> bool {
+        let art = &mut self.batch.art;
+        art.cursor_rotate = trail_rotate;
+        art.viewer_flat = Some(flat);
+        // Leave incomplete fonts to the viewer, including its text fallback.
+        for image in [
+            &mut art.head,
+            &mut art.overlay,
+            &mut art.start,
+            &mut art.start_overlay,
+            &mut art.end,
+            &mut art.end_overlay,
+            &mut art.approach,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            *image = image.cropped(256);
+        }
+        for image in art.digits.iter_mut().flatten() {
+            *image = image.cropped(320);
+        }
+        if art.digits.iter().any(Option::is_none) {
+            art.digits.fill(None);
+        }
+        art.viewer_balls = !art.missing_follow
+            && frames.is_some_and(|n| n == art.ball_frames.len())
+            && art.ball.is_some();
+        self.batch.tracks.reset();
+        art.viewer_balls
+    }
+
+    /// Whether every combo digit is available for in-order GPU drawing.
+    pub fn has_combo_font(&self) -> bool {
+        self.batch.art.digits.iter().all(Option::is_some)
     }
 
     fn install_skin(&mut self, skin: &Skin, mode: Option<u8>) {
@@ -1512,6 +1750,149 @@ mod tests {
     }
 
     #[test]
+    fn viewer_crops_oversized_sprites_at_their_declared_density() {
+        let region = Region {
+            origin: [12, 17],
+            size: [960, 128],
+            density: 2.,
+        }
+        .cropped(320);
+        assert_eq!(region.origin, [172, 17]);
+        assert_eq!(region.size, [640, 128]);
+    }
+
+    #[test]
+    fn projected_standard_geometry_and_reversing_ball_are_seek_stable() {
+        let mut demo = ReplayRenderer::demo().expect("demo");
+        assert!(demo.set_viewer_standard(f32::NAN, 450.).is_err());
+        assert!(demo.set_viewer_standard(20., f64::INFINITY).is_err());
+        demo.set_viewer_standard(20., 450.).expect("field");
+        let (field, visible, preempt, _) = demo.scene(940., &[], 1280, 960);
+        assert_eq!((field.radius, preempt, visible.end), (40., 450., 1));
+        let mut slider = demo.map.objects.remove(2);
+        slider.time = 0.;
+        slider.end = 1000.;
+        slider.spans = 2;
+        let mut batch = Batch::default();
+        batch.art.ball_flip = true;
+        batch.art.ball_frames = (0..3)
+            .map(|i| Region {
+                origin: [128 * i, 0],
+                size: [128; 2],
+                density: 1.,
+            })
+            .collect();
+        let mut sample = |time| {
+            batch
+                .animated_ball(0, &slider, time, &field, [255; 3], None)
+                .expect("ball");
+            batch.instances.pop().expect("sprite")
+        };
+        let a = sample(120.);
+        let b = sample(880.);
+        assert_eq!(a[0], b[0]);
+        assert_eq!(a[1], b[1]);
+        assert!(f32::from_le_bytes(a[2]) > 0. && f32::from_le_bytes(b[2]) < 0.);
+        assert_ne!(a[9], sample(145.)[9]);
+        assert_eq!(a, sample(120.));
+    }
+
+    #[test]
+    fn replay_head_bursts_on_early_hit_and_miss_fades_from_judgement() {
+        use crate::{Judgement, ViewerTiming};
+        let mut demo = ReplayRenderer::demo().expect("demo");
+        // Isolate the two circles from a later slider crossing the same x coordinate.
+        demo.map.objects.truncate(2);
+        let mut demo = ReplayRenderer::new(demo.map).expect("two circles");
+        let mut timings = vec![ViewerTiming::default(); demo.objects().len()];
+        timings[0].head = Some(Judgement {
+            time: 900.,
+            hit: true,
+        });
+        timings[1].head = Some(Judgement {
+            time: 1450.,
+            hit: false,
+        });
+        demo.set_viewer_timings(timings.clone())
+            .expect("valid timings");
+        timings[0].head.as_mut().expect("early hit").time = f64::NAN;
+        assert!(demo.set_viewer_timings(timings).is_err());
+        assert!(demo.set_viewer_timings(vec![]).is_err());
+        let mut batch = Batch::default();
+        let img = Region {
+            origin: [0, 0],
+            size: [128; 2],
+            density: 1.,
+        };
+        batch.art.head = Some(img);
+        batch.art.approach = Some(Region {
+            origin: [128, 0],
+            ..img
+        });
+        batch.art.imported = true;
+        let mut layers = |time, x| {
+            batch
+                .prepare(&demo, time, &[(3000., 0., 0., 0)], 640, 480)
+                .expect("batch");
+            batch
+                .instances
+                .iter()
+                .filter(|i| f32::from_le_bytes(i[0]) == x)
+                .map(|i| (f32::from_le_bytes(i[2]), i[8][3]))
+                .collect::<Vec<_>>()
+        };
+        let before = layers(899., 179.);
+        assert_eq!(before.len(), 2);
+        let burst = layers(960., 179.);
+        assert_eq!(burst.len(), 1);
+        assert!(burst[0].0 > before[0].0);
+        assert_eq!(burst[0].1, 191);
+        assert!(layers(1140., 179.).is_empty());
+        assert_eq!(layers(1450., 256.)[0].1, 255);
+        assert_eq!(layers(1480., 256.)[0].1, 153);
+        assert!(layers(1525., 256.).is_empty());
+        assert_eq!(layers(899., 179.), before);
+    }
+
+    #[test]
+    fn hidden_toggle_removes_late_heads_and_all_but_first_approach() {
+        let mut demo = ReplayRenderer::demo().expect("demo");
+        let mut batch = Batch::default();
+        let img = Region {
+            origin: [0; 2],
+            size: [128; 2],
+            density: 1.,
+        };
+        batch.art.head = Some(img);
+        batch.art.approach = Some(Region {
+            origin: [128, 0],
+            ..img
+        });
+        let frames = [(3000., 0., 0., 0)];
+        batch
+            .prepare(&demo, 800., &frames, 640, 480)
+            .expect("normal");
+        let normal = batch.instances.clone();
+        demo.set_viewer_hidden(true);
+        batch
+            .prepare(&demo, 800., &frames, 640, 480)
+            .expect("hidden");
+        let first: Vec<_> = batch
+            .instances
+            .iter()
+            .filter(|i| f32::from_le_bytes(i[0]) == 179.)
+            .collect();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0][9][0], 128);
+        assert_eq!(batch.instances.iter().filter(|i| i[9][0] == 128).count(), 1);
+        demo.set_viewer_hidden(false);
+        batch
+            .prepare(&demo, 800., &frames, 640, 480)
+            .expect("restored");
+        assert_eq!(batch.instances, normal);
+    }
+
+    #[test]
     fn approach_layer_fades_independently_above_both_heads() {
         let demo = ReplayRenderer::demo().expect("demo");
         let mut batch = Batch::default();
@@ -1801,6 +2182,31 @@ mod tests {
         assert_ne!(plain.1, large.1);
         assert_eq!(large.3, 10.);
         assert_eq!(render(1., false), plain);
+    }
+
+    #[test]
+    #[ignore = "requires a native WGPU adapter"]
+    fn repeating_ball_frames_share_regions_without_shortening_the_animation()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+        let instance = wgpu::Instance::default();
+        let adapter = runtime.block_on(instance.request_adapter(&Default::default()))?;
+        let (device, queue) = runtime.block_on(adapter.request_device(&Default::default()))?;
+        let mut gpu = GpuRenderer::new(&device, &queue);
+        let mut skin = Skin::default();
+        for (i, value) in [100, 200, 100].into_iter().enumerate() {
+            skin.images
+                .insert(format!("sliderb{i}"), solid(64, [value; 4]));
+        }
+        gpu.set_skin_for_mode(&skin, 0);
+        assert!(!gpu.viewer_style(Some(4), false, true));
+        assert!(gpu.viewer_style(Some(3), false, true));
+        let frames = &gpu.batch.art.ball_frames;
+        assert_eq!(frames.len(), 3);
+        assert_eq!(frames[0].origin, frames[2].origin);
+        assert_ne!(frames[0].origin, frames[1].origin);
+        assert!(!gpu.has_combo_font());
+        Ok(())
     }
 
     #[test]

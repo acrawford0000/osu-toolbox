@@ -228,7 +228,7 @@ impl Stage {
         &self,
         s: &mut Scene<'_>,
         keys: u32,
-        notes: &[(usize, f32, f32, bool)],
+        notes: &[(usize, f32, f32, bool, u8)],
         y: impl Fn(f64) -> f32,
     ) -> Option<()> {
         let u = s.h / 480.;
@@ -373,7 +373,7 @@ impl Stage {
                         PLAIN,
                         255,
                     )?;
-                } else {
+                } else if !s.viewer {
                     let top = (self.line + 8.).min(450.) * u;
                     s.line(
                         (x, flip(top + 6. * u)),
@@ -389,7 +389,8 @@ impl Stage {
             receptors(s)?;
         }
         let mut tile_budget = 1024;
-        for &(index, head, tail, hold) in notes.iter().rev() {
+        for &(index, head, tail, hold, alpha) in notes.iter().rev() {
+            s.line_alpha = alpha;
             let lane = &self.lanes[index];
             let x = cx(lane);
             let w = lane.width * sx;
@@ -420,7 +421,7 @@ impl Stage {
                                         (x, flip((a + b) / 2.)),
                                         (w, (b - a) * lane.body_sign),
                                         PLAIN,
-                                        255,
+                                        alpha,
                                     )?;
                                 }
                                 at += tile;
@@ -431,7 +432,7 @@ impl Stage {
                                 (x, flip((visible + bottom) / 2.)),
                                 (w, (bottom - visible) * lane.body_sign),
                                 PLAIN,
-                                255,
+                                alpha,
                             )?;
                         }
                     } else {
@@ -450,8 +451,10 @@ impl Stage {
                             (x, flip(tail - th / 2.)),
                             (w, th * lane.tail_sign),
                             PLAIN,
-                            255,
+                            alpha,
                         )?;
+                    } else if s.viewer {
+                        s.mania_bar(x, flip(tail - th / 2.), w, th / 2., lane.color)?;
                     } else {
                         s.line(
                             (x - w * 0.32, flip(tail)),
@@ -468,8 +471,10 @@ impl Stage {
                     (x, flip(head - h / 2.)),
                     (w, h * lane.note_sign[usize::from(hold)]),
                     PLAIN,
-                    255,
+                    alpha,
                 )?;
+            } else if s.viewer {
+                s.mania_bar(x, flip(head - h / 2.), w - 2. * sx, h / 2., lane.color)?;
             } else {
                 s.line(
                     (x - w * 0.34, flip(head)),
@@ -479,6 +484,7 @@ impl Stage {
                 )?;
             }
         }
+        s.line_alpha = 255;
         if !self.under {
             receptors(s)?;
         }
@@ -493,5 +499,23 @@ impl Stage {
             )?;
         }
         Some(())
+    }
+}
+
+impl Scene<'_> {
+    // Canvas anchors the bottom of the note to its time, including fallback bars.
+    pub(super) fn mania_bar(
+        &mut self,
+        x: f32,
+        y: f32,
+        width: f32,
+        half_height: f32,
+        tint: Tint,
+    ) -> Option<()> {
+        let half_width = width.max(1.) * 0.5;
+        let radius = half_height.min(half_width);
+        let dx = half_width - radius;
+        let dy = half_height - radius;
+        self.line((x - dx, y - dy), (x + dx, y + dy), radius, tint)
     }
 }

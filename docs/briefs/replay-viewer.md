@@ -12,6 +12,10 @@ Use Rust for stable and lazer gameplay across standard, taiko, catch and mania. 
 
 ## Decisions
 
+- Tauri GPU bindings attach sparse object judgements to each attempt. Catch receives the converted drop stream and plate contacts once. The existing viewer compositor shares skin effects and grades with Canvas. Native chart-only callers retain their independent rendering paths.
+- The viewer projects standard stacks, flips, circle size and approach timing once per binding. It also supplies taiko velocity and mania lane order, then samples mania speed from the current clock. The shared GPU batch draws complete slider-ball sequences in object order. Special blend layers, animated follow rings and oversized sequences use the existing viewer compositor, which also handles spinner art and cursor expansion. Preserve the original chart, replay frames, audio clock and independent Canvas fallback.
+- Check the same timestamps with the packaged viewer using the [Windows parity probe](../../tooling/native-grid/README.md). Include paused Hidden inspection, mania lighting and numbered fallback keys, taiko target geometry, catch rotation, late standard hits and device recovery. The 60-frame Mayday animation uses 31 unique images. Verify that the probe reports all frames batched. Test Stepmania 4K with an asymmetric lighting sprite, both diamond judgements and a held key. Worker ImageBitmap uploads ignore WebGL unpack flipping, so the shared sprite shader flips rows in the active texture area for every source. Arbitrary skins and overlap order for composited effects still need per-skin verification.
+
 - **Reuse** Keep osu-replay decoding and geometry, stable/lazer adapters, score-bridge playback, shared clock and existing viewer controls. Review official upstream rules separately by mode. No C# runtime.
 - **Evidence** Review estimates in modules/replay-viewer/src/review.ts are insufficient for parity. Label emulation and distinguish recorded, calculated and unavailable HUD values.
 

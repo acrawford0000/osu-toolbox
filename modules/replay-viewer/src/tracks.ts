@@ -185,6 +185,20 @@ function targetRing(s: Scene, lane: SkinArea, x: number, y: number) {
   ctx.restore();
 }
 
+export function taikoMultiplier(
+  map: Scene['map'],
+  field: Scene['field'],
+  replay: Scene['replay'],
+  aspect: number,
+) {
+  const hardScale = !field.hardDrums
+    ? 1
+    : replay.version >= 30_000_000 || replay.lazer
+      ? 4 / 3
+      : aspect / (4 / 3);
+  return field.scrollRate * hardScale * (map.sliderMultiplier ?? 1.4);
+}
+
 // The playfield and its aspect limits are shared by every skin. Clock-rate
 // mods already advance map time, so never multiply a distance by DT or HT.
 export function taikoMotion(
@@ -196,13 +210,7 @@ export function taikoMotion(
   const right = lane.x + lane.width;
   const aspect = clamp(viewport.width / viewport.height, 5 / 4, 16 / 9);
   const timeRange = (aspect * 480 - 160) / 0.14;
-  const hardScale = !field.hardDrums
-    ? 1
-    : replay.version >= 30_000_000 || replay.lazer
-      ? 4 / 3
-      : aspect / (4 / 3);
-  const speed =
-    ((right - target) / timeRange) * field.scrollRate * hardScale * (map.sliderMultiplier ?? 1.4);
+  const speed = ((right - target) / timeRange) * taikoMultiplier(map, field, replay, aspect);
   const constant = field.constantDrums ? constantVelocity(map) : undefined;
   const range = (right - target + lane.height / 2) / speed;
   const visible =
@@ -215,9 +223,9 @@ export function taikoMotion(
   return { lane, target, right, visible, distance };
 }
 
-export function taiko(s: Scene) {
+export function taikoBackdrop(s: Scene, motion = taikoMotion(s)) {
   const { ctx, skin, map, time } = s;
-  const { lane, target, right, visible, distance } = taikoMotion(s);
+  const { lane, target, right, distance } = motion;
   const { unit } = lane;
   const simple = !skin.lazer && !skin.legacy;
   const y = lane.y + lane.height / 2;
@@ -259,24 +267,31 @@ export function taiko(s: Scene) {
     }
   }
   targetRing(s, lane, target, y);
-  const results = skinJudgements(s);
-  const current = results[results[before(results, time) - 1]?.lastGrade ?? -1];
-  if (current && time - current.time < 250) {
-    const age = time - current.time;
-    const suffix = current.result === 3 ? '300' : current.result ? '100' : '0';
-    const hit = animated(skin, 'taiko-hit' + suffix, age, false);
-    ctx.globalAlpha = 1 - age / 250;
-    if (!sprite(ctx, hit, target, y, 150 * unit) && !skin.lazer && !skin.legacy)
-      text(
-        ctx,
-        current.result === 3 ? 'Great' : current.result ? 'OK' : 'Miss',
-        target,
-        y - 76 * unit,
-        22 * unit,
-        current.result ? light : '#ff6383',
-      );
-    ctx.globalAlpha = 1;
-  }
+  const current = taikoGrade(s, lane);
+  ctx.restore();
+  const beat = timing?.beatLength ?? 1000;
+  const frame =
+    current &&
+    current.combo >= 50 &&
+    Math.abs(time - (timing?.tempoStart ?? 0)) % (beat * (current.combo >= 150 ? 1 : 2)) <
+      (current.combo >= 150 ? beat / 2 : beat)
+      ? 1
+      : 0;
+  return frame;
+}
+
+export function taiko(s: Scene) {
+  const motion = taikoMotion(s);
+  const frame = taikoBackdrop(s, motion);
+  const { ctx, skin, map, time } = s;
+  const { lane, target, visible, distance } = motion;
+  const { unit } = lane;
+  const simple = !skin.lazer && !skin.legacy;
+  const y = lane.y + lane.height / 2;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(lane.x, lane.y, lane.width, lane.height);
+  ctx.clip();
   const { heads } = s.replay.live ? { heads: [] } : analysisFor(map, s.replay);
   for (const i of visible) {
     const object = map.objects[i]!;
@@ -313,14 +328,6 @@ export function taiko(s: Scene) {
       } else orb(s, x, y, diameter / 2, color);
     }
     const overlayName = main + 'overlay';
-    const beat = timing?.beatLength ?? 1000;
-    const frame =
-      current &&
-      current.combo >= 50 &&
-      Math.abs(time - (timing?.tempoStart ?? 0)) % (beat * (current.combo >= 150 ? 1 : 2)) <
-        (current.combo >= 150 ? beat / 2 : beat)
-        ? 1
-        : 0;
     const overlay =
       skin.animations?.[overlayName]?.[frame] ??
       animated(skin, overlayName) ??
@@ -347,6 +354,42 @@ export function taiko(s: Scene) {
     }
   }
   ctx.restore();
+  drumControls(s, lane);
+}
+
+function taikoGrade(s: Scene, lane: SkinArea) {
+  const { ctx, skin, time } = s;
+  const { unit } = lane;
+  const target = lane.x + 256 * unit;
+  const y = lane.y + lane.height / 2;
+  const results = skinJudgements(s);
+  const current = results[results[before(results, time) - 1]?.lastGrade ?? -1];
+  if (current && time - current.time < 250) {
+    const age = time - current.time;
+    const suffix = current.result === 3 ? '300' : current.result ? '100' : '0';
+    const hit = animated(skin, 'taiko-hit' + suffix, age, false);
+    ctx.globalAlpha = 1 - age / 250;
+    if (!sprite(ctx, hit, target, y, 150 * unit) && !skin.lazer && !skin.legacy)
+      text(
+        ctx,
+        current.result === 3 ? 'Great' : current.result ? 'OK' : 'Miss',
+        target,
+        y - 76 * unit,
+        22 * unit,
+        current.result ? light : '#ff6383',
+      );
+    ctx.globalAlpha = 1;
+  }
+  return current;
+}
+
+export function taikoFeedback(s: Scene) {
+  drumControls(s, taikoArea(s.viewport));
+}
+
+function drumControls(s: Scene, lane: SkinArea) {
+  const { skin } = s;
+  const simple = !skin.lazer && !skin.legacy;
   legacyDrum(s, lane);
   const useCustomKeys = [...(skin.lazer?.hud[1] ?? []), ...(skin.lazer?.overlays[1] ?? [])].some(
     (d) => d.name.endsWith('KeyCounterDisplay'),
