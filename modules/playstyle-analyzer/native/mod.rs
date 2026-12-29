@@ -554,7 +554,7 @@ pub(crate) fn connect(ui: &Toolbox) {
                 if s.get_busy(){return;}
                 let paths=if cmd=="open"{
                     drop(data);
-                    let Some(paths)=rfd::FileDialog::new().set_title("Select recordings and exact difficulties together").add_filter("Recordings and beatmaps",&["osr","osu"]).pick_files() else{return};
+                    let Some(paths)=crate::workflows::analyzer_files().or_else(|| rfd::FileDialog::new().set_title("Select recordings and exact difficulties together").add_filter("Recordings and beatmaps",&["osr","osu"]).pick_files()) else{return};
                     let Ok(session)=shared.lock() else{return};
                     data=session;
                     if paths.len()>800{ s.set_status("Select up to 800 files at once.".into());return; }

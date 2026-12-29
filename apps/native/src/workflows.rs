@@ -666,7 +666,13 @@ fn seed_recordings() -> Result<()> {
 }
 
 pub(crate) fn recording(chart: &str) -> Result<Vec<u8>> {
-    const FRAMES: &[u8] = include_bytes!("../../../crates/osu-replay/tests/fixtures/stable.lzma");
+    recording_with_frames(
+        chart,
+        include_bytes!("../../../crates/osu-replay/tests/fixtures/stable.lzma"),
+    )
+}
+
+fn recording_with_frames(chart: &str, frames: &[u8]) -> Result<Vec<u8>> {
     let mut bytes = vec![0];
     bytes.extend(20250107_u32.to_le_bytes());
     bytes.extend([11, 32]);
@@ -679,8 +685,8 @@ pub(crate) fn recording(chart: &str) -> Result<Vec<u8>> {
     bytes.extend(7_u16.to_le_bytes());
     bytes.extend([0; 6]); // full combo, mods, life graph
     bytes.extend(638_712_864_000_000_000_u64.to_le_bytes());
-    bytes.extend(u32::try_from(FRAMES.len())?.to_le_bytes());
-    bytes.extend_from_slice(FRAMES);
+    bytes.extend(u32::try_from(frames.len())?.to_le_bytes());
+    bytes.extend_from_slice(frames);
     bytes.extend(1234_u64.to_le_bytes());
     Ok(bytes)
 }
@@ -1917,8 +1923,19 @@ pub fn run(ui: &Toolbox) -> Result<()> {
             }
         }
     }
-    let mut cases = (if std::env::args_os().any(|s| s == "--navigation-test") {
-        NAVIGATION
+    let navigation = std::env::args_os().any(|s| s == "--navigation-test");
+    let mut cases = (if navigation {
+        if std::env::args_os().any(|s| s == "--link-home") {
+            HOME_LINK
+        } else if std::env::args_os().any(|s| s == "--link-medal") {
+            MEDAL_LINK
+        } else if std::env::args_os().any(|s| s == "--link-analyzer") {
+            ANALYZER_LINK
+        } else if std::env::args_os().any(|s| s == "--link-manager") {
+            MANAGER_LINK
+        } else {
+            NAVIGATION
+        }
     } else if local {
         LOCAL_CASES
     } else if scores {
@@ -1953,6 +1970,17 @@ pub fn run(ui: &Toolbox) -> Result<()> {
             if local && phase == 2 && std::env::args_os().any(|s| s == "--score-snapshot-artwork") {
                 Err("no matching cover loaded on page two".into())
             } else {
+                if navigation {
+                    let scores = ui.global::<ScoreExplorerState>();
+                    eprintln!(
+                        "Navigation stalled on {} back={} forward={} busy={} choosing={}",
+                        ui.get_page_key(),
+                        scores.get_can_back(),
+                        scores.get_can_forward(),
+                        scores.get_busy(),
+                        scores.get_choosing()
+                    );
+                }
                 Err("timed out waiting for callback".into())
             }
         } else {
@@ -1966,6 +1994,11 @@ pub fn run(ui: &Toolbox) -> Result<()> {
                         "Evidence {name} phase {phase} elapsed (ms) {}",
                         start.elapsed().as_millis()
                     );
+                    start = Instant::now();
+                }
+                // Bound each external input separately. The software launcher
+                // may need several seconds per paint in a debug build.
+                if navigation {
                     start = Instant::now();
                 }
                 phase += 1;
@@ -1994,6 +2027,222 @@ pub fn run(ui: &Toolbox) -> Result<()> {
         .take()
         .ok_or("window closed before workflows finished")??;
     Ok(())
+}
+
+const HOME_LINK: &[Workflow] = &[("", launcher_link)];
+fn launcher_link(ui: &Toolbox, phase: usize) -> Result<Step> {
+    match phase {
+        0 => ui.set_home_query("Score Explorer".into()),
+        1 => {
+            if std::env::args_os().any(|s| s == "--link-screenshots") {
+                evidence(ui, "home")?;
+            }
+            println!("Click home");
+        }
+        2 | 4 => {
+            if ui.get_route().is_empty() {
+                return Ok(Wait);
+            }
+            check(ui.get_route() == "score-explorer", "launcher destination")?;
+            println!("Input {phase} -1");
+        }
+        3 | 5 => {
+            if !ui.get_route().is_empty() {
+                return Ok(Wait);
+            }
+            check(
+                ui.get_home_query() == "Score Explorer",
+                "launcher search restored",
+            )?;
+            if phase == 5 {
+                return Ok(Done);
+            }
+            println!("Input {phase} 1");
+        }
+        _ => return Err("unexpected launcher test phase".into()),
+    }
+    Ok(Advance)
+}
+
+const MANAGER_LINK: &[Workflow] = &[("replay-manager", link)];
+const ANALYZER_LINK: &[Workflow] = &[("playstyle-analyzer", link)];
+const MEDAL_LINK: &[Workflow] = &[("medal-browser", link)];
+
+// Replace only the native file chooser for this disposable navigation test.
+pub(crate) fn analyzer_files() -> Option<Vec<std::path::PathBuf>> {
+    if !std::env::args_os().any(|s| s == "--workflows")
+        || !std::env::args_os().any(|s| s == "--navigation-test")
+        || !std::env::args_os().any(|s| s == "--link-analyzer")
+    {
+        return None;
+    }
+    let (root, _) = sandbox().ok()?;
+    Some(vec![
+        root.join(SET).join("jump.osu"),
+        root.join("fixture/Replays/jump.osr"),
+    ])
+}
+
+fn link(ui: &Toolbox, phase: usize) -> Result<Step> {
+    use sha2::{Digest, Sha256};
+    let medal = std::env::args_os().any(|s| s == "--link-medal");
+    let analyzer = std::env::args_os().any(|s| s == "--link-analyzer");
+    let source = if medal {
+        "medal-browser"
+    } else if analyzer {
+        "playstyle-analyzer"
+    } else {
+        "replay-manager"
+    };
+    let m = ui.global::<MedalBrowserState>();
+    let a = ui.global::<PlaystyleAnalyzerState>();
+    let r = ui.global::<ReplayManagerState>();
+    let p = ui.global::<Player>();
+    let s = ui.global::<ScoreExplorerState>();
+    if m.get_busy() || m.get_updating() || r.get_busy() || a.get_busy() || p.get_loading() {
+        return Ok(Wait);
+    }
+    match phase {
+        0 if medal => {
+            let key = Sha256::digest(b"demo");
+            let path = sandbox()?.1.join(format!("medal-progress-v1-{key:x}.json"));
+            File::create_new(path)?.write_all(br#"{"id":12345,"username":"Demo","updated":1700000000,"awards":[{"id":317,"earned":"2020-06-03T18:30:00Z"}]}"#)?;
+            ui.global::<crate::bindings::Preferences>()
+                .set_username("Demo".into());
+            m.invoke_player_progress(false);
+            m.invoke_load(false);
+        }
+        0 => {
+            if analyzer {
+                // Two successful hits 384 px apart, 300 ms apart. LZMA-alone:
+                // 0|256|-500|0,500|64|192|5,30|64|192|0,270|448|192|10,30|448|192|0,
+                const JUMP: &[u8] = &[
+                    93, 0, 0, 4, 0, 255, 255, 255, 255, 255, 255, 255, 255, 0, 24, 31, 2, 67, 81,
+                    3, 180, 0, 85, 87, 94, 164, 211, 124, 241, 182, 10, 42, 25, 247, 68, 210, 30,
+                    245, 156, 75, 80, 69, 64, 66, 59, 106, 137, 33, 214, 150, 116, 85, 194, 220,
+                    134, 64, 3, 150, 193, 79, 100, 255, 255, 182, 158, 64, 0,
+                ];
+                let chart = NORMAL.replace("Version:Normal", "Version:Jump") + "448,192,800,1,0\n";
+                let (root, _) = sandbox()?;
+                File::create_new(root.join(SET).join("jump.osu"))?.write_all(chart.as_bytes())?;
+                File::create_new(root.join("fixture/Replays/jump.osr"))?
+                    .write_all(&recording_with_frames(&chart, JUMP)?)?;
+            }
+            shared_profile()?.refresh_beatmaps()?;
+            if analyzer {
+                a.set_page(1);
+                a.invoke_run("open".into());
+            } else {
+                if !r.get_loaded() {
+                    return Ok(Wait);
+                }
+                r.set_query("ABC".into());
+                r.invoke_filter(false);
+            }
+        }
+        1 if medal => {
+            m.set_query("fixture 317".into());
+            m.invoke_filter();
+            m.set_selected(0);
+            check(
+                m.get_known()
+                    && m.get_nearby_available()
+                    && m.get_awards().row_data(0).is_some_and(|v| !v.is_empty()),
+                "cached award",
+            )?;
+        }
+        1 if analyzer => {
+            check(
+                a.get_watchable().row_data(0) == Some(true),
+                "analysis recording",
+            )?;
+        }
+        1 => {
+            r.invoke_inspect(0);
+            r.invoke_choose_copy(1);
+            check(
+                r.get_current() == 0 && r.get_copy_index() == 1,
+                "chosen copy",
+            )?;
+        }
+        2 => {
+            if std::env::args_os().any(|s| s == "--link-screenshots") {
+                evidence(ui, source)?;
+            }
+            println!("Click {source}");
+        }
+        3 | 5 | 7 => {
+            if ui.get_route() == source {
+                return Ok(Wait);
+            }
+            if medal {
+                check(
+                    ui.get_route() == "score-explorer"
+                        && s.get_nearby()
+                        && s.get_award() == "Badge 317"
+                        && s.get_award_id() == "12345",
+                    "nearby award handoff",
+                )?;
+            } else {
+                check(
+                    ui.get_route() == "replay-viewer"
+                        && ui.get_return_route() == source
+                        && ui.get_viewer_section() == "viewer"
+                        && p.get_ready()
+                        && p.get_title()
+                            .contains(if analyzer { "Jump" } else { "Normal" })
+                        && p.get_name() == "ABC",
+                    "recording handoff",
+                )?;
+            }
+            if phase == 3 && std::env::args_os().any(|s| s == "--link-screenshots") {
+                evidence(ui, "destination")?;
+            }
+            match phase {
+                3 => println!("Input {phase} -1"),
+                5 => println!("Return {source}"),
+                _ => println!("Input {phase} 1"),
+            }
+        }
+        4 | 6 | 8 => {
+            if ui.get_route() != source {
+                return Ok(Wait);
+            }
+            if medal {
+                check(
+                    m.get_selected() == 0
+                        && m.get_query() == "fixture 317"
+                        && m.get_names().row_data(0).is_some_and(|v| v == "Badge 317"),
+                    "return to filtered medal",
+                )?;
+            } else if analyzer {
+                check(
+                    a.get_page() == 1
+                        && a.get_recording() == 0
+                        && a.get_watchable().row_data(0) == Some(true),
+                    "return to analysis",
+                )?;
+            } else {
+                check(
+                    r.get_current() == 0
+                        && r.get_copy_index() == 1
+                        && r.get_query() == "ABC"
+                        && r.get_files().row_count() == 1,
+                    "return to filtered copy",
+                )?;
+            }
+            if phase == 8 {
+                if std::env::args_os().any(|s| s == "--link-screenshots") {
+                    evidence(ui, "returned")?;
+                }
+                return Ok(Done);
+            }
+            let dir = if phase == 4 { 1 } else { -1 };
+            println!("Input {phase} {dir}");
+        }
+        _ => return Err("unexpected link test phase".into()),
+    }
+    Ok(Advance)
 }
 
 const NAVIGATION: &[Workflow] = &[("score-explorer", navigation)];
