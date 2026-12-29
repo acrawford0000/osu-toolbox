@@ -144,6 +144,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reads_lazer_exports_registered_by_tauri_without_score_history()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use score_engine::{FolderRegistry, Installation};
+        use std::fs;
+
+        let temp = tempfile::tempdir()?;
+        let home = osu_media::selected_directory(temp.path())?;
+        let shared = toolbox_storage::shared_home(&home.join("dev.acrawford.osu-toolbox"));
+        let native = home.join("dev.acrawford.osu-toolbox.slint");
+        let game = home.join("lazer");
+        fs::create_dir(&native)?;
+        fs::create_dir_all(game.join("exports"))?;
+        fs::write(game.join("client.realm"), b"folder marker")?;
+        let bytes = crate::workflows::recording("synthetic chart")?;
+        fs::write(game.join("exports/play.osr"), &bytes)?;
+        FolderRegistry::open(&shared)?.add(Installation::Lazer(&game), false)?;
+
+        let (library, rows, partial) =
+            Library::scan(&native, &AtomicBool::new(false)).ok_or("registered scan failed")?;
+        assert!(!partial);
+        assert_eq!(rows.len(), 1);
+        let copy = &rows[0].copies[0];
+        assert_eq!(copy.client, "lazer");
+        let Location::Registered(id) = &copy.location else {
+            return Err("expected registered copy".into());
+        };
+        let path = library
+            .verified_file(&rows[0].key, id)
+            .ok_or("missing recording")?;
+        assert_eq!(fs::read(path)?, bytes);
+        assert!(!Profile::history_status(&shared, &[])?.ready);
+        Ok(())
+    }
+
+    #[test]
     fn empty_registered_sources_do_not_create_imported_history()
     -> Result<(), Box<dyn std::error::Error>> {
         let temp = tempfile::tempdir()?;

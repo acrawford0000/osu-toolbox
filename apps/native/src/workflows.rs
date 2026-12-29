@@ -665,7 +665,7 @@ fn seed_recordings() -> Result<()> {
     Ok(())
 }
 
-fn recording(chart: &str) -> Result<Vec<u8>> {
+pub(crate) fn recording(chart: &str) -> Result<Vec<u8>> {
     const FRAMES: &[u8] = include_bytes!("../../../crates/osu-replay/tests/fixtures/stable.lzma");
     let mut bytes = vec![0];
     bytes.extend(20250107_u32.to_le_bytes());
@@ -1369,7 +1369,7 @@ fn replay_manager(ui: &Toolbox, phase: usize) -> Result<Step> {
         return Ok(Wait);
     }
     if phase == 0 {
-        seed_recordings()?;
+        check(s.get_loaded(), "automatic registered replay inventory")?;
         let preference = sandbox()?.0.join("replay-manager.view.v1");
         for (cards, expected) in [(true, b"cards"), (false, b"table")] {
             s.invoke_change_view(cards);
@@ -1379,8 +1379,7 @@ fn replay_manager(ui: &Toolbox, phase: usize) -> Result<Step> {
                 "persist replay view preference",
             )?;
         }
-        s.invoke_refresh();
-        check(s.get_busy(), "start replay inventory")?;
+
         return Ok(Advance);
     }
     if phase == 1 {
@@ -1820,6 +1819,11 @@ pub fn run(ui: &Toolbox) -> Result<()> {
     }
     if standalone && route == "replay-viewer" {
         shared_profile()?.refresh_beatmaps()?;
+    }
+    if !artwork
+        && !scores
+        && (!standalone || matches!(route.as_str(), "replay-manager" | "replay-viewer"))
+    {
         seed_recordings()?;
     }
     if artwork {

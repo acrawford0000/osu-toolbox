@@ -50,6 +50,8 @@ export global ReplayManagerState {
     in-out property <bool> previous;
     in-out property <bool> next;
     in-out property <bool> busy;
+    in-out property <bool> connected;
+    in-out property <bool> has-recordings;
     in-out property <bool> loaded;
     in-out property <bool> cards;
     in-out property <[string]> list-names: ["All recordings"];
@@ -153,14 +155,15 @@ export component ReplayManagerView inherits Rectangle {
         ReplayManagerState.name = action == "rename" ? ReplayManagerState.destinations[ReplayManagerState.active - 1] : "";
         ReplayManagerState.editor = action;
     }
-    public function resume() {
-        if ReplayManagerState.returning && !ReplayManagerState.busy {
+    // Standalone can already be visible before Rust binds the callbacks.
+    // Only start work on entry. Cancellation and failures wait for a retry.
+    private property <bool> active-page: self.visible && ReplayManagerState.connected;
+    changed active-page => {
+        if self.active-page && !ReplayManagerState.busy && (!ReplayManagerState.loaded || ReplayManagerState.returning) {
             ReplayManagerState.refresh();
             ReplayManagerState.returning = false;
         }
     }
-    init => { root.resume(); }
-    changed visible => { if self.visible { root.resume(); } }
     if ReplayManagerState.editing-filters: ReplayFilters {
         width: 100%; height: 100%;
         limits <=> ReplayManagerState.limits; matching <=> ReplayManagerState.matching;
@@ -336,8 +339,8 @@ export component ReplayManagerView inherits Rectangle {
                 if ReplayManagerState.files.length == 0: StateView {
                     kind: ReplayManagerState.busy ? loading : empty;
                     show-icon: root.height >= 540px && !root.manage;
-                    title: ReplayManagerState.busy ? "Reading headers…" : ReplayManagerState.loaded ? "No matching recordings" : "No recordings yet";
-                    description: ReplayManagerState.busy ? "" : ReplayManagerState.loaded ? "Try another search or reset filters." : "Refresh history and exports, or open .osr files.";
+                    title: ReplayManagerState.busy ? "Reading headers…" : ReplayManagerState.has-recordings ? "No matching recordings" : "No recordings yet";
+                    description: ReplayManagerState.busy ? "" : ReplayManagerState.has-recordings ? "Try another search or reset filters." : "Check game folders in Settings. For in-game replays, import score history in Score Explorer, then refresh.";
                 }
                 if ReplayManagerState.files.length > 0: ScrollView {
                     private property <int> position: ReplayManagerState.page-index * 100 + ReplayManagerState.page-size;

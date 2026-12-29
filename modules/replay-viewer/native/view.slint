@@ -533,6 +533,14 @@ component LibraryPicker inherits FocusScope {
                 text: "Choose the same difficulty and mode."; vertical-alignment: center;
             }
         }
+        if Player.library-kind == 2 && Player.ready: HorizontalLayout {
+            alignment: start;
+            Action {
+                label: "Choose another lazer folder…";
+                enabled: !Player.library-busy && !Player.loading;
+                clicked => { Player.library(3, 0); Player.open("lazer-list"); }
+            }
+        }
         if Player.library-kind == 2 && Player.duration <= 0: Note { text: "Open a beatmap or replay before applying a skin."; }
         navigation := FocusScope {
             vertical-stretch: 1;
@@ -652,7 +660,7 @@ export component Viewer inherits PlaybackKeys {
             if root.compact: Action { label: "Sample"; enabled: !Player.loading; clicked => { Player.open("sample"); } }
             if !root.compact: Action { label: Player.audio-status == "" ? "Open audio" : "Change audio"; enabled: Player.ready; clicked => { Player.open("audio"); } }
             if !root.compact && Player.audio-status != "": Action { label: Player.muted ? "Unmute" : "Mute"; clicked => { Player.muted = !Player.muted; } }
-            if !root.compact: Action { label: "Lazer skins"; enabled: Player.ready; clicked => { Player.open("lazer-list"); } }
+            if !root.compact: Action { label: "Installed skins"; enabled: Player.ready && !Player.loading; clicked => { Player.browse(2); } }
             if !root.compact: Action { label: "Skin"; enabled: Player.ready; clicked => { Player.open("skin"); } }
             ComparisonAction {}
             if Player.compare: Action { label: root.compact ? "New" : "New comparison"; enabled: Player.ready; clicked => { Player.open("compare"); } }
@@ -661,7 +669,7 @@ export component Viewer inherits PlaybackKeys {
         if root.compact && Player.ready: HorizontalLayout {
             alignment: start; spacing: 6px;
             Action { label: "Audio"; clicked => { Player.open("audio"); } }
-            Action { label: "Lazer"; clicked => { Player.open("lazer-list"); } }
+            Action { label: "Installed"; accessible-label: "Installed skins"; enabled: !Player.loading; clicked => { Player.browse(2); } }
             Action { label: "Skin"; clicked => { Player.open("skin"); } }
             Action { label: Player.muted ? "Unmute" : "Mute"; clicked => { Player.muted = !Player.muted; } }
             Note { text: Player.audio-status; }

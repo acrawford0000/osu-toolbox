@@ -639,6 +639,7 @@ fn scan(ui: &Toolbox, paths: Vec<PathBuf>, lists: Lists, resume: Resume, registe
                     )
                     .into()
                 });
+                s.set_has_recordings(!rows.is_empty());
                 s.set_loaded(true);
 
                 bind(
@@ -773,6 +774,7 @@ pub(crate) fn connect(ui: &Toolbox) {
         }
     });
     bind(ui, Catalog::default(), Vec::new(), Resume::default(), None);
+    s.set_connected(true);
 }
 
 #[cfg(test)]
