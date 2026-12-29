@@ -11,7 +11,9 @@ export class GridReceiver {
   tiles = $state.raw<(Tile | null)[]>([]);
   // A grid follows the host until a local control overrides that setting.
   overrides = $state<
-    Partial<Pick<GridClock, 'quality' | 'dim' | 'cursorSize' | 'trails' | 'acceleration'>> & {
+    Partial<
+      Pick<GridClock, 'quality' | 'dim' | 'cursorSize' | 'trails' | 'acceleration' | 'unlimited'>
+    > & {
       order?: string;
       layout?: string;
     }
@@ -45,6 +47,13 @@ export class GridReceiver {
   }
   set trails(value: GridClock['trails']) {
     this.overrides.trails = value;
+  }
+  readonly supportsUnlimited = true;
+  get unlimited() {
+    return this.overrides.unlimited ?? !!this.clock?.unlimited;
+  }
+  set unlimited(value: boolean) {
+    this.overrides.unlimited = value;
   }
   get acceleration() {
     return this.overrides.acceleration ?? this.clock!.acceleration;

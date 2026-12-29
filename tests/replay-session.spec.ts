@@ -404,8 +404,71 @@ for (const [host, url] of [
       await expect(follower).toHaveValue('26543');
       const progress = async () =>
         Math.min(Number(await owner.inputValue()), Number(await follower.inputValue()));
+      await button(grid, 'Viewer options').click();
+      await grid.getByRole('checkbox', { name: 'Unlimited FPS' }).check();
+      await button(grid, 'Done').click();
+      // Delay the fourth worker reply. Three tile results must never advance
+      // the synchronized counter or dispatch the next sample.
+      await grid.evaluate(() => {
+        let replies = 0;
+        const Original = window.Worker;
+        window.Worker = class extends Original {
+          constructor(url: string | URL, options?: WorkerOptions) {
+            super(url, options);
+            if (options?.name !== 'Replay tile') return;
+            this.addEventListener(
+              'message',
+              (event) => {
+                document.body.dataset.replies = String(++replies);
+                if (replies !== 4) return;
+                event.stopImmediatePropagation();
+                window.addEventListener(
+                  'release-tile',
+                  () => {
+                    window.Worker = Original;
+                    this.dispatchEvent(new MessageEvent('message', { data: event.data }));
+                  },
+                  { once: true },
+                );
+              },
+              { once: true },
+            );
+          }
+        };
+      });
       await button(grid, 'Play').click();
+      await expect(grid.locator('body')).toHaveAttribute('data-replies', '4');
+      expect(await grid.evaluate(() => window.__replayFrames?.completed)).toBe(0);
+      await grid.evaluate(() => window.dispatchEvent(new Event('release-tile')));
+      await expect
+        .poll(() => grid.evaluate(() => window.__replayFrames?.completed ?? 0))
+        .toBeGreaterThan(2);
+      const counts = await grid.evaluate(() => window.__replayFrames!);
+      expect(counts.tiles).toBe(4 * counts.completed);
       await expect.poll(progress).toBeGreaterThan(26800);
+      await button(grid, 'Viewer options').click();
+      const unlimited = grid.getByRole('checkbox', { name: 'Unlimited FPS' });
+      // Fail exactly one confirmed draw, leaving refresh-mode workers intact.
+      await grid.evaluate(() => {
+        const original = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (message, ...args) {
+          if (message?.type === 'draw' && message.confirm) {
+            Worker.prototype.postMessage = original;
+            throw new Error('Simulated worker failure');
+          }
+          Reflect.apply(original, this, [message, ...args]);
+        };
+      });
+      const failure = grid.getByText(/worker unavailable/).first();
+      await expect(failure).toBeVisible();
+      const stopped = await grid.evaluate(() => window.__replayFrames!.completed);
+      await unlimited.uncheck();
+      await expect(failure).toBeHidden();
+      await unlimited.check();
+      await expect
+        .poll(() => grid.evaluate(() => window.__replayFrames!.completed))
+        .toBeGreaterThan(stopped);
+      await button(grid, 'Done').click();
       await owner.fill('10000');
       await expect.poll(async () => Number(await follower.inputValue())).toBeLessThan(20000);
       await button(grid, 'Pause').click();

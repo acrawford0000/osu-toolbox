@@ -14,6 +14,14 @@ let last = 0;
 let raf = 0;
 let frames = 0;
 let draws = 0;
+let completed = 0,
+  sampleWidth = 0;
+export function finishSample(width: number) {
+  if (measuring) {
+    completed++;
+    sampleWidth = width;
+  }
+}
 const intervals: number[] = [];
 const paints: number[] = [];
 let work: { name: Operation; ms: number }[] = [];
@@ -33,6 +41,7 @@ export function monitorFrames(active: boolean, capture: boolean, cadence: boolea
   recording = capture;
   generation++;
   work = [];
+  completed = sampleWidth = 0;
   frames = draws = intervals.length = paints.length = 0;
   if (active && cadence) raf = requestAnimationFrame(frame);
 }
@@ -119,12 +128,14 @@ export function sampleView(elapsed: number, includeSizes: boolean) {
     ms: rounded(elapsed),
     renderer: activeRenderers(),
     fps: frames ? rounded((1000 * frames) / elapsed) : null,
+    ...(completed ? { renderFps: rounded((1000 * completed) / elapsed), sampleWidth } : {}),
     draws: rounded((1000 * draws) / elapsed),
     frameMs: distribution(intervals),
     drawMs: distribution(paints),
     sizes: includeSizes ? footprint() : null,
     operations: work,
   };
+  completed = sampleWidth = 0;
   frames = draws = intervals.length = paints.length = 0;
   work = [];
   return sample;

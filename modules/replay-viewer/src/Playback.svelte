@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Unlimited } from './unlimited';
   import { observeSurface } from './render-size';
   import TaikoInputs from './TaikoInputs.svelte';
   import DisplayOptions from './DisplayOptions.svelte';
@@ -84,6 +85,9 @@
     }
   }
   let size = $state(0);
+  let retry = $state(0);
+  const unlimited = new Unlimited(() => retry++);
+  onDestroy(() => unlimited.stop());
 
   $effect(() => {
     const el = canvas;
@@ -91,10 +95,11 @@
     return observeSurface([el], p.quality, () => size++);
   });
   $effect(() => {
-    if (!canvas || !size || !replay || !map) return;
+    void retry;
+    if (!canvas || !size || !replay || !map) return unlimited.stop();
     setReplayAcceleration(p.acceleration);
     void p.hudRevision;
-    draw(canvas, {
+    const view: PaintView = {
       map,
       replay,
       second: p.visibleSecond,
@@ -118,7 +123,25 @@
       showHidden: p.showHidden,
       showFlashlight: p.showFlashlight,
       cursorSize: p.cursorSize,
-    });
+    };
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return unlimited.stop();
+    if (
+      !unlimited.update(
+        p.unlimited,
+        [{ ctx, view }],
+        {
+          time: p.time,
+          at: performance.timeOrigin + p.frameAnchor,
+          rate: p.playing ? p.speed : 0,
+          end: p.loop && p.b !== undefined ? p.b : p.end,
+          frameEpoch: p.frameEpoch,
+        },
+        p.acceleration,
+        p.hudRevision,
+      )
+    )
+      draw(canvas, view);
   });
   const audioMuted = $derived(
     !p.volume
@@ -497,7 +520,7 @@
               : 'Built-in hitsound · no matching skin sample')}
         </Note>
       </Layout>
-      <DisplayOptions {p} />
+      <DisplayOptions {p} workerStatus={() => unlimited.status()} />
     </Layout>
     <Checkbox
       label="Show input hold history in the main viewer"

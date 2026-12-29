@@ -20,6 +20,7 @@ export type TileMessage =
     }
   | {
       type: 'draw';
+      confirm?: boolean;
       width: number;
       height: number;
       acceleration: ReplayAcceleration;
@@ -33,6 +34,7 @@ type Frame = {
   view: PaintView;
   acceleration: ReplayAcceleration;
   done: () => void;
+  collect?: (result?: TileResult) => void;
   clock: Pick<GridClock, 'at' | 'time' | 'rate'>;
   obsolete?: boolean;
 };
@@ -86,6 +88,9 @@ export class TileRenderer {
   private disabled = false;
   private pending?: Frame;
   private active?: Frame;
+  // Confirmed WebGPU samples can overlap while the previous fence resolves.
+  // The worker replies in submission order. Refresh mode keeps one active draw.
+  private readonly submitted: Frame[] = [];
   private source?: PaintView;
   private flag = '';
   private badge?: ReturnType<typeof flagImage>;
@@ -98,6 +103,7 @@ export class TileRenderer {
     done: () => void,
     paused: boolean,
     clock: Frame['clock'],
+    collect?: Frame['collect'],
   ) {
     if (
       this.disabled ||
@@ -105,6 +111,7 @@ export class TileRenderer {
       typeof OffscreenCanvas === 'undefined' ||
       typeof createImageBitmap === 'undefined'
     ) {
+      if (collect) return collect();
       paintFallback(this.ctx, view);
       done();
       return;
@@ -119,16 +126,16 @@ export class TileRenderer {
       this.badge !== badge
     ) {
       this.stop();
-      this.ctx.clearRect(0, 0, this.ctx.canvas.width, this.ctx.canvas.height);
+      if (!collect) this.ctx.clearRect(0, 0, this.ctx.canvas.width, this.ctx.canvas.height);
       this.source = view;
       this.flag = flag;
       this.badge = badge;
-      this.pending = { view, acceleration, done, clock };
+      this.pending = { view, acceleration, done, clock, collect };
       this.start(view, flag);
       return;
     }
     // At most one task is in flight. A slow tile skips to the latest clock sample.
-    if (this.active) {
+    if (this.active && !collect) {
       // Compare successive host anchors, not the age of the worker result.
       // A busy tile can be several corrections behind without a seek.
       const prior = this.pending?.clock ?? this.active.clock;
@@ -139,7 +146,8 @@ export class TileRenderer {
       )
         this.active.obsolete = true;
     }
-    this.pending = { view, acceleration, done, clock };
+    this.pending?.collect?.();
+    this.pending = { view, acceleration, done, clock, collect };
     this.flush();
   }
   private loading = false;
@@ -174,6 +182,14 @@ export class TileRenderer {
         return;
       }
       clearTimeout(this.timeout);
+      if (f.collect) {
+        this.active = this.submitted.shift();
+        if (this.active) this.timeout = setTimeout(() => this.fail(), 10000);
+        this.stats = data.stats;
+        f.collect(data);
+        this.flush();
+        return;
+      }
       const { canvas } = this.ctx;
       try {
         if (
@@ -228,10 +244,14 @@ export class TileRenderer {
     }
   }
   private flush() {
-    if (this.loading || !this.worker || this.active || !this.pending) return;
-    this.active = this.pending;
+    if (this.loading || !this.worker || !this.pending) return;
+    const frame = this.pending;
+    if (this.active) {
+      if (!frame.collect || !this.active.collect) return;
+      this.submitted.push(frame);
+    } else this.active = frame;
     this.pending = undefined;
-    const { view, acceleration } = this.active;
+    const { view, acceleration } = frame;
     const { time, colors, trails, cursorSize, showHidden, showFlashlight, maniaSpeed } = view;
     const { width, height } = this.ctx.canvas;
     clearTimeout(this.timeout);
@@ -239,6 +259,7 @@ export class TileRenderer {
     try {
       this.worker.postMessage({
         type: 'draw',
+        confirm: !!frame.collect,
         width,
         height,
         acceleration,
@@ -252,7 +273,7 @@ export class TileRenderer {
     const frame = this.pending ?? this.active;
     this.stop();
     this.disabled = true;
-    if (frame) {
+    if (frame && !frame.collect) {
       paintFallback(this.ctx, frame.view);
       frame.done();
     }
@@ -261,6 +282,10 @@ export class TileRenderer {
     clearTimeout(this.timeout);
     this.worker?.terminate();
     this.worker = undefined;
+    this.active?.collect?.();
+    for (const frame of this.submitted) frame.collect?.();
+    this.submitted.length = 0;
+    this.pending?.collect?.();
     this.active = this.pending = undefined;
     this.source = undefined;
     this.stats = undefined;

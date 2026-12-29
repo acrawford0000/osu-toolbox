@@ -14,14 +14,24 @@
   import RenderQuality from './RenderQuality.svelte';
   let {
     p,
+    workerStatus,
   }: {
+    workerStatus?: () => string;
     p: Pick<Player, 'quality' | 'dim' | 'acceleration' | 'cursorSize' | 'trails' | 'background'> & {
+      supportsUnlimited?: boolean;
+      unlimited?: boolean;
       replay?: { mode: number } | null;
     };
   } = $props();
   let stats = $state.raw(replayAcceleration());
+  let workers = $state('');
   onMount(() => {
-    const id = setInterval(() => (stats = replayAcceleration()), 1000);
+    const refresh = () => {
+      stats = replayAcceleration();
+      workers = workerStatus?.() ?? '';
+    };
+    refresh();
+    const id = setInterval(refresh, 1000);
     return () => clearInterval(id);
   });
 </script>
@@ -58,7 +68,9 @@
     {:else}
       Skips GPU effects. Try this if graphics are missing.
     {/if}
-    {#if stats.shared === 'loading'}
+    {#if workers}
+      {workers}
+    {:else if stats.shared === 'loading'}
       Preparing renderer…
     {:else if stats.shared === 'fallback'}
       Using Canvas 2D for this play.
@@ -68,6 +80,13 @@
       Active · Canvas 2D with WebGL 2 effects
     {/if}
   </Note>
+  {#if p.supportsUnlimited}
+    <Checkbox
+      label="Unlimited FPS"
+      description="Renders independent playfields between display refreshes. Uses more GPU power. Combined views and unsupported workers stay refresh synced."
+      bind:checked={() => !!p.unlimited, (value) => (p.unlimited = value)}
+    />
+  {/if}
   <MediaControl label="Background dim" editable bind:value={p.dim} />
   {#if !p.background}<Note>No background image available for this map.</Note>{/if}
   {#if p.replay?.mode === 0 || p.replay?.mode === 2}

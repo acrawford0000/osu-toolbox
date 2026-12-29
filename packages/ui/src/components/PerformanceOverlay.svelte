@@ -18,6 +18,11 @@
     const lines: string[] = [];
     const shown = config.metrics;
     if (shown.includes('fps')) lines.push((sample?.fps?.toFixed(0) ?? '…') + ' FPS · rAF');
+    if (shown.includes('fps') && sample?.renderFps)
+      lines.push(
+        sample.renderFps.toFixed(0) +
+          (sample.sampleWidth! > 1 ? ' FPS · grid complete' : ' FPS · render complete'),
+      );
     if (shown.includes('pacing'))
       lines.push('Frame p95  ' + (sample?.frameMs ? sample.frameMs.p95 + ' ms' : '…'));
     if (shown.includes('draws'))

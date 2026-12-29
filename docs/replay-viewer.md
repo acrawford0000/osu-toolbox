@@ -78,6 +78,40 @@ Use `ReplayScope.order` with `Profile::search_scoped_replays`. Date search uses 
 
 ## Preview performance and library settings
 
+### Unlimited FPS in Tauri
+
+**Viewer options → Display → Unlimited FPS** is off by default. Turn it on to
+measure how fast the viewer can render between display refreshes. It can use
+more GPU power and memory. The viewer remembers your choice. Linked views
+follow the host, with a local override in the grid’s **Viewer options**. Playback speed, audio,
+offsets and seeking still follow the original transport.
+
+The **Performance overlay** separates three rates.
+
+- **FPS · render complete** counts returned worker frames for one playfield.
+  **FPS · grid complete** counts a set only when every participating tile
+  returns the same clock sample with its own chart offset.
+- **FPS · rAF** counts browser animation callbacks. The viewer presents the
+  newest complete set on a callback. The monitor may scan out fewer images.
+- **draws/s** counts individual canvas draws, including work across tiles.
+
+Only independent, recorded or Auto playfields use Unlimited FPS. Combined
+views, live feeds and unsupported workers retain refresh-synced rendering.
+If a worker fails, toggle the option off and on to retry. Completion rates
+disappear when sampling stops. After the first complete WebGPU sample, up
+to three frames can be in flight for one playfield. Multi-tile grids draw
+their tiles in parallel and wait for each complete set before starting the
+next. Compatibility renderers start one sample at a time. Only the newest
+complete set waits for display. Seeking invalidates earlier samples.
+
+On WebGPU the worker waits for the playfield queue and transfers the composed
+bitmap including the HUD. This does not measure final HUD compositing or
+monitor scanout. Compatibility paths without a usable queue perform a
+synchronous pixel read before transferring a bitmap, which may reduce throughput.
+Use the active renderer label when comparing results. A 360 Hz budget is
+2.78 ms per frame and a 480 Hz budget is 2.08 ms. Check slow frames and
+completion gaps as well as the average before drawing conclusions.
+
 **Skins** shares [session filters](../modules/replay-viewer/src/library.svelte.ts) with the Studio library pattern. Each app owns an independent instance. Returning restores the query, client, page and page size. The selector beside pagination starts at 36 and goes up to 100. The selected skin and the render resolution are longer-lived preferences.
 
 Replay Viewer and Skin Studio share display controls and save independent preferences for audio levels, dim, quality, renderer, cursor size, trails and the mania speed override. In **Viewer options → Display**, set **Render quality** to 100%, 75% or 50%. The [canvas observer](../modules/replay-viewer/src/render-size.ts) scales the backing dimensions after accounting for the display pixel ratio. CSS geometry, time, hit locations and the Editor’s logical coordinates are independent of the quality setting. Linked windows follow the owner’s setting. Clock corrections replace pending animation frames, and hidden replicas receive a fresh snapshot on resume. The host still controls their requested audio.

@@ -527,6 +527,77 @@ async function open(
 }
 
 for (const host of ['toolbox', 'standalone'] as const) {
+  test(host + ' · Unlimited FPS is opt-in, persists and stops on pause', async ({ page }) => {
+    await open(page, host);
+    await button(page, 'Viewer options').click();
+    const option = page.getByRole('checkbox', { name: 'Unlimited FPS' });
+    await expect(option).not.toBeChecked();
+    await option.press('Space');
+    await expect(option).toBeChecked();
+    await page.evaluate(() =>
+      localStorage.setItem(
+        'osu-toolbox.performance.v1',
+        JSON.stringify({
+          enabled: true,
+          metrics: ['fps', 'draws'],
+          corner: 'br',
+          size: 13,
+          interval: 500,
+          color: null,
+          seconds: 30,
+        }),
+      ),
+    );
+    await page.reload();
+    await button(page, 'Open replay').click();
+    await button(page, 'Viewer options').click();
+    await expect(option).toBeChecked();
+    await page.keyboard.press('Escape');
+    await button(page, 'Play').click();
+    const count = () => page.evaluate(() => window.__replayFrames?.completed ?? 0);
+    await expect.poll(count).toBeGreaterThan(3);
+    await expect
+      .poll(() => page.evaluate(() => window.__replayFrames?.displayed ?? 0))
+      .toBeGreaterThan(0);
+    const overlay = page.getByRole('complementary', { name: 'Performance overlay' });
+    await expect(overlay).toContainText('FPS · render complete');
+    await expect(overlay).toContainText('FPS · rAF');
+    await expect(overlay).toContainText('draws/s');
+    await button(page, 'Pause').click();
+    await expect(overlay).not.toContainText('FPS · render complete');
+    const paused = await count();
+    await seek(page).fill('25000');
+    await expect(seek(page)).toHaveValue('25000');
+    expect(await count()).toBe(paused);
+    await button(page, 'Viewer options').click();
+    await option.uncheck();
+    await page.keyboard.press('Escape');
+    await button(page, 'Play').click();
+    await expect.poll(async () => Number(await seek(page).inputValue())).toBeGreaterThan(25200);
+    expect(await count()).toBe(paused);
+  });
+  test(host + ' · Unlimited FPS falls back when workers are blocked', async ({ page }) => {
+    await open(page, host);
+    await page.evaluate(() => {
+      window.Worker = class extends Worker {
+        constructor(url: string | URL, options?: WorkerOptions) {
+          if (options?.name === 'Replay tile') throw Error('Worker unavailable');
+          super(url, options);
+        }
+      };
+    });
+    await button(page, 'Viewer options').click();
+    await page.getByRole('checkbox', { name: 'Unlimited FPS' }).check();
+    await page.keyboard.press('Escape');
+    await button(page, 'Play').click();
+    const start = Number(await seek(page).inputValue());
+    await expect
+      .poll(async () => Number(await seek(page).inputValue()))
+      .toBeGreaterThan(start + 250);
+    await button(page, 'Viewer options').click();
+    await expect(page.getByText(/Refresh synced · worker unavailable/)).toBeVisible();
+    expect(await page.evaluate(() => window.__replayFrames?.completed)).toBe(0);
+  });
   test(
     host + ' · player flag survives offline reopening and keeps overrides separate',
     async ({ page }) => {

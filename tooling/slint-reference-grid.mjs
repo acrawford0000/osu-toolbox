@@ -7,12 +7,27 @@ import { execFileSync } from 'node:child_process';
 import { gridMetrics } from './grid-metrics.mjs';
 import { autoReplay } from '../modules/replay-viewer/src/auto.ts';
 
-const [directory, manifest, media, output] = process.argv.slice(2);
+const [directory, manifest, media, output, ...flags] = process.argv.slice(2);
+const current = directory === '--current';
+const solo = flags.includes('--solo');
+const unlimited = flags.includes('--unlimited');
+const tileHeight = flags.includes('--tile-height=455') ? 455 : 540;
+if (
+  !output ||
+  (solo && tileHeight !== 540) ||
+  new Set(flags).size !== flags.length ||
+  flags.some((flag) => !current || !['--solo', '--unlimited', '--tile-height=455'].includes(flag))
+)
+  throw Error(
+    'Use <reference directory> or --current, then <manifest> <media> <output>. Only --current accepts --solo, --unlimited and --tile-height=455.',
+  );
 const read = (p) => JSON.parse(readFileSync(p, 'utf8').replace(/^\uFEFF/, ''));
-const pin = {
-  path: join(directory, 'portable', 'osu-toolbox.exe'),
-  sha256: '9c9eca8e4d336b129ae2d247d614a65b92b64c5e3975ea9769dc60345914893d',
-};
+const pin = current
+  ? undefined
+  : {
+      path: join(directory, 'portable', 'osu-toolbox.exe'),
+      sha256: '9c9eca8e4d336b129ae2d247d614a65b92b64c5e3975ea9769dc60345914893d',
+    };
 const { mayday } = read(manifest);
 function check(item) {
   const data = readFileSync(item.path);
@@ -39,6 +54,7 @@ const skins = mayday.cells.map(({ skin }) => JSON.parse(check(skin)));
 const background = 'data:image/jpeg;base64,' + check(read(media).background).toString('base64');
 const bundle = await build({
   configFile: false,
+  define: { __REPLAY_WASM__: String(current) },
   logLevel: 'silent',
   build: {
     write: false,
@@ -60,61 +76,76 @@ const environment = {
   observation: 'Full-canvas clear before drawing, silent linked preview',
 };
 mkdirSync(output);
-const result = await gridMetrics(environment, false, true, {
-  pin,
-  plays,
-  background,
-  targets: [212000, 226959, 230662, 239950],
-  async setup(page, index) {
-    await page.evaluate(code + ';globalThis.parseFixture=fixtureLoader.parseSkin;');
-    await page.evaluate(
-      async (files) => {
-        const context = new OfflineAudioContext(2, 1, 44100);
-        window.fixtureSkins = [];
-        for (const dict of files) {
-          const { images, animations, sounds, ...rest } = await window.parseFixture(dict, context);
-          const keys = new Map(Object.entries(images).map(([name, img]) => [img, name]));
-          if (!keys.size || !rest.name) throw Error('Empty skin');
-          window.fixtureSkins.push({
-            ...rest,
-            images: Object.fromEntries(Object.entries(images).map(([key, img]) => [key, img.src])),
-            animations: Object.fromEntries(
-              Object.entries(animations ?? {}).map(([key, frames]) => [
-                key,
-                frames.map((img) => keys.get(img) ?? ''),
-              ]),
+const result = await gridMetrics(
+  environment,
+  false,
+  true,
+  {
+    pin,
+    solo,
+    tileHeight,
+    plays,
+    background,
+    targets: [212000, 226959, 230662, 239950],
+    async setup(page, index) {
+      await page.evaluate(code + ';globalThis.parseFixture=fixtureLoader.parseSkin;');
+      await page.evaluate(
+        async (files) => {
+          const context = new OfflineAudioContext(2, 1, 44100);
+          window.fixtureSkins = [];
+          for (const dict of files) {
+            const { images, animations, sounds, ...rest } = await window.parseFixture(
+              dict,
+              context,
+            );
+            const keys = new Map(Object.entries(images).map(([name, img]) => [img, name]));
+            if (!keys.size || !rest.name) throw Error('Empty skin');
+            window.fixtureSkins.push({
+              ...rest,
+              images: Object.fromEntries(
+                Object.entries(images).map(([key, img]) => [key, img.src]),
+              ),
+              animations: Object.fromEntries(
+                Object.entries(animations ?? {}).map(([key, frames]) => [
+                  key,
+                  frames.map((img) => keys.get(img) ?? ''),
+                ]),
+              ),
+            });
+          }
+        },
+        index ? skins : skins.slice(0, 1),
+      );
+      console.log(
+        'Decoded image counts',
+        await page.evaluate(() => window.fixtureSkins.map((s) => Object.keys(s.images).length)),
+      );
+    },
+    async capture(pages, results) {
+      writeFileSync(join(output, 'raw.json'), JSON.stringify(results));
+      environment.matchedSizes = results.every(({ count, runs }) =>
+        runs.every(
+          ({ sizes }) =>
+            sizes.length === count &&
+            sizes.every(([w, h]) =>
+              count === 4 ? w === 960 && h === tileHeight : w === 1122 && h === 631,
             ),
-          });
+        ),
+      );
+      for (const [i, page] of pages.entries())
+        await page.screenshot({ path: join(output, i ? 'grid.png' : 'main.png') });
+      for (const target of environment.targets) {
+        await pages[0].evaluate((time) => window.seekForStill(time), target);
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        for (const [i, page] of pages.entries()) {
+          await page.screenshot({ path: join(output, target + (i ? '-grid.png' : '-main.png')) });
         }
-      },
-      index ? skins : skins.slice(0, 1),
-    );
-    console.log(
-      'Decoded image counts',
-      await page.evaluate(() => window.fixtureSkins.map((s) => Object.keys(s.images).length)),
-    );
-  },
-  async capture(pages, results) {
-    writeFileSync(join(output, 'raw.json'), JSON.stringify(results));
-    environment.matchedSizes = results.every(({ count, runs }) =>
-      runs.every(
-        ({ sizes }) =>
-          sizes.length === count &&
-          sizes.every(([w, h]) => (count === 4 ? w === 960 && h === 540 : w === 1122 && h === 631)),
-      ),
-    );
-    for (const [i, page] of pages.entries())
-      await page.screenshot({ path: join(output, i ? 'grid.png' : 'main.png') });
-    for (const target of environment.targets) {
-      await pages[0].evaluate((time) => window.seekForStill(time), target);
-      await new Promise((resolve) => setTimeout(resolve, 800));
-      for (const [i, page] of pages.entries()) {
-        await page.screenshot({ path: join(output, target + (i ? '-grid.png' : '-main.png')) });
       }
-    }
-    await pages[0].evaluate(() => window.closeStillChannel());
+      await pages[0].evaluate(() => window.closeStillChannel());
+    },
   },
-});
+  unlimited,
+);
 writeFileSync(
   join(output, 'summary.json'),
   JSON.stringify(
@@ -124,5 +155,32 @@ writeFileSync(
   ),
 );
 writeFileSync(join(output, 'tiles.csv'), result.csv);
-console.log('Completed official preview', result.executableSha256);
+console.log('Completed preview', environment.frameMode, result.executableSha256);
+if (unlimited) {
+  for (const scene of solo ? ['solo'] : ['solo', 'grid'])
+    for (const time of environment.targets) {
+      const values = (key) =>
+        result.samples[scene + '-' + time + '-' + key].toSorted((a, b) => a - b)[1].toFixed(2);
+      console.log(
+        scene,
+        time,
+        values('completed-per-s'),
+        'completed/s',
+        values('ms-per-completion'),
+        'ms/completion',
+        values('ms-per-distinct-time'),
+        'ms/distinct time',
+        values('complete-p99-ms'),
+        'ms p99',
+        values('displayed-per-s'),
+        'displayed/s',
+        values('p99-ms'),
+        'ms canvas p99',
+        values('canvas-over-10-pct'),
+        '% canvas gaps >10 ms',
+        values('raf-per-s'),
+        'rAF/s',
+      );
+    }
+}
 if (!environment.matchedSizes) throw Error('Reference playfield dimensions changed. See raw.json.');
