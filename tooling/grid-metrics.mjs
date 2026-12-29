@@ -405,7 +405,7 @@ async function playback({
     channel.close();
     if (remote) remote.close();
   }
-  if (inspectLive && count === 4) {
+  if (inspectLive) {
     window.armLive = (target) => {
       window.liveCommit = undefined;
       window.__replayFrames.onpresent = (at, time, beam) => {
@@ -520,7 +520,9 @@ export async function gridMetrics(
       });
     }
     await page.addInitScript(
-      ({ unlimited, beam, layers }) => {
+      ({ unlimited, beam, layers, mainLayer }) => {
+        if (mainLayer) localStorage.setItem('replay.beam.main', '1');
+        else localStorage.removeItem('replay.beam.main');
         if (layers) localStorage.setItem('replay.beam.layers', '1');
         else localStorage.removeItem('replay.beam.layers');
         if (beam) localStorage.setItem('replay.beam', String(beam));
@@ -535,7 +537,12 @@ export async function gridMetrics(
           }
         };
       },
-      { unlimited, beam: reference?.beam, layers: reference?.layers },
+      {
+        unlimited,
+        beam: reference?.beam,
+        layers: reference?.layers,
+        mainLayer: reference?.mainLayer,
+      },
     );
     if (session) await page.reload();
     else await page.goto('http://localhost/#preview-1-11111111-1111-1111-1111-111111111111');
@@ -560,7 +567,7 @@ export async function gridMetrics(
       session,
     });
     const workers = activeWorkers ?? page.workers().length;
-    if (count === 4 && reference?.beam) {
+    if (count === 4 ? reference?.beam : reference?.mainLayer) {
       if (
         workers !== 1 ||
         runs.some(

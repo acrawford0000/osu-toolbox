@@ -1,4 +1,4 @@
-import { BeamClient, beamDepth, compatibleGrid } from './beam';
+import { BeamClient, beamDepth, beamMainEnabled, compatibleSet } from './beam';
 import { finishDraw, startDraw, finishSample } from '@osu-toolbox/ui';
 import type { PaintView } from './model';
 import { TileRenderer, type TileResult } from './tile-renderer';
@@ -48,6 +48,7 @@ export class Unlimited {
   private ready?: Ready;
   private beam?: BeamClient;
   private readonly depth = beamDepth();
+  private readonly splitMain = beamMainEnabled();
   private beamFailed = false;
   private pending = 0;
   private raf?: number;
@@ -92,7 +93,8 @@ export class Unlimited {
       this.stop();
       return false;
     }
-    const useBeam = this.depth && !this.beamFailed && compatibleGrid(fields, acceleration);
+    const requested = fields.length === 1 ? this.splitMain : !!this.depth;
+    const useBeam = requested && !this.beamFailed && compatibleSet(fields, acceleration);
     const old = this.job;
     if (
       old &&
@@ -288,7 +290,12 @@ export class Unlimited {
               fields.length,
             );
           }
-          const depth = beam === this.beam && generation === this.generation ? this.depth : 1;
+          const depth =
+            beam === this.beam && generation === this.generation
+              ? fields.length === 1
+                ? 3
+                : this.depth
+              : 1;
           for (let i = this.pending; i < depth; i++) this.sample();
         }),
       );

@@ -201,7 +201,14 @@ the experiment and its scheduling hook were removed. No shared Rust edits.
 An opt-in renderer for four standard playfields in Tauri Unlimited mode.
 Keep scoring, chart evaluation, skin packing, WGSL materials, HUD and visible
 canvases unchanged. A worker builds a single ordered instance upload, draws
-four clipped regions into one WebGPU texture, and returns one composed bitmap.
+four clipped regions into one WebGPU texture, and returns one composed bitmap or matching playfield and HUD layers.
 Test one and two outstanding sets against four independent workers, including
 live frames, exact dimensions, age at canvas commit and recovery. This branch
 does not change the default or the Slint presenter.
+
+The separate-layer experiment keeps full per-sample HUD rendering. Only the
+latest synchronized layer pair reaches the visible canvases. Test the linked
+main independently with its original pipeline depth of three, measure its
+own commits and compare both windows at matching chart times. Separate
+profiling runs from the timed windows. Check full playback from 210000 ms,
+backward seeks and device loss before interpreting the throughput.

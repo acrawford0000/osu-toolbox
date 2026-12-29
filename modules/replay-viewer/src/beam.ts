@@ -16,10 +16,18 @@ export function beamDepth(): number {
   }
 }
 
-export function compatibleGrid(fields: Field[], acceleration: ReplayAcceleration) {
+export function beamMainEnabled() {
+  try {
+    return localStorage.getItem('replay.beam.main') === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function compatibleSet(fields: Field[], acceleration: ReplayAcceleration) {
   if (
     !sharedAvailable ||
-    fields.length !== 4 ||
+    (fields.length !== 4 && fields.length !== 1) ||
     (acceleration !== 'auto' && acceleration !== 'webgpu')
   )
     return false;
@@ -28,7 +36,9 @@ export function compatibleGrid(fields: Field[], acceleration: ReplayAcceleration
   if (
     width > 4096 ||
     height > 4096 ||
-    (width + Math.ceil(width / 32) * 32) * (height + Math.ceil(height / 32) * 32) > 16777216
+    (fields.length === 1
+      ? width * height > 8388608
+      : (width + Math.ceil(width / 32) * 32) * (height + Math.ceil(height / 32) * 32) > 16777216)
   )
     return false;
   return fields.every(({ ctx, view }) => {
@@ -50,7 +60,7 @@ export function compatibleGrid(fields: Field[], acceleration: ReplayAcceleration
 
 export class BeamClient {
   private worker: Worker;
-  private readonly layers = localStorage.getItem('replay.beam.layers') === '1';
+  private readonly layers: boolean;
   private pending: Reply[] = [];
   private timer?: ReturnType<typeof setTimeout>;
   private load: Promise<void>;
@@ -61,6 +71,8 @@ export class BeamClient {
 
   constructor(fields: Field[]) {
     const { width, height } = fields[0]!.ctx.canvas;
+    const single = fields.length === 1;
+    this.layers = single || localStorage.getItem('replay.beam.layers') === '1';
     this.width = width;
     this.height = height;
     this.flags = fields.map(({ view }) => {
@@ -69,7 +81,7 @@ export class BeamClient {
     });
     const worker = (this.worker = new Worker(new URL('./beam.worker.ts', import.meta.url), {
       type: 'module',
-      name: 'Beam four-view WebGPU',
+      name: single ? 'Beam single WebGPU' : 'Beam four-view WebGPU',
     }));
     worker.onerror = (e) => {
       e.preventDefault();
@@ -82,8 +94,8 @@ export class BeamClient {
         !bitmap ||
         !!hud !== this.layers ||
         (hud && (hud.width !== bitmap.width || hud.height !== bitmap.height)) ||
-        bitmap.width !== width + Math.ceil(width / 32) * 32 ||
-        bitmap.height !== height + Math.ceil(height / 32) * 32
+        bitmap.width !== width + (single ? 0 : Math.ceil(width / 32) * 32) ||
+        bitmap.height !== height + (single ? 0 : Math.ceil(height / 32) * 32)
       ) {
         hud?.close();
         bitmap?.close();

@@ -177,12 +177,17 @@ and reload to restore the default.
 `-Artwork` decodes the manifest background into a page-local blob and checks
 the CSS background in each cell. Without it the historical harness still sends
 a data URL, which the grid rejects. `-Layers` enables the separate HUD bitmap
-experiment for B. `-Solo` adds one independent main-only run using the first skin.
+experiment for B. Set `replay.beam.layers` to `1` to use it manually.
+`-MainLayer` additionally routes B's single standard view through a worker that
+returns the playfield and HUD together for composition at display time. This
+retains the three-frame main pipeline. Set `replay.beam.main` to `1` to test this
+option independently. `-Solo` adds one main-only run using the first skin and
+respects `-MainLayer` when set.
 `-Continuous` replaces the twelve timed seeks with a single 30.6 s interval
 starting near 210000 ms. Run continuous and live checks separately.
 
 `-Live` holds each requested tick on a future clock anchor after timing, at a
-nonzero rate, so Unlimited continues to draw. It saves four real canvas PNGs,
+nonzero rate, so Unlimited continues to draw. It saves main and four grid canvas PNGs,
 an overview, and a commit record at each seek. A final backwards seek exercises
 warm caches. B then destroys the active GPU device and checks the independent
 worker path. `-ProfileGpu` separately times GPU passes for the four fields on
@@ -195,4 +200,6 @@ completion callback or at the end of the four visible draws. For each grid
 commit in the common window, skew compares chart time with the most recent
 main canvas commit. Neither window reports physical scanout. The discarded
 count excludes superseded ready images. A PNG mismatch requires a decoded
-pixel comparison before judging fidelity. Keep all raw output private.
+pixel comparison before judging fidelity. The task reports both raw channel
+differences and premultiplied differences to account for low-alpha edges.
+Keep all raw output private.

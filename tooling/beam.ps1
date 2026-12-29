@@ -10,6 +10,7 @@ param(
   [switch]$Live,
   [switch]$ProfileGpu,
   [switch]$Layers,
+  [switch]$MainLayer,
   [switch]$Solo,
   [switch]$Continuous,
   [switch]$Artwork
@@ -42,6 +43,7 @@ foreach ($h in $heights) {
       if ($variant -eq 'B') { $options+="--beam=$Depth" }
       if ($Artwork) { $options+='--artwork' }
       if ($Continuous) { $options+='--continuous' }
+      if ($MainLayer -and $variant -eq 'B') { $options+='--main-layer' }
       if ($Layers -and $variant -eq 'B') { $options+='--layers' }
       if ($Live -and $i -eq $Order.IndexOf($variant)) { $options+='--live' }
       if ($ProfileGpu -and $i -eq $Order.IndexOf($variant)) { $options+='--profile' }
@@ -55,6 +57,7 @@ foreach ($h in $heights) {
     }
     if ($Solo) {
       $options=@('--unlimited','--solo')
+      if ($MainLayer) { $options+='--main-layer' }
       if ($Continuous) { $options+='--continuous' }
       if ($Artwork) { $options+='--artwork' }
       node tooling/slint-reference-grid.mjs --current $Manifest $Media (Join-Path $dest solo) @options

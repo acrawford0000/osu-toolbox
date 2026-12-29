@@ -28,11 +28,25 @@ async function open({ width, height, tiles, layers }: Extract<BeamRequest, { typ
   const api = await bindings();
   const games = tiles.map(restoreTile);
   const players = games.map((game) => material({ ...game, width, height }, api));
-  const engine = new api.Beam(players[0]!, players[1]!, players[2]!, players[3]!);
-  const x = Math.ceil(width / 32) * 32;
-  const y = Math.ceil(height / 32) * 32;
+  const single = players.length === 1;
+  const x = single ? 0 : Math.ceil(width / 32) * 32;
+  const y = single ? 0 : Math.ceil(height / 32) * 32;
   const fields = new OffscreenCanvas(width + x, height + y);
-  await engine.connect(fields);
+  const times = new Float64Array(players.length);
+  let render: (data: DrawSet) => void;
+  if (single) {
+    const player = players[0]!;
+    await player.connect(fields, false);
+    render = (data) => {
+      player.options(data.cursorSize, data.trails, 0);
+      player.draw(times[0]!);
+    };
+  } else {
+    if (players.length !== 4) throw Error('Invalid view count');
+    const engine = new api.Beam(players[0]!, players[1]!, players[2]!, players[3]!);
+    await engine.connect(fields);
+    render = (data) => engine.draw(times, data.cursorSize, data.trails);
+  }
   const device = (fields.getContext('webgpu') as GPUCanvasContext | null)?.getConfiguration()
     ?.device;
   if (!device) throw Error('Missing grid queue');
@@ -47,11 +61,10 @@ async function open({ width, height, tiles, layers }: Extract<BeamRequest, { typ
   const context = composed.getContext('2d');
   if (!context) throw Error('Missing HUD context');
   const ctx = context as unknown as CanvasRenderingContext2D;
-  const times = new Float64Array(4);
   return (data: DrawSet) => {
     if (lost || context.isContextLost()) throw Error('Grid context lost');
     times.set(data.times);
-    engine.draw(times, data.cursorSize, data.trails);
+    render(data);
     // Arm the real playfield queue before composing. No other device or synthetic fence.
     const fence = device.queue.onSubmittedWorkDone().then(
       () => !lost,

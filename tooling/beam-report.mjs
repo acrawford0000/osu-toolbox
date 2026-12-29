@@ -124,13 +124,16 @@ export function report(dir) {
       main.runs.length !== expected ||
       e.frameMode !== 'unlimited' ||
       main.runs.some(
-        (r) => r.renderers[0] !== 'WebGPU' || (e.continuous && r.end - r.start < 30000),
+        (r) =>
+          r.renderers[0] !== 'WebGPU' ||
+          r.commits.some((c) => c[3] !== !!e.mainLayer) ||
+          (e.continuous && r.end - r.start < 30000),
       )
     )
       throw Error('Unexpected main workload');
     if (name === 'solo') {
       if (grid || e.beam) throw Error('Unexpected solo workload');
-      solo = summarize(main.runs, 1);
+      solo = { main: summarize(main.runs, 1), mainLayer: !!e.mainLayer };
       continue;
     }
     const beam = name.endsWith('B');
@@ -150,13 +153,14 @@ export function report(dir) {
       groups.set(key, {
         depth: e.beam,
         layers: !!e.layers,
+        mainLayer: !!e.mainLayer,
         artwork: !!e.artwork,
         main: [],
         grid: [],
         skew: [],
       });
     const group = groups.get(key);
-    if (group.depth !== e.beam || group.layers !== !!e.layers)
+    if (group.depth !== e.beam || group.layers !== !!e.layers || group.mainLayer !== !!e.mainLayer)
       throw Error('Mixed queue depths or layer strategies');
     group.main.push(...main.runs);
     group.grid.push(...grid.runs);
@@ -165,7 +169,7 @@ export function report(dir) {
   }
   if (!groups.size) throw Error('No linked trials');
   const results = {};
-  for (const [key, { depth, layers, artwork, main, grid, skew, live }] of groups) {
+  for (const [key, { depth, layers, mainLayer, artwork, main, grid, skew, live }] of groups) {
     const windows = { main: summarize(main, 1), grid: summarize(grid, 4) };
     const targets = Object.fromEntries(
       [...new Set(grid.map((r) => r.target))].map((t) => [
@@ -176,7 +180,7 @@ export function report(dir) {
         ),
       ]),
     );
-    results[key] = { depth, layers, artwork, ...windows, skew, targets };
+    results[key] = { depth, layers, mainLayer, artwork, ...windows, skew, targets };
     if (live && key.endsWith('B')) {
       const reference = groups.get(key.slice(0, 3) + 'A')?.live;
       if (reference) {
@@ -185,23 +189,32 @@ export function report(dir) {
         if (
           base.length !== 6 ||
           candidate.length !== 6 ||
-          base.some(({ time, beam }, i) => beam || time !== candidate[i].time || !candidate[i].beam)
+          base.some(
+            ({ time, beam, main }, i) =>
+              beam !== false ||
+              time !== candidate[i].time ||
+              candidate[i].beam !== true ||
+              main?.time !== time ||
+              main.beam !== false ||
+              candidate[i].main?.time !== time ||
+              candidate[i].main.beam !== mainLayer,
+          )
         )
           throw Error('Missing live comparison');
         const mismatches = [];
         for (const [i, { time }] of base.entries())
-          for (let j = 0; j < 4; j++) {
+          for (const j of [0, 1, 2, 3, 'main']) {
             const file = i + '-' + time + '-' + j + '.png';
             if (
               !readFileSync(join(dir, reference, file)).equals(readFileSync(join(dir, live, file)))
             )
               mismatches.push(file);
           }
-        results[key].live = { compared: base.length * 4, nonidenticalPngs: mismatches };
+        results[key].live = { compared: base.length * 5, nonidenticalPngs: mismatches };
       }
     }
   }
-  if (solo) results.solo = { main: solo };
+  if (solo) results.solo = solo;
   return results;
 }
 if (main(import.meta.url)) {

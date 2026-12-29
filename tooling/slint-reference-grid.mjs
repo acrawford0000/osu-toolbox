@@ -16,11 +16,13 @@ const inspectLive = flags.includes('--live');
 const profile = flags.includes('--profile');
 const continuous = flags.includes('--continuous');
 const layers = flags.includes('--layers');
+const mainLayer = flags.includes('--main-layer');
 const artwork = flags.includes('--artwork');
 const tileHeight = flags.includes('--tile-height=455') ? 455 : 540;
 if (
   !output ||
   (layers && !beam) ||
+  (mainLayer && (!unlimited || !(solo || beam))) ||
   (continuous && (!unlimited || inspectLive)) ||
   ((beam || inspectLive || profile) && (!unlimited || solo)) ||
   (flags.includes('--beam=2') && flags.includes('--beam=1')) ||
@@ -38,13 +40,14 @@ if (
         '--live',
         '--profile',
         '--layers',
+        '--main-layer',
         '--artwork',
         '--continuous',
       ].includes(flag),
   )
 )
   throw Error(
-    'Use <reference directory> or --current, then <manifest> <media> <output>. Only --current accepts --solo, --unlimited, --tile-height=455, --beam=1 or --beam=2, --live, --layers, --artwork, --continuous and --profile.',
+    'Use <reference directory> or --current, then <manifest> <media> <output>. Only --current accepts --solo, --unlimited, --tile-height=455, --beam=1 or --beam=2, --live, --layers, --main-layer, --artwork, --continuous and --profile.',
   );
 const read = (p) => JSON.parse(readFileSync(p, 'utf8').replace(/^\uFEFF/, ''));
 const pin = current
@@ -102,6 +105,7 @@ const environment = {
   continuous,
   inspectLive,
   layers,
+  mainLayer,
   artwork,
   observation: 'Full-canvas clear before drawing, silent linked preview',
 };
@@ -118,6 +122,7 @@ const result = await gridMetrics(
     continuous,
     inspectLive,
     layers,
+    mainLayer,
     artwork,
     plays,
     background,
@@ -173,43 +178,64 @@ const result = await gridMetrics(
         // These seeks stay in Unlimited. Future anchors hold chart time constant
         // until the exact requested set has reached the visible canvases.
         for (const time of [...environment.targets, 238905, 212000]) {
-          await grid.evaluate((t) => window.armLive(t), time);
+          await Promise.all(pages.map((p) => p.evaluate((t) => window.armLive(t), time)));
           await main.evaluate((t) => window.seekLive(t), time);
-          await grid.waitForFunction(() => window.liveCommit, undefined, { timeout: 10000 });
+          await Promise.all(
+            pages.map((p) =>
+              p.waitForFunction(() => window.liveCommit, undefined, { timeout: 10000 }),
+            ),
+          );
+          const primary = await main.evaluate(() => window.captureLive());
+          if (
+            primary.commit.time !== time ||
+            primary.commit.beam !== mainLayer ||
+            primary.tiles.length !== 1
+          )
+            throw Error('Wrong main renderer or time');
           const { commit, tiles } = await grid.evaluate(() => window.captureLive());
           if (commit.time !== time || commit.beam !== !!beam || tiles.length !== 4)
             throw Error('Wrong live renderer or time');
           const label = records.length + '-' + time;
+          writeFileSync(
+            join(output, label + '-main.png'),
+            Buffer.from(primary.tiles[0].split(',')[1], 'base64'),
+          );
           for (const [index, tile] of tiles.entries())
             writeFileSync(
               join(output, label + '-' + index + '.png'),
               Buffer.from(tile.split(',')[1], 'base64'),
             );
           await grid.screenshot({ path: join(output, label + '-live.png') });
-          records.push(commit);
+          records.push({ ...commit, main: primary.commit });
         }
         writeFileSync(join(output, 'live.json'), JSON.stringify(records));
         if (beam) {
           // Deliberately lose the worker-owned device only after timing and pixel capture.
-          const worker = grid.workers().find((w) => w.url().includes('beam.worker'));
-          if (!worker) throw Error('Missing Beam worker for recovery check');
-          await worker.evaluate(() => {
-            const get = GPUCanvasContext.prototype.getCurrentTexture;
-            GPUCanvasContext.prototype.getCurrentTexture = function () {
-              GPUCanvasContext.prototype.getCurrentTexture = get;
-              this.getConfiguration().device.destroy();
-              return get.call(this);
-            };
-          });
-          await grid.waitForFunction(() => window.liveCommit?.beam === false, undefined, {
-            timeout: 15000,
-          });
-          if (grid.workers().length !== 4)
-            throw Error('Failed to recover four independent workers');
-          writeFileSync(
-            join(output, 'recovery.json'),
-            JSON.stringify(await grid.evaluate(() => window.liveCommit)),
-          );
+          const recover = async (page, expected, name) => {
+            const worker = page.workers().find((w) => w.url().includes('beam.worker'));
+            if (!worker) throw Error('Missing Beam worker for recovery check');
+            await worker.evaluate(() => {
+              const get = GPUCanvasContext.prototype.getCurrentTexture;
+              GPUCanvasContext.prototype.getCurrentTexture = function () {
+                GPUCanvasContext.prototype.getCurrentTexture = get;
+                this.getConfiguration().device.destroy();
+                return get.call(this);
+              };
+            });
+            await page.waitForFunction(() => window.liveCommit?.beam === false, undefined, {
+              timeout: 15000,
+            });
+            const commit = await page.evaluate(() => window.liveCommit);
+            if (
+              page.workers().length !== expected ||
+              commit.time !== 212000 ||
+              commit.renderers.some((r) => r !== 'WebGPU')
+            )
+              throw Error('Failed to recover independent WebGPU workers');
+            writeFileSync(join(output, name), JSON.stringify(commit));
+          };
+          await recover(grid, 4, 'recovery.json');
+          if (mainLayer) await recover(main, 1, 'main-recovery.json');
         }
         await main.evaluate(() => window.seekForStill(212000));
         await new Promise((resolve) => setTimeout(resolve, 1000));
