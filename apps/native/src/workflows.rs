@@ -1822,6 +1822,31 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
                 p.get_label_b() == "Auto" && p.get_name() == "ABC" && p.get_time() == 1.,
                 "Auto replaces only B",
             )?;
+            p.set_tile_a(Default::default());
+            p.set_loop_start(0.);
+            p.set_loop_end(p.get_duration());
+            p.set_looping(true);
+            p.set_playing(true);
+        }
+        27 => {
+            if p.get_tile_a().size().width == 0 || p.get_time() < 120. {
+                return Ok(Wait);
+            }
+            check(
+                p.get_playing() && !p.get_linked() && p.get_preview_slot() == 1,
+                "Auto B plays with grid closed",
+            )?;
+            evidence(ui, "playing-b")?;
+            p.set_playing(false);
+            p.set_looping(false);
+            p.set_tile_a(Default::default());
+            p.invoke_seek(1.);
+        }
+        28 => {
+            if p.get_tile_a().size().width == 0 {
+                return Ok(Wait);
+            }
+            evidence(ui, "paused-b")?;
             ui.set_viewer_section("inputs".into());
         }
         _ => {

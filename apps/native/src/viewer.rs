@@ -1493,7 +1493,7 @@ pub(crate) fn connect(
     ui.global::<ViewerOptions>()
         .set_uncapped(std::env::args_os().any(|a| a == "--uncapped"));
     let mut visible = false;
-    let mut was_grid = false;
+    let mut rendered_views = 0..1;
     let mut last_preview = (false, None);
     let mut busy = false;
     let mut last = Instant::now();
@@ -1578,8 +1578,8 @@ pub(crate) fn connect(
         if !grid && let Some(slot @ 1..=3) = preview {
             cfg.solo_view = slot + 1;
         }
-        if was_grid != grid {
-            was_grid = grid;
+        if rendered_views != cfg.views(grid) {
+            rendered_views = cfg.views(grid);
             if let Some(batch) = gpu.borrow_mut().as_mut() {
                 batch.stream = None;
             }
@@ -2115,7 +2115,7 @@ pub(crate) fn connect(
                 && p.get_playing()
                 && failed_stream != Some(key.0)
                 && let Some(batch) = gpu.borrow_mut().as_mut()
-                && batch.views.len() >= if grid { 5 } else { 1 }
+                && batch.views.len() >= rendered_views.end
             {
                 let end = if p.get_looping() && p.get_loop_end() > p.get_loop_start() {
                     p.get_loop_end()

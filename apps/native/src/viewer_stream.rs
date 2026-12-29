@@ -179,8 +179,9 @@ impl Producer {
         grid: bool,
         trace: bool,
     ) -> Option<Self> {
-        let count = if grid { 5 } else { 1 };
-        if batch.views.len() < count || Self::retiring() {
+        let selected = clock.cfg.views(grid);
+        let count = selected.len();
+        if batch.views.len() < selected.end || Self::retiring() {
             return None;
         }
         shutdown();
@@ -215,7 +216,7 @@ impl Producer {
         let worker = state.clone();
         let device = batch.device.clone();
         let queue = batch.queue.clone();
-        let mut views = batch.views[..count]
+        let mut views = batch.views[selected.clone()]
             .iter()
             .map(|v| v.sibling())
             .collect::<Vec<_>>();
@@ -271,7 +272,7 @@ impl Producer {
                         // Exclude surface changes from the first such submission
                         // through the final one, never during a completion wait.
                         let batch_guard = i_slint_renderer_femtovg::wgpu::offscreen_batch();
-                        for (i, view) in views.iter_mut().enumerate() {
+                        for (i, view) in selected.clone().zip(&mut views) {
                             view.swap_slot(&mut slots[slot][i]);
                             let Some(image) =
                                 Batch::encode_view(view, &mut encoder, s, t, i, anchor.cfg)
@@ -416,6 +417,7 @@ mod tests {
             rate: 2.,
             at: Instant::now(),
             cfg: RenderSettings {
+                solo_view: 0,
                 cursor: 1.,
                 trails: true,
                 flying_notes: true,

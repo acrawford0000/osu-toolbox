@@ -1092,7 +1092,7 @@ export component Viewer inherits PlaybackKeys {
                     enabled: !Player.loading; clicked => { root.focus(); Player.open("toggle-auto"); }
                 }
                 if Player.duration > 0: Action {
-                    label: "Linked windows (" + (Player.linked && Player.compare ? 1 : 0) + ")  ⌄";
+                    label: "Linked windows (" + (Player.linked && Player.compare ? 1 : 0) + ")";
                     size: small; clicked => { root.manage("compare"); }
                 }
                 if Player.duration <= 0: Action { label: "Search replays"; primary: true; enabled: !Player.loading; clicked => { root.manage("search"); } }

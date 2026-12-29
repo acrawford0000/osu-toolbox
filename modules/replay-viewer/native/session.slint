@@ -54,7 +54,7 @@ component Preview inherits Panel {
             if !root.narrow: Rectangle { horizontal-stretch: 1; }
             Action {
                 width: min(208px, root.area-width * 0.44);
-                label: (root.skin == "" ? "Change skin" : root.skin) + "  ⌄";
+                label: root.skin == "" ? "Change skin" : root.skin;
                 accessible-label: "Skin for " + root.letter;
                 enabled: Player.ready;
                 clicked => { root.browse(2, root.slot); }
