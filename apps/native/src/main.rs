@@ -1,10 +1,10 @@
 //! Native Toolbox window.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod account;
-#[path = "../../../packages/ui/native/artwork.rs"]
-mod artwork;
 #[forbid(unsafe_code)]
 mod account_ui;
+#[path = "../../../packages/ui/native/artwork.rs"]
+mod artwork;
 #[forbid(unsafe_code)]
 #[path = "../../../modules/replay-viewer/native/bookmarks.rs"]
 mod bookmarks;
