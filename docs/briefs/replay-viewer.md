@@ -299,3 +299,15 @@ the full sequence of worker submissions, including slider cache fills.
 Hold no surface guard while waiting for completion. Repeat cold starts
 with both --gpu-stream and --uncapped on DX12 and Vulkan. Verify both
 windows reach Immediate or Mailbox and recheck FIFO.
+
+Use the same recorded sample, skin and offset when comparing the native
+HUD with Canvas and WebGPU. The Stepmania checks cover the combo stars,
+accuracy, 300 versus MAX, holds, lighting and the timing meter. Black
+lighting texels contribute zero coverage. Check taiko at a strong paired
+hit and after a backward seek with Flying notes enabled and disabled.
+Standard NM uses the shared health calibration and judgement history.
+
+Use the procedures in tooling/native-grid/README.md to separate completed
+replay sets, linked-window callbacks and actual scanout. Preserve the
+default paced path and the regular Slint HUD fallback. Check visible
+player cards and F9 in both windows separately from timed trials.

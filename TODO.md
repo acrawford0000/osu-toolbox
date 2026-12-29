@@ -44,6 +44,8 @@
 
 ## High priority — finish Replay Viewer gameplay
 
+- [ ] Extend the [matched Canvas checks](tooling/native-grid/README.md#matched-canvas-frames-and-full-hud) to catch, converted charts, mods and custom skin layouts. Compare each window independently and inspect differences in the playfield and HUD before switching defaults.
+
 - [ ] Verify the opt-in [Beam renderer](tooling/native-grid/README.md#beam-comparison) across additional GPUs before considering wider rollout.
 
 - [ ] Validate the [native and web renderer probes](tooling/native-grid/README.md) against both desktop hosts. Keep the current viewer until linked controls, HUD, skin fidelity, sync, recovery and per-platform presentation pass.

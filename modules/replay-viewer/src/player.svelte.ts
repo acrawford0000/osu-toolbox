@@ -346,6 +346,14 @@ export class Player {
   }
   mix = $state.raw<Voice[] | null>(null);
   reference = $state.raw<Skin>();
+  private taikoFlight = $state(true);
+  get flyingNotes() {
+    return this.taikoFlight;
+  }
+  set flyingNotes(value: boolean) {
+    this.taikoFlight = value;
+    save(this.prefix + 'flyingNotes', value);
+  }
   private cursorTrails = $state(true);
   get trails() {
     return this.cursorTrails;
@@ -527,6 +535,7 @@ export class Player {
     this.flashlight = manageSkins || stored<boolean>(this.prefix + 'flashlight', false) === true;
     this.uncapped = manageSkins && stored<boolean>(this.prefix + 'unlimited', false) === true;
     this.graphics = accelerationChoice(stored<string>(this.prefix + 'acceleration', 'auto'));
+    this.taikoFlight = stored<boolean>(this.prefix + 'flyingNotes', true) !== false;
     this.cursorTrails = stored<boolean>(this.prefix + 'trails', true) !== false;
     const cursor = stored(this.prefix + 'cursorSize', 1);
     if (Number.isFinite(cursor) && cursor >= 0.4 && cursor <= 2) this.cursorScale = cursor;

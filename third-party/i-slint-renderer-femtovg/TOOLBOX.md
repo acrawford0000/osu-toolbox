@@ -24,3 +24,15 @@ change. Compare the original crate with this directory, retest both windows
 on Vulkan and DX12, and keep the software renderer independent of the switch.
 
 The Toolbox project modified `wgpu.rs` on 2026-12-28 and 2026-12-29. The [release sources](https://github.com/acrawford0000/osu-toolbox/tags) include the complete changes.
+
+The experimental viewer also requests Mailbox with FIFO fallback and
+uses an observation-only rendering notifier. Only that notifier can skip
+the initial flush before invoking the callback. It never draws into the
+surface. Optional TOOLBOX_TRACE_SURFACES logs item rendering separately
+from submission and presentation. Recheck lib.rs and wgpu.rs on upgrades.
+
+Toolbox also opts into premultiplied alpha for imported wgpu replay
+textures on the UI thread (images.rs). Sprite compositing into a transparent
+target has already multiplied the channels by opacity. Keep the default
+straight-alpha convention for other users. Recheck the import convention
+when adding other texture sources or updating the vendored renderer.

@@ -1,6 +1,6 @@
 //! Optional native producer. A complete set always contains five full-size
-//! playfields. Slint samples only finished sets and paints the HUD at that
-//! sample. Visible surfaces keep their own presentation policy.
+//! playfields. When available, the GPU replay HUD shares the same command
+//! buffer and completion fence. Slint samples only finished sets. Visible surfaces keep their own presentation policy.
 use super::{Batch, RenderSettings, Session, wgpu};
 use crate::replay_native::gpu::RenderSlot;
 use std::{
@@ -54,6 +54,7 @@ struct Frame {
 
 #[derive(Default)]
 struct Stats {
+    hud: bool,
     completed: u64,
     taken: u64,
     synchronous: u64,
@@ -70,7 +71,7 @@ impl Stats {
     fn complete(&mut self, frame: &Frame, now: Instant, trace: bool) {
         if let Some(prev) = self.last {
             self.repeated += u64::from(frame.chart <= self.previous_chart);
-            if trace && self.gaps.len() < 100_000 {
+            if trace && self.gaps.len() < 300_000 {
                 self.gaps.push(now.duration_since(prev).as_micros() as u64);
                 self.latency
                     .push(now.duration_since(frame.sampled).as_micros() as u64);
@@ -97,13 +98,26 @@ impl Stats {
                     .get((percent * values.len()).div_ceil(100).saturating_sub(1))
                     .copied()
             };
-            serde_json::json!({"n":values.len(),"p50":p(50),"p95":p(95),"p99":p(99),"max":p(100)})
+            serde_json::json!({"n":values.len(),"p50":p(50),"p95":p(95),"p99":p(99),"max":p(100),"over700":values.iter().filter(|&&us|us>1428).count()})
         };
         let seconds = (last - first).as_secs_f64();
+        let mut rolling = usize::MAX;
+        let mut left = 0;
+        let mut elapsed = 0;
+        for (i, &gap) in self.gaps.iter().enumerate() {
+            elapsed += gap;
+            if elapsed >= 1_000_000 {
+                while elapsed >= 1_000_000 && left <= i {
+                    elapsed -= self.gaps[left];
+                    left += 1;
+                }
+                rolling = rolling.min(i + 2 - left);
+            }
+        }
         eprintln!(
             "Five-view GPU {}",
             serde_json::json!({
-                "completed":self.completed,"repeated":self.repeated,"sampled":self.taken,"synchronous":self.synchronous,
+                "minRollingSecond":(rolling!=usize::MAX).then_some(rolling),"fullHud":self.hud,"completed":self.completed,"repeated":self.repeated,"sampled":self.taken,"synchronous":self.synchronous,
                 "firstMs":self.initial_chart,"lastMs":self.previous_chart,
                 "seconds":seconds,"fps":(self.completed-1) as f64/seconds.max(1e-6),
                 "gapUs":dist(&mut self.gaps),"renderUs":dist(&mut self.latency),"selectedAgeUs":dist(&mut self.age)
@@ -164,12 +178,21 @@ impl Producer {
         }
         shutdown();
         let generation = version.load(Ordering::Acquire);
+        let depth = if std::env::args_os().any(|a| a == "--stream-depth=1") {
+            1
+        } else {
+            DEPTH
+        };
+        let mut overlay = batch.overlay.as_ref().map(|hud| hud.fork(&batch.device));
         let state = Arc::new(Mutex::new(Exchange {
             clock,
             visible: None,
             ready: None,
             stop: false,
-            stats: Stats::default(),
+            stats: Stats {
+                hud: clock.cfg.gpu_hud && overlay.is_some(),
+                ..Stats::default()
+            },
         }));
         let worker = state.clone();
         let device = batch.device.clone();
@@ -198,7 +221,7 @@ impl Producer {
                     let fresh = anchor.at.elapsed() < Duration::from_millis(50)
                         && previous.is_none_or(|(c, p)| !c.matches(anchor) || t > p);
                     if fresh
-                        && pending.len() < DEPTH
+                        && pending.len() < depth
                         && let Some(slot) = slot
                     {
                         let Ok(current) = source.try_read() else {
@@ -226,6 +249,12 @@ impl Producer {
                             };
                             view.swap_slot(&mut slots[slot][i]);
                             images.push(image);
+                        }
+                        if anchor.cfg.gpu_hud
+                            && let Some(hud) = &mut overlay
+                            && hud.encode(&queue, &mut encoder, s, t, &images).is_none()
+                        {
+                            return;
                         }
                         drop(current);
                         let id = queue.submit([encoder.finish()]);
@@ -293,6 +322,7 @@ impl Producer {
     // Do not return an older set than a synchronous bootstrap or a seek.
     pub(super) fn take(&self, clock: Clock, minimum: f32) -> Option<(f32, Vec<slint::Image>)> {
         let mut exchange = self.state.lock().ok()?;
+        exchange.stats.hud &= clock.cfg.gpu_hud;
         exchange.clock = clock;
         self.thread.unpark();
         exchange.stats.synchronous += 1;
@@ -309,7 +339,7 @@ impl Producer {
         exchange.visible = Some(ready.slot);
         exchange.stats.taken += 1;
         exchange.stats.synchronous -= 1;
-        if self.trace && exchange.stats.age.len() < 100_000 {
+        if self.trace && exchange.stats.age.len() < 300_000 {
             exchange
                 .stats
                 .age
@@ -344,8 +374,10 @@ mod tests {
             cfg: RenderSettings {
                 cursor: 1.,
                 trails: true,
+                flying_notes: true,
                 mania: 0,
                 quality: 1.,
+                gpu_hud: false,
             },
         };
         let mut frame = Frame {

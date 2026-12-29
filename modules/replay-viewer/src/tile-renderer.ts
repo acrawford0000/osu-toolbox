@@ -26,7 +26,14 @@ export type TileMessage =
       acceleration: ReplayAcceleration;
       view: Pick<
         PaintView,
-        'time' | 'colors' | 'trails' | 'cursorSize' | 'showHidden' | 'showFlashlight' | 'maniaSpeed'
+        | 'time'
+        | 'colors'
+        | 'trails'
+        | 'flyingNotes'
+        | 'cursorSize'
+        | 'showHidden'
+        | 'showFlashlight'
+        | 'maniaSpeed'
       >;
     };
 export type TileResult = { bitmap: ImageBitmap; stats: ReturnType<typeof replayAcceleration> };
@@ -252,7 +259,16 @@ export class TileRenderer {
     } else this.active = frame;
     this.pending = undefined;
     const { view, acceleration } = frame;
-    const { time, colors, trails, cursorSize, showHidden, showFlashlight, maniaSpeed } = view;
+    const {
+      time,
+      colors,
+      trails,
+      flyingNotes,
+      cursorSize,
+      showHidden,
+      showFlashlight,
+      maniaSpeed,
+    } = view;
     const { width, height } = this.ctx.canvas;
     clearTimeout(this.timeout);
     this.timeout = setTimeout(() => this.fail(), 10000);
@@ -263,7 +279,16 @@ export class TileRenderer {
         width,
         height,
         acceleration,
-        view: { time, colors, trails, cursorSize, showHidden, showFlashlight, maniaSpeed },
+        view: {
+          time,
+          colors,
+          trails,
+          flyingNotes,
+          cursorSize,
+          showHidden,
+          showFlashlight,
+          maniaSpeed,
+        },
       } satisfies TileMessage);
     } catch {
       this.fail();

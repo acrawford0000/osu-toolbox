@@ -20,19 +20,24 @@ use crate::replay_native::{gpu::GpuRenderer, skin};
 use std::path::PathBuf;
 #[path = "../../../modules/replay-viewer/native/background.rs"]
 pub(crate) mod background;
+#[path = "viewer_digits.rs"]
+mod digits;
 #[path = "../../../modules/replay-viewer/native/library.rs"]
 mod library;
+#[path = "viewer_hud.rs"]
+mod overlay;
 #[path = "viewer_stream.rs"]
 mod stream;
 pub(crate) use stream::shutdown as stop_stream;
 
-use crate::bindings::{PlayReadout, TimingMark};
+use crate::bindings::{HudGlyph, PlayReadout, TimingMark};
 use crate::replay_native::live_hud::LiveHud;
 
 #[derive(Clone, Default)]
 struct Details {
     label: String,
     live: LiveHud,
+    mode_hud: bool,
     life: Vec<(f64, f32)>,
     mods: Vec<String>,
     score: String,
@@ -45,6 +50,9 @@ struct Details {
 impl Details {
     // The decoder validates the sample order and range. Never show future HP.
     fn health_at(&self, time: f64) -> Option<f32> {
+        if let Some(hp) = self.live.health(time) {
+            return Some(hp);
+        }
         let end = self.life.partition_point(|&(at, _)| at <= time);
         self.life[..end].last().map(|&(_, hp)| hp)
     }
@@ -55,6 +63,7 @@ impl Details {
             .map(|(a, s, h)| (Some(Arc::new(a)), s, h))
             .unwrap_or_default();
         Self {
+            mode_hud: false,
             label: std::mem::take(&mut r.player),
             life: r.life_graph.take().unwrap_or_default(),
             // Legacy flags are rejected by both loaders. Lazer can still
@@ -200,8 +209,10 @@ pub(crate) fn device(
 struct RenderSettings {
     cursor: f32,
     trails: bool,
+    flying_notes: bool,
     mania: i32,
     quality: f32,
+    gpu_hud: bool,
 }
 impl RenderSettings {
     fn size(self, i: usize) -> (u32, u32) {
@@ -233,6 +244,8 @@ struct Batch {
     queue: wgpu::Queue,
     views: Vec<GpuRenderer>,
     stream: Option<stream::Producer>,
+    overlay: Option<overlay::Overlay>,
+    checked_hud: bool,
 }
 impl Batch {
     fn encode_view(
@@ -243,9 +256,10 @@ impl Batch {
         i: usize,
         cfg: RenderSettings,
     ) -> Option<wgpu::Texture> {
-        view.set_transparent(s.art.background.is_some());
+        view.set_transparent(s.art.background.is_some() || s.stage_shade());
         let (w, h) = cfg.size(i);
         view.set_options(cfg.cursor, cfg.trails, cfg.mania);
+        view.set_flying_notes(cfg.flying_notes);
         view.select_recording(i.saturating_sub(1));
         view.set_stable_field(s.stable_field(i));
         view.encode(
@@ -299,10 +313,21 @@ impl Batch {
                 self.views.push(view);
             }
             let texture = Self::encode_view(&mut self.views[i], &mut encoder, s, t, i, cfg)?;
-            images.push(slint::Image::try_from(texture).ok()?);
+            images.push(texture);
         }
+        if cfg.gpu_hud
+            && grid
+            && let Some(hud) = &mut self.overlay
+        {
+            hud.encode(&self.queue, &mut encoder, s, t, &images)?;
+        }
+        let converted = images
+            .into_iter()
+            .map(slint::Image::try_from)
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
         self.queue.submit([encoder.finish()]);
-        Some(images)
+        Some(converted)
     }
 }
 pub(crate) fn dimensions(i: usize) -> (u32, u32) {
@@ -366,6 +391,24 @@ fn load_scorebar(out: &mut PlayReadout, skin: &skin::Skin) {
         out.fill_density = f32::from(fill.density);
     }
 }
+// Same fallback ellipse as ReplayWorkspace when there is no beatmap
+// background. Generate it once at load, independently of the moving scene.
+fn stage_backdrop() -> slint::Image {
+    let mut layer = Buffer::new(640, 360);
+    for (index, p) in layer.make_mut_slice().iter_mut().enumerate() {
+        let x = (index % 640) as f32 / 640. - 0.5;
+        let y = (index / 640) as f32 / 360. - 1.2;
+        let distance = ((x / 0.5).powi(2) + (y / 1.2).powi(2)).sqrt() / std::f32::consts::SQRT_2;
+        let f = (1. - distance / 0.76).clamp(0., 1.);
+        *p = Rgba8Pixel::new(
+            (9. + 34. * f).round() as u8,
+            (13. + 12. * f).round() as u8,
+            (31. + 18. * f).round() as u8,
+            255,
+        );
+    }
+    slint::Image::from_rgba8(layer)
+}
 type Frames = Vec<(f64, f32, f32, u32)>;
 struct Session {
     art: Art,
@@ -391,6 +434,10 @@ impl Session {
                 end - f64::from(self.offsets[slot])
             })
             .fold(1.0, f64::max) as f32
+    }
+
+    fn stage_shade(&self) -> bool {
+        self.art.background.is_none()
     }
 
     fn stable_field(&self, i: usize) -> bool {
@@ -446,9 +493,13 @@ impl Session {
                 (labels[index], inputs[index]) = read(path)?;
             }
         }
-        for (slot, (input, player)) in inputs.iter().zip(&players).enumerate() {
+        for (slot, (input, player)) in inputs.iter().zip(&mut players).enumerate() {
             self.renderer
                 .set_recorded_input(slot, input, player.lazer, Some(&player.live));
+            if let Some(hud) = self.renderer.mode_hud(slot) {
+                player.live = hud;
+                player.mode_hud = true;
+            }
         }
         let [first, b, c, d] = inputs;
         self.frames = first;
@@ -626,13 +677,17 @@ fn open_recording(
         Details::default(),
         Details::default(),
     ];
-    for (slot, player) in s.art.players.iter().enumerate() {
+    for (slot, player) in s.art.players.iter_mut().enumerate() {
         s.renderer.set_recorded_input(
             slot,
             if slot == 0 { &r.frames } else { &[] },
             player.lazer,
             Some(&player.live),
         );
+        if let Some(hud) = s.renderer.mode_hud(slot) {
+            player.live = hud;
+            player.mode_hud = true;
+        }
     }
     s.frames = r.frames;
     s.others = None;
@@ -986,6 +1041,9 @@ pub(crate) fn connect(
     ui: &Toolbox,
     trace: crate::trace::Trace,
 ) -> Result<Timer, slint::PlatformError> {
+    // All imported wgpu images on this UI thread are rendered replay
+    // targets. Alpha blending over the clear color premultiplies RGB.
+    i_slint_renderer_femtovg::wgpu::premultiplied_imports(true);
     let host = ui.as_weak();
     ui.global::<Player>().on_fullscreen(move |enabled| {
         if let Some(window) = host.upgrade() {
@@ -1051,6 +1109,7 @@ pub(crate) fn connect(
                 Request::Draw(epoch, t, grid, cfg) => {
                     let Some(s) = session.as_mut() else { continue };
                     s.renderer.set_options(cfg.cursor, cfg.trails, cfg.mania);
+                    s.renderer.set_flying_notes(cfg.flying_notes);
                     let mut buffers = Vec::new();
                     for i in 0..if grid { 5 } else { 1 } {
                         let (w, h) = cfg.size(i);
@@ -1070,7 +1129,7 @@ pub(crate) fn connect(
                             buffer.make_mut_bytes(),
                             (
                                 s.art.skins.get(i.saturating_sub(1)),
-                                s.art.background.is_some(),
+                                s.art.background.is_some() || s.stage_shade(),
                             ),
                         ) {
                             break;
@@ -1241,6 +1300,8 @@ pub(crate) fn connect(
                     queue: queue.clone(),
                     views: Vec::new(),
                     stream: None,
+                    overlay: None,
+                    checked_hud: false,
                 }));
                 eprintln!("WGPU 30 rendering initialized");
             }
@@ -1258,6 +1319,8 @@ pub(crate) fn connect(
             }
             _ => {}
         });
+    let mut accuracy_fonts: [Option<digits::SlintFont>; 4] = Default::default();
+    let mut combo_fonts: [Option<digits::SlintFont>; 4] = Default::default();
     let mut captions: [PlayReadout; 4] = Default::default();
     let mut hud_indices = [None; 4];
     let mut fallback_song = None;
@@ -1266,6 +1329,9 @@ pub(crate) fn connect(
     let mut rate_start = Instant::now();
     let mut rate_state = (false, false, false, false, false);
     let mut raster_active = false;
+    let gpu_hud = std::env::args_os().any(|a| a == "--gpu-hud" || a == "--gpu-stream");
+    let disable_flight = trace.active() && std::env::args_os().any(|a| a == "--no-flying-notes");
+    let mailbox = std::env::args_os().any(|a| a == "--mailbox");
     let use_stream = std::env::args_os().any(|a| a == "--gpu-stream");
     let mut previous_sets = 0u64;
     let mut failed_stream = None;
@@ -1302,8 +1368,15 @@ pub(crate) fn connect(
         let cfg = RenderSettings {
             cursor: options.get_cursor_size(),
             trails: options.get_trails(),
+            flying_notes: options.get_flying_notes() && !disable_flight,
             mania: options.get_mania_speed(),
             quality: options.get_quality(),
+            gpu_hud: gpu_hud
+                && options.get_quality() == 1.
+                && options.get_show_hud()
+                && options.get_show_keys()
+                && options.get_show_score()
+                && p.get_standard(),
         };
         let in_viewer = ui.get_viewer_section() == "viewer";
         let show = in_viewer
@@ -1352,23 +1425,27 @@ pub(crate) fn connect(
             remote.set_standard(p.get_standard());
             remote.set_ruleset(p.get_ruleset());
             remote.set_backdrop(p.get_backdrop());
+            remote.set_stage_shade(p.get_stage_shade());
             linked.global::<Palette>().set_index(ui.get_palette_index());
             remote.set_playing(p.get_playing());
             remote.set_loading(p.get_loading());
             remote.set_title(p.get_title());
             remote.set_duration(p.get_duration());
         }
-        let publish = |at: f32, images: Vec<slint::Image>| {
+        let publish = |at: f32, images: Vec<slint::Image>, baked: bool| {
+            p.set_gpu_hud(baked);
             if let [main, a, b, c, d] = images.as_slice()
                 && let Some(linked) = &link.0
             {
                 let remote = linked.global::<Player>();
+                remote.set_gpu_hud(baked);
                 remote.set_tile_a(a.clone());
                 remote.set_tile_b(b.clone());
                 remote.set_tile_c(c.clone());
                 remote.set_tile_d(d.clone());
                 remote.set_clock(p.get_clock());
                 remote.set_time(at);
+                remote.set_card_clock(crate::lyrics::clock(at as i32).into());
                 p.set_frame(main.clone());
                 linked.window().request_redraw();
             } else if let Some(main) = images.into_iter().next() {
@@ -1426,6 +1503,8 @@ pub(crate) fn connect(
                             if let Some(batch) = gpu.borrow_mut().as_mut() {
                                 batch.stream = None;
                                 batch.views.clear();
+                                batch.overlay = None;
+                                batch.checked_hud = false;
                             }
                             let Ok(mut loaded) = shared.try_write() else {
                                 // A retiring stream may still be releasing its last read.
@@ -1471,7 +1550,8 @@ pub(crate) fn connect(
                                 .background
                                 .clone()
                                 .map(slint::Image::from_rgba8)
-                                .unwrap_or_default();
+                                .unwrap_or_else(stage_backdrop);
+                            p.set_stage_shade(session.stage_shade());
                             p.set_backdrop(backdrop.clone());
 
                             crate::timeline::publish(&ui, &session.art.timeline);
@@ -1486,6 +1566,23 @@ pub(crate) fn connect(
                                 }
                             };
                             // Allocate Slint strings and badge models only when the session changes.
+                            let font = |i: usize, combo: bool| {
+                                digits::Font::load(session.art.skins.get(i)?, combo, |sprite| {
+                                    Some(slint::Image::from_rgba8(Buffer::clone_from_slice(
+                                        &sprite.rgba,
+                                        sprite.width,
+                                        sprite.height,
+                                    )))
+                                })
+                            };
+                            accuracy_fonts = std::array::from_fn(|i| font(i, false));
+                            combo_fonts = std::array::from_fn(|i| {
+                                if session.renderer.mode() == 3 {
+                                    None
+                                } else {
+                                    font(i, true)
+                                }
+                            });
                             captions = std::array::from_fn(|i| {
                                 let player = &session.art.players[i];
                                 let mods = player
@@ -1494,6 +1591,8 @@ pub(crate) fn connect(
                                     .map(|code| slint::SharedString::from(code.as_str()))
                                     .collect::<Vec<_>>();
                                 let mut readout = PlayReadout {
+                                    mania: session.renderer.mode() == 3,
+                                    taiko: session.renderer.mode() == 1,
                                     player: if session.input(i + 1).is_empty() {
                                         "Auto".into()
                                     } else if player.label.trim().is_empty() {
@@ -1584,6 +1683,7 @@ pub(crate) fn connect(
                                 .into_iter()
                                 .map(slint::Image::from_rgba8_premultiplied)
                                 .collect(),
+                            false,
                         );
                     }
                 }
@@ -1608,6 +1708,8 @@ pub(crate) fn connect(
             previous_sets = 0;
             failed_stream = None;
         }
+        i_slint_renderer_femtovg::wgpu::observe_only(live);
+        i_slint_renderer_femtovg::wgpu::request_mailbox(mailbox && live && !raster_active);
         i_slint_renderer_femtovg::wgpu::request_uncapped(fast);
         let display = live && (options.get_uncapped() || options.get_show_fps());
         let grid_display = grid && live && options.get_show_fps();
@@ -1746,6 +1848,20 @@ pub(crate) fn connect(
         if !busy && !waiting.get() && !outstanding.get() && requested != Some(key) {
             let loaded = shared.try_read();
             let mut ready = None;
+            if cfg.gpu_hud
+                && grid
+                && let Ok(session) = &loaded
+                && let Some(s) = session.as_ref()
+                && let Some(batch) = gpu.borrow_mut().as_mut()
+                && !batch.checked_hud
+            {
+                batch.overlay = overlay::Overlay::new(&batch.device, &batch.queue, s);
+                batch.checked_hud = true;
+                batch.stream = None;
+                if trace.active() {
+                    eprintln!("Replay GPU HUD active={}", batch.overlay.is_some());
+                }
+            }
             if streaming
                 && loaded.as_ref().is_ok_and(|guard| guard.is_some())
                 && p.get_playing()
@@ -1823,18 +1939,25 @@ pub(crate) fn connect(
                     .map_or(-1, |n| (f[n].3 & 15) as i32)
                 };
                 p.set_inputs(keys(0));
-                for (slot, last) in
-                    hud_indices
-                        .iter_mut()
-                        .enumerate()
-                        .take(if grid { 4 } else { 1 })
-                {
+                let baked = grid
+                    && cfg.gpu_hud
+                    && gpu.borrow().as_ref().is_some_and(|g| g.overlay.is_some());
+                if baked {
+                    hud_indices = [None; 4];
+                }
+                for (slot, last) in hud_indices.iter_mut().enumerate().take(if baked {
+                    0
+                } else if grid {
+                    4
+                } else {
+                    1
+                }) {
                     let player = &s.art.players[slot];
                     let t = f64::from(key.1) + f64::from(s.offsets[slot]);
                     let health = player.health_at(t);
                     let index = (
                         player.live.index(t),
-                        if player.analysis.is_some() {
+                        if player.analysis.is_some() || player.mode_hud {
                             (t / 32.).floor() as i64
                         } else {
                             0
@@ -1850,7 +1973,7 @@ pub(crate) fn connect(
                         health: health.unwrap_or_default(),
                         ..captions[slot].clone()
                     };
-                    let text = if player.analysis.is_some() {
+                    let text = if player.analysis.is_some() || player.mode_hud {
                         let f = player.live.frame(t);
                         let marks = f
                             .marks()
@@ -1867,13 +1990,32 @@ pub(crate) fn connect(
                             .map(|c| slint::SharedString::from(c.to_string()))
                             .collect::<Vec<_>>();
                         PlayReadout {
-                            score: if f.score == "—" {
+                            score_digits: if player.mode_hud {
+                                Default::default()
+                            } else {
+                                accuracy_fonts[slot]
+                                    .as_ref()
+                                    .and_then(|font| font.model(&f.score, 0))
+                                    .unwrap_or_default()
+                            },
+                            estimated: f.estimated,
+                            combo_digits: combo_fonts[slot]
+                                .as_ref()
+                                .and_then(|font| font.model(&f.combo, 2))
+                                .unwrap_or_default(),
+                            score: if player.mode_hud {
+                                player.score.as_str().into()
+                            } else if f.score == "—" {
                                 Default::default()
                             } else if f.estimated {
                                 format!("≈ {}", f.score).into()
                             } else {
                                 f.score.into()
                             },
+                            digits: accuracy_fonts[slot]
+                                .as_ref()
+                                .and_then(|font| font.model(&f.accuracy, 1))
+                                .unwrap_or_default(),
                             accuracy: f.accuracy.into(),
                             combo: f.combo.into(),
                             ur: f.ur.into(),
@@ -1888,7 +2030,7 @@ pub(crate) fn connect(
                         base
                     };
                     if slot == 0 {
-                        if player.analysis.is_some() {
+                        if player.analysis.is_some() || player.mode_hud {
                             p.set_combo(text.combo.clone());
                             p.set_score(text.score.clone());
                         }
@@ -1926,11 +2068,11 @@ pub(crate) fn connect(
                     trace.submit(key.1, grid, pumped, encoding);
                     waiting.set(grid);
                     outstanding.set(true);
-                    publish(key.1, image);
+                    publish(key.1, image, cfg.gpu_hud && grid && g.overlay.is_some());
                     // Slint marks both windows dirty above. For immediate playback,
                     // wake winit directly instead of waiting for its refresh timer.
                     // The two AfterRendering callbacks still gate the next batch.
-                    if fast || (direct_sync && live) {
+                    if fast || ((mailbox || direct_sync) && live) {
                         use slint::winit_030::WinitWindowAccessor;
                         let _ = ui.window().with_winit_window(|w| w.request_redraw());
                         if grid && let Some(linked) = &link.0 {

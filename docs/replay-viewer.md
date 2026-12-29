@@ -362,3 +362,19 @@ sets per second readout describes five playfields together. F9 measures
 window rendering, which includes the HUD and may run at a different rate.
 Native feedback reconstructs visual events from unmodified recordings.
 It does not replace saved results or establish scoring parity.
+
+### Replay display choices
+
+For a taiko replay, open **Viewer options** and clear **Flying notes** to
+remove successful notes from the lane immediately. The default is on.
+Miss fades, drum presses, judgements and scores stay visible. The main
+viewer saves this setting. A separate web grid can override it for the
+current session.
+
+For a full-resolution, linked standard replay, `--gpu-hud` asks Slint
+to draw the supported skin counters, health display, inputs and timing
+meter into the five replay textures. `--gpu-stream` includes that request.
+Incompatible skins and options keep the Slint HUD. Window controls, player
+cards and F9 remain part of window composition. Try `--mailbox` to request
+the latest complete frame at refresh. A surface without Mailbox support
+keeps FIFO. Normal launches still use FIFO.

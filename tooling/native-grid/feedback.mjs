@@ -47,50 +47,67 @@ export async function feedback(page, dir, backend, sample) {
     const digests = [];
     for (const [i, offset] of offsets.entries()) {
       const time = hit + offset;
-      const { image, lights, sprites, result } = await page.evaluate(async (time) => {
-        const { map, replay } = window.cells[0].play;
-        const grades = window.TestSkin.analysisFor(map, replay).events;
-        const result = grades.findLast((e) => e.counts && e.time <= time)?.result;
-        const surface = document.querySelector('canvas[data-renderer]');
-        const draw = CanvasRenderingContext2D.prototype.drawImage;
-        let lights = 0;
-        const sprites = [];
-        const names = window.feedbackNames;
-        CanvasRenderingContext2D.prototype.drawImage = function (source, ...args) {
-          if (this.canvas === surface) {
-            if (this.globalCompositeOperation === 'lighter' && this.globalAlpha > 0) lights++;
-            const key = source instanceof HTMLImageElement ? names.get(source.src) : null;
-            if (key) sprites.push(key);
-          }
-          return draw.call(this, source, ...args);
-        };
-        try {
-          const done = new Promise((resolve, reject) => {
-            const timeout = setTimeout(() => reject(Error('No preview paint')), 4500);
-            const clear = CanvasRenderingContext2D.prototype.clearRect;
-            CanvasRenderingContext2D.prototype.clearRect = function (...args) {
+      const paint = (flyingNotes) =>
+        page.evaluate(
+          async ({ time, flyingNotes }) => {
+            const { map, replay } = window.cells[0].play;
+            const grades = window.TestSkin.analysisFor(map, replay).events;
+            const result = grades.findLast((e) => e.counts && e.time <= time)?.result;
+            const surface = document.querySelector('canvas[data-renderer]');
+            const draw = CanvasRenderingContext2D.prototype.drawImage;
+            let lights = 0;
+            const sprites = [];
+            const names = window.feedbackNames;
+            CanvasRenderingContext2D.prototype.drawImage = function (source, ...args) {
               if (this.canvas === surface) {
-                CanvasRenderingContext2D.prototype.clearRect = clear;
-                clearTimeout(timeout);
-                requestAnimationFrame(() => requestAnimationFrame(resolve));
+                if (this.globalCompositeOperation === 'lighter' && this.globalAlpha > 0) lights++;
+                const key = source instanceof HTMLImageElement ? names.get(source.src) : null;
+                if (key) sprites.push(key);
               }
-              return clear.call(this, ...args);
+              return draw.call(this, source, ...args);
             };
-          });
-          window.channel.postMessage({ ...window.lastTick, time });
-          await done;
-          return {
-            image: surface.toDataURL().split(',')[1],
-            lights,
-            sprites: [...new Set(sprites)].filter((id) =>
-              /hit|judg|perfect|great|marvel|300/i.test(id),
-            ),
-            result,
-          };
-        } finally {
-          CanvasRenderingContext2D.prototype.drawImage = draw;
-        }
-      }, time);
+            try {
+              const done = new Promise((resolve, reject) => {
+                const timeout = setTimeout(() => reject(Error('No preview paint')), 4500);
+                const clear = CanvasRenderingContext2D.prototype.clearRect;
+                CanvasRenderingContext2D.prototype.clearRect = function (...args) {
+                  if (this.canvas === surface) {
+                    CanvasRenderingContext2D.prototype.clearRect = clear;
+                    clearTimeout(timeout);
+                    requestAnimationFrame(() => requestAnimationFrame(resolve));
+                  }
+                  return clear.call(this, ...args);
+                };
+              });
+              window.channel.postMessage({ ...window.lastTick, time, flyingNotes });
+              await done;
+              return {
+                image: surface.toDataURL().split(',')[1],
+                lights,
+                sprites: [...new Set(sprites)].filter((id) =>
+                  /hit|judg|perfect|great|marvel|300/i.test(id),
+                ),
+                result,
+              };
+            } finally {
+              CanvasRenderingContext2D.prototype.drawImage = draw;
+            }
+          },
+          { time, flyingNotes },
+        );
+      const { image, lights, sprites, result } = await paint(true);
+      if (mode === 1 && offset === 140) {
+        const off = await paint(false);
+        assert.notEqual(off.image, image, 'Flying notes did not update while paused');
+        assert.equal(off.result, result);
+        assert.equal(off.lights, lights);
+        assert.equal(
+          (await paint(true)).image,
+          image,
+          'Flying notes did not restore the same frame',
+        );
+        writeFileSync(resolve(dir, backend + '-grounded.png'), Buffer.from(off.image, 'base64'));
+      }
       const data = Buffer.from(image, 'base64');
       const digest = createHash('sha256').update(data).digest('hex');
       digests.push(digest);

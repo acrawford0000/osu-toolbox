@@ -308,6 +308,7 @@ struct RenderOptions {
     stable_field: bool,
     cursor_size: f32,
     trails: bool,
+    flying_notes: bool,
     mania_speed: Option<f64>,
 }
 
@@ -322,6 +323,7 @@ impl RenderOptions {
                 1.
             },
             trails,
+            flying_notes: true,
             mania_speed: (1..=40)
                 .contains(&mania_speed)
                 .then_some(f64::from(mania_speed)),
@@ -516,6 +518,11 @@ impl ReplayRenderer {
     /// Set cursor scale (0.4 to 2), trails and mania speed (1 to 40, zero follows replay).
     pub fn set_options(&mut self, cursor_size: f32, trails: bool, mania_speed: i32) {
         self.options = RenderOptions::new(cursor_size, trails, mania_speed);
+    }
+
+    /// Set after options to suppress only successful taiko note flights.
+    pub fn set_flying_notes(&mut self, enabled: bool) {
+        self.options.flying_notes = enabled;
     }
 
     /// Synthetic chart, without any external files or recorded inputs.

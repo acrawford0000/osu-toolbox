@@ -6,6 +6,7 @@ param(
     [string[]]$AdditionalMania=@(),
     [string]$Reference,
     [switch]$Stepmania,
+    [switch]$Health,
     [switch]$Extended,
     [switch]$ExtendedOnly
 )
@@ -19,6 +20,7 @@ function Invoke-ViewerCase([string]$Name,[string]$Source,[string[]]$Flags) {
     $env:GRID_MODES=(Resolve-Path -LiteralPath $Source).Path
     $env:REPLAY_PARITY_DIR=(New-Item -ItemType Directory -Path (Join-Path $root $Name)).FullName
     Write-Host "Checking $Name"
+    if($Health){$Flags+='--health'}
     node tooling/native-grid/check-viewer.mjs @Flags *> (Join-Path $root "$Name.log")
     if($LASTEXITCODE){Get-Content (Join-Path $root "$Name.log") -Tail 15;throw "$Name failed"}
 }

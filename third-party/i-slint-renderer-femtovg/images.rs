@@ -199,6 +199,13 @@ impl<R: femtovg::Renderer + TextureImporter> Texture<R> {
                 };
                 let texture = texture.clone();
                 let size = texture.size();
+                // Replay render targets already contain RGB multiplied by coverage.
+                // Treating them as straight multiplies the edges and fades twice.
+                let image_flags = if crate::wgpu::PREMULTIPLIED_IMPORTS.get() {
+                    image_flags | femtovg::ImageFlags::PREMULTIPLIED
+                } else {
+                    image_flags
+                };
 
                 canvas
                     .borrow_mut()

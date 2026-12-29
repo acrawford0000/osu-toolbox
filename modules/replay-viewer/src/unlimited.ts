@@ -125,6 +125,7 @@ export class Unlimited {
           return (
             previous.maniaSpeed !== view.maniaSpeed ||
             previous.trails !== view.trails ||
+            previous.flyingNotes !== view.flyingNotes ||
             previous.cursorSize !== view.cursorSize ||
             previous.showHidden !== view.showHidden ||
             previous.showFlashlight !== view.showFlashlight

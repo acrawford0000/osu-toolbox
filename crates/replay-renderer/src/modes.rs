@@ -50,6 +50,8 @@ impl Clip {
 pub(super) struct ModeArt {
     clips: Arc<BTreeMap<String, Clip>>,
     stages: Arc<BTreeMap<usize, mania::Stage>>,
+    combo_digits: [Option<Image>; 10],
+    combo_overlap: f32,
     colors: Arc<[Tint]>,
 }
 
@@ -108,6 +110,11 @@ impl ModeArt {
             );
         }
         let mut art = Self {
+            combo_digits: std::array::from_fn(|n| {
+                let prefix = skin.combo_prefix.as_deref().unwrap_or("score");
+                clips.get(&format!("{prefix}-{n}"))?.at(0.)
+            }),
+            combo_overlap: skin.combo_overlap,
             clips: Arc::new(clips),
             colors: Arc::from(skin.colors.as_slice()),
             ..Self::default()
@@ -620,6 +627,35 @@ impl Modes {
         // The viewer paints its skinned lane and grade behind this transparent note layer.
         if self.timings.is_empty() {
             s.drum_lane(unit, y, target, speed)?;
+            let grades = &s.reactions.grades;
+            let count = grades.partition_point(|e| e.0 <= s.time);
+            if let Some(&(at, _, grade)) = grades[..count].last()
+                && s.time - at < 250.
+            {
+                let key = match grade {
+                    3 => "taiko-hit300",
+                    2 => "taiko-hit100",
+                    _ => "taiko-hit0",
+                };
+                if let Some(clip) = s.art.clips.get(key) {
+                    let age = s.time - at;
+                    let index =
+                        (age * if clip.fps > 0. {
+                            f64::from(clip.fps)
+                        } else {
+                            20.
+                        } / 1000.) as usize;
+                    if let Some(&img) = clip.frames.get(index).or_else(|| clip.frames.last()) {
+                        s.sprite(
+                            img,
+                            (target, y),
+                            (150. * unit, 150. * unit * img.h / img.w),
+                            PLAIN,
+                            (255. * (1. - age / 250.)).round() as u8,
+                        )?;
+                    }
+                }
+            }
         }
         let mut keys = s.input().map_or(0, |f| f.3);
         let mut notes = [drum::Note::default(); VISIBLE];

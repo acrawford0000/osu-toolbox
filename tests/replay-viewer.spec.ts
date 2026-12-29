@@ -1393,6 +1393,7 @@ test('recorded visibility mods, numeric dim and the effects preview use live vie
   await number.blur();
   await expect(number).toHaveValue('0');
   await dim.fill('0.42');
+  await expect(modal.getByRole('checkbox', { name: 'Flying notes' })).toHaveCount(0);
   await modal.getByRole('checkbox', { name: 'Cursor trails' }).uncheck();
   await modal.getByRole('slider', { name: 'Cursor size' }).fill('1.25');
   await modal.getByRole('slider', { name: 'Hitsounds' }).fill('0');
@@ -1688,6 +1689,20 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await seek(page).fill('25000');
     await expect.poll(ink).toBeCloseTo(0.5, 1);
   });
+  test(host + ' · Flying notes remembers the taiko viewer preference', async ({ page }) => {
+    await open(page, host, false, false, false, 1);
+    await button(page, 'Viewer options').click();
+    const flight = page.getByRole('checkbox', { name: 'Flying notes' });
+    await expect(flight).toBeChecked();
+    await flight.press('Space');
+    await expect(flight).not.toBeChecked();
+    await page.reload();
+    await button(page, 'Open replay').click();
+    await button(page, 'Viewer options').click();
+    await expect(flight).not.toBeChecked();
+    await flight.check();
+  });
+
   test(host + ' · single replay shows recorded taiko holds before Compare', async ({ page }) => {
     await open(page, host, false, false, false, 1);
     const history = page

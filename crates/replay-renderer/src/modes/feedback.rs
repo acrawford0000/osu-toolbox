@@ -1,10 +1,12 @@
 //! Reconstruct visual events once per native NM recording. This never feeds
 //! score computation. The web host supplies its own detailed result stream.
 use super::{Beatmap, Frame};
+use crate::live_hud::ModeEvent;
 use crate::{Judgement, ReplayRenderer, ViewerTiming, live_hud::LiveHud};
 
 #[derive(Default)]
 pub(super) struct Track {
+    pub(super) mode_hud: Option<LiveHud>,
     pub(super) standard: Option<LiveHud>,
     pub(super) timings: Vec<ViewerTiming>,
     pub(super) grades: Vec<(f64, usize, u8)>,
@@ -35,11 +37,16 @@ impl ReplayRenderer {
             .timings
             .resize(self.map.objects.len(), ViewerTiming::default());
         if self.map.mode == 1 {
-            track.taiko(&self.map, frames)
+            track.taiko(&self.map, frames, lazer)
         } else {
             track.mania(&self.map, frames, lazer)
         }
         track.grades.sort_by(|a, b| a.0.total_cmp(&b.0));
+    }
+
+    /// Share the same taiko and mania events that drive stage grades and combo artwork.
+    pub fn mode_hud(&self, slot: usize) -> Option<LiveHud> {
+        self.modes.recordings.get(slot)?.mode_hud.clone()
     }
 
     /// Select a recording after setting this view's rendering options.
@@ -49,7 +56,7 @@ impl ReplayRenderer {
 }
 
 impl Track {
-    fn taiko(&mut self, map: &Beatmap, frames: &[Frame]) {
+    fn taiko(&mut self, map: &Beatmap, frames: &[Frame], lazer: bool) {
         let od = map.od.clamp(0., 10.);
         let great = (50. - 3. * od).floor() - 0.5;
         let ok = (if od <= 5. {
@@ -68,36 +75,70 @@ impl Track {
         let mut previous = 0;
         let mut edges = frames
             .iter()
-            .filter_map(|&(time, _, _, keys)| {
+            .enumerate()
+            .filter_map(|(i, &(time, _, _, keys))| {
                 let pressed = keys & !previous & 15;
                 previous = keys;
-                (pressed != 0).then_some((time, pressed))
+                (pressed != 0).then_some((time, pressed, i))
             })
-            .peekable();
+            .collect::<Vec<_>>();
+        let mut edges = edges.as_mut_slice();
+        let mut budget = frames.len() * 8;
         for (index, o) in map.objects.iter().enumerate() {
             if o.kind != "circle" || o.time + ok < frames[0].0 {
                 continue;
             }
-            while edges.peek().is_some_and(|e| e.0 < o.time - outer) {
-                edges.next();
+            while edges
+                .first()
+                .is_some_and(|e| e.0 < o.time - outer || e.1 == 0)
+            {
+                edges = &mut edges[1..];
             }
-            let (time, result) = if let Some((t, pressed)) = edges.next_if(|e| e.0 <= o.time + ok) {
-                while edges.next_if(|e| e.0 == t).is_some() {}
-                let correct = if o.sound & 10 != 0 { 10 } else { 5 };
-                let error = (t - o.time).abs();
-                (
-                    t,
-                    if pressed & correct == 0 || error > ok {
+            let (time, result) =
+                if let Some(&(t, pressed, index)) = edges.first().filter(|e| e.0 <= o.time + ok) {
+                    let correct = if o.sound & 10 != 0 { 10 } else { 5 };
+                    let hand = pressed & correct;
+                    let error = (t - o.time).abs();
+                    let grade = if hand == 0 || error > ok {
                         0
                     } else if error <= great {
                         3
                     } else {
                         2
-                    },
-                )
-            } else {
-                (o.time + ok, 0)
-            };
+                    };
+                    // A strong hit consumes the matching partner, never an
+                    // unrelated simultaneous button. Stable checks the next
+                    // press only. Modern hits survive until the first release.
+                    if grade > 0 && o.sound & 4 != 0 && hand != correct {
+                        let mut cursor = index + 1;
+                        for (n, (at, buttons, next)) in edges[1..].iter_mut().enumerate() {
+                            if *at - t > 30. || (!lazer && (*at - t >= 30. || n != 0)) {
+                                break;
+                            }
+                            let work = if lazer { *next + 1 - cursor } else { 1 };
+                            if work > budget {
+                                *self = Self::default();
+                                return;
+                            }
+                            budget -= work;
+                            if lazer && frames[cursor..=*next].iter().any(|f| f.3 & hand == 0) {
+                                break;
+                            }
+                            cursor = *next + 1;
+                            let partner = hand ^ correct;
+                            if *buttons & partner != 0 {
+                                *buttons &= !partner;
+                                break;
+                            }
+                        }
+                    }
+                    while edges.first().is_some_and(|e| e.0 == t) {
+                        edges = &mut edges[1..];
+                    }
+                    (t, grade)
+                } else {
+                    (o.time + ok, 0)
+                };
             if frames.last().is_some_and(|f| time <= f.0) {
                 self.timings[index].head = Some(Judgement {
                     time,
@@ -106,9 +147,43 @@ impl Track {
                 self.grades.push((time, index, result));
             }
         }
+        if self.grades.len() <= crate::judgments::MAX_EVENTS {
+            self.grades.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let events = self
+                .grades
+                .iter()
+                .map(|&(time, index, grade)| ModeEvent {
+                    time,
+                    object: index,
+                    order: usize::MAX,
+                    grade,
+                    counts: true,
+                    combo: if grade == 0 { -1 } else { 1 },
+                    error: (grade > 0).then_some(time - map.objects[index].time),
+                })
+                .collect::<Vec<_>>();
+            self.mode_hud = Some(LiveHud::mode_events(
+                map.objects.first().map_or(0., |o| o.time),
+                true,
+                lazer,
+                [0., great - 0.5, 0., ok - 0.5, ok - 0.5],
+                &events,
+            ));
+        }
     }
 
     fn mania(&mut self, map: &Beatmap, frames: &[Frame], lazer: bool) {
+        let mut events = Vec::new();
+        let mut body_work = 0usize;
+        const LIMIT: usize = crate::judgments::MAX_EVENTS;
+        let mut bounded = true;
+        let mut push = |e| {
+            if events.len() < LIMIT {
+                events.push(e);
+            } else {
+                bounded = false;
+            }
+        };
         let columns = (map.cs.round_ties_even() as usize).clamp(1, 18);
         let od = map.od.clamp(0., 10.);
         let perfect = if lazer {
@@ -148,14 +223,23 @@ impl Track {
         for (lane, indices) in notes.iter().enumerate() {
             edges.clear();
             let mut state = false;
-            for &(time, mask, _, _) in frames {
+            for (frame, &(_, mask, _, _)) in frames.iter().enumerate() {
                 let down = mask as u32 & (1 << lane) != 0;
                 if down != state {
-                    edges.push(time);
+                    edges.push(frame);
                     state = down;
                 }
             }
-            let edge = |i: usize| edges.get(i).copied().unwrap_or(f64::INFINITY);
+            let edge = |i: usize| edges.get(i).map_or(f64::INFINITY, |&f| frames[f].0);
+            let order = |i: usize| {
+                if lazer {
+                    edges.get(i).map_or(usize::MAX, |f| {
+                        f * 2 * columns + (1 - i % 2) * columns + lane
+                    })
+                } else {
+                    usize::MAX
+                }
+            };
             let mut key = 0;
             let mut unlocked = f64::NEG_INFINITY;
             for (n, &index) in indices.iter().enumerate() {
@@ -193,6 +277,19 @@ impl Track {
                     hit: result > 0,
                 });
                 let hold = o.end > o.time;
+                push(ModeEvent {
+                    time: at,
+                    object: index,
+                    order: if accepted { order(key) } else { usize::MAX },
+                    grade: result,
+                    counts: !hold || lazer,
+                    combo: if result == 0 {
+                        -1
+                    } else {
+                        i8::from(!hold || lazer)
+                    },
+                    error: accepted.then_some(at - o.time),
+                });
                 if !hold || lazer {
                     self.grades.push((at, index, result));
                 }
@@ -216,6 +313,8 @@ impl Track {
                 let mut tail = expiry;
                 let mut value = 0;
                 let mut dropped = false;
+                let mut release_error = None;
+                let mut release_order = usize::MAX;
                 let mut close = if lazer {
                     next.min(o.end + windows[4] + 0.5)
                 } else {
@@ -244,6 +343,32 @@ impl Track {
                         break;
                     }
                     let up = edge(key + 1);
+                    // Stable awards an ungraded tick on the first recorded
+                    // update at each 100 ms threshold. Regrips restart it.
+                    if !lazer && body_work < 4_000_000 {
+                        let mut tick = press + 100.;
+                        for &(time, ..) in &frames[frames.partition_point(|f| f.0 <= press)..] {
+                            if time >= up || time > o.end {
+                                break;
+                            }
+                            body_work += 1;
+                            if body_work >= 4_000_000 {
+                                break;
+                            }
+                            if time >= tick {
+                                push(ModeEvent {
+                                    time,
+                                    object: index,
+                                    order: usize::MAX,
+                                    grade: 3,
+                                    counts: false,
+                                    combo: 1,
+                                    error: None,
+                                });
+                                tick = time + 100.;
+                            }
+                        }
+                    }
                     key += 2;
                     // An uninterrupted stable hold closes on an actual recorded
                     // update through the 50 window, even if no up edge exists.
@@ -255,6 +380,17 @@ impl Track {
                     };
                     let delta = release - o.end;
                     if delta < -if lazer { 1.5 * bound } else { windows[4] } {
+                        if !dropped && (result > 0 || lazer) {
+                            push(ModeEvent {
+                                time: release,
+                                object: index,
+                                order: order(key - 1),
+                                grade: 0,
+                                counts: false,
+                                combo: -1,
+                                error: None,
+                            });
+                        }
                         dropped = true;
                         if !lazer
                             && release <= head_close
@@ -268,13 +404,17 @@ impl Track {
                     }
                     if release <= last && (!lazer || release < expiry) {
                         tail = release;
+                        if up < expiry {
+                            release_error = Some(delta);
+                            release_order = order(key - 1);
+                        }
                         if lazer {
                             value = grade(delta / 1.5);
                             if value > 0 && (dropped || result == 0) {
                                 value = 1;
                             }
                         } else {
-                            let start = if press - o.time < -windows[4] - 0.5 {
+                            let start = if up < expiry && press - o.time < -windows[4] - 0.5 {
                                 o.end - o.time - 1.
                             } else {
                                 (press - o.time).abs()
@@ -300,12 +440,44 @@ impl Track {
                         time: tail,
                         hit: value > 0,
                     });
+                    push(ModeEvent {
+                        time: tail,
+                        object: index,
+                        order: release_order,
+                        grade: value,
+                        counts: true,
+                        combo: if value > 0 { 1 } else { -1 },
+                        error: release_error,
+                    });
                     self.grades.push((tail, index, value));
                     if !lazer {
                         unlocked = o.time;
                     }
                 }
             }
+        }
+        if bounded && body_work < 4_000_000 {
+            events.sort_by(|a, b| {
+                a.time
+                    .total_cmp(&b.time)
+                    .then(a.order.cmp(&b.order))
+                    .then(a.object.cmp(&b.object))
+            });
+            // Use the same order for simultaneous notes in separate lanes.
+            self.grades.clear();
+            self.grades.extend(
+                events
+                    .iter()
+                    .filter(|e| e.counts)
+                    .map(|e| (e.time, e.object, e.grade)),
+            );
+            self.mode_hud = Some(LiveHud::mode_events(
+                map.objects.first().map_or(0., |o| o.time),
+                false,
+                lazer,
+                windows,
+                &events,
+            ));
         }
     }
 }
@@ -318,6 +490,9 @@ impl super::Scene<'_> {
             .partition_point(|e| e.0 <= self.time - 800.)
             .max(end.saturating_sub(128));
         for &(at, index, result) in &events[first..end] {
+            if result > 0 && !self.options.flying_notes {
+                continue;
+            }
             let age = (self.time - at) as f32;
             let (lift, scale, opacity) = if result == 0 {
                 if age >= 100. {

@@ -165,8 +165,10 @@ fn render_quality_scales_main_and_grid_dimensions_with_rounding() {
     let full = RenderSettings {
         cursor: 1.0,
         trails: true,
+        flying_notes: true,
         mania: 0,
         quality: 1.0,
+        gpu_hud: false,
     };
     let balanced = RenderSettings {
         quality: 0.75,

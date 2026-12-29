@@ -23,6 +23,7 @@ pub(super) fn valid(image: &&Sprite) -> bool {
 // Combined straight and premultiplied storage is at most 32 MiB per renderer.
 struct Entry {
     source: Vec<u8>,
+    additive: bool,
     tint: Rgb,
     pixels: Pixmap,
 }
@@ -38,7 +39,7 @@ pub(super) struct Sprites {
 // A tiled long note can reuse the same large source hundreds of times.
 #[derive(Default)]
 pub(super) struct FrameScratch {
-    last: Option<(usize, Rgb, Pixmap)>,
+    last: Option<(usize, Rgb, bool, Pixmap)>,
     converted: u64,
 }
 
@@ -49,12 +50,16 @@ struct Layout {
     images: Vec<(String, u32, u32, u8)>,
     colors: Vec<Rgb>,
     rate: f32,
+    combo_prefix: Option<String>,
+    combo_overlap: f32,
     mania: std::collections::BTreeMap<u8, std::collections::BTreeMap<String, String>>,
 }
 
 impl Layout {
     fn matches(&self, skin: &Skin) -> bool {
         self.rate == skin.frame_rate
+            && self.combo_prefix == skin.combo_prefix
+            && self.combo_overlap == skin.combo_overlap
             && self.colors == skin.colors
             && self.images.len() == skin.images.len()
             && self.mania == skin.mania
@@ -80,6 +85,8 @@ impl Sprites {
             art: art.clone(),
             colors: skin.colors.clone(),
             rate: skin.frame_rate,
+            combo_prefix: skin.combo_prefix.clone(),
+            combo_overlap: skin.combo_overlap,
             mania: skin.mania.clone(),
             images: skin
                 .images
@@ -91,8 +98,15 @@ impl Sprites {
     }
 
     fn get(&mut self, image: &Sprite, tint: Rgb) -> Option<&Pixmap> {
+        self.variant(image, tint, false)
+    }
+
+    fn variant(&mut self, image: &Sprite, tint: Rgb, additive: bool) -> Option<&Pixmap> {
         if let Some(i) = self.entries.iter().position(|e| {
-            e.tint == tint && e.pixels.width() == image.width && e.source == image.rgba
+            e.additive == additive
+                && e.tint == tint
+                && e.pixels.width() == image.width
+                && e.source == image.rgba
         }) {
             self.entries.swap(0, i);
             return Some(&self.entries[0].pixels);
@@ -101,17 +115,18 @@ impl Sprites {
         while self.entries.len() >= MAX_ENTRIES || self.pixels + area > MAX_PIXELS {
             self.pixels -= self.entries.pop_back()?.source.len() / 4;
         }
-        let pixels = Self::premultiply(image, tint)?;
+        let pixels = Self::premultiply(image, tint, additive)?;
         self.pixels += area;
         self.entries.push_front(Entry {
             source: image.rgba.clone(),
+            additive,
             tint,
             pixels,
         });
         Some(&self.entries[0].pixels)
     }
 
-    fn premultiply(image: &Sprite, tint: Rgb) -> Option<Pixmap> {
+    fn premultiply(image: &Sprite, tint: Rgb, additive: bool) -> Option<Pixmap> {
         let mut pixels = Pixmap::new(image.width, image.height)?;
         for (src, dst) in image
             .rgba
@@ -124,7 +139,11 @@ impl Sprites {
             for i in 0..3 {
                 dst[i] = ((u32::from(src[i]) * u32::from(tint[i]) * a + 32512) / 65025) as u8;
             }
-            dst[3] = src[3];
+            dst[3] = if additive {
+                dst[0].max(dst[1]).max(dst[2])
+            } else {
+                src[3]
+            };
         }
         Some(pixels)
     }
@@ -149,17 +168,23 @@ impl Sprites {
         }
         let pixels = if area as usize > MAX_PIXELS {
             let index = p.sprite?;
-            if !matches!(&scratch.last, Some((i, tint, _)) if *i == index && *tint == p.tint) {
+            if !matches!(&scratch.last, Some((i, tint, additive, _)) if *i == index && *tint == p.tint && *additive == p.additive)
+            {
                 scratch.converted += area;
                 if scratch.converted > 24_000_000 {
                     return None;
                 }
                 scratch.last = None;
-                scratch.last = Some((index, p.tint, Self::premultiply(image, p.tint)?));
+                scratch.last = Some((
+                    index,
+                    p.tint,
+                    p.additive,
+                    Self::premultiply(image, p.tint, p.additive)?,
+                ));
             }
-            &scratch.last.as_ref()?.2
+            &scratch.last.as_ref()?.3
         } else {
-            self.get(image, p.tint)?
+            self.variant(image, p.tint, p.additive)?
         };
         let (w, h) = p.b;
         let transform = Transform::from_row(
@@ -760,6 +785,37 @@ mod tests {
                 .0
                 .iter()
                 .any(|p| p[3] == 179 && p[0] < p[2])
+        );
+    }
+
+    #[test]
+    fn combo_font_changes_invalidate_the_mode_layout() {
+        let mut cache = Sprites::default();
+        let mut skin = Skin::default();
+        cache.layout(&skin);
+        skin.combo_prefix = Some("combo".to_owned());
+        assert!(!cache.layouts[0].matches(&skin));
+        cache.layout(&skin);
+        skin.combo_overlap = 2.;
+        assert!(!cache.layouts[0].matches(&skin));
+    }
+
+    #[test]
+    fn lighting_coverage_tracks_emitted_color_without_poisoning_the_sprite_cache() {
+        let mut cache = Sprites::default();
+        let image = solid(1, [0, 32, 96, 255]);
+        assert_eq!(
+            cache.variant(&image, WHITE, true).expect("glow").data(),
+            &[0, 32, 96, 96]
+        );
+        assert_eq!(
+            cache.get(&image, WHITE).expect("normal").data(),
+            &[0, 32, 96, 255]
+        );
+        let black = solid(1, [0, 0, 0, 255]);
+        assert_eq!(
+            cache.variant(&black, WHITE, true).expect("black").data(),
+            &[0; 4]
         );
     }
 

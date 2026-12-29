@@ -17,7 +17,11 @@
     workerStatus,
   }: {
     workerStatus?: () => string;
-    p: Pick<Player, 'quality' | 'dim' | 'acceleration' | 'cursorSize' | 'trails' | 'background'> & {
+    p: Pick<
+      Player,
+      'quality' | 'dim' | 'acceleration' | 'cursorSize' | 'trails' | 'flyingNotes' | 'background'
+    > & {
+      hasTaiko?: boolean;
       supportsUnlimited?: boolean;
       unlimited?: boolean;
       replay?: { mode: number } | null;
@@ -89,6 +93,13 @@
   {/if}
   <MediaControl label="Background dim" editable bind:value={p.dim} />
   {#if !p.background}<Note>No background image available for this map.</Note>{/if}
+  {#if p.replay?.mode === 1 || p.hasTaiko}
+    <Checkbox
+      label="Flying notes"
+      description="Send taiko notes upwards after a successful hit."
+      bind:checked={p.flyingNotes}
+    />
+  {/if}
   {#if p.replay?.mode === 0 || p.replay?.mode === 2}
     <MediaControl label="Cursor size" editable min={0.4} max={2} bind:value={p.cursorSize} />
     <Checkbox label="Cursor trails" bind:checked={p.trails} />

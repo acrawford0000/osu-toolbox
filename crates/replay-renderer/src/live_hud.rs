@@ -29,6 +29,8 @@ pub struct LiveHud(Arc<History>);
 
 #[derive(Default)]
 struct History {
+    health: Option<osu_replay::HealthCurve>,
+    last: f64,
     results: Vec<Option<HitResult>>,
     timings: Vec<ViewerTiming>,
     events: Vec<Prefix>,
@@ -205,13 +207,128 @@ fn lazer_curve(map: &Beatmap, review: &Review, version: u32) -> Option<Vec<u32>>
         .filter(|curve| curve.len() == review.events.len())
 }
 
+/// One NM taiko or mania event on the exported clock. Stable holds have timed
+/// heads, ungraded body ticks and a single graded release.
+pub(super) struct ModeEvent {
+    pub time: f64,
+    pub object: usize,
+    pub order: usize,
+    pub grade: u8,
+    pub counts: bool,
+    pub combo: i8,
+    pub error: Option<f64>,
+}
+
 impl LiveHud {
+    pub(super) fn mode_events(
+        first: f64,
+        taiko: bool,
+        lazer: bool,
+        windows: [f64; 5],
+        results: &[ModeEvent],
+    ) -> Self {
+        let limit = windows[4] + 0.5;
+        let position = |error: f64| (0.5 + error / (2. * limit)).clamp(0., 1.) as f32;
+        let mut events = Vec::with_capacity(results.len());
+        let mut prefix = Prefix::default();
+        let (mut mean, mut variance, mut successes, mut moving) = (0., 0., 0., 0.);
+        let (mut points, mut judged) = (0., 0.);
+        let maximum = if lazer && !taiko { 305. } else { 300. };
+        let good = if taiko { 150. } else { 100. };
+        for e in results {
+            prefix.time = e.time;
+            prefix.grade = e.grade;
+            match e.combo {
+                1 => prefix.combo += 1,
+                -1 => prefix.combo = 0,
+                _ => (),
+            }
+            if e.counts {
+                points += [0., 50., good, 300., 200., maximum][usize::from(e.grade)] / maximum;
+                judged += 1.;
+                prefix.accuracy = Some(points / judged * 100.);
+            }
+            prefix.position = e.error.filter(|_| e.grade > 0).map(|error| {
+                // NM recordings have rate one. A release uses its raw offset,
+                // even though the grading window can be wider than the head.
+                successes += 1.;
+                let delta = error - mean;
+                mean += delta / successes;
+                variance += delta * (error - mean);
+                if successes >= 2. {
+                    prefix.ur = Some(10. * (variance / successes).max(0.).sqrt());
+                }
+                moving = 0.9 * moving + 0.1 * error;
+                prefix.mean = Some(position(moving));
+                position(error)
+            });
+            events.push(prefix);
+        }
+        Self(Arc::new(History {
+            first,
+            lazer,
+            events,
+            great: ((windows[1] + 0.5) / limit) as f32,
+            ok: ((windows[3] + 0.5) / limit) as f32,
+            ..History::default()
+        }))
+    }
+
+    pub(super) fn combo_at(&self, time: f64) -> u32 {
+        let n = self.0.events.partition_point(|e| e.time <= time);
+        self.0.events[..n].last().map_or(0, |e| e.combo)
+    }
+
     pub(super) fn results(&self) -> &[Option<HitResult>] {
         &self.0.results
     }
     pub(super) fn timings(&self) -> &[ViewerTiming] {
         &self.0.timings
     }
+    /// Tauri and native standard use the same health model. Recorded life
+    /// remains a fallback for modes without a complete judgement stream.
+    pub fn health(&self, time: f64) -> Option<f32> {
+        if self.0.auto {
+            return Some(1.);
+        }
+        Some(self.0.health.as_ref()?.at(time.min(self.0.last)) as f32)
+    }
+
+    fn standard_health(
+        map: &Beatmap,
+        review: &Review,
+        legacy: bool,
+    ) -> Option<osu_replay::HealthCurve> {
+        use osu_replay::HealthKind as Kind;
+        let mut events = Vec::with_capacity(review.events.len());
+        for e in &review.events {
+            let kind = match e.part {
+                Part::Spin => Kind::Spin,
+                Part::BonusSpin => Kind::Bonus,
+                _ if e.counts => Kind::Note,
+                Part::End => Kind::Tail,
+                Part::Tick if e.bonus != 30 => Kind::Tick,
+                Part::Tick | Part::Head => Kind::Edge,
+                Part::Object => Kind::Note,
+            };
+            let mut flags = 0;
+            if matches!(e.part, Part::Object | Part::Head | Part::End) {
+                let o = map.objects.get(e.index)?;
+                if e.part != Part::End && (e.index == 0 || o.combo) {
+                    flags |= 1;
+                }
+                if (e.part == Part::End || o.kind != "slider")
+                    && map.objects.get(e.index + 1).is_none_or(|n| n.combo)
+                {
+                    flags |= 2;
+                }
+            }
+            events.push((e.time, kind, e.result, flags));
+        }
+        let input = osu_replay::HealthInput::standard(map, legacy, events)?;
+        osu_replay::health_curve(&input).ok()
+    }
+
     fn new(map: &Beatmap, review: &Review, frames: &[Frame], version: u32, auto: bool) -> Self {
         let lazer = version >= LAZER;
         let curve = if lazer && !auto {
@@ -289,6 +406,12 @@ impl LiveHud {
             inputs.push(input);
         }
         Self(Arc::new(History {
+            health: if auto {
+                None
+            } else {
+                Self::standard_health(map, review, !lazer)
+            },
+            last: frames.last().map_or(0., |f| f.0),
             // Standard NM only. Stable grades a slider at the tail, lazer at
             // the head. A head burst during the slider uses its own clock.
             results: map
@@ -420,6 +543,10 @@ mod tests {
         ];
         let review = judgments::review(&map, &frames, 20240101, false).expect("review");
         let hud = LiveHud::new(&map, &review, &frames, 20240101, false);
+        let early_hp = hud.health(1020.).expect("standard health");
+        assert!((0.0..=1.0).contains(&early_hp));
+        assert_eq!(hud.health(1550.), hud.health(9000.));
+        assert_eq!(hud.health(1020.), Some(early_hp));
         let now = hud.frame(1549.);
         assert_eq!(now.score, "00000400");
         assert!(now.estimated);

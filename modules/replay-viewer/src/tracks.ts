@@ -375,7 +375,8 @@ function drumFace(
 // Use the replay clock so a seek, a pause and a live draw give the same
 // position. Vertical distances are relative to the 200-unit drum lane.
 // https://github.com/ppy/osu/blob/master/osu.Game.Rulesets.Taiko/Objects/Drawables/DrawableHit.cs
-export function drumReaction(age: number, hit: boolean, rate: number) {
+export function drumReaction(age: number, hit: boolean, rate: number, flyingNotes = true) {
+  if (hit && !flyingNotes) return;
   if (age < 0 || age >= (hit ? 800 : 100)) return;
   if (!hit) return { lift: 0, scale: 1, opacity: 1 - age / 100 };
   const phase = age / (300 * (rate > 0 ? rate : 1));
@@ -396,7 +397,7 @@ function drumReactions(s: Scene, lane: SkinArea) {
     if (event.drumIndex === undefined || !event.counts) continue;
     const object = map.objects[event.drumIndex];
     if (object?.kind !== 'circle') continue;
-    const motion = drumReaction(time - event.time, event.result > 0, replay.rate);
+    const motion = drumReaction(time - event.time, event.result > 0, replay.rate, s.flyingNotes);
     if (!motion) continue;
     const diameter = (motion.scale * lane.height * 0.475) / (object.sound & 4 ? 0.65 : 1);
     ctx.globalAlpha = motion.opacity;

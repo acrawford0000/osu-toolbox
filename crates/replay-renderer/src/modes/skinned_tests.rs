@@ -426,6 +426,29 @@ fn native_mania_feedback_uses_real_edges_per_player_and_resets_on_auto() {
 }
 
 #[test]
+fn taiko_strong_second_hand_is_spent_once() {
+    let mut chart =
+        crate::ReplayRenderer::new(chart(1, "256,192,1000,1,4\n256,192,1060,1,0")).expect("taiko");
+    let mut second_hit = |lazer, dt, keys| {
+        let frames = [
+            (0., 0., 0., 0),
+            (1000., 0., 0., 1),
+            (1000. + dt, 0., 0., keys),
+            (1300., 0., 0., 0),
+        ];
+        chart.set_recorded_input(0, &frames, lazer, None);
+        chart.modes.recordings[0].timings[1]
+            .head
+            .expect("resolved")
+            .hit
+    };
+    assert!(!second_hit(false, 15., 5));
+    assert!(second_hit(false, 30., 5));
+    assert!(!second_hit(true, 30., 5));
+    assert!(second_hit(true, 15., 4));
+}
+
+#[test]
 fn native_taiko_flight_follows_the_strike_and_expires_after_800_ms() {
     let mut chart = crate::ReplayRenderer::new(chart(1, "256,192,1000,1,0")).expect("taiko");
     let frames = [
@@ -438,7 +461,7 @@ fn native_taiko_flight_follows_the_strike_and_expires_after_800_ms() {
     let mut skin = Skin::default();
     insert(&mut skin, "taikohitcircle", 128, 128, 1);
     let art = ModeArt::new(&skin);
-    let draw = |time| {
+    let draw = |time, flying_notes| {
         let mut out = Vec::new();
         chart
             .modes
@@ -447,7 +470,10 @@ fn native_taiko_flight_follows_the_strike_and_expires_after_800_ms() {
                 time,
                 &frames,
                 (800, 480),
-                RenderOptions::default(),
+                RenderOptions {
+                    flying_notes,
+                    ..RenderOptions::default()
+                },
                 &art,
                 |p| {
                     out.push(p);
@@ -457,13 +483,15 @@ fn native_taiko_flight_follows_the_strike_and_expires_after_800_ms() {
             .expect("valid lane");
         out
     };
-    let start = draw(980.);
-    let apex = draw(1280.);
+    let start = draw(980., true);
+    let apex = draw(1280., true);
     let a = find(&skin, &start, "taikohitcircle");
     let b = find(&skin, &apex, "taikohitcircle");
     assert!(b.a.1 < a.a.1 && b.alpha < a.alpha && b.b.0 < a.b.0);
-    assert!(!draw(1780.).iter().any(|p| p.sprite == a.sprite));
-    assert_eq!(draw(980.), start);
+    assert!(!draw(1780., true).iter().any(|p| p.sprite == a.sprite));
+    assert_eq!(draw(980., true), start);
+    assert!(!draw(1280., false).iter().any(|p| p.sprite == a.sprite));
+    assert_eq!(draw(979., false), draw(979., true));
 }
 
 #[test]
@@ -523,4 +551,47 @@ fn standard_grade_uses_recorded_time_and_clamps_the_last_frame() {
     assert_eq!(strokes[0].tint, [156, 220, 130]);
     assert!(result_sprite("hit0-0") && result_sprite("hit300"));
     assert!(!result_sprite("hit-0") && !result_sprite("hit100-xyz"));
+}
+
+#[test]
+fn stable_hold_prefix_separates_body_ticks_release_and_timed_edges() {
+    let map = chart(3, "64,192,1000,128,0,1500:0:0:0:0:\n64,192,2000,1,0");
+    let mut view = crate::ReplayRenderer::new(map).expect("valid chart");
+    let frames = [
+        (0., 0., 0., 0),
+        (1000., 1., 0., 0),
+        (1100., 1., 0., 0),
+        (1300., 1., 0., 0),
+        (1510., 0., 0., 0),
+        (2210., 0., 0., 0),
+    ];
+    view.set_recorded_input(0, &frames, false, None);
+    let hud = view.mode_hud(0).expect("hold");
+    assert_eq!(hud.frame(999.).accuracy, "100.00%");
+    assert_eq!(hud.frame(1000.).combo, "0×");
+    assert_eq!(hud.frame(1300.).combo, "2×");
+    assert_eq!(hud.frame(1509.).ur, "—");
+    assert_eq!(hud.frame(1510.).combo, "3×");
+    assert_eq!(hud.frame(1510.).ur, "50.0");
+    assert_eq!(hud.frame(1510.).marks().len(), 2);
+    assert_eq!(hud.frame(2210.).accuracy, "50.00%");
+    assert_eq!(hud.frame(2210.).combo, "0×");
+    assert_eq!(hud.frame(1100.).combo, "1×");
+    assert!(view.mode_hud(1).is_none());
+}
+
+#[test]
+fn modern_mania_and_taiko_use_different_grade_weights() {
+    let mut piano = crate::ReplayRenderer::new(chart(3, "64,192,1000,1,0")).expect("chart");
+    piano.set_recorded_input(0, &[(0., 0., 0., 0), (1035., 1., 0., 0)], true, None);
+    assert_eq!(
+        piano.mode_hud(0).expect("mania").frame(1035.).accuracy,
+        "98.36%"
+    );
+    let mut drum = crate::ReplayRenderer::new(chart(1, "64,192,1000,1,0")).expect("chart");
+    drum.set_recorded_input(0, &[(0., 0., 0., 0), (1060., 0., 0., 1)], false, None);
+    assert_eq!(
+        drum.mode_hud(0).expect("taiko").frame(1060.).accuracy,
+        "50.00%"
+    );
 }

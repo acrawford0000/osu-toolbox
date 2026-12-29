@@ -1,4 +1,5 @@
 // Real Tauri origin, frontend, worker and CSP. No live osu! installation access.
+import { healthInput } from '../../modules/replay-viewer/src/health.ts';
 import { feedback } from './feedback.mjs';
 import { linkedWebViews } from '../grid-webview2.mjs';
 import { limited } from '../replay-parity.mjs';
@@ -49,6 +50,19 @@ function load(c) {
   });
   assert.equal(parsed.status, 0);
   const [map, recording] = JSON.parse(parsed.stdout);
+  // Preview windows only display supplied data. Exercise the same bounded
+  // health command through the existing offline replay checker.
+  if (process.argv.includes('--health') && recording.mode === 0) {
+    const input = healthInput(map, recording);
+    if (input) {
+      const result = spawnSync(resolve(REPLAY_CHECK), ['health'], {
+        input: JSON.stringify(input),
+        maxBuffer: 32 << 20,
+      });
+      assert.equal(result.status, 0);
+      recording.health = JSON.parse(result.stdout);
+    }
+  }
   const files = JSON.parse(
     bytes(c.skin, 72 << 20)
       .toString()
@@ -270,7 +284,7 @@ await linkedWebViews(
               time: sample + (fixed ? 0 : pass * 41),
               at: performance.timeOrigin + performance.now(),
               rate: 0,
-              end: 241000,
+              end: Math.max(sample, window.cells[0].play.replay.frames.at(-1)?.[0] ?? sample),
               quality: 1,
               dim: 1,
               cursorSize: 1,

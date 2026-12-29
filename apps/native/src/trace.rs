@@ -55,7 +55,10 @@ impl Trace {
                 .window()
                 .set_position(slint::PhysicalPosition::new(48, 32));
         }
-        if matched || (self.enabled && std::env::args_os().any(|a| a == "--snapshot-seek")) {
+        if matched
+            || (self.enabled
+                && std::env::args_os().any(|a| a == "--snapshot-seek" || a == "--full-grid"))
+        {
             let compact = !matched && std::env::args_os().any(|a| a == "--snapshot-windowed");
             let (w, h) = if compact { (1120, 700) } else { (1920, 1080) };
             window.window().set_size(slint::PhysicalSize::new(w, h));
@@ -212,6 +215,9 @@ impl Trace {
         }
         let mut started = false;
         let mut prepared = None;
+        let mut returning = capture && std::env::args_os().any(|a| a == "--return-seek");
+        let full_grid = grid && std::env::args_os().any(|a| a == "--full-grid");
+        let mut still_target = from;
         let start = Instant::now();
         let rows = self.rows.clone();
         timer.start(TimerMode::Repeated, Duration::from_millis(12), move || {
@@ -248,9 +254,9 @@ impl Trace {
             }
             // A key or focus change during setup must not turn a still into a
             // moving trace that can never reach the requested exact timestamp.
-            if !started && prepared.is_some() && (p.get_playing() || p.get_time() != from) {
+            if !started && prepared.is_some() && (p.get_playing() || p.get_time() != still_target) {
                 p.set_playing(false);
-                p.invoke_seek(from);
+                p.invoke_seek(still_target);
                 return;
             }
             if started && snapshot_metrics && p.get_time() >= from + 3000. {
@@ -310,7 +316,10 @@ impl Trace {
             if !started {
                 let Some(ready_since): Option<Instant> = prepared else {
                     p.set_linked(grid);
-                    p.invoke_seek(from);
+                    if returning {
+                        still_target = (from + 900.).min(p.get_duration() - 1.);
+                    }
+                    p.invoke_seek(still_target);
                     prepared = Some(Instant::now());
                     return;
                 };
@@ -320,15 +329,23 @@ impl Trace {
                     return;
                 }
                 if raster_still {
-                    if published.get() != Some((from, grid)) {
+                    if published.get() != Some((still_target, grid)) {
                         return;
                     }
                 } else if !rows.borrow().last().is_some_and(|r| {
-                    r.chart == from
+                    r.chart == still_target
                         && r.views == if grid { 5 } else { 1 }
                         && r.main != 0
                         && (!grid || r.grid != 0)
                 }) {
+                    return;
+                }
+                if returning {
+                    returning = false;
+                    eprintln!("Return seek {} to {}", still_target, from);
+                    still_target = from;
+                    p.invoke_seek(from);
+                    prepared = Some(Instant::now());
                     return;
                 }
                 if capture && ready_since.elapsed() < Duration::from_millis(600) {
@@ -338,6 +355,23 @@ impl Trace {
                     "Start frame ready after {} us",
                     ready_since.elapsed().as_micros()
                 );
+                if full_grid {
+                    let size = grid_window
+                        .borrow()
+                        .as_ref()
+                        .and_then(slint::Weak::upgrade)
+                        .map(|w| w.window().size());
+                    if size != Some(slint::PhysicalSize::new(1920, 1080)) {
+                        eprintln!("Unexpected full grid {size:?}");
+                        let _ = slint::quit_event_loop();
+                        return;
+                    }
+                    eprintln!(
+                        "Full grid 1920x1080 HUD={} GPU HUD={}",
+                        ui.global::<crate::bindings::ViewerOptions>().get_show_hud(),
+                        p.get_gpu_hud()
+                    );
+                }
                 if p.get_matched_surface() {
                     let linked = grid_window.borrow().as_ref().and_then(slint::Weak::upgrade);
                     let main = ui.window().size();

@@ -202,6 +202,7 @@
     const combined = comparison;
     const overrides = [...speeds];
     const cursorSize = grid.cursorSize,
+      flyingNotes = grid.flyingNotes,
       trails = grid.trails;
     const contexts = nodes.map((node) => node?.getContext('2d'));
     for (const [i, ctx] of contexts.entries()) {
@@ -246,6 +247,7 @@
           colors: [t.color, other?.color ?? t.color],
           time: time + t.shift,
           trails,
+          flyingNotes,
           maniaSpeed: overrides[i],
           showFlashlight: c.showFlashlight,
           showHidden: c.showHidden,

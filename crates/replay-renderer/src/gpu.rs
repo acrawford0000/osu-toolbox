@@ -382,24 +382,32 @@ mod tile_slots;
 #[cfg(not(target_arch = "wasm32"))]
 type SegmentStore = wgpu::Buffer;
 impl Atlas {
+    fn sprite_bindings(&self) -> [wgpu::BindGroupEntry<'_>; 2] {
+        [
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&self.view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(&self.sampler),
+            },
+        ]
+    }
+
     fn bind(
         &self,
         device: &wgpu::Device,
         pipeline: &wgpu::RenderPipeline,
         segments: &SegmentStore,
     ) -> wgpu::BindGroup {
+        let [texture, sampler] = self.sprite_bindings();
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Replay skin"),
             layout: &pipeline.get_bind_group_layout(0),
             entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&self.view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
+                texture,
+                sampler,
                 wgpu::BindGroupEntry {
                     binding: 2,
                     #[cfg(not(target_arch = "wasm32"))]
@@ -1269,6 +1277,7 @@ impl Pipelines {
         format: wgpu::TextureFormat,
         shader: &wgpu::ShaderModule,
         blend: wgpu::BlendState,
+        fragment: &str,
     ) -> wgpu::RenderPipeline {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Replay shapes"),
@@ -1291,7 +1300,7 @@ impl Pipelines {
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
                 module: shader,
-                entry_point: Some("fragment"),
+                entry_point: Some(fragment),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
@@ -1309,7 +1318,13 @@ impl Pipelines {
             label: Some("Replay shapes"),
             source: wgpu::ShaderSource::Wgsl(tile_cache::shader(device).into()),
         });
-        let pipeline = Self::pipeline(device, format, &shader, wgpu::BlendState::ALPHA_BLENDING);
+        let pipeline = Self::pipeline(
+            device,
+            format,
+            &shader,
+            wgpu::BlendState::ALPHA_BLENDING,
+            "fragment",
+        );
         Pipelines {
             render: pipeline,
             format,
@@ -1557,6 +1572,11 @@ impl GpuRenderer {
         self.batch.options = RenderOptions::new(cursor_size, trails, mania_speed);
     }
 
+    /// Set after options to suppress only successful taiko note flights.
+    pub fn set_flying_notes(&mut self, enabled: bool) {
+        self.batch.options.flying_notes = enabled;
+    }
+
     /// Apply the same standard playfield origin as the raster renderer.
     pub fn set_stable_field(&mut self, stable: bool) {
         self.batch.options.stable_field = stable;
@@ -1748,7 +1768,7 @@ impl GpuRenderer {
         upload_tracks(&self.queue, &self.segments, &mut self.batch.tracks);
         #[cfg(not(target_arch = "wasm32"))]
         if self.batch.glow.is_some() && self.glow.is_none() {
-            // Lighting uses the unmodified sprite shader with additive colour.
+            // Lighting emits premultiplied colour and peak-based coverage.
             // No slider cache bindings are needed for this run of sprites.
             let shader = self
                 .device
@@ -1766,14 +1786,18 @@ impl GpuRenderer {
                 self.pipelines.format,
                 &shader,
                 wgpu::BlendState {
-                    color: wgpu::BlendComponent {
-                        src_factor: wgpu::BlendFactor::SrcAlpha,
-                        ..add
-                    },
+                    color: add,
                     alpha: add,
                 },
+                "lighting",
             );
-            let binding = self.atlas.bind(&self.device, &pipeline, &self.segments);
+            // This entry point samples only the sprite atlas. Its inferred
+            // layout excludes the standard slider segment storage.
+            let binding = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Replay lighting"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &self.atlas.sprite_bindings(),
+            });
             self.glow = Some((pipeline, binding));
         }
         let instances = &self.batch.instances;
@@ -2409,6 +2433,38 @@ mod tests {
         let instance = wgpu::Instance::default();
         let adapter = runtime.block_on(instance.request_adapter(&Default::default()))?;
         let (device, queue) = runtime.block_on(adapter.request_device(&Default::default()))?;
+        // Exercise the dedicated lighting pipeline, whose bind group
+        // intentionally has no slider buffer.
+        let mut mania = ReplayRenderer::new(osu_replay::beatmap(
+            b"osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n0,500,4,2,1,50,1,0\n[HitObjects]\n64,192,1000,1,0\n64,192,1500,128,0,1800:0:0:0:0:\n"
+        )?).ok_or("test chart")?;
+        let keys = [
+            (0., 0., 0., 0),
+            (1025., 1., 0., 0),
+            (1070., 0., 0., 0),
+            (2000., 0., 0., 0),
+        ];
+        mania.set_recorded_input(0, &keys, false, None);
+        let mut lights = Skin::default();
+        for name in [
+            "mania-key1",
+            "lightingn",
+            "lightingl",
+            "mania-hit300",
+            "mania-hit300g",
+        ] {
+            lights
+                .images
+                .insert(name.to_owned(), solid(48, [0, 80, 180, 255]));
+        }
+        let mut stage = GpuRenderer::new(&device, &queue);
+        stage.set_skin(&lights);
+        stage.set_transparent(true);
+        stage
+            .draw(&mania, 1050., &keys, 800, 480)
+            .ok_or("mania hit")?;
+        assert!(stage.glow.is_some());
+
         let mut gpu = GpuRenderer::new(&device, &queue);
         let mut demo = ReplayRenderer::demo()?;
         // At 2050 ms use 1450 ms preempt so the next head has faded in fully.

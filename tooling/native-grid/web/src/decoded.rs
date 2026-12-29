@@ -257,11 +257,14 @@ impl Player {
         speed: i32,
         drum_pulse: bool,
         viewer_hidden: bool,
+        flying_notes: bool,
     ) {
         self.chart.set_viewer_hidden(viewer_hidden);
+        self.chart.set_flying_notes(flying_notes);
         self.chart.set_drum_pulse(drum_pulse);
         if let Some(g) = &mut self.gpu {
             g.renderer.set_options(cursor, trails, speed);
+            g.renderer.set_flying_notes(flying_notes);
             g.renderer.set_stable_field(self.stable);
         }
     }

@@ -21,6 +21,7 @@ type Engine = {
     speed: number,
     drumPulse: boolean,
     hidden: boolean,
+    flyingNotes: boolean,
   ): void;
   draw(time: number): void;
   free(): void;
@@ -392,7 +393,14 @@ export function sharedField(
       const { units, constant } = maniaScroll(v);
       slot.engine.viewer_scroll(units, !!constant);
     }
-    slot.engine.options(v.cursorSize, v.trails, v.maniaSpeed ?? 0, drumBackdrop?.() === 1, hidden);
+    slot.engine.options(
+      v.cursorSize,
+      v.trails,
+      v.maniaSpeed ?? 0,
+      drumBackdrop?.() === 1,
+      hidden,
+      v.flyingNotes !== false,
+    );
     slot.engine.draw(v.time);
     // Each successful draw presents a fresh surface. Transfer that image
     // once, before drawing the HUD, to avoid Chromium's canvas-source copy.

@@ -78,6 +78,8 @@ test('taiko strikes lift above the lane, settle and disappear at the same times 
   expect(drumReaction(610, true, 1)?.lift).toBeLessThan(1);
   expect(drumReaction(799, true, 1)?.opacity).toBeCloseTo(0, 2);
   expect(drumReaction(800, true, 1)).toBeUndefined();
+  expect(drumReaction(300, true, 1, false)).toBeUndefined();
+  expect(drumReaction(50, false, 1, false)).toEqual(drumReaction(50, false, 1));
   expect(drumReaction(50, false, 1)).toEqual({ lift: 0, scale: 1, opacity: 0.5 });
   expect(drumReaction(100, false, 1)).toBeUndefined();
   expect(drumReaction(0, true, 1)).toEqual(hit);

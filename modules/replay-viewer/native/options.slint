@@ -19,6 +19,7 @@ export global ViewerOptions {
     in-out property <float> dim: 0.55;
     in-out property <float> cursor-size: 1;
     in-out property <bool> trails: true;
+    in-out property <bool> flying-notes: true;
     in-out property <bool> show-keys: true;
     in-out property <bool> show-score: true;
     in-out property <bool> show-hud: true;
@@ -147,6 +148,10 @@ export component Options inherits Panel {
             Level {
                 label: "Background dim"; value <=> ViewerOptions.dim;
                 changed active => { if self.active { root.reveal(self.absolute-position.y, self.height); } }
+            }
+            if ViewerOptions.mode == 1: CheckBox {
+                text: "Flying notes"; checked <=> ViewerOptions.flying-notes;
+                changed has-focus => { if self.has-focus { root.reveal(self.absolute-position.y, self.height); } }
             }
             if ViewerOptions.mode < 0 || ViewerOptions.mode == 0 || ViewerOptions.mode == 2: VerticalLayout {
                 spacing: 6px;

@@ -264,3 +264,33 @@ selected samples and synchronous draws. Gaps and render time include host
 scheduling and the observation delay of at most two pending submissions.
 The Slint main and grid entries measure AfterRendering callbacks, before
 presentation. Timing runs use a single exclusive external GPU lease.
+
+## Matched Canvas frames and full HUD
+
+Run `validate-viewer.ps1` with `-Stepmania -Health` and the two extra
+mania fixtures. Keep the web and Slint manifests in sync, including
+individual replay times. Use `slint-mode-skins.ps1 -CheckFlyingNotes`
+with the same feedback directory to sample flights both ways. Return
+samples seek forward and then revisit the captured time. The normal
+capture pass stays separate from timing. With the five local fixture
+aliases and default 1150 × 733 Slint test window, run
+
+```powershell
+node tooling/native-grid/compare-stages.mjs $web $modes $standard $newReport
+```
+
+The script aligns the playfields at 960 × 540 and checks sample times
+and web grades. It compares each host to Canvas, including the fallback
+background. Active pixels have a channel above 64 in either image.
+The large-error count uses a maximum channel difference above 32.
+Inspect mismatches directly. A low mean can hide a missing digit.
+
+In `slint-viewer.ps1` use `-GridOnly -Pump -FullGrid -GpuHud` for the
+1920 × 1080 grid with the five replay HUDs. Add `-Stream` for a producer
+on its own thread. Use `-StreamDepth 1` to bound it to one pending set,
+or use the default of two. `-Mailbox` requests the freshest complete
+image on supported surfaces. Check actual present modes in the CSV.
+`TOOLBOX_TRACE_SURFACES=1` logs each surface width and microseconds for
+acquisition, setup, painting, flush and presentation. Use it only for
+diagnostics. The producer excludes player cards, backdrop, controls and
+F9. Verify them with a separate `-SnapshotPerformance` run.

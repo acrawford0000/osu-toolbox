@@ -31,6 +31,9 @@ fn composite_alpha_mode(
 // Toolbox desktop extension. A request affects the replay UI thread only.
 // Each surface chooses from its own capabilities before acquiring a frame.
 thread_local! {
+    pub(super) static PREMULTIPLIED_IMPORTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static MAILBOX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static OBSERVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static UNCAPPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static ACTIVE: std::cell::Cell<wgpu::PresentMode> =
         const { std::cell::Cell::new(wgpu::PresentMode::Fifo) };
@@ -51,6 +54,23 @@ pub fn offscreen_batch() -> std::sync::MutexGuard<'static, ()> {
     exclusive_surface_access()
 }
 
+/// Set the alpha convention for textures imported by the current UI thread.
+/// The default is straight alpha. Set before importing the first image.
+pub fn premultiplied_imports(enabled: bool) {
+    PREMULTIPLIED_IMPORTS.set(enabled);
+}
+
+/// Only enable when all the replay callbacks observe (and never draw into) the target.
+pub fn observe_only(enabled: bool) {
+    OBSERVE.set(enabled);
+}
+
+/// Ask the presentation engine to keep the most recent pending frame for
+/// the next refresh. Unsupported surfaces stay in FIFO.
+pub fn request_mailbox(enabled: bool) {
+    MAILBOX.set(enabled);
+}
+
 /// Request non-blocking presentation at the next surface acquisition.
 pub fn request_uncapped(enabled: bool) {
     UNCAPPED.set(enabled);
@@ -62,6 +82,7 @@ pub fn current_present_mode() -> wgpu::PresentMode {
 }
 
 pub struct WGPUBackend {
+    mailbox_supported: std::cell::Cell<bool>,
     fast_mode: std::cell::Cell<Option<wgpu::PresentMode>>,
     instance: RefCell<Option<wgpu::Instance>>,
     device: RefCell<Option<wgpu::Device>>,
@@ -219,6 +240,7 @@ impl WGPUBackend {
 }
 
 impl GraphicsBackend for WGPUBackend {
+    fn observational_notifier(&self) -> bool { OBSERVE.get() }
     type Renderer = femtovg::renderer::WGPURenderer;
     type WindowSurface = WGPUWindowSurface;
     const NAME: &'static str = "WGPU";
@@ -228,6 +250,7 @@ impl GraphicsBackend for WGPUBackend {
             instance: Default::default(),
             device: Default::default(),
             queue: Default::default(),
+            mailbox_supported: Default::default(),
             fast_mode: Default::default(),
             surface_config: Default::default(),
             surface: Default::default(),
@@ -271,6 +294,8 @@ impl GraphicsBackend for WGPUBackend {
         }
         let desired = if UNCAPPED.get() {
             self.fast_mode.get().unwrap_or(wgpu::PresentMode::Fifo)
+        } else if MAILBOX.get() && self.mailbox_supported.get() {
+            wgpu::PresentMode::Mailbox
         } else {
             wgpu::PresentMode::Fifo
         };
@@ -482,6 +507,9 @@ impl FemtoVGRenderer<WGPUBackend> {
             surface.get_default_config(&adapter, size.width, size.height).unwrap();
 
         let swapchain_capabilities = surface.get_capabilities(&adapter);
+        self.graphics_backend.mailbox_supported.set(
+            swapchain_capabilities.present_modes.contains(&wgpu::PresentMode::Mailbox),
+        );
         self.graphics_backend.fast_mode.set(
             [wgpu::PresentMode::Immediate, wgpu::PresentMode::Mailbox]
                 .into_iter()

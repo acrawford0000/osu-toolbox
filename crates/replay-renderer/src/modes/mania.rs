@@ -48,6 +48,7 @@ pub(super) struct Stage {
     flashes: [Clip; 2],
     grades: [Clip; 6],
     score: f32,
+    combo: Option<f32>,
 }
 
 fn number(input: &str) -> Option<f32> {
@@ -231,6 +232,7 @@ impl Stage {
             grades: ["hit0", "hit50", "hit100", "hit300", "hit200", "hit300g"]
                 .map(|k| clip(k, &format!("mania-{k}"))),
             score: pos("scoreposition", if legacy { 300. } else { 160. }),
+            combo: legacy.then(|| pos("comboposition", 111.)),
         })
     }
 
@@ -540,6 +542,48 @@ impl Stage {
                 )?;
             }
             s.additive = false;
+            // Legacy skins can use pictograms for combo digits. This layer is
+            // independent of hit300/300g, and disappears on a combo reset.
+            if let Some(y) = self.combo
+                && let Some(hud) = &s.reactions.mode_hud
+            {
+                let mut count = hud.combo_at(s.time);
+                let mut digits = [None; 10];
+                let mut width = 0.;
+                let mut height = 0_f32;
+                for slot in &mut digits {
+                    if count == 0 {
+                        break;
+                    }
+                    let Some(image) = s.art.combo_digits[(count % 10) as usize] else {
+                        break;
+                    };
+                    *slot = Some(image);
+                    width += if width == 0. {
+                        image.w
+                    } else {
+                        (image.w - s.art.combo_overlap).max(1.)
+                    };
+                    height = height.max(image.h);
+                    count /= 10;
+                }
+                if count == 0 {
+                    let mut x = mid - width * sx * TEXTURE * 0.5;
+                    for &img in digits.iter().rev().flatten() {
+                        s.sprite(
+                            img,
+                            (
+                                x + img.w * sx * TEXTURE * 0.5,
+                                flip(y * u) + (height - img.h) * u * TEXTURE * 0.5,
+                            ),
+                            (img.w * sx * TEXTURE, img.h * u * TEXTURE),
+                            PLAIN,
+                            255,
+                        )?;
+                        x += (img.w - s.art.combo_overlap).max(1.) * sx * TEXTURE;
+                    }
+                }
+            }
             let grades = &s.reactions.grades;
             let count = grades.partition_point(|e| e.0 <= s.time);
             if let Some(&(at, _, result)) = grades[..count].last()

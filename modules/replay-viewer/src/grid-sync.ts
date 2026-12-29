@@ -42,6 +42,7 @@ export type GridClock = {
   dim: number;
   cursorSize: number;
   trails: boolean;
+  flyingNotes?: boolean;
   showHidden: boolean;
   showFlashlight: boolean;
   unlimited?: boolean;
@@ -79,6 +80,7 @@ export function sendGrid(links: Linked, slot: GridSlot, now: number, force: bool
     dim: p.dim,
     cursorSize: p.cursorSize,
     trails: p.trails,
+    flyingNotes: p.flyingNotes,
     showHidden: p.showHidden,
     showFlashlight: p.showFlashlight,
     acceleration: p.acceleration,
