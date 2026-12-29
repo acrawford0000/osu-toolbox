@@ -86,17 +86,24 @@ fn roster_keeps_signed_offsets_separate_from_nm_frame_times_and_clears_replaced_
 fn watch_auto_clears_and_restores_the_recording_and_its_judgements() {
     let dir = tempfile::tempdir().expect("temporary directory");
     let mut session = None;
-    load_fixture(&mut session, sample_map(&dir), &[]).expect("load practice chart");
-    // Hold cursor input identical, so differences near the first miss
+    // The decoder's stable fixture lasts only a few milliseconds. Put
+    // the first circle under its key press at zero on the replay clock.
+    let chart = std::str::from_utf8(MAP)
+        .expect("practice map")
+        .replace("115,124,1000,", "12,32,0,");
+    let map = dir.path().join("early.osu");
+    fs::write(&map, &chart).expect("write early circle");
+    load_fixture(&mut session, map, &[]).expect("load practice chart");
+    // Hold cursor input identical, so differences near the first strike
     // reflect the renderer's installed track, independent of Details.
     let pixels = |s: &mut Option<Session>| {
         let mut image = vec![0; 320 * 180 * 4];
         let view = &mut s.as_mut().expect("chart").renderer;
-        assert!(view.render_into(1080., &[], Strategy::Cached, 320, 180, &mut image));
+        assert!(view.render_into(65., &[], Strategy::Cached, 320, 180, &mut image));
         md5::compute(image)
     };
     let original_auto = pixels(&mut session);
-    let bytes = fs::read(recording(&dir, 0, 0, MAP)).expect("read synthetic play");
+    let bytes = fs::read(recording(&dir, 0, 0, chart.as_bytes())).expect("read synthetic play");
     open_recording(&mut session, &bytes).expect("open recording");
     let recorded = session.as_ref().expect("loaded");
     let frames = recorded.frames.clone();
