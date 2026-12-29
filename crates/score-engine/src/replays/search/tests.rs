@@ -111,6 +111,58 @@ fn player_search_latency() {
 }
 
 #[test]
+fn filtered_history_continues_after_a_fully_rejected_candidate_batch() {
+    let fixture = Fixture::new();
+    let folder = fixture.install("stable").join("Data/r");
+    fs::create_dir_all(&folder).unwrap();
+    for index in 0..=CANDIDATES {
+        let mut play = score("stable");
+        play.id = format!("stable:{index}");
+        play.map_hash = format!("{index:032x}");
+        play.raw_score = index as u32;
+        fixture.add(&play);
+        fs::write(
+            folder.join(stable_filename(&play).unwrap()),
+            replay_bytes(&play, 20_170_101),
+        )
+        .unwrap();
+    }
+    let read = |offset| {
+        fixture
+            .profile
+            .search_scoped_replays(
+                "",
+                None,
+                None,
+                ReplayScope {
+                    order: ReplayOrder {
+                        by: ReplaySort::Score,
+                        ascending: false,
+                    },
+                    accepts: Some(&|row| row.raw_score == 0),
+                    ..Default::default()
+                },
+                Some("history"),
+                offset,
+            )
+            .unwrap()
+    };
+    let first = read(0);
+    assert!(first.rows.is_empty());
+    let mut next = first.next.unwrap();
+    assert!(next > 0 && next <= CANDIDATES);
+    let mut page = read(next);
+    while let Some(cursor) = page.next {
+        assert!(page.rows.is_empty());
+        assert!(cursor > next);
+        next = cursor;
+        page = read(cursor);
+    }
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.rows[0].raw_score, 0);
+}
+
+#[test]
 fn recording_order_merges_exports_and_history_before_paging_and_revalidates() {
     let fixture = Fixture::new();
     let stable = fixture.install("stable");
@@ -204,7 +256,26 @@ fn recording_order_merges_exports_and_history_before_paging_and_revalidates() {
             }
         }
     }
+    // The sole matching play is beyond an unfiltered first page. Verify
+    // history and its export use the same rating and the cached order is reusable.
     let before = read(ReplaySort::Pp, false, 0);
+    let scope = ReplayScope {
+        order: ReplayOrder {
+            by: ReplaySort::Pp,
+            ascending: false,
+        },
+        accepts: Some(&|row| row.stars == Some(1.) && row.pp == Some(0.)),
+        ..Default::default()
+    };
+    let filtered = fixture
+        .profile
+        .search_scoped_replays("", None, None, scope, None, 0)
+        .unwrap();
+    assert_eq!(filtered.rows.len(), 2);
+    assert!(filtered.rows.iter().all(|r| r.misses == 0));
+    assert!(filtered.rows[0].filename.is_none() && filtered.rows[1].filename.is_some());
+    assert!(filtered.next.is_none());
+    assert_eq!(read(ReplaySort::Pp, false, 0).rows.len(), PAGE);
     fixture
         .db
         .execute(

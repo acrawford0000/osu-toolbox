@@ -1,6 +1,8 @@
+import { SearchField } from "../../../packages/ui/native/search-field.slint";
+import { ReplayFilters } from "../../../packages/ui/native/play-filters.slint";
 import { MetricsOverlay } from "../../../packages/ui/native/metrics.slint";
 import { MediaRow } from "../../../packages/ui/native/media-row.slint";
-import { ComboBox, ScrollView, ListView, LineEdit } from "std-widgets.slint";
+import { ComboBox, ScrollView, ListView } from "std-widgets.slint";
 import { Bookmarks, BookmarkEditor } from "bookmarks.slint";
 import { Timeline, TimelineState } from "timeline.slint";
 import { ViewerOptions } from "options.slint";
@@ -9,10 +11,19 @@ import { Slider } from "../../../packages/ui/native/adjustments.slint";
 import { Palette, Action, Heading, Panel, Note, Copy } from "../../../packages/ui/native/controls.slint";
 
 export global Player {
+    in-out property <[string]> limits: ["","","","","","","","","","",""];
+    in-out property <int> matching;
+    in-out property <int> result;
+    in-out property <bool> editing-filters;
+    callback validate-filters([string],int) -> string;
+    out property <bool> constrained: result != 0 || mode != 0 || order != 0 || limits[0] != "" || limits[1] != "" || limits[2] != "" || limits[3] != "" || limits[4] != "" || limits[5] != "" || limits[6] != "" || limits[7] != "" || limits[8] != "" || limits[9] != "" || limits[10] != "";
+
     in-out property <bool> library-visible;
     in-out property <bool> library-busy;
     in-out property <bool> library-next;
     in-out property <bool> library-prev;
+    in-out property <int> mode;
+    in-out property <int> order;
     in-out property <int> library-kind;
     in-out property <int> library-slot;
     in-out property <[int]> library-offsets;
@@ -22,6 +33,7 @@ export global Player {
     in-out property <[string]> library-rows;
     callback library(int, int);
     public function browse(kind: int) {
+        editing-filters = false;
         library-visible = true;
         library-kind = kind;
         library-slot = 0;
@@ -451,14 +463,22 @@ component LibraryPicker inherits FocusScope {
         reject
     }
     key-pressed(e) => {
-        if e.text == "/" && !search.has-focus && !e.modifiers.control && !e.modifiers.alt {
-            search.focus();
-            search.select-all();
-            return accept;
-        }
+        if !Player.editing-filters && search.shortcut(e) { return accept; }
         reject
     }
+    if Player.editing-filters: ReplayFilters {
+        width: 100%; height: 100%;
+        limits <=> Player.limits; matching <=> Player.matching;
+        result <=> Player.result; mode <=> Player.mode; order <=> Player.order;
+        picker: true;
+        validate(fields, match-mode) => { Player.validate-filters(fields, match-mode) }
+        done(apply) => {
+            Player.editing-filters = false;
+            if apply { root.request(0); } else { filters.focus(); }
+        }
+    }
     VerticalLayout {
+        visible: !Player.editing-filters;
         spacing: root.narrow ? 6px : 10px;
         HorizontalLayout {
             spacing: 6px;
@@ -483,17 +503,18 @@ component LibraryPicker inherits FocusScope {
         }
         HorizontalLayout {
             spacing: 8px;
-            search := LineEdit {
+            search := SearchField {
                 horizontal-stretch: 1; min-width: 0px;
                 placeholder-text: ["Search by player, song or difficulty", "Search by song, artist or mapper", "Search installed skins"][Player.library-kind];
-                accessible-label: root.title;
+                label: root.title;
                 text <=> Player.library-query;
                 edited => { root.request(0); }
                 accepted => { root.request(0); }
             }
-            if Player.library-query != "" && Player.library-rows.length == 0 && !Player.library-busy: Action {
-                label: "Reset search";
-                clicked => { Player.library-query = ""; root.request(0); }
+            filters := Action {
+                visible: Player.library-kind == 0; width: self.visible ? 78px : 0px; label: Player.constrained ? "Filters •" : "Filters"; primary: Player.constrained;
+                enabled: !Player.library-busy;
+                clicked => { Player.editing-filters = true; }
             }
             Action { label: "Refresh"; enabled: !Player.library-busy; clicked => { root.request(-2); } }
         }

@@ -54,6 +54,8 @@ Each independent grid tile uses a dedicated rendering worker when available. The
 
 ## Finding recordings
 
+In Slint, press `/` to focus the library search. Under **Replays**, choose **Filters** for the mode, sort order and [play filters shared with Replay Manager](replay-manager.md#native-search-and-results). The results show the verified star rating after mods and calculated PP. A dash means unavailable. The library checks a limited number of recordings per page. If a batch has no matches and **Next** is available, continue to check more recordings. Beatmap and skin searches ignore the replay filters.
+
 The player picker groups casing and accounts before filtering and paging. It also reads local **Score Explorer → Player names** links from the same host profile. These display groups preserve original replay metadata and do not combine an export with its score-history entry. Separate installations of standalone apps can have their own web storage.
 
 **Score history** opens recordings retained by the game without requiring a manual export. **Exported files** can include the same play. Both views show raw score, accuracy, judgements and maximum combo when available. PP and stars come from the imported play under the current calculator. Search never runs a PP batch. A zero is a result. **Unavailable** means the data is missing or the calculation no longer matches.

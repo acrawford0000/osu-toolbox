@@ -45,7 +45,7 @@ fn read_recording(path: &Path) -> Option<Recording> {
     }
     let file = path.file_name()?.to_string_lossy().into_owned();
     let mode = i32::from(u8::from(h.mode)) + 1;
-    let lazer = parts.lazer.is_some() || h.version >= 30_000_001;
+    let lazer = parts.lazer.is_some() || h.version >= 30_000_000;
     let accuracy = if lazer {
         None
     } else {
@@ -81,11 +81,17 @@ fn read_recording(path: &Path) -> Option<Recording> {
         title: String::new(),
         artist: String::new(),
         difficulty: String::new(),
-        mods: if h.mods == 0 {
-            String::new()
+        mods: if lazer {
+            "Unknown".into()
         } else {
-            format!("Mods {}", h.mods)
+            crate::play_filters::legacy_mods(h.mods)
         },
+        stars: None,
+        pp: None,
+        misses: h.hits.misses,
+        n100: h.hits.n100,
+        n50: h.hits.n50,
+        n_katu: h.hits.n_katu,
         name: h.player.unwrap_or_default().to_owned(),
         available: None,
         file,
@@ -135,6 +141,7 @@ fn render(s: &State<'_>, c: &Catalog) {
                 .map_or_else(|| "—".into(), |v| format!("{v:.2}%").into()),
             combo: format!("{}×", r.combo).into(),
             favorite: c.lists.favorites.contains(&r.key),
+            rating: crate::play_filters::rating(r.stars, r.pp).into(),
             badge: badge.into(),
         }
     })));
@@ -189,6 +196,9 @@ fn filter(s: &State<'_>, c: &mut Catalog) {
             .get((s.get_installation() as usize).wrapping_sub(1))
             .cloned(),
     };
+    c.advanced.filters =
+        crate::play_filters::Filters::read(s.get_limits(), s.get_matching()).unwrap_or_default();
+    c.advanced.result = s.get_result();
     c.filter(&s.get_query(), s.get_mode(), s.get_order());
 }
 
@@ -736,6 +746,8 @@ fn watch(ui: &Toolbox, location: Location, key: String, library: Option<Arc<Libr
 }
 
 pub(crate) fn connect(ui: &Toolbox) {
+    ui.global::<State>()
+        .on_validate_filters(crate::play_filters::validate);
     ui.global::<State>().on_artwork(crate::artwork::loader(
         ui,
         (512, 288),

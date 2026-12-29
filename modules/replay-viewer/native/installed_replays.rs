@@ -1,5 +1,6 @@
 //! Local Replay Viewer worker. The shared engine owns discovery, paths and verification.
-use score_engine::{Profile, ReplayAttempt, ReplayScope};
+use crate::play_filters::ReplaySearch;
+use score_engine::{Profile, ReplayAttempt, ReplayOrder, ReplayScope, ReplaySort};
 use std::{
     path::Path,
     sync::{
@@ -86,6 +87,7 @@ impl Replays {
     pub fn search(
         &self,
         query: &str,
+        search: &ReplaySearch,
         offset: usize,
         stop: &AtomicBool,
     ) -> Result<Page, &'static str> {
@@ -94,12 +96,35 @@ impl Replays {
         if query.len() > 256 {
             return Err("Shorten the replay search to 256 bytes.");
         }
+        let accepts = |row: &ReplayAttempt| search.matches(row);
+        let mode = u8::try_from(search.mode - 1).ok();
+        let order = ReplayOrder {
+            by: match search.order {
+                2 => ReplaySort::Accuracy,
+                3 => ReplaySort::Combo,
+                4 | 5 => ReplaySort::Stars,
+                6 => ReplaySort::Pp,
+                _ => ReplaySort::Date,
+            },
+            ascending: matches!(search.order, 1 | 5),
+        };
         let read = || {
             if stop.load(Ordering::Relaxed) {
                 return Err(CANCELLED);
             }
             self.profile
-                .search_scoped_replays(query, None, None, ReplayScope::default(), None, offset)
+                .search_scoped_replays(
+                    query,
+                    None,
+                    mode,
+                    ReplayScope {
+                        order,
+                        accepts: Some(&accepts),
+                        ..Default::default()
+                    },
+                    None,
+                    offset,
+                )
                 .map_err(|_| STORAGE)
         };
         let started = Instant::now();
@@ -167,6 +192,7 @@ impl Replays {
 
 fn label(play: &ReplayAttempt) -> String {
     [
+        &crate::play_filters::rating(play.stars, play.pp),
         play.player.as_str(),
         &play.artist,
         &play.title,
@@ -230,7 +256,7 @@ mod tests {
         drop(profile);
 
         let library = Replays::open(&shared)?;
-        let page = library.search("ABC", 0, &AtomicBool::new(false))?;
+        let page = library.search("ABC", &Default::default(), 0, &AtomicBool::new(false))?;
         assert_eq!(page.rows.len(), 1);
         let (id, label) = &page.rows[0];
         assert!(label.contains("ABC") && label.contains("stable"));
@@ -256,11 +282,11 @@ mod tests {
 
         let library = Replays::open(&shared)?;
         let stop = AtomicBool::new(false);
-        let page = library.search("sample", 0, &stop)?;
+        let page = library.search("sample", &Default::default(), 0, &stop)?;
         assert_eq!(page.rows.len(), 1);
         let id = page.rows[0].0;
         assert_eq!(library.load(id)?, bytes);
-        let current = library.search("ABC", 0, &stop)?;
+        let current = library.search("ABC", &Default::default(), 0, &stop)?;
         assert_eq!(current.rows.len(), 1);
         assert!(library.load(id).is_err());
         assert!(library.load(usize::MAX).is_err());
@@ -269,7 +295,7 @@ mod tests {
         assert!(!Profile::history_status(&shared, &[])?.ready);
         stop.store(true, Ordering::Relaxed);
         assert!(Replays::scan(&stop).is_err());
-        assert!(library.search("", 0, &stop).is_err());
+        assert!(library.search("", &Default::default(), 0, &stop).is_err());
         Ok(())
     }
 }

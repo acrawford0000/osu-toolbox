@@ -126,6 +126,7 @@ impl Library {
         &mut self,
         kind: i32,
         q: &str,
+        search: &crate::play_filters::ReplaySearch,
         op: i32,
         stop: &AtomicBool,
         refresh: &score_engine::BeatmapRefresh,
@@ -162,7 +163,7 @@ impl Library {
                     .replays
                     .as_ref()
                     .ok_or("Replay library unavailable.")?
-                    .search(q, offset, stop)?;
+                    .search(q, search, offset, stop)?;
                 self.indexing = page.indexing;
                 self.next = page.next;
                 if page.indexing {
@@ -206,6 +207,10 @@ impl Library {
         };
         let status = if rows.is_empty() && self.next.is_some() {
             "No playable recordings on this page. Try Next.".to_owned()
+        } else if kind == 0 && rows.is_empty() {
+            format!("No matches. Try another search or reset filters.{note}")
+        } else if kind == 0 {
+            format!("{} on this page{note}", rows.len())
         } else if rows.is_empty() {
             format!("No matches. Check Game folders in Settings or try another search.{note}")
         } else {
@@ -263,8 +268,13 @@ impl Library {
 }
 
 enum Job {
-    Search(i32, String, i32),
-    Revisit(i32, String, Vec<usize>),
+    Search(i32, String, i32, Box<crate::play_filters::ReplaySearch>),
+    Revisit(
+        i32,
+        String,
+        Vec<usize>,
+        Box<crate::play_filters::ReplaySearch>,
+    ),
     Open(usize, usize),
     Close,
 }
@@ -300,17 +310,19 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
                     lib = Library::default();
                     continue;
                 }
-                Job::Search(kind, q, op) => lib.search(kind, q.trim(), op, &stop, &refresh).map(Ok),
-                Job::Revisit(kind, q, offsets) => {
+                Job::Search(kind, q, op, search) => lib
+                    .search(kind, q.trim(), &search, op, &stop, &refresh)
+                    .map(Ok),
+                Job::Revisit(kind, q, offsets, search) => {
                     // Opening a closed recording library must establish its current
                     // revision before revalidating an offset. Do not replay a selection.
-                    lib.search(kind, q.trim(), 0, &stop, &refresh)
+                    lib.search(kind, q.trim(), &search, 0, &stop, &refresh)
                         .and_then(|first| {
                             if offsets.is_empty() {
                                 return Ok(first);
                             }
                             lib.pages = offsets;
-                            lib.search(kind, q.trim(), 4, &stop, &refresh)
+                            lib.search(kind, q.trim(), &search, 4, &stop, &refresh)
                         })
                         .map(Ok)
                 }
@@ -363,6 +375,8 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
         }
     });
     let weak = ui.as_weak();
+    ui.global::<Player>()
+        .on_validate_filters(crate::play_filters::validate);
     ui.global::<Player>().on_library(move |op, index| {
         let stop = Arc::new(AtomicBool::new(false));
         let refresh = Arc::new(score_engine::BeatmapRefresh::default());
@@ -392,6 +406,13 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
                     p.set_library_status("Use a shorter search.".into());
                     return;
                 }
+                let search = Box::new(crate::play_filters::ReplaySearch {
+                    filters: crate::play_filters::Filters::read(p.get_limits(), p.get_matching())
+                        .unwrap_or_default(),
+                    mode: p.get_mode(),
+                    order: p.get_order(),
+                    result: p.get_result(),
+                });
                 if op == 4 {
                     Job::Revisit(
                         p.get_library_kind(),
@@ -401,9 +422,10 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
                             .take(64)
                             .filter_map(|i| usize::try_from(i).ok())
                             .collect(),
+                        search,
                     )
                 } else {
-                    Job::Search(p.get_library_kind(), query.to_string(), op)
+                    Job::Search(p.get_library_kind(), query.to_string(), op, search)
                 }
             }
         };

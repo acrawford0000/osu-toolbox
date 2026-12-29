@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod atlas;
+mod difficulty;
 mod export;
 pub(crate) mod history;
 mod map;
@@ -97,25 +98,7 @@ impl Play {
         if !self.mods_display.is_empty() {
             return self.mods_display.clone();
         }
-        if self.mods == 0 {
-            return "NM".into();
-        }
-        let mut bits = self.mods;
-        if bits & 512 != 0 {
-            bits &= !64;
-        }
-        if bits & 16384 != 0 {
-            bits &= !32;
-        }
-        [
-            "NF", "EZ", "TD", "HD", "HR", "SD", "DT", "RX", "HT", "NC", "FL", "AT", "SO", "AP",
-            "PF", "4K", "5K", "6K", "7K", "8K", "FI", "RD", "CN", "TP", "9K", "CO", "1K", "3K",
-            "2K", "V2", "MR", "??",
-        ]
-        .into_iter()
-        .enumerate()
-        .filter_map(|(i, name)| (bits & (1 << i) != 0).then_some(name))
-        .collect()
+        crate::play_filters::legacy_mods(self.mods)
     }
 
     fn mode(&self) -> &'static str {
@@ -276,35 +259,122 @@ impl Play {
                 m.ar, m.cs, m.od, m.hp
             )
         });
+        let stats = difficulty::played(self);
+        let attr =
+            |i: usize| stats.map_or_else(|| "—".to_owned(), |values| format!("{:.1}", values[i]));
+        let raw = self.raw_score.to_string();
+        let score = raw
+            .as_bytes()
+            .rchunks(3)
+            .rev()
+            .map(String::from_utf8_lossy)
+            .collect::<Vec<_>>()
+            .join(",");
+        let counts = match self.mode {
+            1 => format!("300: {}, 150: {}", self.n300, self.n100),
+            2 => format!(
+                "fruits: {}, droplets: {}, tiny droplets: {}, tiny droplet misses: {}",
+                self.n300, self.n100, self.n50, self.n_katu
+            ),
+            3 => format!(
+                "MAX: {}, 300: {}, 200: {}, 100: {}, 50: {}",
+                self.n_geki, self.n300, self.n_katu, self.n100, self.n50
+            ),
+            _ => format!("300: {}, 100: {}, 50: {}", self.n300, self.n100, self.n50),
+        };
+        let hits = format!("{counts}, misses: {}", self.misses);
         ScoreExplorerRow {
+            revision: self.map_hash.as_str().into(),
+            mapper: self.mapper.as_str().into(),
+            status: self.status.as_str().into(),
+            detail_player: format!(
+                "{} · {} · {}",
+                self.player,
+                ["osu!standard", "osu!taiko", "osu!catch", "osu!mania"][self.mode],
+                self.clients()
+            )
+            .into(),
+            time: format!("{} UTC", &self.date[11..19]).into(),
+            raw: format!(
+                "{} · {} gameplay · {score} score",
+                self.mods(),
+                if self.gameplay_lazer {
+                    "lazer"
+                } else {
+                    "stable"
+                }
+            )
+            .into(),
+            hits: hits.as_str().into(),
+            points: self
+                .pp
+                .map_or_else(|| "—".into(), |v| format!("{v:.1}").into()),
+            achieved: format!("{}×", self.combo).into(),
+            maximum: self
+                .max_combo
+                .map_or_else(Default::default, |v| format!("{v}× max").into()),
+            cs: attr(0).into(),
+            ar: attr(1).into(),
+            od: attr(2).into(),
+            hp: attr(3).into(),
             play_id: self.id.as_str().into(),
             pinned: false,
             difference: "".into(),
-            gain: self.gain().map_or_else(String::new, |gain| format!("{gain:+.1}")).into(),
-            played: chrono::NaiveDate::parse_from_str(self.date.get(..10).unwrap_or_default(),"%Y-%m-%d").map(|d|d.format("%-d %b %Y").to_string()).unwrap_or_default().into(),
-            replay: if self.preview {"No replay"} else if self.replay_hash.as_ref().is_some_and(|v| !v.is_empty()) {"Unverified"} else {"Not checked"}.into(),
+            gain: self
+                .gain()
+                .map_or_else(String::new, |gain| format!("{gain:+.1}"))
+                .into(),
+            played: chrono::NaiveDate::parse_from_str(
+                self.date.get(..10).unwrap_or_default(),
+                "%Y-%m-%d",
+            )
+            .map(|d| d.format("%-d %b %Y").to_string())
+            .unwrap_or_default()
+            .into(),
+            replay: if self.preview {
+                "No replay"
+            } else if self.replay_hash.as_ref().is_some_and(|v| !v.is_empty()) {
+                "Unverified"
+            } else {
+                "Not checked"
+            }
+            .into(),
             cover: if self.preview {
-                match i32::from_str_radix(&self.map_hash,16).unwrap_or_default(){
-                    i @ 1..=8 => i-1,
-                    i @ 10..=74 => (i-10+3)%8,
-                    _=>-1,
+                match i32::from_str_radix(&self.map_hash, 16).unwrap_or_default() {
+                    i @ 1..=8 => i - 1,
+                    i @ 10..=74 => (i - 10 + 3) % 8,
+                    _ => -1,
                 }
-            } else {-1},
+            } else {
+                -1
+            },
             song: self.title.as_str().into(),
             artist: self.artist.as_str().into(),
             difficulty: self.difficulty.as_str().into(),
             mods: self.mods().into(),
-            rating: self.stars.map_or_else(||"—".to_owned(),|v|format!("{v:.2}")).into(),
+            rating: self
+                .stars
+                .map_or_else(|| "—".to_owned(), |v| format!("{v:.2}"))
+                .into(),
             accuracy: acc.as_str().into(),
-            breakdown: format!("{} / {} / {} / {grade}", self.n300,self.n100,self.n50).into(),
-            combo: format!("{} / {max}×",self.combo).into(),
-            estimate: self.fc_pp.map_or_else(String::new,|v|format!("{v:.1}")).into(),
-            title: title.into(), subtitle: subtitle.into(),
+            breakdown: format!("{} / {} / {} / {grade}", self.n300, self.n100, self.n50).into(),
+            combo: format!("{} / {max}×", self.combo).into(),
+            estimate: self
+                .fc_pp
+                .map_or_else(String::new, |v| format!("{v:.1}"))
+                .into(),
+            title: title.into(),
+            subtitle: subtitle.into(),
             meta: format!("{}  ·  {}", self.player, self.clients()).into(),
             performance: self.performance().into(),
-            stats: format!("{acc}   ·   {}×   ·   {grade}",self.combo).into(),
-            details: format!("{info}{base}\n{} UTC   ·   Score {}   ·   Combo {} / {max}\n300: {}    100: {}    50: {}    Geki: {}    Katu: {}    Miss: {}",
-                &self.date[11..19],self.raw_score,self.combo,self.n300,self.n100,self.n50,self.n_geki,self.n_katu,self.misses).into(),
+            stats: format!("{acc}   ·   {}×   ·   {grade}", self.combo).into(),
+            details: format!(
+                "{info}{base}\n{} UTC   ·   Score {}   ·   Combo {} / {max}\n{hits}",
+                &self.date[11..19],
+                self.raw_score,
+                self.combo
+            )
+            .into(),
             attempts: attempts.into(),
         }
     }
@@ -989,6 +1059,12 @@ pub(crate) fn connect(ui: &Toolbox) {
     let weak = ui.as_weak();
     let state = ui.global::<ScoreExplorerState>();
     state.on_matching_players(matching_players);
+    state.on_detail_artwork(crate::artwork::loader(
+        ui,
+        (800, 320),
+        |ui| ui.global::<ScoreExplorerState>().get_detail_covers(),
+        |ui, m| ui.global::<ScoreExplorerState>().set_detail_covers(m),
+    ));
     state.on_artwork(crate::artwork::loader(
         ui,
         (384, 216),

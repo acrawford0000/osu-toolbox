@@ -226,6 +226,13 @@ fn snapshot(ui: &Toolbox, route: &str) -> Content {
         }
         "replay-viewer" => {
             let p = ui.global::<Player>();
+            let criteria = (
+                p.get_limits(),
+                p.get_matching(),
+                p.get_result(),
+                p.get_mode(),
+                p.get_order(),
+            );
             let offsets = p.get_library_offsets();
             let offset = p.get_library_offset();
             let (visible, kind, query, slot) = (
@@ -240,9 +247,20 @@ fn snapshot(ui: &Toolbox, route: &str) -> Content {
                     let unchanged = p.get_library_visible()
                         && p.get_library_kind() == kind
                         && p.get_library_query() == query
-                        && p.get_library_offset() == offset;
+                        && p.get_library_offset() == offset
+                        && criteria.0.iter().eq(p.get_limits().iter())
+                        && criteria.1 == p.get_matching()
+                        && criteria.2 == p.get_result()
+                        && criteria.3 == p.get_mode()
+                        && criteria.4 == p.get_order();
                     p.set_library_visible(true);
                     p.set_library_kind(kind);
+                    p.set_limits(criteria.0);
+                    p.set_matching(criteria.1);
+                    p.set_result(criteria.2);
+                    p.set_mode(criteria.3);
+                    p.set_order(criteria.4);
+                    p.set_editing_filters(false);
                     p.set_library_query(query);
                     p.set_library_slot(slot);
                     if !unchanged {
@@ -343,6 +361,13 @@ fn medals(ui: &Toolbox) -> Content {
 
 fn recordings(ui: &Toolbox) -> Content {
     let s = ui.global::<ReplayManagerState>();
+    let criteria = (
+        s.get_limits(),
+        s.get_matching(),
+        s.get_result(),
+        s.get_mode(),
+        s.get_order(),
+    );
     let (query, order, mode, origin, client, install) = (
         s.get_query(),
         s.get_order(),
@@ -370,13 +395,24 @@ fn recordings(ui: &Toolbox) -> Content {
             || mode != s.get_mode()
             || origin != s.get_origin()
             || client != s.get_client()
-            || install != s.get_installation();
+            || install != s.get_installation()
+            || !(criteria.0.iter().eq(s.get_limits().iter())
+                && criteria.1 == s.get_matching()
+                && criteria.2 == s.get_result()
+                && criteria.3 == s.get_mode()
+                && criteria.4 == s.get_order());
         s.set_query(query);
         s.set_order(order);
         s.set_mode(mode);
         s.set_origin(origin);
         s.set_client(client);
         s.set_installation(install);
+        s.set_limits(criteria.0);
+        s.set_matching(criteria.1);
+        s.set_result(criteria.2);
+        s.set_mode(criteria.3);
+        s.set_order(criteria.4);
+        s.set_editing_filters(false);
         let list = if s.get_list_names().row_data(list as usize) == label {
             list
         } else {

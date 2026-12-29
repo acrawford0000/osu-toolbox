@@ -1,0 +1,24 @@
+import { Palette, Copy, Heading } from "controls.slint";
+
+// Read-only summary values, with an optional note below each value.
+export component MetricGrid inherits Rectangle {
+    in property <[string]> labels;
+    in property <[string]> values;
+    in property <[string]> notes;
+    private property <int> columns: self.width < 570px ? 2 : 4;
+    height: ceil(labels.length / columns) * 101px;
+    background: Palette.panel; border-width: 1px; border-color: Palette.border;
+    border-radius: 14px;
+    for label[i] in root.labels: Rectangle {
+        x: mod(i, root.columns) * self.width; y: floor(i/root.columns) * self.height;
+        width: parent.width / root.columns; height: 101px;
+        if mod(i, root.columns) > 0: Rectangle { x: 0px; width: 1px; background: Palette.border; }
+        if i >= root.columns: Rectangle { y: 0px; height: 1px; background: Palette.border; }
+        VerticalLayout {
+            padding: 14px; spacing: 5px; alignment: start;
+            Copy { text: label; color: Palette.muted; font-size: 14px; }
+            Heading { text: root.values[i]; font-size: 24px; }
+            Copy { text: root.notes[i]; color: Palette.muted; font-size: 12px; }
+        }
+    }
+}

@@ -58,3 +58,7 @@ User approved the released Toolbox layout for Toolbox and standalone and waived 
 Dalton selected Tauri v0.10.1 (a1b3b61). See the [native interactions](../replay-manager.md#native-search-and-results) and [shared gallery](../../packages/ui/native/results-gallery.slint). Verify the compact search, separate inspection and checkbox actions, selection on resize and clearing marks on page jumps and the return from details. The standalone workflow and synthetic Slint event checks passed. Compared both hosts at 480 × 800 and 1200 × 760 in dark mode. Light mode was checked in Slint previews. Windows accessibility tree and light desktop captures remain open.
 
 Run shared artwork and paging checks with the [library evidence script](../../tooling/slint-library-check.ps1) and its `-Artwork` switch against a current debug build. It uses temporary approved folders with synthetic charts and covers.
+
+### Native play search and details
+
+Use the same PlayFilters and Rust predicate as Score Explorer. Recording cards and rows use the selected calculator’s values from the registered inventory. Manually opened files have no verified stars or PP. Run `tooling/slint-library-check.ps1 -Artwork` for the synthetic comparison matrix.

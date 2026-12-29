@@ -436,7 +436,11 @@ fn read_export(
                 },
                 mods: header.mods,
                 difficulty_adjust: None,
-                mods_display: super::legacy_mod_text(header.mods),
+                mods_display: if header.version >= 30_000_000 {
+                    "Unknown".into()
+                } else {
+                    super::legacy_mod_text(header.mods)
+                },
                 accuracy: (header.version < 30_000_000)
                     .then(|| header.hits.stable_accuracy(header.mode))
                     .flatten(),

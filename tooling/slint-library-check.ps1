@@ -82,6 +82,7 @@ try {
                         }
                     }
                     $expected=if ($suite -eq 'score') { @('start','sample','page2','details','imported','filtered','progression','score-map') } elseif ($app -eq 'toolbox') { @('replay-manager','collection-manager','beatmap-explorer') } else { @($app) }
+                    if ($suite -eq 'artwork' -and $app -in 'toolbox','replay-manager') { $expected = @($expected) + 'replay-filters' }
                     $durations+=$metrics
                     $durations | ConvertTo-Json -AsArray | Set-Content "$statusFile.timings.json"
                     if ($code -or (Compare-Object @($expected) $seen)) {

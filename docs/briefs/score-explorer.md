@@ -47,3 +47,7 @@ User approved the released Toolbox layout for Toolbox and standalone and waived 
 
 - Evidence runs `scoreReports` and `scoreLight` each matched eight synthetic states across four Windows host and size cases. The offline overlay and navigation checks passed. The optional installed-history run found an approved local cover on page two and restored a different selected play and the map camera. It produced no screenshots. Use `-LocalArtwork` with a current debug build to repeat.
 - Still open for Tauri parity are the audio shortcut, gameplay tag grouping, linked-player behavior, exact shared select styling and the remaining rail destinations. Compare the narrow map strip by scrolling to its actions.
+
+### Native play search and details
+
+Reused MediaCover, added MetricGrid, and shared PlayFilters with both replay searches. Compare the Play details stage with the Tauri reference. Song playback from the dialog, online replay actions and BPM lookup remain open. Run `tooling/slint-library-check.ps1 -Artwork` for the synthetic comparison matrix.

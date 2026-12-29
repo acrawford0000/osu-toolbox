@@ -951,6 +951,18 @@ fn score_evidence(ui: &Toolbox, phase: usize) -> Result<Step> {
             )?;
         }
         3 => {
+            let row = s.get_detail_row();
+            check(
+                row.song == "Glass Forest"
+                    && row.rating == "5.75"
+                    && row.cs == "5.2"
+                    && row.ar == "10.0"
+                    && row.od == "10.0"
+                    && row.hp == "8.4"
+                    && row.points == "265.4"
+                    && row.estimate == "281.4",
+                "adjusted HR details and performance",
+            )?;
             evidence(ui, "details")?;
             let opener = s.get_inspected();
             s.invoke_adjacent(-1);
@@ -1193,6 +1205,56 @@ fn artwork_replays(ui: &Toolbox, phase: usize) -> Result<Step> {
                 "cover count after rapid replay paging",
             )?;
             evidence(ui, "replay-manager")?;
+            let mut limits = vec![slint::SharedString::default(); 11];
+            limits[0] = "99".into();
+            limits[1] = "1".into();
+            check(
+                !s.invoke_validate_filters(slint::ModelRc::from(limits.as_slice()), 0)
+                    .is_empty(),
+                "invalid star interval",
+            )?;
+            limits[1] = "".into();
+            s.set_limits(slint::ModelRc::from(limits.as_slice()));
+            s.invoke_filter(false);
+            check(
+                s.get_total() == 0 && s.get_constrained(),
+                "exclude unrated recordings",
+            )?;
+            s.set_limits(crate::play_filters::Filters::default().fields());
+            s.invoke_filter(false);
+            check(
+                s.get_total() == 25 && !s.get_constrained(),
+                "reset replay filters",
+            )?;
+            s.set_editing_filters(true);
+            evidence(ui, "replay-filters")?;
+            // Exercise a real edit, not only the host callback, on the compact fixture.
+            use slint::platform::{PointerEventButton, WindowEvent};
+            let window = ui.window();
+            let size = window.size().to_logical(window.scale_factor());
+            if (size.width - 480.).abs() < 1. && (size.height - 800.).abs() < 1. {
+                let click = |x, y| {
+                    let position = slint::LogicalPosition::new(x, y);
+                    let button = PointerEventButton::Left;
+                    window.dispatch_event(WindowEvent::PointerMoved { position });
+                    window.dispatch_event(WindowEvent::PointerPressed { position, button });
+                    window.dispatch_event(WindowEvent::PointerReleased { position, button });
+                };
+                click(165., 182.);
+                for _ in 0..2 {
+                    window.dispatch_event(WindowEvent::KeyPressed { text: "9".into() });
+                    window.dispatch_event(WindowEvent::KeyReleased { text: "9".into() });
+                }
+                click(425., 100.);
+                check(
+                    !s.get_editing_filters()
+                        && s.get_total() == 0
+                        && s.get_limits().row_data(0).is_some_and(|v| v == "99"),
+                    "edited star minimum applied from filter controls",
+                )?;
+            } else {
+                s.set_editing_filters(false);
+            }
             return Ok(Done);
         }
     }
@@ -1584,6 +1646,38 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
                 p.get_library_rows().row_count() > 0,
                 "installed replay search",
             )?;
+            check(
+                p.get_library_rows()
+                    .iter()
+                    .all(|r| r.contains("★") && r.contains(" pp")),
+                "verified replay rating or explicit unavailable",
+            )?;
+            let mut limits = vec![slint::SharedString::default(); 11];
+            limits[0] = "99".into();
+            p.set_limits(slint::ModelRc::from(limits.as_slice()));
+            p.invoke_library(0, 0);
+        }
+        13 => {
+            if p.get_library_busy() {
+                return Ok(Wait);
+            }
+            check(
+                p.get_library_rows().row_count() == 0
+                    && p.get_library_offset() == 0
+                    && p.get_constrained(),
+                "replay filters exclude unavailable ratings",
+            )?;
+            p.set_limits(crate::play_filters::Filters::default().fields());
+            p.invoke_library(0, 0);
+        }
+        14 => {
+            if p.get_library_busy() {
+                return Ok(Wait);
+            }
+            check(
+                p.get_library_rows().row_count() > 0 && !p.get_constrained(),
+                "reset replay filters restores playable IDs",
+            )?;
             p.invoke_library(2, 0);
         }
         _ => {
@@ -1807,6 +1901,11 @@ pub fn run(ui: &Toolbox) -> Result<()> {
     let mut start = Instant::now();
     ui.set_route(current.0.into());
     timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
+        // Quit is queued. A pending timer tick must not repeat the terminal
+        // step with the UI state left by the preceding assertions.
+        if completed.borrow().is_some() {
+            return;
+        }
         let Some(ui) = weak.upgrade() else { return };
         let (name, step) = current;
         let outcome = if start.elapsed()

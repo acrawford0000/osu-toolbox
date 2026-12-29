@@ -897,6 +897,7 @@ pub async fn viewer_search(
                 kind.as_deref(),
                 mode,
                 score_engine::ReplayScope {
+                    accepts: None,
                     order,
                     name_links: &name_links,
                     player: player.as_deref(),

@@ -199,3 +199,7 @@ but reduced main throughput in 27 and increased main completion p99 in all
 four pooled comparisons. Display-paced refill lost main canvas updates.
 Keep three outstanding solo/main frames and one parallel grid set. Both
 the experiment and its scheduling hook were removed. No shared Rust edits.
+
+### Native play search and details
+
+The installed picker shares SearchField and PlayFilters. Its verified-page predicate runs after calculator selection and before the page fills. The continuation offset counts candidates, while the visible count only includes matches. Run `tooling/slint-library-check.ps1 -Artwork` for the synthetic comparison matrix.

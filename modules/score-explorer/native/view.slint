@@ -1,3 +1,5 @@
+import { MetricGrid } from "../../../packages/ui/native/metric-grid.slint";
+import { PlayFilters } from "../../../packages/ui/native/play-filters.slint";
 import { ScoreMap, MapLabel } from "score-map.slint";
 export { MapLabel }
 import { Progression, ProgressionPoint } from "progression.slint";
@@ -19,6 +21,9 @@ export struct ScoreExplorerRow {
     rating: string, accuracy: string, breakdown: string, combo: string, estimate: string,
     played: string, replay: string,
     stats: string, details: string, attempts: string,
+    revision: string, mapper: string, status: string, detail-player: string, time: string,
+    raw: string, hits: string, points: string, achieved: string, maximum: string,
+    cs: string, ar: string, od: string, hp: string,
 }
 
 export global ScoreExplorerState {
@@ -26,6 +31,11 @@ export global ScoreExplorerState {
     in-out property <[image]> covers;
     in-out property <[image]> sample-covers;
     callback artwork([string], bool);
+    in-out property <[image]> detail-covers;
+    callback detail-artwork([string], bool);
+    changed detail-row => {
+        if self.details-open { self.detail-artwork([self.imported ? self.detail-row.revision : ""], false); }
+    }
     callback shared-history();
     in-out property <bool> nearby-ready;
     in-out property <bool> nearby;
@@ -304,6 +314,8 @@ component NearbyPlays inherits Rectangle {
 }
 
 export component ScoreExplorerView inherits Rectangle {
+    in property <length> window-width: self.width;
+    in property <length> window-height: self.height;
     x: 0px; y: 0px;
     width: 940px; height: 680px;
     background: Palette.bg;
@@ -327,6 +339,7 @@ export component ScoreExplorerView inherits Rectangle {
     changed dismiss => { if root.popup-open { details.close(); } }
     changed popup-open => {
         ScoreExplorerState.details-open = root.popup-open;
+        ScoreExplorerState.detail-artwork([root.popup-open && ScoreExplorerState.imported ? root.selected.revision : ""], false);
         if !root.popup-open {
             ScoreExplorerState.detail-ticket += 1;
             ScoreExplorerState.detail-pending = false;
@@ -463,33 +476,10 @@ export component ScoreExplorerView inherits Rectangle {
                         current-index <=> ScoreExplorerState.draft-outcome;
                     }
                 }
-                for pair[i] in ["Stars", "PP", "Accuracy %", "Mistakes", "Date"]: HorizontalLayout {
-                    spacing: 8px;
-                    Copy { width: 90px; text: pair; }
-                    LineEdit {
-                        placeholder-text: i == 4 ? "From YYYY-MM-DD" : i == 3 ? "Max misses" : "Minimum";
-                        accessible-label: pair + " " + self.placeholder-text;
-                        text: ScoreExplorerState.draft-limits[i*2];
-                        edited(value) => { ScoreExplorerState.draft-limits[i*2] = value; }
-                    }
-                    LineEdit {
-                        placeholder-text: i == 4 ? "Through YYYY-MM-DD" : i == 3 ? "Max non-300s" : "Maximum";
-                        accessible-label: pair + " " + self.placeholder-text;
-                        text: ScoreExplorerState.draft-limits[i*2+1];
-                        edited(value) => { ScoreExplorerState.draft-limits[i*2+1] = value; }
-                    }
+                PlayFilters {
+                    limits <=> ScoreExplorerState.draft-limits;
+                    matching <=> ScoreExplorerState.draft-matching;
                 }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Copy { width: 90px; text: "Mods"; }
-                    LineEdit {
-                        accessible-label: "Mods"; placeholder-text: "HDDT, NM…";
-                        text: ScoreExplorerState.draft-limits[10];
-                        edited(value) => { ScoreExplorerState.draft-limits[10] = value; }
-                    }
-                    ComboBox { accessible-label: "Mod matching"; model: ["Exact", "Contains", "Exclude"]; current-index <=> ScoreExplorerState.draft-matching; }
-                }
-                Note { text: "Leave fields empty for any value. Mistake limits require at least one mistake."; }
                 Heading { text: "Saved searches"; }
                 Note { text: "Save these filters and sorting on this device. Open a search to return to Explore."; }
                 HorizontalLayout {
@@ -1024,9 +1014,10 @@ export component ScoreExplorerView inherits Rectangle {
     }
 
     details := PopupWindow {
-        width: min(740px, root.width - 24px); height: min(650px,root.height - 12px);
-        x: (root.width - self.width) / 2; y: (root.height - self.height) / 2;
-        Rectangle { background: Palette.panel; }
+        width: min(770px, root.window-width - 30px); height: min(760px, root.window-height - 46px);
+        x: (root.window-width - self.width) / 2 - root.x;
+        y: (root.window-height - self.height) / 2 - root.y;
+        Rectangle { background: Palette.panel; border-color: Palette.border; border-width: 1px; border-radius: 14px; }
         FocusScope {
             capture-key-pressed(e) => {
                 if !e.modifiers.alt && ScoreExplorerState.detail-rank >= 0 && (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
@@ -1037,11 +1028,12 @@ export component ScoreExplorerView inherits Rectangle {
                 reject
             }
             VerticalLayout {
-                padding: 16px; spacing: 8px;
+                padding: 1px; spacing: 0px;
                 HorizontalLayout {
-                    spacing: 6px;
+                    spacing: 6px; height: 48px; padding-left: 16px; padding-right: 8px;
+                    Heading { text: "Play details"; font-size: 16px; horizontal-stretch: 1; vertical-alignment: center; }
                     if ScoreExplorerState.detail-rank >= 0: Action {
-                        label: "‹"; accessible-label: "Previous play"; enabled: !ScoreExplorerState.detail-pending && ScoreExplorerState.detail-rank > 0;
+                        label: "‹"; variant: ghost; height: 48px; accessible-label: "Previous play"; enabled: !ScoreExplorerState.detail-pending && ScoreExplorerState.detail-rank > 0;
                         clicked => { ScoreExplorerState.adjacent(-1); }
                     }
                     if ScoreExplorerState.detail-rank >= 0: Copy {
@@ -1049,56 +1041,105 @@ export component ScoreExplorerView inherits Rectangle {
                         vertical-alignment: center; color: Palette.muted;
                     }
                     if ScoreExplorerState.detail-rank >= 0: Action {
-                        label: "›"; accessible-label: "Next play"; enabled: !ScoreExplorerState.detail-pending && ScoreExplorerState.detail-rank + 1 < ScoreExplorerState.total;
+                        label: "›"; variant: ghost; height: 48px; accessible-label: "Next play"; enabled: !ScoreExplorerState.detail-pending && ScoreExplorerState.detail-rank + 1 < ScoreExplorerState.total;
                         clicked => { ScoreExplorerState.adjacent(1); }
                     }
-                    Rectangle { horizontal-stretch: 1; }
-                    Action { label: root.selected.pinned ? "Unpin" : "Pin for retry"; clicked => { details.close(); ScoreExplorerState.toggle-pin(root.selected.play-id); } }
-                    Action { label: "Close"; clicked => { details.close(); } }
+                    Action { label: "×"; accessible-label: "Close"; variant: ghost; height: 48px; clicked => { details.close(); } }
                 }
                 body := ScrollView {
                     private property <string> play-id: root.selected.play-id;
                     changed play-id => { self.content-y = 0px; root.reference = 0; }
                     horizontal-scrollbar-policy: always-off;
                     VerticalLayout {
-                        spacing: 8px; alignment: start;
-                        if ScoreExplorerState.detail-error != "": Note { color: Palette.error; text: ScoreExplorerState.detail-error; }
-                        Heading { text: root.selected.title; wrap: word-wrap; font-size: 20px; }
-                        Copy { text: root.selected.subtitle; wrap: word-wrap; }
-                        Copy { text: root.selected.played + "  ·  " + root.selected.meta; color: Palette.muted; }
-                        Heading { text: root.selected.performance + "    " + root.selected.stats; color: Palette.accent; wrap: word-wrap; }
-                        Copy { text: root.selected.details; wrap: word-wrap; }
-                        Note { text: root.selected.replay; }
-                        Rectangle { height: 1px; background: Palette.border; }
-                        HorizontalLayout {
-                            Heading { text: "Compare attempts"; horizontal-stretch: 1; }
-                            Action {
-                                label: ScoreExplorerState.any-mods ? "All mods" : "Same mods";
-                                clicked => { ScoreExplorerState.any-mods = !ScoreExplorerState.any-mods; root.compare-page(0); }
+                        alignment: start;
+                        MediaCover {
+                            height: 164px; hero: true;
+                            cover: root.selected.cover >= 0 ? ScoreExplorerState.sample-covers[root.selected.cover] : ScoreExplorerState.detail-covers[0];
+                            byline: root.selected.artist;
+                            heading: root.selected.song == "" ? root.selected.title : root.selected.song;
+                            detail: root.selected.difficulty + " · mapped by " + (root.selected.mapper == "" ? "unknown" : root.selected.mapper);
+                            rating: root.selected.rating; tag: root.selected.mods;
+                        }
+                        VerticalLayout {
+                            padding: 16px; spacing: 14px; alignment: start;
+                            if ScoreExplorerState.detail-error != "": Note { color: Palette.error; text: ScoreExplorerState.detail-error; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Action { label: root.selected.pinned ? "Unpin" : "Pin for retry"; size: small;
+                                    clicked => {
+                                        root.selected.pinned = !root.selected.pinned;
+                                        ScoreExplorerState.toggle-pin(root.selected.play-id);
+                                    }
+                                }
+                                Note { text: root.selected.replay; horizontal-alignment: right; vertical-alignment: center; horizontal-stretch: 1; }
                             }
-                        }
-                        if ScoreExplorerState.attempt-total <= 0: Note {
-                            text: ScoreExplorerState.attempt-total == -2 ? "History busy. Reopen the play to retry." : ScoreExplorerState.attempt-total == -1 ? "Loading attempts…" : "No other attempts for this player, difficulty and mode.";
-                        }
-                        if ScoreExplorerState.comparisons.length > 0: VerticalLayout {
-                            spacing: 6px;
-                            private property <ScoreExplorerRow> other: ScoreExplorerState.comparisons[root.reference];
-                            Copy { text: parent.other.meta + "   ·   " + parent.other.mods; }
-                            Copy { text: parent.other.performance + "   ·   " + parent.other.stats; }
-                            Copy { text: parent.other.details; wrap: word-wrap; }
-                            Note { text: "Selected play minus comparison"; }
-                            Heading { text: parent.other.difference; color: Palette.accent; wrap: word-wrap; }
-                        }
-                        if ScoreExplorerState.attempt-total > 0: Pager {
-                            page: ScoreExplorerState.attempt-page; total: ScoreExplorerState.attempt-total;
-                            size: 8; noun: ScoreExplorerState.attempt-total == 1 ? "other attempt" : "other attempts";
-                            step(delta) => { root.compare-page(ScoreExplorerState.attempt-page + delta); }
-                            jump(page) => { root.compare-page(page); }
-                        }
-                        for attempt[i] in ScoreExplorerState.comparisons: HorizontalLayout {
-                            spacing: 8px;
-                            Copy { text: attempt.meta + "   ·   " + attempt.mods + "   ·   " + attempt.performance + "   ·   " + attempt.accuracy; horizontal-stretch: 1; wrap: word-wrap; }
-                            Action { label: "Compare"; primary: root.reference == i; clicked => { root.reference = i; } }
+                            MetricGrid {
+                                labels: ["Calculated PP", "PP if FC", "Accuracy", "Combo"];
+                                values: [root.selected.points, root.selected.estimate == "" ? "—" : root.selected.estimate, root.selected.accuracy, root.selected.achieved];
+                                notes: ["", root.selected.gain == "" ? "" : root.selected.gain + " pp", "", root.selected.maximum];
+                            }
+                            Rectangle {
+                                height: 120px; background: Palette.bg; border-width: 1px; border-radius: 12px; border-color: Palette.border;
+                                VerticalLayout {
+                                    padding: 12px; spacing: 8px;
+                                    HorizontalLayout {
+                                        Heading { text: "Beatmap"; font-size: 14px; horizontal-stretch: 1; }
+                                        Note { text: root.selected.cs == "—" ? "Difficulty unavailable" : "Play difficulty"; }
+                                    }
+                                    HorizontalLayout {
+                                        for attr[i] in ["CS", "AR", "OD", "HP", "BPM"]: VerticalLayout {
+                                            horizontal-stretch: 1; spacing: 4px;
+                                            Copy { text: attr; color: Palette.muted; font-size: 12px; }
+                                            Heading { text: [root.selected.cs,root.selected.ar,root.selected.od,root.selected.hp,"—"][i]; font-size: 14px; }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        Copy { text: "Mods used · " + root.selected.mods; font-size: 13px; horizontal-stretch: 1; }
+                                        Copy { text: "Play rating · " + root.selected.rating + " ★"; font-size: 13px; }
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: 5px;
+                                HorizontalLayout {
+                                    Heading { text: root.selected.detail-player; font-size: 14px; horizontal-stretch: 1; }
+                                    Copy { text: root.selected.played + " · " + root.selected.time; color: Palette.muted; font-size: 13px; }
+                                }
+                                Copy { text: root.selected.raw; font-size: 13px; wrap: word-wrap; }
+                                Copy { text: "Hit judgments · " + root.selected.hits; font-size: 13px; wrap: word-wrap; }
+                            }
+                            Rectangle { height: 1px; background: Palette.border; }
+                            HorizontalLayout {
+                                Heading { text: "Attempt history"; font-size: 14px; horizontal-stretch: 1; }
+                                Action {
+                                    label: ScoreExplorerState.any-mods ? "All mods" : "Same mods";
+                                    clicked => { ScoreExplorerState.any-mods = !ScoreExplorerState.any-mods; root.compare-page(0); }
+                                }
+                            }
+                            if ScoreExplorerState.attempt-total <= 0: Note {
+                                text: ScoreExplorerState.attempt-total == -2 ? "History busy. Reopen the play to retry." : ScoreExplorerState.attempt-total == -1 ? "Loading attempts…" : ScoreExplorerState.any-mods ? "No other attempts for this player, difficulty and mode." : "No other attempts with the same settings. Try All mods.";
+                            }
+                            if ScoreExplorerState.comparisons.length > 0: VerticalLayout {
+                                spacing: 6px;
+                                private property <ScoreExplorerRow> other: ScoreExplorerState.comparisons[root.reference];
+                                Copy { text: parent.other.meta + "   ·   " + parent.other.mods; }
+                                Copy { text: parent.other.performance + "   ·   " + parent.other.stats; }
+                                Copy { text: parent.other.details; wrap: word-wrap; }
+                                Note { text: "Selected play minus comparison"; }
+                                Heading { text: parent.other.difference; color: Palette.accent; wrap: word-wrap; }
+                            }
+                            if ScoreExplorerState.attempt-total > 0: Pager {
+                                page: ScoreExplorerState.attempt-page; total: ScoreExplorerState.attempt-total;
+                                size: 8; noun: ScoreExplorerState.attempt-total == 1 ? "other attempt" : "other attempts";
+                                step(delta) => { root.compare-page(ScoreExplorerState.attempt-page + delta); }
+                                jump(page) => { root.compare-page(page); }
+                            }
+                            for attempt[i] in ScoreExplorerState.comparisons: HorizontalLayout {
+                                spacing: 8px;
+                                Copy { text: attempt.meta + "   ·   " + attempt.mods + "   ·   " + attempt.performance + "   ·   " + attempt.accuracy; horizontal-stretch: 1; wrap: word-wrap; }
+                                Action { label: "Compare"; primary: root.reference == i; clicked => { root.reference = i; } }
+                            }
+                            Note { text: "Status · " + (root.selected.status == "" ? "unknown" : root.selected.status) + "\nMap revision · " + (root.selected.revision == "" ? "—" : root.selected.revision); }
                         }
                     }
                 }

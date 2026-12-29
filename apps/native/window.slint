@@ -278,6 +278,7 @@ export component Toolbox inherits Window {
         x: editor.x; y: editor.y; width: editor.width; height: editor.height;
     }
     ScoreExplorerView {
+        window-width: root.width; window-height: root.height;
         visible: !root.settings-open && root.route == "score-explorer";
         x: editor.x; y: editor.y; width: editor.width; height: editor.height;
     }
@@ -351,6 +352,9 @@ export component Toolbox inherits Window {
             }
         }
         }
+    }
+    if root.route == "score-explorer" && ScoreExplorerState.details-open: Rectangle {
+        background: #06081299;
     }
     MetricsOverlay {
         replay-visible: root.route == "replay-viewer" && root.viewer-section == "viewer" && !root.settings-open && Player.ready;

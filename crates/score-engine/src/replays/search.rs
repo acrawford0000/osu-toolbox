@@ -67,6 +67,10 @@ pub struct ReplayNameLink {
 /// Optional revision constraints, intersected before page boundaries.
 #[derive(Default)]
 pub struct ReplayScope<'a> {
+    /// Optional check against verified play values before filling a page.
+    /// Keep this pure and cheap. The scan budget and continuation cursor
+    /// still count candidates, including rejected recordings.
+    pub accepts: Option<&'a dyn Fn(&ReplayAttempt) -> bool>,
     /// Picker label or exact case-insensitive name belonging to one player group.
     pub player: Option<&'a str>,
     /// Local display groups applied after resolving imported accounts.
@@ -357,7 +361,16 @@ impl Profile {
             }
             items
         };
-        let (rows, next) = verified_page(&db, &sources, &exports, lazer, kind, offset, &ranked)?;
+        let (rows, next) = verified_page(
+            &db,
+            &sources,
+            &exports,
+            lazer,
+            kind,
+            offset,
+            &ranked,
+            scope.accepts,
+        )?;
         Ok(ReplaySearchPage {
             rows,
             players: roster.names(kind, origin),
@@ -450,6 +463,11 @@ pub(super) fn project_export(
     let mut row = attempt.clone();
     if let Some(mut play) = exported_play(db, attempt)? {
         crate::calculators::project_play(db, &mut play, lazer)?;
+        if !play.mods_display.trim().is_empty() {
+            row.mods_display.clone_from(&play.mods_display);
+        } else if row.mods_display == "Unknown" && !play.gameplay_lazer {
+            row.mods_display = super::legacy_mod_text(play.mods);
+        }
         row.pp = play.pp;
         row.stars = play.stars;
         row.accuracy = play.accuracy.or(row.accuracy);
@@ -890,6 +908,7 @@ fn rank_history(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn verified_page(
     db: &Connection,
     sources: &[sources::GameSource],
@@ -898,6 +917,7 @@ fn verified_page(
     kind: Option<&str>,
     offset: usize,
     ranked: &[Item],
+    accepts: Option<&dyn Fn(&ReplayAttempt) -> bool>,
 ) -> Result<(Vec<ReplayAttempt>, Option<usize>), Error> {
     let mut output = Vec::with_capacity(PAGE);
     let mut lookup = db
@@ -915,7 +935,10 @@ fn verified_page(
         let id: String = match item {
             Item::Export(index) => {
                 let export = exports.rows.get(*index).ok_or(Error::Unmanaged)?;
-                output.push(project_export(db, &export.attempt, lazer)?);
+                let row = project_export(db, &export.attempt, lazer)?;
+                if accepts.is_none_or(|test| test(&row)) {
+                    output.push(row);
+                }
                 continue;
             }
             Item::History(rowid) => lookup.query_row([rowid], |row| row.get(0)).map_err(sql)?,
@@ -934,7 +957,9 @@ fn verified_page(
         )? {
             let mut entry = ReplayAttempt::from_score(db, records.swap_remove(0), lazer)?;
             entry.source = source;
-            output.push(entry);
+            if accepts.is_none_or(|test| test(&entry)) {
+                output.push(entry);
+            }
         } else if budget.exhausted() || probe_bytes == 0 {
             // Retry the candidate with a fresh budget on the next page, except
             // when one pathological score exhausted the page all by itself.

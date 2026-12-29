@@ -45,4 +45,6 @@ The native cursor retains a directory iterator, the current score and remaining 
 
 ## Native search and results
 
+Choose **Filters** to narrow recordings by result, stars, PP, accuracy, mistakes, inclusive UTC dates and mods. Use Exact, Contains or Exclude for two-character mod codes. Select **Apply** to update results or press Escape to discard edits. Star and PP sorting puts missing values last. The star rating uses the recorded mods and the selected Score Explorer calculator. A dash means the recording lacks a verified value, including files opened directly. The separate star beside a favorite marks your selection.
+
 Press `/` to select the recording search. Editing the query or using its clear button immediately filters recordings. In Cards, Enter opens details and Space changes the checkbox selection. The Inspect and checkbox controls work independently. Close or Escape returns to the recording. Search sits above the filters in tall compact windows. Select 12, 24 or 48 recordings per page. Changing the size keeps the inspected recording and marks. Moving to a different page clears them. Cards and inspection use local artwork for the exact beatmap revision when available. A music symbol indicates a missing or unreadable image.

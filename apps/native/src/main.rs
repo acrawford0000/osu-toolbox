@@ -8,6 +8,7 @@ mod artwork;
 #[forbid(unsafe_code)]
 #[path = "../../../modules/replay-viewer/native/bookmarks.rs"]
 mod bookmarks;
+mod play_filters;
 use replay_audio as audio;
 #[forbid(unsafe_code)]
 #[path = "../../../modules/chart/native/mod.rs"]

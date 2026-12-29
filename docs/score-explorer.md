@@ -75,6 +75,10 @@ Saved filters keep the copy ID and version. Returning to the window refreshes th
 
 Open **Filters → Collection**. Choose the list and include or exclude its exact difficulty revisions. The client and folder number distinguish duplicate names. The same selection applies to counts, searches, pages, summaries and export. Use **Refresh collections** to pick up edits without rescanning songs or scores. A saved selection whose contents changed must be reselected or cleared before export. Filtering leaves the music queue alone.
 
+## Slint play details
+
+Click a play or press Enter on its card. Use Left and Right to browse the filtered results across pages. Escape returns to the card. **Play details** shows the cover, modded rating, calculated PP and full-combo estimate, accuracy, combo and hit judgments. The Beatmap panel adjusts available difficulty values for the recorded settings. A dash indicates missing data, including variable rates without a single difficulty. Choose **All mods** to compare attempts outside the current mod combination.
+
 ## Listen while browsing
 
 **Browse music** is also available in the Toolbox launcher. [Start from an unplayed song or a collection](music.md), then open a score to change the track. Use **Previous song** to return to the interrupted queue.

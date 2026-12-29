@@ -23,12 +23,19 @@ pub(super) struct Recording {
     pub search: String,
     pub ticks: u64,
     pub mode: i32,
+    pub stars: Option<f64>,
+    pub pp: Option<f64>,
+    pub misses: u32,
+    pub n100: u32,
+    pub n50: u32,
+    pub n_katu: u32,
     pub combo: u32,
     pub accuracy: Option<f64>,
 }
 
 #[derive(Default)]
 pub(super) struct Catalog {
+    pub advanced: crate::play_filters::ReplaySearch,
     pub lists: Lists,
     pub sources: Sources,
     pub installations: Vec<String>,
@@ -213,6 +220,9 @@ impl Catalog {
             .iter()
             .enumerate()
             .filter(|(_, r)| {
+                let date = (!self.advanced.filters.from.is_empty()
+                    || !self.advanced.filters.through.is_empty())
+                .then(|| timestamp(r.ticks));
                 (match self.lists.section {
                     1 => self.lists.favorites.contains(&r.key),
                     2 => r.copies.len() > 1,
@@ -220,6 +230,19 @@ impl Catalog {
                 }) && list.is_none_or(|l| l.keys.contains(&r.key))
                     && (mode == 0 || r.mode == mode)
                     && self.sources.matches(r, &query)
+                    && self.advanced.accepts(crate::play_filters::Facts {
+                        stars: r.stars,
+                        pp: r.pp,
+                        accuracy: r.accuracy,
+                        mode: r.mode.saturating_sub(1) as usize,
+                        misses: r.misses,
+                        n100: r.n100,
+                        n50: r.n50,
+                        n_katu: r.n_katu,
+                        ss: r.accuracy == Some(100.),
+                        date: date.as_deref().unwrap_or_default(),
+                        mods: &r.mods,
+                    })
             })
             .map(|(i, _)| i)
             .collect();
@@ -232,6 +255,15 @@ impl Catalog {
                     .unwrap_or(-1.)
                     .total_cmp(&a.accuracy.unwrap_or(-1.)),
                 3 => b.combo.cmp(&a.combo),
+                4 => b
+                    .stars
+                    .partial_cmp(&a.stars)
+                    .unwrap_or(std::cmp::Ordering::Equal),
+                5 => a
+                    .stars
+                    .unwrap_or(f64::INFINITY)
+                    .total_cmp(&b.stars.unwrap_or(f64::INFINITY)),
+                6 => b.pp.partial_cmp(&a.pp).unwrap_or(std::cmp::Ordering::Equal),
                 _ => b.ticks.cmp(&a.ticks),
             }
         });
@@ -483,5 +515,31 @@ mod tests {
         assert_eq!(c.selected.len(), 14);
         c.filter("absent", 0, 1);
         assert!(c.page().is_empty());
+    }
+
+    #[test]
+    fn modded_ratings_filter_before_paging_and_unknown_sorts_last() {
+        let mut c = Catalog::default();
+        for i in 0..27 {
+            c.rows.push(Recording {
+                stars: (i != 0).then_some((i - 1) as f64),
+                pp: Some(10. * i as f64),
+                mods: if i == 26 { "HDHR" } else { "NM" }.into(),
+                ticks: 100 - i as u64,
+                ..Default::default()
+            });
+        }
+        c.filter("", 0, 5);
+        assert_eq!((c.matches[0], c.matches[26]), (1, 0));
+        c.filter("", 0, 4);
+        assert_eq!((c.matches[0], c.matches[26]), (26, 0));
+        c.advanced.filters.bounds[0] = Some(25.);
+        c.advanced.filters.mods = "HR".into();
+        c.advanced.filters.matching = 1;
+        c.filter("", 0, 0);
+        assert_eq!(c.page(), &[26]);
+        c.advanced.filters.matching = 2;
+        c.filter("", 0, 0);
+        assert!(c.matches.is_empty());
     }
 }

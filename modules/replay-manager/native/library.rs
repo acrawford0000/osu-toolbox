@@ -128,6 +128,12 @@ fn project(row: score_engine::Recording) -> Recording {
         search,
         ticks,
         mode: i32::from(a.mode) + 1,
+        stars: a.stars,
+        pp: a.pp,
+        misses: a.misses,
+        n100: a.n100,
+        n50: a.n50,
+        n_katu: a.n_katu,
         accuracy: a.accuracy,
         combo: a.combo,
     }

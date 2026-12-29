@@ -55,7 +55,7 @@ impl Preferences {
                 .ok()
                 .filter(|p| {
                     (0..=4).contains(&p.mode)
-                        && (0..=3).contains(&p.order)
+                        && (0..=6).contains(&p.order)
                         && (0..=3).contains(&p.origin)
                         && (0..=2).contains(&p.client)
                 })
@@ -99,7 +99,7 @@ mod tests {
         let prefs = Preferences {
             cards: true,
             mode: 4,
-            order: 3,
+            order: 6,
             origin: 2,
             client: 1,
         };
@@ -129,7 +129,7 @@ mod tests {
         assert_eq!(Preferences::load(&root, true), Preferences::default());
         for invalid in [
             r#"{"mode":-1}"#,
-            r#"{"order":4}"#,
+            r#"{"order":7}"#,
             r#"{"client":3}"#,
             r#"{"origin":4}"#,
             "{",

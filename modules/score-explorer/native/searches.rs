@@ -9,152 +9,29 @@ use std::{
 
 const FILE: &str = "score-searches-v1.json";
 const LIMIT: usize = 512 * 1024;
-const INVALID: &str = "Check numeric limits, mod pairs and dates (YYYY-MM-DD).";
-
-#[derive(Default, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Filters {
-    // UI field pairs in order: stars, PP, accuracy.
-    bounds: [Option<f64>; 6],
-    misses: Option<u32>,
-    non300: Option<u32>,
-    from: String,
-    through: String,
-    mods: String,
-    matching: i32,
-}
-
-fn parse<T: std::str::FromStr>(s: &str) -> Result<Option<T>, &'static str> {
-    (!s.trim().is_empty())
-        .then(|| s.trim().parse().map_err(|_| INVALID))
-        .transpose()
-}
+pub(super) use crate::play_filters::Filters;
+use crate::play_filters::{Facts, INVALID};
 
 impl Filters {
-    fn valid(&self) -> bool {
-        let date = |s: &str| {
-            s.is_empty()
-                || (s.len() == 10
-                    && chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
-                        .is_ok_and(|d| d.to_string() == s))
-        };
-        date(&self.from)
-            && date(&self.through)
-            && (self.through.is_empty() || self.from <= self.through)
-            && self
-                .bounds
-                .iter()
-                .flatten()
-                .all(|v| v.is_finite() && *v >= 0.)
-            && self.bounds[4..].iter().flatten().all(|v| *v <= 100.)
-            && self
-                .bounds
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .all(|r| r[0].zip(r[1]).is_none_or(|(a, b)| a <= b))
-            && self.misses != Some(0)
-            && self.non300 != Some(0)
-            && (0..=2).contains(&self.matching)
-            && self.mods.len() <= 64
-            && self.mods.len().is_multiple_of(2)
-            && self
-                .mods
-                .bytes()
-                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-    }
-
-    fn fields(&self) -> ModelRc<SharedString> {
-        let mut fields: Vec<SharedString> = self
-            .bounds
-            .iter()
-            .map(|v| v.map_or_else(SharedString::default, |v| v.to_string().into()))
-            .collect();
-        for v in [self.misses, self.non300] {
-            fields.push(v.map_or_else(SharedString::default, |v| v.to_string().into()));
-        }
-        fields.extend([
-            SharedString::from(self.from.as_str()),
-            self.through.as_str().into(),
-            self.mods.as_str().into(),
-        ]);
-        ModelRc::new(slint::VecModel::from(fields))
-    }
-
-    pub(super) fn read(fields: ModelRc<SharedString>, matching: i32) -> Result<Self, &'static str> {
-        let get = |i| fields.row_data(i).ok_or(INVALID);
-        let mut bounds = [None; 6];
-        for (i, bound) in bounds.iter_mut().enumerate() {
-            *bound = parse(get(i)?.as_str())?;
-        }
-        let filters = Self {
-            bounds,
-            misses: parse(get(6)?.as_str())?,
-            non300: parse(get(7)?.as_str())?,
-            from: get(8)?.trim().into(),
-            through: get(9)?.trim().into(),
-            mods: get(10)?
-                .split_whitespace()
-                .collect::<String>()
-                .to_ascii_uppercase(),
-            matching,
-        };
-        filters.valid().then_some(filters).ok_or(INVALID)
-    }
-
     pub(super) fn current(state: &ScoreExplorerState<'_>) -> Self {
         Self::read(state.get_limits(), state.get_matching()).unwrap_or_default()
     }
 
     pub(super) fn matches(&self, p: &Play) -> bool {
-        for (i, value) in [p.stars, p.pp, p.accuracy].into_iter().enumerate() {
-            if self.bounds[i * 2]
-                .is_some_and(|min| (i != 0 || min > 0.) && value.is_none_or(|v| v < min))
-                || self.bounds[i * 2 + 1].is_some_and(|max| value.is_none_or(|v| v > max))
-            {
-                return false;
-            }
-        }
-        if self.misses.is_some_and(|m| !(1..=m).contains(&p.misses)) {
-            return false;
-        }
-        if let Some(max) = self.non300 {
-            let extra = match p.mode {
-                2 => p.n_katu,
-                1 => p.n100,
-                _ => p.n100.saturating_add(p.n50).saturating_add(if p.mode == 3 {
-                    p.n_katu
-                } else {
-                    0
-                }),
-            };
-            if p.ss || !(1..=max).contains(&extra.saturating_add(p.misses)) {
-                return false;
-            }
-        }
-        if !self.from.is_empty() || !self.through.is_empty() {
-            let Some(day) = p.date.get(..10) else {
-                return false;
-            };
-            if day < self.from.as_str() || (!self.through.is_empty() && day > self.through.as_str())
-            {
-                return false;
-            }
-        }
-        if self.mods.is_empty() {
-            return true;
-        }
-        let actual = p.mods().to_ascii_uppercase();
-        if self.mods == "NM" {
-            return (actual == "NM") != (self.matching == 2);
-        }
-        let mut wanted = self.mods.as_bytes().as_chunks::<2>().0.iter();
-        let has = |m: &[u8; 2]| actual.as_bytes().as_chunks::<2>().0.contains(m);
-        match self.matching {
-            2 => !wanted.any(has),
-            1 => wanted.all(has),
-            _ => actual.len() == self.mods.len() && wanted.all(has),
-        }
+        let mods = (!self.mods.is_empty()).then(|| p.mods());
+        self.accepts(Facts {
+            stars: p.stars,
+            pp: p.pp,
+            accuracy: p.accuracy,
+            mode: p.mode,
+            misses: p.misses,
+            n100: p.n100,
+            n50: p.n50,
+            n_katu: p.n_katu,
+            ss: p.ss,
+            date: &p.date,
+            mods: mods.as_deref().unwrap_or_default(),
+        })
     }
 }
 
