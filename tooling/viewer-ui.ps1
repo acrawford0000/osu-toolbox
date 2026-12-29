@@ -4,6 +4,8 @@ param(
     [Parameter(Mandatory)][string]$Binary,
     [Parameter(Mandatory)][string]$Media,
     [string]$Modes,
+    [string]$Probe,
+    [switch]$Workflows,
     [ValidateSet('software','automatic','vulkan','dx12')][string]$Backend='software',
     [Parameter(Mandatory)][string]$Output
 )
@@ -25,7 +27,7 @@ function Save-ViewerPair($Name, $Size, $Chart, $Recording, $Skin, $Time, $Backdr
     if ($Size -eq '480x800') { $flags += '--light' }
     $log = Join-Path $dir.FullName "$Name.log"
     $paths = $inputs.path
-    & $Binary @flags --snapshot-single --viewer-trace $Time ($Time + 1) solo @paths 2>&1 | Set-Content $log
+    & $Binary @flags --snapshot-single --snapshot-search --viewer-trace $Time ($Time + 1) solo @paths 2>&1 | Set-Content $log
     if ($LASTEXITCODE) { throw "Viewer failed. See $log" }
     if ($Backend -ne 'software') {
         $api = if ($Backend -eq 'automatic') { '(Vulkan|Dx12|Metal|Gl)' } else { $Backend }
@@ -34,7 +36,14 @@ function Save-ViewerPair($Name, $Size, $Chart, $Recording, $Skin, $Time, $Backdr
             throw "Expected hardware playback for $Name"
         }
     }
-    $path = (Get-Content $log | Select-String '^Evidence (.*)$' | Select-Object -Last 1).Matches[0].Groups[1].Value
+    $evidence = @(Select-String -Path $log -Pattern '^Evidence (.*)$')
+    if ($evidence.Count -ne 1 -or !(Select-String -Path $log -Quiet -Pattern '^Search verified rows=[1-9][0-9]* artwork=(true|false) stats=true')) {
+        throw "Expected one capture with populated search and beatmap stats. See $log"
+    }
+    if ($Backdrop -and !(Select-String -Path $log -Quiet -Pattern 'artwork=true')) {
+        throw "Missing replay cover. See $log"
+    }
+    $path = $evidence[0].Matches[0].Groups[1].Value
     foreach ($screen in 'main', 'options', 'windows', 'search') {
         Copy-Item -LiteralPath (Join-Path $path "$screen.png") -Destination (Join-Path $dir.FullName "$Name-$screen.png")
     }
@@ -52,4 +61,18 @@ foreach ($shell in 'standalone', 'toolbox') {
         if (!$taiko) { throw 'No taiko fixture' }
         Save-ViewerPair "$shell-taiko" '1440x900' $taiko.chart $taiko.replay $taiko.skin ([int]$taiko.time) $null
     }
+}
+
+if ($Workflows) {
+    $cases = @('viewer','toolbox-viewer')
+    if ($Backend -ne 'software') { $cases += '--gpu' }
+    python tooling/slint-navigation.py $Binary @cases *> (Join-Path $dir.FullName 'navigation.log')
+    if ($LASTEXITCODE) { throw "Navigation failed. See $Output/navigation.log" }
+}
+if ($Probe) {
+    $reference = Join-Path $dir.FullName 'reference'
+    node tooling/viewer-ui.mjs $Manifest $Media $Probe $reference
+    if ($LASTEXITCODE) { throw "Tauri capture failed" }
+    node tooling/viewer-ui-report.mjs $reference $dir.FullName (Join-Path $dir.FullName 'comparison.html')
+    if ($LASTEXITCODE) { throw "Comparison failed" }
 }

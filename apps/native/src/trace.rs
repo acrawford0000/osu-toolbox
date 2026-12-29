@@ -1,6 +1,6 @@
 //! Native replay experiment. Record Slint rendering notifications without synchronous GPU waits.
 use crate::{Player, Toolbox};
-use slint::{ComponentHandle, Timer, TimerMode};
+use slint::{ComponentHandle, Model, Timer, TimerMode};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -185,6 +185,16 @@ impl Trace {
         // Keep the normal app chrome at the requested --capture --size
         // for UI comparisons. Performance probes still own their surface.
         let workspace = capture && std::env::args_os().any(|a| a == "--capture");
+        let populated = workspace && !grid && std::env::args_os().any(|a| a == "--snapshot-search");
+        if populated {
+            crate::workflows::seed_trace_search(
+                map,
+                recordings.first().ok_or("Missing search recording")?,
+                recordings.get(2),
+            )?;
+        }
+        let require_cover = populated && recordings.len() == 3;
+        let mut pending_search: Option<(std::path::PathBuf, Instant)> = None;
         if std::env::args_os().any(|a| a == "--match-surfaces") {
             if with_audio || interactive {
                 return Err("Matched surfaces require a muted, automated run without media".into());
@@ -245,6 +255,36 @@ impl Trace {
         timer.start(TimerMode::Repeated, Duration::from_millis(12), move || {
             let Some(ui) = weak.upgrade() else { return };
             let p = ui.global::<Player>();
+            if passed.get() {
+                return;
+            }
+            if let Some((dir, since)) = &pending_search {
+                let artwork = p
+                    .get_library_covers()
+                    .row_data(0)
+                    .is_some_and(|cover| cover.size().width > 0);
+                let stats = p
+                    .get_library_summaries()
+                    .row_data(0)
+                    .is_some_and(|row| !row.stats.is_empty());
+                let rows = p.get_library_rows().row_count();
+                if since.elapsed() > Duration::from_secs(25) {
+                    eprintln!(
+                        "Incomplete search capture rows={rows} artwork={artwork} stats={stats}"
+                    );
+                } else if p.get_library_busy() || rows == 0 || (require_cover && !artwork) || !stats
+                {
+                    return;
+                } else if let Err(e) = crate::smoke::capture(&ui, dir, "search") {
+                    eprintln!("Search snapshot failed {e}");
+                } else {
+                    eprintln!("Search verified rows={rows} artwork={artwork} stats={stats}");
+                    eprintln!("Evidence {}", dir.display());
+                    passed.set(true);
+                }
+                let _ = slint::quit_event_loop();
+                return;
+            }
             let playback = if started {
                 (to.min(p.get_duration()) - from).max(0.)
             } else {
@@ -413,7 +453,7 @@ impl Trace {
                     }
                 }
                 if capture {
-                    let snapshot = || -> Result<(), Box<dyn std::error::Error>> {
+                    let mut snapshot = || -> Result<(), Box<dyn std::error::Error>> {
                         let dir = tempfile::Builder::new()
                             .prefix("toolbox-seek-")
                             .tempdir()?
@@ -426,6 +466,10 @@ impl Trace {
                             crate::smoke::capture(&ui, &dir, "windows")?;
                             ui.set_viewer_section("viewer".into());
                             p.invoke_browse(0);
+                            if populated {
+                                pending_search = Some((dir, Instant::now()));
+                                return Ok(());
+                            }
                             crate::smoke::capture(&ui, &dir, "search")?;
                         }
                         if grid {
@@ -440,6 +484,7 @@ impl Trace {
                         Ok(())
                     };
                     match snapshot() {
+                        Ok(()) if pending_search.is_some() => return,
                         Ok(()) => passed.set(true),
                         Err(e) => eprintln!("Snapshot failed {e}"),
                     }

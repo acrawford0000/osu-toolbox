@@ -42,13 +42,20 @@ export component ReplayFilters inherits FocusScope {
     in-out property <int> mode;
     in-out property <int> order;
     in property <bool> picker;
+    in property <[string]> collections;
+    in property <bool> recordings: true;
+    in-out property <int> collection;
+    in-out property <int> origin;
+    private property <int> selected-collection: collection;
+    private property <int> selected-origin: origin;
+    callback refresh();
     callback validate([string], int) -> string;
     callback done(bool);
     private property <string> error;
     private property <int> outcome: root.result;
     private property <int> ruleset: root.mode;
     private property <int> sort: root.order;
-    init => { outcome-picker.focus(); }
+    init => { if root.recordings { outcome-picker.focus(); } else { reset.focus(); } }
     key-pressed(e) => {
         if e.text == Key.Escape { root.done(false); return accept; }
         reject
@@ -58,16 +65,17 @@ export component ReplayFilters inherits FocusScope {
         HorizontalLayout {
             spacing: 6px;
             Heading { text: "Filters"; horizontal-stretch: 1; }
-            Action { label: "Reset"; clicked => {
+            reset := Action { label: "Reset"; clicked => {
                 fields.limits = ["","","","","","","","","","",""];
                 fields.matching = 0; root.outcome = 0; root.error = "";
+                root.selected-collection = 0; root.selected-origin = 0;
                 if root.picker { root.ruleset = 0; root.sort = 0; }
             } }
             Action { label: "Cancel"; clicked => { root.done(false); } }
             Action { label: "Apply"; primary: true; clicked => {
                 root.error = root.validate(fields.limits, fields.matching);
                 if root.error == "" {
-                    if root.matching == fields.matching && root.result == root.outcome && root.mode == root.ruleset && root.order == root.sort
+                    if root.collection == root.selected-collection && root.origin == root.selected-origin && root.matching == fields.matching && root.result == root.outcome && root.mode == root.ruleset && root.order == root.sort
                         && root.limits[0] == fields.limits[0]
                         && root.limits[1] == fields.limits[1]
                         && root.limits[2] == fields.limits[2]
@@ -79,6 +87,7 @@ export component ReplayFilters inherits FocusScope {
                         && root.limits[8] == fields.limits[8]
                         && root.limits[9] == fields.limits[9]
                         && root.limits[10] == fields.limits[10] { root.done(false); return; }
+                    root.collection = root.selected-collection; root.origin = root.selected-origin;
                     root.limits = fields.limits; root.matching = fields.matching;
                     root.result = root.outcome;
                     root.mode = root.ruleset; root.order = root.sort;
@@ -91,6 +100,23 @@ export component ReplayFilters inherits FocusScope {
             horizontal-scrollbar-policy: always-off;
             VerticalLayout {
                 alignment: start; spacing: 8px; padding-right: 12px;
+                if root.collections.length > 0: VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Copy { width: 90px; text: "Collection"; }
+                        ComboBox { min-width: 0px; accessible-label: "Collection"; model: root.collections; current-index <=> root.selected-collection; }
+                    }
+                    if root.recordings: HorizontalLayout {
+                        spacing: 8px;
+                        Copy { width: 90px; text: "Recordings"; }
+                        ComboBox { accessible-label: "Recordings"; model: ["All recordings","Score history","Exported files"]; current-index <=> root.selected-origin; }
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Action { label: root.recordings ? "Refresh library" : "Refresh beatmaps"; clicked => { root.refresh(); } }
+                    }
+                }
                 if root.picker: HorizontalLayout {
                     spacing: 8px;
                     ComboBox { accessible-label: "Mode"; current-index <=> root.ruleset;
@@ -99,17 +125,19 @@ export component ReplayFilters inherits FocusScope {
                         model: ["Newest first", "Oldest first", "Accuracy", "Combo", "Highest stars", "Lowest stars", "Highest PP"]; }
                 }
                 HorizontalLayout {
+                    visible: root.recordings;
                     spacing: 8px;
                     Copy { width: 90px; text: "Result"; }
                     outcome-picker := ComboBox { accessible-label: "Result"; current-index <=> root.outcome;
                         model: ["All plays", "1× miss chokes", "SS scores", "With misses", "Missing PP"]; }
                 }
                 fields := PlayFilters {
+                    visible: root.recordings;
                     // Copy values so Cancel cannot mutate the applied model.
                     limits: [root.limits[0], root.limits[1], root.limits[2], root.limits[3], root.limits[4], root.limits[5], root.limits[6], root.limits[7], root.limits[8], root.limits[9], root.limits[10]];
                     matching: root.matching;
                 }
-                Note { text: "Stars and PP use the recorded mods. — means no verified rating is available."; }
+                if root.recordings: Note { text: "Stars and PP use the recorded mods. — means no verified rating is available."; }
             }
         }
     }

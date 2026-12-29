@@ -24,11 +24,13 @@ for (const host of ['toolbox', 'standalone']) {
         return 'data:image/png;base64,' + png.toString('base64');
       });
       if (images[0] === images[1]) throw new Error('Duplicate captures for ' + key);
-      if (
-        page === 'options' &&
-        images.some((src, i) => pairs[host + '-' + width + '-main'][i] === src)
-      )
-        throw new Error('Options did not open for ' + key);
+      for (const [prior, previous] of Object.entries(pairs)) {
+        if (
+          prior.startsWith(host + '-' + width + '-') &&
+          images.some((src, i) => previous[i] === src)
+        )
+          throw new Error('Duplicate page captures for ' + prior + ' and ' + key);
+      }
       pairs[key] = images;
     }
   }

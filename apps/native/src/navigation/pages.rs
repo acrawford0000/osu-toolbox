@@ -234,10 +234,16 @@ fn snapshot(ui: &Toolbox, route: &str) -> Content {
                 p.get_order(),
             );
             let client = p.get_library_client();
+            let (maps, reverse) = (p.get_include_maps(), p.get_reverse_sort());
+            let selection = (
+                p.get_collection_id(),
+                p.get_collection_revision(),
+                p.get_library_origin(),
+            );
             let player = p.get_library_player();
             let names = p.get_library_players();
             let offsets = p.get_library_offsets();
-            let offset = p.get_library_offset();
+
             let (visible, kind, query, slot) = (
                 p.get_library_visible(),
                 p.get_library_kind(),
@@ -249,12 +255,18 @@ fn snapshot(ui: &Toolbox, route: &str) -> Content {
                 if visible {
                     let unchanged = p.get_library_visible()
                         && p.get_library_client() == client
+                        && p.get_collection_id() == selection.0
+                        && p.get_collection_revision() == selection.1
+                        && p.get_library_origin() == selection.2
+                        && p.get_include_maps() == maps
+                        && p.get_reverse_sort() == reverse
+                        && p.get_library_slot() == slot
                         && p.get_library_player() == player
                         && p.get_library_players().row_data(player as usize)
                             == names.row_data(player as usize)
                         && p.get_library_kind() == kind
                         && p.get_library_query() == query
-                        && p.get_library_offset() == offset
+                        && p.get_library_offsets().iter().eq(offsets.iter())
                         && criteria.0.iter().eq(p.get_limits().iter())
                         && criteria.1 == p.get_matching()
                         && criteria.2 == p.get_result()
@@ -263,6 +275,11 @@ fn snapshot(ui: &Toolbox, route: &str) -> Content {
                     p.set_library_visible(true);
                     p.set_library_kind(kind);
                     p.set_library_client(client);
+                    p.set_include_maps(maps);
+                    p.set_collection_id(selection.0);
+                    p.set_collection_revision(selection.1);
+                    p.set_library_origin(selection.2);
+                    p.set_reverse_sort(reverse);
                     p.set_library_players(names);
                     p.set_library_player(player);
                     p.set_limits(criteria.0);

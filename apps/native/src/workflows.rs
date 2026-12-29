@@ -315,6 +315,49 @@ const NORMAL: &str = "osu file format v14\n[General]\nMode:0\nAudioFilename: abs
     [Metadata]\nArtist:Summer\nTitle:Harbor\nVersion:Normal\nCreator:Ink\nBeatmapSetID:7\n\
     [Difficulty]\nCircleSize:4\n[TimingPoints]\n0,500,4,0,0,100,1,0\n[HitObjects]\n64,192,500,1,0\n";
 
+/// Give the desktop search capture a real, disposable installation containing
+/// only the explicitly supplied trace inputs. Never register their parent folders.
+pub(crate) fn seed_trace_search(
+    map: &std::ffi::OsStr,
+    replay: &std::ffi::OsStr,
+    background: Option<&std::ffi::OsString>,
+) -> Result<()> {
+    let (root, home) = sandbox()?;
+    std::fs::create_dir_all(home)?;
+    let fixture = root.join("trace-stable");
+    std::fs::create_dir(&fixture)?;
+    let songs = fixture.join("Songs").join("Trace");
+    let replays = fixture.join("Replays");
+    std::fs::create_dir_all(&songs)?;
+    std::fs::create_dir(&replays)?;
+    let chart = osu_media::read_file(map.as_ref(), 8 << 20)?;
+    File::create_new(songs.join("chart.osu"))?.write_all(&chart)?;
+    File::create_new(replays.join("recording.osr"))?
+        .write_all(&osu_media::read_file(replay.as_ref(), 32 << 20)?)?;
+    if let Some(path) = background
+        && let Some(relative) = osu_media::parse(&chart)?.background
+        && let Some(name) = relative.file_name()
+        && relative == std::path::Path::new(name)
+        && !name.to_string_lossy().contains(':')
+        && relative
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|e| {
+                matches!(
+                    e.to_ascii_lowercase().as_str(),
+                    "png" | "jpg" | "jpeg" | "webp"
+                )
+            })
+    {
+        File::create_new(songs.join(name))?
+            .write_all(&osu_media::read_file(path.as_ref(), 16 << 20)?)?;
+    }
+    let profile = shared_profile()?;
+    profile.add(score_engine::Installation::Stable(&fixture, None))?;
+    profile.refresh_beatmaps()?;
+    Ok(())
+}
+
 fn seed_maps(chart: &str) -> Result<()> {
     let (root, _) = sandbox()?;
     let installation = root.join("fixture");
@@ -1731,9 +1774,41 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
                 return Ok(Done);
             }
             evidence(ui, "playback")?;
-            println!("Viewer click search");
+            println!("Viewer click options");
         }
         18 => {
+            if ui.get_viewer_section() != "options" {
+                return Ok(Wait);
+            }
+            evidence(ui, "options")?;
+            println!("Viewer click mute");
+        }
+        19 => {
+            check(
+                ui.get_viewer_section() == "options",
+                "mute stays inside options",
+            )?;
+            if p.get_muted() {
+                return Ok(Wait);
+            }
+            println!("Viewer click volume");
+        }
+        20 => {
+            let options = ui.global::<crate::bindings::ViewerOptions>();
+            if options.get_master() > 0.33 {
+                return Ok(Wait);
+            }
+            evidence(ui, "volume")?;
+            options.set_muted(true);
+            println!("Viewer click close");
+        }
+        21 => {
+            if ui.get_viewer_section() != "viewer" {
+                return Ok(Wait);
+            }
+            println!("Viewer click search");
+        }
+        22 => {
             if !p.get_library_visible() || p.get_library_busy() {
                 return Ok(Wait);
             }
@@ -1741,6 +1816,85 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
                 p.get_library_kind() == 0 && p.get_library_rows().row_count() > 0,
                 "sidebar opens installed replays",
             )?;
+            println!("Viewer click include");
+        }
+        23 => {
+            if !p.get_include_maps() || p.get_library_busy() {
+                return Ok(Wait);
+            }
+            let results = p.get_library_summaries();
+            check(
+                results.iter().any(|r| r.automatic) && results.iter().any(|r| !r.automatic),
+                "interleaved replay and Auto results",
+            )?;
+            evidence(ui, "blended")?;
+            println!("Viewer click copy");
+        }
+        24 => {
+            if !p.get_copy_visible() || p.get_copy_busy() {
+                return Ok(Wait);
+            }
+            check(
+                p.get_copy_revision().len() == 32
+                    && p.get_copy_title().contains("Normal")
+                    && p.get_copy_labels().row_count() > 0,
+                "copy confirmation identifies difficulty",
+            )?;
+            p.set_copy_name("Replay search test".into());
+            evidence(ui, "copy")?;
+            p.invoke_save_copy();
+        }
+        25 => {
+            if p.get_copy_busy() {
+                return Ok(Wait);
+            }
+            check(
+                p.get_copy_done() && p.get_copy_notice(),
+                "new copy saved and acknowledged",
+            )?;
+            p.set_copy_visible(false);
+            p.set_copy_notice(false);
+            p.set_include_maps(false);
+            p.invoke_library(0, 0);
+        }
+        26 => {
+            if p.get_library_busy() {
+                return Ok(Wait);
+            }
+            let idx = p
+                .get_collection_names()
+                .iter()
+                .position(|c| c.contains("Replay search test"))
+                .ok_or("Missing picker copy")?;
+            p.set_collection_index(idx as i32);
+            p.set_collection_id(
+                p.get_collection_ids()
+                    .row_data(idx)
+                    .ok_or("Missing copy ID")?,
+            );
+            p.set_collection_revision(
+                p.get_collection_versions()
+                    .row_data(idx)
+                    .ok_or("Missing copy version")?,
+            );
+            p.set_library_origin(2);
+            p.invoke_library(0, 0);
+        }
+        27 => {
+            if p.get_library_busy() {
+                return Ok(Wait);
+            }
+            check(
+                p.get_library_summaries().row_count() > 0
+                    && p.get_library_summaries()
+                        .iter()
+                        .all(|r| r.revision == p.get_copy_revision() && !r.automatic),
+                "export and copy filters constrain the exact revision",
+            )?;
+            p.set_collection_id(Default::default());
+            p.set_collection_revision(Default::default());
+            p.set_collection_index(0);
+            p.set_library_origin(0);
             let player = p
                 .get_library_players()
                 .iter()
@@ -1751,7 +1905,7 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             p.set_library_query("ABC".into());
             p.invoke_library(0, 0);
         }
-        19 => {
+        28 => {
             if p.get_library_busy() {
                 return Ok(Wait);
             }
@@ -1760,16 +1914,24 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
                 "filtered replay library",
             )?;
             evidence(ui, "search")?;
+            println!("Viewer click filters");
+        }
+        29 => {
+            if !p.get_editing_filters() {
+                return Ok(Wait);
+            }
+            evidence(ui, "filters")?;
+            p.set_editing_filters(false);
             println!("Viewer click windows");
         }
-        20 => {
+        30 => {
             if ui.get_viewer_section() != "compare" || p.get_library_visible() {
                 return Ok(Wait);
             }
             evidence(ui, "windows")?;
             println!("Input {phase} -1");
         }
-        21 => {
+        31 => {
             if !p.get_library_visible() || p.get_library_busy() {
                 return Ok(Wait);
             }
@@ -1782,13 +1944,13 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             )?;
             println!("Input {phase} 1");
         }
-        22 => {
+        32 => {
             if ui.get_viewer_section() != "compare" || p.get_library_visible() {
                 return Ok(Wait);
             }
             println!("Viewer click add");
         }
-        23 => {
+        33 => {
             if !p.get_library_visible() || p.get_library_busy() {
                 return Ok(Wait);
             }
@@ -1798,7 +1960,7 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             )?;
             p.invoke_library(2, 0);
         }
-        24 => {
+        34 => {
             if p.get_library_busy() || p.get_library_visible() {
                 return Ok(Wait);
             }
@@ -1810,14 +1972,14 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             p.set_linked(false);
             p.set_preview_slot(1);
         }
-        25 => {
+        35 => {
             if p.get_tile_a().size().width == 0 {
                 return Ok(Wait);
             }
             evidence(ui, "track-b")?;
             p.invoke_open("auto-b".into());
         }
-        26 => {
+        36 => {
             check(
                 p.get_label_b() == "Auto" && p.get_name() == "ABC" && p.get_time() == 1.,
                 "Auto replaces only B",
@@ -1828,7 +1990,7 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             p.set_looping(true);
             p.set_playing(true);
         }
-        27 => {
+        37 => {
             if p.get_tile_a().size().width == 0 || p.get_time() < 120. {
                 return Ok(Wait);
             }
@@ -1842,7 +2004,7 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             p.set_tile_a(Default::default());
             p.invoke_seek(1.);
         }
-        28 => {
+        38 => {
             if p.get_tile_a().size().width == 0 {
                 return Ok(Wait);
             }
@@ -1982,7 +2144,8 @@ pub fn run(ui: &Toolbox) -> Result<()> {
             seed_maps(NORMAL)?;
         }
     }
-    if standalone && route == "replay-viewer" {
+    let viewer_pages = std::env::args_os().any(|s| s == "--viewer-pages");
+    if viewer_pages || (standalone && route == "replay-viewer") {
         shared_profile()?.refresh_beatmaps()?;
     }
     if !artwork
@@ -2073,7 +2236,9 @@ pub fn run(ui: &Toolbox) -> Result<()> {
     })
     .iter()
     .copied()
-    .filter(move |(name, _)| !standalone || route.as_str() == *name);
+    .filter(move |(name, _)| {
+        (!viewer_pages || *name == "replay-viewer") && (!standalone || route.as_str() == *name)
+    });
     let mut current = cases.next().ok_or("unknown standalone workflow")?;
     let result = Rc::new(RefCell::new(None));
     let completed = Rc::clone(&result);
@@ -2091,8 +2256,11 @@ pub fn run(ui: &Toolbox) -> Result<()> {
         let Some(ui) = weak.upgrade() else { return };
         let (name, step) = current;
         let outcome = if start.elapsed()
-            > Duration::from_secs(if scores || local { 90 } else { 30 })
-        {
+            > Duration::from_secs(if scores || local || viewer_pages {
+                90
+            } else {
+                30
+            }) {
             if local && phase == 2 && std::env::args_os().any(|s| s == "--score-snapshot-artwork") {
                 Err("no matching cover loaded on page two".into())
             } else {

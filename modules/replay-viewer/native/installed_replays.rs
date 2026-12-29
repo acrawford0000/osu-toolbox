@@ -23,6 +23,7 @@ pub struct Page {
     pub selected: Option<String>,
     /// Session handle and display label for each playable attempt.
     pub rows: Vec<(usize, String)>,
+    pub(super) details: Vec<super::ResultDetail>,
     /// Engine cursor, including after a page of unavailable candidates.
     pub next: Option<usize>,
     /// Some sources are offline, incomplete or need a refresh.
@@ -108,9 +109,11 @@ impl Replays {
                 3 => ReplaySort::Combo,
                 4 | 5 => ReplaySort::Stars,
                 6 => ReplaySort::Pp,
+                7 => ReplaySort::Score,
+                8 => ReplaySort::Misses,
                 _ => ReplaySort::Date,
             },
-            ascending: matches!(search.order, 1 | 5),
+            ascending: matches!(search.order, 1 | 5) != search.reverse,
         };
         let read = || {
             if stop.load(Ordering::Relaxed) {
@@ -126,12 +129,21 @@ impl Replays {
                     },
                     mode,
                     ReplayScope {
+                        hash: search.comparison.as_deref(),
+                        collection: search
+                            .collection
+                            .as_ref()
+                            .map(|(key, revision)| (key.as_str(), revision.as_str())),
                         player: (!search.player.is_empty()).then_some(search.player.as_str()),
                         order,
                         accepts: Some(&accepts),
                         ..Default::default()
                     },
-                    None,
+                    match search.origin {
+                        1 => Some("history"),
+                        2 => Some("exports"),
+                        _ => None,
+                    },
                     offset,
                 )
                 .map_err(|_| STORAGE)
@@ -168,13 +180,16 @@ impl Replays {
             .ok_or(STORAGE)?;
         selected.ids.clear();
         let mut rows = Vec::with_capacity(page.rows.len());
+        let mut details = Vec::with_capacity(page.rows.len());
         for attempt in page.rows {
+            details.push(describe(&attempt));
             let handle = selected.first.checked_add(rows.len()).ok_or(STORAGE)?;
             rows.push((handle, label(&attempt)));
             selected.ids.push((attempt.id, attempt.source));
         }
         Ok(Page {
             players: page.players,
+            details,
             selected: page.selected_player,
             rows,
             next: page.next,
@@ -198,6 +213,74 @@ impl Replays {
             .open_replay_result(&key, Some(&source))
             .map_err(|_| STORAGE)?
             .ok_or(MISSING)
+    }
+}
+
+fn describe(play: &ReplayAttempt) -> super::ResultDetail {
+    let accuracy = play
+        .accuracy
+        .filter(|v| v.is_finite())
+        .map_or_else(|| "—".into(), |v| format!("{v:.2}%"));
+    let date = play.date.get(..19).unwrap_or(&play.date).replace('T', " ");
+    let mode = ["osu!", "Taiko", "Catch", "Mania"]
+        .get(play.mode as usize)
+        .copied()
+        .unwrap_or("Unknown");
+    let title = if play.title.is_empty() {
+        play.filename
+            .clone()
+            .unwrap_or_else(|| "Unknown beatmap".into())
+    } else {
+        play.title.clone()
+    };
+    let song = if play.artist.is_empty() {
+        title
+    } else {
+        format!("{} – {title}", play.artist)
+    };
+    let score = play.raw_score.to_string();
+    let grouped: String = score
+        .chars()
+        .enumerate()
+        .fold(String::new(), |mut text, (i, d)| {
+            if i > 0 && (score.len() - i).is_multiple_of(3) {
+                text.push(',');
+            }
+            text.push(d);
+            text
+        });
+    super::ResultDetail {
+        hash: play.hash.clone(),
+        mode: i32::from(play.mode),
+        title: song,
+        difficulty: play.difficulty.clone(),
+        byline: format!(
+            "{} · {} · {date} · osu!{} · {} · {mode} · {}{}",
+            play.player,
+            play.mods_display,
+            play.source,
+            if play.filename.is_some() {
+                "Exported file"
+            } else {
+                "Score history"
+            },
+            play.mapper,
+            play.stars
+                .map_or_else(String::new, |s| format!(" · {s:.2}★"))
+        ),
+        metrics: format!(
+            "{}×300   {}×100   {}×50   {}× Miss",
+            play.n300, play.n100, play.n50, play.misses
+        ),
+        score: grouped,
+        accuracy,
+        pp: play
+            .pp
+            .filter(|v| v.is_finite())
+            .map_or_else(|| "Unavailable".into(), |v| format!("{v:.1} pp")),
+        combo: format!("{}×", play.combo),
+        supported: play.mods == 0 && play.rate.is_none_or(|r| r == 1.),
+        ..Default::default()
     }
 }
 

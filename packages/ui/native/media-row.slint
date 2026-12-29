@@ -3,6 +3,12 @@ import { Action, Copy, Palette, Panel } from "controls.slint";
 // Compact library result with a separate, keyboard-accessible primary action.
 export component MediaRow inherits Panel {
     in property <string> heading;
+    in property <string> detail;
+    in property <string> byline;
+    in property <string> metrics;
+    in property <string> secondary;
+    callback secondary-clicked();
+    private property <bool> rich: byline != "" || metrics != "";
     in property <string> action;
     in property <bool> enabled: true;
     in property <bool> selected;
@@ -13,12 +19,14 @@ export component MediaRow inherits Panel {
     private property <bool> compact: self.width < 560px;
     background: selected || button.focused ? Palette.hover : Palette.panel;
     border-color: selected || button.focused ? Palette.accent : Palette.border;
+    in property <length> footer-height;
     HorizontalLayout {
+        x: 0px; y: 0px; width: root.width; height: root.height - root.footer-height;
         padding: root.compact ? 8px : 12px;
         spacing: root.compact ? 8px : 12px;
         if root.width >= 380px: Rectangle {
-            width: root.compact ? 52px : 72px;
-            height: 52px;
+            width: root.rich ? (root.compact ? 62px : 80px) : root.compact ? 52px : 72px;
+            height: root.rich ? 56px : 52px;
             border-radius: 8px;
             clip: true;
             background: @linear-gradient(45deg, Palette.sidebar, Palette.accent.with-alpha(0.22), Palette.hover);
@@ -32,17 +40,29 @@ export component MediaRow inherits Panel {
                 commands: "M9 18V5L21 2V15M9 18a3.5 3 0 1 1-7 0a3.5 3 0 1 1 7 0M21 15a3.5 3 0 1 1-7 0a3.5 3 0 1 1 7 0";
             }
         }
-        Copy {
+        if root.rich: VerticalLayout {
+            alignment: center; spacing: 4px; min-width: 0px; horizontal-stretch: 1;
+            Copy { text: root.heading; font-size: 15px; font-weight: 700; min-width: 0px; overflow: elide; }
+            if root.detail != "": Copy { text: root.detail; color: Palette.accent; font-size: 13px; font-weight: 600; min-width: 0px; overflow: elide; }
+            Copy { text: root.byline; font-size: 12px; color: Palette.muted; min-width: 0px; wrap: word-wrap; overflow: elide; }
+            if root.metrics != "": Copy { text: root.metrics; font-size: 13px; min-width: 0px; wrap: word-wrap; overflow: elide; }
+        }
+        if !root.rich: Copy {
             text: root.heading;
             min-width: 0px; horizontal-stretch: 1;
             wrap: word-wrap; vertical-alignment: center;
             font-size: root.compact ? 13px : 15px; font-weight: 600;
         }
         VerticalLayout {
-            alignment: center;
+            alignment: center; spacing: 6px;
+            if root.secondary != "": Action {
+                label: root.secondary; enabled: root.enabled;
+                accessible-label: root.secondary + " · " + root.heading + " · " + root.byline;
+                clicked => { root.secondary-clicked(); }
+            }
             button := Action {
-                label: root.action; primary: true;
-                accessible-label: root.action + " · " + root.heading;
+                label: root.action; primary: !root.rich;
+                accessible-label: root.action + " · " + root.heading + (root.rich ? " · " + root.detail + " · " + root.byline + " · " + root.metrics : "");
                 enabled: root.enabled;
                 clicked => { root.activated(); }
             }

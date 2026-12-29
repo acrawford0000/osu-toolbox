@@ -106,7 +106,7 @@ def viewer_pages(binary, standalone, gpu=False):
         cmd.append("--replay-viewer")
     # The Toolbox rail also has a return-to-home row.
     dy = 0 if standalone else 42
-    points = {"search": (88, 168 + dy), "windows": (88, 206 + dy), "add": (969, 42)}
+    points = {"include": (278,184), "copy": (776,452), "filters": (582,190), "options": (562, 118), "mute": (604, 123), "volume": (484, 169), "close": (811, 58), "search": (88, 168 + dy), "windows": (88, 206 + dy), "add": (969, 42)}
     seen = []
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
         for data in process.stdout:
@@ -122,7 +122,7 @@ def viewer_pages(binary, standalone, gpu=False):
                 forward = line.split()[-1] == "1"
                 seen.append("forward" if forward else "back")
                 press(process.pid, forward)
-        if process.wait() or seen != ["search", "windows", "back", "forward", "add"]:
+        if process.wait() or seen != ["options", "mute", "volume", "close", "search", "include", "copy", "filters", "windows", "back", "forward", "add"]:
             raise RuntimeError(f"Viewer page navigation failed after {seen}")
         if gpu and not initialized:
             raise RuntimeError("Requested WGPU viewer verification but WGPU did not initialize")

@@ -237,6 +237,11 @@ pub(crate) fn matching_players(
 
 #[derive(Default)]
 pub(crate) struct ReplaySearch {
+    pub comparison: Option<String>,
+    pub collection: Option<(String, String)>,
+    pub origin: i32,
+    pub include_maps: bool,
+    pub reverse: bool,
     pub player: String,
     pub client: i32,
     pub filters: Filters,

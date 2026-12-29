@@ -108,18 +108,55 @@ fn chart(media: maps::Media, hash: &str) -> Result<Session> {
 }
 
 #[derive(Default)]
+struct Choice {
+    label: String,
+    id: String,
+    revision: String,
+}
+
+#[derive(Default)]
+struct ResultDetail {
+    hash: String,
+    mode: i32,
+    title: String,
+    difficulty: String,
+    byline: String,
+    metrics: String,
+    score: String,
+    combo: String,
+    accuracy: String,
+    pp: String,
+    supported: bool,
+    auto: bool,
+}
+
+// A blended page can exhaust recordings before beatmaps or vice versa.
+#[derive(Clone, Copy)]
+struct Cursor(Option<usize>, Option<usize>);
+impl Cursor {
+    fn encode(self) -> [i32; 2] {
+        [self.0, self.1].map(|n| n.and_then(|x| i32::try_from(x).ok()).unwrap_or(-1))
+    }
+    fn decode(pair: &[i32; 2]) -> Self {
+        Self(usize::try_from(pair[0]).ok(), usize::try_from(pair[1]).ok())
+    }
+}
+
+#[derive(Default)]
 struct Library {
     maps: Option<maps::Maps>,
     skins: Option<skins::Skins>,
     replays: Option<replays::Replays>,
     indexing: bool,
     keys: Vec<Key>,
-    pages: Vec<usize>,
-    next: Option<usize>,
+    pages: Vec<Cursor>,
+    next: Option<Cursor>,
 }
 struct Page {
     players: Option<(Vec<String>, usize)>,
     labels: Vec<String>,
+    choices: Option<Vec<Choice>>,
+    details: Vec<ResultDetail>,
     offsets: Vec<i32>,
     status: String,
     prev: bool,
@@ -157,25 +194,50 @@ impl Library {
             _ => self.pages.clear(),
         }
         self.next = None;
-        let offset = self.pages.last().copied().unwrap_or_default();
+        let cursor = self
+            .pages
+            .last()
+            .copied()
+            .unwrap_or(Cursor(Some(0), Some(0)));
+        let offset = if kind == 1 { cursor.1 } else { cursor.0 }.unwrap_or_default();
+        let mut details = Vec::new();
+        let mut next_play = None;
+        let mut next_map = None;
         let mut note = "";
         let mut players = None;
-        let rows: Vec<(Key, String)> = match kind {
-            0 => {
-                if self.replays.is_none() {
-                    self.replays = Some(replays::Replays::scan(stop)?);
+        let mut rows: Vec<(Key, String)> = match kind {
+            0 if cursor.0.is_none() => Vec::new(),
+            0 => 'recordings: {
+                if search.comparison.as_deref() == Some("") {
+                    return Err("This playback has no installed difficulty to compare.");
                 }
-                if op == -2
-                    && !self.indexing
-                    && let Some(lib) = &self.replays
-                {
-                    lib.refresh()?;
-                }
-                let page = self
-                    .replays
-                    .as_ref()
-                    .ok_or("Replay library unavailable.")?
-                    .search(q, search, offset, stop)?;
+                let fetched = (|| {
+                    if self.replays.is_none() {
+                        self.replays = Some(replays::Replays::scan(stop)?);
+                    }
+                    if op == -2
+                        && !self.indexing
+                        && let Some(lib) = &self.replays
+                    {
+                        lib.refresh()?;
+                    }
+                    self.replays
+                        .as_ref()
+                        .ok_or("Replay library unavailable.")?
+                        .search(q, search, offset, stop)
+                })();
+                let page = match fetched {
+                    Ok(page) => page,
+                    Err(_)
+                        if search.include_maps
+                            && search.comparison.is_none()
+                            && !stop.load(Ordering::Acquire) =>
+                    {
+                        note = " · Recordings unavailable. Refresh your folders.";
+                        break 'recordings Vec::new();
+                    }
+                    Err(e) => return Err(e),
+                };
                 let mut names = vec!["All players".to_owned()];
                 names.extend(page.players);
                 let index = page.selected.map_or(0, |name| {
@@ -188,7 +250,8 @@ impl Library {
                 });
                 players = Some((names, index));
                 self.indexing = page.indexing;
-                self.next = page.next;
+                next_play = page.next;
+                details = page.details;
                 if page.indexing {
                     note = " · Scanning exports, refresh for more.";
                 } else if page.unavailable {
@@ -199,16 +262,7 @@ impl Library {
                     .map(|(id, label)| (Key::Replay(id), label))
                     .collect()
             }
-            1 => {
-                if op == -2 {
-                    self.maps()?.refresh(refresh)?;
-                }
-                let (rows, next) = self.maps()?.search(q, offset)?;
-                self.next = next;
-                rows.into_iter()
-                    .map(|(hash, label)| (Key::Map(hash), label))
-                    .collect()
-            }
+            1 => Vec::new(),
             2 => {
                 if self.skins.is_none() {
                     self.skins = Some(skins::Skins::scan(stop)?);
@@ -220,7 +274,7 @@ impl Library {
                     .page(q, offset);
                 if rows.len() > 100 {
                     rows.truncate(100);
-                    self.next = Some(offset + 100);
+                    next_play = Some(offset + 100);
                 }
                 rows.into_iter()
                     .map(|(id, label)| (Key::Skin(id), label))
@@ -228,6 +282,41 @@ impl Library {
             }
             _ => return Err("Choose a library."),
         };
+        if (kind == 1 || (kind == 0 && search.include_maps && search.comparison.is_none()))
+            && let Some(start) = cursor.1
+        {
+            let maps = self.maps().and_then(|catalog| {
+                if op == -2 {
+                    catalog.refresh(refresh)?;
+                }
+                catalog.filtered(q, start, search)
+            });
+            match maps {
+                Ok((maps, next)) => {
+                    next_map = next;
+                    for (i, (hash, label)) in maps.into_iter().enumerate() {
+                        let at = (i * 4 + 3).min(rows.len());
+                        details.insert(
+                            at,
+                            ResultDetail {
+                                hash: hash.clone(),
+                                title: label.clone(),
+                                auto: true,
+                                supported: true,
+                                byline: "Auto · Installed beatmap".into(),
+                                ..Default::default()
+                            },
+                        );
+                        rows.insert(at, (Key::Map(hash), label));
+                    }
+                }
+                Err(_) if kind == 0 => note = " · Beatmaps unavailable. Refresh your folders.",
+                Err(error) => return Err(error),
+            }
+        }
+        if next_map.is_some() || next_play.is_some() {
+            self.next = Some(Cursor(next_play, next_map));
+        }
         let status = if rows.is_empty() && self.next.is_some() {
             "No playable recordings on this page. Try Next.".to_owned()
         } else if kind == 0 && rows.is_empty() {
@@ -241,12 +330,19 @@ impl Library {
         };
         let (keys, labels) = rows.into_iter().unzip();
         self.keys = keys;
+        let choices = if kind != 2 && (op == -2 || op == 0 || op == 4) {
+            self.maps().and_then(maps::Maps::choices).ok()
+        } else {
+            None
+        };
         Ok(Page {
+            choices,
             players,
             labels,
+            details,
             offsets: self.pages[self.pages.len().saturating_sub(64)..]
                 .iter()
-                .map(|&n| n as i32)
+                .flat_map(|c| c.encode())
                 .collect(),
             status,
             prev: !self.pages.is_empty(),
@@ -261,6 +357,7 @@ impl Library {
                     slot,
                 ));
             }
+            Key::Map(_) if slot > 0 => return Err("Choose a recording to add a track."),
             Key::Map(hash) => (hash.clone(), None),
             Key::Replay(id) => {
                 let bytes = self
@@ -297,10 +394,10 @@ enum Job {
     Revisit(
         i32,
         String,
-        Vec<usize>,
+        Vec<Cursor>,
         Box<crate::play_filters::ReplaySearch>,
     ),
-    Open(usize, usize),
+    Open(usize, usize, u64),
     Close,
 }
 struct Shutdown(Arc<AtomicBool>, Arc<score_engine::BeatmapRefresh>);
@@ -311,7 +408,95 @@ impl Drop for Shutdown {
     }
 }
 
+// Explicit writes are separate from the cancellable, latest-search-only queue.
+fn connect_copies(ui: &Toolbox) {
+    let weak = ui.as_weak();
+    ui.global::<Player>().on_choose_copy(move |index| {
+        let Some(ui) = weak.upgrade() else { return };
+        let p = ui.global::<Player>();
+        if p.get_copy_busy() || p.get_library_busy() || p.get_copy_notice() {
+            return;
+        }
+        let Some(row) = p.get_library_summaries().row_data(index as usize) else {
+            return;
+        };
+        if !row.copyable {
+            return;
+        }
+        p.set_copy_revision(row.revision);
+        p.set_copy_title(if row.difficulty.is_empty() {
+            row.title
+        } else {
+            format!("{} [{}]", row.title, row.difficulty).into()
+        });
+        p.set_copy_busy(true);
+        p.set_copy_done(false);
+        p.set_copy_index(0);
+        p.set_copy_name(Default::default());
+        p.set_copy_status("Loading Toolbox copies…".into());
+        p.set_copy_visible(true);
+        p.set_copy_targets(Default::default());
+        p.set_copy_labels(Default::default());
+        let weak = ui.as_weak();
+        std::thread::spawn(move || {
+            let choices = maps::Maps::open().and_then(|maps| maps.choices());
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                let p = ui.global::<Player>();
+                p.set_copy_busy(false);
+                let Ok(rows) = choices else {
+                    p.set_copy_status("Could not load Toolbox copies.".into());
+                    return;
+                };
+                let mut ids = vec![SharedString::default()];
+                let mut names = vec![SharedString::from("New Toolbox copy")];
+                for row in rows.into_iter().filter(|row| row.id.starts_with("copy:")) {
+                    ids.push(row.id.into());
+                    names.push(row.label.into());
+                }
+                p.set_copy_targets(ModelRc::new(VecModel::from(ids)));
+                p.set_copy_labels(ModelRc::new(VecModel::from(names)));
+                p.set_copy_status(
+                    "Only the Toolbox copy changes. Existing entries stay in order.".into(),
+                );
+            });
+        });
+    });
+    let weak = ui.as_weak();
+    ui.global::<Player>().on_save_copy(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let p = ui.global::<Player>();
+        if !p.get_copy_visible() || p.get_copy_busy() || p.get_copy_done() {
+            return;
+        }
+        let Some(target) = p.get_copy_targets().row_data(p.get_copy_index() as usize) else {
+            return;
+        };
+        let target = target.to_string();
+        let hash = p.get_copy_revision().to_string();
+        let name = p.get_copy_name().to_string();
+        p.set_copy_busy(true);
+        p.set_copy_notice(false);
+        p.set_copy_status("Saving…".into());
+        let weak = ui.as_weak();
+        std::thread::spawn(move || {
+            let result =
+                maps::Maps::open().and_then(|maps| maps.add_to_copy(&hash, &target, &name));
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                let p = ui.global::<Player>();
+                p.set_copy_busy(false);
+                p.set_copy_notice(true);
+                p.set_copy_done(result.is_ok());
+                p.set_copy_status(match result {
+                    Ok(msg) => msg.into(),
+                    Err(msg) => msg.into(),
+                });
+            });
+        });
+    });
+}
+
 pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
+    connect_copies(ui);
     let weak = ui.as_weak();
     let (tx, rx) = sync_channel::<()>(1);
     let pending = Arc::new(Mutex::new(
@@ -321,14 +506,20 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
     let epoch = Arc::new(AtomicU64::default());
     let generation = epoch.clone();
     let guard = std::cell::RefCell::new(Shutdown(Arc::new(AtomicBool::new(false)), Arc::default()));
+    let shown = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let published = shown.clone();
     std::thread::spawn(move || {
         let mut lib = Library::default();
+        let mut generation_of_rows = 0;
         while rx.recv().is_ok() {
             let Some((id, job, stop, refresh)) = work.lock().ok().and_then(|mut p| p.take()) else {
                 continue;
             };
             if id != generation.load(Ordering::Acquire) {
                 continue;
+            }
+            if !matches!(job, Job::Open(..)) {
+                generation_of_rows = id;
             }
             let result = match job {
                 Job::Close => {
@@ -351,9 +542,21 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
                         })
                         .map(Ok)
                 }
-                Job::Open(index, slot) => lib.select(index, slot, &stop).map(Err),
+                Job::Open(index, slot, shown) if shown == generation_of_rows => {
+                    lib.select(index, slot, &stop).map(Err)
+                }
+                Job::Open(..) => Err("Results changed. Search again."),
             };
+            let mut revisions = std::collections::BTreeMap::<String, Vec<usize>>::new();
+            if let Ok(Ok(page)) = &result {
+                for (index, d) in page.details.iter().enumerate() {
+                    if d.hash.len() == 32 && d.hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        revisions.entry(d.hash.clone()).or_default().push(index);
+                    }
+                }
+            }
             let current = generation.clone();
+            let published = published.clone();
             let commands = render.clone();
             if weak
                 .upgrade_in_event_loop(move |ui| {
@@ -363,8 +566,41 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
                     let p = ui.global::<Player>();
                     p.set_library_busy(false);
                     match result {
-                        Err(e) => p.set_library_status(e.into()),
+                        Err(e) => {
+                            p.set_library_warning(true);
+                            p.set_library_status(e.into());
+                        }
                         Ok(Ok(page)) => {
+                            published.store(id, Ordering::Release);
+                            if let Some(mut rows) = page.choices {
+                                let key = p.get_collection_id();
+                                let revision = p.get_collection_revision();
+                                let index = rows
+                                    .iter()
+                                    .position(|row| {
+                                        row.id == key.as_str() && row.revision == revision.as_str()
+                                    })
+                                    .unwrap_or_else(|| {
+                                        rows.push(Choice {
+                                            label: "Collection changed · select again".into(),
+                                            id: key.to_string(),
+                                            revision: revision.to_string(),
+                                        });
+                                        rows.len() - 1
+                                    });
+                                let names: Vec<SharedString> =
+                                    rows.iter().map(|row| row.label.as_str().into()).collect();
+                                let ids: Vec<SharedString> =
+                                    rows.iter().map(|row| row.id.as_str().into()).collect();
+                                let versions: Vec<SharedString> = rows
+                                    .iter()
+                                    .map(|row| row.revision.as_str().into())
+                                    .collect();
+                                p.set_collection_names(ModelRc::new(VecModel::from(names)));
+                                p.set_collection_ids(ModelRc::new(VecModel::from(ids)));
+                                p.set_collection_versions(ModelRc::new(VecModel::from(versions)));
+                                p.set_collection_index(index as i32);
+                            }
                             if let Some((names, index)) = page.players {
                                 p.set_library_players(ModelRc::new(VecModel::from(
                                     names
@@ -377,7 +613,43 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
                             p.set_library_offsets(ModelRc::new(VecModel::from(page.offsets)));
                             p.set_library_prev(page.prev);
                             p.set_library_next(page.next);
+                            p.set_library_warning(page.status.contains(" · "));
                             p.set_library_status(page.status.into());
+                            let hashes: Vec<SharedString> = page
+                                .details
+                                .iter()
+                                .map(|d| d.hash.as_str().into())
+                                .collect();
+                            p.invoke_library_artwork(ModelRc::new(VecModel::from(hashes)), false);
+                            let summaries: Vec<_> = page
+                                .details
+                                .into_iter()
+                                .map(|d| crate::bindings::ReplaySummary {
+                                    revision: d.hash.as_str().into(),
+                                    copyable: d.hash.len() == 32
+                                        && d.hash.bytes().all(|b| b.is_ascii_hexdigit()),
+                                    title: d.title.into(),
+                                    difficulty: d.difficulty.into(),
+                                    byline: d.byline.into(),
+                                    metrics: d.metrics.into(),
+                                    score: d.score.into(),
+                                    combo: d.combo.into(),
+                                    accuracy: d.accuracy.into(),
+                                    pp: d.pp.into(),
+                                    stats: Default::default(),
+                                    compatible: !d.auto
+                                        && d.supported
+                                        && !d.hash.is_empty()
+                                        && d.hash.eq_ignore_ascii_case(&p.get_library_hash())
+                                        && d.mode
+                                            == ui
+                                                .global::<crate::bindings::ViewerOptions>()
+                                                .get_mode(),
+                                    supported: d.supported,
+                                    automatic: d.auto,
+                                })
+                                .collect();
+                            p.set_library_summaries(ModelRc::new(VecModel::from(summaries)));
                             p.set_library_rows(ModelRc::new(VecModel::from(
                                 page.labels
                                     .into_iter()
@@ -406,9 +678,75 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
             {
                 break;
             }
+            // Publish fast text results first. Resolve each revision only once per page,
+            // dropping late results if a search, close or library selection supersedes it.
+            let hashes: Vec<_> = revisions.keys().cloned().collect();
+            for batch in hashes.chunks(4) {
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
+                let Ok(stats) = lib.maps().and_then(|maps| maps.stats(batch)) else {
+                    break;
+                };
+                let changes: Vec<_> = batch
+                    .iter()
+                    .zip(stats)
+                    .filter_map(|(hash, value)| {
+                        let stats = value?;
+                        let seconds = stats.length_ms.map(|v| (v / 1000.).round() as u32);
+                        let length = seconds
+                            .map_or_else(String::new, |s| format!("{}:{:02} · ", s / 60, s % 60));
+                        let bpm = match (stats.bpm_min, stats.bpm_max) {
+                            (Some(a), Some(b)) if a.round() != b.round() => {
+                                format!("{a:.0}–{b:.0} BPM · ")
+                            }
+                            (Some(a), _) => format!("{a:.0} BPM · "),
+                            _ => String::new(),
+                        };
+                        let stars = stats
+                            .stars
+                            .map_or_else(String::new, |value| format!("{value:.2}★ · "));
+                        let caption = format!(
+                            "Base · {stars}{length}{bpm}CS {:.1}   AR {:.1}   OD {:.1}   HP {:.1}",
+                            stats.cs, stats.ar, stats.od, stats.hp
+                        );
+                        Some((revisions[hash].clone(), caption))
+                    })
+                    .collect();
+                if changes.is_empty() {
+                    continue;
+                }
+                let current = generation.clone();
+                if weak
+                    .upgrade_in_event_loop(move |ui| {
+                        if id != current.load(Ordering::Acquire) {
+                            return;
+                        }
+                        let model = ui.global::<Player>().get_library_summaries();
+                        for (indices, caption) in changes {
+                            for index in indices {
+                                if let Some(mut row) = model.row_data(index) {
+                                    row.stats = caption.as_str().into();
+                                    model.set_row_data(index, row);
+                                }
+                            }
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
         }
     });
     let weak = ui.as_weak();
+    ui.global::<Player>()
+        .on_library_artwork(crate::artwork::loader(
+            ui,
+            (320, 180),
+            |ui| ui.global::<Player>().get_library_covers(),
+            |ui, images| ui.global::<Player>().set_library_covers(images),
+        ));
     ui.global::<Player>()
         .on_matching_players(crate::play_filters::matching_players);
     ui.global::<Player>()
@@ -422,17 +760,29 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
         };
         let p = ui.global::<Player>();
         let id = epoch.fetch_add(1, Ordering::AcqRel) + 1;
+        p.set_library_warning(false);
         let job = match op {
             3 => {
                 p.set_library_visible(false);
+                p.set_copy_visible(false);
+                p.invoke_library_artwork(Default::default(), false);
                 Job::Close
             }
-            2 => {
+            2 | 5 => {
                 p.set_library_status("Opening selection…".into());
-                Job::Open(index as usize, p.get_library_slot() as usize)
+                let slot = if op == 5 {
+                    p.get_next_track()
+                } else {
+                    p.get_library_slot()
+                };
+                Job::Open(index as usize, slot as usize, shown.load(Ordering::Acquire))
             }
             _ => {
                 p.set_library_rows(Default::default());
+                p.set_library_summaries(Default::default());
+                if op == -2 {
+                    p.invoke_library_artwork(Default::default(), true);
+                }
                 p.set_library_prev(false);
                 p.set_library_next(false);
                 p.set_library_status("Searching installed libraries…".into());
@@ -442,7 +792,20 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
                     p.set_library_status("Use a shorter search.".into());
                     return;
                 }
+                let comparing = p.get_library_kind() == 0 && p.get_library_slot() > 0;
                 let search = Box::new(crate::play_filters::ReplaySearch {
+                    comparison: comparing.then(|| p.get_library_hash().to_string()),
+                    reverse: p.get_reverse_sort(),
+                    origin: p.get_library_origin(),
+                    collection: (!p.get_collection_id().is_empty()).then(|| {
+                        (
+                            p.get_collection_id().to_string(),
+                            p.get_collection_revision().to_string(),
+                        )
+                    }),
+                    include_maps: p.get_include_maps()
+                        && p.get_library_origin() == 0
+                        && p.get_library_player() == 0,
                     client: p.get_library_client(),
                     player: if p.get_library_player() > 0 {
                         p.get_library_players()
@@ -454,7 +817,11 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
                     },
                     filters: crate::play_filters::Filters::read(p.get_limits(), p.get_matching())
                         .unwrap_or_default(),
-                    mode: p.get_mode(),
+                    mode: if comparing {
+                        ui.global::<crate::bindings::ViewerOptions>().get_mode() + 1
+                    } else {
+                        p.get_mode()
+                    },
                     order: p.get_order(),
                     result: p.get_result(),
                 });
@@ -464,8 +831,12 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
                         query.to_string(),
                         p.get_library_offsets()
                             .iter()
-                            .take(64)
-                            .filter_map(|i| usize::try_from(i).ok())
+                            .take(128)
+                            .collect::<Vec<_>>()
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(Cursor::decode)
                             .collect(),
                         search,
                     )
@@ -486,4 +857,31 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
             p.set_library_status("Library unavailable.".into());
         }
     });
+}
+
+#[cfg(test)]
+mod paging_tests {
+    use super::*;
+    #[test]
+    fn blended_history_keeps_exhaustion_distinct_from_page_zero() {
+        for cursor in [
+            Cursor(Some(0), Some(0)),
+            Cursor(None, Some(100)),
+            Cursor(Some(32), None),
+        ] {
+            let restored = Cursor::decode(&cursor.encode());
+            assert_eq!((restored.0, restored.1), (cursor.0, cursor.1));
+        }
+    }
+    #[test]
+    fn a_beatmap_can_never_replace_a_comparison_session() {
+        let mut library = Library {
+            keys: vec![Key::Map("example".into())],
+            ..Default::default()
+        };
+        assert!(matches!(
+            library.select(0, 1, &AtomicBool::new(false)),
+            Err("Choose a recording to add a track.")
+        ));
+    }
 }

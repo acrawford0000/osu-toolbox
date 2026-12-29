@@ -3,21 +3,54 @@ import { SearchField } from "../../../packages/ui/native/search-field.slint";
 import { ReplayFilters } from "../../../packages/ui/native/play-filters.slint";
 import { MetricsOverlay } from "../../../packages/ui/native/metrics.slint";
 import { MediaRow } from "../../../packages/ui/native/media-row.slint";
-import { ComboBox, ScrollView, ListView } from "std-widgets.slint";
+import { ComboBox, ScrollView, ListView, LineEdit } from "std-widgets.slint";
 import { Bookmarks, BookmarkEditor } from "bookmarks.slint";
 import { Timeline, TimelineState, RecordedInputs, EventNavigation } from "timeline.slint";
 import { ViewerOptions } from "options.slint";
 import { ReplayHud, PlayReadout } from "hud.slint";
-import { Slider } from "../../../packages/ui/native/adjustments.slint";
+import { CheckBox, Slider } from "../../../packages/ui/native/adjustments.slint";
 import { Palette, Action, Heading, Panel, Note, Copy } from "../../../packages/ui/native/controls.slint";
 
+export struct ReplaySummary {
+    revision: string, copyable: bool,
+    title: string, difficulty: string, byline: string, metrics: string,
+    automatic: bool, compatible: bool, supported: bool,
+    score: string, combo: string, accuracy: string, pp: string, stats: string,
+}
+
 export global Player {
+    in-out property <bool> copy-visible;
+    in-out property <bool> copy-busy;
+    in-out property <bool> copy-done;
+    in-out property <bool> copy-notice;
+    in-out property <int> copy-index;
+    in-out property <string> copy-name;
+    in-out property <string> copy-status;
+    in-out property <string> copy-revision;
+    in-out property <string> copy-title;
+    in-out property <[string]> copy-labels;
+    in-out property <[string]> copy-targets;
+    callback choose-copy(int);
+    callback save-copy();
+    in-out property <[ReplaySummary]> library-summaries;
+    in-out property <[image]> library-covers;
+    in-out property <string> library-hash;
+    in-out property <bool> include-maps;
+    in-out property <int> library-origin;
+    in-out property <int> collection-index;
+    in-out property <string> collection-id;
+    in-out property <string> collection-revision;
+    in-out property <[string]> collection-names: ["All collections"];
+    in-out property <[string]> collection-ids: [""];
+    in-out property <[string]> collection-versions: [""];
+    in-out property <bool> reverse-sort;
+    callback library-artwork([string], bool);
     in-out property <[string]> limits: ["","","","","","","","","","",""];
     in-out property <int> matching;
     in-out property <int> result;
     in-out property <bool> editing-filters;
     callback validate-filters([string],int) -> string;
-    out property <bool> constrained: library-player != 0 || library-client != 0 || result != 0 || mode != 0 || order != 0 || limits[0] != "" || limits[1] != "" || limits[2] != "" || limits[3] != "" || limits[4] != "" || limits[5] != "" || limits[6] != "" || limits[7] != "" || limits[8] != "" || limits[9] != "" || limits[10] != "";
+    out property <bool> constrained: library-origin != 0 || collection-id != "" || reverse-sort || library-player != 0 || library-client != 0 || result != 0 || mode != 0 || order != 0 || limits[0] != "" || limits[1] != "" || limits[2] != "" || limits[3] != "" || limits[4] != "" || limits[5] != "" || limits[6] != "" || limits[7] != "" || limits[8] != "" || limits[9] != "" || limits[10] != "";
 
     in-out property <int> library-player;
     in-out property <int> library-client;
@@ -32,30 +65,31 @@ export global Player {
     in-out property <int> library-kind;
     in-out property <int> library-slot;
     in-out property <[int]> library-offsets;
-    out property <int> library-offset: library-offsets.length > 0 ? library-offsets[library-offsets.length - 1] : 0;
+    out property <int> library-offset: library-offsets.length >= 2 ? max(library-offsets[library-offsets.length - 2],library-offsets[library-offsets.length - 1]) : 0;
     in-out property <string> library-query;
     in-out property <string> library-status;
+    in-out property <bool> library-warning;
     in-out property <[string]> library-rows;
     callback library(int, int);
     in-out property <int> preview-slot;
     in-out property <int> library-revision;
     public function search-library(kind: int, slot: int) {
         library-revision += 1;
-        if library-kind == kind {
-            editing-filters = false;
-            library-visible = true;
-            library-slot = slot;
-            library(4, 0);
-        } else {
-            browse(kind);
-            library-slot = slot;
-        }
+        copy-visible = false;
+        let revisit = library-kind == kind && library-slot == slot;
+        if library-kind != kind { library-query = ""; }
+        editing-filters = false;
+        library-visible = true;
+        library-kind = kind;
+        library-slot = slot;
+        library(revisit && slot == 0 ? 4 : 0, 0);
     }
     public function file(action: string) {
         if library-visible { library(3, 0); }
         open(action);
     }
     public function browse(kind: int) {
+        copy-visible = false;
         editing-filters = false;
         library-visible = true;
         library-kind = kind;
@@ -482,11 +516,8 @@ component SkinChoice inherits HorizontalLayout {
 
 component FileActions inherits HorizontalLayout {
     spacing: 6px; alignment: start;
-    if Player.library-kind != 2: Action {
-        label: "Try sample"; enabled: !Player.loading;
-        clicked => { Player.file("sample"); }
-    }
-    if Player.library-kind != 2: Action {
+
+    if Player.library-kind != 2 && Player.library-slot == 0: Action {
         label: Player.library-kind == 1 ? "Open beatmap" : "Open replay"; primary: true; enabled: !Player.loading;
         clicked => { Player.file(Player.library-kind == 1 ? "map" : "replay"); }
     }
@@ -508,16 +539,17 @@ component SearchSort inherits Rectangle {
         spacing: 5px;
         Heading { text: name; font-size: 13px; }
         if i == 0: SearchablePicker {
+            enabled: Player.library-kind == 0;
             height: 34px;
             label: "Player"; search-label: "Search players";
             model: Player.library-players; current-index: Player.library-player;
             filter(names, query) => { Player.matching-players(names,query) }
-            selected(index) => { Player.library-player = index; root.refresh(); }
+            selected(index) => { Player.library-player = index; if index > 0 { Player.include-maps = false; } root.refresh(); }
         }
         if i == 1: ComboBox {
-            accessible-label: "Mode"; min-width: 0px; height: 34px;
+            enabled: Player.library-slot == 0; accessible-label: "Mode"; min-width: 0px; height: 34px;
             model: ["All modes", "osu!", "Taiko", "Catch", "Mania"];
-            current-index <=> Player.mode; selected(_) => { root.refresh(); }
+            current-index: Player.library-slot > 0 ? ViewerOptions.mode + 1 : Player.mode; selected(_) => { Player.mode = self.current-index; root.refresh(); }
         }
         if i == 2: ComboBox {
             accessible-label: "Game client"; min-width: 0px; height: 34px;
@@ -525,18 +557,56 @@ component SearchSort inherits Rectangle {
             current-index <=> Player.library-client;
             selected(_) => { Player.library-player = 0; root.refresh(); }
         }
-        if i == 3: ComboBox {
-            accessible-label: "Sort by"; min-width: 0px; height: 34px;
-            model: ["Newest first", "Oldest first", "Accuracy", "Combo", "Highest stars", "Lowest stars", "Highest PP"];
-            current-index <=> Player.order; selected(_) => { root.refresh(); }
+        if i == 3: HorizontalLayout {
+            spacing: 4px;
+            ComboBox {
+                enabled: Player.library-kind == 0;
+                accessible-label: "Sort by"; min-width: 0px; height: 34px;
+                model: ["Date", "Accuracy", "Combo", "Stars", "PP", "Score", "Misses"];
+                current-index: [0,0,1,2,3,3,4,5,6][Player.order];
+                selected(_) => {
+                    Player.order = [0,2,3,4,6,7,8][self.current-index];
+                    Player.reverse-sort = false;
+                    root.refresh();
+                }
+            }
+            Action {
+                enabled: Player.library-kind == 0;
+                width: 32px; variant: ghost;
+                label: Player.reverse-sort ? "↑" : "↓";
+                accessible-label: Player.reverse-sort ? "Sort descending" : "Sort ascending";
+                clicked => { Player.reverse-sort = !Player.reverse-sort; root.refresh(); }
+            }
         }
+    }
+}
+
+component CopyEditor inherits FocusScope {
+    callback close();
+    init => { back.focus(); }
+    key-pressed(e) => {
+        if e.text == Key.Escape { root.close(); return accept; }
+        reject
+    }
+    VerticalLayout {
+        alignment: start; spacing: 12px; padding: 12px;
+        HorizontalLayout {
+            Heading { text: "Add to copy"; font-size: 20px; horizontal-stretch: 1; }
+            back := Action { label: Player.copy-done ? "Done" : Player.copy-busy ? "Close" : "Cancel"; clicked => { root.close(); } }
+        }
+        Copy { text: Player.copy-title; wrap: word-wrap; }
+        Note { text: "Revision  " + Player.copy-revision; wrap: word-wrap; }
+        ComboBox { accessible-label: "Toolbox copy"; model: Player.copy-labels; current-index <=> Player.copy-index; enabled: !Player.copy-busy && !Player.copy-done; }
+        if Player.copy-index == 0: LineEdit { placeholder-text: "Copy name"; accessible-label: "Copy name"; text <=> Player.copy-name; enabled: !Player.copy-busy && !Player.copy-done; }
+        Note { text: Player.copy-status; }
+        if !Player.copy-done: Action { label: "Add to copy"; primary: true; enabled: !Player.copy-busy && Player.copy-labels.length > 0 && (Player.copy-index > 0 || Player.copy-name != ""); clicked => { Player.save-copy(); } }
     }
 }
 
 component LibraryPicker inherits FocusScope {
     private property <bool> short: self.height < 528px;
     private property <bool> sorting;
-    private property <bool> compact-sort: short && narrow && Player.library-kind == 0;
+    private property <bool> compact-sort: short && narrow && Player.library-kind != 2;
     changed compact-sort => { if !compact-sort { sorting = false; } }
     changed sorting => { if sorting { close-sort.focus(); } else { search.focus(); } }
     callback manage(string);
@@ -547,12 +617,42 @@ component LibraryPicker inherits FocusScope {
     private property <string> title: ["Search replays", "Search beatmaps", "Search skins"][Player.library-kind];
     private property <string> action: Player.library-kind == 1 ? "Watch Auto"
         : Player.library-kind == 2 ? "Apply" : !replay-picker || Player.library-slot == 0 ? "Watch"
-        : Player.compare ? "Replace" : "Add";
+        : "Use as " + ["A","B","C","D"][Player.library-slot];
     private property <int> current: -1;
+    private property <bool> auto-only: Player.library-kind == 1;
+    private property <int> kind: Player.library-kind;
+    changed kind => { root.auto-only = Player.library-kind == 1; }
+    private property <bool> focus-page;
+    private property <bool> busy: Player.library-busy;
+    changed busy => {
+        if !self.busy && self.focus-page {
+            self.focus-page = false;
+            if Player.library-rows.length > 0 { self.move(0); } else { search.focus(); }
+        }
+    }
     private property <int> revision: Player.library-revision;
     changed revision => { root.current = -1; results.content-y = 0px; search.focus(); }
     init => { search.focus(); }
+    function reset-search() {
+        Player.reverse-sort = false;
+        Player.collection-index = 0;
+        Player.collection-id = "";
+        Player.collection-revision = "";
+        Player.library-origin = 0;
+        Player.include-maps = false;
+        Player.library-client = 0;
+        Player.library-player = 0;
+        Player.mode = 0;
+        Player.result = 0;
+        Player.order = 0;
+        Player.matching = 0;
+        Player.limits = ["","","","","","","","","","",""];
+        Player.library-query = "";
+        root.request(0);
+        search.focus();
+    }
     function request(op: int) {
+        root.focus-page = op == 1 || op == -1;
         root.current = -1;
         results.content-y = 0px;
         Player.library(op, 0);
@@ -576,7 +676,7 @@ component LibraryPicker inherits FocusScope {
     }
     key-pressed(e) => {
         if root.sorting && e.text == Key.Escape { root.sorting = false; return accept; }
-        if !root.sorting && !Player.editing-filters && search.shortcut(e) { return accept; }
+        if !root.sorting && !Player.editing-filters && !Player.copy-visible && search.shortcut(e) { return accept; }
         reject
     }
     VerticalLayout {
@@ -587,27 +687,45 @@ component LibraryPicker inherits FocusScope {
         close-sort := Action { label: "Show results"; primary: true; clicked => { root.sorting = false; } }
         Rectangle { vertical-stretch: 1; }
     }
+    if Player.copy-visible: CopyEditor {
+        width: 100%; height: 100%;
+        close => {
+            Player.copy-visible = false;
+            Player.copy-notice = false;
+            if Player.copy-done { root.request(4); }
+            search.focus();
+        }
+    }
     if Player.editing-filters: ReplayFilters {
         width: 100%; height: 100%;
         limits <=> Player.limits; matching <=> Player.matching;
         result <=> Player.result; mode <=> Player.mode; order <=> Player.order;
-        picker: true;
+        collections: Player.collection-names;
+        collection <=> Player.collection-index;
+        origin <=> Player.library-origin;
+        recordings: Player.library-kind == 0;
+        refresh => { Player.editing-filters = false; root.request(-2); search.focus(); }
         validate(fields, match-mode) => { Player.validate-filters(fields, match-mode) }
         done(apply) => {
             Player.editing-filters = false;
-            if apply { root.request(0); search.focus(); } else { filters.focus(); }
+            if apply {
+                if Player.library-origin > 0 { Player.include-maps = false; }
+                Player.collection-id = Player.collection-ids[Player.collection-index];
+                Player.collection-revision = Player.collection-versions[Player.collection-index];
+                root.request(0); search.focus();
+            } else { filters.focus(); }
         }
     }
     VerticalLayout {
-        visible: !Player.editing-filters && !root.sorting;
+        visible: !Player.editing-filters && !root.sorting && !Player.copy-visible;
         spacing: root.narrow ? 6px : 10px;
         HorizontalLayout {
             spacing: 10px;
             VerticalLayout {
                 spacing: 6px; horizontal-stretch: 1;
-                Heading { text: Player.library-kind == 2 ? "Skins" : "Search replays"; font-size: root.short ? 20px : 30px; }
+                Heading { text: Player.library-kind == 2 ? "Skins" : root.replay-picker && Player.library-slot > 0 ? "Choose replay for " + ["A","B","C","D"][Player.library-slot] : "Search replays"; font-size: root.short ? 20px : 30px; }
                 if !root.short: Note {
-                    text: Player.library-kind == 2 ? "Choose a skin for the current replay or a linked track." : "Watch your recordings or preview any installed beatmap with Auto.";
+                    text: root.replay-picker && Player.library-slot > 0 ? "Showing recordings of the same difficulty and mode." : Player.library-kind == 2 ? "Choose a skin for the current replay or a linked track." : "Watch your recordings or preview any installed beatmap with Auto.";
                 }
             }
             if root.compact-sort: Action { label: "Search options"; size: small; clicked => { root.sorting = true; } }
@@ -617,7 +735,7 @@ component LibraryPicker inherits FocusScope {
         if root.narrow: HorizontalLayout {
             spacing: 6px; alignment: start;
             FileActions {}
-            Action { label: "←  Back"; accessible-label: "Back to viewer"; clicked => { Player.library(3, 0); } }
+            Action { label: "←  Back to viewer"; accessible-label: "Back to viewer"; clicked => { Player.library(3, 0); } }
         }
         Panel {
             height: fields.preferred-height;
@@ -637,50 +755,56 @@ component LibraryPicker inherits FocusScope {
                             accepted => { root.request(0); }
                         }
                     }
-                    if !root.narrow && Player.library-kind == 0: SearchSort { width: min(724px,root.width * 0.64); refresh => { root.request(0); } }
+                    if !root.narrow && Player.library-kind != 2: SearchSort { width: min(724px,root.width * 0.64); refresh => { root.request(0); } }
                 }
-                if root.narrow && !root.short && Player.library-kind == 0: SearchSort { compact: root.width < 648px; refresh => { root.request(0); } }
+                if root.narrow && !root.short && Player.library-kind != 2: SearchSort { compact: root.width < 648px; refresh => { root.request(0); } }
                 HorizontalLayout {
                     spacing: 6px;
-                    if Player.library-kind != 2: Action {
-                        label: Player.library-kind == 1 ? "✓ Auto only" : "Auto only";
-                        size: small; primary: Player.library-kind == 1;
-                        clicked => { Player.library-kind = Player.library-kind == 1 ? 0 : 1; root.request(0); search.focus(); }
+                    if Player.library-kind != 2 && Player.library-slot == 0: CheckBox {
+                        text: "Include Auto maps"; checked <=> Player.include-maps;
+                        enabled: Player.library-kind == 0 && Player.library-origin == 0 && Player.library-player == 0;
+                        toggled => { root.request(0); }
+                    }
+                    if Player.library-kind != 2 && Player.library-slot == 0: CheckBox {
+                        text: "Auto only"; checked <=> root.auto-only;
+                        toggled => { Player.library-kind = Player.library-kind == 1 ? 0 : 1; root.request(0); }
                     }
                     filters := Action {
-                        visible: Player.library-kind == 0; width: self.visible ? 106px : 0px;
+                        visible: Player.library-kind != 2; width: self.visible ? 116px : 0px;
                         label: Player.constrained ? "Filters •" : "More filters"; primary: Player.constrained; size: small;
                         clicked => { Player.editing-filters = true; }
                     }
                     Rectangle { horizontal-stretch: 1; }
-                    Action { label: "Refresh"; size: small; variant: ghost; enabled: !Player.library-busy; clicked => { root.request(-2); } }
-                    if Player.library-kind == 0: Action {
+                    if Player.library-kind == 2: Action { label: "Refresh"; size: small; variant: ghost; enabled: !Player.library-busy; clicked => { root.request(-2); } }
+                    if Player.library-kind != 2 && !root.narrow: Action {
                         label: "Reset filters"; size: small; variant: ghost;
                         clicked => {
-                            Player.library-client = 0; Player.library-player = 0;
-                            Player.mode = 0; Player.result = 0; Player.order = 0; Player.matching = 0;
-                            Player.limits = ["","","","","","","","","","",""];
-                            Player.library-query = "";
-                            root.request(0);
+                            root.reset-search();
                         }
                     }
                 }
+                if root.narrow && Player.library-kind != 2: HorizontalLayout {
+                    alignment: start;
+                    Action { label: "Reset filters"; size: small; variant: ghost; clicked => { root.reset-search(); } }
+                }
             }
         }
-        if root.replay-picker || root.track-picker: HorizontalLayout {
+        if Player.library-kind != 2 && Player.library-rows.length > 0 && !root.short: Heading {
+            text: Player.library-rows.length + (Player.library-rows.length == 1 ? " result" : " results") + (Player.library-prev || Player.library-next ? " on this page" : "");
+            font-size: 14px;
+        }
+        if Player.copy-notice && !Player.copy-visible: HorizontalLayout {
+            spacing: 8px;
+            Note { text: Player.copy-status; horizontal-stretch: 1; min-width: 0px; vertical-alignment: center; }
+            Action { label: "Dismiss"; clicked => { Player.copy-notice = false; if Player.copy-done { root.request(4); } } }
+        }
+        if root.track-picker: HorizontalLayout {
             spacing: 8px; alignment: start;
-            Copy { text: root.replay-picker ? "Use replay for" : "Apply skin to"; vertical-alignment: center; }
+            Copy { text: "Apply skin to"; vertical-alignment: center; }
             ComboBox {
-                width: 210px;
-                model: root.replay-picker ? ["Watch (replace session)", "Track B", "Track C", "Track D"]
-                                          : ["Track A", "Track B", "Track C", "Track D"];
+                width: 210px; model: ["Track A", "Track B", "Track C", "Track D"];
                 current-index <=> Player.library-slot;
-                accessible-label: root.replay-picker ? "Replay destination" : "Apply skin to track";
-                enabled: !Player.library-busy || Player.library-rows.length == 0;
-            }
-            if root.narrow && !root.short: Action { label: "Manage"; size: small; clicked => { root.manage("compare"); } }
-            if root.replay-picker && Player.library-slot > 0 && !root.narrow: Note {
-                text: "Choose the same difficulty and mode."; vertical-alignment: center;
+                accessible-label: "Apply skin to track";
             }
         }
         if root.replay-picker && Player.library-slot > 0 && Player.can-return: Note {
@@ -715,7 +839,7 @@ component LibraryPicker inherits FocusScope {
                     if e.text == Key.Home { root.move(0); return accept; }
                     if e.text == Key.End { root.move(Player.library-rows.length - 1); return accept; }
                     if e.text == Key.Return || e.text == " " {
-                        if !e.repeat && root.available && root.current >= 0 && root.current < Player.library-rows.length {
+                        if !e.repeat && root.available && root.current >= 0 && root.current < Player.library-rows.length && (root.current >= Player.library-summaries.length || Player.library-summaries[root.current].supported) {
                             Player.library(2, root.current);
                         }
                         return accept;
@@ -726,10 +850,21 @@ component LibraryPicker inherits FocusScope {
                     width: 100%; height: 100%;
                     horizontal-scrollbar-policy: always-off;
                     for item[i] in Player.library-rows: Rectangle {
-                        height: root.narrow ? 82px : 88px;
+                        private property <bool> has-info: i < Player.library-summaries.length;
+                        private property <ReplaySummary> info: Player.library-summaries[i];
+                        private property <bool> compact: self.width < 570px;
+                        height: !self.has-info ? 82px : self.info.automatic ? 176px : self.compact ? 246px : 226px;
                         row := MediaRow {
                             x: 0px; y: 0px; width: parent.width - 4px; height: parent.height - 8px;
-                            heading: item; action: root.action; enabled: root.available;
+                            heading: parent.has-info ? parent.info.title : item;
+                            cover: Player.library-covers[i];
+                            detail: parent.has-info ? parent.info.difficulty : "";
+                            byline: parent.has-info ? parent.info.byline : "";
+                            footer-height: parent.has-info ? (parent.info.automatic ? 64px : 112px) : 0px;
+                            secondary: parent.has-info && parent.info.compatible && root.replay-picker && Player.library-slot == 0 && Player.next-track > 0 ? "+ Use as " + ["A","B","C","D"][Player.next-track] : "";
+                            secondary-clicked => { Player.library(5, i); }
+                            action: parent.has-info && !parent.info.supported ? "Unsupported" : parent.has-info && parent.info.automatic ? "Watch Auto" : root.action;
+                            enabled: root.available && (!parent.has-info || parent.info.supported);
                             selected: navigation.has-focus && root.current == i;
                             changed action-focused => {
                                 if self.action-focused {
@@ -738,6 +873,35 @@ component LibraryPicker inherits FocusScope {
                                 }
                             }
                             activated => { root.current = i; navigation.focus(); Player.library(2, i); }
+                        }
+                        if i < Player.library-summaries.length: VerticalLayout {
+                            x: 12px; width: parent.width - 28px;
+                            y: row.height - row.footer-height; height: row.footer-height - 8px;
+                            spacing: 4px;
+                            Rectangle { height: 1px; background: Palette.border; }
+                            Note {
+                                text: !Player.library-summaries[i].supported ? "Playback requires an unmodified recording at normal speed." :
+                                    Player.library-summaries[i].stats != "" ? Player.library-summaries[i].stats : "Base map stats unavailable";
+                                font-size: 12px; min-width: 0px; overflow: elide;
+                            }
+                            if !Player.library-summaries[i].automatic: HorizontalLayout {
+                                spacing: 8px;
+                                for caption[k] in ["Score","Highest combo","Accuracy","Performance"]: VerticalLayout {
+                                    min-width: 0px;
+                                    Note { text: caption; font-size: 12px; min-width: 0px; overflow: elide; }
+                                    Heading {
+                                        text: [Player.library-summaries[i].score, Player.library-summaries[i].combo,
+                                               Player.library-summaries[i].accuracy, Player.library-summaries[i].pp][k];
+                                        color: k == 3 && self.text != "Unavailable" ? Palette.accent : Palette.text;
+                                        font-size: k == 3 && self.text == "Unavailable" ? 12px : 14px;
+                                        min-width: 0px; overflow: elide;
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                Note { text: Player.library-summaries[i].automatic ? "Auto · Generated inputs" : Player.library-summaries[i].metrics; font-size: 12px; min-width: 0px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                                Action { label: "Add to copy"; size: small; variant: ghost; enabled: Player.library-summaries[i].copyable && !Player.copy-busy && !Player.library-busy && !Player.copy-notice; clicked => { Player.choose-copy(i); } }
+                            }
                         }
                     }
                 }
@@ -759,13 +923,13 @@ component LibraryPicker inherits FocusScope {
                         }
                         for name[i] in [Player.label-a,Player.label-b,Player.label-c,Player.label-d]: VerticalLayout {
                             if i == 0 || Player.compare: Action {
-                                label: ["A","B","C","D"][i] + "  ·  " + name;
+                                label: ["A","B","C","D"][i] + "  ·  " + name + (i == 0 ? "   ·   Main" : "");
                                 size: small; variant: row; row-selected: Player.preview-slot == i;
                 border-color: self.row-selected ? Palette.accent.with-alpha(0.55) : Palette.border; border-width: 1px;
                                 clicked => { Player.preview-slot = i; root.manage("compare"); }
                             }
                         }
-                        Note { text: Player.title; }
+                        Note { text: Player.ruleset + " · " + Player.title; }
                         HorizontalLayout {
                             spacing: 8px;
                             Action { label: "Manage"; size: small; clicked => { root.manage("compare"); } }
@@ -775,14 +939,15 @@ component LibraryPicker inherits FocusScope {
                 }
             }
         }
-        HorizontalLayout {
+        if Player.library-prev || Player.library-next || Player.library-warning: HorizontalLayout {
             spacing: 6px;
             Note {
                 min-width: 0px; horizontal-stretch: 1; vertical-alignment: center;
                 text: Player.library-rows.length > 0 ? Player.library-status : "";
             }
-            Action { label: "Previous"; enabled: Player.library-prev && !Player.library-busy; clicked => { root.request(-1); } }
-            Action { label: "Next"; enabled: Player.library-next && !Player.library-busy; clicked => { root.request(1); } }
+            if Player.library-warning: Action { label: "Refresh"; enabled: !Player.library-busy; clicked => { root.request(-2); } }
+            if Player.library-prev || Player.library-next: Action { label: "Previous"; enabled: Player.library-prev && !Player.library-busy; clicked => { root.request(-1); } }
+            if Player.library-prev || Player.library-next: Action { label: "Next"; enabled: Player.library-next && !Player.library-busy; clicked => { root.request(1); } }
         }
     }
 }

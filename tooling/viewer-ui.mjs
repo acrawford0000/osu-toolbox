@@ -60,7 +60,36 @@ for (const toolbox of [false, true]) {
                   case 'update_preferences':
                     return { mode: 'manual', always: false, configured: true };
                   case 'viewer_search':
-                    return { rows: [], next: null, unavailable: false };
+                    return {
+                      rows: [
+                        {
+                          id: 'local-recording',
+                          hash: replay.hash,
+                          mode: replay.mode,
+                          player: replay.player,
+                          date: replay.date,
+                          title: map.title,
+                          artist: map.artist,
+                          mapper: map.creator,
+                          difficulty: map.version,
+                          mods: replay.mods,
+                          modsDisplay: replay.lazer && replay.accuracy == null ? 'Unknown' : 'NM',
+                          ...replay.hits,
+                          filename: 'recording.osr',
+                          rate: replay.rate,
+                          source: 'stable',
+                          rawScore: replay.score,
+                          combo: replay.combo,
+                          accuracy: replay.accuracy,
+                          misses: replay.misses,
+                        },
+                      ],
+                      players: [replay.player],
+                      next: null,
+                      unavailable: false,
+                    };
+                  case 'viewer_beatmap':
+                    return map;
                   case 'viewer_open':
                     return { beatmap: map, replay };
                   case 'viewer_media':
@@ -118,6 +147,11 @@ for (const toolbox of [false, true]) {
           if (await button('Open navigation').isVisible()) await button('Open navigation').click();
           await button(label).click();
           await page.getByRole('heading', { name: label, exact: true }).first().waitFor();
+          if (tag === 'search')
+            await page
+              .getByRole('button', { name: /^Watch / })
+              .first()
+              .waitFor();
           await page.waitForTimeout(450);
           await shot(tag);
         }

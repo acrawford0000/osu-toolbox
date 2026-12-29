@@ -1877,6 +1877,7 @@ pub(crate) fn connect(
                             let mode = ["osu!standard", "osu!taiko", "osu!catch", "osu!mania"]
                                 [session.renderer.mode() as usize];
                             p.set_ruleset(mode.into());
+                            p.set_library_hash(session.hash.clone().into());
                             p.set_columns(session.columns);
                             let label = session
                                 .art

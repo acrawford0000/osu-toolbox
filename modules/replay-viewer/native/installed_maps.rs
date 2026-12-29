@@ -46,6 +46,78 @@ impl Maps {
         })
     }
 
+    pub(super) fn add_to_copy(&self, revision: &str, target: &str, name: &str) -> Result<String> {
+        let _work = toolbox_storage::work()?;
+        if revision.len() != 32 || !revision.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err("Choose a valid difficulty revision.");
+        }
+        let hash = revision.to_ascii_lowercase();
+        let stale = "Copy changed. Reopen Add to copy and choose the latest version.";
+        let saved = if target.is_empty() {
+            let name = name.trim();
+            if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
+                return Err("Choose a name of up to 256 UTF-8 bytes without control characters.");
+            }
+            self.profile
+                .create_collection_from_hashes(name, &[hash])
+                .map_err(|_| "Cannot create copy. Check its name and storage.")?
+        } else {
+            let (id, number) = target
+                .strip_prefix("copy:")
+                .and_then(|s| s.split_once(':'))
+                .ok_or(stale)?;
+            let version = number.parse().map_err(|_| stale)?;
+            let mut draft = self
+                .profile
+                .collection_copy(id, version)
+                .map_err(|_| stale)?;
+            if draft.hashes.len() >= 100_000 {
+                return Err("This copy has reached its entry limit.");
+            }
+            draft.hashes.push(hash);
+            self.profile
+                .save_collection_copy(id, version, &draft.version.name, &draft.hashes)
+                .map_err(|_| stale)?
+        };
+        Ok(format!(
+            "Added to {} · v{} ({} entries)",
+            saved.version.name, saved.version.version, saved.version.count
+        ))
+    }
+
+    pub(super) fn choices(&self) -> Result<Vec<super::Choice>> {
+        let _work = toolbox_storage::work()?;
+        let mut choices = vec![super::Choice {
+            label: "All collections".into(),
+            ..Default::default()
+        }];
+        for c in self.profile.collections().map_err(|_| STORAGE)? {
+            choices.push(super::Choice {
+                label: format!("{} · {}", c.name, c.source),
+                id: c.id,
+                revision: c.revision,
+            });
+        }
+        for c in self.profile.collection_copies().map_err(|_| STORAGE)? {
+            choices.push(super::Choice {
+                label: format!("Toolbox · {} · v{} ({})", c.name, c.version, c.count),
+                id: format!("copy:{}:{}", c.id, c.version),
+                revision: c.version.to_string(),
+            });
+        }
+        Ok(choices)
+    }
+
+    pub(super) fn stats(
+        &self,
+        hashes: &[String],
+    ) -> Result<Vec<Option<score_engine::catalog::BeatmapDetails>>> {
+        let _work = toolbox_storage::work()?;
+        self.profile
+            .beatmap_card_details(hashes)
+            .map_err(|_| REFRESH)
+    }
+
     pub(super) fn refresh(&self, job: &score_engine::BeatmapRefresh) -> Result<()> {
         let _work = toolbox_storage::work()?;
         self.profile
@@ -57,7 +129,17 @@ impl Maps {
     ///
     /// # Errors
     /// Rejects oversized requests, updates in progress and stale or missing catalogs.
+    #[cfg(test)]
     pub fn search(&self, q: &str, offset: usize) -> Result<Page> {
+        self.filtered(q, offset, &Default::default())
+    }
+
+    pub(super) fn filtered(
+        &self,
+        q: &str,
+        offset: usize,
+        filters: &crate::play_filters::ReplaySearch,
+    ) -> Result<Page> {
         const INVALID: &str = "Use a shorter search or narrow the results.";
         const MAX_OFFSET: usize = 1_000_000;
         let _work = toolbox_storage::work()?;
@@ -68,6 +150,18 @@ impl Maps {
             .profile
             .beatmaps(&Query {
                 search: q.to_owned(),
+                collection: filters
+                    .collection
+                    .as_ref()
+                    .map(|p| p.0.clone())
+                    .unwrap_or_default(),
+                collection_revision: filters.collection.as_ref().map(|p| p.1.clone()),
+                mode: u8::try_from(filters.mode - 1).ok(),
+                kind: match filters.client {
+                    1 => Some("stable".into()),
+                    2 => Some("lazer".into()),
+                    _ => None,
+                },
                 offset: offset as u32,
                 limit: 100,
                 ..Query::default()
@@ -121,6 +215,22 @@ mod tests {
     use std::fs;
 
     type Test = std::result::Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn viewer_copy_keeps_order_and_rejects_a_stale_destination() -> Test {
+        let maps = Maps::open()?;
+        let revision = "123456789abcdef0123456789abcdef0";
+        assert!(maps.add_to_copy("bogus", "", "Name").is_err());
+        assert!(maps.add_to_copy(revision, "", " ").is_err());
+        maps.add_to_copy(revision, "", "Test copy")?;
+        let first = maps.profile.collection_copies()?.remove(0);
+        let pin = format!("copy:{}:{}", first.id, first.version);
+        maps.add_to_copy(revision, &pin, "")?;
+        assert!(maps.add_to_copy(revision, &pin, "").is_err());
+        let copy = maps.profile.collection_copy(&first.id, first.version + 1)?;
+        assert_eq!(copy.hashes, vec![revision, revision]);
+        Ok(())
+    }
 
     #[test]
     fn replay_lookup_checks_live_revision_media_and_grants() -> Test {
