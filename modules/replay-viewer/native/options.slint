@@ -62,7 +62,7 @@ export component Options inherits Panel {
         }
     }
 
-    FocusScope { changed has-focus => { if self.has-focus { last.focus(); } } }
+    FocusScope { width: 0px; height: 0px; focus-on-click: false; changed has-focus => { if self.has-focus { last.focus(); } } }
     HorizontalLayout {
         x: 16px; y: 0px; height: 48px; width: parent.width - 28px;
         Heading { text: "Viewer options"; horizontal-stretch: 1; vertical-alignment: center; font-size: 16px; }
@@ -229,5 +229,5 @@ export component Options inherits Panel {
             }
         }
     }
-    FocusScope { changed has-focus => { if self.has-focus { close.focus(); } } }
+    FocusScope { width: 0px; height: 0px; focus-on-click: false; changed has-focus => { if self.has-focus { close.focus(); } } }
 }
