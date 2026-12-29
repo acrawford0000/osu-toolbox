@@ -94,6 +94,8 @@ use bindings::TimelineState;
 #[forbid(unsafe_code)]
 mod metrics;
 mod music;
+#[forbid(unsafe_code)]
+mod navigation;
 mod workflows;
 
 static HOME: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
@@ -295,6 +297,7 @@ fn desktop(
         "skin-studio",
         "medal-browser",
         "score-explorer",
+        "mapset-verifier",
         "tournament-client",
         "chart",
         "beatmap-auditor",
@@ -346,6 +349,7 @@ fn desktop(
     music::connect(&ui);
     let _viewer = viewer::connect(&ui, trace.clone())?;
     let _playback = editor::connect(&ui);
+    navigation::connect(&ui);
     let weak = ui.as_weak();
     ui.window().on_close_requested(move || {
         if let Some(ui) = weak.upgrade() {

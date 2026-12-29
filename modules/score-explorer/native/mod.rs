@@ -4,7 +4,7 @@
 
 mod atlas;
 mod export;
-mod history;
+pub(crate) mod history;
 mod map;
 mod nearby;
 pub(crate) use nearby::connect_nearby;
@@ -930,6 +930,11 @@ fn display(ui: &Toolbox, result: Page) {
         state.set_restored(state.get_restored().wrapping_add(1));
     }
     state.set_loaded(true);
+    // A visit may complete without another key or pointer press before a
+    // settings or programmatic route change. Snapshot the settled results.
+    if ui.get_route() == "score-explorer" && !ui.get_settings_open() {
+        ui.invoke_observe_page();
+    }
 }
 
 // Keep the original row numbers. Both the score query and saved searches resolve
@@ -1016,7 +1021,7 @@ pub(crate) fn connect(ui: &Toolbox) {
     }
     let weak = ui.as_weak();
     map::connect(ui, tx.clone(), revision.clone());
-    history::connect(ui);
+
     searches::connect(ui, tx.clone());
     nearby::connect(ui, tx.clone());
     let cancel = Arc::new(AtomicBool::new(false));

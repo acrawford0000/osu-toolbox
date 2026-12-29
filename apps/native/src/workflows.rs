@@ -1747,7 +1747,7 @@ pub fn run(ui: &Toolbox) -> Result<()> {
             },
         );
     }
-    if !standalone && (scores || artwork) {
+    if !standalone && (scores || artwork || std::env::args_os().any(|s| s == "--navigation-test")) {
         // Evidence-only suites skip the viewer case but still verify preference restart.
         let options = ui.global::<crate::bindings::ViewerOptions>();
         options.set_muted(true);
@@ -1784,7 +1784,9 @@ pub fn run(ui: &Toolbox) -> Result<()> {
             }
         }
     }
-    let mut cases = (if local {
+    let mut cases = (if std::env::args_os().any(|s| s == "--navigation-test") {
+        NAVIGATION
+    } else if local {
         LOCAL_CASES
     } else if scores {
         SCORE_CASES
@@ -1854,4 +1856,204 @@ pub fn run(ui: &Toolbox) -> Result<()> {
         .take()
         .ok_or("window closed before workflows finished")??;
     Ok(())
+}
+
+const NAVIGATION: &[Workflow] = &[("score-explorer", navigation)];
+
+/// Run with --workflows --navigation-test. Optional native input waits let a
+/// desktop harness exercise the winit filter in the temporary profile.
+fn navigation(ui: &Toolbox, phase: usize) -> Result<Step> {
+    let s = ui.global::<ScoreExplorerState>();
+    let external = std::env::args_os().any(|s| s == "--navigation-input");
+    if s.get_busy() || s.get_searching() {
+        return Ok(Wait);
+    }
+    let drive = |dir| {
+        eprintln!(
+            "History step {phase}: {} report {} page {} back {} forward {}",
+            ui.get_page_key(),
+            s.get_view(),
+            s.get_page(),
+            s.get_can_back(),
+            s.get_can_forward()
+        );
+        if external {
+            println!("Input {phase} {dir}");
+        } else {
+            s.invoke_traverse(dir);
+        }
+    };
+    let verify = |ok: bool, reason| {
+        if external && !ok {
+            Ok(Wait)
+        } else {
+            check(ok, reason).map(|_| Advance)
+        }
+    };
+    match phase {
+        0 => {
+            s.invoke_open_history(false);
+            s.set_size(12);
+            s.invoke_refresh(0);
+        }
+        1 => {
+            s.invoke_checkpoint_page();
+            s.invoke_refresh(1);
+        }
+        2 => {
+            check(s.get_page() == 1, "second page")?;
+            s.set_scroll_y(-70.);
+            s.invoke_visit(1, Default::default(), -1);
+        }
+        3 => {
+            check(s.get_view() == 1, "progression")?;
+            ui.set_settings_open(true);
+        }
+        4 => {
+            check(ui.get_settings_open(), "settings")?;
+            drive(-1);
+        }
+        5 => {
+            if let Wait = verify(
+                !ui.get_settings_open() && s.get_view() == 1,
+                "back to report",
+            )? {
+                return Ok(Wait);
+            }
+            drive(-1);
+        }
+        6 => {
+            if let Wait = verify(s.get_view() == 0 && s.get_page() == 1, "back to page two")? {
+                return Ok(Wait);
+            }
+            check(s.get_pending_y() == -70., "scroll restore")?;
+            drive(-1);
+        }
+        7 => {
+            if let Wait = verify(s.get_page() == 0, "back to first page")? {
+                return Ok(Wait);
+            }
+            drive(1);
+        }
+        8 => {
+            if let Wait = verify(s.get_page() == 1, "forward to page two")? {
+                return Ok(Wait);
+            }
+            drive(1);
+        }
+        9 => {
+            if let Wait = verify(s.get_view() == 1, "forward to progression")? {
+                return Ok(Wait);
+            }
+            drive(1);
+        }
+        10 => {
+            if let Wait = verify(ui.get_settings_open(), "forward to settings")? {
+                return Ok(Wait);
+            }
+            drive(-1);
+        }
+        11 => {
+            if let Wait = verify(
+                !ui.get_settings_open() && s.get_view() == 1,
+                "back to progression",
+            )? {
+                return Ok(Wait);
+            }
+            drive(-1);
+        }
+        12 => {
+            if let Wait = verify(s.get_view() == 0 && s.get_page() == 1, "back to scores")? {
+                return Ok(Wait);
+            }
+            s.set_mode(0);
+            s.set_query("Afterglow".into());
+            s.set_outcome(0);
+            s.invoke_refresh(0);
+            check(!s.get_can_forward(), "query clears abandoned branch")?;
+            s.invoke_visit(2, Default::default(), -1);
+        }
+        13 => {
+            s.set_query("other".into());
+            s.invoke_refresh(0);
+            drive(-1);
+        }
+        14 => {
+            if let Wait = verify(
+                s.get_view() == 0 && s.get_query() == "Afterglow" && s.get_total() == 3,
+                "restore query and results",
+            )? {
+                return Ok(Wait);
+            }
+            if ui.get_standalone() {
+                return Ok(Done);
+            }
+            ui.set_route("".into());
+        }
+        15 => {
+            ui.set_route("replay-viewer".into());
+        }
+        16 => {
+            ui.set_viewer_section("options".into());
+        }
+        17 => {
+            ui.set_route("".into());
+        }
+        18 => {
+            drive(-1);
+        }
+        19 => {
+            if let Wait = verify(
+                ui.get_route() == "replay-viewer" && ui.get_viewer_section() == "options",
+                "back to options",
+            )? {
+                return Ok(Wait);
+            }
+            drive(-1);
+        }
+        20 => {
+            if let Wait = verify(ui.get_viewer_section() == "viewer", "back to viewer")? {
+                return Ok(Wait);
+            }
+            drive(-1);
+        }
+        21 => {
+            if let Wait = verify(ui.get_route().is_empty(), "back to home")? {
+                return Ok(Wait);
+            }
+            drive(-1);
+        }
+        22 => {
+            if let Wait = verify(
+                ui.get_route() == "score-explorer" && s.get_query() == "Afterglow",
+                "back to filtered scores",
+            )? {
+                return Ok(Wait);
+            }
+            drive(1);
+        }
+        23 => {
+            if let Wait = verify(ui.get_route().is_empty(), "forward to home")? {
+                return Ok(Wait);
+            }
+            ui.set_route("chart".into());
+        }
+        24 => {
+            check(!s.get_can_forward(), "new route discards forward")?;
+            ui.global::<ChartState>().set_chart(true);
+        }
+        25 => {
+            drive(-1);
+        }
+        _ => {
+            if let Wait = verify(
+                ui.get_route() == "chart" && !ui.global::<ChartState>().get_chart(),
+                "chart tab history",
+            )? {
+                return Ok(Wait);
+            }
+            return Ok(Done);
+        }
+    }
+    Ok(Advance)
 }

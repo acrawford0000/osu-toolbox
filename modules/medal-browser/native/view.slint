@@ -6,6 +6,9 @@ import { Palette, ControlColors, Action, Panel, Copy, Note, Heading } from "../.
 import { ComboBox, ScrollView } from "std-widgets.slint";
 
 export global MedalBrowserState {
+    in-out property <length> history-y;
+    in-out property <length> pending-history-y;
+    in-out property <int> history-restore;
     in-out property <[string]> names;
     in-out property <[string]> tags;
     in-out property <[string]> symbols;
@@ -415,6 +418,10 @@ export component MedalBrowserView inherits Rectangle {
                         property <int> cols: MedalBrowserState.gallery ? max(1, min(4, floor(self.visible-width / 252px))) : 1;
                         property <length> step: MedalBrowserState.gallery ? 158px : 62px;
                         property <int> offset: MedalBrowserState.start;
+                        private property <length> history-y <=> MedalBrowserState.history-y;
+                        private property <int> restoration: MedalBrowserState.history-restore;
+                        changed content-y => { self.history-y = self.content-y; }
+                        changed restoration => { self.content-y = MedalBrowserState.pending-history-y; }
                         changed offset => { self.content-y = 0px; }
                         content-width: self.visible-width;
                         content-height: ceil(MedalBrowserState.count / self.cols) * self.step;

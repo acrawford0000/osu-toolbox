@@ -1,5 +1,5 @@
 use super::{Art, Buffer, Player, ReplayRenderer, Request, Session, Toolbox, background, skin};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -109,6 +109,7 @@ struct Library {
 }
 struct Page {
     labels: Vec<String>,
+    offsets: Vec<i32>,
     status: String,
     prev: bool,
     next: bool,
@@ -140,6 +141,7 @@ impl Library {
                 self.pages.pop();
             }
             1 => self.pages.push(self.next.ok_or("No further results.")?),
+            4 => {} // Restored offset chain, already validated by the worker.
             _ => self.pages.clear(),
         }
         self.next = None;
@@ -213,6 +215,10 @@ impl Library {
         self.keys = keys;
         Ok(Page {
             labels,
+            offsets: self.pages[self.pages.len().saturating_sub(64)..]
+                .iter()
+                .map(|&n| n as i32)
+                .collect(),
             status,
             prev: !self.pages.is_empty(),
             next: self.next.is_some(),
@@ -258,6 +264,7 @@ impl Library {
 
 enum Job {
     Search(i32, String, i32),
+    Revisit(i32, String, Vec<usize>),
     Open(usize, usize),
     Close,
 }
@@ -294,6 +301,19 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
                     continue;
                 }
                 Job::Search(kind, q, op) => lib.search(kind, q.trim(), op, &stop, &refresh).map(Ok),
+                Job::Revisit(kind, q, offsets) => {
+                    // Opening a closed recording library must establish its current
+                    // revision before revalidating an offset. Do not replay a selection.
+                    lib.search(kind, q.trim(), 0, &stop, &refresh)
+                        .and_then(|first| {
+                            if offsets.is_empty() {
+                                return Ok(first);
+                            }
+                            lib.pages = offsets;
+                            lib.search(kind, q.trim(), 4, &stop, &refresh)
+                        })
+                        .map(Ok)
+                }
                 Job::Open(index, slot) => lib.select(index, slot, &stop).map(Err),
             };
             let current = generation.clone();
@@ -308,6 +328,7 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
                     match result {
                         Err(e) => p.set_library_status(e.into()),
                         Ok(Ok(page)) => {
+                            p.set_library_offsets(ModelRc::new(VecModel::from(page.offsets)));
                             p.set_library_prev(page.prev);
                             p.set_library_next(page.next);
                             p.set_library_status(page.status.into());
@@ -371,7 +392,19 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
                     p.set_library_status("Use a shorter search.".into());
                     return;
                 }
-                Job::Search(p.get_library_kind(), query.to_string(), op)
+                if op == 4 {
+                    Job::Revisit(
+                        p.get_library_kind(),
+                        query.to_string(),
+                        p.get_library_offsets()
+                            .iter()
+                            .take(64)
+                            .filter_map(|i| usize::try_from(i).ok())
+                            .collect(),
+                    )
+                } else {
+                    Job::Search(p.get_library_kind(), query.to_string(), op)
+                }
             }
         };
         p.set_library_busy(op != 3);

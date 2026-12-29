@@ -65,11 +65,16 @@ export component Toolbox inherits Window {
     forward-focus: home;
     in-out property <string> viewer-section: "viewer";
     changed viewer-section => { Player.playing = false; StudioState.playing = false; if self.viewer-section == "viewer" && root.route == "replay-viewer" { viewer.focus(); } }
-    changed route => { root.viewer-section = "viewer"; StudioState.playing = false; if root.route == "" { root.return-route = ""; } if root.route == "lyric-storyboard" { editor.focus(); } else if root.route == "replay-viewer" { viewer.focus(); } }
+    // Only viewer and studio can own subpages. Preserve restored sections on re-entry.
+    changed route => { if root.route != "replay-viewer" && root.route != "skin-studio" { root.viewer-section = "viewer"; } StudioState.playing = false; if root.route == "" { root.return-route = ""; } if root.route == "lyric-storyboard" { editor.focus(); } else if root.route == "replay-viewer" { viewer.focus(); } }
     private property <bool> confirming: Draft.confirm;
     changed confirming => { if !self.confirming { editor.focus(); } }
     in-out property <bool> settings-open;
     in-out property <bool> about;
+    in-out property <string> home-query <=> home.search-text;
+    in-out property <string> home-selection <=> home.selection;
+    in-out property <bool> home-favorites <=> home.favorites-only;
+    in-out property <bool> home-alphabetical <=> home.alphabetical;
     in-out property <string> favorites <=> home.favorites;
     in-out property <[string]> shortcuts <=> layouts.shortcuts;
     out property <string> preview-id: home.preview-id;
@@ -91,6 +96,10 @@ export component Toolbox inherits Window {
         else if root.route == "lyric-storyboard" { editor.focus(); }
         else if root.route == "replay-viewer" && root.viewer-section == "viewer" { viewer.focus(); }
         else if !root.wide && root.show-navigation && !root.drawer { header.focus(); }
+        else if root.route == "medal-browser" && MedalBrowserState.selected < 0 { medals.focus(); }
+        else if root.route == "replay-manager" { recordings.focus(); }
+        else if root.route == "beatmap-explorer" { maps.focus(); }
+        else if root.route == "collection-manager" { copies.focus(); }
     }
     changed settings-open => {
         if self.settings-open { StudioState.playing = false; Draft.playing = false; Player.playing = false; settings.focus(); }
@@ -132,7 +141,24 @@ export component Toolbox inherits Window {
     }
     private property <bool> music-expanded: MusicState.expanded;
     changed music-expanded => { if self.music-expanded && !root.launcher && root.height < 710px { MusicState.floating = true; } }
-    private property <bool> drawer;
+    in-out property <bool> drawer;
+    out property <bool> history-blocked: Draft.busy || Draft.confirm || root.about || ThemeState.open || Player.matched-surface;
+    callback checkpoint();
+    callback observe-page();
+    // Worker-driven transitions can finish after the original input event.
+    private property <string> destination: root.route + "/" + (root.settings-open ? "settings" :
+        root.route == "replay-viewer" ? root.viewer-section + (Player.library-visible ? "/library\{Player.library-kind}/\{Player.library-offset}" : "") :
+        root.route == "skin-studio" ? root.viewer-section + (SkinStudioState.library ? "/library" : "") :
+        root.route == "chart" ? (ChartState.chart ? "chart" : "players") :
+        root.route == "beatmap-explorer" ? "\{BeatmapExplorerState.collection}/\{BeatmapExplorerState.page-index}" + (BeatmapExplorerState.list-view ? "/list" : "") + (BeatmapExplorerState.inspecting ? "/inspect" : "") :
+        root.route == "replay-manager" ? "\{ReplayManagerState.library}/\{ReplayManagerState.page-index}/\{ReplayManagerState.current}" :
+        root.route == "collection-manager" ? "\{CollectionManagerState.mode}/\{CollectionManagerState.page-index}" :
+        root.route == "medal-browser" ? "\{MedalBrowserState.status}/\{MedalBrowserState.page}/\{MedalBrowserState.selected}" :
+        root.route == "mapset-verifier" ? "\{MapsetVerifierState.page}" :
+        root.route == "playstyle-analyzer" ? "\{PlaystyleAnalyzerState.page}/\{PlaystyleAnalyzerState.offset}/\{PlaystyleAnalyzerState.jump-offset}" :
+        root.route == "score-downloader" ? (ScoreDownloaderState.online ? "online/\{ScoreDownloaderState.online-offset}" : "offline/\{ScoreDownloaderState.category}/\{ScoreDownloaderState.offset}") : "");
+    out property <string> page-key: destination;
+    changed destination => { root.observe-page(); }
     private property <bool> floating-audio: MusicState.floating;
     changed floating-audio => {
         if self.floating-audio { root.drawer = false; }
@@ -247,7 +273,7 @@ export component Toolbox inherits Window {
         visible: !root.settings-open && root.route == "tournament-client";
         x: editor.x; y: editor.y; width: editor.width; height: editor.height;
     }
-    MedalBrowserView {
+    medals := MedalBrowserView {
         visible: !root.settings-open && root.route == "medal-browser";
         x: editor.x; y: editor.y; width: editor.width; height: editor.height;
     }
@@ -255,11 +281,11 @@ export component Toolbox inherits Window {
         visible: !root.settings-open && root.route == "score-explorer";
         x: editor.x; y: editor.y; width: editor.width; height: editor.height;
     }
-    CollectionManagerView {
+    copies := CollectionManagerView {
         visible: !root.settings-open && root.route == "collection-manager";
         x: editor.x; y: editor.y; width: editor.width; height: editor.height;
     }
-    BeatmapExplorerView {
+    maps := BeatmapExplorerView {
         visible: !root.settings-open && root.route == "beatmap-explorer";
         x: editor.x; y: editor.y; width: editor.width; height: editor.height;
     }
@@ -267,7 +293,7 @@ export component Toolbox inherits Window {
         visible: !root.settings-open && root.route == "score-downloader";
         x: editor.x; y: editor.y; width: editor.width; height: editor.height;
     }
-    ReplayManagerView {
+    recordings := ReplayManagerView {
         visible: !root.settings-open && root.route == "replay-manager";
         x: editor.x; y: editor.y; width: editor.width; height: editor.height;
     }

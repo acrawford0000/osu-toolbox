@@ -13,6 +13,9 @@ export struct RecordingCard {
 }
 
 export global ReplayManagerState {
+    in-out property <length> history-y;
+    in-out property <length> pending-history-y;
+    in-out property <int> history-restore;
     in-out property <[RecordingCard]> metadata;
     in-out property <[string]> files;
     in-out property <[string]> players;
@@ -310,6 +313,10 @@ export component ReplayManagerView inherits Rectangle {
                 }
                 if ReplayManagerState.files.length > 0: ScrollView {
                     private property <int> position: ReplayManagerState.page-index * 100 + ReplayManagerState.page-size;
+                    private property <length> history-y <=> ReplayManagerState.history-y;
+                    private property <int> restoration: ReplayManagerState.history-restore;
+                    changed content-y => { self.history-y = self.content-y; }
+                    changed restoration => { self.content-y = ReplayManagerState.pending-history-y; }
                     changed position => { self.content-y = min(0px, -floor(ReplayManagerState.current / root.columns) * root.stride); }
                     content-height: ceil(ReplayManagerState.files.length / root.columns) * root.stride;
                     for file[i] in ReplayManagerState.files: Recording {

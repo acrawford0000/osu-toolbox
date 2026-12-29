@@ -393,6 +393,9 @@ pub(super) fn connect(ui: &Toolbox) {
             }
             "more" => data.lookup(),
             "save" | "export" | "retry" => data.export(action.as_str()),
+            "navigate" => {
+                data.page = (row.max(0) as usize).min(data.rows.len().saturating_sub(1)) / PAGE
+            }
             "previous" => data.page = data.page.saturating_sub(1),
             "next" if (data.page + 1) * PAGE < data.rows.len() => data.page += 1,
             "details" if index < data.rows.len() => data.current = Some(index),

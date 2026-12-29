@@ -386,10 +386,10 @@ pub(crate) fn connect(ui: &Toolbox) {
                     q.start();
                 }
             }
-            "filter" => {
+            "filter" | "navigate" => {
                 q.query = state.get_query().trim().to_lowercase();
                 q.mode = state.get_mode();
-                q.page = 0;
+                q.page = if action=="navigate"{row.max(0) as usize / PAGE}else{0};
                 q.inspected = None;
                 if q.entries.is_empty() { state.set_message("Import .osr files before searching offline.".into()); }
             }

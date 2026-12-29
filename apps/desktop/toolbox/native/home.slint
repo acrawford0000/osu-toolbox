@@ -11,8 +11,9 @@ export component Home inherits Rectangle {
     background: Palette.bg;
     clip: true;
 
-    private property <bool> alphabetical;
-    private property <bool> favorites-only;
+    in-out property <string> search-text <=> search.text;
+    in-out property <bool> alphabetical;
+    in-out property <bool> favorites-only;
     in-out property <string> favorites: "|score-explorer|replay-viewer|skin-studio|mapset-verifier|";
     in-out property <string> selection: "replay-viewer";
     private property <string> query: search.text.to-lowercase();

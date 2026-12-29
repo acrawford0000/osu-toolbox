@@ -627,7 +627,7 @@ pub(crate) fn connect(ui: &Toolbox) {
             },
             _=>{}
         }
-        if !matches!(cmd,"earlier"|"later"){
+        if !matches!(cmd,"earlier"|"later"|"navigate"){
             s.set_jump_offset(0);
             if !matches!(cmd,"next"|"prev"|"jump"|"compare"){s.set_offset(0);}
             if cmd!="jump"{s.set_recording(0);}

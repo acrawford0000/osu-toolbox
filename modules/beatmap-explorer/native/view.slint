@@ -22,6 +22,9 @@ export global BeatmapExplorerState {
     in-out property <bool> busy;
     in-out property <bool> cancellable;
     in-out property <bool> linked;
+    in-out property <length> history-y;
+    in-out property <length> pending-history-y;
+    in-out property <int> history-restore;
     in-out property <bool> list-view;
     in-out property <string> status: "Choose a folder to explore installed difficulties offline.";
     in-out property <string> summary;
@@ -323,6 +326,9 @@ export component BeatmapExplorerView inherits Rectangle {
                     if BeatmapExplorerState.rows.length > 0: ListView {
                         private property <int> position: BeatmapExplorerState.page-index * 100 + BeatmapExplorerState.page-size;
                         changed position => { self.content-y = 0px; }
+                        changed content-y => { BeatmapExplorerState.history-y = self.content-y; }
+                        private property <int> restoration: BeatmapExplorerState.history-restore;
+                        changed restoration => { self.content-y = BeatmapExplorerState.pending-history-y; }
                         for item[i] in BeatmapExplorerState.rows : Row {
                             label: item; active: i == BeatmapExplorerState.selected;
                             choose => { BeatmapExplorerState.request("select", i); }

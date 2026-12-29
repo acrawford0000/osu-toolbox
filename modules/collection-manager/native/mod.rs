@@ -298,7 +298,16 @@ impl Session {
     fn run(&mut self, job: &Job, store: &Store) -> Result<String> {
         let p = &store.profile;
         let index = job.index;
-        let cmd = job.command.as_str();
+        // History can only revisit read-only destinations. Never replay a
+        // user operation such as save, replace, import, or restore-backup.
+        let cmd = match job.command.as_str() {
+            "navigate-edit" => "back",
+            "navigate-catalog" => "catalog",
+            "navigate-history" => "history",
+            "navigate-game" => "game",
+            "navigate-current" => "jump",
+            other => other,
+        };
         let stop = &job.stop;
         let mut status = String::new();
         let opening = matches!(cmd, "new" | "create")
@@ -1102,7 +1111,16 @@ fn model(items: Vec<String>) -> ModelRc<SharedString> {
     ))
 }
 
+struct ListPosition {
+    option: usize,
+    size: usize,
+    sort: usize,
+    reverse: bool,
+    missing: bool,
+}
+
 struct Job {
+    position: Option<ListPosition>,
     command: String,
     index: usize,
     name: String,
@@ -1142,6 +1160,37 @@ fn worker(rx: mpsc::Receiver<Job>, ui: slint::Weak<Toolbox>) {
                 job.command.as_str(),
                 "add" | "replace" | "choose" | "new" | "create" | "close" | "reload"
             );
+        let outcome = outcome.and_then(|status| {
+            if let Some(pos) = &job.position {
+                if matches!(session.mode, Mode::Catalog(..)) && pos.option < session.scopes.len() {
+                    session.option = pos.option;
+                }
+                if SIZES.contains(&pos.size) {
+                    match session.mode {
+                        Mode::Edit => session.editor_size = pos.size,
+                        Mode::Catalog(..) => session.catalog_size = pos.size,
+                        _ => {}
+                    }
+                }
+                let size = session.size();
+                let catalog = matches!(session.mode, Mode::Catalog(..));
+                let f = &mut session.filter;
+                f.search = job.query.trim().to_lowercase();
+                f.reverse = pos.reverse;
+                f.missing = pos.missing;
+                f.ungrouped = pos.sort != 0;
+                f.sort = if catalog {
+                    pos.sort + 1
+                } else {
+                    pos.sort.saturating_sub(1)
+                };
+                f.offset = job.index.saturating_mul(size);
+                if catalog {
+                    session.catalog(&store.as_ref().ok_or(STORAGE)?.profile)?;
+                }
+            }
+            Ok(status)
+        });
         let status = outcome.unwrap_or_else(String::from);
         let resolved = store
             .as_ref()
@@ -1263,6 +1312,13 @@ pub(crate) fn connect(ui: &Toolbox) {
         let task = Arc::new(BeatmapRefresh::default());
         *refresh.borrow_mut() = task.clone();
         let job = Job {
+            position: cmd.starts_with("navigate-").then(||ListPosition{
+                option:s.get_option().max(0) as usize,
+                size:s.get_page_size() as usize,
+                sort:s.get_sorting().max(0) as usize,
+                reverse:s.get_descending(),
+                missing:s.get_missing(),
+            }),
             command: cmd.to_string(),
             index: index as usize,
             name: s.get_name().to_string(),
@@ -1308,6 +1364,7 @@ mod history_tests {
         first.locals[0] = Local::saved(peer_store.profile.collection_copy(id, 1)?);
         second.locals[0] = Local::saved(store.profile.collection_copy(id, 1)?);
         let job = |command: &str| Job {
+            position: None,
             command: command.into(),
             index: 0,
             name: String::new(),

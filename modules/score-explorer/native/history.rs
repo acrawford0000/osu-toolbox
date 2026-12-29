@@ -1,12 +1,12 @@
 //! Bounded per-window navigation. Scores and artwork stay in their existing models.
 use super::{ScoreExplorerState as State, Toolbox};
 use slint::{ComponentHandle, ModelRc, SharedString};
-use std::{cell::RefCell, collections::VecDeque};
+use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone)]
-struct Screen {
-    view: i32,
-    detail: Option<(crate::ScoreExplorerRow, i32)>,
+pub(crate) struct Screen {
+    pub(crate) view: i32,
+    pub(crate) detail: Option<(crate::ScoreExplorerRow, i32)>,
     mode: i32,
     source: i32,
     sample_player: i32,
@@ -43,7 +43,7 @@ struct Screen {
 }
 
 impl Screen {
-    fn read(s: &State<'_>) -> Self {
+    pub(crate) fn read(s: &State<'_>) -> Self {
         Self {
             view: s.get_view(),
             detail: s
@@ -84,7 +84,7 @@ impl Screen {
             limits: s.get_limits(),
         }
     }
-    fn restore(self, s: &State<'_>) {
+    pub(crate) fn restore(self, s: &State<'_>) {
         s.set_view(self.view);
         s.set_mode(self.mode);
         s.set_source(self.source);
@@ -124,99 +124,15 @@ impl Screen {
     }
 }
 
-#[derive(Default)]
-struct History {
-    last_map: Option<Screen>,
-    back: VecDeque<Screen>,
-    forward: VecDeque<Screen>,
-}
-impl History {
-    fn push(&mut self, screen: Screen) {
-        if self.back.len() == 64 {
-            self.back.pop_front();
-        }
-        self.back.push_back(screen);
-        self.forward.clear();
-    }
-    fn update(&self, s: &State<'_>) {
-        s.set_can_back(!self.back.is_empty());
-        s.set_can_forward(!self.forward.is_empty());
-    }
-}
-
-pub(super) fn connect(ui: &Toolbox) {
-    use slint::winit_030::{
-        EventResult, WinitWindowAccessor,
-        winit::event::{ElementState, MouseButton, WindowEvent},
-    };
-    let native = ui.as_weak();
-    let mut alt = false;
-    ui.window().on_winit_window_event(move |_, event| {
-        use slint::winit_030::winit::keyboard::{Key, NamedKey};
-        let direction = match event {
-            WindowEvent::ModifiersChanged(m) => {
-                alt = m.state().alt_key();
-                return EventResult::Propagate;
-            }
-            WindowEvent::Focused(false) => {
-                alt = false;
-                return EventResult::Propagate;
-            }
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Back,
-                ..
-            } => -1,
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Forward,
-                ..
-            } => 1,
-            WindowEvent::KeyboardInput { event, .. }
-                if alt && event.state == ElementState::Pressed && !event.repeat =>
-            {
-                match event.logical_key {
-                    Key::Named(NamedKey::ArrowLeft) => -1,
-                    Key::Named(NamedKey::ArrowRight) => 1,
-                    _ => return EventResult::Propagate,
-                }
-            }
-            _ => return EventResult::Propagate,
-        };
-        if let Some(ui) = native.upgrade()
-            && ui.get_route() == "score-explorer"
-            && !ui.get_settings_open()
-        {
-            let s = ui.global::<State>();
-            if s.get_loaded()
-                && !s.get_nearby()
-                && !s.get_editing_filters()
-                && !s.get_choosing()
-                && !s.get_export_open()
-            {
-                s.invoke_traverse(direction);
-                return EventResult::PreventDefault;
-            }
-        }
-        EventResult::Propagate
-    });
-    let history = std::rc::Rc::new(RefCell::new(History::default()));
+pub(crate) fn connect(ui: &Toolbox, last_map: Rc<RefCell<Option<Screen>>>) {
     let state = ui.global::<State>();
     let weak = ui.as_weak();
-    let h = history.clone();
-    state.on_clear_history(move || {
+    state.on_checkpoint_page(move || {
         if let Some(ui) = weak.upgrade() {
-            let s = ui.global::<State>();
-            h.replace(History::default());
-            h.borrow().update(&s);
-            s.set_active_play(Default::default());
-            s.set_restoring(false);
-            s.set_scroll_y(0.);
-            s.set_trend_y(0.);
+            ui.invoke_checkpoint();
         }
     });
     let weak = ui.as_weak();
-    let h = history.clone();
     state.on_visit(move |view, period, outcome| {
         let Some(ui) = weak.upgrade() else { return };
         let s = ui.global::<State>();
@@ -226,17 +142,26 @@ pub(super) fn connect(ui: &Toolbox) {
         s.set_nearby(false);
         s.set_editing_filters(false);
         s.set_choosing(false);
-        let mut h = h.borrow_mut();
+        if view >= 0
+            && view == s.get_view()
+            && period == s.get_period()
+            && outcome >= 0
+            && outcome == s.get_outcome()
+        {
+            return;
+        }
         if view == 4 && s.get_view() == 4 {
             return;
         }
         if s.get_view() == 4 {
-            h.last_map = Some(Screen::read(&s));
+            last_map.replace(Some(Screen::read(&s)));
         }
-        let resume = if view == 4 { h.last_map.clone() } else { None };
-        h.push(Screen::read(&s));
-        h.update(&s);
-        drop(h);
+        let resume = if view == 4 {
+            last_map.borrow().clone()
+        } else {
+            None
+        };
+        ui.invoke_checkpoint();
         if let Some(screen) = resume {
             screen.restore(&s);
             return;
@@ -273,82 +198,5 @@ pub(super) fn connect(ui: &Toolbox) {
             s.set_outcome(outcome);
         }
         s.invoke_refresh(0);
-    });
-    let weak = ui.as_weak();
-    let h = history.clone();
-    let detail_ui = ui.as_weak();
-    state.on_detail_branch(move || {
-        if let Some(ui) = detail_ui.upgrade() {
-            let s = ui.global::<State>();
-            let mut h = h.borrow_mut();
-            h.forward.clear();
-            h.update(&s);
-        }
-    });
-    state.on_traverse(move |direction| {
-        let Some(ui) = weak.upgrade() else { return };
-        let s = ui.global::<State>();
-        if s.get_busy() || s.get_searching() || s.get_search_pending() || s.get_nearby() {
-            return;
-        }
-        let mut h = history.borrow_mut();
-        if s.get_details_open() {
-            if direction < 0 {
-                if h.forward.len() >= 64 {
-                    h.forward.pop_front();
-                }
-                h.forward.push_back(Screen::read(&s));
-                h.update(&s);
-                drop(h);
-                s.set_dismiss(s.get_dismiss().wrapping_add(1));
-            }
-            return;
-        }
-        if s.get_view() == 4 {
-            h.last_map = Some(Screen::read(&s));
-        }
-        let target = if direction > 0 {
-            let Some(next) = h.forward.pop_back() else {
-                return;
-            };
-            if let Some((row, rank)) = next.detail {
-                h.update(&s);
-                drop(h);
-                s.set_detail_rank(rank);
-                s.set_inspected(row.play_id.clone());
-                s.set_detail_row(row);
-                s.set_reopen(s.get_reopen().wrapping_add(1));
-                return;
-            }
-            h.back.push_back(Screen::read(&s));
-            next
-        } else {
-            if direction == -2 {
-                // Back to scores also works after a detour through another report.
-                let Some(index) = h.back.iter().rposition(|screen| screen.view == 0) else {
-                    drop(h);
-                    s.invoke_visit(0, Default::default(), -1);
-                    return;
-                };
-                let skipped = h.back.split_off(index + 1);
-                h.forward.push_back(Screen::read(&s));
-                h.forward.extend(skipped.into_iter().rev());
-                let target = h.back.pop_back().expect("located Explore screen");
-                h.update(&s);
-                drop(h);
-                target.restore(&s);
-                return;
-            }
-            let Some(previous) = h.back.pop_back() else {
-                return;
-            };
-            h.forward.push_back(Screen::read(&s));
-            previous
-        };
-        h.update(&s);
-        drop(h);
-        s.set_editing_filters(false);
-        s.set_choosing(false);
-        target.restore(&s);
     });
 }

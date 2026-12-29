@@ -158,6 +158,7 @@ export global ScoreExplorerState {
     callback clear-history();
     callback visit(int, string, int);
     callback traverse(int);
+    callback checkpoint-page();
     in-out property <bool> can-back;
     in-out property <bool> can-forward;
     in-out property <string> active-play;
@@ -522,20 +523,16 @@ export component ScoreExplorerView inherits Rectangle {
             ScoreExplorerState.refresh(0);
         }
         function turn(page: int) {
-            results.content-y = 0px;
-            ScoreExplorerState.refresh(page - ScoreExplorerState.page);
+            if page != ScoreExplorerState.page {
+                ScoreExplorerState.checkpoint-page();
+                results.content-y = 0px;
+                ScoreExplorerState.refresh(page - ScoreExplorerState.page);
+            }
         }
         private property <int> restored: ScoreExplorerState.restored;
         changed restored => {
             results.content-y = ScoreExplorerState.pending-y;
             ScoreExplorerState.trend-y = ScoreExplorerState.pending-trend;
-        }
-        capture-key-pressed(e) => {
-            if e.modifiers.alt && (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
-                ScoreExplorerState.traverse(e.text == Key.LeftArrow ? -1 : 1);
-                return accept;
-            }
-            reject
         }
         key-pressed(e) => { if !root.trend && search.shortcut(e) { return accept; } reject }
         VerticalLayout {
@@ -987,10 +984,12 @@ export component ScoreExplorerView inherits Rectangle {
             step(delta) => { workspace.turn(ScoreExplorerState.page + delta); }
             jump(page) => { workspace.turn(page); }
             resize(index) => {
+                ScoreExplorerState.checkpoint-page();
                 let anchor = ScoreExplorerState.page * workspace.page-size;
                 if root.retry { ScoreExplorerState.retry-size = (index + 1) * 10; }
                 else { ScoreExplorerState.size = [12,24,36,48,72,96][index]; }
-                workspace.turn(floor(anchor / workspace.page-size));
+                results.content-y = 0px;
+                ScoreExplorerState.refresh(floor(anchor / workspace.page-size) - ScoreExplorerState.page);
             }
         }
         }
@@ -1033,7 +1032,7 @@ export component ScoreExplorerView inherits Rectangle {
                 if !e.modifiers.alt && ScoreExplorerState.detail-rank >= 0 && (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
                     ScoreExplorerState.adjacent(e.text == Key.LeftArrow ? -1 : 1); return accept;
                 }
-                if e.modifiers.alt && e.text == Key.LeftArrow { ScoreExplorerState.traverse(-1); return accept; }
+                if e.modifiers.alt && !e.modifiers.control && !e.modifiers.shift && !e.modifiers.meta && e.text == Key.LeftArrow { if !e.repeat { ScoreExplorerState.traverse(-1); } return accept; }
                 if e.text == Key.Escape { details.close(); return accept; }
                 reject
             }

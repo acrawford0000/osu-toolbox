@@ -1,5 +1,11 @@
 # Toolbox Home
 
+## Back and Forward in the Slint preview
+
+Use your mouse’s Back and Forward buttons or **Alt+Left** and **Alt+Right**. Each window remembers up to 64 steps in either direction. Toolbox includes Home, apps, Global Settings and app pages in the same history. A standalone window starts in its own app.
+
+Opening another page after going Back replaces the forward path. Typing in a search field and scrolling update the current entry. In Score Explorer you can return to a filtered page, a report or an open score. Close a confirmation or finish an active operation before navigating away. History lasts until you close the window. It does not undo edits or replay file operations.
+
 In the carousel, use the scroll wheel over the app list or the Up and Down keys to browse. Left moves up one app and Right moves down one. In the search field, Left and Right move the text cursor. Select a row to preview the app. Double-click the row, press Enter or choose Open to launch it. The arrow on a row opens that app directly. Select the screenshot to enlarge it. Press / to search by name or task and Escape to clear the search. The star beside Open adds or removes a favorite.
 
 Tab from **A–Z** to the selected app, its Open arrow and then its screenshot. Shift+Tab retraces those steps without changing the selection. Escape closes the enlarged preview and returns focus to the screenshot. When you remove a favorite by keyboard in the Favorites view, focus moves to the remaining selection or back to search if no apps match.

@@ -24,6 +24,8 @@ const EXPIRED: &str = "Catalog unavailable. Reconnect the folder and refresh.";
 struct Request {
     op: String,
     inspecting: bool,
+    selection: i32,
+    page_size: usize,
     audio_revision: String,
     copy_name: String,
     destination: usize,
@@ -435,7 +437,7 @@ impl Library {
         }
         let source = if view.reset { view.source } else { r.source };
         let installation = self.sources.get(source).ok_or(EXPIRED)?;
-        if view.reset || r.op == "filter" {
+        if view.reset || matches!(r.op.as_str(), "filter" | "restore") {
             let tag = if view.reset { view.tag } else { r.tag };
             let collection = if view.reset {
                 view.collection
@@ -481,6 +483,20 @@ impl Library {
             "resize" => {
                 self.size = *SIZES.get(r.index as usize).ok_or(EXPIRED)?;
                 self.offset = 0;
+            }
+            "restore" => {
+                if SIZES.contains(&r.page_size) {
+                    self.size = r.page_size;
+                }
+                self.offset = (r.index.max(0) as usize)
+                    .min(self.matches.len().saturating_sub(1) / self.size)
+                    * self.size;
+                if (0..self.size as i32).contains(&r.selection) {
+                    self.selected = self
+                        .matches
+                        .get(self.offset + r.selection as usize)
+                        .copied();
+                }
             }
             "page" => {
                 let page = r.index as usize;
@@ -736,7 +752,14 @@ impl Worker {
                             s.set_cancellable(false);
                             s.set_linked(linked);
                             match result {
-                                Ok(view) => view.show(&s),
+                                Ok(view) => {
+                                    view.show(&s);
+                                    if request.op == "restore" {
+                                        s.set_history_restore(
+                                            s.get_history_restore().wrapping_add(1),
+                                        );
+                                    }
+                                }
                                 Err(message) => s.set_status(message.into()),
                             }
                         })
@@ -807,7 +830,7 @@ pub(crate) fn connect(ui: &Toolbox) {
                 "audio" => "Opening local audio…",
                 "add" | "refresh" => "Refreshing local beatmaps…",
                 "analyze" => "Analyzing local beatmaps…",
-                "filter" | "select" | "point" | "sibling" | "page" | "resize" => "",
+                "restore" | "filter" | "select" | "point" | "sibling" | "page" | "resize" => "",
                 _ => "Loading difficulties…",
             }
             .into(),
@@ -815,6 +838,8 @@ pub(crate) fn connect(ui: &Toolbox) {
         let request = Request {
             op: op.to_string(),
             inspecting: s.get_inspecting(),
+            selection: s.get_selected(),
+            page_size: s.get_page_size() as usize,
             audio_revision: s.get_audio_revision().to_string(),
             copy_name: s.get_copy_name().to_string(),
             destination: s.get_destination().max(0) as usize,
@@ -865,6 +890,8 @@ mod tests {
         let mut request = Request {
             op: "add".into(),
             inspecting: true,
+            selection: -1,
+            page_size: 20,
             audio_revision: String::new(),
             copy_name: "Synthetic".into(),
             destination: 0,

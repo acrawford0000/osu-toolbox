@@ -15,6 +15,8 @@ export global Player {
     in-out property <bool> library-prev;
     in-out property <int> library-kind;
     in-out property <int> library-slot;
+    in-out property <[int]> library-offsets;
+    out property <int> library-offset: library-offsets.length > 0 ? library-offsets[library-offsets.length - 1] : 0;
     in-out property <string> library-query;
     in-out property <string> library-status;
     in-out property <[string]> library-rows;
