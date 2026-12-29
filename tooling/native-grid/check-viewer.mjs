@@ -12,7 +12,21 @@ const { GRID_MANIFEST, GRID_MODES, REPLAY_CHECK } = process.env;
 const manifest = (p) => JSON.parse(readFileSync(p, 'utf8').replace(/^\uFEFF/, ''));
 const mayday = manifest(GRID_MANIFEST).mayday;
 const modes = manifest(GRID_MODES).cases;
-const cases = [{ id: 'standard', ...mayday.cells[0], chart: mayday.chart, time: 230662 }, ...modes];
+const standardTime = Number(
+  process.argv.find((arg) => arg.startsWith('--sample-ms='))?.split('=')[1] ?? 230662,
+);
+assert.ok(Number.isFinite(standardTime) && standardTime >= 0 && standardTime < 240900);
+const cases = [
+  { id: 'standard', ...mayday.cells[0], chart: mayday.chart, time: standardTime },
+  ...modes,
+];
+const focus = process.argv.find((arg) => arg.startsWith('--focus='))?.slice(8);
+if (focus) {
+  const index = cases.findIndex((c) => c.id === focus);
+  assert.ok(index >= 0, 'Unknown focus fixture');
+  [cases[0], cases[index]] = [cases[index], cases[0]];
+}
+const sample = cases[0].time;
 function bytes(item, max) {
   const data = limited(item.path, max);
   assert.equal(createHash('sha256').update(data).digest('hex'), item.sha256.toLowerCase());
@@ -50,9 +64,13 @@ const fixture = (
     },
   })
 )[0].output[0].code;
+// Optional local parity evidence. Hold all backends at the same replay sample.
+const capture = process.env.REPLAY_PARITY_DIR;
 const software = process.argv.includes('--software');
 const standalone = process.argv.includes('--standalone');
 const mixed = process.argv.includes('--mixed') && !software;
+const catchMods = process.argv.includes('--catch-mods');
+const hidden = process.argv.includes('--hidden');
 const count = process.argv.includes('--eight') ? 8 : 4;
 await linkedWebViews(
   {},
@@ -120,6 +138,12 @@ await linkedWebViews(
     if (!software)
       await main.evaluate(async () => {
         const { Player } = await import('/replay-wgpu/web_grid_probe.js');
+        const style = Player.prototype.viewer_style;
+        Player.prototype.viewer_style = function (...args) {
+          const batched = style.apply(this, args);
+          window.ballStyle = { frames: args[0], batched };
+          return batched;
+        };
         const connect = Player.prototype.connect;
         Player.prototype.connect = async function (canvas, gl) {
           await connect.call(this, canvas, gl);
@@ -128,8 +152,50 @@ await linkedWebViews(
         };
       });
     const inputs = Array.from({ length: count }, (_, i) => load(cases[i % cases.length]));
+    if (process.argv.includes('--field-mods'))
+      for (const {
+        play: { replay },
+      } of inputs) {
+        replay.mods |= 16 | 64;
+        replay.rate = 1.5;
+        if (replay.mode === 3) {
+          replay.mods |= 1 << 30;
+          replay.lazer = {
+            ...replay.lazer,
+            mods: [...(replay.lazer?.mods ?? []), { acronym: 'CS' }, { acronym: 'MR' }],
+          };
+        }
+      }
+    if (process.argv.includes('--spinner')) {
+      assert.equal(inputs[0].play.replay.mode, 0, 'Spinner requires a standard fixture');
+      const map = inputs[0].play.map;
+      const template = map.objects[0];
+      map.objects = [
+        {
+          ...template,
+          kind: 'spinner',
+          time: sample - 800,
+          end: sample + 800,
+          x: 256,
+          y: 192,
+          path: [],
+          ticks: [],
+          spans: 1,
+        },
+      ];
+    }
+    if (hidden) for (const cell of inputs) cell.play.replay.mods |= 8;
+    if (catchMods) {
+      const attempt = inputs.find((cell) => cell.play.replay.mode === 2)?.play.replay;
+      assert.ok(attempt, 'Expected a catch replay for --catch-mods');
+      attempt.mods |= 8 | 16;
+    }
     // Force only the last grid slot through the unsupported-mod path.
-    if (mixed) inputs.at(-1).play.replay.mods |= 8;
+    if (mixed) {
+      if (inputs.at(-1).play.replay.mode === 2)
+        [inputs[1], inputs[count - 1]] = [inputs[count - 1], inputs[1]];
+      inputs.at(-1).play.replay.mods |= 1 << 21;
+    }
     for (const p of [main, grid]) {
       await p.evaluate(() => {
         window.cells = [];
@@ -137,7 +203,7 @@ await linkedWebViews(
       });
       for (const [i, cell] of (p === main ? [inputs[0]] : inputs).entries()) {
         await p.evaluate(
-          async ({ i, cell }) => {
+          async ({ i, cell, sample }) => {
             if (i === 5)
               cell.play.replay = TestSkin.autoReplay(
                 cell.play.map,
@@ -164,14 +230,14 @@ await linkedWebViews(
               id,
               material: id,
               color: '#ffeecc',
-              shift: cell.time - 230662,
+              shift: cell.time - sample,
               source: 'main',
               flag: '',
               play: cell.play,
               skin: visual,
             });
           },
-          { i, cell },
+          { i, cell, sample },
         );
       }
     }
@@ -181,14 +247,14 @@ await linkedWebViews(
     ).entries()) {
       for (const p of [main, grid])
         await p.evaluate(
-          ({ pass, acceleration, linked }) => {
+          ({ pass, acceleration, linked, fixed, sample }) => {
             window.desired = acceleration;
             const send = (data) => {
               if (data.type === 'tick') window.lastTick = data;
               window.channel.postMessage(data);
             };
             const clock = {
-              time: 230662 + pass * 41,
+              time: sample + (fixed ? 0 : pass * 41),
               at: performance.timeOrigin + performance.now(),
               rate: 0,
               end: 241000,
@@ -243,11 +309,11 @@ await linkedWebViews(
               });
             }
           },
-          { pass, acceleration, linked: p === grid },
+          { pass, acceleration, linked: p === grid, fixed: !!capture, sample },
         );
-      await grid
-        .waitForFunction((n) => window.tiles.filter(Boolean).length >= n, count, { timeout: 30000 })
-        .catch(() => {});
+      await grid.waitForFunction((n) => window.tiles.filter(Boolean).length >= n, count, {
+        timeout: 60000,
+      });
       const results = await grid.evaluate(() => window.tiles.map((s) => s?.shared ?? s?.status));
       const expected =
         acceleration === 'canvas'
@@ -258,9 +324,7 @@ await linkedWebViews(
               ? 'webgpu'
               : 'webgl2';
       if (!software && acceleration !== 'canvas')
-        await main
-          .waitForFunction(() => window.paints > 0, undefined, { timeout: 5000 })
-          .catch(() => {});
+        await main.waitForFunction(() => window.paints > 0, undefined, { timeout: 10000 });
       const paints = await main.evaluate(() => window.paints);
       for (const p of [main, grid]) {
         const visible = await p.evaluate(
@@ -275,7 +339,10 @@ await linkedWebViews(
               return colors.size > 8;
             }).length,
         );
-        assert.ok(visible >= (p === main ? 1 : count), 'Not enough painted canvases: ' + visible);
+        assert.ok(
+          visible >= (p === main ? 1 : count),
+          acceleration + (p === main ? ' main' : ' grid') + ' painted canvases: ' + visible,
+        );
       }
       const label =
         expected === 'webgpu' ? 'WebGPU' : expected === 'webgl2' ? 'WebGL 2' : 'Canvas 2D';
@@ -294,19 +361,48 @@ await linkedWebViews(
               : ''),
           { timeout: 5500 },
         );
-      console.log({ standalone, acceleration, expected, results, paints, label });
+      if (capture) {
+        await grid.screenshot({ path: resolve(capture, 'grid-' + acceleration + '.png') });
+        await main.screenshot({ path: resolve(capture, 'main-' + acceleration + '.png') });
+      }
+      const animation = paints ? await main.evaluate(() => window.ballStyle) : undefined;
+      console.log({ standalone, acceleration, expected, results, paints, label, animation });
       const wanted = Array(count).fill(expected);
       if (mixed && acceleration !== 'canvas') wanted[count - 1] = 'fallback';
       assert.deepEqual(results.filter(Boolean), wanted);
       if (!software && acceleration !== 'canvas') assert.ok(paints > 0);
       else assert.equal(paints, 0);
+      if (hidden && !software && acceleration === 'auto') {
+        // Paused inspection must change the painted frame without losing the device.
+        const snapshot = () =>
+          main.evaluate(() => {
+            const canvas = document.querySelector('canvas[data-renderer="WebGPU"]');
+            if (!canvas) throw Error('Missing WebGPU playfield');
+            return canvas.toDataURL();
+          });
+        const original = await snapshot();
+        for (const showHidden of [false, true]) {
+          await main.evaluate((showHidden) => {
+            window.paints = 0;
+            window.channel.postMessage({ ...window.lastTick, showHidden });
+          }, showHidden);
+          await main.waitForFunction(() => window.paints > 0, undefined, { timeout: 5000 });
+          const unchanged = (await snapshot()) === original;
+          assert.equal(
+            unchanged,
+            showHidden,
+            'Paused HD toggle did not restore the original frame',
+          );
+        }
+        console.log('Paused HD toggle changed and restored WebGPU pixels');
+      }
       if (!software && acceleration === 'auto') {
         await main.evaluate(async () => {
           if (window.gl) throw Error('Main WebGPU unexpectedly unavailable');
           window.activeEngine.destroy_device();
           await new Promise((r) => setTimeout(r, 180));
           window.paints = 0;
-          window.channel.postMessage({ ...window.lastTick, time: 230680 });
+          window.channel.postMessage({ ...window.lastTick, time: window.lastTick.time + 18 });
         });
         await main.waitForFunction(() => window.gl && window.paints > 0, undefined, {
           timeout: 8000,

@@ -216,7 +216,8 @@ function initialise(gl: GL, canvas: OffscreenCanvas) {
   const track = program(gl, trackVertex, trackFragment);
   gl.disable(gl.DITHER);
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  // Worker ImageBitmaps ignore UNPACK_FLIP_Y_WEBGL. Upload all sprites
+  // top-down and flip the active rows in the shader for both hosts.
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
   gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, spriteLimit, spriteLimit);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -230,6 +231,7 @@ function initialise(gl: GL, canvas: OffscreenCanvas) {
     canvas,
     sprite: sprite.handle,
     tint: sprite.uniform('tint'),
+    spriteHeight: sprite.uniform('spriteHeight'),
     track: track.handle,
     extent: track.uniform('extent'),
     radius: track.uniform('radius'),
@@ -337,9 +339,10 @@ export function gpuSprite(
     width,
     height,
     tint === null ? 'lights' : 'tints',
-    ({ gl, sprite, tint: location }) => {
+    ({ gl, sprite, spriteHeight, tint: location }) => {
       gl.disable(gl.DEPTH_TEST);
       gl.useProgram(sprite);
+      gl.uniform1i(spriteHeight, height);
       gl.uniform3fv(location, tint === null ? [-1, 0, 0] : rgb(tint));
       // Downsample oversized art once, using the same filter as the Canvas path.
       let source: TexImageSource = image;

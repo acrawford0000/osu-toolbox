@@ -776,6 +776,7 @@ mod tests {
             rgba: [120, 80, 40, 255].repeat(2049 * 256),
         };
         let p = crate::modes::Primitive {
+            rotation: 0.,
             sprite: Some(0),
             a: (32., 8.),
             b: (-64., 16.),

@@ -64,7 +64,7 @@ impl Scene<'_> {
         Some(())
     }
 
-    pub(super) fn drum_note(&mut self, note: Note, y: f32) -> Option<()> {
+    pub(super) fn drum_note(&mut self, note: Note, y: f32, pulse: bool) -> Option<()> {
         let Note {
             x,
             tail,
@@ -74,6 +74,7 @@ impl Scene<'_> {
             spin,
             alpha,
         } = note;
+        self.line_alpha = alpha;
         if long && !spin && tail > x {
             if let Some(img) = self.art.get("taiko-roll-middle", 0.) {
                 self.sprite(
@@ -97,10 +98,17 @@ impl Scene<'_> {
                 .flatten()
                 .or_else(|| self.art.get("taikohitcircle", 0.))
         };
+        let face = |name: &str| {
+            let clip = self.art.clips.get(name)?;
+            clip.frames
+                .get(usize::from(pulse))
+                .or_else(|| clip.frames.first())
+                .copied()
+        };
         let overlay = strong
-            .then(|| self.art.get("taikobigcircleoverlay", 0.))
+            .then(|| face("taikobigcircleoverlay"))
             .flatten()
-            .or_else(|| self.art.get("taikohitcircleoverlay", 0.));
+            .or_else(|| face("taikohitcircleoverlay"));
         let size = (2. * r, 2. * r);
         if let Some(img) = base {
             let tint = if long {
@@ -133,6 +141,7 @@ impl Scene<'_> {
         if let Some(img) = overlay {
             self.sprite(img, (x, y), size, PLAIN, alpha)?;
         }
+        self.line_alpha = 255;
         Some(())
     }
 

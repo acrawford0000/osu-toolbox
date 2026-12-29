@@ -72,7 +72,7 @@ fn strong_rim_uses_regular_fallback_under_overlay_and_before_left_bar() {
     assert_eq!(base.tint, [67, 142, 172]);
     assert_eq!(base.a, overlay.a);
     assert_eq!(base.b, overlay.b);
-    assert!((base.b.0 - 76. / 0.65).abs() < 0.001);
+    assert!((base.b.0 - 59.375 / 0.65).abs() < 0.001);
     assert_eq!(out.last(), Some(find(&skin, &out, "taiko-bar-left")));
     assert_eq!(find(&skin, &out, "approachcircle").alpha, 120);
     assert!(out.iter().any(|p| p.sprite.is_none() && p.tint == DARK));
@@ -245,4 +245,123 @@ fn drum_halves_face_the_center_for_all_four_strikes() {
         let out = scene(&skin, &map, 980., &[(920., 0., 0., key)], (960, 540));
         assert_eq!(find(&skin, &out, name).b.0.signum(), sign);
     }
+}
+
+#[test]
+fn viewer_taiko_matches_canvas_aspect_and_uses_combo_face_until_hit() {
+    use crate::{Judgement, ViewerTiming};
+    let map = chart(1, "256,192,1000,1,0");
+    let mut data = Modes::new(&map);
+    data.timings = vec![ViewerTiming {
+        head: Some(Judgement {
+            time: 980.,
+            hit: true,
+        }),
+        tail: None,
+    }];
+    data.drum_pulse = true;
+    let mut skin = Skin::default();
+    for name in [
+        "taikohitcircle",
+        "taikohitcircleoverlay-0",
+        "taikohitcircleoverlay-1",
+    ] {
+        insert(&mut skin, name, 128, 128, 1);
+    }
+    let art = ModeArt::new(&skin);
+    for (h, unit) in [(540, 0.703125), (455, 0.703125)] {
+        let render = |time| {
+            let mut out = Vec::new();
+            data.draw_skinned(
+                &map,
+                time,
+                &[],
+                (960, h),
+                RenderOptions::default(),
+                &art,
+                |p| {
+                    out.push(p);
+                    Some(())
+                },
+            )
+            .expect("viewer");
+            out
+        };
+        let out = render(970.);
+        let base = find(&skin, &out, "taikohitcircle");
+        assert!((base.b.0 - 95. * unit).abs() < 0.001);
+        assert!((base.a.1 - (h as f32 * 135. / 480. + 100. * unit)).abs() < 0.001);
+        assert_eq!(base.a, find(&skin, &out, "taikohitcircleoverlay-1").a);
+        assert!(render(980.).is_empty());
+        assert_eq!(render(970.), out);
+    }
+    data.hidden = true;
+    let mut faded = Vec::new();
+    data.draw_skinned(
+        &map,
+        970.,
+        &[],
+        (960, 540),
+        RenderOptions::default(),
+        &art,
+        |p| {
+            faded.push(p);
+            Some(())
+        },
+    )
+    .expect("HD");
+    assert_eq!(find(&skin, &faded, "taikohitcircle").alpha, 0);
+}
+
+#[test]
+fn viewer_catch_contact_visibility_rotation_and_seek() {
+    let map = chart(2, "256,192,1000,1,0");
+    let mut renderer = crate::ReplayRenderer::new(map).expect("catch");
+    let drops = vec![
+        ViewerFruit::try_from([1000., 100., 0., 0., 0.2, 1., 1., 16711680.]).expect("pear"),
+        ViewerFruit::try_from([1100., 110., 0., 1., 0.5, 0., 1., 255.]).expect("droplet"),
+    ];
+    assert!(ViewerFruit::try_from([0., 0., 0., 4., 0., 0., 0., 0.]).is_err());
+    renderer
+        .set_viewer_catch(drops, 32., 1000., 0x123456ff)
+        .expect("valid");
+    let mut skin = Skin::default();
+    for name in ["fruit-pear", "fruit-drop", "fruit-drop-overlay"] {
+        insert(&mut skin, name, 128, 128, 1);
+    }
+    let art = ModeArt::new(&skin);
+    let render = |r: &crate::ReplayRenderer, time| {
+        let mut out = Vec::new();
+        r.modes
+            .draw_skinned(
+                &r.map,
+                time,
+                &[],
+                (640, 480),
+                RenderOptions::default(),
+                &art,
+                |p| {
+                    out.push(p);
+                    Some(())
+                },
+            )
+            .expect("viewer");
+        out
+    };
+    let early = render(&renderer, 900.);
+    assert_eq!(early[0].tint, [0x12, 0x34, 0x56]);
+    let pear = find(&skin, &early, "fruit-pear");
+    assert_eq!(pear.rotation, 0.2);
+    assert_eq!(pear.a.0, 164.);
+    assert_eq!(pear.tint, [255, 0, 0]);
+    let miss = render(&renderer, 1200.);
+    assert_eq!(miss.len(), 3);
+    assert!((miss[0].outer - 29.1).abs() < 0.001);
+    assert_eq!(miss[0].alpha, 153);
+    assert!(miss[1].rotation > 0.5);
+    assert_eq!(miss[1].rotation, miss[2].rotation);
+    assert_eq!(early, render(&renderer, 900.));
+    renderer.set_viewer_hidden(true);
+    assert!(render(&renderer, 900.).is_empty());
+    assert!(!render(&renderer, 300.).is_empty());
 }

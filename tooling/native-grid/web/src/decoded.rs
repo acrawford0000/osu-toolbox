@@ -50,6 +50,63 @@ fn checked_map(bytes: &[u8], mode: u8) -> Result<osu_replay::Beatmap, JsValue> {
     }
     Ok(map)
 }
+// The TS playfield computes modded geometry and stacks once per map. Transform
+// this attempt's private chart, never the recorded cursor or the source map.
+fn project(map: &mut osu_replay::Beatmap, values: &[f64]) -> Result<(), JsValue> {
+    match (map.mode, values) {
+        (0, [flip_x, flip_y, offsets @ ..])
+            if offsets.len() == map.objects.len()
+                && matches!(*flip_x, 0. | 1.)
+                && matches!(*flip_y, 0. | 1.) =>
+        {
+            let mut after_spinner = false;
+            for (o, offset) in map.objects.iter_mut().zip(offsets) {
+                if !(-4096.0..=4096.).contains(offset) {
+                    return Err(error("Invalid stack"));
+                }
+                let transform = |x: f64, y: f64| {
+                    (
+                        (if *flip_x == 1. { 512. - x } else { x }) + offset,
+                        (if *flip_y == 1. { 384. - y } else { y }) + offset,
+                    )
+                };
+                (o.x, o.y) = transform(o.x, o.y);
+                for p in &mut o.path {
+                    *p = transform(p.0, p.1);
+                }
+                o.combo |= after_spinner;
+                after_spinner = o.kind == "spinner";
+            }
+        }
+        (1, [multiplier, constant])
+            if (0.0001..=1024.).contains(multiplier) && (0.0..=1e7).contains(constant) =>
+        {
+            map.slider_multiplier = *multiplier;
+            if *constant > 0. {
+                // A single effective velocity for every head, including the first section.
+                map.slider_multiplier *= constant;
+                map.timing.clear();
+            }
+        }
+        (2, []) => {}
+        (3, [columns, mirror])
+            if (1.0..=18.).contains(columns)
+                && columns.fract() == 0.
+                && matches!(*mirror, 0. | 1.) =>
+        {
+            map.cs = *columns;
+            if *mirror == 1. {
+                for o in &mut map.objects {
+                    let lane = (o.x * columns / 512.).floor().clamp(0., columns - 1.);
+                    o.x = (columns - 0.5 - lane) * 512. / columns;
+                }
+            }
+        }
+        _ => return Err(error("Invalid viewer projection")),
+    }
+    Ok(())
+}
+
 #[wasm_bindgen]
 impl Player {
     pub fn from_view(
@@ -61,6 +118,7 @@ impl Player {
         stable: bool,
         w: u32,
         h: u32,
+        projection: &[f64],
     ) -> Result<Player, JsValue> {
         if w == 0
             || h == 0
@@ -73,7 +131,8 @@ impl Player {
         {
             return Err(error("Invalid view"));
         }
-        let map = checked_map(bytes, mode)?;
+        let mut map = checked_map(bytes, mode)?;
+        project(&mut map, projection)?;
         let mut frames = Vec::with_capacity(inputs.len() / 4);
         let mut last = f64::NEG_INFINITY;
         for f in inputs.chunks_exact(4) {
@@ -95,7 +154,7 @@ impl Player {
         } else {
             skin::snapshot_bytes(assets).map_err(error)?
         };
-        let mut chart = ReplayRenderer::new(map).ok_or_else(|| error("Invalid map"))?;
+        let mut chart = ReplayRenderer::for_viewer(map).ok_or_else(|| error("Invalid map"))?;
         chart.set_stable_field(stable);
         Ok(Self {
             chart,
@@ -109,7 +168,98 @@ impl Player {
             h,
         })
     }
-    pub fn options(&mut self, cursor: f32, trails: bool, speed: i32) {
+    pub fn viewer_standard(
+        &mut self,
+        radius: f32,
+        preempt: f64,
+        colors: &[u32],
+    ) -> Result<(), JsValue> {
+        if colors.len() > 8 {
+            return Err(error("Invalid viewer palette"));
+        }
+        self.chart
+            .set_viewer_standard(radius, preempt)
+            .map_err(error)?;
+        self.skin.colors = colors
+            .iter()
+            .map(|n| {
+                let [_, r, g, b] = n.to_be_bytes();
+                [r, g, b]
+            })
+            .collect();
+        self.skin.palette = skin::Palette::Ini;
+        Ok(())
+    }
+
+    pub fn viewer_style(&mut self, frames: i32, flat: bool, rotate: bool) -> bool {
+        self.gpu.as_mut().is_some_and(|g| {
+            g.renderer
+                .viewer_style(usize::try_from(frames).ok(), flat, rotate)
+        })
+    }
+
+    pub fn has_combo_font(&self) -> bool {
+        self.gpu
+            .as_ref()
+            .is_some_and(|g| g.renderer.has_combo_font())
+    }
+
+    pub fn viewer_scroll(&mut self, units: f64, constant: bool) -> Result<(), JsValue> {
+        self.chart.set_viewer_scroll(units, constant).map_err(error)
+    }
+
+    pub fn viewer_catch(
+        &mut self,
+        data: &[f64],
+        radius: f32,
+        preempt: f64,
+        edge: u32,
+    ) -> Result<(), JsValue> {
+        if data.len() > 400_000 * 8 || !data.len().is_multiple_of(8) {
+            return Err(error("Catch budget"));
+        }
+        let mut drops = Vec::with_capacity(data.len() / 8);
+        for row in data.as_chunks::<8>().0 {
+            drops.push(replay_renderer::ViewerFruit::try_from(*row).map_err(error)?);
+        }
+        self.chart
+            .set_viewer_catch(drops, radius, preempt, edge)
+            .map_err(error)
+    }
+
+    pub fn viewer_timings(&mut self, data: &[f64]) -> Result<(), JsValue> {
+        use replay_renderer::{Judgement, ViewerTiming};
+        if data.len() > 400_000 || !data.len().is_multiple_of(4) {
+            return Err(error("Invalid viewer timing count"));
+        }
+        let event = |time: f64, code: f64| match code {
+            0. => Ok(None),
+            1. | -1. => Ok(Some(Judgement {
+                time,
+                hit: code > 0.,
+            })),
+            _ => Err(error("Invalid viewer judgement")),
+        };
+        let mut timings = Vec::with_capacity(data.len() / 4);
+        for row in data.chunks_exact(4) {
+            timings.push(ViewerTiming {
+                head: event(row[0], row[1])?,
+                tail: event(row[2], row[3])?,
+            });
+        }
+        self.chart.set_viewer_timings(timings).map_err(error)
+    }
+
+    pub fn options(
+        &mut self,
+        cursor: f32,
+        trails: bool,
+        speed: i32,
+        drum_pulse: bool,
+        viewer_hidden: bool,
+    ) {
+        self.chart.set_viewer_hidden(viewer_hidden);
+        self.chart.set_drum_pulse(drum_pulse);
         if let Some(g) = &mut self.gpu {
             g.renderer.set_options(cursor, trails, speed);
             g.renderer.set_stable_field(self.stable);

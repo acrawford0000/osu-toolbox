@@ -129,9 +129,12 @@ to build without WASM. Plain Vite previews use the compatibility renderer. Keep 
 web/pkg directory out of Git.
 
 Choose **Renderer → Automatic** (WebGPU first) or **WebGL 2**. The browser renderer uses a transparent offscreen surface
-inside each view or worker. It accepts the existing decoded chart, NM input
-frames or Auto, and visual skin files once per binding. The HUD stays in the
-viewer. No per-frame pixel transfer crosses Tauri IPC. Skin payloads are cloned
+inside each view or worker. It accepts the existing decoded chart, supported replay
+frames or Auto, and visual skin files once per binding. Standard, taiko and
+mania use object-indexed judgement times from the viewer. Catch also accepts
+modded attempts by taking the viewer's converted fruit stream, plate contacts
+and difficulty settings. The viewer composites the HUD, standard grades,
+taiko lane and drums, mania feedback and catch plate on the same replay clock. No per-frame pixel transfer crosses Tauri IPC. Skin payloads are cloned
 across windows and workers. Rebinding each view after a resize can consume
 substantial memory. Do not treat the native Vulkan probe as the default viewer.
 
@@ -146,6 +149,22 @@ the packaged frontend in isolated preview windows with injected preview messages
 It checks committed bitmaps, visible canvas content and a paused seek after
 WebGPU device loss. It does not click through the library, measure refresh rate,
 or establish full HUD or cursor parity. Never check in fixture paths or outputs.
+
+Set `--sample-ms=226959` to change the Mayday sample while preserving each
+other fixture's timestamp. Add `--focus=mania4` (or the id from your
+manifest) to swap that fixture into the main window and first grid cell.
+For asymmetric lighting, check the same key press in both windows. The
+particle burst should extend in the same direction in Automatic, WebGL 2
+and Canvas 2D. Use `--field-mods` to inject Hard Rock and Double
+Time with Mirror and Constant Speed on mania. Use `--spinner` to substitute
+one synthetic spinner around the standard sample. These variants check
+rendering and leave the recorded input coordinates and files untouched.
+Use `--hidden` to add HD to each fixture or `--catch-mods` to exercise the accelerated path with Hidden and Hard Rock
+added to the catch fixture in memory. Set `REPLAY_PARITY_DIR` to a private
+directory to hold the replay times fixed across the three renderer passes and
+save paired main and grid screenshots after the visible renderer labels settle.
+Use a different directory for each run. The check still exercises a separate
+paused seek for device recovery.
 
 For the separate opaque probe set GRID_REFERENCES to native captures from the
 same source and inputs (main and grid at 212000, 226959, 230662 and 239950 ms).

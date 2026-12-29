@@ -23,7 +23,7 @@ fn release_time(objects: &[HitObject], i: usize, end: f64) -> f64 {
 }
 
 // Measure once per path, then binary search every motion sample on the loader.
-fn path_distance(o: &HitObject) -> Vec<f64> {
+pub(super) fn path_distance(o: &HitObject) -> Vec<f64> {
     if o.path.len() < 2 || o.end <= o.time {
         return Vec::new();
     }
@@ -37,11 +37,15 @@ fn path_distance(o: &HitObject) -> Vec<f64> {
     lengths
 }
 fn sampled_position(o: &HitObject, time: f64, lengths: &[f64]) -> Point {
-    let Some(&total) = lengths.last() else {
+    if lengths.is_empty() {
         return position(o, time);
-    };
+    }
     let phase = ((time - o.time) / (o.end - o.time)).clamp(0., 1.) * f64::from(o.spans);
-    let target = (1. - (phase % 2. - 1.).abs()) * total;
+    path_at(o, lengths, 1. - (phase % 2. - 1.).abs())
+}
+
+pub(super) fn path_at(o: &HitObject, lengths: &[f64], fraction: f64) -> Point {
+    let target = fraction * lengths.last().copied().unwrap_or(0.);
     let next = lengths.partition_point(|&d| d <= target);
     if next == 0 || next >= lengths.len() {
         return o.path.last().copied().unwrap_or((o.x, o.y));

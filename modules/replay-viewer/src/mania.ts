@@ -58,10 +58,26 @@ function column(s: Scene, stage: Stage, i: number) {
 }
 type Column = ReturnType<typeof column>;
 
-function receptors(s: Scene, stage: Stage, lanes: Column[]) {
+function receptors(s: Scene, stage: Stage, lanes?: Column[]) {
   const { ctx, colors } = s;
-  for (const [i, { x, width, key, down, keyFlip }] of lanes.entries()) {
-    if (key) {
+  for (const [i, { x, width }] of stage.lanes.entries()) {
+    const lane = lanes?.[i];
+    const down = !!((s.frames[0]?.[1] ?? 0) & (1 << i));
+    if (!lane) {
+      // The GPU draws skinned keys. Keep the numbered fallback on the text layer.
+      const name = variant(stage.lanes.length, i, stage.settings);
+      const key = (suffix: string) =>
+        maniaArt(
+          s.skin,
+          stage.lanes.length,
+          'keyimage' + i + suffix,
+          'mania-key' + name + suffix,
+          s.time,
+        );
+      if ((down && key('d')) || key('')) continue;
+    }
+    if (lane?.key) {
+      const { key, keyFlip } = lane;
       // Keys sit at the screen edge. Their transparent padding is part of
       // the alignment with the hit target and must survive both densities.
       const h = key.height * textureScale;
@@ -185,7 +201,12 @@ function holdBody(s: Scene, lane: Column, top: number, bottom: number) {
   ctx.restore();
 }
 
-function notes(s: Scene, stage: Stage, lanes: Column[], motion: ReturnType<typeof maniaMotion>) {
+function notes(
+  s: Scene,
+  stage: Stage,
+  lanes: Column[] | undefined,
+  motion: ReturnType<typeof maniaMotion>,
+) {
   const { ctx, field, map, time } = s;
   const { heads, tails } = analysisFor(map, s.replay);
   const { distance, visible } = motion;
@@ -195,16 +216,18 @@ function notes(s: Scene, stage: Stage, lanes: Column[], motion: ReturnType<typeo
   for (const i of visible) {
     const o = map.objects[i]!;
     const index = field.lane(o.x);
-    const lane = lanes[index]!;
-    const { x, width: w, color } = lane;
+    const down = !!((s.frames[0]?.[1] ?? 0) & (1 << index));
     const hold = o.end > o.time;
     const state = heads[i],
       tail = tails[i];
     const judged = state && state.time <= time;
-    const held = !!(hold && judged && state.result && lane.down && time <= o.end);
+    const held = !!(hold && judged && state.result && down && time <= o.end);
     const hit = hold && tail && tail.time <= time ? tail : state;
     if (hit?.result && hit.time <= time && (held || time - hit.time < 160) && !flashes.has(index))
       flashes.set(index, { age: time - hit.time, held });
+    if (!lanes) continue;
+    const lane = lanes[index]!;
+    const { x, width: w, color } = lane;
     if (!hold && judged && state.result) continue;
     if (hold && tail?.result && tail.time <= time) continue;
     const y = held ? line : line - distance(o.time);
@@ -284,12 +307,12 @@ function stageHud(s: Scene, stage: Stage) {
   }
 }
 
-export function mania(s: Scene) {
+export function mania(s: Scene, feedbackOnly = false) {
   const { ctx, viewport, skin, field, time } = s;
   const unit = viewport.height / 480;
   const stage = maniaLayout(skin, field.columns, viewport.width / unit);
   const { left, width, fit, line, settings, upsideDown } = stage;
-  const lanes = stage.lanes.map((_, i) => column(s, stage, i));
+  const lanes = feedbackOnly ? undefined : stage.lanes.map((_, i) => column(s, stage, i));
   const motion = maniaMotion(s);
   ctx.save();
   ctx.translate(viewport.x + left * unit, viewport.y);
@@ -299,13 +322,13 @@ export function mania(s: Scene) {
     ctx.translate(0, 480);
     ctx.scale(1, -1);
   }
-  background(s, stage, lanes);
-  barlines(s, stage, motion);
+  if (lanes) background(s, stage, lanes);
+  if (lanes) barlines(s, stage, motion);
   const under = settings?.get('keysundernotes') === '1';
   if (under) receptors(s, stage, lanes);
   const flashes = notes(s, stage, lanes, motion);
   if (!under) receptors(s, stage, lanes);
-  const bottom = maniaArt(skin, field.columns, 'stagebottom', 'mania-stage-bottom', time);
+  const bottom = lanes && maniaArt(skin, field.columns, 'stagebottom', 'mania-stage-bottom', time);
   if (bottom)
     drawArt(
       s,
@@ -319,9 +342,9 @@ export function mania(s: Scene) {
   // encode a solid black background that would otherwise obscure the keys.
   ctx.globalCompositeOperation = 'lighter';
   for (const [index, { age, held }] of flashes) {
-    const lane = lanes[index]!;
+    const lane = stage.lanes[index]!;
     const name = held ? 'lightingl' : 'lightingn';
-    const flash = maniaArt(skin, lanes.length, name, name, age, held);
+    const flash = maniaArt(skin, stage.lanes.length, name, name, age, held);
     if (!flash) continue;
     const size = Number(settings?.get(name + 'width')?.split(',')[index]);
     const scale = (textureScale * (size > 0 ? Math.min(size, 480) : lane.width)) / 30;
@@ -337,7 +360,7 @@ export function mania(s: Scene) {
     );
   }
   ctx.restore();
-  comparison(s, lanes);
+  if (lanes) comparison(s, lanes);
   stageHud(s, stage);
   ctx.restore();
 }

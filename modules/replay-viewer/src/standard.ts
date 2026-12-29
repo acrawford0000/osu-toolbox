@@ -36,6 +36,39 @@ function circleDigits(s: Scene) {
   };
 }
 
+function drawNumber(
+  s: Scene,
+  glyph: ReturnType<typeof circleDigits>,
+  i: number,
+  x: number,
+  y: number,
+) {
+  const { skin, ctx } = s;
+  const r = s.field.radius;
+  const scale = r / 64;
+  const label = String(s.data.number[i]!);
+  const digits = [...label].map(glyph);
+  if (digits.every((img) => img !== undefined)) {
+    const overlap = skin.legacy?.hitCircleOverlap ?? -2;
+    const maxGlyph = 256 / 0.8;
+    const units =
+      digits.reduce((sum, img) => sum + Math.min(maxGlyph, img.width), 0) -
+      (digits.length - 1) * overlap;
+    const factor = scale * 0.8;
+    let left = x - (units * factor) / 2;
+    for (const img of digits) {
+      const width = Math.min(maxGlyph, img.width);
+      importedSprite(s, '', left + (width * factor) / 2, y, factor, maxGlyph, { image: img.image });
+      left += (width - overlap) * factor;
+    }
+  } else {
+    const size = r * (isArgon(skin) ? 52 / 64 : Math.min(0.79, 2.1 / label.length));
+    text(ctx, label, x, y + size * 0.11, size, '#0c122791');
+    ctx.fillStyle = light;
+    ctx.fillText(label, x, y + size * 0.04);
+  }
+}
+
 function head(
   s: Scene,
   glyph: ReturnType<typeof circleDigits>,
@@ -75,27 +108,7 @@ function head(
   }
   const above = skin.legacy?.overlayAboveNumber !== false;
   if (!above) overlay();
-  const label = String(s.data.number[i]!);
-  const digits = [...label].map(glyph);
-  if (digits.every((img) => img !== undefined)) {
-    const overlap = skin.legacy?.hitCircleOverlap ?? -2;
-    const maxGlyph = 256 / 0.8;
-    const units =
-      digits.reduce((sum, img) => sum + Math.min(maxGlyph, img.width), 0) -
-      (digits.length - 1) * overlap;
-    const factor = scale * 0.8;
-    let left = x - (units * factor) / 2;
-    for (const img of digits) {
-      const width = Math.min(maxGlyph, img.width);
-      importedSprite(s, '', left + (width * factor) / 2, y, factor, maxGlyph, { image: img.image });
-      left += (width - overlap) * factor;
-    }
-  } else {
-    const size = r * (argon ? 52 / 64 : Math.min(0.79, 2.1 / label.length));
-    text(ctx, label, x, y + size * 0.11, size, '#0c122791');
-    ctx.fillStyle = light;
-    ctx.fillText(label, x, y + size * 0.04);
-  }
+  drawNumber(s, glyph, i, x, y);
   if (above) overlay();
   ctx.restore();
 }
@@ -212,39 +225,23 @@ function reverse(
   ctx.restore();
 }
 
-function slider(s: Scene, o: HitObject, i: number, color: string, opacity: number) {
+function sliderMarks(
+  s: Scene,
+  o: HitObject,
+  i: number,
+  color: string,
+  span: number,
+  progress: number,
+) {
   const { ctx, field, time, skin } = s;
-  const { images } = skin;
-  const r = field.radius;
-  const scale = r / 64;
-  const argon = isArgon(skin);
+  const r = field.radius,
+    scale = r / 64;
   const x = (v: number) => field.x(v, i),
     y = (v: number) => field.y(v, i);
-  const spans = Math.max(1, o.spans);
-  const phase = spans * clamp((time - o.time) / Math.max(1, o.end - o.time));
-  const span = Math.min(spans - 1, Math.floor(phase)),
-    back = span % 2 === 1;
-  const progress = back ? 1 - (phase - span) : phase - span;
-  const end = back ? 0 : 1;
-
-  ctx.save();
-  ctx.globalAlpha = opacity;
-  if (!(images.hitcircle || argon) || !importedTrack(s, o, i, color)) {
-    ctx.beginPath();
-    ctx.moveTo(x(o.x), y(o.y));
-    for (const [a, b] of o.path) ctx.lineTo(x(a), y(b));
-    stroke(ctx, skin.legacy?.sliderBorder ?? light, 2 * r);
-    stroke(ctx, ink, r * 1.82);
-    ctx.globalAlpha *= skin.flat ? 0.42 : 0.23;
-    stroke(ctx, skin.legacy?.sliderTrack ?? color, r * 1.56);
-    ctx.globalAlpha = opacity;
-  }
-  if (time < o.end && (images.hitcircle || images.sliderendcircle)) {
-    const [tx, ty] = at(o, end);
-    const tail = images.sliderendcircle ? 'sliderendcircle' : 'hitcircle';
-    importedSprite(s, tail, x(tx), y(ty), scale, 256, { tint: color });
-    importedSprite(s, tail + 'overlay', x(tx), y(ty), scale, 256);
-  }
+  const back = span % 2 === 1,
+    end = back ? 0 : 1,
+    spans = Math.max(1, o.spans);
+  const argon = isArgon(skin);
   for (const tick of o.ticks) {
     if (back ? tick > progress : tick < progress) continue;
     const [a, b] = at(o, tick);
@@ -272,7 +269,51 @@ function slider(s: Scene, o: HitObject, i: number, color: string, opacity: numbe
       time - o.time + field.preempt,
     );
   }
-  if (time >= o.time && time <= o.end) {
+}
+
+function slider(
+  s: Scene,
+  o: HitObject,
+  i: number,
+  color: string,
+  opacity: number,
+  feedbackOnly = false,
+  batchedBall = false,
+) {
+  const { ctx, field, time, skin } = s;
+  const { images } = skin;
+  const r = field.radius;
+  const scale = r / 64;
+  const argon = isArgon(skin);
+  const x = (v: number) => field.x(v, i),
+    y = (v: number) => field.y(v, i);
+  const spans = Math.max(1, o.spans);
+  const phase = spans * clamp((time - o.time) / Math.max(1, o.end - o.time));
+  const span = Math.min(spans - 1, Math.floor(phase)),
+    back = span % 2 === 1;
+  const progress = back ? 1 - (phase - span) : phase - span;
+  const end = back ? 0 : 1;
+
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  if (!feedbackOnly && (!(images.hitcircle || argon) || !importedTrack(s, o, i, color))) {
+    ctx.beginPath();
+    ctx.moveTo(x(o.x), y(o.y));
+    for (const [a, b] of o.path) ctx.lineTo(x(a), y(b));
+    stroke(ctx, skin.legacy?.sliderBorder ?? light, 2 * r);
+    stroke(ctx, ink, r * 1.82);
+    ctx.globalAlpha *= skin.flat ? 0.42 : 0.23;
+    stroke(ctx, skin.legacy?.sliderTrack ?? color, r * 1.56);
+    ctx.globalAlpha = opacity;
+  }
+  if (!feedbackOnly && time < o.end && (images.hitcircle || images.sliderendcircle)) {
+    const [tx, ty] = at(o, end);
+    const tail = images.sliderendcircle ? 'sliderendcircle' : 'hitcircle';
+    importedSprite(s, tail, x(tx), y(ty), scale, 256, { tint: color });
+    importedSprite(s, tail + 'overlay', x(tx), y(ty), scale, 256);
+  }
+  sliderMarks(s, o, i, color, span, progress);
+  if (!batchedBall && time >= o.time && time <= o.end) {
     const [u, v] = at(o, progress);
     const a = x(u),
       b = y(v),
@@ -478,9 +519,7 @@ export function standard(s: Scene) {
   const imported = !!skin.legacy || isArgon(skin);
   const fadeInTime = 400 * Math.min(1, preempt / 450);
   const decay = imported ? 240 : 175;
-  const { heads, tails } = s.replay.live ? { heads: [], tails: [] } : analysisFor(map, s.replay);
-  const other = s.second && !s.secondMap ? analysisFor(map, s.second) : undefined;
-  const classic = classicSlider(s.replay);
+  const { heads } = s.replay.live ? { heads: [] } : analysisFor(map, s.replay);
   const glyph = circleDigits(s);
   // Expired notes in the judgement window must not crowd out live circles.
   const visible = data.visible(time - 700, time + preempt, undefined, map.objects.length);
@@ -543,6 +582,70 @@ export function standard(s: Scene) {
     }
   }
   ctx.globalAlpha = 1;
+  standardFeedback(s, visible);
+  preloadTrack(s, tracks, nextRelease);
+}
+
+export function standardFeedback(
+  s: Scene,
+  painted?: number[],
+  batch?: { balls: boolean; digits: boolean },
+) {
+  const { map, time, ctx, field, skin, hidden } = s;
+  if (s.replay.live) return;
+  const visible =
+    painted ?? s.data.visible(time - 700, time + field.preempt, undefined, map.objects.length);
+  const { heads, tails } = analysisFor(map, s.replay);
+  if (!painted) {
+    const batchedBall = batch?.balls ?? false;
+    const glyph = batch?.digits ? undefined : circleDigits(s);
+    const imported = !!skin.legacy || isArgon(skin);
+    const decay = imported ? 240 : 175;
+    const fadeMs = hidden
+      ? 0.4 * field.preempt
+      : imported
+        ? 400 * Math.min(1, field.preempt / 450)
+        : Math.min(400, field.preempt * 0.85);
+    ctx.save();
+    for (const i of visible) {
+      const o = map.objects[i]!;
+      const marks =
+        o.kind === 'slider' &&
+        (o.spans > 1 || o.ticks.length || (!batchedBall && time >= o.time && time <= o.end));
+      const links = !hidden && s.data.number[i] !== 1 && i > 0;
+      if (!links && !marks && !glyph && o.kind !== 'spinner') continue;
+      const until = o.time - time;
+      const fade = clamp((field.preempt - until) / fadeMs);
+      const alpha = fade * clamp(1 + (o.end - time) / decay);
+      if (links) {
+        ctx.globalCompositeOperation = 'destination-over';
+        follow(s, o, i, alpha * clamp(1 + until / decay));
+        ctx.globalCompositeOperation = 'source-over';
+      }
+      if (alpha > 0 && o.kind === 'spinner') spinner(s, o, comboColor(s, i), alpha);
+      if (marks && alpha > 0) {
+        const body = hidden ? clamp((o.end - time) / (o.end - o.time + field.preempt * 0.6)) : 1;
+        if (body > 0 || time === o.end)
+          slider(s, o, i, comboColor(s, i), alpha * body, true, batchedBall);
+      }
+      if (glyph && o.kind !== 'spinner') {
+        const result = heads[i];
+        const elapsed = result ? time - result.time : -until;
+        if (result?.result && elapsed > 0) continue;
+        const opacity = hidden
+          ? clamp((until / field.preempt - 0.3) / 0.3)
+          : clamp(1 - elapsed / (result?.result === 0 ? 75 : decay));
+        if (fade * opacity > 0) {
+          ctx.globalAlpha = fade * opacity;
+          drawNumber(s, glyph, i, field.x(o.x, i), field.y(o.y, i));
+          ctx.globalAlpha = 1;
+        }
+      }
+    }
+    ctx.restore();
+  }
+  const other = s.second && !s.secondMap ? analysisFor(map, s.second) : undefined;
+  const classic = classicSlider(s.replay);
   for (const i of visible) {
     const o = map.objects[i]!;
     const atTail = o.kind === 'slider' && classic;
@@ -552,5 +655,4 @@ export function standard(s: Scene) {
     if (event) judgement(s, o, i, event, atTail, other && event.result === 0 ? 0 : undefined);
     if (b?.result === 0) judgement({ ...s, time: time + (s.secondOffset ?? 0) }, o, i, b, tailB, 1);
   }
-  preloadTrack(s, tracks, nextRelease);
 }

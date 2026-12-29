@@ -6,6 +6,7 @@ use tiny_skia::{LineCap, PathBuilder, PixmapMut, Stroke, Transform};
 
 mod drum;
 mod fruit;
+pub use fruit::ViewerFruit;
 mod mania;
 use super::skin::Skin;
 use std::collections::BTreeMap;
@@ -127,6 +128,7 @@ const VISIBLE: usize = 1024;
 /// negative) or a ring. Emit in painter's order on either backend.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Primitive {
+    pub(super) rotation: f32,
     /// Sprite index, with a = pixel center and b = signed pixel size (negative mirrors that axis).
     pub(super) sprite: Option<usize>,
     pub(super) a: Pixel,
@@ -188,6 +190,7 @@ pub(super) fn trail(
         {
             let weight = i as f32 / 18.;
             emit(Primitive {
+                rotation: 0.,
                 sprite: None,
                 a,
                 b,
@@ -203,6 +206,9 @@ pub(super) fn trail(
 }
 
 struct Scene<'a> {
+    viewer: bool,
+    rotation: f32,
+    line_alpha: u8,
     art: &'a ModeArt,
     options: RenderOptions,
     map: &'a Beatmap,
@@ -216,6 +222,7 @@ struct Scene<'a> {
 impl Scene<'_> {
     fn sprite(&mut self, image: Image, a: Pixel, b: Pixel, tint: Tint, alpha: u8) -> Option<()> {
         (self.emit)(Primitive {
+            rotation: self.rotation,
             sprite: Some(image.index),
             a,
             b,
@@ -227,13 +234,14 @@ impl Scene<'_> {
     }
     fn line(&mut self, a: Pixel, b: Pixel, r: f32, tint: Tint) -> Option<()> {
         (self.emit)(Primitive {
+            rotation: 0.,
             sprite: None,
             a,
             b,
             outer: r,
             inner: -1.,
             tint,
-            alpha: 255,
+            alpha: self.line_alpha,
         })
     }
     fn disc(&mut self, p: Pixel, r: f32, tint: Tint) -> Option<()> {
@@ -241,13 +249,14 @@ impl Scene<'_> {
     }
     fn ring(&mut self, p: Pixel, r: f32, width: f32, tint: Tint) -> Option<()> {
         (self.emit)(Primitive {
+            rotation: 0.,
             sprite: None,
             a: p,
             b: p,
             outer: r,
             inner: r - width,
             tint,
-            alpha: 255,
+            alpha: self.line_alpha,
         })
     }
     fn input(&self) -> Option<Frame> {
@@ -261,12 +270,18 @@ impl Scene<'_> {
 /// visible list on the stack even for pathological overlapping holds.
 #[derive(Default)]
 pub(super) struct Modes {
+    pub(super) hidden: bool,
+    pub(super) standard: Option<(f32, f64)>,
+    pub(super) viewer_scroll: Option<(f64, bool)>,
+    pub(super) drum_pulse: bool,
+    pub(super) timings: Vec<super::ViewerTiming>,
     ends: Vec<f64>,
     drum_rates: Vec<f64>,
     slowest: f64,
     scroll: Vec<(f64, f64)>,
     dominant: f64,
     drops: Vec<Drop>,
+    viewer_catch: Option<fruit::CatchField>,
 }
 
 impl Modes {
@@ -369,6 +384,9 @@ impl Modes {
             return None;
         }
         let mut scene = Scene {
+            viewer: !self.timings.is_empty(),
+            rotation: 0.,
+            line_alpha: 255,
             art,
             options,
             map,
@@ -407,13 +425,17 @@ impl Modes {
 
     fn taiko(&self, s: &mut Scene<'_>) -> Option<()> {
         let map = s.map;
-        let unit = (s.h / 600.).min(s.w / 750.);
+        let aspect = s.w / s.h;
+        let unit = (s.h / 768. * aspect / aspect.clamp(1.25, 16. / 9.)).min(s.h / 600.);
         let height = 200. * unit;
         let y = s.h * 135. / 480. + height * 0.5;
         let target = 256. * unit;
         let span = (s.w / s.h).clamp(1.25, 16. / 9.) * 480. - 160.;
         let speed = f64::from((s.w - target) * 0.14 / span) * map.slider_multiplier;
-        s.drum_lane(unit, y, target, speed)?;
+        // The viewer paints its skinned lane and grade behind this transparent note layer.
+        if self.timings.is_empty() {
+            s.drum_lane(unit, y, target, speed)?;
+        }
         let mut keys = s.input().map_or(0, |f| f.3);
         let mut notes = [drum::Note::default(); VISIBLE];
         let mut count = 0;
@@ -424,11 +446,17 @@ impl Modes {
             if o.time > last {
                 break;
             }
-            if o.end + 90. < s.time {
+            if o.end + 90. < s.time
+                || self
+                    .timings
+                    .get(i)
+                    .and_then(|t| t.head)
+                    .is_some_and(|j| j.time <= s.time)
+            {
                 continue;
             }
             let long = matches!(o.kind.as_str(), "slider" | "spinner");
-            if s.frames.is_empty() && o.time <= s.time {
+            if self.timings.is_empty() && s.frames.is_empty() && o.time <= s.time {
                 let beat = ((s.time - o.time) / 70.) as usize;
                 let hand = if o.sound & 4 != 0 {
                     5
@@ -458,6 +486,10 @@ impl Modes {
                 continue;
             }
             let tail = (target + ((o.end - s.time) * speed * v) as f32).min(s.w + r);
+            let mut opacity = (1. + (o.end - s.time) / 90.).clamp(0., 1.);
+            if self.hidden {
+                opacity *= f64::from(((x - target - 30. * unit) / (125. * unit)).clamp(0., 1.));
+            }
             notes[count] = drum::Note {
                 x,
                 tail,
@@ -465,7 +497,7 @@ impl Modes {
                 sound: o.sound,
                 long,
                 spin: o.kind == "spinner",
-                alpha: ((1. + (o.end - s.time) / 90.).clamp(0., 1.) * 255.) as u8,
+                alpha: (opacity * 255.).round() as u8,
             };
             count += 1;
             if count == VISIBLE {
@@ -473,7 +505,11 @@ impl Modes {
             }
         }
         for &note in notes[..count].iter().rev() {
-            s.drum_note(note, y)?;
+            s.drum_note(note, y, self.drum_pulse)?;
+        }
+        // The viewer draws the drum with its legacy skin offsets and strike history.
+        if !self.timings.is_empty() {
+            return Some(());
         }
         if let Some(bar) = s.art.get("taiko-bar-left", s.time) {
             s.sprite(bar, (90. * unit, y), (180. * unit, height), PLAIN, 255)?;
@@ -523,7 +559,10 @@ impl Modes {
                 WHITE
             }
         };
-        let mut keys = s.input().map_or(0, |f| f.1 as u32);
+        let mut keys = s
+            .input()
+            .filter(|_| self.timings.is_empty() || s.frames.last().is_some_and(|f| s.time <= f.0))
+            .map_or(0, |f| f.1 as u32);
         let recorded_speed = s.input().map_or(0., |f| {
             (f64::from(f.2) * 6000. / self.dominant).round() / 10.
         });
@@ -535,24 +574,54 @@ impl Modes {
             } else {
                 8.
             });
-        let scale = 402. * speed * self.dominant / (11485. * 500.) * f64::from(unit);
-        let now = self.scroll_at(map, s.time);
-        let y = |t| line - ((self.scroll_at(map, t) - now) * scale) as f32;
-        let mut notes = [(0_usize, 0., 0., false); VISIBLE];
+        let (units, constant) = self
+            .viewer_scroll
+            .unwrap_or((402. * speed * self.dominant / (11485. * 500.), false));
+        let scale = units * f64::from(unit);
+        let scroll = |t| if constant { t } else { self.scroll_at(map, t) };
+        let now = scroll(s.time);
+        let y = |t| line - ((scroll(t) - now) * scale) as f32;
+        let mut notes = [(0_usize, 0., 0., false, 255); VISIBLE];
         let mut count = 0;
-        let first = self.ends.partition_point(|&end| end + 80. < s.time);
-        for o in &map.objects[first..] {
-            if o.end + 80. < s.time {
+        let first = self.ends.partition_point(|&end| end + 120. < s.time);
+        for (i, o) in map.objects.iter().enumerate().skip(first) {
+            if o.end + 120. < s.time {
                 continue;
             }
             let lane = ((o.x * lanes as f64 / 512.) as usize).min(lanes - 1);
             if s.frames.is_empty() && o.time <= s.time && s.time <= o.end.max(o.time + 70.) {
                 keys |= 1 << lane;
             }
-            if o.end < s.time {
-                continue;
-            }
-            let head = y(o.time).min(line);
+            let hold = o.end > o.time;
+            let (head, alpha) = if let Some(timing) = self.timings.get(i) {
+                let judged = timing.head.filter(|j| j.time <= s.time);
+                let outcome = if hold { timing.tail } else { timing.head };
+                if outcome.is_some_and(|j| j.hit && j.time <= s.time) {
+                    continue;
+                }
+                let held = hold
+                    && judged.is_some_and(|j| j.hit)
+                    && keys & (1 << lane) != 0
+                    && s.time <= o.end;
+                let mut opacity = (1. + (o.end - s.time) / 120.).clamp(0., 1.)
+                    * if hold && judged.is_some() && !held {
+                        0.46
+                    } else {
+                        1.
+                    };
+                if self.hidden {
+                    opacity *= f64::from((((line - y(o.end)) / unit - 36.) / 108.).clamp(0., 1.));
+                }
+                (
+                    if held { line } else { y(o.time) },
+                    (opacity * 255.).round() as u8,
+                )
+            } else {
+                if o.end < s.time {
+                    continue;
+                }
+                (y(o.time).min(line), 255)
+            };
             if head < -width {
                 break;
             }
@@ -564,7 +633,8 @@ impl Modes {
                 } else {
                     y(o.end).max(-width)
                 },
-                o.end > o.time,
+                hold,
+                alpha,
             );
             count += 1;
             if count == VISIBLE {
@@ -584,15 +654,18 @@ impl Modes {
             )?;
             let left = x(i) - width * 0.5;
             s.line((left, 0.), (left, s.h), unit * 0.5, EDGE)?;
-            s.line(
-                (x(i), line + width * 0.43),
-                (x(i), s.h),
-                width * 0.44,
-                if pressed { color(i) } else { EDGE },
-            )?;
+            if !s.viewer {
+                s.line(
+                    (x(i), line + width * 0.43),
+                    (x(i), s.h),
+                    width * 0.44,
+                    if pressed { color(i) } else { EDGE },
+                )?;
+            }
         }
         s.line((start, line), (s.w - start, line), 1.5 * unit, WHITE)?;
-        for &(lane, head, tail, _) in notes[..count].iter().rev() {
+        for &(lane, head, tail, _, alpha) in notes[..count].iter().rev() {
+            s.line_alpha = alpha;
             let cx = x(lane);
             let tint = color(lane);
             if tail < head {
@@ -604,17 +677,24 @@ impl Modes {
                     tint,
                 )?;
             }
-            s.line(
-                (cx - width * 0.34, head),
-                (cx + width * 0.34, head),
-                width * 0.12,
-                tint,
-            )?;
+            if s.viewer {
+                s.mania_bar(cx, head - 7. * unit, width - 2. * unit, 7. * unit, tint)?;
+            } else {
+                s.line(
+                    (cx - width * 0.34, head),
+                    (cx + width * 0.34, head),
+                    width * 0.12,
+                    tint,
+                )?;
+            }
         }
         Some(())
     }
 
     fn catch(&self, s: &mut Scene<'_>) -> Option<()> {
+        if let Some(field) = &self.viewer_catch {
+            return field.draw(s, self.hidden);
+        }
         let scale = (s.w / 640.).min(s.h / 480.);
         let line = s.h * 0.86;
         let r = (54.4 - 4.48 * s.map.cs.clamp(0., 10.) as f32) * 1.00041;
@@ -639,7 +719,7 @@ impl Modes {
             }
             let y = line - ((o.time - s.time) / preempt) as f32 * s.h * (440. / 480.);
             let alpha = ((1. + (o.time - s.time) / 250.).clamp(0., 1.) * 255.) as u8;
-            s.fruit(o, (x(o.x), y), r * scale, alpha)?;
+            s.fruit(o, (x(o.x), y), r * scale, alpha, None)?;
         }
         let pos = if s.frames.is_empty() {
             self.auto_x(s.time)
@@ -699,7 +779,7 @@ impl Modes {
 #[derive(Clone, Copy)]
 struct Drop {
     index: usize,
-    combo: usize,
+    combo: Option<usize>,
     time: f64,
     x: f64,
     size: f32,
@@ -735,7 +815,7 @@ fn catch_objects(map: &Beatmap) -> Vec<Drop> {
             }
             drops.push(Drop {
                 index,
-                combo,
+                combo: Some(combo),
                 time,
                 x: x.clamp(0., 512.),
                 size,
@@ -906,6 +986,36 @@ mod tests {
     }
 
     #[test]
+    fn viewer_hold_dims_when_dropped_and_disappears_on_release() {
+        use crate::{Judgement, ViewerTiming};
+        let map = chart(3, "64,192,1000,128,0,2000:0:0:0:0:");
+        let mut data = Modes::new(&map);
+        let hit = |time| Some(Judgement { time, hit: true });
+        data.timings = vec![ViewerTiming {
+            head: hit(980.),
+            tail: hit(1960.),
+        }];
+        let frames = [(980., 1., 0., 0), (1550., 0., 0., 0), (1800., 1., 0., 0)];
+        let held = scene(&data, &map, 1100., &frames);
+        assert!(held.iter().any(|p| p.a.1 < p.b.1 && p.b.1 == 402.));
+        let dropped = scene(&data, &map, 1550., &frames);
+        assert!(dropped.iter().any(|p| p.alpha == 117 && p.b.1 > 402.));
+        assert!(
+            !scene(&data, &map, 1801., &frames)
+                .iter()
+                .any(|p| p.tint == [37, 58, 83])
+        );
+        assert_eq!(
+            scene(&data, &map, 1960., &frames),
+            scene(&data, &map, 2200., &frames)
+        );
+        assert_eq!(scene(&data, &map, 1100., &frames), held);
+        data.hidden = true;
+        let late = scene(&data, &map, 1950., &frames);
+        assert!(late.iter().any(|p| p.alpha == 0));
+    }
+
+    #[test]
     fn mania_holds_integrate_tempo_and_read_last_equal_time_x_mask() {
         let map = chart(3, "64,192,1000,128,0,2000:0:0:0:0:");
         let data = Modes::new(&map);
@@ -926,6 +1036,23 @@ mod tests {
                 .any(|p| p.tint == [37, 58, 83])
         );
         assert_eq!(replay, scene(&data, &map, 1100., &frames));
+    }
+
+    #[test]
+    fn viewer_mania_scroll_uses_chart_time_for_constant_speed() {
+        let map = chart(3, "64,192,2000,1,0");
+        let mut renderer = crate::ReplayRenderer::for_viewer(map).expect("mania");
+        assert!(renderer.set_viewer_scroll(f64::NAN, false).is_err());
+        let mut sample = |units, constant| {
+            renderer.set_viewer_scroll(units, constant).expect("scale");
+            let notes = scene(&renderer.modes, &renderer.map, 1000., &[(1000., 0., 0., 0)]);
+            notes.last().expect("head").a.1
+        };
+        let variable = sample(0.1, false);
+        let fixed = sample(0.1, true);
+        assert!((fixed - variable - 50.).abs() < 0.01);
+        assert!((fixed - sample(0.2, true) - 100.).abs() < 0.01);
+        assert_eq!(sample(0.1, false), variable);
     }
 
     #[test]
@@ -964,7 +1091,11 @@ mod tests {
         assert_eq!(auto.iter().filter(|p| p.tint == BLUE).count(), 4);
         let recorded = scene(&data, &map, 1000., &[(999., 0., 0., 1)]);
         assert!(recorded.iter().any(|p| p.tint == RED && p.a.0 < 100.));
-        assert!(recorded.iter().any(|p| p.tint == BLUE && p.outer > 45.));
+        assert!(
+            recorded
+                .iter()
+                .any(|p| p.tint == BLUE && (p.outer - 39.735_577).abs() < 0.001)
+        );
     }
 
     #[test]
