@@ -2,6 +2,8 @@
 
 ## Slint playback
 
+In **Search replays**, choose **Open score link** to request a replay through the shared osu! connection. This uses an exact installed beatmap and the same no-mod restrictions as local playback. Cancel returns to the current results immediately. A request already sent can finish in the background, but its result is discarded. Only one download runs at a time.
+
 In the native viewer, choose **Search replays** in the sidebar. Filter by player, mode and game client, then choose a recording to watch. **Open replay** loads a local file. Select **Auto only** to browse installed maps or open a beatmap file. **Skins** and **Change skins** both open installed skins and the folder controls.
 
 Use **Include Auto maps** to mix recordings and installed beatmaps. Select all players and all recording sources to enable it. **More filters** includes collection, score history or exported files, result and score ranges. Use the arrow next to **Sort by** to reverse the order. Map stats describe the base difficulty. A rating beside a recording uses its mods when a verified calculation is available.

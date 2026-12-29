@@ -67,6 +67,7 @@ export global Player {
     in-out property <[int]> library-offsets;
     out property <int> library-offset: library-offsets.length >= 2 ? max(library-offsets[library-offsets.length - 2],library-offsets[library-offsets.length - 1]) : 0;
     in-out property <string> library-query;
+    in-out property <string> score-url;
     in-out property <string> library-status;
     in-out property <bool> library-warning;
     in-out property <[string]> library-rows;
@@ -515,6 +516,11 @@ component SkinChoice inherits HorizontalLayout {
 }
 
 component FileActions inherits HorizontalLayout {
+    callback link();
+    if Player.library-kind == 0 && Player.library-slot == 0: Action {
+        label: "Open score link"; enabled: !Player.loading && !Player.library-busy;
+        clicked => { root.link(); }
+    }
     spacing: 6px; alignment: start;
 
     if Player.library-kind != 2 && Player.library-slot == 0: Action {
@@ -605,6 +611,34 @@ component CopyEditor inherits FocusScope {
 
 component LibraryPicker inherits FocusScope {
     private property <bool> short: self.height < 528px;
+    private property <bool> linking;
+    private property <bool> submitted;
+    private property <string> previous-status;
+    private property <bool> previous-warning;
+    changed linking => {
+        if linking {
+            previous-status = Player.library-status;
+            previous-warning = Player.library-warning;
+            url.focus();
+        } else { search.focus(); }
+    }
+    function close-link() {
+        root.linking = false;
+        url.text = "";
+        if root.submitted {
+            root.submitted = false;
+            Player.library(7,0);
+            Player.library-status = previous-status;
+            Player.library-warning = previous-warning;
+        }
+    }
+    function load-link() {
+        if !Player.library-busy && url.text != "" {
+            root.submitted = true;
+            Player.score-url = url.text;
+            Player.library(6,0);
+        }
+    }
     private property <bool> sorting;
     private property <bool> compact-sort: short && narrow && Player.library-kind != 2;
     changed compact-sort => { if !compact-sort { sorting = false; } }
@@ -675,6 +709,10 @@ component LibraryPicker inherits FocusScope {
         reject
     }
     key-pressed(e) => {
+        if root.linking {
+            if e.text == Key.Escape { root.close-link(); return accept; }
+            return reject;
+        }
         if root.sorting && e.text == Key.Escape { root.sorting = false; return accept; }
         if !root.sorting && !Player.editing-filters && !Player.copy-visible && search.shortcut(e) { return accept; }
         reject
@@ -717,7 +755,27 @@ component LibraryPicker inherits FocusScope {
         }
     }
     VerticalLayout {
-        visible: !Player.editing-filters && !root.sorting && !Player.copy-visible;
+        visible: root.linking;
+        spacing: 12px;
+        Heading { text: "Open score link"; font-size: 20px; }
+        Note { text: "Use your shared osu! connection to request a replay. Availability depends on the score."; wrap: word-wrap; }
+        Note { text: "Requires an installed matching beatmap and a recording with no mods."; wrap: word-wrap; }
+        Heading { text: "osu! score URL"; font-size: 13px; }
+        url := LineEdit {
+            accessible-label: "osu! score URL"; placeholder-text: "https://osu.ppy.sh/scores/…";
+            enabled: !Player.library-busy;
+            accepted => { root.load-link(); }
+        }
+        if root.submitted: Note { text: Player.library-status; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 8px; alignment: end;
+            Action { label: "Cancel"; clicked => { root.close-link(); } }
+            Action { label: "Load replay"; primary: true; enabled: !Player.library-busy && url.text != ""; clicked => { root.load-link(); } }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+    VerticalLayout {
+        visible: !root.linking && !Player.editing-filters && !root.sorting && !Player.copy-visible;
         spacing: root.narrow ? 6px : 10px;
         HorizontalLayout {
             spacing: 10px;
@@ -729,12 +787,12 @@ component LibraryPicker inherits FocusScope {
                 }
             }
             if root.compact-sort: Action { label: "Search options"; size: small; clicked => { root.sorting = true; } }
-            if !root.narrow: FileActions {}
+            if !root.narrow: FileActions { link => { root.linking = true; } }
             if !root.narrow: Action { label: "←  Back to viewer"; clicked => { Player.library(3, 0); } }
         }
         if root.narrow: HorizontalLayout {
             spacing: 6px; alignment: start;
-            FileActions {}
+            FileActions { link => { root.linking = true; } }
             Action { label: "←  Back to viewer"; accessible-label: "Back to viewer"; clicked => { Player.library(3, 0); } }
         }
         Panel {

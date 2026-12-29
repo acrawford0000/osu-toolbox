@@ -365,18 +365,43 @@ impl Library {
                     .as_ref()
                     .ok_or("Refresh recordings.")?
                     .load(*id)?;
-                let r = osu_replay::decode_with_cancel(&bytes, || stop.load(Ordering::Acquire))
-                    .map_err(|_| "Cannot decode this replay.")?;
-                if r.mods != 0 || r.rate != 1. || r.frames.is_empty() {
-                    return Err("Choose a recording with frames and no mods for this preview.");
-                }
+                let r = Self::decode(&bytes, stop)?;
                 if slot > 0 {
                     return Ok(Selection::Track(Box::new(r), slot));
                 }
                 (r.hash.clone(), Some(r))
             }
         };
-        let mut next = chart(self.maps()?.load(&hash)?, &hash)?;
+        self.play(&hash, replay)
+    }
+    fn decode(bytes: &[u8], stop: &AtomicBool) -> Result<osu_replay::Replay> {
+        let r = osu_replay::decode_with_cancel(bytes, || stop.load(Ordering::Acquire))
+            .map_err(|_| "Cannot decode this replay.")?;
+        if r.mods != 0 || r.rate != 1. || r.frames.is_empty() {
+            return Err("Choose a recording with frames and no mods for this preview.");
+        }
+        Ok(r)
+    }
+    fn link(&mut self, url: &str, stop: &AtomicBool) -> Result<Selection> {
+        use score_engine::ReplayDownloadError as Error;
+        if url.len() > 512 || stop.load(Ordering::Acquire) {
+            return Err("Enter a short osu! score URL.");
+        }
+        let bytes = score_engine::replay_from_link(url).map_err(|e| match e {
+            Error::InvalidLink | Error::NoId => "Paste an https://osu.ppy.sh/scores/ link.",
+            Error::Missing => "This score has no public replay available.",
+            Error::Mismatch => "The recording does not match the selected score.",
+            Error::Api(_) => "Cannot load replay. Check your shared osu! connection.",
+        })?;
+        let r = Self::decode(&bytes, stop)?;
+        if stop.load(Ordering::Acquire) {
+            return Err("Cancelled.");
+        }
+        let hash = r.hash.clone();
+        self.play(&hash, Some(r))
+    }
+    fn play(&mut self, hash: &str, replay: Option<osu_replay::Replay>) -> Result<Selection> {
+        let mut next = chart(self.maps()?.load(hash)?, hash)?;
         if let Some(mut r) = replay {
             if r.mode != next.renderer.mode() {
                 return Err("This replay uses a converted difficulty.");
@@ -389,6 +414,36 @@ impl Library {
     }
 }
 
+// An HTTP request may outlive its dialog. Never queue local browsing behind it.
+#[derive(Default, Clone)]
+struct LinkWorker(Arc<AtomicBool>);
+impl LinkWorker {
+    fn start<T: 'static>(
+        &self,
+        stop: Arc<AtomicBool>,
+        run: impl FnOnce() -> T + Send + 'static,
+        publish: impl FnOnce(T) + Send + 'static,
+    ) -> Result<()> {
+        if self.0.swap(true, Ordering::AcqRel) {
+            return Err("A previous request is finishing. Try again shortly.");
+        }
+        let busy = self.0.clone();
+        std::thread::Builder::new()
+            .name("viewer-score-link".into())
+            .spawn(move || {
+                let result = run();
+                if !stop.load(Ordering::Acquire) {
+                    publish(result);
+                }
+                busy.store(false, Ordering::Release);
+            })
+            .map_err(|_| {
+                self.0.store(false, Ordering::Release);
+                "Cannot start replay request."
+            })?;
+        Ok(())
+    }
+}
 enum Job {
     Search(i32, String, i32, Box<crate::play_filters::ReplaySearch>),
     Revisit(
@@ -397,6 +452,7 @@ enum Job {
         Vec<Cursor>,
         Box<crate::play_filters::ReplaySearch>,
     ),
+    Link(Result<Selection>),
     Open(usize, usize, u64),
     Close,
 }
@@ -518,7 +574,7 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
             if id != generation.load(Ordering::Acquire) {
                 continue;
             }
-            if !matches!(job, Job::Open(..)) {
+            if !matches!(job, Job::Open(..) | Job::Link(_)) {
                 generation_of_rows = id;
             }
             let result = match job {
@@ -542,6 +598,7 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
                         })
                         .map(Ok)
                 }
+                Job::Link(result) => result.map(Err),
                 Job::Open(index, slot, shown) if shown == generation_of_rows => {
                     lib.select(index, slot, &stop).map(Err)
                 }
@@ -751,6 +808,7 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
         .on_matching_players(crate::play_filters::matching_players);
     ui.global::<Player>()
         .on_validate_filters(crate::play_filters::validate);
+    let links = LinkWorker::default();
     ui.global::<Player>().on_library(move |op, index| {
         let stop = Arc::new(AtomicBool::new(false));
         let refresh = Arc::new(score_engine::BeatmapRefresh::default());
@@ -767,6 +825,38 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
                 p.set_copy_visible(false);
                 p.invoke_library_artwork(Default::default(), false);
                 Job::Close
+            }
+            6 if p.get_library_slot() == 0 && p.get_library_kind() == 0 => {
+                p.set_library_status("Requesting replay…".into());
+                let url = p.get_score_url();
+                p.set_score_url(Default::default());
+                let url = url.to_string();
+                let (pending, tx, epoch) = (pending.clone(), tx.clone(), epoch.clone());
+                p.set_library_busy(true);
+                let check = stop.clone();
+                if let Err(message) = links.start(
+                    stop.clone(),
+                    move || Library::default().link(&url, &check),
+                    move |result| {
+                        if let Ok(mut next) = pending.lock()
+                            && id == epoch.load(Ordering::Acquire)
+                            && !stop.load(Ordering::Acquire)
+                        {
+                            *next = Some((id, Job::Link(result), stop, refresh));
+                            let _ = tx.try_send(());
+                        }
+                    },
+                ) {
+                    p.set_library_busy(false);
+                    p.set_library_warning(true);
+                    p.set_library_status(message.into());
+                }
+                return;
+            }
+            7 => {
+                // Cancel just the link. Keep the current page, results and scroll offset.
+                p.set_library_busy(false);
+                return;
             }
             2 | 5 => {
                 p.set_library_status("Opening selection…".into());
@@ -862,6 +952,52 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
 #[cfg(test)]
 mod paging_tests {
     use super::*;
+    #[test]
+    fn slow_link_does_not_occupy_local_selection_or_allow_another_download() {
+        let links = LinkWorker::default();
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let stop = Arc::new(AtomicBool::new(false));
+
+        let (sent, result) = std::sync::mpsc::channel();
+        links
+            .start(
+                stop.clone(),
+                move || {
+                    let _ = wait.recv();
+                },
+                move |()| {
+                    let _ = sent.send(());
+                },
+            )
+            .expect("start held score request");
+        stop.store(true, Ordering::Release);
+        assert!(links.start(Arc::default(), || {}, |()| {}).is_err());
+        let mut lib = Library {
+            keys: vec![Key::Map("local".into())],
+            ..Default::default()
+        };
+        assert!(matches!(
+            lib.select(0, 1, &AtomicBool::new(false)),
+            Err("Choose a recording to add a track.")
+        ));
+        release.send(()).expect("release held score request");
+        assert!(matches!(
+            result.recv_timeout(std::time::Duration::from_secs(3)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        ));
+    }
+    #[test]
+    fn invalid_score_link_is_rejected_without_changing_results() {
+        let mut lib = Library {
+            keys: vec![Key::Map("saved".into())],
+            ..Default::default()
+        };
+        assert!(matches!(
+            lib.link("https://example.org/scores/42", &AtomicBool::new(false)),
+            Err("Paste an https://osu.ppy.sh/scores/ link.")
+        ));
+        assert!(matches!(&lib.keys[..], [Key::Map(hash)] if hash == "saved"));
+    }
     #[test]
     fn blended_history_keeps_exhaustion_distinct_from_page_zero() {
         for cursor in [
