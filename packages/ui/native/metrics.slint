@@ -214,6 +214,7 @@ export component MetricsOptions inherits VerticalLayout {
 export component MetricsOverlay inherits Rectangle {
     in property <bool> replay-visible;
     in property <length> bottom-inset;
+    in property <length> top-inset;
     width: 100%; height: 100%;
     in property <bool> shown;
     private property <bool> active: shown || MetricsState.remaining > 0;
@@ -225,7 +226,7 @@ export component MetricsOverlay inherits Rectangle {
         width: min(parent.width * 0.95, label.preferred-width + 20px);
         height: label.preferred-height + 12px - (MetricsState.remaining > 0 ? 0px : label.font-size * 1.15);
         x: mod(MetricsState.corner, 2) == 1 ? 8px : parent.width - self.width - 8px;
-        y: MetricsState.corner >= 2 ? 8px : max(8px, parent.height - self.height - 8px - root.bottom-inset);
+        y: clamp(MetricsState.corner >= 2 ? 8px + root.top-inset : parent.height - self.height - 8px - root.bottom-inset, 8px, max(8px, parent.height - self.height - 8px));
         label := Text {
             x: 10px; y: 6px;
             width: parent.width - 20px;

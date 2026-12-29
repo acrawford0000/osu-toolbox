@@ -12,6 +12,7 @@ param(
     [switch]$Uncapped,
     [string]$Binary,
     [switch]$SnapshotSeek,
+    [switch]$SnapshotPerformance,
     [switch]$SnapshotWindowed,
     [switch]$MatchSurfaces,
     [switch]$GridOnly,
@@ -218,6 +219,11 @@ if ($MatchSurfaces) {
     if ($Media -or $Audible) {throw 'Matched surfaces use the bare GPU targets without media'}
     $flags+='--match-surfaces'
 }
+if ($SnapshotPerformance) {
+    if ($Interleave -or $SnapshotSeek -or $MatchSurfaces -or $Backend -eq 'software' -or $end-$begin -le 3000) {throw 'Monitor evidence requires a live GPU viewer trace longer than three seconds'}
+    $flags+='--snapshot-performance'
+    $Trials=1
+}
 if ($SnapshotWindowed) {
     if (!$SnapshotSeek -or $MatchSurfaces) {throw 'Windowed capture requires -SnapshotSeek without -MatchSurfaces'}
     $flags+='--snapshot-windowed'
@@ -254,7 +260,7 @@ $meta=[ordered]@{
     input=(Get-FileHash -LiteralPath $manifestPath).Hash
     system=[Environment]::OSVersion.VersionString
     media=[bool]$Media;audible=$Audible.IsPresent;scenario=$Case;trials=$Trials;short=$Short.IsPresent;defaultSkin=($DefaultSkin.IsPresent -or $Case -eq 'serious')
-    metric=if ($SnapshotSeek){'Paused main and linked grid captures'}else{'Slint AfterRendering on each window. Shared grid callback, no compositor or physical display fence.'}
+    metric=if ($SnapshotPerformance){'Overlay evidence only. Readback invalidates timings.'}elseif ($SnapshotSeek){'Paused main and linked grid captures'}else{'Slint AfterRendering on each window. Shared grid callback, no compositor or physical display fence.'}
 }
 if ($Interleave) {
     foreach ($kind in 'timer','pump') {
@@ -294,6 +300,12 @@ for ($i=0;$i -lt $Trials;$i++) {
         if ($Case -eq 'mayday') {
             if ($report -notmatch 'frame counts=\[[1-9]\d*, [1-9]\d*, [1-9]\d*, 0\]') {throw 'Missing recorded input'}
             if (!$DefaultSkin -and ([regex]::Matches($report,'rejected=0 head=true overlay=true cursor=true ball=true').Count -ne 4)) {throw 'Invalid skin load'}
+        }
+        if ($SnapshotPerformance) {
+            $source=(Get-Content -LiteralPath "$prefix.log"|Where-Object {$_ -match '^Performance evidence '}) -replace '^Performance evidence ',''
+            Copy-Item -LiteralPath (Join-Path $source 'performance.png') -Destination "$prefix-main.png"
+            if ($mode -eq 'grid') {Copy-Item -LiteralPath (Join-Path $source 'performance-grid.png') -Destination "$prefix-linked.png"}
+            continue
         }
         if ($SnapshotSeek) {
             $source=(Get-Content -LiteralPath "$prefix.log"|Where-Object {$_ -match '^Evidence '}) -replace '^Evidence ',''

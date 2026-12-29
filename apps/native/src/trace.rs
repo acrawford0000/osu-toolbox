@@ -60,6 +60,8 @@ impl Trace {
             let (w, h) = if compact { (1120, 700) } else { (1920, 1080) };
             window.window().set_size(slint::PhysicalSize::new(w, h));
             window.global::<Player>().set_immersive(!compact);
+        }
+        if self.enabled {
             self.grid_window.replace(Some(window.as_weak()));
         }
     }
@@ -145,7 +147,11 @@ impl Trace {
         let metrics_captured = Rc::new(Cell::new(!snapshot_metrics));
         let captured = metrics_captured.clone();
         if snapshot_metrics {
-            if capture || self.interactive || to - from <= 3000. {
+            if capture
+                || self.interactive
+                || to - from <= 3000.
+                || std::env::args_os().any(|a| a == "--match-surfaces")
+            {
                 return Err(
                     "Performance evidence requires a live trace longer than three seconds".into(),
                 );
@@ -260,7 +266,37 @@ impl Trace {
                 {
                     Ok(dir) => {
                         let dir = dir.keep();
-                        match crate::smoke::capture(&ui, &dir, "performance") {
+                        let snapshot = || -> Result<(), Box<dyn std::error::Error>> {
+                            crate::smoke::capture(&ui, &dir, "performance")?;
+                            if grid {
+                                use crate::bindings::MetricsState;
+                                use slint::Model;
+                                let linked = grid_window
+                                    .borrow()
+                                    .as_ref()
+                                    .and_then(slint::Weak::upgrade)
+                                    .ok_or("Missing linked viewer")?;
+                                let state = linked.global::<MetricsState>();
+                                let lines = state.get_lines();
+                                let active = lines.row_data(0).is_some_and(|v| {
+                                    v.strip_suffix(" FPS")
+                                        .and_then(|n| n.parse::<f64>().ok())
+                                        .is_some_and(|fps| fps > 0.)
+                                });
+                                let draw = lines.row_data(2).is_some_and(|v| v.ends_with(" ms"));
+                                if !linked.get_show_metrics()
+                                    || !active
+                                    || !draw
+                                    || state.get_render_api()
+                                        != ui.global::<MetricsState>().get_render_api()
+                                {
+                                    return Err("Missing live linked metrics".into());
+                                }
+                                crate::smoke::capture(&linked, &dir, "performance-grid")?;
+                            }
+                            Ok(())
+                        };
+                        match snapshot() {
                             Ok(()) => {
                                 captured.set(true);
                                 eprintln!("Performance evidence {}", dir.display());
