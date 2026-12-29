@@ -346,9 +346,9 @@ describes the drawing API and does not guarantee software rasterization.
 The [compatibility build](../tooling/native-grid/README.md) and plain Vite
 preview keep the original Canvas playfield with optional WebGL 2 effects.
 
-### Unlimited playback on the experimental renderer branch
+### WebGPU playback
 
-In the WebView2 hosts, Unlimited uses [Beam](../tooling/native-grid/README.md#beam-comparison)
+In the WebView2 hosts, paced and Unlimited playback use [Beam](../tooling/native-grid/README.md#beam-comparison)
 for a supported standard main view and for groups of four equal-size
 standard playfields. The four views share one sampled time with each
 recording's offset. A packed worker draws the feedback over each skin.
@@ -364,14 +364,23 @@ Choose a renderer in **Viewer options → Display** and restart. Automatic,
 Vulkan, DirectX 12 and software are available in the Windows build.
 The active renderer label shows the backend in use.
 
-F8 requests uncapped presentation when the GPU supports it. On this
-experimental branch launch `toolbox-slint.exe --gpu-stream` to decouple
-full-resolution standard playfield rendering from both linked windows.
-Keep F8 off for refresh-paced presentation. The producer uses four target
-sets and waits for completed work on a background thread. It discards stale
-frames after a seek. The HUD follows the selected playfield sample. The GPU
-sets per second readout describes five playfields together. F9 measures
-window rendering, which includes the HUD and may run at a different rate.
+Choose **Viewer options → Display → Unlimited FPS** or press **F8** in
+either playfield. This setting starts off and is saved across launches.
+During GPU playback, the renderer works continuously while the windows
+stay synchronized to the display by default. This can increase GPU load and power use.
+Pausing, hiding the viewer or switching to software stops the producer.
+
+Turn on **Uncap FPS** or press **Shift+F8** to also let the windows present
+as fast as the GPU permits. You can use either switch alone or both together.
+Uncapped presentation may cause tearing and resets when you close the app.
+
+The renderer keeps at most two sets in flight. At each draw both
+windows use the latest complete set for the current chart position. The
+HUD follows that sample. **Show render FPS** reports the window rates and
+GPU sets per second separately. A set contains one playfield in a single
+window or all five when comparing four linked playfields. F9 measures
+window rendering. Neither counter measures physical display scanout.
+
 Native feedback reconstructs visual events from unmodified recordings.
 It does not replace saved results or establish scoring parity.
 

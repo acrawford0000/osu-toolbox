@@ -1056,6 +1056,17 @@ fn open_link(
         {
             let prefs = ui.global::<crate::bindings::Preferences>();
             prefs.set_overlay(!prefs.get_overlay());
+        } else if matches!(action.as_str(), "toggle-unlimited" | "toggle-uncapped")
+            && let Some(ui) = main.upgrade()
+        {
+            let options = ui.global::<ViewerOptions>();
+            if options.get_gpu_available() {
+                if action == "toggle-uncapped" {
+                    options.set_uncapped(!options.get_uncapped());
+                } else {
+                    options.set_unlimited(!options.get_unlimited());
+                }
+            }
         } else if action == "toggle"
             && let Some(ui) = main.upgrade()
         {
@@ -1396,7 +1407,7 @@ pub(crate) fn connect(
     let widget_hud = trace.active() && std::env::args_os().any(|a| a == "--slint-hud");
     let disable_flight = trace.active() && std::env::args_os().any(|a| a == "--no-flying-notes");
     let mailbox = std::env::args_os().any(|a| a == "--mailbox");
-    let use_stream = std::env::args_os().any(|a| a == "--gpu-stream");
+    let use_stream = trace.active() && std::env::args_os().any(|a| a == "--gpu-stream");
     let mut previous_sets = 0u64;
     let mut failed_stream = None;
     let direct_sync = std::env::var_os("TOOLBOX_REPLAY_DIRECT_SYNC").is_some();
@@ -1469,6 +1480,10 @@ pub(crate) fn connect(
         let grid = link.0.as_ref().is_some_and(|l| !l.window().is_minimized());
         if was_grid != grid {
             was_grid = grid;
+            if let Some(batch) = gpu.borrow_mut().as_mut() {
+                batch.stream = None;
+            }
+            previous_sets = 0;
             epoch.set(epoch.get().wrapping_add(1));
             requested = None;
         }
@@ -1482,6 +1497,7 @@ pub(crate) fn connect(
             if linked.get_show_metrics() != shown {
                 linked.set_show_metrics(shown);
             }
+            other.set_gpu_available(gpu.borrow().is_some());
             other.set_show_hud(options.get_show_hud());
             other.set_show_keys(options.get_show_keys());
             other.set_show_score(options.get_show_score());
@@ -1793,7 +1809,7 @@ pub(crate) fn connect(
         options.set_gpu_available(accelerated);
         let live = accelerated && !paused && p.get_playing();
         let fast = live && options.get_uncapped() && !raster_active;
-        let streaming = use_stream && live && grid && !raster_active && p.get_standard();
+        let streaming = live && !raster_active;
         if !streaming {
             if let Some(batch) = gpu.borrow_mut().as_mut() {
                 batch.stream = None;
@@ -1855,16 +1871,16 @@ pub(crate) fn connect(
                         .set_fps_text(format!("Grid {rate}").into());
                 }
                 text.push_str(&format!("  /  Grid {rate}"));
-                if let Some(batch) = gpu.borrow().as_ref()
-                    && let Some(worker) = &batch.stream
-                {
-                    let n = worker.count();
-                    text.push_str(&format!(
-                        "  /  GPU {:.0} sets/s",
-                        n.saturating_sub(previous_sets) as f64 / seconds
-                    ));
-                    previous_sets = n;
-                }
+            }
+            if let Some(batch) = gpu.borrow().as_ref()
+                && let Some(worker) = &batch.stream
+            {
+                let n = worker.count();
+                text.push_str(&format!(
+                    "  /  GPU {:.0} sets/s",
+                    n.saturating_sub(previous_sets) as f64 / seconds
+                ));
+                previous_sets = n;
             }
             if display {
                 options.set_fps_text(text.into());
@@ -1939,6 +1955,14 @@ pub(crate) fn connect(
         }
         let mut key = (epoch.get(), p.get_time(), grid, cfg);
         if !busy && !waiting.get() && !outstanding.get() && requested != Some(key) {
+            p.set_clock(
+                format!(
+                    "{} / {}",
+                    crate::lyrics::clock(key.1 as i32),
+                    crate::lyrics::clock(p.get_duration() as i32)
+                )
+                .into(),
+            );
             let loaded = shared.try_read();
             let mut ready = None;
             if cfg.gpu_hud
@@ -1960,7 +1984,7 @@ pub(crate) fn connect(
                 && p.get_playing()
                 && failed_stream != Some(key.0)
                 && let Some(batch) = gpu.borrow_mut().as_mut()
-                && batch.views.len() == 5
+                && batch.views.len() >= if grid { 5 } else { 1 }
             {
                 let end = if p.get_looping() && p.get_loop_end() > p.get_loop_start() {
                     p.get_loop_end()
@@ -1968,6 +1992,7 @@ pub(crate) fn connect(
                     p.get_duration()
                 };
                 let clock = stream::Clock {
+                    continuous: options.get_unlimited() || use_stream,
                     epoch: key.0,
                     chart: key.1,
                     end,
@@ -1983,12 +2008,16 @@ pub(crate) fn connect(
                     batch.stream = None;
                     failed_stream = Some(key.0);
                 } else {
-                    if batch.stream.is_none() {
+                    // Let the previous worker finish asynchronously after a
+                    // pause, resize or grid transition. Retry on the next draw.
+                    if batch.stream.is_none() && !stream::Producer::retiring() {
+                        previous_sets = 0;
                         batch.stream = stream::Producer::start(
                             batch,
                             shared.clone(),
                             version.clone(),
                             clock,
+                            grid,
                             trace.active(),
                         );
                         if batch.stream.is_none() {
@@ -1998,22 +2027,27 @@ pub(crate) fn connect(
                     let minimum = requested
                         .filter(|old| old.0 == key.0)
                         .map_or(-1., |old| old.1);
-                    if let Some(worker) = &batch.stream
-                        && let Some((sample, images)) = worker.take(clock, minimum)
+                    if let Some((sample, images)) = batch
+                        .stream
+                        .as_ref()
+                        .and_then(|worker| worker.take(clock, minimum))
                     {
                         key.1 = sample;
                         ready = Some(images);
+                    } else if failed_stream != Some(key.0) {
+                        // Keep the last complete images and their HUD while
+                        // the worker renders or retires. Never wait for it
+                        // or issue a duplicate submission on the UI thread.
+                        waiting.set(grid);
+                        outstanding.set(true);
+                        ui.window().request_redraw();
+                        if grid && let Some(linked) = &link.0 {
+                            linked.window().request_redraw();
+                        }
+                        return;
                     }
                 }
             }
-            p.set_clock(
-                format!(
-                    "{} / {}",
-                    crate::lyrics::clock(key.1 as i32),
-                    crate::lyrics::clock(p.get_duration() as i32)
-                )
-                .into(),
-            );
             let mut hardware = false;
             if let Ok(loaded) = loaded
                 && let Some(s) = loaded.as_ref()

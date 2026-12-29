@@ -6,7 +6,7 @@ use slint::{
 };
 use std::{path::Path, time::Duration};
 
-fn key(ui: &Toolbox, text: slint::SharedString) {
+pub(crate) fn key(ui: &impl ComponentHandle, text: slint::SharedString) {
     ui.window()
         .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
     ui.window()

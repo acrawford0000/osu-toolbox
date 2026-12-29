@@ -93,7 +93,7 @@ At b3c7ac7 the 69 renderer tests passed, including native GPU readback. Private 
 
 ### Desktop pacing and regression task
 
-During live GPU playback, press F8 in the main playfield or choose **Viewer options → Display → Uncap FPS**. A new session starts with VSync. Uncapped playback requests Immediate, then Mailbox, then FIFO on each surface. Higher energy use and tearing are possible. The temporary FPS display counts replay frames at Slint AfterRendering, before the compositor presents them. Enable **Show render FPS** to keep measuring with VSync. The CPU fallback keeps its existing pacing.
+During GPU playback, press F8 in either window or choose **Viewer options → Display → Unlimited FPS**. This saved preference defaults to off. It enables continuous replay frame production with refresh-paced presentation. Use **Show render FPS** to distinguish GPU sets from Slint AfterRendering callbacks. Use **Uncap FPS** (Shift+F8) separately to request Immediate, Mailbox or FIFO fallback for presentation. This one resets on exit. Software rendering keeps its normal pacing.
 
 The pinned desktop renderer in third-party/i-slint-renderer-femtovg exposes the presentation choice and preserves it across resizes. It leaves the shared playfield crate independent of Slint. Live textures use square clips so cached rounded layers cannot hide updated frames. At 524a495, all 71 renderer tests passed. The four local nonstandard mode fixtures each matched the software playfield to within a mean absolute RGB difference of 0.31 per channel on Vulkan, including default and installed skins.
 
@@ -111,7 +111,7 @@ Check results.csv for callback rates, tails and gaps above one and two 144 Hz pe
 
 ### Live diagnostics and HUD follow-up
 
-F9 toggles the performance overlay from the main Replay Viewer or linked playback window. In the main window, customize it in Settings. The profiler summarizes window render intervals, including p95, p99 and intervals over 50 ms. These gaps can include idle time. The linked overlay separately counts replay grid render callbacks, one per four-tile draw. F8 controls uncapped playback independently. The live diagnostics capture mode uses a readback, so exclude it from timing runs.
+F9 toggles the performance overlay from the main Replay Viewer or linked playback window. In the main window, customize it in Settings. The profiler summarizes window render intervals, including p95, p99 and intervals over 50 ms. These gaps can include idle time. The linked overlay separately counts replay grid render callbacks, one per four-tile draw. F8 toggles the replay producer independently. The live diagnostics capture mode uses a readback, so exclude it from timing runs.
 
 The host now loads legacy scorebar background, fill and markers once per skin change. Recorded life is sampled with each slot’s offset. A missing fill uses a procedural health track. The native HUD also shows timing decorations, per-slot badges and computed scores for supported standard no-mod lazer replays. An unavailable PP estimate stays blank or marked unavailable. Full serialized lazer HUD layouts, animated scorebar frames, mod coverage and exact released control styling remain open.
 

@@ -317,3 +317,19 @@ bounded pipe. Results identify mismatches by sample index. Add
 `-CheckHud` to `tooling/slint-mode-skins.ps1` to run the checker before
 capturing real windows. Keep the same-clock visual checks for placement,
 sprites, animation and fading.
+
+### Slint Unlimited FPS
+
+Use `tooling/slint-viewer.ps1 -Unlimited -Pump` with the usual Mayday
+manifest, media, backend and output arguments. The trace starts with an
+isolated profile, presses F8 in the main window, toggles it off and on from
+the pop-out when present, then requires a continuous run with completed
+sets and FIFO presentation by default. Add `-Uncapped` to test both switches together. Use `-FullGrid -GridOnly -GpuHud` for four
+full-resolution tiles with the GPU HUD. `-Stream` starts the producer
+directly for profiling. `-Uncapped` separately removes window pacing.
+
+Use `-SlowReplay` to inject a 30 ms delay on the producer thread. Compare
+the two window callback rates with actual replay completions. Add `-DelayMs 110`
+to check sustained stalls exceeding ten refresh cycles at 144 Hz. Repainting a
+prior texture counts as a window callback only. It never counts as a new
+replay frame. Keep this test separate from normal timings.

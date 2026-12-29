@@ -8,6 +8,7 @@ export global ViewerOptions {
     in property <int> original-renderer;
     in property <bool> windows;
     in-out property <bool> uncapped;
+    in-out property <bool> unlimited;
     in-out property <bool> show-fps;
     in property <bool> gpu-available;
     in property <string> fps-text;
@@ -137,13 +138,22 @@ export component Options inherits Panel {
                         }
                     }
                     CheckBox {
-                        text: "Uncap FPS (F8)"; checked <=> ViewerOptions.uncapped;
+                        text: "Unlimited FPS (F8)"; checked <=> ViewerOptions.unlimited;
                         enabled: ViewerOptions.gpu-available;
                         changed has-focus => { if self.has-focus { root.reveal(self.absolute-position.y, self.height); } }
                     }
                     Note {
                         text: !ViewerOptions.gpu-available ? "Requires GPU rendering." :
-                            ViewerOptions.uncapped ? "May tear or use more power. Resets on exit." : "VSync on during playback.";
+                            "Render replay frames continuously, even between display refreshes.";
+                    }
+                    CheckBox {
+                        text: "Uncap FPS (Shift+F8)"; checked <=> ViewerOptions.uncapped;
+                        enabled: ViewerOptions.gpu-available;
+                        changed has-focus => { if self.has-focus { root.reveal(self.absolute-position.y, self.height); } }
+                    }
+                    Note {
+                        text: !ViewerOptions.gpu-available ? "Requires GPU rendering." :
+                            ViewerOptions.uncapped ? "VSync off when supported. May tear or use more power. Resets on exit." : "Windows wait for each display refresh (VSync).";
                     }
                     CheckBox {
                         text: "Show render FPS"; checked <=> ViewerOptions.show-fps;

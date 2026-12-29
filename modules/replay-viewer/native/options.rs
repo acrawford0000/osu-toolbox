@@ -22,6 +22,8 @@ struct Settings {
     dim: f32,
     #[serde(default)]
     renderer: i32,
+    #[serde(default)]
+    unlimited: bool,
     quality: f32,
     cursor_size: f32,
     trails: bool,
@@ -47,6 +49,7 @@ impl Settings {
             muted: v.get_muted(),
             dim: v.get_dim(),
             renderer: v.get_renderer(),
+            unlimited: v.get_unlimited(),
             quality: v.get_quality(),
             cursor_size: v.get_cursor_size(),
             trails: v.get_trails(),
@@ -66,6 +69,7 @@ impl Settings {
         v.set_muted(self.muted);
         v.set_dim(self.dim);
         v.set_renderer(self.renderer);
+        v.set_unlimited(self.unlimited);
         v.set_quality(self.quality);
         v.set_cursor_size(self.cursor_size);
         v.set_trails(self.trails);
@@ -248,6 +252,7 @@ mod tests {
         muted: false,
         dim: 0.55,
         renderer: 0,
+        unlimited: false,
         quality: 1.0,
         cursor_size: 1.0,
         trails: true,
@@ -265,6 +270,7 @@ mod tests {
         let mut legacy = serde_json::to_value(INITIAL)?;
         let object = legacy.as_object_mut().expect("settings object");
         object.remove("renderer");
+        object.remove("unlimited");
         object.remove("flying_notes");
         std::fs::write(root.join(FILE), serde_json::to_vec(&legacy)?)?;
         assert_eq!(load(&root)?, Some(INITIAL));
@@ -273,6 +279,7 @@ mod tests {
             let next = Settings {
                 renderer,
                 flying_notes: renderer == 0,
+                unlimited: renderer == 2,
                 ..INITIAL
             };
             save(&root, prior, next)?;

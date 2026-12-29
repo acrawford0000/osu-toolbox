@@ -1,5 +1,5 @@
-//! Optional native producer. A complete set always contains five full-size
-//! playfields. When available, the GPU replay HUD shares the same command
+//! A worker produces the main playfield alone or a synchronized set
+//! of the main playfield and all four linked views. When available, the GPU replay HUD shares the same command
 //! buffer and completion fence. Slint samples only finished sets. Visible surfaces keep their own presentation policy.
 use super::{Batch, RenderSettings, Session, wgpu};
 use crate::replay_native::gpu::RenderSlot;
@@ -19,6 +19,7 @@ type Source = Arc<RwLock<Option<Session>>>;
 #[derive(Clone, Copy)]
 pub(super) struct Clock {
     pub(super) epoch: u64,
+    pub(super) continuous: bool,
     pub(super) chart: f32,
     pub(super) end: f32,
     pub(super) rate: f32,
@@ -27,10 +28,11 @@ pub(super) struct Clock {
 }
 impl Clock {
     fn accepts(self, frame: &Frame, minimum: f32) -> bool {
-        self.matches(frame.request)
-            && frame.chart > minimum
-            && frame.chart <= self.chart
-            && self.at.saturating_duration_since(frame.sampled) <= Duration::from_millis(20)
+        // A late frame can still be the newest available. A fixed age
+        // cutoff freezes playback on adapters slower than that cutoff.
+        // The epoch changes on seeks, so only monotonic samples from the
+        // active transport and settings can replace the displayed frame.
+        self.matches(frame.request) && frame.chart > minimum && frame.chart <= self.chart
     }
     fn sample(self, now: Instant) -> f32 {
         (self.chart + now.saturating_duration_since(self.at).as_secs_f32() * 1000. * self.rate)
@@ -57,7 +59,7 @@ struct Stats {
     hud: bool,
     completed: u64,
     taken: u64,
-    synchronous: u64,
+    held: u64,
     first: Option<Instant>,
     last: Option<Instant>,
     initial_chart: f32,
@@ -84,7 +86,7 @@ impl Stats {
         self.last = Some(now);
         self.completed += 1;
     }
-    fn report(&mut self) {
+    fn report(&mut self, grid: bool) {
         let (Some(first), Some(last)) = (self.first, self.last) else {
             return;
         };
@@ -115,9 +117,10 @@ impl Stats {
             }
         }
         eprintln!(
-            "Five-view GPU {}",
+            "{} GPU {}",
+            if grid { "Five-view" } else { "Solo" },
             serde_json::json!({
-                "minRollingSecond":(rolling!=usize::MAX).then_some(rolling),"fullHud":self.hud,"completed":self.completed,"repeated":self.repeated,"sampled":self.taken,"synchronous":self.synchronous,
+                "minRollingSecond":(rolling!=usize::MAX).then_some(rolling),"fullHud":self.hud,"completed":self.completed,"repeated":self.repeated,"sampled":self.taken,"held":self.held,
                 "firstMs":self.initial_chart,"lastMs":self.previous_chart,
                 "seconds":seconds,"fps":(self.completed-1) as f64/seconds.max(1e-6),
                 "gapUs":dist(&mut self.gaps),"renderUs":dist(&mut self.latency),"selectedAgeUs":dist(&mut self.age)
@@ -157,23 +160,27 @@ pub(crate) fn shutdown() {
 }
 
 pub(super) struct Producer {
+    grid: bool,
     state: Arc<Mutex<Exchange>>,
     trace: bool,
     thread: std::thread::Thread,
 }
 
 impl Producer {
+    pub(super) fn retiring() -> bool {
+        WORKER.with_borrow(|worker| worker.as_ref().is_some_and(|w| !w.handle.is_finished()))
+    }
+
     pub(super) fn start(
         batch: &Batch,
         source: Source,
         version: Arc<AtomicU64>,
         clock: Clock,
+        grid: bool,
         trace: bool,
     ) -> Option<Self> {
-        if batch.views.len() != 5 {
-            return None;
-        }
-        if WORKER.with_borrow(|worker| worker.as_ref().is_some_and(|w| !w.handle.is_finished())) {
+        let count = if grid { 5 } else { 1 };
+        if batch.views.len() < count || Self::retiring() {
             return None;
         }
         shutdown();
@@ -183,7 +190,18 @@ impl Producer {
         } else {
             DEPTH
         };
-        let mut overlay = batch.overlay.as_ref().map(|hud| hud.fork(&batch.device));
+        let delay = if trace && std::env::args_os().any(|a| a == "--stall-replay") {
+            110
+        } else if trace && std::env::args_os().any(|a| a == "--slow-replay") {
+            30
+        } else {
+            0
+        };
+        let mut overlay = batch
+            .overlay
+            .as_ref()
+            .filter(|_| grid)
+            .map(|hud| hud.fork(&batch.device));
         let state = Arc::new(Mutex::new(Exchange {
             clock,
             visible: None,
@@ -197,9 +215,12 @@ impl Producer {
         let worker = state.clone();
         let device = batch.device.clone();
         let queue = batch.queue.clone();
-        let mut views = batch.views.iter().map(|v| v.sibling()).collect::<Vec<_>>();
+        let mut views = batch.views[..count]
+            .iter()
+            .map(|v| v.sibling())
+            .collect::<Vec<_>>();
         let thread = std::thread::Builder::new()
-            .name("five-playfields".into())
+            .name("replay-frames".into())
             .spawn(move || {
                 let mut slots: [[RenderSlot; 5]; SLOTS] = Default::default();
                 let mut pending = VecDeque::<(wgpu::SubmissionIndex, Frame)>::with_capacity(DEPTH);
@@ -218,10 +239,20 @@ impl Producer {
                     drop(exchange);
                     let now = Instant::now();
                     let t = anchor.sample(now);
+                    // One request per UI tick in paced mode. A slow worker
+                    // skips superseded requests instead of building a queue.
                     let fresh = anchor.at.elapsed() < Duration::from_millis(50)
-                        && previous.is_none_or(|(c, p)| !c.matches(anchor) || t > p);
+                        && previous.is_none_or(|(c, p)| {
+                            !c.matches(anchor)
+                                || ((anchor.continuous || anchor.at != c.at) && t > p)
+                        });
                     if fresh
-                        && pending.len() < depth
+                        && pending.len()
+                            < if anchor.continuous && delay == 0 {
+                                depth
+                            } else {
+                                1
+                            }
                         && let Some(slot) = slot
                     {
                         let Ok(current) = source.try_read() else {
@@ -235,7 +266,7 @@ impl Producer {
                             device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                                 label: Some("Linked replay stream"),
                             });
-                        let mut images = Vec::with_capacity(5);
+                        let mut images = Vec::with_capacity(count);
                         // Encoding a cold slider can submit its own cache fill.
                         // Exclude surface changes from the first such submission
                         // through the final one, never during a completion wait.
@@ -284,6 +315,11 @@ impl Producer {
                         {
                             return;
                         }
+                        // Delay only the replay producer in the isolation check.
+                        // No lock or device resources are held across this wait.
+                        if delay != 0 {
+                            std::thread::sleep(Duration::from_millis(delay));
+                        }
                         let completed = Instant::now();
                         let Ok(mut exchange) = worker.lock() else {
                             return;
@@ -293,7 +329,13 @@ impl Producer {
                             exchange.ready = Some(frame);
                         }
                     } else {
-                        std::thread::park_timeout(Duration::from_millis(2));
+                        // Producer::take and shutdown wake the worker. No
+                        // independent polling is needed while display-paced.
+                        if anchor.continuous {
+                            std::thread::park_timeout(Duration::from_millis(2));
+                        } else {
+                            std::thread::park();
+                        }
                     }
                 }
             })
@@ -304,6 +346,7 @@ impl Producer {
             handle: thread,
         }));
         Some(Self {
+            grid,
             state,
             thread: wake,
             trace,
@@ -325,7 +368,7 @@ impl Producer {
         exchange.stats.hud &= clock.cfg.gpu_hud;
         exchange.clock = clock;
         self.thread.unpark();
-        exchange.stats.synchronous += 1;
+        exchange.stats.held += 1;
         let ready = exchange.ready.take()?;
         if !clock.accepts(&ready, minimum) {
             return None;
@@ -338,7 +381,7 @@ impl Producer {
             .ok()?;
         exchange.visible = Some(ready.slot);
         exchange.stats.taken += 1;
-        exchange.stats.synchronous -= 1;
+        exchange.stats.held -= 1;
         if self.trace && exchange.stats.age.len() < 300_000 {
             exchange
                 .stats
@@ -353,7 +396,7 @@ impl Drop for Producer {
         if let Ok(mut exchange) = self.state.lock() {
             exchange.stop = true;
             if self.trace {
-                exchange.stats.report();
+                exchange.stats.report(self.grid);
             }
         }
         self.thread.unpark();
@@ -367,6 +410,7 @@ mod tests {
     fn selection_rejects_old_generations_settings_and_frames() {
         let clock = Clock {
             epoch: 7,
+            continuous: true,
             chart: 110.,
             end: 120.,
             rate: 2.,
@@ -410,7 +454,9 @@ mod tests {
             }
             .accepts(&frame, 107.)
         );
-        frame.sampled -= Duration::from_millis(100);
-        assert!(!clock.accepts(&frame, 107.));
+        frame.sampled -= Duration::from_millis(110);
+        assert!(clock.accepts(&frame, 107.));
+        assert!(!Clock { epoch: 8, ..clock }.accepts(&frame, 107.));
+        assert!(!clock.accepts(&frame, 108.));
     }
 }

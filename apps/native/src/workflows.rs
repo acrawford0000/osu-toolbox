@@ -1541,6 +1541,8 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             let options = ui.global::<crate::bindings::ViewerOptions>();
             options.set_quality(0.5);
             options.set_muted(true);
+            options.set_unlimited(true);
+            options.set_flying_notes(false);
             options.set_cursor_size(1.5);
             ui.global::<crate::bindings::MetricsState>().set_corner(2);
             check(p.get_muted(), "viewer transport follows mute")?;
@@ -1890,6 +1892,8 @@ pub fn run(ui: &Toolbox) -> Result<()> {
         // Evidence-only suites skip the viewer case but still verify preference restart.
         let options = ui.global::<crate::bindings::ViewerOptions>();
         options.set_muted(true);
+        options.set_unlimited(true);
+        options.set_flying_notes(false);
         options.set_cursor_size(1.5);
         options.set_quality(1.);
         ui.global::<crate::bindings::MetricsState>().set_corner(2);

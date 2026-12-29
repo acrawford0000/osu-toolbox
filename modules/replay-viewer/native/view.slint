@@ -179,8 +179,12 @@ component PlaybackKeys inherits FocusScope {
             if !e.repeat { Player.open("metrics"); }
             return accept;
         }
-        if !root.remote && e.text == Key.F8 && ViewerOptions.gpu-available {
-            if !e.repeat { ViewerOptions.uncapped = !ViewerOptions.uncapped; }
+        if e.text == Key.F8 && ViewerOptions.gpu-available && !e.modifiers.meta {
+            if !e.repeat {
+                if root.remote { Player.open(e.modifiers.shift ? "toggle-uncapped" : "toggle-unlimited"); }
+                else if e.modifiers.shift { ViewerOptions.uncapped = !ViewerOptions.uncapped; }
+                else { ViewerOptions.unlimited = !ViewerOptions.unlimited; }
+            }
             return accept;
         }
         if e.text == " " {
