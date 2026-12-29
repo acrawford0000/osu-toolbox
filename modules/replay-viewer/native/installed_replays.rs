@@ -17,6 +17,10 @@ const CANCELLED: &str = "Replay search cancelled.";
 
 /// One bounded search response. Replace the previous page when displaying it.
 pub struct Page {
+    /// Player choices scoped to the active client, independent of pagination.
+    pub players: Vec<String>,
+    /// Canonical player returned by the engine after name resolution.
+    pub selected: Option<String>,
     /// Session handle and display label for each playable attempt.
     pub rows: Vec<(usize, String)>,
     /// Engine cursor, including after a page of unavailable candidates.
@@ -115,9 +119,14 @@ impl Replays {
             self.profile
                 .search_scoped_replays(
                     query,
-                    None,
+                    match search.client {
+                        1 => Some("stable"),
+                        2 => Some("lazer"),
+                        _ => None,
+                    },
                     mode,
                     ReplayScope {
+                        player: (!search.player.is_empty()).then_some(search.player.as_str()),
                         order,
                         accepts: Some(&accepts),
                         ..Default::default()
@@ -165,6 +174,8 @@ impl Replays {
             selected.ids.push((attempt.id, attempt.source));
         }
         Ok(Page {
+            players: page.players,
+            selected: page.selected_player,
             rows,
             next: page.next,
             unavailable: page.unavailable,
@@ -286,7 +297,19 @@ mod tests {
         assert_eq!(page.rows.len(), 1);
         let id = page.rows[0].0;
         assert_eq!(library.load(id)?, bytes);
-        let current = library.search("ABC", &Default::default(), 0, &stop)?;
+        let player = page
+            .players
+            .iter()
+            .find(|name| name.contains("ABC"))
+            .expect("export player")
+            .clone();
+        let query = ReplaySearch {
+            player: player.clone(),
+            client: 1,
+            ..Default::default()
+        };
+        let current = library.search("ABC", &query, 0, &stop)?;
+        assert_eq!(current.selected, Some(player));
         assert_eq!(current.rows.len(), 1);
         assert!(library.load(id).is_err());
         assert!(library.load(usize::MAX).is_err());

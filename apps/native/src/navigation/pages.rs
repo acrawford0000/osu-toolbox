@@ -233,6 +233,9 @@ fn snapshot(ui: &Toolbox, route: &str) -> Content {
                 p.get_mode(),
                 p.get_order(),
             );
+            let client = p.get_library_client();
+            let player = p.get_library_player();
+            let names = p.get_library_players();
             let offsets = p.get_library_offsets();
             let offset = p.get_library_offset();
             let (visible, kind, query, slot) = (
@@ -245,6 +248,10 @@ fn snapshot(ui: &Toolbox, route: &str) -> Content {
                 let p = ui.global::<Player>();
                 if visible {
                     let unchanged = p.get_library_visible()
+                        && p.get_library_client() == client
+                        && p.get_library_player() == player
+                        && p.get_library_players().row_data(player as usize)
+                            == names.row_data(player as usize)
                         && p.get_library_kind() == kind
                         && p.get_library_query() == query
                         && p.get_library_offset() == offset
@@ -255,6 +262,9 @@ fn snapshot(ui: &Toolbox, route: &str) -> Content {
                         && criteria.4 == p.get_order();
                     p.set_library_visible(true);
                     p.set_library_kind(kind);
+                    p.set_library_client(client);
+                    p.set_library_players(names);
+                    p.set_library_player(player);
                     p.set_limits(criteria.0);
                     p.set_matching(criteria.1);
                     p.set_result(criteria.2);

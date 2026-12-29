@@ -1720,14 +1720,111 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             )?;
             p.invoke_open("toggle-auto".into());
         }
-        _ => {
-            if p.get_loading() {
-                return Ok(Wait);
-            }
+        17 => {
             check(
                 !p.get_automatic() && !p.get_can_return() && p.get_time() == 1.,
                 "return from Auto keeps position",
             )?;
+            if !std::env::args_os().any(|arg| arg == "--viewer-pages") {
+                return Ok(Done);
+            }
+            evidence(ui, "playback")?;
+            println!("Viewer click search");
+        }
+        18 => {
+            if !p.get_library_visible() || p.get_library_busy() {
+                return Ok(Wait);
+            }
+            check(
+                p.get_library_kind() == 0 && p.get_library_rows().row_count() > 0,
+                "sidebar opens installed replays",
+            )?;
+            let player = p
+                .get_library_players()
+                .iter()
+                .position(|name| name.contains("ABC"))
+                .ok_or("no replay player")?;
+            p.set_library_player(player as i32);
+            p.set_library_client(1);
+            p.set_library_query("ABC".into());
+            p.invoke_library(0, 0);
+        }
+        19 => {
+            if p.get_library_busy() {
+                return Ok(Wait);
+            }
+            check(
+                p.get_library_rows().row_count() > 0 && p.get_library_player() > 0,
+                "filtered replay library",
+            )?;
+            evidence(ui, "search")?;
+            println!("Viewer click windows");
+        }
+        20 => {
+            if ui.get_viewer_section() != "compare" || p.get_library_visible() {
+                return Ok(Wait);
+            }
+            evidence(ui, "windows")?;
+            println!("Input {phase} -1");
+        }
+        21 => {
+            if !p.get_library_visible() || p.get_library_busy() {
+                return Ok(Wait);
+            }
+            check(
+                p.get_library_rows().row_count() > 0
+                    && p.get_library_query() == "ABC"
+                    && p.get_library_player() > 0
+                    && p.get_library_client() == 1,
+                "back restores filtered replay library",
+            )?;
+            println!("Input {phase} 1");
+        }
+        22 => {
+            if ui.get_viewer_section() != "compare" || p.get_library_visible() {
+                return Ok(Wait);
+            }
+            println!("Viewer click add");
+        }
+        23 => {
+            if !p.get_library_visible() || p.get_library_busy() {
+                return Ok(Wait);
+            }
+            check(
+                p.get_library_slot() == 1 && p.get_library_rows().row_count() > 0,
+                "add replay targets B",
+            )?;
+            p.invoke_library(2, 0);
+        }
+        24 => {
+            if p.get_library_busy() || p.get_library_visible() {
+                return Ok(Wait);
+            }
+            check(
+                p.get_compare() && p.get_linked() && p.get_label_b() == "ABC" && p.get_time() == 1.,
+                "B opens in synced grid",
+            )?;
+            ui.set_viewer_section("compare".into());
+            p.set_linked(false);
+            p.set_preview_slot(1);
+        }
+        25 => {
+            if p.get_tile_a().size().width == 0 {
+                return Ok(Wait);
+            }
+            evidence(ui, "track-b")?;
+            p.invoke_open("auto-b".into());
+        }
+        26 => {
+            check(
+                p.get_label_b() == "Auto" && p.get_name() == "ABC" && p.get_time() == 1.,
+                "Auto replaces only B",
+            )?;
+            ui.set_viewer_section("inputs".into());
+        }
+        _ => {
+            evidence(ui, "inputs")?;
+            ui.set_viewer_section("viewer".into());
             return Ok(Done);
         }
     }

@@ -26,7 +26,7 @@ function Save-ViewerPair($Name, $Size, $Chart, $Recording, $Skin, $Time, $Backdr
     & $Binary @flags --snapshot-single --viewer-trace $Time ($Time + 1) solo @paths 2>&1 | Set-Content $log
     if ($LASTEXITCODE) { throw "Viewer failed. See $log" }
     $path = (Get-Content $log | Select-String '^Evidence (.*)$' | Select-Object -Last 1).Matches[0].Groups[1].Value
-    foreach ($screen in 'main', 'options') {
+    foreach ($screen in 'main', 'options', 'windows', 'search') {
         Copy-Item -LiteralPath (Join-Path $path "$screen.png") -Destination (Join-Path $dir.FullName "$Name-$screen.png")
     }
     Write-Output "Captured $Name"

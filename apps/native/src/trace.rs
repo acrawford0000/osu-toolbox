@@ -376,6 +376,11 @@ impl Trace {
                         if workspace && !grid {
                             ui.set_viewer_section("options".into());
                             crate::smoke::capture(&ui, &dir, "options")?;
+                            ui.set_viewer_section("compare".into());
+                            crate::smoke::capture(&ui, &dir, "windows")?;
+                            ui.set_viewer_section("viewer".into());
+                            p.invoke_browse(0);
+                            crate::smoke::capture(&ui, &dir, "search")?;
                         }
                         if grid {
                             let linked = grid_window

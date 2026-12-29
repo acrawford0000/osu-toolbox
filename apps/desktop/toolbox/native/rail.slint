@@ -21,6 +21,7 @@ export component Rail inherits Rectangle {
     in property <bool> standalone;
     in property <bool> settings-open;
     in property <string> return-route;
+    in property <bool> has-session;
     in property <string> viewer-section: "viewer";
     callback navigate(string);
 
@@ -82,11 +83,14 @@ export component Rail inherits Rectangle {
                 }
                 if root.route == "replay-viewer": RailGroup {
                     label: "PLAYBACK";
-                    for name[i] in ["Viewer", "Compare attempts", "Viewer options", "Bookmarks"]: RailItem {
-                        private property <string> key: ["viewer", "compare", "options", "bookmarks"][i];
+                    for name[i] in (root.has-session ? ["Viewer", "Search replays", "Linked windows", "All inputs", "Bookmarks", "Skins"] : ["Viewer", "Search replays", "Bookmarks", "Skins"]): RailItem {
+                        private property <string> key: root.has-session ? ["viewer", "search", "compare", "inputs", "bookmarks", "skins"][i] : ["viewer","search","bookmarks","skins"][i];
                         label: name;
-                        icon: [@image-url("assets/circle-play.svg"), @image-url("assets/layers.svg"), @image-url("assets/palette.svg"), @image-url("assets/list.svg")][i];
-                        drawing: i == 2 ? root.gear-icon : "";
+                        icon: self.key == "skins" ? @image-url("assets/palette.svg") : self.key == "inputs" ? @image-url("assets/layers.svg") : @image-url("assets/replay.svg");
+                        drawing: self.key == "search" ? "M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0M15 15l6 6" :
+                            self.key == "compare" ? "M3 3h18v14H3zM12 17v4M8 21h8" :
+                            self.key == "bookmarks" ? "M5 3h14v18l-7-4-7 4z" :
+                            self.key == "viewer" ? "M3 10h18v10H3zM3 10L2 6l18-3 1 4zM7 5l3 4m3-5 3 4" : "";
                         current: !root.settings-open && root.viewer-section == self.key;
                         clicked => { root.navigate(self.key); }
                     }

@@ -37,7 +37,8 @@ import { Viewer, Player, LinkedViewer } from "../../modules/replay-viewer/native
 import { NavigationHeader, NavigationMetrics, NavigationRail } from "../../packages/ui/native/navigation.slint";
 import { Rail } from "../desktop/toolbox/native/rail.slint";
 import { Options, ViewerOptions } from "../../modules/replay-viewer/native/options.slint";
-import { Roster, RosterState } from "../../modules/replay-viewer/native/roster.slint";
+import { SessionPage } from "../../modules/replay-viewer/native/session.slint";
+import { RosterState } from "../../modules/replay-viewer/native/roster.slint";
 import { Studio, StudioState } from "../../modules/replay-viewer/native/studio.slint";
 export { Player, LinkedViewer, ViewerOptions, RosterState, StudioState }
 import { Home } from "../desktop/toolbox/native/home.slint";
@@ -191,6 +192,16 @@ export component Toolbox inherits Window {
         }
         if key == "about" { root.about = true; return; }
         root.settings-open = false;
+        if root.route == "replay-viewer" {
+            if key == "search" || key == "skins" {
+                if Player.skin-picker { Player.skin-picker = false; }
+                root.viewer-section = "viewer";
+                Player.search-library(key == "skins" ? 2 : 0, 0);
+                return;
+            }
+            if Player.library-visible { Player.library(3, 0); }
+            Player.skin-picker = false;
+        }
         if key == "home" || key == "return" {
             Draft.playing = false;
             Player.playing = false;
@@ -252,9 +263,21 @@ export component Toolbox inherits Window {
         visible: !Player.matched-surface && !root.settings-open && root.route == "replay-viewer" && (root.viewer-section == "viewer" || root.viewer-section == "options");
         x: Player.immersive ? 0px : editor.x; y: Player.immersive ? 0px : editor.y;
         width: Player.immersive ? root.width : editor.width; height: Player.immersive ? root.height : editor.height;
-        viewer := Viewer { width: 100%; height: 100%; options => { root.viewer-section = "options"; } }
+        viewer := Viewer {
+            width: 100%; height: 100%;
+            options => { root.viewer-section = "options"; }
+            manage(section) => { root.navigate(section); }
+        }
     }
-    if root.route == "replay-viewer" && !root.settings-open && root.viewer-section == "compare": Roster { enabled: !Player.loading; x: editor.x; y: editor.y; width: editor.width; height: editor.height; }
+    if root.route == "replay-viewer" && !root.settings-open && (root.viewer-section == "compare" || root.viewer-section == "inputs"): SessionPage {
+        x: editor.x; y: editor.y; width: editor.width; height: editor.height;
+        inputs: root.viewer-section == "inputs";
+        navigate(key) => { root.navigate(key); }
+        browse(kind, slot) => {
+            root.viewer-section = "viewer";
+            Player.search-library(kind, slot);
+        }
+    }
     if root.route == "skin-studio" && !root.settings-open && root.viewer-section == "studio": Studio { artwork: SkinStudioState.preview; reference: SkinStudioState.comparison; asset-name: SkinStudioState.selected; x: editor.x; y: editor.y; width: editor.width; height: editor.height; }
     ChartView {
         visible: !root.settings-open && root.route == "chart";
@@ -320,7 +343,8 @@ export component Toolbox inherits Window {
             standalone: root.standalone;
             return-route: root.return-route;
             settings-open: root.settings-open;
-            viewer-section: root.viewer-section;
+            has-session: Player.duration > 0;
+            viewer-section: root.viewer-section == "viewer" && Player.library-visible ? (Player.library-kind == 2 ? "skins" : "search") : root.viewer-section == "options" ? "viewer" : root.viewer-section;
             navigate(key) => { root.navigate(key); }
         }
     }

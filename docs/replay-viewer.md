@@ -2,9 +2,11 @@
 
 ## Slint playback
 
-In the native viewer, open **Library** to find a replay or **Files** for a beatmap and local recordings. **Change skins** opens installed skins. For a single osu!standard replay, **Watch Auto** switches to the automatic play at the current time. Press **V** to switch back. If the two plays end at different times the position stops at the end of the shorter play.
+In the native viewer, choose **Search replays** in the sidebar. Filter by player, mode and game client, then choose a recording to watch. **Open replay** loads a local file. Select **Auto only** to browse installed maps or open a beatmap file. **Skins** and **Change skins** both open installed skins and the folder controls.
 
-Use **Compare** to choose a matching recording for another track. The first added track opens the grid. Adding a track during Auto preview restores your original recording for comparison. Use **Show grid** or **Hide grid** without discarding the tracks.
+For a single osu!standard replay, **Watch Auto** switches to the automatic play at the current time. Press **V** to switch back. If the two plays end at different times the position stops at the end of the shorter play.
+
+Use **Compare** to choose a matching recording for another track. The first added track opens the grid. Adding a track during Auto preview restores your original recording for comparison. Open **Linked windows** to select a track, preview its replay, choose a skin, replace a secondary recording with Auto or open and close the four-track grid. Closing the grid keeps the tracks. The hitsound level applies to the session. Use **All inputs** to check live key states. **Local files** holds a separate draft comparison with signed offsets. **Open audio** and **Compare files** are also on Linked windows.
 
 Select **Set A** and **Set B** or press **[** and **]** to mark the interval. Press **L** to start or stop looping. On narrower screens scroll below the timeline for the event inspector and input history. **F11** enters or leaves fullscreen. **Escape** closes viewer options or leaves fullscreen.
 

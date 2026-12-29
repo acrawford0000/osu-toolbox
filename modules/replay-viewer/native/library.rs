@@ -79,6 +79,7 @@ fn chart(media: maps::Media, hash: &str) -> Result<Session> {
     let map = osu_replay::beatmap(&media.chart).map_err(|_| "Cannot decode this difficulty.")?;
     let title = format!("{} [{}]", map.title, map.version);
     let artist = map.artist.clone();
+    let columns = map.cs.round_ties_even().clamp(1., 18.) as i32;
     let renderer = ReplayRenderer::new(map).ok_or("Cannot play this difficulty.")?;
     let background = media
         .background
@@ -86,6 +87,7 @@ fn chart(media: maps::Media, hash: &str) -> Result<Session> {
         .and_then(background::from_bytes)
         .map(|i| Buffer::clone_from_slice(i.as_raw(), i.width(), i.height()));
     Ok(Session {
+        columns,
         title,
         renderer,
         hash: hash.to_owned(),
@@ -114,6 +116,7 @@ struct Library {
     next: Option<usize>,
 }
 struct Page {
+    players: Option<(Vec<String>, usize)>,
     labels: Vec<String>,
     offsets: Vec<i32>,
     status: String,
@@ -154,6 +157,7 @@ impl Library {
         self.next = None;
         let offset = self.pages.last().copied().unwrap_or_default();
         let mut note = "";
+        let mut players = None;
         let rows: Vec<(Key, String)> = match kind {
             0 => {
                 if self.replays.is_none() {
@@ -170,6 +174,17 @@ impl Library {
                     .as_ref()
                     .ok_or("Replay library unavailable.")?
                     .search(q, search, offset, stop)?;
+                let mut names = vec!["All players".to_owned()];
+                names.extend(page.players);
+                let index = page.selected.map_or(0, |name| {
+                    if let Some(i) = names.iter().skip(1).position(|s| s == &name) {
+                        i + 1
+                    } else {
+                        names.push(name);
+                        names.len() - 1
+                    }
+                });
+                players = Some((names, index));
                 self.indexing = page.indexing;
                 self.next = page.next;
                 if page.indexing {
@@ -225,6 +240,7 @@ impl Library {
         let (keys, labels) = rows.into_iter().unzip();
         self.keys = keys;
         Ok(Page {
+            players,
             labels,
             offsets: self.pages[self.pages.len().saturating_sub(64)..]
                 .iter()
@@ -346,6 +362,15 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
                     match result {
                         Err(e) => p.set_library_status(e.into()),
                         Ok(Ok(page)) => {
+                            if let Some((names, index)) = page.players {
+                                p.set_library_players(ModelRc::new(VecModel::from(
+                                    names
+                                        .into_iter()
+                                        .map(SharedString::from)
+                                        .collect::<Vec<_>>(),
+                                )));
+                                p.set_library_player(index as i32);
+                            }
                             p.set_library_offsets(ModelRc::new(VecModel::from(page.offsets)));
                             p.set_library_prev(page.prev);
                             p.set_library_next(page.next);
@@ -382,6 +407,8 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
     });
     let weak = ui.as_weak();
     ui.global::<Player>()
+        .on_matching_players(crate::play_filters::matching_players);
+    ui.global::<Player>()
         .on_validate_filters(crate::play_filters::validate);
     ui.global::<Player>().on_library(move |op, index| {
         let stop = Arc::new(AtomicBool::new(false));
@@ -413,6 +440,15 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
                     return;
                 }
                 let search = Box::new(crate::play_filters::ReplaySearch {
+                    client: p.get_library_client(),
+                    player: if p.get_library_player() > 0 {
+                        p.get_library_players()
+                            .row_data(p.get_library_player() as usize)
+                            .unwrap_or_default()
+                            .to_string()
+                    } else {
+                        String::new()
+                    },
                     filters: crate::play_filters::Filters::read(p.get_limits(), p.get_matching())
                         .unwrap_or_default(),
                     mode: p.get_mode(),

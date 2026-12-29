@@ -59,6 +59,8 @@ for (const toolbox of [false, true]) {
                     return { version: '0.11.1', installed: false };
                   case 'update_preferences':
                     return { mode: 'manual', always: false, configured: true };
+                  case 'viewer_search':
+                    return { rows: [], next: null, unavailable: false };
                   case 'viewer_open':
                     return { beatmap: map, replay };
                   case 'viewer_media':
@@ -107,6 +109,18 @@ for (const toolbox of [false, true]) {
         await page.getByRole('dialog').last().waitFor();
         await page.waitForTimeout(350);
         await shot('options');
+        await page.keyboard.press('Escape');
+        await page.getByRole('dialog').last().waitFor({ state: 'hidden' });
+        for (const [label, tag] of [
+          ['Linked windows', 'windows'],
+          ['Search replays', 'search'],
+        ]) {
+          if (await button('Open navigation').isVisible()) await button('Open navigation').click();
+          await button(label).click();
+          await page.getByRole('heading', { name: label, exact: true }).first().waitFor();
+          await page.waitForTimeout(450);
+          await shot(tag);
+        }
         console.log('Captured', toolbox ? 'Toolbox' : 'Standalone', width, n);
       } catch (e) {
         await shot('failure');

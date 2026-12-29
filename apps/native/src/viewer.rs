@@ -193,6 +193,7 @@ pub(crate) fn device(
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct RenderSettings {
+    solo_view: usize,
     cursor: f32,
     trails: bool,
     flying_notes: bool,
@@ -200,6 +201,14 @@ struct RenderSettings {
     quality: f32,
 }
 impl RenderSettings {
+    fn views(self, grid: bool) -> std::ops::Range<usize> {
+        if grid {
+            0..5
+        } else {
+            self.solo_view..self.solo_view + 1
+        }
+    }
+
     fn size(self, i: usize) -> (u32, u32) {
         let (w, h) = dimensions(i);
         (
@@ -242,10 +251,11 @@ impl Batch {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Replay main and linked playfields"),
             });
-        let count = if grid { 5 } else { 1 };
-        let mut images = Vec::with_capacity(count);
-        for i in 0..count {
-            if i >= self.views.len() {
+        let views = cfg.views(grid);
+        let mut images = Vec::with_capacity(views.len());
+        for i in views {
+            while i >= self.views.len() {
+                let i = self.views.len();
                 let start = Instant::now();
                 let skin = s.art.skins.get(i.saturating_sub(1));
                 let reuse = self.sharing == Sharing::Atlas && i == 1;
@@ -352,6 +362,7 @@ fn load_scorebar(out: &mut PlayReadout, skin: &skin::Skin) {
 }
 type Frames = Vec<(f64, f32, f32, u32)>;
 struct Session {
+    columns: i32,
     art: Art,
     renderer: ReplayRenderer,
     hash: String,
@@ -460,8 +471,58 @@ fn pick(ext: &str, limit: usize) -> Result<Vec<u8>, &'static str> {
     }
     Ok(bytes)
 }
+fn input_mask(mode: u8, f: &[(f64, f32, f32, u32)], n: usize) -> i32 {
+    match mode {
+        2 => {
+            let delta = f
+                .get(n + 1)
+                .filter(|next| next.0 > f[n].0)
+                .map_or(0., |next| next.1 - f[n].1);
+            i32::from(f[n].3 == 1)
+                | if delta < 0. {
+                    2
+                } else if delta > 0. {
+                    4
+                } else {
+                    0
+                }
+        }
+        3 => (f[n].1 as u32 & 0x3ffff) as i32,
+        _ => (f[n].3 & 15) as i32,
+    }
+}
 fn open(session: &mut Option<Session>, action: &str) -> Result<(String, f32), &'static str> {
     match action {
+        "solo" => {
+            let s = session.as_mut().ok_or("Open a replay first.")?;
+            s.others = None;
+            for slot in 1..4 {
+                s.art.players[slot] = Details::default();
+                s.offsets[slot] = 0;
+            }
+            s.art.mix = None;
+        }
+        "grid" => {
+            let s = session.as_mut().ok_or("Open a replay first.")?;
+            if let Some(saved) = s.art.saved_play.take() {
+                (s.art.players[0], s.frames) = *saved;
+                s.art.mix = None;
+            }
+            s.others.get_or_insert_with(Default::default);
+        }
+        "auto-b" | "auto-c" | "auto-d" => {
+            let s = session.as_mut().ok_or("Open a replay first.")?;
+            let others = s.others.as_mut().ok_or("Open a comparison first.")?;
+            let slot = match action {
+                "auto-b" => 1,
+                "auto-c" => 2,
+                _ => 3,
+            };
+            others[slot - 1] = Vec::new();
+            s.art.players[slot] = Details::default();
+            s.offsets[slot] = 0;
+            s.art.mix = None;
+        }
         "toggle-auto" => {
             let s = session.as_mut().ok_or("Open a recording first.")?;
             if s.others.is_some() || s.renderer.mode() != 0 {
@@ -482,6 +543,7 @@ fn open(session: &mut Option<Session>, action: &str) -> Result<(String, f32), &'
         "sample" => {
             *session = Some(Session {
                 art: Art::default(),
+                columns: 0,
                 renderer: ReplayRenderer::demo().map_err(|_| "Cannot load sample.")?,
                 hash: String::new(),
                 frames: vec![],
@@ -499,6 +561,7 @@ fn open(session: &mut Option<Session>, action: &str) -> Result<(String, f32), &'
             let map = osu_replay::beatmap(&bytes).map_err(|_| "Cannot decode this beatmap.")?;
             let title = format!("{} [{}]", map.title, map.version);
             let artist = map.artist.clone();
+            let columns = map.cs.round_ties_even().clamp(1., 18.) as i32;
             let renderer =
                 ReplayRenderer::new(map).ok_or("This preview requires a valid difficulty.")?;
             *session = Some(Session {
@@ -507,6 +570,7 @@ fn open(session: &mut Option<Session>, action: &str) -> Result<(String, f32), &'
                     ..artwork(&path, &bytes)
                 },
                 renderer,
+                columns,
                 hash: format!("{:x}", md5::compute(bytes)),
                 frames: vec![],
                 offsets: [0; 4],
@@ -661,6 +725,11 @@ pub(crate) fn watch(ui: &Toolbox, path: std::path::PathBuf, key: String) {
         p.set_loading(true);
         p.set_playing(false);
         p.set_status("Looking for the matching beatmap revision…".into());
+        if p.get_library_visible() {
+            p.invoke_library(3, 0);
+        }
+        p.set_skin_picker(false);
+        ui.set_viewer_section("viewer".into());
         ui.set_return_route(ui.get_route());
         ui.set_route("replay-viewer".into());
     } else {
@@ -695,6 +764,7 @@ fn load_fixture(
             artist: chart.artist.clone(),
             ..artwork(&map, &bytes)
         },
+        columns: chart.cs.round_ties_even().clamp(1., 18.) as i32,
         renderer: ReplayRenderer::new(chart).ok_or("Unsupported replay chart")?,
         title,
         hash: format!("{:x}", md5::compute(bytes)),
@@ -989,7 +1059,16 @@ fn open_link(
 fn keeps_position(action: &str) -> bool {
     matches!(
         action,
-        "toggle-auto" | "skin" | "audio" | "lazer-list" | "lazer-apply"
+        "grid"
+            | "solo"
+            | "auto-b"
+            | "auto-c"
+            | "auto-d"
+            | "toggle-auto"
+            | "skin"
+            | "audio"
+            | "lazer-list"
+            | "lazer-apply"
     ) || action.starts_with("hits-")
 }
 
@@ -1059,7 +1138,7 @@ pub(crate) fn connect(
                     s.renderer.set_options(cfg.cursor, cfg.trails, cfg.mania);
                     s.renderer.set_flying_notes(cfg.flying_notes);
                     let mut buffers = Vec::new();
-                    for i in 0..if grid { 5 } else { 1 } {
+                    for i in cfg.views(grid) {
                         let (w, h) = cfg.size(i);
                         let mut buffer = Buffer::new(w, h);
                         let input: &[(f64, f32, f32, u32)] = match (i, &s.others) {
@@ -1270,6 +1349,7 @@ pub(crate) fn connect(
         .set_uncapped(std::env::args_os().any(|a| a == "--uncapped"));
     let mut visible = false;
     let mut was_grid = false;
+    let mut last_preview = (false, None);
     let mut busy = false;
     let mut last = Instant::now();
     let mut requested = None;
@@ -1294,14 +1374,19 @@ pub(crate) fn connect(
             return;
         }
         let options = ui.global::<ViewerOptions>();
-        let cfg = RenderSettings {
+        let mut cfg = RenderSettings {
+            solo_view: 0,
             cursor: options.get_cursor_size(),
             trails: options.get_trails(),
             flying_notes: options.get_flying_notes(),
             mania: options.get_mania_speed(),
             quality: options.get_quality(),
         };
-        let in_viewer = ui.get_viewer_section() == "viewer";
+        let section = ui.get_viewer_section();
+        let managing = matches!(section.as_str(), "compare" | "inputs")
+            && ui.get_route() == "replay-viewer"
+            && !ui.get_settings_open();
+        let in_viewer = section == "viewer" || managing;
         let show = in_viewer
             && p.get_linked()
             && p.get_compare()
@@ -1325,13 +1410,28 @@ pub(crate) fn connect(
             waiting.set(false);
             epoch.set(epoch.get().wrapping_add(1));
         }
-        let grid = link.0.as_ref().is_some_and(|l| !l.window().is_minimized());
+        let linked_grid = link.0.as_ref().is_some_and(|l| !l.window().is_minimized());
+        let preview = (managing && section == "compare" && p.get_compare())
+            .then(|| p.get_preview_slot().clamp(0, 3) as usize);
+        if (managing, preview) != last_preview {
+            last_preview = (managing, preview);
+            p.set_tile_a(Default::default());
+            hud_indices = [None; 4];
+            requested = None;
+            epoch.set(epoch.get().wrapping_add(1));
+        }
+        // With no visible grid only encode the selected playfield. View 0
+        // is the main window and 1..=4 are linked A through D.
+        let grid = linked_grid;
+        if !grid && let Some(slot @ 1..=3) = preview {
+            cfg.solo_view = slot + 1;
+        }
         if was_grid != grid {
             was_grid = grid;
             epoch.set(epoch.get().wrapping_add(1));
             requested = None;
         }
-        if !grid {
+        if !linked_grid {
             waiting.set(false);
         }
         if let Some(linked) = &link.0 {
@@ -1355,6 +1455,11 @@ pub(crate) fn connect(
             remote.set_duration(p.get_duration());
         }
         let publish = |at: f32, images: Vec<slint::Image>| {
+            if let Some(slot @ 1..=3) = preview
+                && let Some(frame) = images.get(if grid { slot + 1 } else { 0 })
+            {
+                p.set_tile_a(frame.clone());
+            }
             if let [main, a, b, c, d] = images.as_slice()
                 && let Some(linked) = &link.0
             {
@@ -1367,7 +1472,9 @@ pub(crate) fn connect(
                 remote.set_time(at);
                 p.set_frame(main.clone());
                 linked.window().request_redraw();
-            } else if let Some(main) = images.into_iter().next() {
+            } else if cfg.solo_view == 0
+                && let Some(main) = images.into_iter().next()
+            {
                 p.set_frame(main);
             }
             ui.window().request_redraw();
@@ -1536,12 +1643,21 @@ pub(crate) fn connect(
                             let compare = session.others.is_some();
                             let first_comparison = compare && !p.get_compare();
                             p.set_compare(compare);
+                            if !session.art.keep_position || !compare {
+                                p.set_preview_slot(0);
+                            }
+                            p.set_tile_a(Default::default());
+                            p.set_stats_b(captions[1].clone());
+                            p.set_stats_c(captions[2].clone());
+                            p.set_stats_d(captions[3].clone());
                             p.set_next_track(
                                 (1..=3)
                                     .find(|i| session.input(i + 1).is_empty())
-                                    .unwrap_or(1) as i32,
+                                    .unwrap_or(0) as i32,
                             );
-                            if first_comparison && !trace.active() {
+                            if !compare {
+                                p.set_linked(false);
+                            } else if first_comparison && !trace.active() {
                                 p.set_linked(true);
                             }
                             if !session.art.keep_position {
@@ -1569,6 +1685,7 @@ pub(crate) fn connect(
                             let mode = ["osu!standard", "osu!taiko", "osu!catch", "osu!mania"]
                                 [session.renderer.mode() as usize];
                             p.set_ruleset(mode.into());
+                            p.set_columns(session.columns);
                             let label = session
                                 .art
                                 .skins
@@ -1765,15 +1882,24 @@ pub(crate) fn connect(
                         r.0 <= f64::from(key.1) + f64::from(s.offsets[i.saturating_sub(1)])
                     })
                     .checked_sub(1)
-                    .map_or(-1, |n| (f[n].3 & 15) as i32)
+                    .map_or(-1, |n| input_mask(s.renderer.mode(), f, n))
                 };
                 p.set_inputs(keys(0));
-                for (slot, last) in
-                    hud_indices
-                        .iter_mut()
-                        .enumerate()
-                        .take(if grid { 4 } else { 1 })
-                {
+                if managing && s.others.is_some() {
+                    p.set_inputs_b(keys(2));
+                    p.set_inputs_c(keys(3));
+                    p.set_inputs_d(keys(4));
+                    p.set_lazer_b(s.art.players[1].lazer);
+                    p.set_lazer_c(s.art.players[2].lazer);
+                    p.set_lazer_d(s.art.players[3].lazer);
+                }
+                for (slot, last) in hud_indices.iter_mut().enumerate().take(
+                    if grid || (managing && s.others.is_some()) {
+                        4
+                    } else {
+                        1
+                    },
+                ) {
                     let player = &s.art.players[slot];
                     let t = f64::from(key.1) + f64::from(s.offsets[slot]);
                     let health = player.health_at(t);
@@ -1839,6 +1965,14 @@ pub(crate) fn connect(
                         }
                         p.set_stats_a(text.clone());
                     }
+                    if managing {
+                        match slot {
+                            1 => p.set_stats_b(text.clone()),
+                            2 => p.set_stats_c(text.clone()),
+                            3 => p.set_stats_d(text.clone()),
+                            _ => {}
+                        }
+                    }
                     if grid && let Some(linked) = &link.0 {
                         let remote = linked.global::<Player>();
                         match slot {
@@ -1869,7 +2003,7 @@ pub(crate) fn connect(
                     && let Some(image) = g.render(s, key.1, grid, cfg)
                 {
                     trace.submit(key.1, grid, pumped, encoding);
-                    waiting.set(grid);
+                    waiting.set(linked_grid);
                     outstanding.set(true);
                     publish(key.1, image);
                     // Slint marks both windows dirty above. For immediate playback,

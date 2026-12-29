@@ -11,7 +11,7 @@ for (const host of ['toolbox', 'standalone']) {
     [1150, 733],
     [480, 800],
   ]) {
-    for (const page of ['main', 'options']) {
+    for (const page of ['main', 'options', 'windows', 'search']) {
       const key = [host, width, page].join('-');
       const images = [reference, native].map((dir) => {
         const png = readFileSync(join(dir, key + '.png'));
@@ -41,7 +41,7 @@ writeFileSync(
 <header><h1>Replay Viewer</h1>
 <select aria-label="Host"><option value="toolbox">Toolbox</option><option value="standalone">Standalone</option></select>
 <select aria-label="Viewport"><option value="1440">1440 × 900 · Dark</option><option value="1150">1150 × 733 · Dark</option><option value="480">480 × 800 · Light</option></select>
-<select aria-label="Screen"><option value="main">Playback</option><option value="options">Viewer options</option></select>
+<select aria-label="Screen"><option value="main">Playback</option><option value="options">Viewer options</option><option value="windows">Linked windows</option><option value="search">Search replays</option></select>
 <select aria-label="Comparison"><option>Side by side</option><option>Tauri</option><option>Slint</option></select></header>
 <p>Mayday · 03:32.000 · Each size uses a different local replay and skin, matched across both viewers. Audio omitted.</p>
 <main><figure><figcaption>Tauri frontend · Offline fixture</figcaption><img alt="Tauri screenshot"></figure><figure><figcaption>Slint · Windows software renderer</figcaption><img alt="Slint screenshot"></figure></main>

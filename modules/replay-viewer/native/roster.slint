@@ -57,7 +57,7 @@ export component Roster inherits Panel {
             spacing: 8px;
             HorizontalLayout {
                 spacing: 6px;
-                Heading { text: "Compare attempts"; horizontal-stretch: 1; }
+                Heading { text: "Local comparison"; horizontal-stretch: 1; }
                 Action {
                     label: "Add replay"; enabled: root.ready;
                     clicked => { RosterState.command("add"); }

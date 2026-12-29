@@ -163,12 +163,19 @@ fn input_mirrors_a_on_main_and_routes_each_remaining_view_independently() {
 #[test]
 fn render_quality_scales_main_and_grid_dimensions_with_rounding() {
     let full = RenderSettings {
+        solo_view: 0,
         cursor: 1.0,
         trails: true,
         flying_notes: true,
         mania: 0,
         quality: 1.0,
     };
+    let preview = RenderSettings {
+        solo_view: 3,
+        ..full
+    };
+    assert_eq!(preview.views(false), 3..4);
+    assert_eq!(preview.views(true), 0..5);
     let balanced = RenderSettings {
         quality: 0.75,
         ..full
@@ -236,4 +243,47 @@ fn installed_track_preserves_primary_and_rejects_a_different_revision() {
     assert_eq!(current.input(3), c);
     assert!(current.input(2).is_empty());
     assert!(current.input(4).is_empty());
+}
+
+#[test]
+fn live_grid_restores_primary_and_auto_clears_only_requested_track() {
+    let dir = tempfile::tempdir().expect("test directory");
+    let mut session = None;
+    let map = sample_map(&dir);
+    let replay = recording(&dir, 0, 0, MAP);
+    load_fixture(&mut session, map, &[]).expect("fixture");
+    open_recording(&mut session, &fs::read(&replay).expect("read recording")).expect("single");
+    assert!(open(&mut session, "auto-b").is_err());
+    open(&mut session, "toggle-auto").expect("temporary Auto");
+    open(&mut session, "grid").expect("open grid");
+    let s = session.as_mut().expect("session");
+    assert!(s.others.is_some() && !s.frames.is_empty() && s.art.saved_play.is_none());
+    s.assign(
+        [Some(&replay), Some(&replay), Some(&replay), None],
+        [0, 37, -22, 0],
+    )
+    .expect("assign three tracks");
+    let primary = s.frames.clone();
+    let c = s.input(3).to_vec();
+    open(&mut session, "auto-b").expect("reset B");
+    let s = session.as_ref().expect("still loaded");
+    assert!(s.input(2).is_empty() && s.art.players[1].label.is_empty());
+    assert_eq!(s.offsets, [0, 0, -22, 0]);
+    assert_eq!(s.frames, primary);
+    assert_eq!(s.input(3), c);
+    open(&mut session, "solo").expect("leave comparison");
+    let s = session.as_ref().expect("kept main replay");
+    assert!(s.others.is_none());
+    assert_eq!(s.frames, primary);
+    open(&mut session, "toggle-auto").expect("Auto available again");
+}
+
+#[test]
+fn replay_input_lights_follow_each_ruleset() {
+    let frames = [(0., 5., 0., 0), (16., 4., 0., 1), (32., 6., 0., 10)];
+    assert_eq!(input_mask(3, &frames, 0), 5);
+    assert_eq!(input_mask(2, &frames, 0), 2);
+    assert_eq!(input_mask(2, &frames, 1), 5);
+    assert_eq!(input_mask(1, &frames, 2), 10);
+    assert_eq!(input_mask(0, &frames, 2), 10);
 }

@@ -1,3 +1,4 @@
+import { SearchablePicker } from "../../../packages/ui/native/searchable-picker.slint";
 import { SearchField } from "../../../packages/ui/native/search-field.slint";
 import { ReplayFilters } from "../../../packages/ui/native/play-filters.slint";
 import { MetricsOverlay } from "../../../packages/ui/native/metrics.slint";
@@ -16,8 +17,12 @@ export global Player {
     in-out property <int> result;
     in-out property <bool> editing-filters;
     callback validate-filters([string],int) -> string;
-    out property <bool> constrained: result != 0 || mode != 0 || order != 0 || limits[0] != "" || limits[1] != "" || limits[2] != "" || limits[3] != "" || limits[4] != "" || limits[5] != "" || limits[6] != "" || limits[7] != "" || limits[8] != "" || limits[9] != "" || limits[10] != "";
+    out property <bool> constrained: library-player != 0 || library-client != 0 || result != 0 || mode != 0 || order != 0 || limits[0] != "" || limits[1] != "" || limits[2] != "" || limits[3] != "" || limits[4] != "" || limits[5] != "" || limits[6] != "" || limits[7] != "" || limits[8] != "" || limits[9] != "" || limits[10] != "";
 
+    in-out property <int> library-player;
+    in-out property <int> library-client;
+    in-out property <[string]> library-players: ["All players"];
+    pure callback matching-players([string], string) -> [int];
     in-out property <bool> library-visible;
     in-out property <bool> library-busy;
     in-out property <bool> library-next;
@@ -32,6 +37,24 @@ export global Player {
     in-out property <string> library-status;
     in-out property <[string]> library-rows;
     callback library(int, int);
+    in-out property <int> preview-slot;
+    in-out property <int> library-revision;
+    public function search-library(kind: int, slot: int) {
+        library-revision += 1;
+        if library-kind == kind {
+            editing-filters = false;
+            library-visible = true;
+            library-slot = slot;
+            library(4, 0);
+        } else {
+            browse(kind);
+            library-slot = slot;
+        }
+    }
+    public function file(action: string) {
+        if library-visible { library(3, 0); }
+        open(action);
+    }
     public function browse(kind: int) {
         editing-filters = false;
         library-visible = true;
@@ -63,6 +86,7 @@ export global Player {
     in-out property <int> next-track: 1;
     out property <bool> can-toggle-auto: duration > 0 && standard && !compare && (!automatic || can-return);
     in-out property <string> ruleset;
+    in-out property <int> columns;
     in-out property <string> mod-label: "NM";
     in-out property <int> inputs: -1;
     in-out property <int> inputs-b: -1;
@@ -158,7 +182,7 @@ export global Player {
     }
 }
 
-component PlaybackKeys inherits FocusScope {
+export component PlaybackKeys inherits FocusScope {
     in property <bool> remote;
     key-pressed(e) => {
         if Player.library-visible { if e.text == Key.Escape { Player.library(3,0); return accept; } return reject; }
@@ -231,22 +255,13 @@ component PlaybackKeys inherits FocusScope {
     }
 }
 
-component HitSource inherits HorizontalLayout {
+export component HitSource inherits HorizontalLayout {
     spacing: 4px; alignment: start;
     Copy { text: "Hits"; vertical-alignment: center; }
     for letter[i] in ["A","B","C","D"]: Action {
         label: letter; accessible-label: "Use hitsounds from " + letter;
         primary: i == Player.sound-slot; enabled: Player.ready && Player.playable[i];
         clicked => { Player.open(["hits-a","hits-b","hits-c","hits-d"][i]); }
-    }
-}
-
-component ComparisonAction inherits Action {
-    label: Player.compare ? (Player.linked ? "Hide grid" : "Show grid") : "Compare";
-    enabled: Player.ready;
-    clicked => {
-        if Player.compare { Player.linked = !Player.linked; }
-        else { Player.open("compare"); }
     }
 }
 
@@ -359,7 +374,7 @@ component RenderRate inherits Rectangle {
         vertical-alignment: center; overflow: elide;
     }
 }
-component MainHud inherits ReplayHud {
+export component MainHud inherits ReplayHud {
     live: Player.stats-a;
     show-score: ViewerOptions.show-score;
     player: Player.name;
@@ -457,8 +472,67 @@ component SkinChoice inherits HorizontalLayout {
     ComboBox { accessible-label: root.label; model: Player.skin-names; current-index <=> root.index; enabled: !Player.loading; horizontal-stretch: 1; }
 }
 
+component FileActions inherits HorizontalLayout {
+    spacing: 6px; alignment: start;
+    if Player.library-kind != 2: Action {
+        label: "Try sample"; enabled: !Player.loading;
+        clicked => { Player.file("sample"); }
+    }
+    if Player.library-kind != 2: Action {
+        label: Player.library-kind == 1 ? "Open beatmap" : "Open replay"; primary: true; enabled: !Player.loading;
+        clicked => { Player.file(Player.library-kind == 1 ? "map" : "replay"); }
+    }
+    if Player.library-kind == 2: Action {
+        label: "Skin folder"; primary: true; enabled: Player.ready;
+        clicked => { Player.file("skin"); }
+    }
+}
+
+component SearchSort inherits Rectangle {
+    callback refresh();
+    in property <bool> compact;
+    height: compact ? 122px : 56px;
+    private property <length> field-width: (self.width + 10px) / (self.compact ? 2 : 4);
+    for name[i] in ["Player","Mode","Game client","Sort by"]: VerticalLayout {
+        x: root.field-width * (root.compact ? mod(i,2) : i);
+        y: root.compact && i > 1 ? 66px : 0px;
+        height: 56px; width: root.field-width - 10px;
+        spacing: 5px;
+        Heading { text: name; font-size: 13px; }
+        if i == 0: SearchablePicker {
+            height: 34px;
+            label: "Player"; search-label: "Search players";
+            model: Player.library-players; current-index: Player.library-player;
+            filter(names, query) => { Player.matching-players(names,query) }
+            selected(index) => { Player.library-player = index; root.refresh(); }
+        }
+        if i == 1: ComboBox {
+            accessible-label: "Mode"; min-width: 0px; height: 34px;
+            model: ["All modes", "osu!", "Taiko", "Catch", "Mania"];
+            current-index <=> Player.mode; selected(_) => { root.refresh(); }
+        }
+        if i == 2: ComboBox {
+            accessible-label: "Game client"; min-width: 0px; height: 34px;
+            model: ["All installations", "osu!stable", "osu!lazer"];
+            current-index <=> Player.library-client;
+            selected(_) => { Player.library-player = 0; root.refresh(); }
+        }
+        if i == 3: ComboBox {
+            accessible-label: "Sort by"; min-width: 0px; height: 34px;
+            model: ["Newest first", "Oldest first", "Accuracy", "Combo", "Highest stars", "Lowest stars", "Highest PP"];
+            current-index <=> Player.order; selected(_) => { root.refresh(); }
+        }
+    }
+}
+
 component LibraryPicker inherits FocusScope {
-    private property <bool> narrow: self.width < 640px;
+    private property <bool> short: self.height < 528px;
+    private property <bool> sorting;
+    private property <bool> compact-sort: short && narrow && Player.library-kind == 0;
+    changed compact-sort => { if !compact-sort { sorting = false; } }
+    changed sorting => { if sorting { close-sort.focus(); } else { search.focus(); } }
+    callback manage(string);
+    private property <bool> narrow: self.width < 850px;
     private property <bool> track-picker: Player.library-kind == 2 && Player.compare;
     private property <bool> replay-picker: Player.library-kind == 0 && Player.duration > 0;
     private property <bool> available: !Player.library-busy && (Player.library-kind != 2 || Player.duration > 0);
@@ -467,11 +541,12 @@ component LibraryPicker inherits FocusScope {
         : Player.library-kind == 2 ? "Apply" : !replay-picker || Player.library-slot == 0 ? "Watch"
         : Player.compare ? "Replace" : "Add";
     private property <int> current: -1;
+    private property <int> revision: Player.library-revision;
+    changed revision => { root.current = -1; results.content-y = 0px; search.focus(); }
     init => { search.focus(); }
     function request(op: int) {
         root.current = -1;
         results.content-y = 0px;
-        search.focus();
         Player.library(op, 0);
     }
     function move(index: int) {
@@ -492,8 +567,17 @@ component LibraryPicker inherits FocusScope {
         reject
     }
     key-pressed(e) => {
-        if !Player.editing-filters && search.shortcut(e) { return accept; }
+        if root.sorting && e.text == Key.Escape { root.sorting = false; return accept; }
+        if !root.sorting && !Player.editing-filters && search.shortcut(e) { return accept; }
         reject
+    }
+    VerticalLayout {
+        visible: root.sorting;
+        spacing: 12px;
+        Heading { text: "Search options"; font-size: 20px; }
+        SearchSort { compact: root.width < 648px; refresh => { root.request(0); } }
+        close-sort := Action { label: "Show results"; primary: true; clicked => { root.sorting = false; } }
+        Rectangle { vertical-stretch: 1; }
     }
     if Player.editing-filters: ReplayFilters {
         width: 100%; height: 100%;
@@ -503,49 +587,77 @@ component LibraryPicker inherits FocusScope {
         validate(fields, match-mode) => { Player.validate-filters(fields, match-mode) }
         done(apply) => {
             Player.editing-filters = false;
-            if apply { root.request(0); } else { filters.focus(); }
+            if apply { root.request(0); search.focus(); } else { filters.focus(); }
         }
     }
     VerticalLayout {
-        visible: !Player.editing-filters;
+        visible: !Player.editing-filters && !root.sorting;
         spacing: root.narrow ? 6px : 10px;
         HorizontalLayout {
-            spacing: 6px;
-            if !root.narrow: Heading {
-                text: root.title; font-size: 20px; vertical-alignment: center;
-                horizontal-stretch: 1;
-            }
-            for tab-title[i] in ["Replays", "Beatmaps", "Skins"]: Action {
-                label: tab-title; primary: Player.library-kind == i;
-                accessible-label: tab-title + (Player.library-kind == i ? ", selected" : "");
-                clicked => {
-                    if Player.library-kind != i {
-                        root.current = -1;
-                        results.content-y = 0px;
-                        Player.browse(i);
-                    }
-                    search.focus();
+            spacing: 10px;
+            VerticalLayout {
+                spacing: 6px; horizontal-stretch: 1;
+                Heading { text: Player.library-kind == 2 ? "Skins" : "Search replays"; font-size: root.short ? 20px : 30px; }
+                if !root.short: Note {
+                    text: Player.library-kind == 2 ? "Choose a skin for the current replay or a linked track." : "Watch your recordings or preview any installed beatmap with Auto.";
                 }
             }
-            if root.narrow: Rectangle { horizontal-stretch: 1; }
-            Action { label: "Back"; accessible-label: "Back to viewer"; clicked => { Player.library(3, 0); } }
+            if root.compact-sort: Action { label: "Search options"; size: small; clicked => { root.sorting = true; } }
+            if !root.narrow: FileActions {}
+            if !root.narrow: Action { label: "←  Back to viewer"; clicked => { Player.library(3, 0); } }
         }
-        HorizontalLayout {
-            spacing: 8px;
-            search := SearchField {
-                horizontal-stretch: 1; min-width: 0px;
-                placeholder-text: ["Search by player, song or difficulty", "Search by song, artist or mapper", "Search installed skins"][Player.library-kind];
-                label: root.title;
-                text <=> Player.library-query;
-                edited => { root.request(0); }
-                accepted => { root.request(0); }
+        if root.narrow: HorizontalLayout {
+            spacing: 6px; alignment: start;
+            FileActions {}
+            Action { label: "←  Back"; accessible-label: "Back to viewer"; clicked => { Player.library(3, 0); } }
+        }
+        Panel {
+            height: fields.preferred-height;
+            fields := VerticalLayout {
+                padding: root.short ? 8px : 14px; spacing: 8px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        height: root.short ? 36px : 58px;
+                        horizontal-stretch: 1; spacing: 5px;
+                        if !root.short: Heading { text: root.title; font-size: 13px; }
+                        search := SearchField {
+                            height: 36px; horizontal-stretch: 1; min-width: 0px;
+                            placeholder-text: ["Song, artist, difficulty, player, mods", "Song, artist or mapper", "Search installed skins"][Player.library-kind];
+                            label: root.title; text <=> Player.library-query;
+                            edited => { root.request(0); }
+                            accepted => { root.request(0); }
+                        }
+                    }
+                    if !root.narrow && Player.library-kind == 0: SearchSort { width: min(724px,root.width * 0.64); refresh => { root.request(0); } }
+                }
+                if root.narrow && !root.short && Player.library-kind == 0: SearchSort { compact: root.width < 648px; refresh => { root.request(0); } }
+                HorizontalLayout {
+                    spacing: 6px;
+                    if Player.library-kind != 2: Action {
+                        label: Player.library-kind == 1 ? "✓ Auto only" : "Auto only";
+                        size: small; primary: Player.library-kind == 1;
+                        clicked => { Player.library-kind = Player.library-kind == 1 ? 0 : 1; root.request(0); search.focus(); }
+                    }
+                    filters := Action {
+                        visible: Player.library-kind == 0; width: self.visible ? 106px : 0px;
+                        label: Player.constrained ? "Filters •" : "More filters"; primary: Player.constrained; size: small;
+                        clicked => { Player.editing-filters = true; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Action { label: "Refresh"; size: small; variant: ghost; enabled: !Player.library-busy; clicked => { root.request(-2); } }
+                    if Player.library-kind == 0: Action {
+                        label: "Reset filters"; size: small; variant: ghost;
+                        clicked => {
+                            Player.library-client = 0; Player.library-player = 0;
+                            Player.mode = 0; Player.result = 0; Player.order = 0; Player.matching = 0;
+                            Player.limits = ["","","","","","","","","","",""];
+                            Player.library-query = "";
+                            root.request(0);
+                        }
+                    }
+                }
             }
-            filters := Action {
-                visible: Player.library-kind == 0; width: self.visible ? 78px : 0px; label: Player.constrained ? "Filters •" : "Filters"; primary: Player.constrained;
-                enabled: !Player.library-busy;
-                clicked => { Player.editing-filters = true; }
-            }
-            Action { label: "Refresh"; enabled: !Player.library-busy; clicked => { root.request(-2); } }
         }
         if root.replay-picker || root.track-picker: HorizontalLayout {
             spacing: 8px; alignment: start;
@@ -558,6 +670,7 @@ component LibraryPicker inherits FocusScope {
                 accessible-label: root.replay-picker ? "Replay destination" : "Apply skin to track";
                 enabled: !Player.library-busy || Player.library-rows.length == 0;
             }
+            if root.narrow && !root.short: Action { label: "Manage"; size: small; clicked => { root.manage("compare"); } }
             if root.replay-picker && Player.library-slot > 0 && !root.narrow: Note {
                 text: "Choose the same difficulty and mode."; vertical-alignment: center;
             }
@@ -574,54 +687,83 @@ component LibraryPicker inherits FocusScope {
             }
         }
         if Player.library-kind == 2 && Player.duration <= 0: Note { text: "Open a beatmap or replay before applying a skin."; }
-        navigation := FocusScope {
-            vertical-stretch: 1;
-            enabled: Player.library-rows.length > 0;
-            accessible-role: list;
-            accessible-label: root.current >= 0 && root.current < Player.library-rows.length
-                ? root.action + " · " + Player.library-rows[root.current] : root.title + " results";
-            changed has-focus => {
-                if self.has-focus && root.current < 0 && Player.library-rows.length > 0 {
-                    root.current = 0;
-                    results.ensure-row-visible(0, ScrollBehavior.instant);
-                }
-            }
-            key-pressed(e) => {
-                if e.text == Key.DownArrow { root.move(root.current + 1); return accept; }
-                if e.text == Key.UpArrow { root.move(root.current - 1); return accept; }
-                if e.text == Key.Home { root.move(0); return accept; }
-                if e.text == Key.End { root.move(Player.library-rows.length - 1); return accept; }
-                if e.text == Key.Return || e.text == " " {
-                    if !e.repeat && root.available && root.current >= 0 && root.current < Player.library-rows.length {
-                        Player.library(2, root.current);
+        HorizontalLayout {
+            spacing: 12px; vertical-stretch: 1;
+            navigation := FocusScope {
+                horizontal-stretch: 1;
+                enabled: Player.library-rows.length > 0;
+                accessible-role: list;
+                accessible-label: root.current >= 0 && root.current < Player.library-rows.length
+                    ? root.action + " · " + Player.library-rows[root.current] : root.title + " results";
+                changed has-focus => {
+                    if self.has-focus && root.current < 0 && Player.library-rows.length > 0 {
+                        root.current = 0;
+                        results.ensure-row-visible(0, ScrollBehavior.instant);
                     }
-                    return accept;
                 }
-                reject
+                key-pressed(e) => {
+                    if e.text == Key.DownArrow { root.move(root.current + 1); return accept; }
+                    if e.text == Key.UpArrow { root.move(root.current - 1); return accept; }
+                    if e.text == Key.Home { root.move(0); return accept; }
+                    if e.text == Key.End { root.move(Player.library-rows.length - 1); return accept; }
+                    if e.text == Key.Return || e.text == " " {
+                        if !e.repeat && root.available && root.current >= 0 && root.current < Player.library-rows.length {
+                            Player.library(2, root.current);
+                        }
+                        return accept;
+                    }
+                    reject
+                }
+                results := ListView {
+                    width: 100%; height: 100%;
+                    horizontal-scrollbar-policy: always-off;
+                    for item[i] in Player.library-rows: Rectangle {
+                        height: root.narrow ? 82px : 88px;
+                        row := MediaRow {
+                            x: 0px; y: 0px; width: parent.width - 4px; height: parent.height - 8px;
+                            heading: item; action: root.action; enabled: root.available;
+                            selected: navigation.has-focus && root.current == i;
+                            changed action-focused => {
+                                if self.action-focused {
+                                    root.current = i;
+                                    results.ensure-row-visible(i, ScrollBehavior.instant);
+                                }
+                            }
+                            activated => { root.current = i; navigation.focus(); Player.library(2, i); }
+                        }
+                    }
+                }
+                if Player.library-rows.length == 0: Panel {
+                    Note {
+                        width: parent.width - 32px; text: Player.library-status;
+                        horizontal-alignment: center; vertical-alignment: center;
+                    }
+                }
             }
-            results := ListView {
-                width: 100%; height: 100%;
-                horizontal-scrollbar-policy: always-off;
-                for item[i] in Player.library-rows: Rectangle {
-                    height: root.narrow ? 82px : 88px;
-                    row := MediaRow {
-                        x: 0px; y: 0px; width: parent.width - 4px; height: parent.height - 8px;
-                        heading: item; action: root.action; enabled: root.available;
-                        selected: navigation.has-focus && root.current == i;
-                        changed action-focused => {
-                            if self.action-focused {
-                                root.current = i;
-                                results.ensure-row-visible(i, ScrollBehavior.instant);
+            if Player.ready && !root.narrow && Player.library-kind != 2 && !root.short: VerticalLayout {
+                width: min(root.width * 0.35, 416px); alignment: start;
+                Panel {
+                    VerticalLayout {
+                        padding: 12px; spacing: 8px;
+                        HorizontalLayout {
+                            Heading { text: "Session"; font-size: 14px; horizontal-stretch: 1; vertical-alignment: center; }
+                            Action { label: "+  Add replay"; size: small; enabled: Player.next-track > 0; clicked => { Player.search-library(0,Player.next-track); } }
+                        }
+                        for name[i] in [Player.label-a,Player.label-b,Player.label-c,Player.label-d]: VerticalLayout {
+                            if i == 0 || Player.compare: Action {
+                                label: ["A","B","C","D"][i] + "  ·  " + name;
+                                size: small; variant: row; row-selected: Player.preview-slot == i;
+                border-color: self.row-selected ? Palette.accent.with-alpha(0.55) : Palette.border; border-width: 1px;
+                                clicked => { Player.preview-slot = i; root.manage("compare"); }
                             }
                         }
-                        activated => { root.current = i; navigation.focus(); Player.library(2, i); }
+                        Note { text: Player.title; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Action { label: "Manage"; size: small; clicked => { root.manage("compare"); } }
+                            Action { label: "All inputs"; size: small; clicked => { root.manage("inputs"); } }
+                        }
                     }
-                }
-            }
-            if Player.library-rows.length == 0: Panel {
-                Note {
-                    width: parent.width - 32px; text: Player.library-status;
-                    horizontal-alignment: center; vertical-alignment: center;
                 }
             }
         }
@@ -707,7 +849,7 @@ component SpeedPicker inherits ComboBox {
     selected(_) => { Player.speed = (self.current-index + 1) / 4; }
 }
 
-component ReplayTransport inherits Panel {
+export component ReplayTransport inherits Panel {
     callback done();
     private property <bool> narrow: self.width < 640px;
     private property <bool> stacked: self.width < 1020px;
@@ -879,13 +1021,13 @@ component ViewerAction inherits Action {
 
 export component Viewer inherits PlaybackKeys {
     callback options();
+    callback manage(string);
     private property <bool> compact: self.width < 680px;
     private property <bool> side: self.width >= 1152px && self.height >= 640px;
     private property <bool> inspector-hidden;
-    private property <bool> files;
     private property <bool> browsing: Player.library-visible;
     changed browsing => { if !self.browsing && self.visible { root.focus(); } }
-    if Player.library-visible: LibraryPicker { width: 100%; height: 100%; }
+    if Player.library-visible: LibraryPicker { width: 100%; height: 100%; manage(section) => { root.manage(section); } }
     if Player.skin-picker: InstalledPicker { width: 100%; height: 100%; }
     if Player.immersive && !Player.skin-picker && !Player.library-visible: FocusedPlayer { width: 100%; height: 100%; resume-focus => { root.focus(); } }
     if !Player.immersive && !Player.skin-picker && !Player.library-visible: scroll := ScrollView {
@@ -919,7 +1061,7 @@ export component Viewer inherits PlaybackKeys {
                 ViewerAction {
                     title: "Compare"; compact: body.width < 438px;
                     glyph: "M3 4h18v16H3zM9 4v16m6-16v16";
-                    enabled: Player.ready; clicked => { Player.browse(0); Player.library-slot = Player.next-track; }
+                    enabled: Player.ready && Player.next-track > 0; clicked => { Player.search-library(0, Player.next-track); }
                 }
                 ViewerAction {
                     title: "Viewer options"; compact: body.width < 438px;
@@ -941,30 +1083,18 @@ export component Viewer inherits PlaybackKeys {
                     label: Player.can-return ? "Return to replay" : "Watch Auto"; size: small;
                     enabled: !Player.loading; clicked => { root.focus(); Player.open("toggle-auto"); }
                 }
-                Action { label: Player.ready ? "Library" : "Search replays"; primary: !Player.ready; size: small;
-                    enabled: !Player.loading; clicked => { Player.browse(0); } }
-                if Player.compare: ComparisonAction { size: small; }
-                if Player.ready: Action {
-                    label: root.files ? "Close files" : "Files…"; size: small;
-                    primary: root.files; clicked => { root.files = !root.files; }
+                if Player.duration > 0: Action {
+                    label: "Linked windows (" + (Player.linked && Player.compare ? 1 : 0) + ")  ⌄";
+                    size: small; clicked => { root.manage("compare"); }
                 }
-                if !Player.ready: Action { label: "Viewer options"; size: small; clicked => { root.options(); } }
+                if Player.duration <= 0: Action { label: "Search replays"; primary: true; enabled: !Player.loading; clicked => { root.manage("search"); } }
+                if Player.duration <= 0: Action { label: "Viewer options"; clicked => { root.options(); } }
             }
-            if !Player.ready || root.files: VerticalLayout {
-                spacing: 8px;
-                HorizontalLayout {
-                    spacing: 6px; alignment: start;
-                    Action { label: "Open replay"; enabled: !Player.loading; clicked => { Player.open("replay"); } }
-                    Action { label: "Open beatmap"; enabled: !Player.loading; clicked => { Player.open("map"); } }
-                    Action { label: "Try sample"; enabled: !Player.loading; clicked => { Player.open("sample"); } }
-                }
-                if Player.ready: HorizontalLayout {
-                    alignment: start; spacing: 6px;
-                    Action { label: "Open audio"; clicked => { Player.open("audio"); } }
-                    Action { label: "Skin folder"; clicked => { Player.open("skin"); } }
-                    Action { label: "Installed skins"; clicked => { Player.browse(2); } }
-                }
-                if Player.ready: Action { label: "Compare replay files"; clicked => { Player.open("compare"); } }
+            if Player.duration <= 0: HorizontalLayout {
+                spacing: 6px; alignment: start;
+                Action { label: "Open replay"; enabled: !Player.loading; clicked => { Player.open("replay"); } }
+                Action { label: "Open beatmap"; enabled: !Player.loading; clicked => { Player.open("map"); } }
+                Action { label: "Try sample"; enabled: !Player.loading; clicked => { Player.open("sample"); } }
             }
             stage := HorizontalLayout {
                 spacing: 16px;
@@ -1095,13 +1225,15 @@ component GridReadout inherits Rectangle {
         }
     }
 }
-component Tile inherits Rectangle {
+export component Tile inherits Rectangle {
+    in property <bool> preview;
     in property <image> frame;
     in property <int> slot;
     background: #080e1b;
     clip: true;
     in property <int> mask: -1;
     in property <bool> lazer;
+    if root.preview: Image { source: Player.backdrop; width: 100%; height: 100%; image-fit: cover; opacity: 1 - ViewerOptions.dim; }
     Image { source: root.frame; width: 100%; height: 100%; image-fit: contain; }
     if ViewerOptions.show-hud && !Player.matched-surface: ReplayHud {
         linked: true;

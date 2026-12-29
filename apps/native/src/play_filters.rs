@@ -206,8 +206,39 @@ pub(crate) fn validate(fields: ModelRc<SharedString>, matching: i32) -> SharedSt
         .into()
 }
 
+// Keep the original row numbers. Both the score query and saved searches resolve
+// the selected player against the unfiltered roster, including row zero.
+pub(crate) fn matching_players(
+    players: ModelRc<slint::SharedString>,
+    query: slint::SharedString,
+) -> ModelRc<i32> {
+    let query = query.trim();
+    if query.is_empty() {
+        return ModelRc::new(players.row_count());
+    }
+    if query.len() > 512 {
+        return ModelRc::default();
+    }
+    let query = query.to_lowercase();
+    let words: Vec<_> = query.split_whitespace().collect();
+    let indices: Vec<_> = players
+        .iter()
+        .enumerate()
+        .filter_map(|(index, player)| {
+            let name = player.to_lowercase();
+            words
+                .iter()
+                .all(|word| name.contains(*word))
+                .then_some(index as i32)
+        })
+        .collect();
+    ModelRc::new(slint::VecModel::from(indices))
+}
+
 #[derive(Default)]
 pub(crate) struct ReplaySearch {
+    pub player: String,
+    pub client: i32,
     pub filters: Filters,
     pub result: i32,
     pub mode: i32,

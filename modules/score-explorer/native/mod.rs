@@ -1007,34 +1007,7 @@ fn display(ui: &Toolbox, result: Page) {
     }
 }
 
-// Keep the original row numbers. Both the score query and saved searches resolve
-// the selected player against the unfiltered roster, including row zero.
-fn matching_players(
-    players: ModelRc<slint::SharedString>,
-    query: slint::SharedString,
-) -> ModelRc<i32> {
-    let query = query.trim();
-    if query.is_empty() {
-        return ModelRc::new(players.row_count());
-    }
-    if query.len() > 512 {
-        return ModelRc::default();
-    }
-    let query = query.to_lowercase();
-    let words: Vec<_> = query.split_whitespace().collect();
-    let indices: Vec<_> = players
-        .iter()
-        .enumerate()
-        .filter_map(|(index, player)| {
-            let name = player.to_lowercase();
-            words
-                .iter()
-                .all(|word| name.contains(*word))
-                .then_some(index as i32)
-        })
-        .collect();
-    ModelRc::new(VecModel::from(indices))
-}
+use crate::play_filters::matching_players;
 
 fn show_adjacent(state: &ScoreExplorerState<'_>, rank: i32, play: Option<&Play>) {
     state.set_detail_pending(false);

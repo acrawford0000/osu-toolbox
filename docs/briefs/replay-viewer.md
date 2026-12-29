@@ -69,6 +69,8 @@ User approved the released Toolbox layout for Toolbox and standalone and waived 
 
 Use private, hash-checked inputs and new output directories outside version control. Run the Tauri frontend with local command fixtures via `node tooling/viewer-ui.mjs <manifest> <media> <replay-probe> <reference-dir>` after building the frontend. Run the Slint desktop build with `pwsh -File tooling/viewer-ui.ps1 -Manifest <manifest> -Media <media> -Binary <toolbox-slint> -Output <native-dir>`. Optional `-Modes <cases>` adds the Taiko options check. Then use `node tooling/viewer-ui-report.mjs <reference-dir> <native-dir> <comparison.html>`. The report embeds the private screenshots. Keep it local.
 
+The report includes playback, options, Linked windows and Search replays. The single-frame native capture shows search starting. Run `python tooling/slint-navigation.py <binary> viewer toolbox-viewer` to test populated search results and the actual rail in disposable profiles. The session screen uses the active recording and up to three secondary tracks in the existing four-view grid. The file roster remains separate. **Remove B–D and keep A** returns to a single play without resetting the clock. When all slots are occupied, use **Replace** on the destination track. Independent detached windows, split overlays and per-window audio mixing remain outside this implementation.
+
 Both hosts use the same three Mayday recordings and decoded skins at 212 seconds, in light and dark layouts. This comparison covers display and layout, excluding audio playback, archive import and frame pacing. The native workflow separately exercises installed library playback, loop reset and reversible Auto.
 
 ### Compiled evidence

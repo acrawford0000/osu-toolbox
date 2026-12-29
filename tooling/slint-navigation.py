@@ -1,7 +1,8 @@
 """Exercise native X buttons against only disposable --workflows windows.
 
-Run python tooling/slint-navigation.py [binary [manager analyzer medal home]].
+Run python tooling/slint-navigation.py [binary [manager analyzer medal home viewer toolbox-viewer]].
 With no case names, also check the general and standalone history sequences.
+Add --gpu with viewer cases to require the native WGPU path.
 Add --screenshots to retain private link screenshots in the temp directory.
 """
 import ctypes as c
@@ -24,7 +25,7 @@ def find_window(pid):
         if pid == process.value and u.IsWindowVisible(w.HWND(handle)):
             title = c.create_unicode_buffer(128)
             u.GetWindowTextW(w.HWND(handle), title, len(title))
-            if title.value in ("osu! Toolbox", "Score Explorer"):
+            if title.value in ("osu! Toolbox", "Score Explorer", "Replay Viewer"):
                 found.append((w.HWND(handle), tid))
         return True
 
@@ -96,6 +97,37 @@ def test_link(binary, case, screenshots):
             raise RuntimeError(f"{name} cross-app navigation failed after {events}")
 
 
+def viewer_pages(binary, standalone, gpu=False):
+    cmd = [binary, "--software", "--capture", "--size=1200x900", "--workflows", "--viewer-pages"]
+    if gpu:
+        cmd.remove("--software")
+    initialized = False
+    if standalone:
+        cmd.append("--replay-viewer")
+    # The Toolbox rail also has a return-to-home row.
+    dy = 0 if standalone else 42
+    points = {"search": (88, 168 + dy), "windows": (88, 206 + dy), "add": (969, 42)}
+    seen = []
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+        for data in process.stdout:
+            line = data.decode(errors="replace").strip()
+            print(line, flush=True)
+            if line.startswith("WGPU ") and "rendering initialized" in line:
+                initialized = True
+            if line.startswith("Viewer click "):
+                key = line.split()[-1]
+                seen.append(key)
+                click(process.pid, *points[key])
+            elif line.startswith("Input "):
+                forward = line.split()[-1] == "1"
+                seen.append("forward" if forward else "back")
+                press(process.pid, forward)
+        if process.wait() or seen != ["search", "windows", "back", "forward", "add"]:
+            raise RuntimeError(f"Viewer page navigation failed after {seen}")
+        if gpu and not initialized:
+            raise RuntimeError("Requested WGPU viewer verification but WGPU did not initialize")
+
+
 def run(binary, args):
     cmd = [binary, "--software", "--capture", "--size=640x510", "--workflows", "--navigation-test", "--navigation-input", *args]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
@@ -113,9 +145,12 @@ def run(binary, args):
 if __name__ == "__main__":
     exe = Path(sys.argv[1] if len(sys.argv) > 1 else "target/debug/toolbox-slint.exe").resolve(strict=True)
     screenshots = "--screenshots" in sys.argv[2:]
-    cases = [arg for arg in sys.argv[2:] if arg != "--screenshots"]
+    cases = [arg for arg in sys.argv[2:] if arg not in ("--screenshots", "--gpu")]
     if not cases:
         run(exe, [])
         run(exe, ["--score-explorer"])
     for case in cases or LINKS:
-        test_link(exe, case, screenshots)
+        if case in ("viewer", "toolbox-viewer"):
+            viewer_pages(exe, case == "viewer", "--gpu" in sys.argv[2:])
+        else:
+            test_link(exe, case, screenshots)
