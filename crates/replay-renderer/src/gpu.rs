@@ -1966,11 +1966,10 @@ mod tests {
         assert_eq!(pixel(0, 3 * 480), [0; 4]);
         assert_eq!(pixel(84, 3 * 480 + 78), [20, 90, 170, 255]);
         let bytes = 640 * 480 * 4;
-        for (original, direct) in pixels[bytes..2 * bytes]
-            .chunks_exact(4)
-            .zip(pixels[2 * bytes..3 * bytes].chunks_exact(4))
-        {
-            assert_eq!(direct, [original[2], original[1], original[0], original[3]]);
+        let (original, _) = pixels[bytes..2 * bytes].as_chunks::<4>();
+        let (direct, _) = pixels[2 * bytes..3 * bytes].as_chunks::<4>();
+        for (&[r, g, b, a], &bgra) in original.iter().zip(direct) {
+            assert_eq!(bgra, [b, g, r, a]);
         }
         assert_eq!(pixel(84, 78), [255, 255, 240, 255]); // interpolated cursor
         assert_eq!(pixel(390, 240), [91, 181, 237, 255]); // slider ball
