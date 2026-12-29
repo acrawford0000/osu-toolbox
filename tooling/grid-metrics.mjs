@@ -153,7 +153,26 @@ export function unlimitedStats(run, count) {
 
 // Run inside the actual linked preview. Only the clock, replay data and
 // small synthetic legacy skin come from the harness. No audio or user profile.
-async function playback({ plays, targets, count, session, background, unlimited, inspectLive }) {
+async function playback({
+  plays,
+  targets,
+  count,
+  session,
+  background,
+  unlimited,
+  inspectLive,
+  continuous,
+  artwork,
+}) {
+  // PreviewGrid intentionally accepts only page-local object URLs. Keep the
+  // original data-URL workload selectable for historical comparisons.
+  if (artwork && count === 4) {
+    const bytes = Uint8Array.fromBase64(background.split(',')[1]);
+    const image = new Image();
+    background = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
+    image.src = background;
+    await image.decode();
+  }
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const channel = new BroadcastChannel('osu-toolbox.preview.' + location.hash.slice(9));
   const remote = session && count === 1 && new BroadcastChannel('osu-toolbox.preview.1-' + session);
@@ -197,7 +216,7 @@ async function playback({ plays, targets, count, session, background, unlimited,
       time,
       rate,
       at: performance.now() + performance.timeOrigin + lead,
-      end: Math.max(...targets) + 3000,
+      end: Math.max(...targets) + (continuous ? 34000 : 3000),
       quality: 1,
       trails: true,
       cursorSize: 1,
@@ -243,6 +262,15 @@ async function playback({ plays, targets, count, session, background, unlimited,
   await delay(background && window.fixtureSkins?.[0]?.rendererFiles ? 3800 : 1400);
   const nodes = [...document.querySelectorAll('canvas')].filter((c) => c.width >= 700);
   if (nodes.length !== count) throw Error('Unexpected preview canvas count.');
+  if (
+    artwork &&
+    count === 4 &&
+    nodes.some((node) => {
+      const cell = node.closest('.cell');
+      return !cell || !getComputedStyle(cell).backgroundImage.includes(background);
+    })
+  )
+    throw Error('Grid artwork missing');
   let frames;
   const proto = CanvasRenderingContext2D.prototype,
     clear = proto.clearRect;
@@ -289,7 +317,8 @@ async function playback({ plays, targets, count, session, background, unlimited,
     }
   }
   let workers;
-  for (let trial = 1; trial <= 3; trial++)
+  const trials = continuous ? 1 : 3;
+  for (let trial = 1; trial <= trials; trial++)
     for (const target of targets) {
       await play(target);
       await delay(500);
@@ -333,7 +362,7 @@ async function playback({ plays, targets, count, session, background, unlimited,
       frameId = requestAnimationFrame(callback);
       frames = nodes.map(() => []);
       const start = performance.now();
-      await delay(1940);
+      await delay(continuous ? 30600 : 1940);
       const end = performance.now();
       cancelAnimationFrame(frameId);
       if (metrics) {
@@ -357,7 +386,10 @@ async function playback({ plays, targets, count, session, background, unlimited,
       // Both windows must close the timing interval before the clock owner
       // pauses. Otherwise worker teardown can enter the grid's last sample.
       if (session) await window.gridReady();
-      if ((!unlimited || (trial === 3 && target === targets.at(-1))) && (!session || count === 1))
+      if (
+        (!unlimited || (trial === trials && target === targets.at(-1))) &&
+        (!session || count === 1)
+      )
         tick(rest, 0);
       await delay(440);
     }
@@ -520,6 +552,8 @@ export async function gridMetrics(
       plays,
       background: reference?.background,
       inspectLive: reference?.inspectLive,
+      continuous: reference?.continuous,
+      artwork: reference?.artwork,
       unlimited,
       targets,
       count,

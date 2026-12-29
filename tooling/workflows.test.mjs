@@ -8,6 +8,7 @@ import { components } from './discovery.mjs';
 import { expired } from './cleanup.mjs';
 import { inventory, checkArtifacts } from './release-prepare.mjs';
 import { median, compare, replayMetrics } from './benchmark.mjs';
+import { skew, summarize as beamSummary } from './beam-report.mjs';
 import { gridStats, gridTargets, unlimitedStats } from './grid-metrics.mjs';
 import { benchmarkBinary, debugEndpoint } from './grid-webview2.mjs';
 import { svelteFiles } from './validate-svelte.mjs';
@@ -95,6 +96,20 @@ test('Unlimited measures complete samples separately from tile draws and display
     ages: [5, 3, 4, 1],
     counters: { completed: 4, tiles: 16, displayed: 2, dropped: 1 },
   };
+  const measured = {
+    ...run,
+    frames: Array.from({ length: 4 }, () => [7, 13]),
+    commits: [
+      [8, 1004, 4, true],
+      [14, 1006, 8, true],
+    ],
+  };
+  const grid = beamSummary([measured], 4);
+  assert.equal(grid.sets, 200);
+  assert.equal(grid.commitRate, 100);
+  assert.equal(grid.commitAge50, 6);
+  assert.equal(grid.canvasWorst, 7);
+  assert.throws(() => beamSummary([{ ...measured, commits: [] }], 4), /inconsistent/);
   const stats = unlimitedStats(run, 4);
   assert.equal(stats['completed-per-s'], 200);
   assert.equal(stats['distinct-times-per-s'], 200);
@@ -117,6 +132,42 @@ test('Unlimited measures complete samples separately from tile draws and display
   assert.throws(() => unlimitedStats(run, 1), /inconsistent/);
   assert.throws(() => unlimitedStats({ ...run, counters: undefined }, 4), /inconsistent/);
   assert.throws(() => unlimitedStats({ ...run, times: [0, 1, 1, 0] }, 4), /inconsistent/);
+});
+
+test('Beam pairs commits across clock origins and clips non-overlapping edges', () => {
+  const main = {
+    timeOrigin: 1000,
+    runs: [
+      {
+        trial: 1,
+        target: 30,
+        end: 18,
+        commits: [
+          [5, 50],
+          [12, 58],
+        ],
+      },
+    ],
+  };
+  const grid = {
+    timeOrigin: 1002,
+    runs: [
+      {
+        trial: 1,
+        target: 30,
+        commits: [
+          [2, 39],
+          [4, 51],
+          [10, 55],
+          [18, 71],
+        ],
+      },
+    ],
+  };
+  assert.deepEqual(skew(main, grid), { n: 2, p50: 2, p95: 3, max: 3 });
+  assert.throws(() => skew(main, { ...grid, timeOrigin: 5000 }), /overlapping/);
+  grid.runs[0].trial = 2;
+  assert.throws(() => skew(main, grid), /Unpaired/);
 });
 
 test('WebView2 rejects older executables before starting the launcher', () => {

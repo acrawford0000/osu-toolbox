@@ -13,7 +13,7 @@ function median(nums) {
   return round(values.length % 2 ? values[i] : (values[i - 1] + values[i]) / 2);
 }
 
-function summarize(runs, count) {
+export function summarize(runs, count) {
   const rows = runs.map((run) => {
     const { commits, start, end, frames } = run;
     const stats = unlimitedStats(run, count);
@@ -96,9 +96,9 @@ export function skew(main, grid) {
 
 export function report(dir) {
   const groups = new Map();
-  let identity;
+  let identity, solo;
   for (const name of readdirSync(dir).sort()) {
-    if (!/^(540|455)-\d+-[AB]$/.test(name)) continue;
+    if (name !== 'solo' && !/^(540|455)-\d+-[AB]$/.test(name)) continue;
     const path = join(dir, name);
     const { environment: e, sha256 } = read(join(path, 'summary.json'));
     const key = name.slice(0, 3) + name.at(-1);
@@ -106,31 +106,58 @@ export function report(dir) {
       sha256,
       e.fixture,
       e.backgroundDigest,
+      !!e.artwork,
       e.skinDigests,
       e.browser,
       e.targets,
-      e.grid.adapter,
+      e.solo.adapter,
+      !!e.continuous,
     ]);
     if (identity && identity !== tag) throw Error('Mismatched builds, environments or fixtures');
     identity = tag;
     const [main, grid] = read(join(path, 'raw.json'));
-    const beam = name.endsWith('B');
+    const expected = e.continuous ? 1 : 12;
     if (
       !e.matchedSizes ||
-      !!e.beam !== beam ||
-      e.frameMode !== 'unlimited' ||
       main.count !== 1 ||
+      main.workers !== 1 ||
+      main.runs.length !== expected ||
+      e.frameMode !== 'unlimited' ||
+      main.runs.some(
+        (r) => r.renderers[0] !== 'WebGPU' || (e.continuous && r.end - r.start < 30000),
+      )
+    )
+      throw Error('Unexpected main workload');
+    if (name === 'solo') {
+      if (grid || e.beam) throw Error('Unexpected solo workload');
+      solo = summarize(main.runs, 1);
+      continue;
+    }
+    const beam = name.endsWith('B');
+    if (
+      !!e.beam !== beam ||
+      e.grid.adapter !== e.solo.adapter ||
       grid.count !== 4 ||
       grid.workers !== (beam ? 1 : 4) ||
-      main.runs.length !== 12 ||
-      grid.runs.length !== 12 ||
-      [...main.runs, ...grid.runs].some((r) => r.renderers.some((t) => t !== 'WebGPU')) ||
+      grid.runs.length !== expected ||
+      grid.runs.some(
+        (r) => r.renderers.some((t) => t !== 'WebGPU') || (e.continuous && r.end - r.start < 30000),
+      ) ||
       grid.runs.some((r) => r.commits.some((c) => c[3] !== beam))
     )
       throw Error('Unexpected viewer workload');
-    if (!groups.has(key)) groups.set(key, { depth: e.beam, main: [], grid: [], skew: [] });
+    if (!groups.has(key))
+      groups.set(key, {
+        depth: e.beam,
+        layers: !!e.layers,
+        artwork: !!e.artwork,
+        main: [],
+        grid: [],
+        skew: [],
+      });
     const group = groups.get(key);
-    if (group.depth !== e.beam) throw Error('Mixed queue depths');
+    if (group.depth !== e.beam || group.layers !== !!e.layers)
+      throw Error('Mixed queue depths or layer strategies');
     group.main.push(...main.runs);
     group.grid.push(...grid.runs);
     group.skew.push(skew(main, grid));
@@ -138,7 +165,7 @@ export function report(dir) {
   }
   if (!groups.size) throw Error('No linked trials');
   const results = {};
-  for (const [key, { depth, main, grid, skew, live }] of groups) {
+  for (const [key, { depth, layers, artwork, main, grid, skew, live }] of groups) {
     const windows = { main: summarize(main, 1), grid: summarize(grid, 4) };
     const targets = Object.fromEntries(
       [...new Set(grid.map((r) => r.target))].map((t) => [
@@ -149,7 +176,7 @@ export function report(dir) {
         ),
       ]),
     );
-    results[key] = { depth, ...windows, skew, targets };
+    results[key] = { depth, layers, artwork, ...windows, skew, targets };
     if (live && key.endsWith('B')) {
       const reference = groups.get(key.slice(0, 3) + 'A')?.live;
       if (reference) {
@@ -174,6 +201,7 @@ export function report(dir) {
       }
     }
   }
+  if (solo) results.solo = { main: solo };
   return results;
 }
 if (main(import.meta.url)) {
@@ -181,5 +209,5 @@ if (main(import.meta.url)) {
   const results = report(dir);
   writeFileSync(join(dir, 'comparison.json'), JSON.stringify(results, null, 2) + '\n');
   for (const [key, data] of Object.entries(results))
-    console.log(key, JSON.stringify(data.grid), data.live ?? '');
+    console.log(key, JSON.stringify(data.grid ?? data.main), data.live ?? '');
 }

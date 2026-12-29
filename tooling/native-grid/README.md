@@ -174,6 +174,13 @@ WebGPU path, build hash and fixture identity. For manual testing set
 `replay.beam` in preview local storage to `1` or `2` and reload. Remove the key
 and reload to restore the default.
 
+`-Artwork` decodes the manifest background into a page-local blob and checks
+the CSS background in each cell. Without it the historical harness still sends
+a data URL, which the grid rejects. `-Layers` enables the separate HUD bitmap
+experiment for B. `-Solo` adds one independent main-only run using the first skin.
+`-Continuous` replaces the twelve timed seeks with a single 30.6 s interval
+starting near 210000 ms. Run continuous and live checks separately.
+
 `-Live` holds each requested tick on a future clock anchor after timing, at a
 nonzero rate, so Unlimited continues to draw. It saves four real canvas PNGs,
 an overview, and a commit record at each seek. A final backwards seek exercises

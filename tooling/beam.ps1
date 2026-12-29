@@ -9,9 +9,13 @@ param(
   [ValidateRange(1,2)][int]$Depth=1,
   [switch]$Live,
   [switch]$ProfileGpu,
-  [switch]$Layers
+  [switch]$Layers,
+  [switch]$Solo,
+  [switch]$Continuous,
+  [switch]$Artwork
 )
 $ErrorActionPreference='Stop'
+if ($Continuous -and $Live) { throw 'Use separate runs for live seeks and continuous playback' }
 $dest=[IO.Path]::GetFullPath($Output,$pwd.Path)
 $root=[IO.Path]::GetFullPath($pwd.Path)+[IO.Path]::DirectorySeparatorChar
 if ($dest.StartsWith($root,[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $dest)) {
@@ -36,6 +40,8 @@ foreach ($h in $heights) {
       $options=@('--unlimited')
       if ($h -eq 455) { $options+='--tile-height=455' }
       if ($variant -eq 'B') { $options+="--beam=$Depth" }
+      if ($Artwork) { $options+='--artwork' }
+      if ($Continuous) { $options+='--continuous' }
       if ($Layers -and $variant -eq 'B') { $options+='--layers' }
       if ($Live -and $i -eq $Order.IndexOf($variant)) { $options+='--live' }
       if ($ProfileGpu -and $i -eq $Order.IndexOf($variant)) { $options+='--profile' }
@@ -46,6 +52,14 @@ foreach ($h in $heights) {
       if (!$result.environment.matchedSizes -or
         ($result.environment.grid.renderers -join ',') -ne 'WebGPU' -or
         ($result.environment.solo.renderers -join ',') -ne 'WebGPU') { throw 'Wrong backing size or backend' }
+    }
+    if ($Solo) {
+      $options=@('--unlimited','--solo')
+      if ($Continuous) { $options+='--continuous' }
+      if ($Artwork) { $options+='--artwork' }
+      node tooling/slint-reference-grid.mjs --current $Manifest $Media (Join-Path $dest solo) @options
+      if ($LASTEXITCODE) { throw 'WebView2 solo comparison failed' }
+      $Solo=$false
     }
     if ($Live -and $Order.Contains('A') -and $Order.Contains('B')) {
       $a=Join-Path $dest "$h-$($Order.IndexOf('A'))-A"

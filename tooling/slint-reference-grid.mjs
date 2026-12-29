@@ -14,11 +14,14 @@ const unlimited = flags.includes('--unlimited');
 const beam = flags.includes('--beam=2') ? 2 : flags.includes('--beam=1') ? 1 : 0;
 const inspectLive = flags.includes('--live');
 const profile = flags.includes('--profile');
+const continuous = flags.includes('--continuous');
 const layers = flags.includes('--layers');
+const artwork = flags.includes('--artwork');
 const tileHeight = flags.includes('--tile-height=455') ? 455 : 540;
 if (
   !output ||
   (layers && !beam) ||
+  (continuous && (!unlimited || inspectLive)) ||
   ((beam || inspectLive || profile) && (!unlimited || solo)) ||
   (flags.includes('--beam=2') && flags.includes('--beam=1')) ||
   (solo && tileHeight !== 540) ||
@@ -35,11 +38,13 @@ if (
         '--live',
         '--profile',
         '--layers',
+        '--artwork',
+        '--continuous',
       ].includes(flag),
   )
 )
   throw Error(
-    'Use <reference directory> or --current, then <manifest> <media> <output>. Only --current accepts --solo, --unlimited, --tile-height=455, --beam=1 or --beam=2, --live, --layers and --profile.',
+    'Use <reference directory> or --current, then <manifest> <media> <output>. Only --current accepts --solo, --unlimited, --tile-height=455, --beam=1 or --beam=2, --live, --layers, --artwork, --continuous and --profile.',
   );
 const read = (p) => JSON.parse(readFileSync(p, 'utf8').replace(/^\uFEFF/, ''));
 const pin = current
@@ -94,8 +99,10 @@ const environment = {
   backgroundDigest: read(media).background.sha256,
   pausedMs: 212000,
   beam,
+  continuous,
   inspectLive,
   layers,
+  artwork,
   observation: 'Full-canvas clear before drawing, silent linked preview',
 };
 mkdirSync(output);
@@ -108,11 +115,13 @@ const result = await gridMetrics(
     solo,
     tileHeight,
     beam,
+    continuous,
     inspectLive,
     layers,
+    artwork,
     plays,
     background,
-    targets: [212000, 226959, 230662, 239950],
+    targets: continuous ? [211100] : [212000, 226959, 230662, 239950],
     async setup(page, index) {
       await page.evaluate(code + ';globalThis.parseFixture=fixtureLoader.parseSkin;');
       await page.evaluate(
@@ -238,7 +247,9 @@ if (unlimited) {
   for (const scene of solo ? ['solo'] : ['solo', 'grid'])
     for (const time of environment.targets) {
       const values = (key) =>
-        result.samples[scene + '-' + time + '-' + key].toSorted((a, b) => a - b)[1].toFixed(2);
+        result.samples[scene + '-' + time + '-' + key]
+          .toSorted((a, b) => a - b)
+          [continuous ? 0 : 1].toFixed(2);
       console.log(
         scene,
         time,
