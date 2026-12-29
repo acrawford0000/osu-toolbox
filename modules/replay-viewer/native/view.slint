@@ -843,12 +843,6 @@ component InspectorBody inherits VerticalLayout {
         }
         if Player.standard: HitSource {}
     }
-    HorizontalLayout {
-        alignment: start; spacing: 6px;
-        Action { label: "Restart"; size: small; clicked => { Player.seek(0); } }
-        Action { label: "−1 s"; size: small; clicked => { Player.skip(-1000); } }
-        Action { label: "+1 s"; size: small; clicked => { Player.skip(1000); } }
-    }
     Action {
         label: "Clear loop"; enabled: Player.looping || Player.loop-start > 0 || Player.loop-end > 0;
         clicked => { Player.looping = false; Player.loop-start = 0; Player.loop-end = 0; }
