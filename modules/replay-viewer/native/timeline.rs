@@ -198,6 +198,29 @@ pub fn publish(ui: &Toolbox, data: &TimelineData) {
     let issues = data.issues.clone();
     let steps = data.steps.clone();
     state.set_recorded(!steps.is_empty());
+    // Use the most recent estimated event, or the first one before playback
+    // reaches it. Binary search keeps inspection independent of replay length.
+    let events = issues.clone();
+    let missed = misses.clone();
+    state.on_inspect(move |time, _revision, field| {
+        let index = events.partition_point(|&t| t <= time).saturating_sub(1);
+        let Some(&at) = events.get(index) else {
+            return -1.;
+        };
+        match field {
+            0 => at,
+            1 => {
+                if missed.binary_search_by(|t| t.total_cmp(&at)).is_ok() {
+                    1.
+                } else {
+                    0.
+                }
+            }
+            2 => (index + 1) as f32,
+            _ => events.len() as f32,
+        }
+    });
+    state.set_revision(state.get_revision().wrapping_add(1));
     state.on_issue(move |time, next| adjacent(&issues, time, next));
     state.on_frame_step(move |time, next| {
         if next {

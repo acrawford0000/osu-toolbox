@@ -372,9 +372,9 @@ async function playback({ plays, targets, count, session, background, unlimited 
   };
 }
 
-export async function viewerBrowser(environment) {
+export async function viewerBrowser(environment, toolbox = false) {
   const built = await build({
-    root: resolve('apps/desktop/replay-viewer'),
+    root: resolve(toolbox ? 'apps/desktop/toolbox' : 'apps/desktop/replay-viewer'),
     logLevel: 'error',
     build: { write: false },
   });

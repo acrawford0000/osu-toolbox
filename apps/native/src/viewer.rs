@@ -84,6 +84,8 @@ impl Details {
 }
 #[derive(Default)]
 struct Art {
+    artist: String,
+    saved_play: Option<Box<(Details, Frames)>>,
     auto_frames: Vec<(f64, f32, f32, u32)>,
     background: Option<Buffer>,
     skins: Vec<skin::Skin>,
@@ -193,6 +195,7 @@ pub(crate) fn device(
 struct RenderSettings {
     cursor: f32,
     trails: bool,
+    flying_notes: bool,
     mania: i32,
     quality: f32,
 }
@@ -270,6 +273,7 @@ impl Batch {
             }
             let (w, h) = cfg.size(i);
             self.views[i].set_options(cfg.cursor, cfg.trails, cfg.mania);
+            self.views[i].set_flying_notes(cfg.flying_notes);
             self.views[i].set_stable_field(s.stable_field(i));
             let texture = self.views[i].encode(
                 &mut encoder,
@@ -427,6 +431,7 @@ impl Session {
             }
         }
         let [first, b, c, d] = inputs;
+        self.art.saved_play = None;
         self.frames = first;
         self.art.players = players;
         self.others = Some([b, c, d]);
@@ -457,6 +462,23 @@ fn pick(ext: &str, limit: usize) -> Result<Vec<u8>, &'static str> {
 }
 fn open(session: &mut Option<Session>, action: &str) -> Result<(String, f32), &'static str> {
     match action {
+        "toggle-auto" => {
+            let s = session.as_mut().ok_or("Open a recording first.")?;
+            if s.others.is_some() || s.renderer.mode() != 0 {
+                return Err("Auto preview requires a single standard replay.");
+            }
+            if let Some(saved) = s.art.saved_play.take() {
+                (s.art.players[0], s.frames) = *saved;
+            } else if !s.frames.is_empty() {
+                s.art.saved_play = Some(Box::new((
+                    std::mem::take(&mut s.art.players[0]),
+                    std::mem::take(&mut s.frames),
+                )));
+            } else {
+                return Err("Open a recording first.");
+            }
+            s.art.mix = None;
+        }
         "sample" => {
             *session = Some(Session {
                 art: Art::default(),
@@ -476,10 +498,14 @@ fn open(session: &mut Option<Session>, action: &str) -> Result<(String, f32), &'
             let bytes = osu_media::read_file(&path, 8 << 20).map_err(|_| "Unreadable beatmap.")?;
             let map = osu_replay::beatmap(&bytes).map_err(|_| "Cannot decode this beatmap.")?;
             let title = format!("{} [{}]", map.title, map.version);
+            let artist = map.artist.clone();
             let renderer =
                 ReplayRenderer::new(map).ok_or("This preview requires a valid difficulty.")?;
             *session = Some(Session {
-                art: artwork(&path, &bytes),
+                art: Art {
+                    artist,
+                    ..artwork(&path, &bytes)
+                },
                 renderer,
                 hash: format!("{:x}", md5::compute(bytes)),
                 frames: vec![],
@@ -602,6 +628,7 @@ fn open_recording(
         Details::default(),
         Details::default(),
     ];
+    s.art.saved_play = None;
     s.frames = r.frames;
     s.others = None;
     s.offsets = [0; 4];
@@ -664,7 +691,10 @@ fn load_fixture(
     let chart = osu_replay::beatmap(&bytes).map_err(|_| "Invalid beatmap")?;
     let title = format!("{} [{}]", chart.title, chart.version);
     let mut s = Session {
-        art: artwork(&map, &bytes),
+        art: Art {
+            artist: chart.artist.clone(),
+            ..artwork(&map, &bytes)
+        },
         renderer: ReplayRenderer::new(chart).ok_or("Unsupported replay chart")?,
         title,
         hash: format!("{:x}", md5::compute(bytes)),
@@ -672,8 +702,18 @@ fn load_fixture(
         offsets: [0; 4],
         others: Some(Default::default()),
     };
+    // The ordinary three-path trace is a roster. UI comparisons opt in
+    // explicitly to a single recording, skin and matching background.
+    let single =
+        matches!(plays.len(), 2 | 3) && std::env::args_os().any(|a| a == "--snapshot-single");
+    let background_path = if single { plays.get(2) } else { plays.get(7) };
+    let plays = if single { &plays[..2] } else { plays };
     if let [one, snapshot] = plays {
         s.assign([Some(one), None, None, None], [0; 4])?;
+        if single {
+            s.others = None;
+            s.art.players[0].label = "Local".into();
+        }
         let skin = skin::snapshot(snapshot)?;
         eprintln!(
             "Mode skin sprites={} rejected={} mania layouts={}",
@@ -708,8 +748,8 @@ fn load_fixture(
             s.art.skins.push(skin);
         }
     }
-    if plays.len() >= 8 {
-        let image = background::selected(&plays[7]).ok_or("Could not decode background")?;
+    if let Some(path) = background_path {
+        let image = background::selected(path).ok_or("Could not decode background")?;
         s.art.background = Some(Buffer::clone_from_slice(
             image.as_raw(),
             image.width(),
@@ -947,7 +987,10 @@ fn open_link(
 }
 
 fn keeps_position(action: &str) -> bool {
-    matches!(action, "skin" | "audio" | "lazer-list" | "lazer-apply") || action.starts_with("hits-")
+    matches!(
+        action,
+        "toggle-auto" | "skin" | "audio" | "lazer-list" | "lazer-apply"
+    ) || action.starts_with("hits-")
 }
 
 pub(crate) fn connect(
@@ -1014,6 +1057,7 @@ pub(crate) fn connect(
                 Request::Draw(epoch, t, grid, cfg) => {
                     let Some(s) = session.as_mut() else { continue };
                     s.renderer.set_options(cfg.cursor, cfg.trails, cfg.mania);
+                    s.renderer.set_flying_notes(cfg.flying_notes);
                     let mut buffers = Vec::new();
                     for i in 0..if grid { 5 } else { 1 } {
                         let (w, h) = cfg.size(i);
@@ -1253,6 +1297,7 @@ pub(crate) fn connect(
         let cfg = RenderSettings {
             cursor: options.get_cursor_size(),
             trails: options.get_trails(),
+            flying_notes: options.get_flying_notes(),
             mania: options.get_mania_speed(),
             quality: options.get_quality(),
         };
@@ -1452,7 +1497,7 @@ pub(crate) fn connect(
                                         .art
                                         .skins
                                         .get(i)
-                                        .map_or("", |skin| skin.name.as_str())
+                                        .map_or("", |skin| skin.name.trim())
                                         .into(),
                                     mods: slint::ModelRc::new(slint::VecModel::from(mods)),
                                     ..Default::default()
@@ -1475,16 +1520,40 @@ pub(crate) fn connect(
                             p.set_score(first.score.clone().into());
                             p.set_combo(first.combo.clone().into());
                             p.set_lazer(first.lazer);
+                            p.set_artist(session.art.artist.clone().into());
+                            p.set_music_loaded(session.art.song.is_some());
+                            p.set_mod_label(if first.mods.is_empty() {
+                                "NM".into()
+                            } else {
+                                first.mods.join("").into()
+                            });
                             ui.global::<ViewerOptions>()
                                 .set_mode(i32::from(session.renderer.mode()));
                             p.set_standard(session.renderer.mode() == 0);
+                            p.set_automatic(session.frames.is_empty());
+                            p.set_can_return(session.art.saved_play.is_some());
 
                             let compare = session.others.is_some();
+                            let first_comparison = compare && !p.get_compare();
                             p.set_compare(compare);
+                            p.set_next_track(
+                                (1..=3)
+                                    .find(|i| session.input(i + 1).is_empty())
+                                    .unwrap_or(1) as i32,
+                            );
+                            if first_comparison && !trace.active() {
+                                p.set_linked(true);
+                            }
                             if !session.art.keep_position {
+                                p.set_looping(false);
                                 p.set_loop_start(0.);
                                 p.set_loop_end(0.);
                                 p.set_linked(compare && !trace.active());
+                            } else if p.get_loop_start() >= duration || p.get_loop_end() > duration
+                            {
+                                p.set_looping(false);
+                                p.set_loop_start(0.);
+                                p.set_loop_end(0.);
                             }
                             if selected_chart.as_ref() != Some(&session.hash) {
                                 bookmarks.select(&ui, &session.hash, session.renderer.mode());
@@ -1504,7 +1573,7 @@ pub(crate) fn connect(
                                 .art
                                 .skins
                                 .first()
-                                .map_or("Default", |skin| skin.name.as_str());
+                                .map_or("Default", |skin| skin.name.trim());
                             p.set_focused_title(
                                 format!("{} · {label}", session.renderer.title()).into(),
                             );

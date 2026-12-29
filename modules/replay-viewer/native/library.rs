@@ -44,6 +44,10 @@ impl Selection {
                 if !(1..=3).contains(&slot) || r.hash != s.hash || r.mode != s.renderer.mode() {
                     return Err("Choose a replay of the same difficulty and game mode.");
                 }
+                if let Some(saved) = s.art.saved_play.take() {
+                    (s.art.players[0], s.frames) = *saved;
+                    s.art.mix = None;
+                }
                 let details = super::Details::new(&mut r, &s.renderer);
                 s.others.get_or_insert_with(Default::default)[slot - 1] = r.frames;
                 s.art.players[slot] = details;
@@ -74,6 +78,7 @@ fn chart(media: maps::Media, hash: &str) -> Result<Session> {
     }
     let map = osu_replay::beatmap(&media.chart).map_err(|_| "Cannot decode this difficulty.")?;
     let title = format!("{} [{}]", map.title, map.version);
+    let artist = map.artist.clone();
     let renderer = ReplayRenderer::new(map).ok_or("Cannot play this difficulty.")?;
     let background = media
         .background
@@ -88,6 +93,7 @@ fn chart(media: maps::Media, hash: &str) -> Result<Session> {
         others: None,
         offsets: [0; 4],
         art: Art {
+            artist,
             background,
             song: media
                 .audio

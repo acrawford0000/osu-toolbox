@@ -65,6 +65,12 @@ User approved the released Toolbox layout for Toolbox and standalone and waived 
 - Validate ordered recordings, Auto, skins and linked clocks. Check cancellation, restart and failure recovery.
 - [Workflow evidence](../slint-workflows.md) and [integration status, revisions and reviews](../slint-port.md). Native parity is pending.
 
+### Native comparison workflow
+
+Use private, hash-checked inputs and new output directories outside version control. Run the Tauri frontend with local command fixtures via `node tooling/viewer-ui.mjs <manifest> <media> <replay-probe> <reference-dir>` after building the frontend. Run the Slint desktop build with `pwsh -File tooling/viewer-ui.ps1 -Manifest <manifest> -Media <media> -Binary <toolbox-slint> -Output <native-dir>`. Optional `-Modes <cases>` adds the Taiko options check. Then use `node tooling/viewer-ui-report.mjs <reference-dir> <native-dir> <comparison.html>`. The report embeds the private screenshots. Keep it local.
+
+Both hosts use the same three Mayday recordings and decoded skins at 212 seconds, in light and dark layouts. This comparison covers display and layout, excluding audio playback, archive import and frame pacing. The native workflow separately exercises installed library playback, loop reset and reversible Auto.
+
 ### Compiled evidence
 
 - Run hosts15, ff44def, Toolbox and standalone, WGPU and software. The callback checks passed with temporary data. Density width, midpoint seek, mute and paused resize from 1122 × 631 to 561 × 316 and back to 1122 wide.

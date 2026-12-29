@@ -7,6 +7,8 @@ export global TimelineState {
     in-out property <int> misses;
     in-out property <int> breaks;
     in-out property <bool> recorded;
+    in-out property <int> revision;
+    pure callback inspect(float, int, int) -> float;
     callback frame-step(float, bool) -> float;
     callback issue(float, bool) -> float;
     callback adjacent(float, bool, bool) -> float;
@@ -24,26 +26,49 @@ component InputLane inherits Rectangle {
         source: TimelineState.inputs;
         image-fit: fill;
         image-rendering: pixelated;
-        colorize: Palette.accent;
+        colorize: #ffd367;
         source-clip-x: floor((root.position / 4000 - root.strip) * 512);
         source-clip-y: root.strip * 4 + root.lane;
         source-clip-width: 512;
         source-clip-height: 1;
     }
-    Rectangle { width: 1px; x: parent.width / 2; background: Palette.text; }
+    Rectangle { width: 2px; x: parent.width / 2; background: Palette.accent; }
 }
 
-export component Timeline inherits Rectangle {
+export component Timeline inherits FocusScope {
+    accessible-role: slider;
+    accessible-label: "Replay position";
+    accessible-orientation: horizontal;
+    accessible-value: root.time;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: root.duration;
+    accessible-value-step: 1000;
+    accessible-action-increment => { root.seek(min(root.duration, root.time + 1000)); }
+    accessible-action-decrement => { root.seek(max(0, root.time - 1000)); }
+    accessible-action-set-value(v) => { if v.is-float() { root.seek(clamp(v.to-float(), 0, root.duration)); } }
+    key-pressed(e) => {
+        if e.text == Key.Home || e.text == Key.End {
+            root.seek(e.text == Key.Home ? 0 : root.duration);
+            return accept;
+        }
+        if !e.modifiers.alt && (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
+            let delta = e.modifiers.shift ? 5000 : 1000;
+            root.seek(clamp(root.time + (e.text == Key.LeftArrow ? -delta : delta), 0, root.duration));
+            return accept;
+        }
+        return reject;
+    }
     in property <float> position;
     in property <float> duration;
-    in property <bool> lazer;
     callback seek(float);
     private property <float> time: clamp(root.position, 0, max(root.duration, 0));
-    height: 88px;
+    height: 68px;
     VerticalLayout {
         spacing: 6px;
         chart := Rectangle {
             height: 44px;
+            private property <float> selected: TimelineState.inspect(root.time, TimelineState.revision, 0);
+            private property <bool> miss: TimelineState.inspect(root.time, TimelineState.revision, 1) > 0;
             private property <length> progress: self.width * root.time / max(1, root.duration);
             Image {
                 width: 100%; height: 100%;
@@ -51,7 +76,7 @@ export component Timeline inherits Rectangle {
                 image-fit: fill; colorize: Palette.muted; opacity: 0.6;
             }
             Rectangle {
-                width: chart.progress; clip: true;
+                x: 0px; width: chart.progress; clip: true;
                 Image {
                     x: 0px; width: chart.width; height: 100%;
                     source: TimelineState.density;
@@ -67,11 +92,20 @@ export component Timeline inherits Rectangle {
                 width: 2px; x: clamp(chart.progress - 1px, 0px, max(0px, parent.width - 2px));
                 background: Palette.text;
             }
+            if chart.selected >= 0: Rectangle {
+                x: clamp(chart.width * chart.selected / max(1, root.duration) - 9px, 0px, max(0px, chart.width - 18px));
+                y: parent.height - 14px;
+                width: 18px; height: 18px; border-radius: 9px;
+                background: chart.miss ? #ff8996 : #f6bb51;
+                Text { text: chart.miss ? "×" : "!"; color: #17171c; horizontal-alignment: center; vertical-alignment: center; }
+            }
+            if root.has-focus: Rectangle { border-width: 2px; border-color: Palette.accent; border-radius: 4px; }
             TouchArea {
                 enabled: root.duration > 0;
                 mouse-cursor: pointer;
                 pointer-event(e) => {
                     if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                        root.focus();
                         root.seek(clamp(self.mouse-x / max(1px, self.width), 0, 1) * root.duration);
                     }
                 }
@@ -81,16 +115,36 @@ export component Timeline inherits Rectangle {
             }
         }
         HorizontalLayout {
-            spacing: 6px;
-            if TimelineState.inputs.width > 0: VerticalLayout {
-                spacing: 4px;
-                for channel in 2: HorizontalLayout {
-                    spacing: 4px;
-                    Copy { width: root.lazer ? 34px : 20px; font-size: 12px; text: root.lazer ? (channel == 0 ? "Left" : "Right") : "K" + (channel + 1); }
-                    InputLane { lane: channel + (root.lazer ? 2 : 0); position: root.time; horizontal-stretch: 1; }
-                }
+            for tick[i] in 7: Copy {
+                horizontal-stretch: 1;
+                font-size: 11px; color: Palette.muted;
+                horizontal-alignment: i == 0 ? left : i == 6 ? right : center;
+                private property <int> secs: floor(i * root.duration / 6000);
+                text: (self.secs < 600 ? "0" : "") + floor(self.secs / 60) + ":" + (mod(self.secs,60) < 10 ? "0" : "") + mod(self.secs,60);
             }
-            for kind in 2: HorizontalLayout {
+        }
+    }
+}
+
+export component RecordedInputs inherits VerticalLayout {
+    in property <float> position;
+    in property <bool> lazer;
+    spacing: 5px;
+    if TimelineState.inputs.width > 0: VerticalLayout {
+        spacing: 4px;
+        for channel in 2: HorizontalLayout {
+            spacing: 4px;
+            Copy { width: 64px; font-size: 12px; text: root.lazer ? (channel == 0 ? "Left" : "Right") : "K" + (channel + 1); }
+            InputLane { lane: channel + (root.lazer ? 2 : 0); position: root.position; horizontal-stretch: 1; }
+        }
+    }
+}
+
+export component EventNavigation inherits HorizontalLayout {
+    in property <float> time;
+    callback seek(float);
+    spacing: 6px;
+    for kind in 2: HorizontalLayout {
                 spacing: 3px;
                 Action {
                     label: "‹"; accessible-label: kind == 0 ? "Previous miss" : "Previous break";
@@ -109,6 +163,4 @@ export component Timeline inherits Rectangle {
                     clicked => { root.seek(TimelineState.adjacent(root.time, kind == 0, true)); }
                 }
             }
-        }
-    }
 }

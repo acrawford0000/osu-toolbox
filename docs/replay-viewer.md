@@ -1,5 +1,15 @@
 # Replay Viewer
 
+## Slint playback
+
+In the native viewer, open **Library** to find a replay or **Files** for a beatmap and local recordings. **Change skins** opens installed skins. For a single osu!standard replay, **Watch Auto** switches to the automatic play at the current time. Press **V** to switch back. If the two plays end at different times the position stops at the end of the shorter play.
+
+Use **Compare** to choose a matching recording for another track. The first added track opens the grid. Adding a track during Auto preview restores your original recording for comparison. Use **Show grid** or **Hide grid** without discarding the tracks.
+
+Select **Set A** and **Set B** or press **[** and **]** to mark the interval. Press **L** to start or stop looping. On narrower screens scroll below the timeline for the event inspector and input history. **F11** enters or leaves fullscreen. **Escape** closes viewer options or leaves fullscreen.
+
+For osu!taiko, **Viewer options → Display → Flying notes** remembers whether successful hits fly upward in renderers that support this effect. It starts enabled. It does not change judgements, input timing or misses.
+
 ## Toolbox copies
 
 Open **Search replays → More filters → Collection** and select a saved version under **Toolbox copies**. Use the list-plus button beside Collection to create an empty copy. Choose **Add to copy** on a recording or Auto result to append the exact revision, including a repeat, or start a copy with that difficulty.

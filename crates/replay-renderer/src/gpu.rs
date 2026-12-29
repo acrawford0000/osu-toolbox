@@ -1393,6 +1393,11 @@ impl GpuRenderer {
         self.batch.options = RenderOptions::new(cursor_size, trails, mania_speed);
     }
 
+    /// Set after options to suppress only successful taiko note flights.
+    pub fn set_flying_notes(&mut self, enabled: bool) {
+        self.batch.options.flying_notes = enabled;
+    }
+
     /// Apply the same standard playfield origin as the raster renderer.
     pub fn set_stable_field(&mut self, stable: bool) {
         self.batch.options.stable_field = stable;

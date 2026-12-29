@@ -249,13 +249,12 @@ export component Toolbox inherits Window {
             }
             reject
         }
-        visible: !Player.matched-surface && !root.settings-open && root.route == "replay-viewer" && root.viewer-section == "viewer";
+        visible: !Player.matched-surface && !root.settings-open && root.route == "replay-viewer" && (root.viewer-section == "viewer" || root.viewer-section == "options");
         x: Player.immersive ? 0px : editor.x; y: Player.immersive ? 0px : editor.y;
         width: Player.immersive ? root.width : editor.width; height: Player.immersive ? root.height : editor.height;
-        viewer := Viewer { width: 100%; height: 100%; }
+        viewer := Viewer { width: 100%; height: 100%; options => { root.viewer-section = "options"; } }
     }
     if root.route == "replay-viewer" && !root.settings-open && root.viewer-section == "compare": Roster { enabled: !Player.loading; x: editor.x; y: editor.y; width: editor.width; height: editor.height; }
-    if root.route == "replay-viewer" && !root.settings-open && root.viewer-section == "options": Options { x: editor.x; y: editor.y; width: editor.width; height: editor.height; }
     if root.route == "skin-studio" && !root.settings-open && root.viewer-section == "studio": Studio { artwork: SkinStudioState.preview; reference: SkinStudioState.comparison; asset-name: SkinStudioState.selected; x: editor.x; y: editor.y; width: editor.width; height: editor.height; }
     ChartView {
         visible: !root.settings-open && root.route == "chart";
@@ -323,6 +322,20 @@ export component Toolbox inherits Window {
             settings-open: root.settings-open;
             viewer-section: root.viewer-section;
             navigate(key) => { root.navigate(key); }
+        }
+    }
+    if root.route == "replay-viewer" && !root.settings-open && root.viewer-section == "options": Rectangle {
+        background: #120e1e80;
+        TouchArea { clicked => { root.viewer-section = "viewer"; } }
+        FocusScope {
+            width: min(480px, parent.width - 32px);
+            height: min(820px, parent.height - 48px);
+            key-pressed(e) => {
+                if e.text == Key.Escape { root.viewer-section = "viewer"; return accept; }
+                return reject;
+            }
+            TouchArea {}
+            Options { width: 100%; height: 100%; back => { root.viewer-section = "viewer"; } }
         }
     }
     if Draft.confirm: Rectangle {

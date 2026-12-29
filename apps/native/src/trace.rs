@@ -142,6 +142,11 @@ impl Trace {
         let grid = layout == "grid";
         let with_audio = recordings.len() == 9;
         let capture = std::env::args_os().any(|a| a == "--snapshot-seek");
+        if std::env::args_os().any(|a| a == "--snapshot-single")
+            && (!capture || grid || !matches!(recordings.len(), 2 | 3))
+        {
+            return Err("Single capture needs solo, replay, skin and optional background".into());
+        }
         // Explicit UI evidence only. Normal benchmark runs never read pixels back.
         let mut snapshot_metrics = std::env::args_os().any(|a| a == "--snapshot-performance");
         let metrics_captured = Rc::new(Cell::new(!snapshot_metrics));
@@ -163,6 +168,9 @@ impl Trace {
         let raster_still = self.raster_still;
         let published = self.published.clone();
         let interactive = self.interactive;
+        // Keep the normal app chrome at the requested --capture --size
+        // for UI comparisons. Performance probes still own their surface.
+        let workspace = capture && std::env::args_os().any(|a| a == "--capture");
         if std::env::args_os().any(|a| a == "--match-surfaces") {
             if with_audio || interactive {
                 return Err("Matched surfaces require a muted, automated run without media".into());
@@ -172,11 +180,13 @@ impl Trace {
             ui.window()
                 .set_size(slint::PhysicalSize::new(width, height));
             ui.window().set_position(slint::PhysicalPosition::new(0, 0));
-        } else {
+        } else if !workspace {
             ui.window().set_size(slint::PhysicalSize::new(1150, 733));
         }
-        ui.global::<Player>().set_immersive(true);
-        ui.global::<crate::bindings::ThemeState>().set_choice(2);
+        ui.global::<Player>().set_immersive(!workspace);
+        let dark = workspace && !std::env::args_os().any(|a| a == "--light");
+        ui.global::<crate::bindings::ThemeState>()
+            .set_choice(if dark { 1 } else { 2 });
         let audio = self.audio.clone();
         ui.global::<Player>()
             .set_muted(!std::env::args_os().any(|a| a == "--audible"));
@@ -363,6 +373,10 @@ impl Trace {
                             .tempdir()?
                             .keep();
                         crate::smoke::capture(&ui, &dir, "main")?;
+                        if workspace && !grid {
+                            ui.set_viewer_section("options".into());
+                            crate::smoke::capture(&ui, &dir, "options")?;
+                        }
                         if grid {
                             let linked = grid_window
                                 .borrow()

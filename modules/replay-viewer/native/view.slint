@@ -4,7 +4,7 @@ import { MetricsOverlay } from "../../../packages/ui/native/metrics.slint";
 import { MediaRow } from "../../../packages/ui/native/media-row.slint";
 import { ComboBox, ScrollView, ListView } from "std-widgets.slint";
 import { Bookmarks, BookmarkEditor } from "bookmarks.slint";
-import { Timeline, TimelineState } from "timeline.slint";
+import { Timeline, TimelineState, RecordedInputs, EventNavigation } from "timeline.slint";
 import { ViewerOptions } from "options.slint";
 import { ReplayHud, PlayReadout } from "hud.slint";
 import { Slider } from "../../../packages/ui/native/adjustments.slint";
@@ -56,7 +56,14 @@ export global Player {
     in-out property <PlayReadout> stats-d;
     in-out property <string> combo;
     in-out property <bool> standard;
+    in-out property <string> artist;
+    in-out property <bool> music-loaded;
+    in-out property <bool> automatic;
+    in-out property <bool> can-return;
+    in-out property <int> next-track: 1;
+    out property <bool> can-toggle-auto: duration > 0 && standard && !compare && (!automatic || can-return);
     in-out property <string> ruleset;
+    in-out property <string> mod-label: "NM";
     in-out property <int> inputs: -1;
     in-out property <int> inputs-b: -1;
     in-out property <int> inputs-c: -1;
@@ -118,6 +125,27 @@ export global Player {
         seek(TimelineState.frame-step(time, next));
     }
 
+    out property <bool> loop-ready: loop-end > loop-start && loop-end <= duration;
+    public function mark-start() {
+        if time >= duration { return; }
+        looping = false;
+        loop-start = time;
+        if loop-end <= time { loop-end = 0; }
+    }
+    public function mark-end() {
+        if time <= loop-start { return; }
+        looping = false;
+        loop-end = time;
+    }
+    public function toggle-loop() {
+        if !loop-ready { return; }
+        looping = !looping;
+        if looping { seek(loop-start); }
+    }
+    public function toggle-mute() {
+        if ViewerOptions.master == 0 { ViewerOptions.master = 0.7; muted = false; }
+        else { muted = !muted; }
+    }
     public function toggle() {
         if !playing && time >= duration { seek(0); }
         playing = !playing;
@@ -167,6 +195,10 @@ component PlaybackKeys inherits FocusScope {
             return accept;
         }
         if root.remote { return reject; }
+        if (e.text == "v" || e.text == "V") && Player.can-toggle-auto {
+            if !e.repeat { Player.open("toggle-auto"); }
+            return accept;
+        }
         if (e.text == "," || e.text == ".") && TimelineState.recorded {
             Player.step-frame(e.text == ".");
             return accept;
@@ -183,19 +215,12 @@ component PlaybackKeys inherits FocusScope {
             Player.seek(TimelineState.issue(Player.time, !e.modifiers.shift));
             return accept;
         }
-        if e.text == "[" {
-            Player.loop-start = Player.time >= Player.duration ? 0 : Player.time;
-            if Player.loop-end <= Player.loop-start { Player.loop-end = 0; }
-            return accept;
-        }
-        if e.text == "]" && Player.time > Player.loop-start {
-            Player.loop-end = Player.time;
-            Player.looping = true;
-            Player.seek(Player.loop-start);
-            return accept;
-        }
-        if e.text == "l" || e.text == "L" {
-            if !e.repeat { Player.looping = !Player.looping; }
+        if e.text == "[" || e.text == "]" || e.text == "l" || e.text == "L" {
+            if !e.repeat {
+                if e.text == "[" { Player.mark-start(); }
+                else if e.text == "]" { Player.mark-end(); }
+                else { Player.toggle-loop(); }
+            }
             return accept;
         }
         if e.text == "-" || e.text == "+" || e.text == "=" {
@@ -234,7 +259,7 @@ component TransportAction inherits Action {
     height: 36px;
     border-radius: 10px;
     border-width: self.focused ? 2px : 0px;
-    background: self.primary ? Palette.accent : self.focused ? Palette.hover : transparent;
+    variant: self.primary ? primary : ghost;
 
     HorizontalLayout {
         alignment: center; spacing: 6px;
@@ -350,7 +375,12 @@ component FocusedPlayer inherits Rectangle {
     background: Palette.bg;
     private property <length> field-width: min(self.width - 28px, (self.height - 102px) * 16 / 9);
     private property <length> field-height: round(self.field-width / 1px * 9 / 16) * 1px;
-    Heading { x: 14px; y: 0px; height: 42px; width: parent.width - 28px; text: Player.focused-title; font-size: 14px; vertical-alignment: center; }
+    Heading { x: 14px; y: 0px; height: 42px; width: parent.width - 164px; text: Player.focused-title; font-size: 14px; vertical-alignment: center; }
+    Action {
+        width: 128px; x: parent.width - self.width - 14px; y: 5px;
+        label: "Exit fullscreen"; size: small;
+        clicked => { Player.fullscreen(false); root.resume-focus(); }
+    }
     Rectangle {
         x: (parent.width - self.width) / 2; y: 43px + (parent.height - 102px - self.height) / 2;
         // Keep live textures under square scissor clips. Rounded clips cache
@@ -401,10 +431,9 @@ component FocusedPlayer inherits Rectangle {
         }
         TransportAction {
             width: 28px;
-            accessible-label: Player.muted ? "Unmute" : "Mute";
-            glyph: "M2 9h4l5-4v14l-5-4H2z" + (ViewerOptions.master == 0 ? ""
-                : Player.muted ? "M15 9l6 6m0-6l-6 6" : "M15 8q4 4 0 8M18 5q7 7 0 14");
-            clicked => { Player.muted = !Player.muted; root.resume-focus(); }
+            accessible-label: Player.muted || ViewerOptions.master == 0 ? "Unmute" : "Mute";
+            glyph: "M2 9h4l5-4v14l-5-4H2z" + (Player.muted || ViewerOptions.master == 0 ? "M15 9l6 6m0-6l-6 6" : "M15 8q4 4 0 8M18 5q7 7 0 14");
+            clicked => { Player.toggle-mute(); root.resume-focus(); }
         }
         if root.width >= 500px: Rectangle {
             width: root.width >= 820px ? max(92px, root.width * 0.22 - 108px) : 92px;
@@ -533,6 +562,9 @@ component LibraryPicker inherits FocusScope {
                 text: "Choose the same difficulty and mode."; vertical-alignment: center;
             }
         }
+        if root.replay-picker && Player.library-slot > 0 && Player.can-return: Note {
+            text: "Adding a track returns to your original replay for comparison.";
+        }
         if Player.library-kind == 2 && Player.ready: HorizontalLayout {
             alignment: start;
             Action {
@@ -622,165 +654,361 @@ component InstalledPicker inherits ScrollView {
     }
 }
 
+component LoopControls inherits HorizontalLayout {
+    spacing: 4px;
+    Action {
+        label: Player.loop-start > 0 ? "A " + Player.clock-text(Player.loop-start, false) : "Set A";
+        accessible-label: "Set loop start"; variant: ghost; size: small;
+        enabled: Player.ready && Player.time < Player.duration;
+        clicked => { Player.mark-start(); }
+    }
+    Action {
+        label: Player.loop-end > 0 ? "B " + Player.clock-text(Player.loop-end, false) : "Set B";
+        accessible-label: "Set loop end"; variant: ghost; size: small;
+        enabled: Player.ready && Player.time > Player.loop-start;
+        clicked => { Player.mark-end(); }
+    }
+    Action {
+        label: Player.looping ? "Loop on" : "Loop off"; primary: Player.looping; size: small;
+        enabled: Player.ready && Player.loop-ready;
+        clicked => { Player.toggle-loop(); }
+    }
+}
+
+component VolumeControls inherits HorizontalLayout {
+    callback done();
+    spacing: 5px;
+    TransportAction {
+        width: 32px;
+        accessible-label: Player.muted || ViewerOptions.master == 0 ? "Unmute" : "Mute";
+        glyph: "M2 9h4l5-4v14l-5-4H2z" + (Player.muted || ViewerOptions.master == 0 ? "M15 9l6 6m0-6l-6 6" : "M15 8q4 4 0 8M18 5q7 7 0 14");
+        clicked => { Player.toggle-mute(); root.done(); }
+    }
+    Rectangle {
+        width: 70px;
+        Slider {
+            width: parent.width; accessible-label: "Volume";
+            value: Player.muted ? 0 : ViewerOptions.master * 100;
+            changed(v) => { ViewerOptions.master = v / 100; Player.muted = v == 0; }
+        }
+    }
+    TransportField {
+        width: 46px; volume: true; live: Player.muted ? "0" : "" + round(ViewerOptions.master * 100);
+        done => { root.done(); }
+    }
+    Copy { text: "%"; font-size: 12px; vertical-alignment: center; }
+}
+
+component SpeedPicker inherits ComboBox {
+    width: 92px;
+    accessible-label: "Playback speed";
+    model: ["0.25×", "0.50×", "0.75×", "1.00×", "1.25×", "1.50×", "1.75×", "2.00×"];
+    current-index: round(Player.speed * 4) - 1;
+    selected(_) => { Player.speed = (self.current-index + 1) / 4; }
+}
+
+component ReplayTransport inherits Panel {
+    callback done();
+    private property <bool> narrow: self.width < 640px;
+    private property <bool> stacked: self.width < 1020px;
+    private property <bool> folded;
+    height: (self.folded ? 144px : 190px) + (self.stacked ? 44px : 0px) + (self.narrow ? 44px : 0px);
+    VerticalLayout {
+        padding: root.narrow ? 12px : 16px; spacing: 7px;
+        HorizontalLayout {
+            spacing: 8px;
+            Heading { text: "Replay timeline"; font-size: 14px; vertical-alignment: center; }
+            Copy {
+                text: TimelineState.misses + (TimelineState.misses == 1 ? " estimated miss" : " estimated misses");
+                font-size: 12px; color: Palette.muted; vertical-alignment: center; horizontal-stretch: 1;
+            }
+            if !root.narrow: Copy {
+                text: "Object density · " + Player.clock-text(max(0, Player.duration - Player.time), true) + " remaining";
+                color: Palette.muted; font-size: 12px; vertical-alignment: center;
+            }
+            Action {
+                label: root.folded ? "⌄" : "⌃"; size: small; variant: ghost;
+                accessible-label: root.folded ? "Expand timeline" : "Collapse timeline";
+                clicked => { root.folded = !root.folded; }
+            }
+        }
+        if !root.folded: Timeline { position: Player.time; duration: Player.duration; seek(t) => { Player.seek(t); } }
+        if root.folded: Slider {
+            accessible-label: "Replay position"; enabled: Player.ready;
+            maximum: max(1, Player.duration); step: 10; large-step: 1000; value <=> Player.time;
+            changed(v) => { Player.seek(v); }
+        }
+        HorizontalLayout {
+            alignment: center; spacing: root.narrow ? 3px : 5px;
+            JumpAction { event: true; expanded: root.width >= 1120px; }
+            JumpAction {}
+            TransportAction {
+                width: root.narrow ? 36px : 82px;
+                primary: true; enabled: Player.ready;
+                accessible-label: Player.playing ? "Pause" : "Play";
+                caption: root.narrow ? "" : self.accessible-label;
+                glyph: Player.playing ? "M5 3h4v18H5zM15 3h4v18h-4z" : "M5 3L21 12L5 21z";
+                clicked => { Player.toggle(); root.done(); }
+            }
+            JumpAction { next: true; }
+            JumpAction { event: true; next: true; expanded: root.width >= 1120px; }
+            TransportField {
+                width: 83px; live: Player.clock-text(Player.time, true);
+                done => { root.done(); }
+            }
+            Copy { text: "/ " + Player.clock-text(Player.duration, false); font-size: 13px; vertical-alignment: center; }
+            if !root.stacked: Rectangle { width: 12px; }
+            if !root.stacked: LoopControls {}
+            if !root.stacked: SpeedPicker {}
+            if !root.stacked: VolumeControls { done => { root.done(); } }
+        }
+        if root.stacked: HorizontalLayout {
+            alignment: center; spacing: 8px;
+            LoopControls {}
+            SpeedPicker {}
+            if !root.narrow: VolumeControls { done => { root.done(); } }
+        }
+        if root.narrow: HorizontalLayout {
+            alignment: center;
+            VolumeControls { done => { root.done(); } }
+        }
+    }
+}
+
+component InspectorBody inherits VerticalLayout {
+    callback collapse();
+    private property <float> at: Player.ready ? TimelineState.inspect(Player.time, TimelineState.revision, 0) : -1;
+    private property <bool> missed: TimelineState.inspect(Player.time, TimelineState.revision, 1) > 0;
+    padding: 16px; spacing: 10px; alignment: start;
+    HorizontalLayout {
+        Heading { text: "Event inspector"; font-size: 14px; vertical-alignment: center; horizontal-stretch: 1; }
+        Action { label: "−"; accessible-label: "Hide inspector"; variant: ghost; size: small; clicked => { root.collapse(); } }
+    }
+    if root.at >= 0: VerticalLayout {
+        spacing: 5px;
+        HorizontalLayout {
+            Heading {
+                text: (root.missed ? "Miss" : "Break") + " · " + TimelineState.inspect(Player.time, TimelineState.revision, 2) + " of " + TimelineState.inspect(Player.time, TimelineState.revision, 3);
+                font-size: 22px; color: root.missed ? Palette.error : Palette.accent; horizontal-stretch: 1;
+            }
+            Copy { text: Player.clock-text(root.at, true); vertical-alignment: center; }
+        }
+        Note { text: "Estimated · " + round(abs(Player.time - root.at)) + (Player.time < root.at ? " ms ahead" : " ms ago"); }
+        HorizontalLayout {
+            spacing: 6px; alignment: start;
+            Action { label: "Jump to event"; size: small; variant: secondary; clicked => { Player.seek(root.at); } }
+            Action {
+                label: "Loop section"; size: small; variant: ghost;
+                clicked => {
+                    Player.loop-start = max(0, root.at - 2000);
+                    Player.loop-end = min(Player.duration, root.at + 2000);
+                    Player.looping = false; Player.toggle-loop();
+                }
+            }
+        }
+    }
+    if root.at < 0: Note { text: "No estimated misses or breaks on supported objects."; }
+    HorizontalLayout {
+        Heading { text: Player.automatic ? "Auto inputs" : "Recorded inputs"; font-size: 14px; horizontal-stretch: 1; }
+        Copy { text: Player.clock-text(Player.time, true); font-size: 12px; color: Palette.muted; }
+    }
+    if Player.standard && Player.inputs >= 0: HorizontalLayout {
+        spacing: 5px; alignment: start;
+        for key[i] in ["K1", "K2", "M1", "M2"]: Rectangle {
+            width: 42px; height: 30px; border-radius: 8px;
+            private property <bool> down: i == 0 ? mod(Player.inputs, 8) >= 4 : i == 1 ? mod(Player.inputs, 16) >= 8
+                : i == 2 ? mod(Player.inputs, 2) == 1 && mod(Player.inputs, 8) < 4 : mod(Player.inputs, 4) >= 2 && mod(Player.inputs, 16) < 8;
+            background: self.down ? Palette.accent : Palette.field;
+            Copy { text: key; color: parent.down ? Palette.onAccent : Palette.text; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if TimelineState.inputs.width > 0: HorizontalLayout {
+        Copy { text: "Inputs · 4s"; color: Palette.muted; font-size: 12px; horizontal-stretch: 1; }
+        Copy { text: Player.clock-text(Player.time, true); color: Palette.accent; font-size: 12px; }
+    }
+    RecordedInputs { position: Player.time; lazer: Player.lazer; }
+    HorizontalLayout {
+        Copy { text: Player.automatic ? "Auto" : Player.lazer ? "lazer" : "stable"; color: Palette.muted; horizontal-stretch: 1; }
+        Copy { text: Player.stats-a.ur; }
+    }
+    if !Player.automatic: Note { text: Player.score + " · " + Player.combo; }
+    EventNavigation { time: Player.time; seek(t) => { Player.seek(t); } }
+    Rectangle { height: 1px; background: Palette.border; }
+    if Player.compare: VerticalLayout {
+        spacing: 4px;
+        Heading { text: "Compare attempts"; font-size: 14px; }
+        for name[i] in [Player.label-a, Player.label-b, Player.label-c, Player.label-d]: Copy {
+            text: ["A", "B", "C", "D"][i] + "    " + name;
+        }
+        if Player.standard: HitSource {}
+    }
+    HorizontalLayout {
+        alignment: start; spacing: 6px;
+        Action { label: "Restart"; size: small; clicked => { Player.seek(0); } }
+        Action { label: "−1 s"; size: small; clicked => { Player.skip(-1000); } }
+        Action { label: "+1 s"; size: small; clicked => { Player.skip(1000); } }
+    }
+    Action {
+        label: "Clear loop"; enabled: Player.looping || Player.loop-start > 0 || Player.loop-end > 0;
+        clicked => { Player.looping = false; Player.loop-start = 0; Player.loop-end = 0; }
+    }
+    BookmarkEditor { ready: Player.ready; }
+    if Bookmarks.notice != "": Note { text: Bookmarks.notice; }
+    if Player.audio-status != "": Note { text: Player.audio-status; }
+    Note { text: "Space play · ← / → seek · , / . frames · B bookmark · M miss · E issue · [ / ] loop bounds · L loop · − / + speed"; }
+}
+component ViewerAction inherits Action {
+    in property <string> title;
+    in property <string> glyph;
+    in property <bool> compact;
+    accessible-label: root.title;
+    size: regular;
+    min-width: text-label.preferred-width + (root.compact ? 22px : 51px);
+    horizontal-stretch: 0;
+    HorizontalLayout {
+        alignment: center; spacing: 7px;
+        if !root.compact: Rectangle {
+            width: 16px;
+            Path {
+                width: 16px; height: 16px; viewbox-width: 24; viewbox-height: 24;
+                commands: root.glyph; stroke-width: 1.5px; stroke: Palette.text;
+                stroke-line-cap: round; stroke-line-join: round;
+            }
+        }
+        text-label := Copy {
+            text: root.title; vertical-alignment: center;
+            font-size: root.compact ? 13px : 14px; font-weight: 500;
+        }
+    }
+}
+
 export component Viewer inherits PlaybackKeys {
-    private property <bool> compact: self.width < 800px || self.height < 450px;
+    callback options();
+    private property <bool> compact: self.width < 680px;
+    private property <bool> side: self.width >= 1152px && self.height >= 640px;
     private property <bool> inspector-hidden;
-    private property <bool> can-inspect: self.width >= 800px && self.height >= 510px;
-    private property <bool> inspector: can-inspect && !inspector-hidden;
+    private property <bool> files;
     private property <bool> browsing: Player.library-visible;
     changed browsing => { if !self.browsing && self.visible { root.focus(); } }
     if Player.library-visible: LibraryPicker { width: 100%; height: 100%; }
     if Player.skin-picker: InstalledPicker { width: 100%; height: 100%; }
-    if Player.immersive && !Player.skin-picker: FocusedPlayer { width: 100%; height: 100%; resume-focus => { root.focus(); } }
-    if !Player.immersive && !Player.skin-picker && !Player.library-visible: VerticalLayout {
-        spacing: root.compact ? 6px : 14px;
-        HorizontalLayout {
-            spacing: 8px;
+    if Player.immersive && !Player.skin-picker && !Player.library-visible: FocusedPlayer { width: 100%; height: 100%; resume-focus => { root.focus(); } }
+    if !Player.immersive && !Player.skin-picker && !Player.library-visible: scroll := ScrollView {
+        width: 100%; height: 100%;
+        horizontal-scrollbar-policy: always-off;
+        content-width: self.visible-width;
+        content-height: body.preferred-height;
+        body := VerticalLayout {
+            width: scroll.visible-width; height: self.preferred-height;
+            spacing: 16px; alignment: start;
             VerticalLayout {
-                horizontal-stretch: 1;
-                Heading { text: Player.title; font-size: root.compact ? 18px : 28px; }
-                Copy { text: Player.status; color: Palette.muted; font-size: 13px; }
-            }
-            Action { label: "Library"; primary: true; enabled: !Player.loading; clicked => { Player.browse(0); } }
-            if !root.compact: Action {
-                label: "Open beatmap";
-                enabled: !Player.loading; clicked => { Player.open("map"); }
-            }
-            if !root.compact: Action {
-                label: "Open replay"; enabled: !Player.loading; clicked => { Player.open("replay"); }
-            }
-            if !root.compact: Action {
-                label: "Try sample"; enabled: !Player.loading; clicked => { Player.open("sample"); }
-            }
-        }
-        HorizontalLayout {
-            spacing: 6px; alignment: start;
-            if root.compact: Action { label: "Beatmap"; enabled: !Player.loading; clicked => { Player.open("map"); } }
-            if root.compact: Action { label: "Replay"; primary: Player.duration <= 0; enabled: !Player.loading; clicked => { Player.open("replay"); } }
-            if root.compact: Action { label: "Sample"; enabled: !Player.loading; clicked => { Player.open("sample"); } }
-            if !root.compact: Action { label: Player.audio-status == "" ? "Open audio" : "Change audio"; enabled: Player.ready; clicked => { Player.open("audio"); } }
-            if !root.compact && Player.audio-status != "": Action { label: Player.muted ? "Unmute" : "Mute"; clicked => { Player.muted = !Player.muted; } }
-            if !root.compact: Action { label: "Installed skins"; enabled: Player.ready && !Player.loading; clicked => { Player.browse(2); } }
-            if !root.compact: Action { label: "Skin"; enabled: Player.ready; clicked => { Player.open("skin"); } }
-            ComparisonAction {}
-            if Player.compare: Action { label: root.compact ? "New" : "New comparison"; enabled: Player.ready; clicked => { Player.open("compare"); } }
-        }
-        if !root.inspector && Player.compare && Player.standard: HitSource {}
-        if root.compact && Player.ready: HorizontalLayout {
-            alignment: start; spacing: 6px;
-            Action { label: "Audio"; clicked => { Player.open("audio"); } }
-            Action { label: "Installed"; accessible-label: "Installed skins"; enabled: !Player.loading; clicked => { Player.browse(2); } }
-            Action { label: "Skin"; clicked => { Player.open("skin"); } }
-            Action { label: Player.muted ? "Unmute" : "Mute"; clicked => { Player.muted = !Player.muted; } }
-            Note { text: Player.audio-status; }
-        }
-        HorizontalLayout {
-            vertical-stretch: 1; spacing: 16px;
-            Panel {
-                horizontal-stretch: 1; clip: true; border-radius: Player.ready ? 0px : 12px;
-                Image { source: Player.backdrop; width: 100%; height: 100%; image-fit: cover; opacity: 1 - ViewerOptions.dim; }
-                Image { source: Player.frame; width: 100%; height: 100%; image-fit: contain; }
-                if ViewerOptions.fps-text != "": RenderRate { x: (parent.width - self.width) / 2; }
-                if Player.duration > 0 && ViewerOptions.show-hud: MainHud {}
-                if Player.duration <= 0: Heading {
-                    text: Player.loading ? "Loading…" : "Open a replay or beatmap";
-                    horizontal-alignment: center; vertical-alignment: center;
+                spacing: 6px;
+                Heading {
+                    text: Player.title; font-size: 30px;
+                    wrap: word-wrap; max-height: 76px;
                 }
-                TouchArea { clicked => { root.focus(); } }
+                Copy {
+                    text: Player.ready ? (Player.artist == "" ? "" : Player.artist + " · ") + (Player.automatic ? "Auto preview" : "Played by " + Player.name + " · " + (Player.lazer ? "osu!lazer" : "osu!stable"))
+                        + " · " + Player.ruleset + " · " + (Player.stats-a.skin == "" ? "Default" : Player.stats-a.skin) + (Player.music-loaded ? "" : " · No audio") : Player.status;
+                    color: Palette.muted; font-size: 14px; wrap: word-wrap;
+                }
+                if Player.ready && !Player.status.starts-with(Player.ruleset): Note { text: Player.status; }
             }
-            if root.inspector: Panel {
-                width: clamp(root.width * 0.31, 308px, 360px);
-                ScrollView {
-                    width: 100%; height: 100%;
-                    horizontal-scrollbar-policy: always-off;
-                    VerticalLayout {
-                        padding: 16px; spacing: 10px; alignment: start;
-                        if Player.audio-status != "": Note { text: Player.audio-status; }
-                        if Player.ready: HorizontalLayout {
-                            spacing: 6px;
-                            Action {
-                                label: Player.loop-start > 0 ? "A " + Player.clock-text(Player.loop-start, false) : "Set A";
-                                accessible-label: "Set loop start";
-                                enabled: Player.time < Player.duration;
-                                clicked => {
-                                    Player.looping = false;
-                                    Player.loop-start = Player.time;
-                                    if Player.loop-end <= Player.time { Player.loop-end = 0; }
-                                }
-                            }
-                            Action {
-                                label: Player.loop-end > 0 ? "B " + Player.clock-text(Player.loop-end, false) : "Set B";
-                                accessible-label: "Set loop end";
-                                enabled: Player.time > Player.loop-start;
-                                clicked => { Player.looping = false; Player.loop-end = Player.time; }
-                            }
-                            Action {
-                                label: "Clear"; accessible-label: "Clear loop";
-                                enabled: Player.looping || Player.loop-start > 0 || Player.loop-end > 0;
-                                clicked => { Player.looping = false; Player.loop-start = 0; Player.loop-end = 0; }
-                            }
-                        }
-                        if Player.ready: BookmarkEditor { ready: Player.ready; }
-                        if Bookmarks.notice != "": Note { text: Bookmarks.notice; }
-                        Heading { text: "Compare attempts"; }
-                        Note { text: Player.compare ? "All four slots share the replay timeline." : "Choose Compare to assign recordings, Auto and offsets."; }
-                        Rectangle {
-                            background: Palette.field; border-radius: 8px;
-                            VerticalLayout {
-                                padding: 12px; spacing: 6px;
-                                for name[i] in [Player.label-a, Player.label-b, Player.label-c, Player.label-d]: Copy { text: ["A", "B", "C", "D"][i] + "    " + (Player.compare || (i == 0 && Player.ready) ? name : "—"); }
-                            }
-                        }
-                        if Player.compare && Player.standard: HitSource {}
-                        Heading { text: Player.linked ? "Linked windows (1)" : "Linked windows (0)"; font-size: 14px; }
-                        Note { text: "Space play · ← / → seek · , / . frames · B bookmark · M miss · E issue · [ / ] loop bounds · L loop · − / + speed"; }
+            if Player.duration > 0: HorizontalLayout {
+                spacing: 8px; alignment: start;
+                ViewerAction {
+                    title: "Change skins"; compact: body.width < 438px;
+                    glyph: "M12 3a9 9 0 1 0 0 18c2 0 2-2 1-3s0-4 2-4h3c5 0 3-11-6-11zM7 12h1m1-4h1m3-1h1m2 3h1";
+                    enabled: Player.ready; clicked => { Player.browse(2); }
+                }
+                ViewerAction {
+                    title: "Compare"; compact: body.width < 438px;
+                    glyph: "M3 4h18v16H3zM9 4v16m6-16v16";
+                    enabled: Player.ready; clicked => { Player.browse(0); Player.library-slot = Player.next-track; }
+                }
+                ViewerAction {
+                    title: "Viewer options"; compact: body.width < 438px;
+                    glyph: "M3 6h4m4 0h10M3 12h11m4 0h3M3 18h4m4 0h10M7 4h4v4H7zM14 10h4v4h-4zM7 16h4v4H7z";
+                    clicked => { root.options(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px; alignment: start;
+                if Player.ready: Copy { text: "Mods"; color: Palette.muted; font-size: 13px; vertical-alignment: center; }
+                if Player.ready: Rectangle {
+                    height: 28px; width: min(body.width * 0.22, codes.preferred-width + 18px);
+                    background: Palette.hover; border-radius: 14px;
+                    codes := Heading {
+                        text: Player.mod-label; font-size: 12px; horizontal-alignment: center; vertical-alignment: center;
                     }
                 }
+                if Player.can-toggle-auto: Action {
+                    label: Player.can-return ? "Return to replay" : "Watch Auto"; size: small;
+                    enabled: !Player.loading; clicked => { root.focus(); Player.open("toggle-auto"); }
+                }
+                Action { label: Player.ready ? "Library" : "Search replays"; primary: !Player.ready; size: small;
+                    enabled: !Player.loading; clicked => { Player.browse(0); } }
+                if Player.compare: ComparisonAction { size: small; }
+                if Player.ready: Action {
+                    label: root.files ? "Close files" : "Files…"; size: small;
+                    primary: root.files; clicked => { root.files = !root.files; }
+                }
+                if !Player.ready: Action { label: "Viewer options"; size: small; clicked => { root.options(); } }
             }
-        }
-        Panel {
-            VerticalLayout {
-                padding: root.compact ? 6px : 14px; spacing: 6px;
+            if !Player.ready || root.files: VerticalLayout {
+                spacing: 8px;
                 HorizontalLayout {
-                    spacing: 6px;
-                    Heading { text: "Replay timeline"; font-size: 14px; vertical-alignment: center; }
-                    Copy { text: Player.clock; color: Palette.accent; horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: center; }
-                    if root.can-inspect: Action {
-                        label: root.inspector ? "Hide inspector" : "Inspector";
-                        clicked => { root.inspector-hidden = !root.inspector-hidden; }
+                    spacing: 6px; alignment: start;
+                    Action { label: "Open replay"; enabled: !Player.loading; clicked => { Player.open("replay"); } }
+                    Action { label: "Open beatmap"; enabled: !Player.loading; clicked => { Player.open("map"); } }
+                    Action { label: "Try sample"; enabled: !Player.loading; clicked => { Player.open("sample"); } }
+                }
+                if Player.ready: HorizontalLayout {
+                    alignment: start; spacing: 6px;
+                    Action { label: "Open audio"; clicked => { Player.open("audio"); } }
+                    Action { label: "Skin folder"; clicked => { Player.open("skin"); } }
+                    Action { label: "Installed skins"; clicked => { Player.browse(2); } }
+                }
+                if Player.ready: Action { label: "Compare replay files"; clicked => { Player.open("compare"); } }
+            }
+            stage := HorizontalLayout {
+                spacing: 16px;
+                private property <length> inspector-width: clamp(body.width * 0.304, 312px, 360px);
+                height: (body.width - (root.side && !root.inspector-hidden && Player.duration > 0 ? self.inspector-width + 16px : 0px)) * 9 / 16;
+                Panel {
+                    // A rounded clip would cache the live GPU texture.
+                    horizontal-stretch: 1; clip: true; border-radius: Player.duration > 0 ? 0px : 12px;
+                    if Player.duration > 0: Rectangle { background: #080910; }
+                    if Player.backdrop.width > 0: Image { source: Player.backdrop; width: 100%; height: 100%; image-fit: cover; opacity: 1 - ViewerOptions.dim; }
+                    Image { source: Player.frame; width: 100%; height: 100%; image-fit: contain; }
+                    if ViewerOptions.fps-text != "": RenderRate { x: (parent.width - self.width) / 2; }
+                    if Player.duration > 0 && ViewerOptions.show-hud: MainHud {}
+                    if Player.duration <= 0: Heading {
+                        text: Player.loading ? "Loading…" : "Open a replay or beatmap";
+                        horizontal-alignment: center; vertical-alignment: center;
                     }
-                    Action {
-                        label: "Fullscreen"; accessible-label: "Fullscreen (F11)";
-                        enabled: Player.ready; clicked => { root.focus(); Player.fullscreen(true); }
+                    TouchArea { clicked => { root.focus(); } }
+                    if Player.ready: Action {
+                        x: parent.width - self.width - 12px; y: parent.height - self.height - 12px;
+                        width: 34px; label: "↗"; accessible-label: "Fullscreen (F11)"; size: small;
+                        clicked => { root.focus(); Player.fullscreen(true); }
                     }
                 }
-                if Player.ready && root.height >= 510px: Timeline { position: Player.time; duration: Player.duration; lazer: Player.lazer; seek(t) => { Player.seek(t); } }
-                Slider {
-                    accessible-label: "Replay timeline"; enabled: Player.ready;
-                    maximum: max(1, Player.duration); step: 10; large-step: 1000; value <=> Player.time;
-                    changed(v) => { Player.seek(v); }
-                }
-                HorizontalLayout {
-                    alignment: center; spacing: root.compact ? 4px : 8px;
-                    Action { label: "Restart"; enabled: Player.ready; clicked => { Player.seek(0); root.focus(); } }
-                    if root.width >= 800px: JumpAction { event: true; expanded: root.width >= 980px; }
-                    if !root.compact: Action { label: "−1 s"; enabled: Player.ready; clicked => { Player.skip(-1000); } }
-                    if !root.compact: JumpAction {}
-                    Action {
-                        primary: true; label: Player.playing ? "Pause" : "Play"; enabled: Player.ready;
-                        clicked => { Player.toggle(); root.focus(); }
+                if root.side && !root.inspector-hidden && Player.duration > 0: Panel {
+                    width: stage.inspector-width;
+                    ScrollView {
+                        width: 100%; height: 100%; horizontal-scrollbar-policy: always-off;
+                        InspectorBody { collapse => { root.inspector-hidden = true; root.focus(); } }
                     }
-                    if !root.compact: JumpAction { next: true; }
-                    if !root.compact: Action { label: "+1 s"; enabled: Player.ready; clicked => { Player.skip(1000); } }
-                    if root.width >= 800px: JumpAction { event: true; next: true; expanded: root.width >= 980px; }
-                    Action {
-                        label: Player.looping ? "Loop on" : "Loop off"; primary: Player.looping;
-                        enabled: Player.ready; clicked => { Player.looping = !Player.looping; }
-                    }
-                    Action { label: "−"; accessible-label: "Decrease speed"; enabled: Player.ready && Player.speed > 0.25; clicked => { Player.rate(-0.25); } }
-                    Action { label: Player.speed + "×"; accessible-label: "Reset speed to 1×"; enabled: Player.ready && Player.speed != 1; clicked => { Player.speed = 1; } }
-                    Action { label: "+"; accessible-label: "Increase speed"; enabled: Player.ready && Player.speed < 2; clicked => { Player.rate(0.25); } }
                 }
+            }
+            if root.inspector-hidden && Player.ready: Action {
+                label: "Show inspector"; size: small; clicked => { root.inspector-hidden = false; }
+            }
+            if Player.duration > 0: ReplayTransport { done => { root.focus(); } }
+            if !root.side && !root.inspector-hidden && Player.duration > 0: Panel {
+                InspectorBody { collapse => { root.inspector-hidden = true; root.focus(); } }
             }
         }
     }

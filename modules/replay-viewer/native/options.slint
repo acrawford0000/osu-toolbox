@@ -1,7 +1,7 @@
 import { MetricsState } from "../../../packages/ui/native/metrics.slint";
 import { ComboBox, ScrollView } from "std-widgets.slint";
 import { CheckBox, Slider } from "../../../packages/ui/native/adjustments.slint";
-import { Copy, Heading, Note, Palette, Panel } from "../../../packages/ui/native/controls.slint";
+import { Action, Copy, Heading, Note, Palette, Panel } from "../../../packages/ui/native/controls.slint";
 
 export global ViewerOptions {
     in-out property <int> renderer;
@@ -19,6 +19,7 @@ export global ViewerOptions {
     in-out property <float> dim: 0.55;
     in-out property <float> cursor-size: 1;
     in-out property <bool> trails: true;
+    in-out property <bool> flying-notes: true;
     in-out property <bool> show-keys: true;
     in-out property <bool> show-score: true;
     in-out property <bool> show-hud: true;
@@ -47,7 +48,11 @@ component Level inherits VerticalLayout {
 }
 
 export component Options inherits Panel {
-    preferred-width: 310px;
+    callback back();
+    accessible-role: groupbox;
+    accessible-label: "Viewer options";
+    init => { close.focus(); }
+    preferred-width: 448px;
     preferred-height: 680px;
     function reveal(y: length, extent: length) {
         let top = y - body.absolute-position.y;
@@ -56,10 +61,17 @@ export component Options inherits Panel {
         }
     }
 
+    FocusScope { changed has-focus => { if self.has-focus { last.focus(); } } }
+    HorizontalLayout {
+        x: 16px; y: 0px; height: 48px; width: parent.width - 28px;
+        Heading { text: "Viewer options"; horizontal-stretch: 1; vertical-alignment: center; font-size: 16px; }
+        close := Action { label: "×"; variant: ghost; accessible-label: "Close viewer options"; clicked => { root.back(); } }
+    }
+    Rectangle { x: 0px; y: 48px; width: parent.width; height: 1px; background: Palette.border; }
     scroll := ScrollView {
-        x: 4px; y: 4px;
+        x: 4px; y: 49px;
         width: parent.width - 8px;
-        height: parent.height - 8px;
+        height: parent.height - 53px;
         horizontal-scrollbar-policy: always-off;
         content-width: self.visible-width;
         content-height: body.preferred-height;
@@ -68,128 +80,144 @@ export component Options inherits Panel {
             height: self.preferred-height;
             padding: 12px;
             spacing: 10px;
-            Heading { text: "Viewer options"; }
             if ViewerOptions.storage-status != "": Note {
                 text: ViewerOptions.storage-status; color: Palette.error;
             }
-            Rectangle { height: 1px; background: Palette.border; }
-            HorizontalLayout {
-                Heading { text: "Audio"; }
-                CheckBox {
-                    text: "Mute"; checked <=> ViewerOptions.muted;
-                    changed has-focus => { if self.has-focus { root.reveal(self.absolute-position.y, self.height); } }
-                }
-            }
-            Level {
-                label: "Master"; value <=> ViewerOptions.master;
-                changed active => { if self.active { root.reveal(self.absolute-position.y, self.height); } }
-            }
-            Level {
-                label: "Music"; value <=> ViewerOptions.music;
-                changed active => { if self.active { root.reveal(self.absolute-position.y, self.height); } }
-            }
-            Level {
-                label: "Hitsounds"; value <=> ViewerOptions.hits;
-                changed active => { if self.active { root.reveal(self.absolute-position.y, self.height); } }
-            }
-            Rectangle { height: 1px; background: Palette.border; }
-            Heading { text: "Display"; }
-            VerticalLayout {
-                spacing: 4px;
-                Copy { text: "Renderer"; }
-                Note { text: "Active in both windows · " + MetricsState.render-api; }
-                ComboBox {
-                    changed has-focus => { if self.has-focus { root.reveal(parent.absolute-position.y, parent.height); } }
-                    accessible-label: "Renderer";
-                    model: ViewerOptions.windows
-                        ? ["Automatic · Recommended", "Vulkan · High performance", "DirectX 12 (DX12) · Windows GPU", "Software · Highest compatibility"]
-                        : ["Automatic · Recommended", "Software · Highest compatibility"];
-                    current-index: ViewerOptions.windows ? ViewerOptions.renderer : ViewerOptions.renderer == 3 ? 1 : 0;
-                    selected(_) => { ViewerOptions.renderer = !ViewerOptions.windows && self.current-index == 1 ? 3 : self.current-index; }
-                }
-                Note {
-                    text: ViewerOptions.renderer == 3 ? "Uses the CPU. Complex replays may run slower." :
-                        !ViewerOptions.windows ? "Uses the system GPU when available, then software." :
-                        ViewerOptions.renderer == 0 ? "Tries Vulkan, then DirectX 12, then software." :
-                        ViewerOptions.renderer == 1 ? "Tries Vulkan first, then DirectX 12 and software." :
-                        "Tries DirectX 12 first, then Vulkan and software.";
-                }
-                if ViewerOptions.renderer != ViewerOptions.original-renderer: Note {
-                    text: "Restart this app to apply the renderer to both windows.";
-                    color: Palette.accent;
-                }
-            }
-            CheckBox {
-                text: "Uncap FPS (F8)"; checked <=> ViewerOptions.uncapped;
-                enabled: ViewerOptions.gpu-available;
-                changed has-focus => { if self.has-focus { root.reveal(self.absolute-position.y, self.height); } }
-            }
-            Note {
-                text: !ViewerOptions.gpu-available ? "Requires GPU rendering." :
-                    ViewerOptions.uncapped ? "May tear or use more power. Resets on exit." : "VSync on during playback.";
-            }
-            CheckBox {
-                text: "Show render FPS"; checked <=> ViewerOptions.show-fps;
-                enabled: ViewerOptions.gpu-available;
-                changed has-focus => { if self.has-focus { root.reveal(self.absolute-position.y, self.height); } }
-            }
-            VerticalLayout {
-                spacing: 4px;
-                Copy { text: "Render quality"; }
-                ComboBox {
-                    changed has-focus => { if self.has-focus { root.reveal(parent.absolute-position.y, parent.height); } }
-                    accessible-label: "Render quality";
-                    model: ["100% · Full quality", "75% · Balanced", "50% · Performance"];
-                    current-index: ViewerOptions.quality == 1 ? 0 : ViewerOptions.quality == 0.75 ? 1 : 2;
-                    selected(_) => { ViewerOptions.quality = 1 - self.current-index * 0.25; }
-                }
-            }
-            Level {
-                label: "Background dim"; value <=> ViewerOptions.dim;
-                changed active => { if self.active { root.reveal(self.absolute-position.y, self.height); } }
-            }
-            if ViewerOptions.mode < 0 || ViewerOptions.mode == 0 || ViewerOptions.mode == 2: VerticalLayout {
-                spacing: 6px;
-                Level {
-                    label: "Cursor size"; minimum: 0.4; maximum: 2; value <=> ViewerOptions.cursor-size;
-                    changed active => { if self.active { root.reveal(self.absolute-position.y, self.height); } }
-                }
-                CheckBox {
-                    text: "Cursor trails"; checked <=> ViewerOptions.trails;
-                    changed has-focus => { if self.has-focus { root.reveal(self.absolute-position.y, self.height); } }
-                }
-            }
-            if ViewerOptions.mode < 0 || ViewerOptions.mode == 3: VerticalLayout {
-                HorizontalLayout {
-                    Copy { text: "Mania scroll speed"; }
-                    Copy {
-                        color: Palette.accent; horizontal-alignment: right;
-                        text: ViewerOptions.mania-speed == 0 ? "Auto" : "\{ViewerOptions.mania-speed}";
+            Panel {
+                VerticalLayout {
+                    padding: 12px; spacing: 8px;
+                    HorizontalLayout {
+                        Heading { text: "Audio"; }
+                        CheckBox {
+                            text: "Mute"; checked <=> ViewerOptions.muted;
+                            changed has-focus => { if self.has-focus { root.reveal(self.absolute-position.y, self.height); } }
+                        }
+                    }
+                    Level {
+                        label: "Master"; value <=> ViewerOptions.master;
+                        changed active => { if self.active { root.reveal(self.absolute-position.y, self.height); } }
+                    }
+                    Level {
+                        label: "Music"; value <=> ViewerOptions.music;
+                        changed active => { if self.active { root.reveal(self.absolute-position.y, self.height); } }
+                    }
+                    Level {
+                        label: "Hitsounds"; value <=> ViewerOptions.hits;
+                        changed active => { if self.active { root.reveal(self.absolute-position.y, self.height); } }
                     }
                 }
-                Slider {
-                    changed has-focus => { if self.has-focus { root.reveal(parent.absolute-position.y, parent.height); } }
-                    accessible-label: "Mania scroll speed";
-                    maximum: 40;
-                    value: ViewerOptions.mania-speed;
-                    changed(v) => { ViewerOptions.mania-speed = round(v); }
+            }
+            Panel {
+                VerticalLayout {
+                    padding: 12px; spacing: 8px;
+                    Heading { text: "Display"; }
+                    VerticalLayout {
+                        spacing: 4px;
+                        Copy { text: "Renderer"; }
+                        Note { text: "Active in both windows · " + MetricsState.render-api; }
+                        ComboBox {
+                            changed has-focus => { if self.has-focus { root.reveal(parent.absolute-position.y, parent.height); } }
+                            accessible-label: "Renderer";
+                            model: ViewerOptions.windows
+                                ? ["Automatic · Recommended", "Vulkan · High performance", "DirectX 12 (DX12) · Windows GPU", "Software · Highest compatibility"]
+                                : ["Automatic · Recommended", "Software · Highest compatibility"];
+                            current-index: ViewerOptions.windows ? ViewerOptions.renderer : ViewerOptions.renderer == 3 ? 1 : 0;
+                            selected(_) => { ViewerOptions.renderer = !ViewerOptions.windows && self.current-index == 1 ? 3 : self.current-index; }
+                        }
+                        Note {
+                            text: ViewerOptions.renderer == 3 ? "Uses the CPU. Complex replays may run slower." :
+                                !ViewerOptions.windows ? "Uses the system GPU when available, then software." :
+                                ViewerOptions.renderer == 0 ? "Tries Vulkan, then DirectX 12, then software." :
+                                ViewerOptions.renderer == 1 ? "Tries Vulkan first, then DirectX 12 and software." :
+                                "Tries DirectX 12 first, then Vulkan and software.";
+                        }
+                        if ViewerOptions.renderer != ViewerOptions.original-renderer: Note {
+                            text: "Restart this app to apply the renderer to both windows.";
+                            color: Palette.accent;
+                        }
+                    }
+                    CheckBox {
+                        text: "Uncap FPS (F8)"; checked <=> ViewerOptions.uncapped;
+                        enabled: ViewerOptions.gpu-available;
+                        changed has-focus => { if self.has-focus { root.reveal(self.absolute-position.y, self.height); } }
+                    }
+                    Note {
+                        text: !ViewerOptions.gpu-available ? "Requires GPU rendering." :
+                            ViewerOptions.uncapped ? "May tear or use more power. Resets on exit." : "VSync on during playback.";
+                    }
+                    CheckBox {
+                        text: "Show render FPS"; checked <=> ViewerOptions.show-fps;
+                        enabled: ViewerOptions.gpu-available;
+                        changed has-focus => { if self.has-focus { root.reveal(self.absolute-position.y, self.height); } }
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        Copy { text: "Render quality"; }
+                        ComboBox {
+                            changed has-focus => { if self.has-focus { root.reveal(parent.absolute-position.y, parent.height); } }
+                            accessible-label: "Render quality";
+                            model: ["100% · Full quality", "75% · Balanced", "50% · Performance"];
+                            current-index: ViewerOptions.quality == 1 ? 0 : ViewerOptions.quality == 0.75 ? 1 : 2;
+                            selected(_) => { ViewerOptions.quality = 1 - self.current-index * 0.25; }
+                        }
+                    }
+                    Level {
+                        label: "Background dim"; value <=> ViewerOptions.dim;
+                        changed active => { if self.active { root.reveal(self.absolute-position.y, self.height); } }
+                    }
+                    if ViewerOptions.mode < 0 || ViewerOptions.mode == 0 || ViewerOptions.mode == 2: VerticalLayout {
+                        spacing: 6px;
+                        Level {
+                            label: "Cursor size"; minimum: 0.4; maximum: 2; value <=> ViewerOptions.cursor-size;
+                            changed active => { if self.active { root.reveal(self.absolute-position.y, self.height); } }
+                        }
+                        CheckBox {
+                            text: "Cursor trails"; checked <=> ViewerOptions.trails;
+                            changed has-focus => { if self.has-focus { root.reveal(self.absolute-position.y, self.height); } }
+                        }
+                    }
+                    if ViewerOptions.mode == 1: CheckBox {
+                        text: "Flying notes"; checked <=> ViewerOptions.flying-notes;
+                        changed has-focus => { if self.has-focus { root.reveal(self.absolute-position.y, self.height); } }
+                    }
+                    if ViewerOptions.mode < 0 || ViewerOptions.mode == 3: VerticalLayout {
+                        HorizontalLayout {
+                            Copy { text: "Mania scroll speed"; }
+                            Copy {
+                                color: Palette.accent; horizontal-alignment: right;
+                                text: ViewerOptions.mania-speed == 0 ? "Auto" : "\{ViewerOptions.mania-speed}";
+                            }
+                        }
+                        Slider {
+                            changed has-focus => { if self.has-focus { root.reveal(parent.absolute-position.y, parent.height); } }
+                            accessible-label: "Mania scroll speed";
+                            maximum: 40;
+                            value: ViewerOptions.mania-speed;
+                            changed(v) => { ViewerOptions.mania-speed = round(v); }
+                        }
+                        Note { text: "Set to Auto to follow the recording."; }
+                    }
                 }
-                Note { text: "Set to Auto to follow the recording."; }
             }
-            Rectangle { height: 1px; background: Palette.border; }
-            Heading { text: "Overlays"; }
-            CheckBox {
-                text: "Show HUD"; checked <=> ViewerOptions.show-hud;
-                changed has-focus => { if self.has-focus { root.reveal(self.absolute-position.y, self.height); } }
-            }
-            CheckBox {
-                text: "Show score"; checked <=> ViewerOptions.show-score;
-                changed has-focus => { if self.has-focus { root.reveal(self.absolute-position.y, self.height); } }
-            }
-            CheckBox {
-                text: "Show recorded keys"; checked <=> ViewerOptions.show-keys;
-                changed has-focus => { if self.has-focus { root.reveal(self.absolute-position.y, self.height); } }
+            Panel {
+                VerticalLayout {
+                    padding: 12px; spacing: 8px;
+                    Heading { text: "Overlays"; }
+                    CheckBox {
+                        text: "Show HUD"; checked <=> ViewerOptions.show-hud;
+                        changed has-focus => { if self.has-focus { root.reveal(self.absolute-position.y, self.height); } }
+                    }
+                    CheckBox {
+                        text: "Show score"; checked <=> ViewerOptions.show-score;
+                        changed has-focus => { if self.has-focus { root.reveal(self.absolute-position.y, self.height); } }
+                    }
+                    last := CheckBox {
+                        text: "Show recorded keys"; checked <=> ViewerOptions.show-keys;
+                        changed has-focus => { if self.has-focus { root.reveal(self.absolute-position.y, self.height); } }
+                    }
+                }
             }
         }
     }
+    FocusScope { changed has-focus => { if self.has-focus { close.focus(); } } }
 }

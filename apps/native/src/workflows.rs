@@ -1586,9 +1586,15 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
         8 => {
             // The section-change handler pauses both transports on the next event turn.
             check(!p.get_playing(), "return from bookmarks paused")?;
-            p.set_loop_start(1000.);
-            p.set_loop_end(1800.);
-            p.set_looping(true);
+            p.invoke_seek(1000.);
+            p.invoke_mark_start();
+            p.invoke_seek(1800.);
+            p.invoke_mark_end();
+            check(
+                !p.get_looping() && p.get_loop_start() == 1000. && p.get_loop_end() == 1800.,
+                "loop markers without activation",
+            )?;
+            p.invoke_toggle_loop();
             p.invoke_seek(1799.);
             p.set_playing(true);
         }
@@ -1604,7 +1610,6 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
                 "loop returned to selection and advanced",
             )?;
             p.set_playing(false);
-            p.set_looping(false);
             shared_profile()?.refresh_beatmaps()?;
             p.invoke_browse(1);
             p.set_library_query("no-such-map".into());
@@ -1634,6 +1639,13 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             check(
                 !p.get_library_visible() && p.get_title().contains("Harbor"),
                 "installed Auto playback",
+            )?;
+            check(
+                p.get_automatic()
+                    && !p.get_looping()
+                    && p.get_loop_start() == 0.
+                    && p.get_loop_end() == 0.,
+                "replacement resets loop",
             )?;
             p.invoke_browse(0);
         }
@@ -1679,13 +1691,36 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             )?;
             p.invoke_library(2, 0);
         }
-        _ => {
+        15 => {
             if p.get_library_busy() {
                 return Ok(Wait);
             }
             check(
-                !p.get_library_visible() && p.get_title().contains("Normal"),
+                !p.get_library_visible() && p.get_title().contains("Normal") && !p.get_automatic(),
                 "installed replay exact revision",
+            )?;
+            // This recording is only a few milliseconds long.
+            p.invoke_seek(1.);
+            check(p.get_time() == 1., "seek before Auto preview")?;
+            p.invoke_open("toggle-auto".into());
+        }
+        16 => {
+            if p.get_loading() {
+                return Ok(Wait);
+            }
+            check(
+                p.get_automatic() && p.get_can_return() && p.get_time() == 1.,
+                "Watch Auto keeps position",
+            )?;
+            p.invoke_open("toggle-auto".into());
+        }
+        _ => {
+            if p.get_loading() {
+                return Ok(Wait);
+            }
+            check(
+                !p.get_automatic() && !p.get_can_return() && p.get_time() == 1.,
+                "return from Auto keeps position",
             )?;
             return Ok(Done);
         }

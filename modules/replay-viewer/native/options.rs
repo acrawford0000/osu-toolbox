@@ -25,10 +25,16 @@ struct Settings {
     quality: f32,
     cursor_size: f32,
     trails: bool,
+    #[serde(default = "enabled")]
+    flying_notes: bool,
     show_keys: bool,
     show_score: bool,
     show_hud: bool,
     mania_speed: i32,
+}
+
+fn enabled() -> bool {
+    true
 }
 
 impl Settings {
@@ -44,6 +50,7 @@ impl Settings {
             quality: v.get_quality(),
             cursor_size: v.get_cursor_size(),
             trails: v.get_trails(),
+            flying_notes: v.get_flying_notes(),
             show_keys: v.get_show_keys(),
             show_score: v.get_show_score(),
             show_hud: v.get_show_hud(),
@@ -62,6 +69,7 @@ impl Settings {
         v.set_quality(self.quality);
         v.set_cursor_size(self.cursor_size);
         v.set_trails(self.trails);
+        v.set_flying_notes(self.flying_notes);
         v.set_show_keys(self.show_keys);
         v.set_show_score(self.show_score);
         v.set_show_hud(self.show_hud);
@@ -243,6 +251,7 @@ mod tests {
         quality: 1.0,
         cursor_size: 1.0,
         trails: true,
+        flying_notes: true,
         show_keys: true,
         show_score: true,
         show_hud: true,
@@ -254,19 +263,20 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let root = osu_media::selected_directory(temp.path())?;
         let mut legacy = serde_json::to_value(INITIAL)?;
-        legacy
-            .as_object_mut()
-            .expect("settings object")
-            .remove("renderer");
+        let object = legacy.as_object_mut().expect("settings object");
+        object.remove("renderer");
+        object.remove("flying_notes");
         std::fs::write(root.join(FILE), serde_json::to_vec(&legacy)?)?;
         assert_eq!(load(&root)?, Some(INITIAL));
         let mut prior = INITIAL;
         for renderer in [1, 2, 3, 0] {
             let next = Settings {
                 renderer,
+                flying_notes: renderer == 0,
                 ..INITIAL
             };
             save(&root, prior, next)?;
+            assert_eq!(load(&root)?, Some(next));
             assert_eq!(startup_renderer(&root), renderer);
             prior = next;
         }
