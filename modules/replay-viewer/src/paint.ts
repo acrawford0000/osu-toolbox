@@ -554,6 +554,21 @@ function panel(
   fieldFrame(ctx, view, x, y + header + (height - extent) / 2, width, room, !ended);
 }
 
+// The GPU already rendered and cleared every quadrant. Clip the original skin
+// layers to the same tile-local viewport without touching the playfield pixels.
+export type FieldStyle = { balls: boolean; digits: boolean };
+export function paintGridHud(
+  ctx: CanvasRenderingContext2D,
+  view: PaintView,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  style: FieldStyle,
+) {
+  fieldFrame(ctx, view, x, y, width, height, true, style);
+}
+
 function fieldFrame(
   ctx: CanvasRenderingContext2D,
   view: PaintView,
@@ -562,6 +577,7 @@ function fieldFrame(
   width: number,
   height: number,
   drawObjects = true,
+  preRendered?: FieldStyle,
 ) {
   if (!width || !height) return;
   const { replay, second, map, time } = view;
@@ -598,46 +614,47 @@ function fieldFrame(
     ctx.rect(x, y, width, height);
     ctx.clip();
   }
-  ctx.clearRect(x, y, width, height);
+  if (!preRendered) ctx.clearRect(x, y, width, height);
   const rendered =
-    sharedAvailable &&
-    drawObjects &&
-    x === 0 &&
-    y === 0 &&
-    width === ctx.canvas.width &&
-    height === ctx.canvas.height &&
-    sharedField(
-      ctx,
-      view,
-      width,
-      height,
-      () => {
-        if (
-          ctx.canvas.isConnected &&
-          latestView.get(ctx.canvas) === view &&
-          ctx.canvas.width === width &&
-          ctx.canvas.height === height
-        )
-          paint(ctx, view);
-      },
-      scene.hidden,
-      replay.mode === 1
-        ? () => {
-            ctx.save();
-            ctx.translate(width / 2, height / 2);
-            ctx.scale(scale, scale);
-            ctx.translate(-256, -centerY);
-            ctx.lineCap = 'round';
-            ctx.lineJoin = 'round';
-            try {
-              return taikoBackdrop(scene);
-            } finally {
-              ctx.restore();
+    !!preRendered ||
+    (sharedAvailable &&
+      drawObjects &&
+      x === 0 &&
+      y === 0 &&
+      width === ctx.canvas.width &&
+      height === ctx.canvas.height &&
+      sharedField(
+        ctx,
+        view,
+        width,
+        height,
+        () => {
+          if (
+            ctx.canvas.isConnected &&
+            latestView.get(ctx.canvas) === view &&
+            ctx.canvas.width === width &&
+            ctx.canvas.height === height
+          )
+            paint(ctx, view);
+        },
+        scene.hidden,
+        replay.mode === 1
+          ? () => {
+              ctx.save();
+              ctx.translate(width / 2, height / 2);
+              ctx.scale(scale, scale);
+              ctx.translate(-256, -centerY);
+              ctx.lineCap = 'round';
+              ctx.lineJoin = 'round';
+              try {
+                return taikoBackdrop(scene);
+              } finally {
+                ctx.restore();
+              }
             }
-          }
-        : undefined,
-    );
-  recordRenderer(ctx.canvas, paintedRenderer(rendered));
+          : undefined,
+      ));
+  if (!preRendered) recordRenderer(ctx.canvas, paintedRenderer(rendered));
   ctx.translate(x + width / 2, y + height / 2);
   ctx.scale(scale, scale);
   ctx.translate(-256, -centerY);
@@ -647,7 +664,8 @@ function fieldFrame(
 
   if (rendered) {
     ctx.translate(0, shift);
-    if (replay.mode === 0) standardFeedback(scene, undefined, sharedStandard(ctx.canvas));
+    if (replay.mode === 0)
+      standardFeedback(scene, undefined, preRendered ?? sharedStandard(ctx.canvas));
     if (replay.mode === 1) taikoFeedback(scene);
     if (replay.mode === 2 && !scene.skin.legacy) {
       ctx.save();

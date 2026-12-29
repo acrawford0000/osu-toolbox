@@ -1,4 +1,133 @@
 use super::*;
+use crate::live_hud::LiveHud;
+
+// A rounded lazer timestamp may straddle a plate edge. Use estimated
+// microseconds only around constrained samples, preserving raw playback X.
+fn contact_x(frames: &[Frame], offsets: &[i16], t: f64, lazer: bool) -> Option<f64> {
+    let n = frames.partition_point(|f| f.0 <= t);
+    let &(time, ..) = frames.get(n.checked_sub(1)?)?;
+    if t > frames.last()?.0 {
+        return None;
+    }
+    if !lazer {
+        let sample = if t + 0.5 <= frames.last()?.0 {
+            t + 0.5
+        } else {
+            t
+        };
+        return recorded(frames, sample).map(|p| p.0);
+    }
+    let next = frames.get(n);
+    if offsets.len() == frames.len()
+        && (offsets[n - 1] != 0 || offsets.get(n).is_some_and(|&v| v != 0))
+    {
+        let at = |i: usize| frames[i].0 + f64::from(offsets[i]) / 1000.;
+        let target = t + 0.25;
+        let (mut lo, mut hi) = (0, frames.len());
+        while lo < hi {
+            let i = lo + (hi - lo) / 2;
+            if at(i) <= target {
+                lo = i + 1;
+            } else {
+                hi = i;
+            }
+        }
+        if lo > 0 && lo < frames.len() && at(lo) > at(lo - 1) {
+            let left = f64::from(frames[lo - 1].1);
+            return Some(
+                left + (f64::from(frames[lo].1) - left)
+                    * ((target - at(lo - 1)) / (at(lo) - at(lo - 1))),
+            );
+        }
+    }
+    if time != t
+        && let Some(f) = next
+        && f.0 - t <= 1.
+    {
+        return Some(f64::from(f.1));
+    }
+    recorded(frames, t).map(|p| p.0)
+}
+
+pub(super) fn half_plate(map: &Beatmap) -> f64 {
+    106.75 * (54.4 - 4.48 * map.cs.clamp(0., 10.)) / 64.
+}
+
+impl feedback::Track {
+    pub(super) fn catch_input(
+        &mut self,
+        map: &Beatmap,
+        drops: &[Drop],
+        frames: &[Frame],
+        offsets: &[i16],
+    ) {
+        let half = 0.8 * half_plate(map);
+        let lazer = self.lazer;
+        let last = frames[frames.len() - 1].0;
+        self.contacts = drops
+            .iter()
+            .map(|o| {
+                contact_x(frames, offsets, o.time, lazer)
+                    .is_some_and(|x| (x.clamp(0., 512.) - o.x).abs() <= half)
+            })
+            .collect();
+        if drops.len() > crate::judgments::MAX_EVENTS {
+            return;
+        }
+        let results = drops
+            .iter()
+            .zip(&self.contacts)
+            .filter(|(d, _)| d.time >= frames[0].0 && d.time <= last && d.size != 0.6)
+            .map(|(d, &hit)| (d.time, hit, d.size == 0.125));
+        self.mode_hud = Some(LiveHud::catch_events(
+            map.objects.first().map_or(0., |o| o.time),
+            lazer,
+            frames,
+            results,
+        ));
+    }
+}
+
+impl Drop {
+    pub(super) fn tilt(&self, time: f64) -> f32 {
+        if self.size >= 1. {
+            self.angle
+        } else {
+            self.angle + (time - self.time) as f32 * std::f32::consts::PI / 720.
+        }
+    }
+}
+
+pub(super) fn mark_dashes(drops: &mut [Drop], half: f64) {
+    let mut previous: Option<usize> = None;
+    let mut excess = half;
+    let mut direction = 0;
+    for i in 0..drops.len() {
+        let next = drops[i];
+        if next.size < 1. && next.size != 0.25 {
+            continue;
+        }
+        if let Some(j) = previous {
+            let current = &mut drops[j];
+            let next_direction = if next.x > current.x { 1 } else { -1 };
+            let gap = next.time.trunc() - current.time.trunc() - 1000. / 240.;
+            let margin = gap - (next.x - current.x).abs()
+                + if direction == next_direction {
+                    excess
+                } else {
+                    half
+                };
+            current.dash = margin < 0.;
+            direction = next_direction;
+            excess = if current.dash {
+                half
+            } else {
+                margin.clamp(0., half)
+            };
+        }
+        previous = Some(i);
+    }
+}
 
 impl Scene<'_> {
     pub(super) fn fruit(
@@ -101,13 +230,17 @@ impl Modes {
         let mut state = None;
         let mut placed = 0;
         let end = self.drops.partition_point(|d| d.time <= s.time);
-        for d in self.drops[..end].iter().rev().take(24) {
+        let linger = if s.reactions.lazer { 120. } else { 650. };
+        for (index, d) in self.drops[..end].iter().enumerate().rev().take(24) {
             let pos = if s.frames.is_empty() {
                 Some(d.x)
             } else {
                 recorded(s.frames, d.time).map(|p| p.0.clamp(0., 512.))
             };
-            let hit = pos.is_some_and(|v| (v - d.x).abs() <= f64::from(half * 0.8));
+            let hit =
+                s.reactions.contacts.get(index).copied().unwrap_or_else(|| {
+                    pos.is_some_and(|v| (v - d.x).abs() <= f64::from(half * 0.8))
+                });
             if state.is_none() && (hit || d.size != 0.6) {
                 let n = s.map.timing.partition_point(|p| p.time <= d.time);
                 let kiai = n > 0 && s.map.timing[n - 1].kiai;
@@ -126,18 +259,20 @@ impl Modes {
                 break;
             }
             let age = s.time - d.time;
-            if hit && d.size >= 0.6 && age < 650. && placed < 5 {
+            if hit && d.size >= 0.6 && age < linger && placed < 5 {
+                s.rotation = d.tilt(s.time);
                 let dx = (d.x - pos.unwrap_or(d.x)) as f32;
                 s.fruit(
                     d,
                     (x + dx * scale, line - (10. + 6. * placed as f32) * scale),
                     0.5 * r * scale,
-                    (510. * (1. - age / 650.)) as u8,
+                    (510. * (1. - age / linger)) as u8,
                     None,
                 )?;
                 placed += 1;
             }
         }
+        s.rotation = 0.;
         let (name, start) = state.unwrap_or(("fruit-catcher-idle", 0.));
         let Some(img) = [name, "fruit-catcher-idle", "fruit-ryuuta"]
             .into_iter()
@@ -314,14 +449,11 @@ impl CatchField {
                 x: o.x,
                 size,
                 tint: rgb(o.color),
+                angle: o.angle,
+                dash: o.dash,
             };
             s.line_alpha = alpha;
-            s.rotation = o.angle
-                - if matches!(o.kind, FruitKind::Fruit) {
-                    0.
-                } else {
-                    dt as f32 * std::f32::consts::PI / 720.
-                };
+            s.rotation = drop.tilt(s.time);
             s.fruit(&drop, pos, r, alpha, o.dash.then_some((self.edge, scale)))?;
         }
         Some(())

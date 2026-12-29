@@ -148,8 +148,21 @@ pub(crate) fn review_replay(map: &Beatmap, r: &Replay) -> Option<Review> {
     if r.mode != 0 || mods.map_or(r.mods != 0, |list| !list.is_empty()) {
         return None;
     }
+    let fractional = fractional_windows(r);
+    Attempt {
+        frames: &r.frames,
+        version: r.version,
+        offsets: r.input_offsets.as_deref().unwrap_or_default(),
+        fractional,
+        auto: false,
+    }
+    .run(map)
+}
+
+/// All modes share the same historical lazer grading window cutoff.
+pub(super) fn fractional_windows(r: &Replay) -> bool {
     let build = r.lazer.as_ref().and_then(|v| v["client_version"].as_str());
-    let fractional = r.version >= LAZER
+    r.version >= LAZER
         && build.map_or(r.version == LAZER, |s| {
             let mut fields = s.split('.');
             let (Some(year), Some(date), Some(patch), None) =
@@ -169,15 +182,7 @@ pub(crate) fn review_replay(map: &Beatmap, r: &Replay) -> Option<Review> {
                         && date
                             .parse::<u32>()
                             .is_ok_and(|d| d < if channel == "tachyon" { 702 } else { 710 })))
-        });
-    Attempt {
-        frames: &r.frames,
-        version: r.version,
-        offsets: r.input_offsets.as_deref().unwrap_or_default(),
-        fractional,
-        auto: false,
-    }
-    .run(map)
+        })
 }
 
 pub(super) fn stacks(map: &Beatmap, radius: f64) -> Vec<f64> {

@@ -172,3 +172,164 @@ The browser roster check requires all five views at each time. It permits at
 most three levels of error in any 8-bit channel and mean absolute error at most
 0.001 across all RGBA channels. This allows isolated rounding differences while
 rejecting shifted geometry, wrong skins and missing views.
+
+## Beam comparison
+
+Build the release decoder with `cargo build --release --locked -p toolbox-slint --bin replay-probe`
+and the current Toolbox with `pnpm build:desktop`. From the checkout root use
+a fresh output folder outside Git and a shared absolute file path for the
+exclusive timing lock.
+
+```powershell
+pnpm replay:beam -Manifest $manifest -Media $media -Output $out -Lock $lock -Live -ProfileGpu
+```
+
+A simulates a failed Beam startup to measure recovery with four independent workers. B uses one packed worker, at depth two by
+default. The task runs ABBA per height. Select `-Height 540` or `-Height 455`
+and `-Order AB` for a short comparison. Each run calls
+`slint-reference-grid.mjs --current` with `--unlimited`. Use `-Depth 1`,
+`-Depth 2` or `-Depth 3` to bound the pending work. The task checks worker
+count, composition mode, surface sizes, WebGPU, build hash and fixture identity.
+
+Pass `-Artwork` to verify CSS background art. B uses the application defaults
+in both windows. The main and grid recover independently in A.
+The default Beam compositor preserves blend order by drawing feedback over
+the ready field in the worker. `-Layers` is a diagnostic variant that applies
+all feedback on the visible canvas for each refresh. Its worker completions
+count GPU playfields only. Compare complete frames using the post-draw
+commit series. The displayed FPS counter uses those commits in deferred mode.
+`-Solo` adds one main-only run with the first skin.
+Run the current reference without `--unlimited` to verify both workers with
+one outstanding set per window and refresh-paced sampling. The harness can
+override queue depth or composition for diagnostics without storing settings.
+
+`-Continuous` replaces the twelve timed seeks with a single 30.6 s interval
+starting near 210000 ms. Run continuous and live checks separately.
+
+`-Live` holds each requested tick on a future clock anchor after timing, at a
+nonzero rate, so Unlimited continues to draw. It saves main and four grid canvas PNGs,
+an overview, and a commit record at each seek. A final backwards seek exercises
+warm caches. B then destroys the active GPU device and checks the independent
+worker path. `-ProfileGpu` separately times GPU passes for the four fields on
+the grid WebView after capture, using timestamp queries. These timings exclude
+the main field, bitmap transfer, HUD, callbacks and presentation.
+
+`comparison.json` reports medians of trial metrics except maxima for worst gaps.
+The canvas rate counts complete sets drawn by the window. Age ends at the
+completion callback or at the end of the four visible draws. For each grid
+commit in the common window, skew compares chart time with the most recent
+main canvas commit. Neither window reports physical scanout. The discarded
+count excludes superseded ready images. A PNG mismatch requires a decoded
+pixel comparison before judging fidelity. The task reports both raw channel
+differences and premultiplied differences to account for low-alpha edges.
+Keep all raw output private.
+
+### Packaged feedback checks
+
+Build the release hosts with `pnpm build:replay-wasm` and the decoder with
+`cargo build --locked -p score-engine --example replay_check`. Use local
+digest-verified manifests in the same format as `check-viewer.mjs`.
+Keep reference images, captures and player inputs outside Git.
+
+```powershell
+& ./tooling/native-grid/validate-viewer.ps1 -Manifest $manifest -Modes $modes -Output $out -Stepmania -Extended -AdditionalMania @($first,$second) -Reference $reference
+```
+
+The optional Stepmania case expects the four-key skin's perfect and
+marvelous sprites. The two checks sample actual 300 and MAX events. The
+reference folder contains the Tauri captures from the matching fixtures.
+A changed PNG digest warrants a decoded comparison, including the position
+of any dynamic performance overlay. `-Extended` includes the second host,
+software fallback, larger and mixed grids, mods, Hidden and spinner cases.
+For native evidence pass `-GridOnly -Pump -Short -SnapshotPerformance` to
+`tooling/slint-viewer.ps1`. Its two readbacks invalidate timings.
+
+Use `-ExtendedOnly` to rerun the extended checks separately.
+`tooling/slint-mode-skins.ps1` accepts `-FeedbackDir $out -Backend vulkan`
+to replay the actual event times from the web checks. Each case can set
+`webCase` to its corresponding subdirectory name. Without that field the
+case ID selects the subdirectory. Native-only control captures still accept
+a single time and compare default and supplied skins.
+For the matching standard hit sequence, run the following with a fresh
+destination. The test compares both native windows on the return sample.
+
+```powershell
+& ./tooling/slint-viewer.ps1 -Manifest $manifest -FeedbackDir $out -Output $native -Backend vulkan
+```
+
+For the native GPU producer, pass `-GridOnly -Pump -Stream` to
+`tooling/slint-viewer.ps1`. Add `-Uncapped` to measure immediate presentation
+when supported. The JSON producer entry contains completion observations,
+selected samples and synchronous draws. Gaps and render time include host
+scheduling and the observation delay of at most two pending submissions.
+The Slint main and grid entries measure AfterRendering callbacks, before
+presentation. Timing runs use a single exclusive external GPU lease.
+
+## Matched Canvas frames and full HUD
+
+Run `validate-viewer.ps1` with `-Stepmania -Health` and the two extra
+mania fixtures. Keep the web and Slint manifests in sync, including
+individual replay times. Use `slint-mode-skins.ps1 -CheckFlyingNotes`
+with the same feedback directory to sample flights both ways. Return
+samples seek forward and then revisit the captured time. The normal
+capture pass stays separate from timing. With the five local fixture
+aliases and default 1150 × 733 Slint test window, run
+
+```powershell
+node tooling/native-grid/compare-stages.mjs $web $modes $standard $newReport
+```
+
+The script aligns the playfields at 960 × 540 and checks sample times
+and web grades. It compares each host to Canvas, including the fallback
+background. Active pixels have a channel above 64 in either image.
+The large-error count uses a maximum channel difference above 32.
+Inspect mismatches directly. A low mean can hide a missing digit.
+
+In `slint-viewer.ps1` use `-GridOnly -Pump -FullGrid -GpuHud` for the
+1920 × 1080 grid with the five replay HUDs. Add `-Stream` for a producer
+on its own thread. Use `-StreamDepth 1` to bound it to one pending set,
+or use the default of two. `-Mailbox` requests the freshest complete
+image on supported surfaces. Check actual present modes in the CSV.
+`TOOLBOX_TRACE_SURFACES=1` logs each surface width and microseconds for
+acquisition, setup, painting, flush and presentation. Use it only for
+diagnostics. The producer excludes player cards, backdrop, controls and
+F9. Verify them with a separate `-SnapshotPerformance` run.
+
+### Check the actual native counters against Canvas
+
+Build the two offline checkers inside the checkout. Use an existing
+mode fixture manifest outside the checkout. Include 7K and catch as
+well as 4K and taiko. These checks use matching NM chart revisions.
+
+```powershell
+cargo build --locked -p score-engine --example replay_check
+cargo build --locked -p toolbox-slint --example hud_check
+node tooling/native-grid/check-mode-hud.mjs $manifest
+```
+
+The checker reads the production Canvas judgement prefixes just before
+and at event boundaries. It checks up to 8,002 timestamps in reverse
+order for each recording, including the manifest timestamp. It compares
+displayed accuracy and combo. For catch it also samples input transitions,
+counts and the last 28 judgements. It checks the data used by the HUD.
+Use screenshots to verify skin layouts and the text actually displayed. Expected values travel through a
+bounded pipe. Results identify mismatches by sample index. Add
+`-CheckHud` to `tooling/slint-mode-skins.ps1` to run the checker before
+capturing real windows. Keep the same-clock visual checks for placement,
+sprites, animation and fading.
+
+### Slint Unlimited FPS
+
+Use `tooling/slint-viewer.ps1 -Unlimited -Pump` with the usual Mayday
+manifest, media, backend and output arguments. The trace starts with an
+isolated profile, presses F8 in the main window, toggles it off and on from
+the pop-out when present, then requires a continuous run with completed
+sets and FIFO presentation by default. Add `-Uncapped` to test both switches together. Use `-FullGrid -GridOnly -GpuHud` for four
+full-resolution tiles with the GPU HUD. `-Stream` starts the producer
+directly for profiling. `-Uncapped` separately removes window pacing.
+
+Use `-SlowReplay` to inject a 30 ms delay on the producer thread. Compare
+the two window callback rates with actual replay completions. Add `-DelayMs 110`
+to check sustained stalls exceeding ten refresh cycles at 144 Hz. Repainting a
+prior texture counts as a window callback only. It never counts as a new
+replay frame. Keep this test separate from normal timings.

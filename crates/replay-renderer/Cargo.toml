@@ -8,7 +8,7 @@ description = "Replay playfields, judgments, skin loading and native GPU or rast
 
 [package.metadata.toolbox]
 layer = "adapter"
-capabilities = { replay-renderer = "replay_renderer::ReplayRenderer", replay-gpu = "replay_renderer::gpu::GpuRenderer", replay-raster = "replay_renderer::ReplayRenderer" }
+capabilities = { replay-beam = "replay_renderer::gpu::BeamRenderer", replay-renderer = "replay_renderer::ReplayRenderer", replay-gpu = "replay_renderer::gpu::GpuRenderer", replay-raster = "replay_renderer::ReplayRenderer" }
 keywords = ["wgpu", "playfield", "rendering", "replay", "raster"]
 
 [dependencies]

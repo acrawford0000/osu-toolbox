@@ -5,6 +5,7 @@ const TEXTURE: f32 = 480. / 768.;
 
 #[derive(Clone)]
 struct Lane {
+    flash_width: [f32; 2],
     left: f32,
     width: f32,
     edge: f32,
@@ -44,6 +45,10 @@ pub(super) struct Stage {
     hint: Clip,
     bottom: Clip,
     beam: Clip,
+    flashes: [Clip; 2],
+    grades: [Clip; 6],
+    score: f32,
+    combo: Option<f32>,
 }
 
 fn number(input: &str) -> Option<f32> {
@@ -160,6 +165,8 @@ impl Stage {
                 }
             };
             lanes.push(Lane {
+                flash_width: ["lightingnwidth", "lightinglwidth"]
+                    .map(|k| field(k, i).filter(|v| *v > 0.).unwrap_or(width).min(480.)),
                 key_sign: [sign("key", ""), sign("key", "d")],
                 note_sign: [sign("note", ""), sign("note", "h")],
                 body_sign: sign("note", "l"),
@@ -221,6 +228,11 @@ impl Stage {
             bottom: clip("stagebottom", "mania-stage-bottom"),
             hint: clip("stagehint", "mania-stage-hint"),
             beam,
+            flashes: ["lightingn", "lightingl"].map(|k| clip(k, k)),
+            grades: ["hit0", "hit50", "hit100", "hit300", "hit200", "hit300g"]
+                .map(|k| clip(k, &format!("mania-{k}"))),
+            score: pos("scoreposition", if legacy { 300. } else { 160. }),
+            combo: legacy.then(|| pos("comboposition", 111.)),
         })
     }
 
@@ -230,6 +242,7 @@ impl Stage {
         keys: u32,
         notes: &[(usize, f32, f32, bool, u8)],
         y: impl Fn(f64) -> f32,
+        flashes: &[Option<(f64, bool)>; 18],
     ) -> Option<()> {
         let u = s.h / 480.;
         let fit = (s.w / (u * self.width)).min(1.);
@@ -497,6 +510,99 @@ impl Stage {
                 PLAIN,
                 255,
             )?;
+        }
+        if !s.viewer {
+            // The web viewer composites these layers separately on its HUD.
+            s.additive = true;
+            for (lane, flash) in self.lanes.iter().zip(flashes) {
+                let Some((at, held)) = *flash else { continue };
+                let age = (s.time - at) as f32;
+                let kind = usize::from(held);
+                let frames = &self.flashes[kind].frames;
+                if frames.is_empty() {
+                    continue;
+                }
+                let fps = (frames.len() as f32 / 0.17).min(60.);
+                let index = (age * fps / 1000.) as usize;
+                let Some(&img) = frames.get(if held { index % frames.len() } else { index }) else {
+                    continue;
+                };
+                let scale = u * TEXTURE * lane.flash_width[kind] / 30.;
+                let alpha = if held {
+                    255
+                } else {
+                    (255. * (1. - age / 160.)).round() as u8
+                };
+                s.sprite(
+                    img,
+                    (cx(lane), flip(line)),
+                    (img.w * scale * fit, img.h * scale * stage_sign),
+                    PLAIN,
+                    alpha,
+                )?;
+            }
+            s.additive = false;
+            // Legacy skins can use pictograms for combo digits. This layer is
+            // independent of hit300/300g, and disappears on a combo reset.
+            if let Some(y) = self.combo
+                && let Some(hud) = &s.reactions.mode_hud
+            {
+                let mut count = hud.combo_at(s.time);
+                let mut digits = [None; 10];
+                let mut width = 0.;
+                let mut height = 0_f32;
+                for slot in &mut digits {
+                    if count == 0 {
+                        break;
+                    }
+                    let Some(image) = s.art.combo_digits[(count % 10) as usize] else {
+                        break;
+                    };
+                    *slot = Some(image);
+                    width += if width == 0. {
+                        image.w
+                    } else {
+                        (image.w - s.art.combo_overlap).max(1.)
+                    };
+                    height = height.max(image.h);
+                    count /= 10;
+                }
+                if count == 0 {
+                    let mut x = mid - width * sx * TEXTURE * 0.5;
+                    for &img in digits.iter().rev().flatten() {
+                        s.sprite(
+                            img,
+                            (
+                                x + img.w * sx * TEXTURE * 0.5,
+                                flip(y * u) + (height - img.h) * u * TEXTURE * 0.5,
+                            ),
+                            (img.w * sx * TEXTURE, img.h * u * TEXTURE),
+                            PLAIN,
+                            255,
+                        )?;
+                        x += (img.w - s.art.combo_overlap).max(1.) * sx * TEXTURE;
+                    }
+                }
+            }
+            let grades = &s.reactions.grades;
+            let count = grades.partition_point(|e| e.0 <= s.time);
+            if let Some(&(at, _, result)) = grades[..count].last()
+                && s.time - at < 280.
+            {
+                let age = (s.time - at) as f32;
+                let frames = &self.grades[usize::from(result)].frames;
+                if let Some(&img) = frames.get((age / 50.) as usize).or_else(|| frames.last()) {
+                    let scale = u * TEXTURE * (1. + 0.15 * (1. - age / 80.).clamp(0., 1.));
+                    let alpha = (255. * ((280. - age) / 110.).min(1.)).round() as u8;
+                    s.sprite(
+                        img,
+                        (mid, flip(self.score * u)),
+                        (img.w * scale * fit, img.h * scale),
+                        PLAIN,
+                        alpha,
+                    )?;
+                }
+            }
         }
         Some(())
     }

@@ -8,11 +8,15 @@ use wgpu::*;
 fn error(e: impl ToString) -> JsValue {
     JsValue::from_str(&e.to_string())
 }
+mod beam;
 struct Gpu {
+    target: Target,
+    renderer: GpuRenderer,
+}
+struct Target {
     surface: Surface<'static>,
     device: Device,
     queue: Queue,
-    renderer: GpuRenderer,
     lost: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 #[wasm_bindgen]
@@ -90,104 +94,27 @@ impl Player {
         Ok(())
     }
     pub async fn connect(&mut self, canvas: JsValue, gl: bool) -> Result<(), JsValue> {
-        let mut desc = InstanceDescriptor::new_without_display_handle();
-        desc.backends = if gl {
-            Backends::GL
-        } else {
-            Backends::BROWSER_WEBGPU
-        };
-        let instance = Instance::new(desc);
-        let surface = instance
-            .create_surface(if let Some(c) = canvas.dyn_ref::<HtmlCanvasElement>() {
-                SurfaceTarget::Canvas(c.clone())
-            } else {
-                SurfaceTarget::OffscreenCanvas(canvas.dyn_into::<OffscreenCanvas>()?)
-            })
-            .map_err(error)?;
-        let adapter = instance
-            .request_adapter(&RequestAdapterOptions {
-                compatible_surface: Some(&surface),
-                ..Default::default()
-            })
-            .await
-            .map_err(error)?;
-        if adapter.get_info().device_type == DeviceType::Cpu {
-            return Err(error("Software adapter"));
-        }
-        let (device, queue) = adapter
-            .request_device(&DeviceDescriptor {
-                required_limits: if gl {
-                    // The skinned ruleset atlas uses a 4096-wide page. WebGL2's
-                    // portable default of 2048 can omit required sprites.
-                    let mut limits = Limits::downlevel_webgl2_defaults();
-                    limits.max_texture_dimension_2d =
-                        adapter.limits().max_texture_dimension_2d.min(4096);
-                    limits
-                } else {
-                    Limits::default()
-                },
-                ..Default::default()
-            })
-            .await
-            .map_err(error)?;
-        if !GpuRenderer::supports(&device.limits()) {
-            return Err(error("Unsupported renderer limits"));
-        }
-        let lost = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let flag = lost.clone();
-        device.set_device_lost_callback(move |_, _| {
-            flag.store(true, std::sync::atomic::Ordering::Release)
-        });
-        let flag = lost.clone();
-        device.on_uncaptured_error(std::sync::Arc::new(move |e| {
-            web_sys::console::error_1(&error(e));
-            flag.store(true, std::sync::atomic::Ordering::Release)
-        }));
-        let mut config = surface
-            .get_default_config(&adapter, self.w, self.h)
-            .ok_or_else(|| error("No surface"))?;
-        config.format = surface
-            .get_capabilities(&adapter)
-            .formats
-            .into_iter()
-            .find(|f| matches!(f, TextureFormat::Bgra8Unorm | TextureFormat::Rgba8Unorm))
-            .ok_or_else(|| error("No linear output"))?;
-        if self.overlay && !gl {
-            config.alpha_mode = CompositeAlphaMode::PreMultiplied;
-        }
-        surface.configure(&device, &config);
-        let mut renderer = GpuRenderer::for_surface(&device, &queue, config.format)
+        let (target, format) = open_surface(canvas, gl, self.w, self.h, self.overlay).await?;
+        let mut renderer = GpuRenderer::for_surface(&target.device, &target.queue, format)
             .ok_or_else(|| error("Unsupported surface format"))?;
         renderer.set_skin_for_mode(&self.skin, self.chart.mode());
         renderer.set_transparent(self.overlay);
         renderer.set_stable_field(self.stable);
-        self.gpu = Some(Gpu {
-            surface,
-            device,
-            queue,
-            renderer,
-            lost,
-        });
+        self.gpu = Some(Gpu { target, renderer });
         Ok(())
     }
     pub fn draw(&mut self, time: f64) -> Result<(), JsValue> {
         let g = self.gpu.as_mut().ok_or_else(|| error("No device"))?;
-        if g.lost.load(std::sync::atomic::Ordering::Acquire) {
-            return Err(error("Device lost"));
-        }
-        let frame = match g.surface.get_current_texture() {
-            CurrentSurfaceTexture::Success(f) | CurrentSurfaceTexture::Suboptimal(f) => f,
-            _ => return Err(error("Surface lost")),
-        };
+        let frame = g.target.acquire()?;
         g.renderer
             .draw_into(&self.chart, time, &self.frames, &frame.texture)
             .ok_or_else(|| error("Over budget"))?;
-        g.queue.present(frame);
+        g.target.queue.present(frame);
         Ok(())
     }
     pub fn destroy_device(&self) {
         if let Some(g) = &self.gpu {
-            g.device.destroy()
+            g.target.device.destroy()
         }
     }
     pub fn raster(&mut self, time: f64) -> Result<Vec<u8>, JsValue> {
@@ -204,4 +131,103 @@ impl Player {
             .then_some(pixels)
             .ok_or_else(|| error("Raster failed"))
     }
+}
+
+impl Target {
+    fn acquire(&self) -> Result<SurfaceTexture, JsValue> {
+        if self.lost.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(error("Device lost"));
+        }
+        let frame = match self.surface.get_current_texture() {
+            CurrentSurfaceTexture::Success(f) | CurrentSurfaceTexture::Suboptimal(f) => f,
+            _ => return Err(error("Surface lost")),
+        };
+
+        Ok(frame)
+    }
+}
+
+async fn open_surface(
+    canvas: JsValue,
+    gl: bool,
+    width: u32,
+    height: u32,
+    overlay: bool,
+) -> Result<(Target, TextureFormat), JsValue> {
+    let mut desc = InstanceDescriptor::new_without_display_handle();
+    desc.backends = if gl {
+        Backends::GL
+    } else {
+        Backends::BROWSER_WEBGPU
+    };
+    let instance = Instance::new(desc);
+    let surface = instance
+        .create_surface(if let Some(c) = canvas.dyn_ref::<HtmlCanvasElement>() {
+            SurfaceTarget::Canvas(c.clone())
+        } else {
+            SurfaceTarget::OffscreenCanvas(canvas.dyn_into::<OffscreenCanvas>()?)
+        })
+        .map_err(error)?;
+    let adapter = instance
+        .request_adapter(&RequestAdapterOptions {
+            compatible_surface: Some(&surface),
+            ..Default::default()
+        })
+        .await
+        .map_err(error)?;
+    if adapter.get_info().device_type == DeviceType::Cpu {
+        return Err(error("Software adapter"));
+    }
+    let (device, queue) = adapter
+        .request_device(&DeviceDescriptor {
+            required_limits: if gl {
+                // The skinned ruleset atlas uses a 4096-wide page. WebGL2's
+                // portable default of 2048 can omit required sprites.
+                let mut limits = Limits::downlevel_webgl2_defaults();
+                limits.max_texture_dimension_2d =
+                    adapter.limits().max_texture_dimension_2d.min(4096);
+                limits
+            } else {
+                Limits::default()
+            },
+            ..Default::default()
+        })
+        .await
+        .map_err(error)?;
+    if !GpuRenderer::supports(&device.limits()) {
+        return Err(error("Unsupported renderer limits"));
+    }
+    let lost = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = lost.clone();
+    device.set_device_lost_callback(move |_, _| {
+        flag.store(true, std::sync::atomic::Ordering::Release)
+    });
+    let flag = lost.clone();
+    device.on_uncaptured_error(std::sync::Arc::new(move |e| {
+        web_sys::console::error_1(&error(e));
+        flag.store(true, std::sync::atomic::Ordering::Release)
+    }));
+    let mut config = surface
+        .get_default_config(&adapter, width, height)
+        .ok_or_else(|| error("No surface"))?;
+    config.format = surface
+        .get_capabilities(&adapter)
+        .formats
+        .into_iter()
+        .find(|f| matches!(f, TextureFormat::Bgra8Unorm | TextureFormat::Rgba8Unorm))
+        .ok_or_else(|| error("No linear output"))?;
+    if overlay && !gl {
+        config.alpha_mode = CompositeAlphaMode::PreMultiplied;
+    }
+    surface.configure(&device, &config);
+
+    Ok((
+        Target {
+            surface,
+            device,
+            queue,
+            lost,
+        },
+        config.format,
+    ))
 }

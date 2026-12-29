@@ -59,6 +59,7 @@
       division: room?.pair.division ?? p.division,
       colors: [a.color, b?.color ?? p.colors[1]],
       trails: p.trails,
+      flyingNotes: p.flyingNotes,
       showHidden: p.showHidden,
       showFlashlight: p.showFlashlight,
       cursorSize: p.cursorSize,

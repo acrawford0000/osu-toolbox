@@ -46,9 +46,11 @@ impl Selection {
                 }
                 if let Some(saved) = s.art.saved_play.take() {
                     (s.art.players[0], s.frames) = *saved;
+                    s.refresh_standard_input();
                     s.art.mix = None;
                 }
-                let details = super::Details::new(&mut r, &s.renderer);
+                let mut details = super::Details::new(&mut r, &s.renderer);
+                details.install(&mut s.renderer, slot, Some(&r));
                 s.others.get_or_insert_with(Default::default)[slot - 1] = r.frames;
                 s.art.players[slot] = details;
                 s.offsets[slot] = 0;
@@ -283,6 +285,7 @@ impl Library {
                 return Err("This replay uses a converted difficulty.");
             }
             next.art.players[0] = super::Details::new(&mut r, &next.renderer);
+            next.art.players[0].install(&mut next.renderer, 0, Some(&r));
             next.frames = r.frames;
         }
         Ok(Selection::Play(Box::new(next)))

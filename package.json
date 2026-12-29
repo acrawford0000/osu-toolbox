@@ -7,6 +7,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "replay:beam": "pwsh -NoProfile -File tooling/beam.ps1",
     "replay:source": "python tooling/replay-source.py",
     "replay:tiles": "python tooling/replay-tiles.py",
     "replay:check": "pwsh -NoProfile -File tooling/replay-check.ps1",

@@ -1,9 +1,9 @@
 import { prepareShared, submittedField } from './shared-renderer';
 import { paint } from './paint';
 import { replayAcceleration, setReplayAcceleration, sharedPreference } from './gpu';
-import { installWorkerFlag } from './flags';
+import { restoreTile } from './tile-art';
 import type { TileMessage, TileResult } from './tile-renderer';
-import type { PaintView, Skin } from './model';
+import type { PaintView } from './model';
 
 let game: Pick<PaintView, 'map' | 'replay' | 'skin'>;
 const buffer = new OffscreenCanvas(1, 1);
@@ -17,21 +17,7 @@ self.onmessage = ({ data }: MessageEvent<TileMessage>) => {
 };
 async function draw(data: TileMessage) {
   if (data.type === 'load') {
-    const { skin, replay, map, flag, badge } = data;
-    // The shared sprite routines read intrinsic image dimensions, never DOM
-    // layout. Supply those aliases on this worker's transferred bitmaps.
-    for (const img of Object.values(skin.images)) {
-      Object.defineProperties(img, {
-        naturalWidth: { value: img.width },
-        naturalHeight: { value: img.height },
-      });
-    }
-    const images = skin.images as unknown as Skin['images'];
-    const animations = Object.fromEntries(
-      Object.entries(skin.animations).map(([k, keys]) => [k, keys.map((key) => images[key]!)]),
-    );
-    game = { map, replay, skin: { ...skin, images, animations, sounds: {} } };
-    installWorkerFlag(replay, flag, badge);
+    game = restoreTile(data);
     return;
   }
   if (buffer.width !== data.width) buffer.width = data.width;

@@ -112,10 +112,11 @@ The **Performance overlay** separates three rates.
 Only independent, recorded or Auto playfields use Unlimited FPS. Combined
 views, live feeds and unsupported workers retain refresh-synced rendering.
 If a worker fails, toggle the option off and on to retry. Completion rates
-disappear when sampling stops. After the first complete WebGPU sample, up
-to three frames can be in flight for one playfield. Multi-tile grids draw
-their tiles in parallel and wait for each complete set before starting the
-next. Compatibility renderers start one sample at a time. Only the newest
+disappear when sampling stops. In this build, supported single and four-view
+standard WebGPU layouts use a worker with two sets in flight. The grid
+shares a single submission across four independent skins. Each tile keeps
+its own clock offset, animation settings, input and HUD. Mixed grids or
+incompatible settings retain independent tile workers. Only the newest
 complete set waits for display. Seeking invalidates earlier samples.
 
 On WebGPU the worker waits for the playfield queue and transfers the composed
@@ -346,3 +347,57 @@ describes the drawing API and does not guarantee software rasterization.
 
 The [compatibility build](../tooling/native-grid/README.md) and plain Vite
 preview keep the original Canvas playfield with optional WebGL 2 effects.
+
+### WebGPU playback
+
+In the WebView2 hosts, paced and Unlimited playback use [Beam](../tooling/native-grid/README.md#beam-comparison)
+for a supported standard main view and for groups of four equal-size
+standard playfields. The four views share one sampled time with each
+recording's offset. A packed worker draws the feedback over each skin.
+The window displays the newest complete frame on its refresh callback.
+Unsupported layouts, paused seeks and device recovery keep the existing
+renderers. The other rulesets retain their own effects and HUD.
+
+### Slint viewer
+
+Press F9 to toggle the performance overlay in both windows. The pop-out
+shows its own render samples. The main window owns performance recordings.
+Choose a renderer in **Viewer options → Display** and restart. Automatic,
+Vulkan, DirectX 12 and software are available in the Windows build.
+The active renderer label shows the backend in use.
+
+Choose **Viewer options → Display → Unlimited FPS** or press **F8** in
+either playfield. This setting starts off and is saved across launches.
+During GPU playback, the renderer works continuously while the windows
+stay synchronized to the display by default. This can increase GPU load and power use.
+Pausing, hiding the viewer or switching to software stops the producer.
+
+Turn on **Uncap FPS** or press **Shift+F8** to also let the windows present
+as fast as the GPU permits. You can use either switch alone or both together.
+Uncapped presentation may cause tearing and resets when you close the app.
+
+The renderer keeps at most two sets in flight. At each draw both
+windows use the latest complete set for the current chart position. The
+HUD follows that sample. **Show render FPS** reports the window rates and
+GPU sets per second separately. A set contains one playfield in a single
+window or all five when comparing four linked playfields. F9 measures
+window rendering. Neither counter measures physical display scanout.
+
+Native feedback reconstructs visual events from unmodified recordings.
+It does not replace saved results or establish scoring parity.
+
+### Replay display choices
+
+For a taiko replay, open **Viewer options** and clear **Flying notes** to
+remove successful notes from the lane immediately. The default is on.
+Miss fades, drum presses, judgements and scores stay visible. The main
+viewer saves this setting. A separate web grid can override it for the
+current session.
+
+For a full-resolution, linked standard replay, Slint draws supported
+skin counters, health, inputs and timing into all five GPU textures
+automatically when the full HUD is enabled.
+Incompatible skins and options keep the Slint HUD. Window controls, player
+cards and F9 remain part of window composition. Try `--mailbox` to request
+the latest complete frame at refresh. A surface without Mailbox support
+keeps FIFO. Normal launches still use FIFO.

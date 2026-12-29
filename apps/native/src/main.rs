@@ -272,6 +272,8 @@ fn desktop(
             || restored.global::<bindings::MetricsState>().get_corner() != 2
             || (restored.global::<bindings::MusicState>().get_volume() - 0.37).abs() > 0.001
             || !state.get_muted()
+            || !state.get_unlimited()
+            || state.get_flying_notes()
             || (state.get_cursor_size() - 1.5).abs() > 0.001
             || state.get_quality() != 1.0
         {
@@ -404,6 +406,7 @@ fn desktop(
         ui.run().map_err(Into::into)
     };
     _viewer.stop();
+    viewer::stop_stream();
     if testing {
         eprintln!("Stopped event loop");
     }

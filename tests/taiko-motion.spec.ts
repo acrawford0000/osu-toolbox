@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { recording } from './replay-recording';
 import { chart, playfield } from '../modules/replay-viewer/src/playfield';
-import { taikoMotion } from '../modules/replay-viewer/src/tracks';
+import { drumReaction, taikoMotion } from '../modules/replay-viewer/src/tracks';
 
 function fixture() {
   const { beatmap: map, replay } = recording();
@@ -66,4 +66,21 @@ test('taiko objects retain their own velocity on either side of a change, even f
   expect(at(1920, 1080, 1800).distance(2000, 1500)).toBeCloseTo(frame.distance(2000, 1500) / 5);
   replay.lazer = { mods: [{ acronym: 'CS' }] };
   expect(at().distance(2000)).toBeCloseTo(2 * at().distance(1500));
+});
+
+test('taiko strikes lift above the lane, settle and disappear at the same times after seeking', () => {
+  expect(drumReaction(-1, true, 1)).toBeUndefined();
+  const hit = drumReaction(0, true, 1);
+  expect(hit).toEqual({ lift: 0, scale: 1, opacity: 1 });
+  expect(drumReaction(300, true, 1)).toMatchObject({ lift: 1, opacity: 0.625 });
+  expect(drumReaction(300, true, 1)?.scale).toBeCloseTo(0.85);
+  expect(drumReaction(450, true, 1.5)?.lift).toBe(1);
+  expect(drumReaction(610, true, 1)?.lift).toBeLessThan(1);
+  expect(drumReaction(799, true, 1)?.opacity).toBeCloseTo(0, 2);
+  expect(drumReaction(800, true, 1)).toBeUndefined();
+  expect(drumReaction(300, true, 1, false)).toBeUndefined();
+  expect(drumReaction(50, false, 1, false)).toEqual(drumReaction(50, false, 1));
+  expect(drumReaction(50, false, 1)).toEqual({ lift: 0, scale: 1, opacity: 0.5 });
+  expect(drumReaction(100, false, 1)).toBeUndefined();
+  expect(drumReaction(0, true, 1)).toEqual(hit);
 });

@@ -80,6 +80,8 @@ pub trait GraphicsBackend {
     type WindowSurface: WindowSurface<Self::Renderer>;
     const NAME: &'static str;
     fn new_suspended() -> Self;
+    /// A replay observation callback records timestamps without touching the target.
+    fn observational_notifier(&self) -> bool { false }
     fn clear_graphics_context(&self);
     fn begin_surface_rendering(
         &self,
@@ -169,10 +171,15 @@ impl<B: GraphicsBackend> FemtoVGRenderer<B> {
         translation: (f32, f32),
         surface_size: i_slint_core::api::PhysicalSize,
     ) -> Result<DrawOutcome, i_slint_core::platform::PlatformError> {
+        static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let profile = *TRACE.get_or_init(|| std::env::var_os("TOOLBOX_TRACE_SURFACES").is_some());
+        let start = profile.then(std::time::Instant::now);
+        let mut phases = [0u128; 4];
         let surface = match self.graphics_backend.begin_surface_rendering()? {
             BeginRendering::Acquired(s) => s,
             BeginRendering::Skipped(outcome) => return Ok(outcome),
         };
+        if let Some(start) = start { phases[0] = start.elapsed().as_micros(); }
         let render_target = surface.initial_render_target();
 
         if self.rendering_first_time.take() {
@@ -243,6 +250,7 @@ impl<B: GraphicsBackend> FemtoVGRenderer<B> {
                 }
 
                 if let Some(notifier_fn) = self.rendering_notifier.borrow_mut().as_mut() {
+                    if !self.graphics_backend.observational_notifier() {
                     let mut femtovg_canvas = canvas.borrow_mut();
                     // For the BeforeRendering rendering notifier callback it's important that this happens *after* clearing
                     // the back buffer, in order to allow the callback to provide its own rendering of the background.
@@ -254,12 +262,13 @@ impl<B: GraphicsBackend> FemtoVGRenderer<B> {
                     femtovg_canvas.set_size(surface_size.width, surface_size.height, scale);
                     select_render_target(&mut femtovg_canvas, render_target);
                     drop(femtovg_canvas);
-
+                    }
                     self.with_graphics_api(|api| {
                         notifier_fn.notify(RenderingState::BeforeRendering, &api)
                     })?;
                 }
 
+                if let Some(start) = start { phases[1] = start.elapsed().as_micros(); }
                 self.graphics_cache.clear_cache_if_scale_factor_changed(window);
                 self.layer_cache.clear_cache_if_scale_factor_changed(window);
                 self.box_shadow_cache.clear_cache_if_scale_factor_changed(window);
@@ -313,6 +322,7 @@ impl<B: GraphicsBackend> FemtoVGRenderer<B> {
                     collector.measure_frame_rendered(&mut item_renderer, metrics);
                 }
 
+                if let Some(start) = start { phases[2] = start.elapsed().as_micros(); }
                 let commands = canvas.borrow_mut().flush_to_output(surface.render_output());
                 self.graphics_backend.submit_commands(commands);
 
@@ -328,7 +338,12 @@ impl<B: GraphicsBackend> FemtoVGRenderer<B> {
             self.with_graphics_api(|api| callback.notify(RenderingState::AfterRendering, &api))?;
         }
 
+        if let Some(start) = start { phases[3] = start.elapsed().as_micros(); }
         self.graphics_backend.present_surface(surface)?;
+        if let Some(start) = start {
+            let [a,b,c,d] = phases;
+            eprintln!("SurfaceUs {} {} {} {} {} {}", window_size.width, a, b-a, c-b, d-c, start.elapsed().as_micros()-d);
+        }
         Ok(DrawOutcome::Success)
     }
 

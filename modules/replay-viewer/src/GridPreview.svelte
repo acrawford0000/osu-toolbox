@@ -195,13 +195,12 @@
     }
     const uncapped = grid.unlimited;
     const acceleration = grid.acceleration;
-    // Disabling also clears a worker failure so the next enable can retry.
-    if (!uncapped) unlimited.update(false, [], c, acceleration);
-    else if (!c.rate) unlimited.stop();
+    if (!c.rate) unlimited.stop();
     setReplayAcceleration(acceleration);
     const combined = comparison;
     const overrides = [...speeds];
     const cursorSize = grid.cursorSize,
+      flyingNotes = grid.flyingNotes,
       trails = grid.trails;
     const contexts = nodes.map((node) => node?.getContext('2d'));
     for (const [i, ctx] of contexts.entries()) {
@@ -246,6 +245,7 @@
           colors: [t.color, other?.color ?? t.color],
           time: time + t.shift,
           trails,
+          flyingNotes,
           maniaSpeed: overrides[i],
           showFlashlight: c.showFlashlight,
           showHidden: c.showHidden,
@@ -253,17 +253,19 @@
         };
         fields.push({ ctx, view });
       }
-      const active =
-        uncapped &&
-        unlimited.update(
-          uncapped && !combined && time < c.end && fields.length === cells.filter(Boolean).length,
-          fields.map(({ ctx, view }) => ({
-            ctx,
-            view: { ...view, time: view.time - time + c.time },
-          })),
-          c,
-          acceleration,
-        );
+      const independent =
+        !combined && time < c.end && fields.length === cells.filter(Boolean).length;
+      const active = unlimited.update(
+        uncapped,
+        !independent
+          ? []
+          : fields.map(({ ctx, view }) => ({
+              ctx,
+              view: { ...view, time: view.time - time + c.time },
+            })),
+        c,
+        acceleration,
+      );
       if (active) {
         for (const renderer of renderers.values()) renderer.stop();
         renderers.clear();

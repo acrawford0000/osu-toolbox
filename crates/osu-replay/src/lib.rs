@@ -8,7 +8,7 @@ mod frames;
 #[cfg(feature = "playback")]
 mod health;
 #[cfg(feature = "playback")]
-pub use health::{HealthCurve, HealthInput, health_curve};
+pub use health::{HealthCurve, HealthInput, Kind as HealthKind, health_curve};
 #[cfg(feature = "playback")]
 mod map;
 #[cfg(feature = "playback")]

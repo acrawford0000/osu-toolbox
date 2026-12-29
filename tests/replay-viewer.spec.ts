@@ -574,14 +574,25 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await page.keyboard.press('Escape');
     await button(page, 'Play').click();
     await expect.poll(async () => Number(await seek(page).inputValue())).toBeGreaterThan(25200);
-    expect(await count()).toBe(paused);
+    // Paced WebGPU still uses the renderer. It must not refill the queue
+    // between display ticks. Compatibility builds draw without a worker.
+    const paced = await page.evaluate(async () => {
+      const samples = window.__replayFrames!;
+      const start = samples.completed;
+      for (let tick = 0; tick < 24; tick++) {
+        await new Promise(requestAnimationFrame);
+      }
+      return samples.completed - start;
+    });
+    expect(paced).toBeLessThanOrEqual(25);
   });
   test(host + ' · Unlimited FPS falls back when workers are blocked', async ({ page }) => {
     await open(page, host);
     await page.evaluate(() => {
       window.Worker = class extends Worker {
         constructor(url: string | URL, options?: WorkerOptions) {
-          if (options?.name === 'Replay tile') throw Error('Worker unavailable');
+          if (options?.name === 'Replay tile' || options?.name?.startsWith('Beam '))
+            throw Error('Worker unavailable');
           super(url, options);
         }
       };
@@ -1393,6 +1404,7 @@ test('recorded visibility mods, numeric dim and the effects preview use live vie
   await number.blur();
   await expect(number).toHaveValue('0');
   await dim.fill('0.42');
+  await expect(modal.getByRole('checkbox', { name: 'Flying notes' })).toHaveCount(0);
   await modal.getByRole('checkbox', { name: 'Cursor trails' }).uncheck();
   await modal.getByRole('slider', { name: 'Cursor size' }).fill('1.25');
   await modal.getByRole('slider', { name: 'Hitsounds' }).fill('0');
@@ -1688,6 +1700,20 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await seek(page).fill('25000');
     await expect.poll(ink).toBeCloseTo(0.5, 1);
   });
+  test(host + ' · Flying notes remembers the taiko viewer preference', async ({ page }) => {
+    await open(page, host, false, false, false, 1);
+    await button(page, 'Viewer options').click();
+    const flight = page.getByRole('checkbox', { name: 'Flying notes' });
+    await expect(flight).toBeChecked();
+    await flight.press('Space');
+    await expect(flight).not.toBeChecked();
+    await page.reload();
+    await button(page, 'Open replay').click();
+    await button(page, 'Viewer options').click();
+    await expect(flight).not.toBeChecked();
+    await flight.check();
+  });
+
   test(host + ' · single replay shows recorded taiko holds before Compare', async ({ page }) => {
     await open(page, host, false, false, false, 1);
     const history = page

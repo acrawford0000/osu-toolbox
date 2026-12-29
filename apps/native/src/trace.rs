@@ -30,6 +30,8 @@ pub(crate) struct Trace {
     grid_window: Rc<RefCell<Option<slint::Weak<crate::bindings::LinkedViewer>>>>,
     audio: Rc<Cell<crate::audio::AudioTelemetry>>,
     rows: Rc<RefCell<Vec<Row>>>,
+    // Count actual window callbacks even when a replay frame is reused.
+    redraws: Rc<RefCell<[Vec<u64>; 2]>>,
 }
 impl Trace {
     pub(crate) fn new(enabled: bool) -> Self {
@@ -45,6 +47,7 @@ impl Trace {
             grid_window: Default::default(),
             audio: Default::default(),
             rows: Default::default(),
+            redraws: Default::default(),
         }
     }
     pub(crate) fn link(&self, window: &crate::bindings::LinkedViewer) {
@@ -55,7 +58,10 @@ impl Trace {
                 .window()
                 .set_position(slint::PhysicalPosition::new(48, 32));
         }
-        if matched || (self.enabled && std::env::args_os().any(|a| a == "--snapshot-seek")) {
+        if matched
+            || (self.enabled
+                && std::env::args_os().any(|a| a == "--snapshot-seek" || a == "--full-grid"))
+        {
             let compact = !matched && std::env::args_os().any(|a| a == "--snapshot-windowed");
             let (w, h) = if compact { (1120, 700) } else { (1920, 1080) };
             window.window().set_size(slint::PhysicalSize::new(w, h));
@@ -105,6 +111,14 @@ impl Trace {
             && let Some(row) = self.rows.borrow_mut().last_mut()
         {
             let t = self.start.elapsed().as_micros();
+            let mut redraws = self.redraws.borrow_mut();
+            let samples = &mut redraws[usize::from(linked)];
+            if samples.len() < 300_000 {
+                samples.push(t as u64);
+            }
+            if (linked && row.grid != 0) || (!linked && row.main != 0) {
+                return;
+            }
             use slint::wgpu_30::wgpu::PresentMode;
             row.modes[usize::from(linked)] =
                 match i_slint_renderer_femtovg::wgpu::current_present_mode() {
@@ -220,8 +234,12 @@ impl Trace {
             ui.run()?;
             return Ok(());
         }
+        let test_unlimited = std::env::args_os().any(|a| a == "--test-unlimited");
         let mut started = false;
         let mut prepared = None;
+        let mut returning = capture && std::env::args_os().any(|a| a == "--return-seek");
+        let full_grid = grid && std::env::args_os().any(|a| a == "--full-grid");
+        let mut still_target = from;
         let start = Instant::now();
         let rows = self.rows.clone();
         timer.start(TimerMode::Repeated, Duration::from_millis(12), move || {
@@ -258,9 +276,9 @@ impl Trace {
             }
             // A key or focus change during setup must not turn a still into a
             // moving trace that can never reach the requested exact timestamp.
-            if !started && prepared.is_some() && (p.get_playing() || p.get_time() != from) {
+            if !started && prepared.is_some() && (p.get_playing() || p.get_time() != still_target) {
                 p.set_playing(false);
-                p.invoke_seek(from);
+                p.invoke_seek(still_target);
                 return;
             }
             if started && snapshot_metrics && p.get_time() >= from + 3000. {
@@ -320,7 +338,10 @@ impl Trace {
             if !started {
                 let Some(ready_since): Option<Instant> = prepared else {
                     p.set_linked(grid);
-                    p.invoke_seek(from);
+                    if returning {
+                        still_target = (from + 900.).min(p.get_duration() - 1.);
+                    }
+                    p.invoke_seek(still_target);
                     prepared = Some(Instant::now());
                     return;
                 };
@@ -330,15 +351,23 @@ impl Trace {
                     return;
                 }
                 if raster_still {
-                    if published.get() != Some((from, grid)) {
+                    if published.get() != Some((still_target, grid)) {
                         return;
                     }
                 } else if !rows.borrow().last().is_some_and(|r| {
-                    r.chart == from
+                    r.chart == still_target
                         && r.views == if grid { 5 } else { 1 }
                         && r.main != 0
                         && (!grid || r.grid != 0)
                 }) {
+                    return;
+                }
+                if returning {
+                    returning = false;
+                    eprintln!("Return seek {} to {}", still_target, from);
+                    still_target = from;
+                    p.invoke_seek(from);
+                    prepared = Some(Instant::now());
                     return;
                 }
                 if capture && ready_since.elapsed() < Duration::from_millis(600) {
@@ -348,6 +377,23 @@ impl Trace {
                     "Start frame ready after {} us",
                     ready_since.elapsed().as_micros()
                 );
+                if full_grid {
+                    let size = grid_window
+                        .borrow()
+                        .as_ref()
+                        .and_then(slint::Weak::upgrade)
+                        .map(|w| w.window().size());
+                    if size != Some(slint::PhysicalSize::new(1920, 1080)) {
+                        eprintln!("Unexpected full grid {size:?}");
+                        let _ = slint::quit_event_loop();
+                        return;
+                    }
+                    eprintln!(
+                        "Full grid 1920x1080 HUD={} GPU HUD={}",
+                        ui.global::<crate::bindings::ViewerOptions>().get_show_hud(),
+                        p.get_gpu_hud()
+                    );
+                }
                 if p.get_matched_surface() {
                     let linked = grid_window.borrow().as_ref().and_then(slint::Weak::upgrade);
                     let main = ui.window().size();
@@ -400,6 +446,39 @@ impl Trace {
                     let _ = slint::quit_event_loop();
                     return;
                 }
+                if test_unlimited {
+                    // Exercise the same focused key bindings as the viewer, on
+                    // a temporary trace profile. Fail if either window ignores it.
+                    let options = ui.global::<crate::bindings::ViewerOptions>();
+                    let f8 = slint::platform::Key::F8;
+                    if options.get_unlimited() || !options.get_gpu_available() {
+                        eprintln!("Expected a default GPU viewer before testing F8");
+                        let _ = slint::quit_event_loop();
+                        return;
+                    }
+                    crate::smoke::key(&ui, f8.into());
+                    if !options.get_unlimited() {
+                        eprintln!("Main window did not turn on Unlimited FPS");
+                        let _ = slint::quit_event_loop();
+                        return;
+                    }
+                    if grid {
+                        let linked = grid_window.borrow().as_ref().and_then(slint::Weak::upgrade);
+                        let Some(linked) = linked else {
+                            let _ = slint::quit_event_loop();
+                            return;
+                        };
+                        for expected in [false, true] {
+                            crate::smoke::key(&linked, f8.into());
+                            if options.get_unlimited() != expected {
+                                eprintln!("Linked F8 did not update the main setting");
+                                let _ = slint::quit_event_loop();
+                                return;
+                            }
+                        }
+                    }
+                    eprintln!("Unlimited FPS keyboard check passed grid={grid}");
+                }
                 p.set_playing(true);
                 started = true;
             } else if p.get_time() >= to.min(p.get_duration()) {
@@ -421,6 +500,31 @@ impl Trace {
             "frame,chart_ms,views,submitted_us,main_after_render_us,grid_after_render_us,drift_ms,corrections,pump_us,encode_start_us,audio_observation,seek_requested,seek_applied,residual_ms,main_present,grid_present"
         );
         let rows = self.rows.borrow();
+        if let (Some(first), Some(last)) = (
+            rows.iter().find(|r| r.chart >= from + 250.),
+            rows.iter().rev().find(|r| r.chart < to),
+        ) {
+            for (index, times) in self.redraws.borrow().iter().enumerate() {
+                let begin = times.partition_point(|&t| u128::from(t) < first.submit);
+                let end = times.partition_point(|&t| u128::from(t) < last.submit);
+                if end <= begin + 1 {
+                    continue;
+                }
+                let times = &times[begin..end];
+                let mut gaps: Vec<_> = times.windows(2).map(|p| p[1] - p[0]).collect();
+                gaps.sort_unstable();
+                let fps = gaps.len() as f64 * 1_000_000.
+                    / (times[times.len() - 1] - times[0]).max(1) as f64;
+                eprintln!(
+                    "Window callbacks {}",
+                    serde_json::json!({
+                        "grid": index == 1, "count": times.len(), "fps": fps,
+                        "p99Us": gaps[(gaps.len()*99).div_ceil(100)-1],
+                        "maxUs": gaps.last(), "over33ms": gaps.iter().filter(|&&t| t > 33000).count()
+                    })
+                );
+            }
+        }
         for (i, r) in rows.iter().enumerate() {
             println!(
                 "{i},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",

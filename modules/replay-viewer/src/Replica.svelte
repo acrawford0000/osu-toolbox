@@ -318,8 +318,8 @@
         previewHud: !!state.scene,
       };
       const active = unlimited.update(
-        !!state.unlimited && time < state.end,
-        [{ ctx, view: { ...view, time: state.time + state.chartOffset } }],
+        !!state.unlimited,
+        time >= state.end ? [] : [{ ctx, view: { ...view, time: state.time + state.chartOffset } }],
         state,
         state.acceleration,
       );
@@ -331,7 +331,7 @@
       if (state.rate && time < state.end) raf = requestAnimationFrame(render);
     };
     // Clock corrections replace the pending frame rather than painting a second one.
-    if (!state.unlimited) unlimited.stop();
+    if (!state.rate) unlimited.stop();
     if (state.rate && !state.unlimited) raf = requestAnimationFrame(render);
     else render();
     return () => cancelAnimationFrame(raf);

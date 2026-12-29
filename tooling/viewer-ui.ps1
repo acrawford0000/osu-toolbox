@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)][string]$Binary,
     [Parameter(Mandatory)][string]$Media,
     [string]$Modes,
+    [ValidateSet('software','automatic','vulkan','dx12')][string]$Backend='software',
     [Parameter(Mandatory)][string]$Output
 )
 $ErrorActionPreference='Stop'
@@ -18,13 +19,21 @@ function Save-ViewerPair($Name, $Size, $Chart, $Recording, $Skin, $Time, $Backdr
             throw 'Fixture changed'
         }
     }
-    $flags = @('--software', '--snapshot-seek', '--capture', "--size=$Size")
+    $flags = @('--snapshot-seek', '--capture', "--size=$Size")
+    if ($Backend -ne 'automatic') { $flags += "--$Backend" }
     if ($Name.StartsWith('standalone-')) { $flags += '--replay-viewer' }
     if ($Size -eq '480x800') { $flags += '--light' }
     $log = Join-Path $dir.FullName "$Name.log"
     $paths = $inputs.path
     & $Binary @flags --snapshot-single --viewer-trace $Time ($Time + 1) solo @paths 2>&1 | Set-Content $log
     if ($LASTEXITCODE) { throw "Viewer failed. See $log" }
+    if ($Backend -ne 'software') {
+        $api = if ($Backend -eq 'automatic') { '(Vulkan|Dx12|Metal|Gl)' } else { $Backend }
+        if (!(Select-String -Path $log -Quiet -Pattern "Desktop adapter .+ $api ") -or
+            (Select-String -Path $log -Quiet -Pattern 'Replay raster fallback')) {
+            throw "Expected hardware playback for $Name"
+        }
+    }
     $path = (Get-Content $log | Select-String '^Evidence (.*)$' | Select-Object -Last 1).Matches[0].Groups[1].Value
     foreach ($screen in 'main', 'options', 'windows', 'search') {
         Copy-Item -LiteralPath (Join-Path $path "$screen.png") -Destination (Join-Path $dir.FullName "$Name-$screen.png")

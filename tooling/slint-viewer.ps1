@@ -10,8 +10,19 @@ param(
     [ValidateSet('vulkan','dx12','software')][string]$Backend='vulkan',
     [switch]$Pump,
     [switch]$Uncapped,
+    [switch]$Unlimited,
+    [switch]$SlowReplay,
+    [ValidateSet(30,110)][int]$DelayMs=30,
+    [switch]$Mailbox,
+    [ValidateSet(1,2)][int]$StreamDepth=2,
+    [switch]$Stream,
+    [switch]$GpuHud,
+    [switch]$SlintHud,
+    [switch]$FullGrid,
     [string]$Binary,
     [switch]$SnapshotSeek,
+    [switch]$ReturnSeek,
+    [Parameter(ParameterSetName="Capture")][string]$FeedbackDir,
     [switch]$SnapshotPerformance,
     [switch]$SnapshotWindowed,
     [switch]$MatchSurfaces,
@@ -53,7 +64,7 @@ function Measure-ReplayIntervals([long[]]$Samples){
     }
 }
 
-function Measure-ReplayTrace($Path,$Mode,$Trial,$StartMs,$WithAudio,$Expected=$null) {
+function Measure-ReplayTrace($Path,$Mode,$Trial,$StartMs,$WithAudio,$Expected,$StopMs) {
     $rows=@(Import-Csv -LiteralPath $Path)
     if (!$rows.Count) {throw 'Empty replay trace'}
     $columns=$rows[0].PSObject.Properties.Name
@@ -108,7 +119,10 @@ function Measure-ReplayTrace($Path,$Mode,$Trial,$StartMs,$WithAudio,$Expected=$n
             $preparedIndex=$index
             continue
         }
-        if ($Expected -and $chart -gt $StartMs+250 -and $index -lt $rows.Count-1 -and
+        # The stop request can switch the two windows back to FIFO on
+        # consecutive redraws. Keep the terminal intervals in the timings,
+        # but require the requested mode only during the playback window.
+        if ($Expected -and $chart -gt $StartMs+250 -and $chart -lt $StopMs -and $index -lt $rows.Count-1 -and
             ($row.main_present -notmatch $Expected -or ($linked -and $row.grid_present -notmatch $Expected))) {
             throw "Unexpected presentation mode in $Mode at row $index ($chart ms): $($row.main_present) / $($row.grid_present)"
         }
@@ -193,7 +207,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Offline') {
         'fifo' {'^Fifo$'}
         'fast' {'^(Immediate|Mailbox)$'}
     }
-    Measure-ReplayTrace $TraceCsv $Layout 0 $begin $null $expected | ConvertTo-Json -Depth 4
+    Measure-ReplayTrace $TraceCsv $Layout 0 $begin $null $expected $end | ConvertTo-Json -Depth 4
     return
 }
 
@@ -201,6 +215,28 @@ $manifestPath=(Resolve-Path -LiteralPath $Manifest).Path
 $data=Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
 $target=if ($env:CARGO_TARGET_DIR){$env:CARGO_TARGET_DIR}else{Join-Path $PSScriptRoot '../target'}
 $exe=if ($Binary){(Resolve-Path -LiteralPath $Binary).Path}else{Join-Path $target 'release/toolbox-slint.exe'}
+if ($FeedbackDir) {
+    # Use exactly the chart times selected by the packaged web viewer, including
+    # the return to the first hit. The last process visits a later frame first.
+    if ($Case -ne 'mayday' -or $Media -or $DefaultSkin -or $SnapshotPerformance -or $Unlimited -or $Stream -or $Uncapped -or $Interleave -or $MatchSurfaces -or $Audible) {
+        throw 'Feedback captures use the four Mayday skins with a paused clock'
+    }
+    $samples=@(Get-Content -LiteralPath (Join-Path $FeedbackDir 'standard/feedback-auto.json') -Raw|ConvertFrom-Json | ForEach-Object {$_})
+    if ($samples.Count -ne 7 -or $samples[1].time -ne $samples[-1].time) {throw 'Expected a standard hit series with a return sample'}
+    $root=(New-Item -ItemType Directory -Path $Output).FullName
+    $hashes=for ($i=0;$i -lt $samples.Count;$i++) {
+        $sample=$samples[$i]
+        $t=[int]$sample.time
+        if ($sample.file -ne "auto-strike-$i.png" -or $t -lt 0 -or $t -gt 599000) {throw 'Invalid standard sample'}
+        $dest=Join-Path $root "strike-$i"
+        & $PSCommandPath -Manifest $manifestPath -Case mayday -Backend $Backend -Binary $exe -Output $dest -SnapshotSeek -GpuHud:$GpuHud -SlintHud:$SlintHud -ReturnSeek:($i -eq 6) -BeginMs $t -EndMs ($t+1000) | Out-Null
+        [pscustomobject]@{time=$t;main=(Get-FileHash -LiteralPath (Join-Path $dest 'main.png')).Hash;grid=(Get-FileHash -LiteralPath (Join-Path $dest 'grid.png')).Hash}
+    }
+    $hashes|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $root 'snapshots.json')
+    if (($hashes.main | Sort-Object -Unique).Count -lt 4 -or $hashes[1].main -ne $hashes[-1].main -or $hashes[1].grid -ne $hashes[-1].grid) {throw 'Missing animation or inconsistent return sample'}
+    $hashes
+    return
+}
 $inputs=@($data.$Case.chart)
 if ($Case -eq 'mayday') {
     $inputs+=@($data.mayday.cells[0..2].replay)
@@ -215,6 +251,15 @@ if ($Media) {
 }
 if ($Audible -and !$Media) {throw 'Supply a local media manifest'}
 $flags=@()
+if ($SlintHud) {
+    if ($GpuHud -or $Stream) { throw 'Choose one HUD comparison path' }
+    $flags+='--slint-hud'
+}
+if (($GpuHud -or $Stream) -and $MatchSurfaces) { throw 'GPU HUD requires the regular replay viewer' }
+if ($FullGrid) {
+    if ($MatchSurfaces -or $SnapshotWindowed -or !$GridOnly) { throw 'FullGrid requires a visible HUD grid' }
+    $flags+='--full-grid'
+}
 if ($MatchSurfaces) {
     if ($Media -or $Audible) {throw 'Matched surfaces use the bare GPU targets without media'}
     $flags+='--match-surfaces'
@@ -231,6 +276,7 @@ if ($SnapshotWindowed) {
 if ($SnapshotSeek) {
     if ($Interleave -or $Audible) {throw 'Snapshots require one muted schedule'}
     $flags+='--snapshot-seek'
+    if ($ReturnSeek) { $flags+='--return-seek' }
     $Trials=1
 }
 if ($Audible) { $flags+='--audible' }
@@ -240,9 +286,28 @@ if ($Backend -eq 'software') {
 }
 if ($Backend -eq 'vulkan') { $flags+='--vulkan' }
 if ($Backend -eq 'dx12') { $flags+='--dx12' }
+if ($SlowReplay) {
+    if (!$Pump -or $SnapshotSeek -or $SnapshotPerformance -or $Backend -eq 'software') {throw 'Slow replay requires live GPU playback'}
+    if ($DelayMs -eq 110) { $flags+='--stall-replay' } else { $flags+='--slow-replay' }
+}
+if ($Unlimited) {
+    if ($Mailbox -or $Stream -or !$Pump -or $Backend -eq 'software' -or $SnapshotSeek -or $MatchSurfaces -or $FeedbackDir) {
+        throw 'Use -Unlimited with -Pump and a live GPU viewer'
+    }
+    $flags+='--test-unlimited'
+}
+if ($Mailbox) {
+    if ($Uncapped -or !$Pump -or $Backend -eq 'software' -or $SnapshotSeek) { throw 'Use -Mailbox with a live GPU -Pump trace' }
+    $flags+='--mailbox'
+}
 if ($Uncapped) {
     if (!$Pump -or $Backend -eq 'software' -or $SnapshotSeek) {throw 'Use -Uncapped with a live GPU -Pump trace'}
     $flags+='--uncapped'
+}
+if ($Stream) {
+    if (!$GridOnly -or !$Pump -or $Backend -eq 'software' -or $SnapshotSeek) {throw 'Stream requires a live GPU grid with -Pump'}
+    $flags+='--gpu-stream'
+    if ($StreamDepth -eq 1) { $flags+='--stream-depth=1' }
 }
 if ($Pump) { $flags+='--frame-pump' }
 if ($Case -eq 'serious') { $flags+='--playfield=850x477' }
@@ -253,8 +318,8 @@ if ($Interleave -and $Pump) {throw 'Choose -Interleave or -Pump'}
 $folder=New-Item -ItemType Directory -Path $Output
 $meta=[ordered]@{
     sharing=$env:TOOLBOX_REPLAY_SHARING;gridOnly=$GridOnly.IsPresent
-    matchedSurfaces=$MatchSurfaces.IsPresent
-    version=2;uncapped=$Uncapped.IsPresent;backend=$Backend;pump=$Pump.IsPresent;beginMs=$begin;endMs=$end
+    matchedSurfaces=$MatchSurfaces.IsPresent; fullGrid=$FullGrid.IsPresent; gpuHudRequested=($GpuHud -or $Stream)
+    version=4;unlimited=$Unlimited.IsPresent;mailbox=$Mailbox.IsPresent;streamDepth=$StreamDepth;stream=$Stream.IsPresent;uncapped=$Uncapped.IsPresent;backend=$Backend;pump=$Pump.IsPresent;beginMs=$begin;endMs=$end
     revision=(git -C "$PSScriptRoot/.." rev-parse HEAD)
     binary=(Get-FileHash -LiteralPath $exe).Hash
     input=(Get-FileHash -LiteralPath $manifestPath).Hash
@@ -284,12 +349,14 @@ for ($i=0;$i -lt $Trials;$i++) {
         & $exe @runFlags --viewer-trace $begin $end $mode @paths 2> "$prefix.log" | Set-Content -LiteralPath "$prefix.csv"
         if ($LASTEXITCODE){throw "Viewer failed in $mode trial $i"}
         $report=Get-Content -Raw -LiteralPath "$prefix.log"
+        if ($SlintHud -and $report -match '(?m)^Replay GPU HUD active=true') {throw 'Expected widget HUD'}
         if ($Backend -ne 'software' -and $report -notmatch "Desktop adapter [^\r\n]+ $Backend (DiscreteGpu|IntegratedGpu|VirtualGpu|Other)") {
             throw "Expected hardware $Backend adapter. See $prefix.log"
         }
         if ($Backend -ne 'software' -and $report -match 'Replay raster fallback at [0-9]') {
             throw "Raster fallback in requested GPU trace. See $prefix.log"
         }
+        if ($Unlimited -and $report -notmatch 'Unlimited FPS keyboard check passed') {throw 'F8 did not change the setting'}
         if ($Uncapped) {
             foreach ($grid in $(if ($mode -eq 'grid') {'false','true'}else{'false'})) {
                 if ($report -notmatch "Replay surface grid=$grid present=(Immediate|Mailbox)") {
@@ -308,12 +375,32 @@ for ($i=0;$i -lt $Trials;$i++) {
             continue
         }
         if ($SnapshotSeek) {
+            if ($ReturnSeek -and $report -notmatch "Return seek [0-9.]+ to $begin") {throw 'Missing reverse seek'}
+            if ($GpuHud -and $report -notmatch '(?m)^Replay GPU HUD active=true') {throw 'GPU HUD unavailable during capture'}
             $source=(Get-Content -LiteralPath "$prefix.log"|Where-Object {$_ -match '^Evidence '}) -replace '^Evidence ',''
             foreach ($image in 'main.png','grid.png') {Copy-Item -LiteralPath (Join-Path $source $image) -Destination $folder.FullName}
             continue
         }
-        $expected=if($Uncapped){'^(Immediate|Mailbox)$'}else{'^Fifo$'}
-        $summary=Measure-ReplayTrace "$prefix.csv" $mode $i $begin ([bool]$Media) $expected
+        $expected=if ($Uncapped){'^(Immediate|Mailbox)$'}elseif ($Mailbox){'^(Mailbox|Fifo)$'}else{'^Fifo$'}
+        $summary=Measure-ReplayTrace "$prefix.csv" $mode $i $begin ([bool]$Media) $expected $end
+        $summary['gpuHudActive']=($report -match '(?m)^Replay GPU HUD active=true')
+        if (($GpuHud -or $Stream) -and $mode -eq 'grid' -and !$summary.gpuHudActive) {throw 'GPU HUD unavailable for this fixture'}
+        $windows=@([regex]::Matches($report,'(?m)^Window callbacks (.+)$')|ForEach-Object {$_.Groups[1].Value|ConvertFrom-Json})
+        $summary['windows']=$windows
+        if ($Stream -or $Unlimited -or $SlowReplay) {
+            $prefixName=if ($mode -eq 'grid'){'Five-view'}else{'Solo'}
+            $streams=@([regex]::Matches($report,"(?m)^$prefixName GPU (.+)$")|ForEach-Object {$_.Groups[1].Value|ConvertFrom-Json})
+            if (!$streams.Count -or !$streams[-1].sampled -or $streams[-1].repeated) {throw 'Missing or invalid GPU stream evidence'}
+            $producer=$streams[-1]
+            if ($streams.Count -ne 1 -or $producer.firstMs -gt $begin+250 -or $producer.lastMs -lt [double]$summary.lastMs-250) {
+                throw 'Partial GPU producer run'
+            }
+            if (($Stream -or $GpuHud) -and $mode -eq 'grid' -and !$producer.fullHud) { throw 'Incomplete GPU HUD coverage' }
+            if ($SlowReplay -and (!$producer.held -or $windows.Count -ne $(if ($mode -eq 'grid') {2} else {1}) -or @($windows|Where-Object { $_.fps -le $producer.fps*1.5 }).Count)) {
+                throw 'Window callbacks did not continue between replay completions'
+            }
+            $summary['producer']=$producer
+        }
         $summary|ConvertTo-Json -Depth 4 | Set-Content "$prefix.json"
         $summary|ConvertTo-Json -Depth 4 -Compress
         }

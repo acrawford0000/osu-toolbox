@@ -66,7 +66,7 @@ component Preview inherits Panel {
             }
         }
         Tile {
-            preview: true; slot: root.slot;
+            slot: root.slot;
             height: max(1px, (root.area-width - 24px) * 9 / 16);
             frame: root.slot == 0 ? Player.frame : Player.tile-a;
             mask: [Player.inputs,Player.inputs-b,Player.inputs-c,Player.inputs-d][root.slot];

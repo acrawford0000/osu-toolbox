@@ -12,7 +12,10 @@ export class GridReceiver {
   // A grid follows the host until a local control overrides that setting.
   overrides = $state<
     Partial<
-      Pick<GridClock, 'quality' | 'dim' | 'cursorSize' | 'trails' | 'acceleration' | 'unlimited'>
+      Pick<
+        GridClock,
+        'quality' | 'dim' | 'cursorSize' | 'trails' | 'flyingNotes' | 'acceleration' | 'unlimited'
+      >
     > & {
       order?: string;
       layout?: string;
@@ -41,6 +44,15 @@ export class GridReceiver {
   }
   set cursorSize(value: GridClock['cursorSize']) {
     this.overrides.cursorSize = value;
+  }
+  get hasTaiko() {
+    return this.tiles.some((t) => t?.replay.mode === 1);
+  }
+  get flyingNotes() {
+    return this.overrides.flyingNotes ?? this.clock?.flyingNotes ?? true;
+  }
+  set flyingNotes(value: boolean) {
+    this.overrides.flyingNotes = value;
   }
   get trails() {
     return this.overrides.trails ?? this.clock!.trails;
