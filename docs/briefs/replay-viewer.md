@@ -195,3 +195,13 @@ but reduced main throughput in 27 and increased main completion p99 in all
 four pooled comparisons. Display-paced refill lost main canvas updates.
 Keep three outstanding solo/main frames and one parallel grid set. Both
 the experiment and its scheduling hook were removed. No shared Rust edits.
+
+### Beam experiment
+
+An opt-in renderer for four standard playfields in Tauri Unlimited mode.
+Keep scoring, chart evaluation, skin packing, WGSL materials, HUD and visible
+canvases unchanged. A worker builds a single ordered instance upload, draws
+four clipped regions into one WebGPU texture, and returns one composed bitmap.
+Test one and two outstanding sets against four independent workers, including
+live frames, exact dimensions, age at canvas commit and recovery. This branch
+does not change the default or the Slint presenter.

@@ -39,7 +39,7 @@ type Frame = {
   obsolete?: boolean;
 };
 
-async function artwork(skin: Skin, flag: string, cancelled: () => boolean) {
+export async function artwork(skin: Skin, flag: string, cancelled: () => boolean) {
   const { images, animations, sounds: _, ...rest } = skin;
   const names = new Map(Object.entries(images).map(([key, img]) => [img, key]));
   const art: Art = {

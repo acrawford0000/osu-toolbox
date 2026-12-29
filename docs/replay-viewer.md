@@ -330,3 +330,13 @@ describes the drawing API and does not guarantee software rasterization.
 
 The [compatibility build](../tooling/native-grid/README.md) and plain Vite
 preview keep the original Canvas playfield with optional WebGL 2 effects.
+
+### Experimental four-view WebGPU renderer
+
+Developers can enable [Beam](../tooling/native-grid/README.md#beam-comparison)
+for four equal-size standard views in Tauri Unlimited mode. One worker
+renders the set at a shared clock sample, applies each recording offset and
+draws each skin's HUD. The main window, paused seeks, other rulesets and
+unsupported layouts use the existing renderers. Closing the worker or losing
+its GPU device during playback returns the grid to independent workers.
+This experiment is off by default.

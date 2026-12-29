@@ -9,6 +9,15 @@ type Engine = {
 };
 interface Bindings {
   default(): Promise<unknown>;
+  Beam: new (
+    a: Engine,
+    b: Engine,
+    c: Engine,
+    d: Engine,
+  ) => {
+    connect(canvas: OffscreenCanvas): Promise<void>;
+    draw(times: Float64Array, cursor: number, trails: boolean): void;
+  };
   Player: {
     from_view(
       chart: Uint8Array,
@@ -39,7 +48,7 @@ type Slot = {
   redraw?: () => void;
 };
 let moduleReady: Promise<Bindings> | undefined;
-function bindings() {
+export function bindings() {
   if (!moduleReady) {
     const url = new URL('/replay-wgpu/web_grid_probe.js', globalThis.location.origin);
     moduleReady = import(/* @vite-ignore */ url.href).then(async (api: Bindings) => {
@@ -52,7 +61,10 @@ function bindings() {
 const slots = new WeakMap<object, Slot>();
 const utf8 = new TextEncoder();
 
-function material(s: Slot, api: Bindings) {
+export function material(
+  s: Pick<Slot, 'map' | 'skin' | 'replay' | 'width' | 'height'>,
+  api: Bindings,
+) {
   const { map, replay, skin, width, height } = s;
   if (replay.frames.length > 500000 || map.objects.length > 100000) throw Error('Viewer budget');
   const chart = JSON.stringify(map);

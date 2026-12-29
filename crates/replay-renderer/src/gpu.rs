@@ -974,6 +974,135 @@ struct Pipelines {
     compute: Option<wgpu::ComputePipeline>,
 }
 
+mod beam;
+pub use beam::{BeamRenderer, BeamView};
+
+impl Pipelines {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Replay shapes"),
+            #[cfg(not(target_arch = "wasm32"))]
+            source: wgpu::ShaderSource::Wgsl(include_str!("gpu.wgsl").into()),
+            #[cfg(target_arch = "wasm32")]
+            source: wgpu::ShaderSource::Wgsl(tile_cache::shader(device).into()),
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Replay shapes"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vertex"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: STRIDE as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &ATTRIBUTES,
+                })],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fragment"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        Pipelines {
+            render: pipeline,
+            format,
+            #[cfg(target_arch = "wasm32")]
+            compute: tile_cache::pipeline(device, &shader),
+        }
+    }
+}
+
+fn segment_store(device: &wgpu::Device) -> SegmentStore {
+    #[cfg(target_arch = "wasm32")]
+    let segments = device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("Replay slider segments"),
+            size: wgpu::Extent3d {
+                width: 256,
+                height: MAX_INSTANCES.div_ceil(256) as u32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        })
+        .create_view(&Default::default());
+    #[cfg(not(target_arch = "wasm32"))]
+    let segments = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Replay slider segments"),
+        size: (MAX_INSTANCES * size_of::<Segment>()) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    segments
+}
+
+fn upload_tracks(queue: &wgpu::Queue, segments: &SegmentStore, tracks: &mut Tracks) {
+    if tracks.uploaded < tracks.segments.len() {
+        #[cfg(target_arch = "wasm32")]
+        {
+            // Preserve the logical length for cached ranges. Upload only the changed
+            // suffix, splitting partial rows at each end of the segment texture.
+            let mut pos = tracks.uploaded;
+            while pos < tracks.segments.len() {
+                let x = pos % 256;
+                let left = tracks.segments.len() - pos;
+                let width = left.min(256 - x);
+                let height = if width == 256 { left / 256 } else { 1 };
+                let end = pos + width * height;
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        origin: wgpu::Origin3d {
+                            x: x as u32,
+                            y: (pos / 256) as u32,
+                            z: 0,
+                        },
+                        ..segments.texture().as_image_copy()
+                    },
+                    tracks.segments[pos..end].as_flattened().as_flattened(),
+                    wgpu::TexelCopyBufferLayout {
+                        bytes_per_row: Some((width * size_of::<Segment>()) as u32),
+                        ..Default::default()
+                    },
+                    wgpu::Extent3d {
+                        width: width as u32,
+                        height: height as u32,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                pos = end;
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        queue.write_buffer(
+            segments,
+            (tracks.uploaded * size_of::<Segment>()) as u64,
+            tracks.segments[tracks.uploaded..]
+                .as_flattened()
+                .as_flattened(),
+        );
+        tracks.uploaded = tracks.segments.len();
+    }
+}
+
 /// Owns a reusable GPU texture and instance buffer for one replay viewport.
 pub struct GpuRenderer {
     device: wgpu::Device,
@@ -1034,54 +1163,10 @@ impl GpuRenderer {
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
     ) -> Self {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Replay shapes"),
-            #[cfg(not(target_arch = "wasm32"))]
-            source: wgpu::ShaderSource::Wgsl(include_str!("gpu.wgsl").into()),
-            #[cfg(target_arch = "wasm32")]
-            source: wgpu::ShaderSource::Wgsl(tile_cache::shader(device).into()),
-        });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Replay shapes"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vertex"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: STRIDE as u64,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &ATTRIBUTES,
-                })],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fragment"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
         Self::viewport(
             device,
             queue,
-            Pipelines {
-                render: pipeline,
-                format,
-                #[cfg(target_arch = "wasm32")]
-                compute: tile_cache::pipeline(device, &shader),
-            },
+            Pipelines::new(device, format),
             upload_atlas(device, queue, None, None),
         )
     }
@@ -1139,30 +1224,7 @@ impl GpuRenderer {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        #[cfg(target_arch = "wasm32")]
-        let segments = device
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some("Replay slider segments"),
-                size: wgpu::Extent3d {
-                    width: 256,
-                    height: MAX_INSTANCES.div_ceil(256) as u32,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba32Float,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            })
-            .create_view(&Default::default());
-        #[cfg(not(target_arch = "wasm32"))]
-        let segments = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Replay slider segments"),
-            size: (MAX_INSTANCES * size_of::<Segment>()) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let segments = segment_store(device);
         let binding = atlas.bind(device, &pipelines.render, &segments);
         #[cfg(target_arch = "wasm32")]
         let cache = pipelines
@@ -1358,52 +1420,7 @@ impl GpuRenderer {
     }
 
     fn record(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
-        let tracks = &mut self.batch.tracks;
-        if tracks.uploaded < tracks.segments.len() {
-            #[cfg(target_arch = "wasm32")]
-            {
-                // Preserve the logical length for cached ranges. Upload only the changed
-                // suffix, splitting partial rows at each end of the segment texture.
-                let mut pos = tracks.uploaded;
-                while pos < tracks.segments.len() {
-                    let x = pos % 256;
-                    let left = tracks.segments.len() - pos;
-                    let width = left.min(256 - x);
-                    let height = if width == 256 { left / 256 } else { 1 };
-                    let end = pos + width * height;
-                    self.queue.write_texture(
-                        wgpu::TexelCopyTextureInfo {
-                            origin: wgpu::Origin3d {
-                                x: x as u32,
-                                y: (pos / 256) as u32,
-                                z: 0,
-                            },
-                            ..self.segments.texture().as_image_copy()
-                        },
-                        tracks.segments[pos..end].as_flattened().as_flattened(),
-                        wgpu::TexelCopyBufferLayout {
-                            bytes_per_row: Some((width * size_of::<Segment>()) as u32),
-                            ..Default::default()
-                        },
-                        wgpu::Extent3d {
-                            width: width as u32,
-                            height: height as u32,
-                            depth_or_array_layers: 1,
-                        },
-                    );
-                    pos = end;
-                }
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            self.queue.write_buffer(
-                &self.segments,
-                (tracks.uploaded * size_of::<Segment>()) as u64,
-                tracks.segments[tracks.uploaded..]
-                    .as_flattened()
-                    .as_flattened(),
-            );
-            tracks.uploaded = tracks.segments.len();
-        }
+        upload_tracks(&self.queue, &self.segments, &mut self.batch.tracks);
         let instances = &self.batch.instances;
         if !instances.is_empty() {
             self.queue

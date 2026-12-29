@@ -153,3 +153,39 @@ The browser roster check requires all five views at each time. It permits at
 most three levels of error in any 8-bit channel and mean absolute error at most
 0.001 across all RGBA channels. This allows isolated rounding differences while
 rejecting shifted geometry, wrong skins and missing views.
+
+## Beam comparison
+
+Build the release decoder with `cargo build --release --locked -p toolbox-slint --bin replay-probe`
+and the current Toolbox with `pnpm build:desktop`. From the checkout root use
+a fresh output folder outside Git and a shared absolute file path for the
+exclusive timing lock.
+
+```powershell
+pnpm replay:beam -Manifest $manifest -Media $media -Output $out -Lock $lock -Live -ProfileGpu
+```
+
+A uses the four independent workers. B opts into Beam with one set outstanding
+by default. Use `-Depth 2` to test overlap. The default order is ABBA per height.
+Select `-Height 540` or `-Height 455` and `-Order AB` for a short comparison.
+Each run calls `slint-reference-grid.mjs --current` with `--unlimited`. B adds
+`--beam=1` or `--beam=2`. The task checks the actual worker count, surface sizes,
+WebGPU path, build hash and fixture identity. For manual testing set
+`replay.beam` in preview local storage to `1` or `2` and reload. Remove the key
+and reload to restore the default.
+
+`-Live` holds each requested tick on a future clock anchor after timing, at a
+nonzero rate, so Unlimited continues to draw. It saves four real canvas PNGs,
+an overview, and a commit record at each seek. A final backwards seek exercises
+warm caches. B then destroys the active GPU device and checks the independent
+worker path. `-ProfileGpu` separately times GPU passes for the four fields on
+the grid WebView after capture, using timestamp queries. These timings exclude
+the main field, bitmap transfer, HUD, callbacks and presentation.
+
+`comparison.json` reports medians of trial metrics except maxima for worst gaps.
+The canvas rate counts complete sets drawn by the window. Age ends at the
+completion callback or at the end of the four visible draws. For each grid
+commit in the common window, skew compares chart time with the most recent
+main canvas commit. Neither window reports physical scanout. The discarded
+count excludes superseded ready images. A PNG mismatch requires a decoded
+pixel comparison before judging fidelity. Keep all raw output private.

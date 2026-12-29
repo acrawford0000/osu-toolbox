@@ -42,3 +42,23 @@ Record CPU encode time (including upload scheduling), submission, queue
 completion and each host presentation callback separately. Completion includes
 queue backlog. GPU pass time requires timestamp queries. A grid callback covers
 all tiles in that window and does not measure physical scanout.
+
+## Four standard playfields
+
+`gpu::BeamRenderer` draws a fixed four-player grid in one render pass. Give
+`new` the four immutable skins in row-major order. Supply a single-sample
+transparent linear RGBA8 or BGRA8 target on the same device. Use
+`BeamRenderer::extent(w,h)` for its size and copy only the visible rectangles.
+The second column and row start at the next multiple of 32 so the cached
+slider shader addresses the same local pixels in every quadrant. Each layer
+owns its geometry, segment texture or buffer, and optional cache. Shared
+mutable state is limited to the packed vertex stream.
+
+```rust
+use replay_renderer::gpu::BeamRenderer;
+assert_eq!(BeamRenderer::extent(960, 455), Some([1920, 935]));
+```
+
+`draw` takes four `BeamView` samples and submits only a complete set.
+On rejection retry with the ordinary single-view path. The host owns
+presentation, backgrounds, HUD and GPU loss recovery.
