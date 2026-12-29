@@ -257,6 +257,28 @@ fn upload_atlas(
         }
         art.cursor_corner = !skin.cursor_centre;
         art.cursor_rotate = skin.cursor_rotate;
+        if mode == Some(0) && skin.images.keys().any(|k| super::modes::result_sprite(k)) {
+            art.modes = super::modes::ModeArt::new(skin);
+            art.mode_regions.resize(skin.images.len(), None);
+            // First frames for every grade precede optional animation frames.
+            let mut frames = skin
+                .images
+                .iter()
+                .enumerate()
+                .filter(|(_, (key, _))| super::modes::result_sprite(key))
+                .collect::<Vec<_>>();
+            frames.sort_unstable_by_key(|(index, (key, _))| {
+                (
+                    key.rsplit_once('-')
+                        .and_then(|(_, n)| n.parse::<u16>().ok())
+                        .unwrap_or(0),
+                    *index,
+                )
+            });
+            for (i, (name, _)) in frames {
+                art.mode_regions[i] = add(name);
+            }
+        }
         if mode != Some(0) {
             art.modes = super::modes::ModeArt::new(skin);
             art.mode_regions.resize(skin.images.len(), None);
@@ -290,7 +312,7 @@ fn upload_atlas(
                         Some(1) => taiko,
                         Some(2) => fruit,
                         Some(3) => mania,
-                        _ => taiko || fruit || mania,
+                        _ => taiko || fruit || mania || super::modes::result_sprite(key),
                     }
                 })
                 .collect::<Vec<_>>();
@@ -304,6 +326,10 @@ fn upload_atlas(
                 }
             }
         }
+    }
+    if matches!(mode, None | Some(0)) && !art.mode_regions.is_empty() {
+        art.modes
+            .uploaded_results(|i| art.mode_regions[i].is_some());
     }
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Replay skin"),
@@ -1109,7 +1135,7 @@ impl Batch {
             }
         }
         // Approach circles sit above all notes, even across stacked sliders.
-        for index in visible.rev() {
+        for index in visible.clone().rev() {
             let o = &objects[index];
             let until = o.time - time;
             if (hidden && index != 0)
@@ -1145,6 +1171,32 @@ impl Batch {
                 )?;
             }
             self.opacity(start, alpha);
+        }
+        let results = renderer.modes.standard_results(self.options.recording);
+        if !results.is_empty() {
+            for i in visible {
+                if let Some(hit) = results.get(i).copied().flatten()
+                    && let Some(p) = self.art.modes.popup(&objects[i], hit, time, &field)
+                {
+                    let Some(region) = p
+                        .image
+                        .and_then(|n| self.art.mode_regions.get(n).copied().flatten())
+                    else {
+                        p.fallback(|primitive| self.primitive(primitive))?;
+                        continue;
+                    };
+                    let start = self.instances.len();
+                    self.sprite(
+                        region.cropped(super::modes::RESULT_SIZE),
+                        p.center,
+                        p.scale,
+                        [255; 3],
+                        0.,
+                        false,
+                    )?;
+                    self.opacity(start, p.opacity);
+                }
+            }
         }
         if let Some(point) = cursor
             && (!viewer || frames.last().is_some_and(|f| time <= f.0))

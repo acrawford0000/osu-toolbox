@@ -82,6 +82,18 @@ impl ModeArt {
         }
         for (name, mut frames) in animations {
             frames.sort_unstable_by_key(|f| f.0);
+            if RESULTS.contains(&name) {
+                frames.dedup_by_key(|f| f.0);
+                let count = frames
+                    .iter()
+                    .enumerate()
+                    .take_while(|(i, (n, _))| i == n)
+                    .count();
+                if count == 0 {
+                    continue;
+                }
+                frames.truncate(count);
+            }
             let fps = if skin.frame_rate > 0. {
                 skin.frame_rate
             } else {
@@ -112,6 +124,146 @@ impl ModeArt {
 
     fn get(&self, name: &str, time: f64) -> Option<Image> {
         self.clips.get(name)?.at(time)
+    }
+}
+
+const RESULTS: [&str; 4] = ["hit0", "hit50", "hit100", "hit300"];
+
+pub(super) fn result_sprite(name: &str) -> bool {
+    let base = name
+        .rsplit_once('-')
+        .filter(|(_, n)| (1..=4).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(name, |(base, _)| base);
+    RESULTS.contains(&base)
+}
+
+pub(super) struct Popup {
+    pub(super) image: Option<usize>,
+    grade: u8,
+    pub(super) center: Pixel,
+    pub(super) scale: f32,
+    pub(super) opacity: f64,
+}
+
+pub(super) const RESULT_SIZE: u32 = 384;
+
+impl Popup {
+    /// Readable vector fallback for skins without a result image, including
+    /// partial atlas uploads. Both native renderers consume the same strokes.
+    pub(super) fn fallback(&self, mut emit: impl FnMut(Primitive) -> Option<()>) -> Option<()> {
+        let (tint, digits): (_, &[u8]) = match self.grade {
+            0 => ([255, 82, 116], &[]),
+            1 => ([253, 215, 120], b"50"),
+            2 => ([156, 220, 130], b"100"),
+            _ => return Some(()),
+        };
+        let (x, y) = self.center;
+        let size = self.scale * 38.;
+        let pos = |a: f32, b: f32| (x + a * size, y + b * size);
+        let mut line = |a, b| {
+            emit(Primitive {
+                sprite: None,
+                additive: false,
+                rotation: 0.,
+                a,
+                b,
+                outer: size * 0.09,
+                inner: -1.,
+                tint,
+                alpha: (self.opacity * 255.).round() as u8,
+            })
+        };
+        if digits.is_empty() {
+            line(pos(-0.54, -0.54), pos(0.54, 0.54))?;
+            return line(pos(-0.54, 0.54), pos(0.54, -0.54));
+        }
+        for (i, digit) in digits.iter().enumerate() {
+            let dx = (i as f32 - (digits.len() - 1) as f32 * 0.5) * 0.76;
+            let points: &[(f32, f32)] = match digit {
+                b'1' => &[(-0.2, -0.3), (0., -0.45), (0., 0.45)],
+                b'5' => &[
+                    (0.22, -0.45),
+                    (-0.22, -0.45),
+                    (-0.22, 0.),
+                    (0.22, 0.),
+                    (0.22, 0.45),
+                    (-0.22, 0.45),
+                ],
+                _ => &[
+                    (-0.22, -0.45),
+                    (0.22, -0.45),
+                    (0.22, 0.45),
+                    (-0.22, 0.45),
+                    (-0.22, -0.45),
+                ],
+            };
+            for segment in points.windows(2) {
+                line(
+                    pos(dx + segment[0].0, segment[0].1),
+                    pos(dx + segment[1].0, segment[1].1),
+                )?;
+            }
+        }
+        Some(())
+    }
+}
+
+impl ModeArt {
+    /// Incomplete uploads keep the original clock and hold the last
+    /// contiguous frame. Absent art uses the same fallback as a missing skin.
+    pub(super) fn uploaded_results(&mut self, has: impl Fn(usize) -> bool) {
+        for name in RESULTS {
+            if let Some(clip) = Arc::make_mut(&mut self.clips).get_mut(name)
+                && let Some(n) = clip.frames.iter().position(|img| !has(img.index))
+            {
+                clip.frames = Arc::from(&clip.frames[..n]);
+            }
+        }
+    }
+
+    /// Match the viewer's non-looping hit sprites on an absolute chart clock.
+    pub(super) fn popup(
+        &self,
+        o: &HitObject,
+        result: super::live_hud::HitResult,
+        now: f64,
+        field: &super::Field,
+    ) -> Option<Popup> {
+        let age = now - result.time;
+        if !(0.0..500.).contains(&age) {
+            return None;
+        }
+        let label = *RESULTS.get(usize::from(result.grade))?;
+        let image = self.clips.get(label).and_then(|clip| {
+            let frame = (age * f64::from(clip.fps) / 1000.) as usize;
+            clip.frames
+                .get(frame)
+                .or_else(|| clip.frames.last())
+                .map(|image| image.index)
+        });
+        if image.is_none() && result.grade == 3 {
+            return None;
+        }
+        let head = (o.x, o.y);
+        let point = if o.kind == "spinner" {
+            (256., 192.)
+        } else if result.tail && o.spans % 2 == 1 {
+            o.path.last().copied().unwrap_or(head)
+        } else {
+            head
+        };
+        let mut center = field.screen(point);
+        if result.grade == 0 {
+            center.1 += 22. * field.scale * (age as f32 / 500.).powi(2);
+        }
+        let scale = field.radius / 64. * (1. + 0.22 * (1. - (age as f32 / 110.).min(1.)).powi(2));
+        Some(Popup {
+            image,
+            grade: result.grade,
+            center,
+            scale,
+            opacity: ((500. - age) / 180.).min(1.),
+        })
     }
 }
 
@@ -297,11 +449,25 @@ pub(super) struct Modes {
 impl Modes {
     pub(super) fn outcomes(&self, slot: usize) -> &[super::ViewerTiming] {
         if self.timings.is_empty() {
-            &self.recordings[slot].timings
+            let input = &self.recordings[slot];
+            input
+                .standard
+                .as_ref()
+                .map_or(&input.timings, super::live_hud::LiveHud::timings)
         } else {
             &self.timings
         }
     }
+    pub(super) fn standard_results(&self, slot: usize) -> &[Option<super::live_hud::HitResult>] {
+        if !self.timings.is_empty() {
+            return &[];
+        }
+        self.recordings[slot]
+            .standard
+            .as_ref()
+            .map_or(&[], super::live_hud::LiveHud::results)
+    }
+
     pub(super) fn new(map: &Beatmap) -> Self {
         let mut data = Self::default();
         if map.mode == 2 {

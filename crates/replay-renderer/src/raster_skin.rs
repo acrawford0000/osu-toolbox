@@ -11,7 +11,7 @@ const WHITE: Rgb = [255; 3];
 const MAX_PIXELS: usize = 2048 * 2048;
 const MAX_ENTRIES: usize = 128;
 
-fn valid(image: &&Sprite) -> bool {
+pub(super) fn valid(image: &&Sprite) -> bool {
     (1..=2048).contains(&image.width)
         && (1..=2048).contains(&image.height)
         && matches!(image.density, 1 | 2)
@@ -190,12 +190,23 @@ impl Sprites {
         (x, y): Pixel,
         scale: f32,
     ) {
+        self.cropped(canvas, image, (x, y), scale, (super::FOLLOW_SIZE, 1.));
+    }
+
+    pub(super) fn cropped(
+        &mut self,
+        canvas: &mut PixmapMut<'_>,
+        image: &Sprite,
+        (x, y): Pixel,
+        scale: f32,
+        (limit, opacity): (u32, f32),
+    ) {
         use tiny_skia::{Paint, Pattern, Rect, SpreadMode};
         let Some(pixels) = self.get(image, WHITE) else {
             return;
         };
         // Crop the source around its center without resizing oversized skin artwork.
-        let limit = super::FOLLOW_SIZE * u32::from(image.density);
+        let limit = limit * u32::from(image.density);
         let w = image.width.min(limit);
         let h = image.height.min(limit);
         let Some(rect) = Rect::from_xywh(
@@ -220,7 +231,7 @@ impl Sprites {
                 pixels.as_ref(),
                 SpreadMode::Pad,
                 FilterQuality::Bilinear,
-                1.,
+                opacity,
                 Transform::identity(),
             ),
             ..Default::default()

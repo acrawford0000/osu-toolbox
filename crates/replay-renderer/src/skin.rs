@@ -644,6 +644,9 @@ fn priority(name: &str, prefix: &str, references: &BTreeSet<String>) -> Option<(
         {
             4
         }
+        // Keep skin-defined standard judgement sprites and their numbered
+        // frames, without displacing mandatory playfield and sound assets.
+        _ if super::modes::result_sprite(stem) => 11004,
         // The desktop HUD samples these separately from the playfield atlas.
         "scorebar-bg" | "scorebar-colour" | "scorebar-colour-0" | "scorebar-marker"
         | "scorebar-ki" | "scorebar-kidanger" | "scorebar-kidanger2" => 10999,

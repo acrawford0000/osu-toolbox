@@ -13,6 +13,7 @@ param(
     [switch]$Stream,
     [string]$Binary,
     [switch]$SnapshotSeek,
+    [Parameter(ParameterSetName="Capture")][string]$FeedbackDir,
     [switch]$SnapshotPerformance,
     [switch]$SnapshotWindowed,
     [switch]$MatchSurfaces,
@@ -202,6 +203,28 @@ $manifestPath=(Resolve-Path -LiteralPath $Manifest).Path
 $data=Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
 $target=if ($env:CARGO_TARGET_DIR){$env:CARGO_TARGET_DIR}else{Join-Path $PSScriptRoot '../target'}
 $exe=if ($Binary){(Resolve-Path -LiteralPath $Binary).Path}else{Join-Path $target 'release/toolbox-slint.exe'}
+if ($FeedbackDir) {
+    # Use exactly the chart times selected by the packaged web viewer, including
+    # the return to the first hit. Each native sample starts in a fresh process.
+    if ($Case -ne 'mayday' -or $Media -or $DefaultSkin -or $SnapshotPerformance -or $Stream -or $Uncapped -or $Interleave -or $MatchSurfaces -or $Audible) {
+        throw 'Feedback captures use the four Mayday skins with a paused clock'
+    }
+    $samples=@(Get-Content -LiteralPath (Join-Path $FeedbackDir 'standard/feedback-auto.json') -Raw|ConvertFrom-Json | ForEach-Object {$_})
+    if ($samples.Count -ne 7 -or $samples[1].time -ne $samples[-1].time) {throw 'Expected a standard hit series with a return sample'}
+    $root=(New-Item -ItemType Directory -Path $Output).FullName
+    $hashes=for ($i=0;$i -lt $samples.Count;$i++) {
+        $sample=$samples[$i]
+        $t=[int]$sample.time
+        if ($sample.file -ne "auto-strike-$i.png" -or $t -lt 0 -or $t -gt 599000) {throw 'Invalid standard sample'}
+        $dest=Join-Path $root "strike-$i"
+        & $PSCommandPath -Manifest $manifestPath -Case mayday -Backend $Backend -Binary $exe -Output $dest -SnapshotSeek -BeginMs $t -EndMs ($t+1000) | Out-Null
+        [pscustomobject]@{time=$t;main=(Get-FileHash -LiteralPath (Join-Path $dest 'main.png')).Hash;grid=(Get-FileHash -LiteralPath (Join-Path $dest 'grid.png')).Hash}
+    }
+    $hashes|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $root 'snapshots.json')
+    if (($hashes.main | Sort-Object -Unique).Count -lt 4 -or $hashes[1].main -ne $hashes[-1].main -or $hashes[1].grid -ne $hashes[-1].grid) {throw 'Missing animation or inconsistent return sample'}
+    $hashes
+    return
+}
 $inputs=@($data.$Case.chart)
 if ($Case -eq 'mayday') {
     $inputs+=@($data.mayday.cells[0..2].replay)

@@ -5,6 +5,7 @@ use crate::{Judgement, ReplayRenderer, ViewerTiming, live_hud::LiveHud};
 
 #[derive(Default)]
 pub(super) struct Track {
+    pub(super) standard: Option<LiveHud>,
     pub(super) timings: Vec<ViewerTiming>,
     pub(super) grades: Vec<(f64, usize, u8)>,
 }
@@ -27,9 +28,7 @@ impl ReplayRenderer {
             return;
         }
         if self.map.mode == 0 {
-            if let Some(a) = hud {
-                track.timings.extend_from_slice(a.timings());
-            }
+            track.standard = hud.cloned();
             return;
         }
         track

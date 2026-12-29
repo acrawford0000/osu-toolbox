@@ -250,6 +250,12 @@ to replay the actual event times from the web checks. Each case can set
 `webCase` to its corresponding subdirectory name. Without that field the
 case ID selects the subdirectory. Native-only control captures still accept
 a single time and compare default and supplied skins.
+For the matching standard hit sequence, run the following with a fresh
+destination. The test compares both native windows on the return sample.
+
+```powershell
+& ./tooling/slint-viewer.ps1 -Manifest $manifest -FeedbackDir $out -Output $native -Backend vulkan
+```
 
 For the native GPU producer, pass `-GridOnly -Pump -Stream` to
 `tooling/slint-viewer.ps1`. Add `-Uncapped` to measure immediate presentation

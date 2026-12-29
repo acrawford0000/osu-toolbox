@@ -1099,6 +1099,12 @@ pub(crate) fn connect(
                             }
                             if let Some((a, h)) = &auto {
                                 s.art.players[slot].analysis = Some(a.clone());
+                                s.renderer.set_recorded_input(
+                                    slot,
+                                    &s.art.auto_frames,
+                                    false,
+                                    Some(h),
+                                );
                                 s.art.players[slot].live = h.clone();
                             }
                         }

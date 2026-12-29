@@ -287,3 +287,9 @@ the browser's own judgement feed authoritative on WebView2. Check procedural
 taiko opacity, Stepmania additive lighting and the two 300 variants on actual
 inputs. Use the same frames as the WebView2 captures via the optional feedback
 directory on the existing Slint mode capture task.
+
+The paired standard captures exposed a missing native Bloo 100. Select
+the recorded standard grade with the shared review (classic slider tail or
+modern head) and draw it above approaches and below the cursor. Check skin
+animation, incomplete uploads, grade fallback and the zero-to-500 ms
+lifetime. The standard native task now accepts the web feedback directory.

@@ -29,6 +29,7 @@ pub struct LiveHud(Arc<History>);
 
 #[derive(Default)]
 struct History {
+    results: Vec<Option<HitResult>>,
     timings: Vec<ViewerTiming>,
     events: Vec<Prefix>,
     inputs: Vec<Input>,
@@ -38,6 +39,13 @@ struct History {
     auto: bool,
     great: f32,
     ok: f32,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct HitResult {
+    pub(super) time: f64,
+    pub(super) grade: u8,
+    pub(super) tail: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -198,6 +206,9 @@ fn lazer_curve(map: &Beatmap, review: &Review, version: u32) -> Option<Vec<u32>>
 }
 
 impl LiveHud {
+    pub(super) fn results(&self) -> &[Option<HitResult>] {
+        &self.0.results
+    }
     pub(super) fn timings(&self) -> &[ViewerTiming] {
         &self.0.timings
     }
@@ -278,6 +289,23 @@ impl LiveHud {
             inputs.push(input);
         }
         Self(Arc::new(History {
+            // Standard NM only. Stable grades a slider at the tail, lazer at
+            // the head. A head burst during the slider uses its own clock.
+            results: map
+                .objects
+                .iter()
+                .enumerate()
+                .map(|(i, o)| {
+                    let tail = !lazer && o.kind == "slider";
+                    let source = if tail { &review.tails } else { &review.heads };
+                    let e = source.get(i)?.as_ref()?;
+                    Some(HitResult {
+                        time: e.time,
+                        grade: e.result,
+                        tail,
+                    })
+                })
+                .collect(),
             timings: review
                 .heads
                 .iter()
@@ -426,6 +454,10 @@ mod tests {
         ];
         let review = judgments::review(&map, &frames, 20240101, false).expect("slider");
         let hud = LiveHud::new(&map, &review, &frames, 20240101, false);
+        let grade = hud.results()[0].expect("slider grade");
+        assert!(grade.tail);
+        assert_eq!(grade.time, 2000.);
+        assert_eq!(grade.grade, 3);
         assert_eq!(hud.frame(1963.).score, "00000080");
         assert_eq!(hud.frame(1964.).score, "00000110");
         assert_eq!(hud.frame(1964.).combo, "5×");

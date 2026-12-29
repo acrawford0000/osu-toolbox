@@ -882,6 +882,36 @@ impl ReplayRenderer {
                 }
             }
         }
+        let results = self.modes.standard_results(self.options.recording);
+        if !results.is_empty()
+            && let Some(skin) = skin
+        {
+            let layout = self.sprites.layout(skin);
+            for (i, object) in objects.iter().enumerate().take(right).skip(left) {
+                if let Some(hit) = results.get(i).copied().flatten()
+                    && let Some(p) = layout.popup(object, hit, time_ms, &field)
+                {
+                    if let Some(image) = p
+                        .image
+                        .and_then(|n| skin.images.values().nth(n))
+                        .filter(raster_skin::valid)
+                    {
+                        self.sprites.cropped(
+                            &mut canvas,
+                            image,
+                            p.center,
+                            p.scale,
+                            (modes::RESULT_SIZE, p.opacity as f32),
+                        );
+                    } else if p
+                        .fallback(|primitive| primitive.raster(&mut canvas))
+                        .is_none()
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
         if let Some(point) = cursor {
             let scale = scale * self.options.cursor_size;
             let center = field.screen(point);

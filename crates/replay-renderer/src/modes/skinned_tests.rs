@@ -465,3 +465,62 @@ fn native_taiko_flight_follows_the_strike_and_expires_after_800_ms() {
     assert!(!draw(1780.).iter().any(|p| p.sprite == a.sprite));
     assert_eq!(draw(980.), start);
 }
+
+#[test]
+fn standard_grade_uses_recorded_time_and_clamps_the_last_frame() {
+    let map = chart(0, "100,128,1000,2,4,L|200:128,1,100");
+    let o = &map.objects[0];
+    let mut skin = Skin {
+        frame_rate: 60.,
+        ..Skin::default()
+    };
+    for name in ["hit100", "hit100-0", "hit100-1", "hit100-3"] {
+        insert(&mut skin, name, 128, 48, 2);
+    }
+    let art = ModeArt::new(&skin);
+    let field = crate::Field {
+        dx: 0.,
+        dy: 0.,
+        radius: 32.,
+        scale: 1.,
+    };
+    let result = crate::live_hud::HitResult {
+        time: 1500.,
+        grade: 2,
+        tail: true,
+    };
+    let draw = |now| art.popup(o, result, now, &field);
+    assert!(draw(1499.).is_none());
+    let early = draw(1500.).expect("grade");
+    assert_eq!(early.image, Some(1));
+    assert_eq!(early.center, field.screen(*o.path.last().expect("tail")));
+    let late = draw(1920.).expect("fade");
+    assert_eq!(late.image, Some(2));
+    assert!(late.scale < early.scale && late.opacity < early.opacity);
+    assert!(draw(2000.).is_none());
+    assert_eq!(draw(1500.).expect("return seek").image, early.image);
+    let mut partial = art.clone();
+    partial.uploaded_results(|i| i != 2);
+    assert_eq!(
+        partial
+            .popup(o, result, 1920., &field)
+            .expect("partial upload")
+            .image,
+        Some(1)
+    );
+    let fallback = ModeArt::default()
+        .popup(o, result, 1500., &field)
+        .expect("default 100");
+    assert!(fallback.image.is_none());
+    let mut strokes = Vec::new();
+    fallback
+        .fallback(|p| {
+            strokes.push(p);
+            Some(())
+        })
+        .expect("100");
+    assert_eq!(strokes.len(), 10);
+    assert_eq!(strokes[0].tint, [156, 220, 130]);
+    assert!(result_sprite("hit0-0") && result_sprite("hit300"));
+    assert!(!result_sprite("hit-0") && !result_sprite("hit100-xyz"));
+}
