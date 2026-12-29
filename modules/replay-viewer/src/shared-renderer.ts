@@ -21,12 +21,23 @@ type Engine = {
     speed: number,
     drumPulse: boolean,
     hidden: boolean,
+    flyingNotes: boolean,
   ): void;
   draw(time: number): void;
   free(): void;
 };
 interface Bindings {
   default(): Promise<unknown>;
+  Beam: new (
+    a: Engine,
+    b: Engine,
+    c: Engine,
+    d: Engine,
+  ) => {
+    connect(canvas: OffscreenCanvas): Promise<void>;
+    viewer_style(index: number, frames: number, flat: boolean, rotate: boolean): number;
+    draw(times: Float64Array, cursor: number, trails: boolean, hidden: number): void;
+  };
   Player: {
     from_view(
       chart: Uint8Array,
@@ -59,7 +70,7 @@ type Slot = {
   redraw?: () => void;
 };
 let moduleReady: Promise<Bindings> | undefined;
-function bindings() {
+export function bindings() {
   if (!moduleReady) {
     const url = new URL('/replay-wgpu/web_grid_probe.js', globalThis.location.origin);
     moduleReady = import(/* @vite-ignore */ url.href).then(async (api: Bindings) => {
@@ -72,7 +83,25 @@ function bindings() {
 const slots = new WeakMap<object, Slot>();
 const utf8 = new TextEncoder();
 
-function material(s: Slot, api: Bindings) {
+export function standardStyle(skin: Skin) {
+  const { images, animations, legacy, flat } = skin;
+  // Special blend layers and animated follow rings use the original sprites.
+  const overlay =
+    images['sliderb-spec'] ||
+    images['sliderb-nd'] ||
+    animations?.sliderfollowcircle?.length ||
+    !(images.sliderb || images.sliderb0);
+  return [
+    overlay ? -1 : (animations?.sliderb?.length ?? 0),
+    flat,
+    legacy?.cursorRotate !== false && legacy?.cursorTrailRotate !== false,
+  ] as const;
+}
+
+export function material(
+  s: Pick<Slot, 'map' | 'skin' | 'replay' | 'width' | 'height'>,
+  api: Bindings,
+) {
   const { map, replay, skin, width, height } = s;
   if (replay.frames.length > 500000 || map.objects.length > 100000) throw Error('Viewer budget');
   const field = playfield(map, replay);
@@ -207,18 +236,7 @@ async function build(owner: object, s: Slot) {
           return;
         }
         if (s.replay.mode === 0) {
-          const { images, animations, legacy, flat } = s.skin;
-          // Special blend layers and animated follow rings use the original sprites.
-          const overlay =
-            images['sliderb-spec'] ||
-            images['sliderb-nd'] ||
-            animations?.sliderfollowcircle?.length ||
-            !(images.sliderb || images.sliderb0);
-          const balls = engine.viewer_style(
-            overlay ? -1 : (animations?.sliderb?.length ?? 0),
-            flat,
-            legacy?.cursorRotate !== false && legacy?.cursorTrailRotate !== false,
-          );
+          const balls = engine.viewer_style(...standardStyle(s.skin));
           s.standard = { balls, digits: engine.has_combo_font() };
         }
         s.engine = engine;
@@ -375,7 +393,14 @@ export function sharedField(
       const { units, constant } = maniaScroll(v);
       slot.engine.viewer_scroll(units, !!constant);
     }
-    slot.engine.options(v.cursorSize, v.trails, v.maniaSpeed ?? 0, drumBackdrop?.() === 1, hidden);
+    slot.engine.options(
+      v.cursorSize,
+      v.trails,
+      v.maniaSpeed ?? 0,
+      drumBackdrop?.() === 1,
+      hidden,
+      v.flyingNotes !== false,
+    );
     slot.engine.draw(v.time);
     // Each successful draw presents a fresh surface. Transfer that image
     // once, before drawing the HUD, to avoid Chromium's canvas-source copy.

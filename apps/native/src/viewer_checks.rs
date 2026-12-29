@@ -83,6 +83,43 @@ fn roster_keeps_signed_offsets_separate_from_nm_frame_times_and_clears_replaced_
 }
 
 #[test]
+fn watch_auto_clears_and_restores_the_recording_and_its_judgements() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let mut session = None;
+    load_fixture(&mut session, sample_map(&dir), &[]).expect("load practice chart");
+    // Hold cursor input identical, so differences near the first miss
+    // reflect the renderer's installed track, independent of Details.
+    let pixels = |s: &mut Option<Session>| {
+        let mut image = vec![0; 320 * 180 * 4];
+        let view = &mut s.as_mut().expect("chart").renderer;
+        assert!(view.render_into(1080., &[], Strategy::Cached, 320, 180, &mut image));
+        md5::compute(image)
+    };
+    let original_auto = pixels(&mut session);
+    let bytes = fs::read(recording(&dir, 0, 0, MAP)).expect("read synthetic play");
+    open_recording(&mut session, &bytes).expect("open recording");
+    let recorded = session.as_ref().expect("loaded");
+    let frames = recorded.frames.clone();
+    let events = recorded.art.players[0].live.index(9000.);
+    assert!(events.0 > 0);
+    let original_recorded = pixels(&mut session);
+    assert_ne!(original_auto, original_recorded);
+    for _ in 0..2 {
+        open(&mut session, "toggle-auto").expect("watch Auto");
+        let auto = session.as_ref().expect("preview");
+        assert!(auto.frames.is_empty());
+        assert_eq!(auto.art.players[0].live.index(9000.).0, 0);
+        assert_eq!(pixels(&mut session), original_auto);
+        open(&mut session, "toggle-auto").expect("return to recording");
+        let restored = session.as_ref().expect("recording");
+        assert_eq!(restored.frames, frames);
+        assert_eq!(restored.art.players[0].live.index(9000.), events);
+        assert_eq!(restored.art.players[0].label, "ABC");
+        assert_eq!(pixels(&mut session), original_recorded);
+    }
+}
+
+#[test]
 fn invalid_final_slot_preserves_the_active_map_and_comparison() {
     let dir = tempfile::tempdir().expect("temporary directory");
     let map = sample_map(&dir);
@@ -168,6 +205,7 @@ fn render_quality_scales_main_and_grid_dimensions_with_rounding() {
         flying_notes: true,
         mania: 0,
         quality: 1.0,
+        gpu_hud: false,
     };
     let balanced = RenderSettings {
         quality: 0.75,

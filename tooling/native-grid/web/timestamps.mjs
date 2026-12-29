@@ -55,7 +55,7 @@ export function instrument(scalar) {
     return d;
   };
 }
-export async function measure() {
+export async function measure(deviceCount = 5) {
   const n = 512;
   for (let i = 0; i < n; i++) {
     const ms = i < 32 ? 238905 : 236000 + (i - 32) * 8.9;
@@ -63,7 +63,7 @@ export async function measure() {
       if ((await p.draw(ms)).backend !== 'webgpu') throw Error('Fallback');
     if (i % 32 === 31) await Promise.all(window.timers.map((t) => t.d.queue.onSubmittedWorkDone()));
   }
-  if (window.timers.length !== 5) throw Error('Unexpected device count');
+  if (window.timers.length !== deviceCount) throw Error('Unexpected device count');
   const totals = Array(n).fill(0);
   let compute = 0,
     render = 0;

@@ -121,16 +121,29 @@ fn fragment(input: Quad) -> @location(0) vec4f {
         return slider(input);
     }
     if input.region.z > 0.0 {
-        // Clamp to texel centers to avoid filtering across adjacent regions.
-        let size = input.region.zw;
-        let texel = input.region.xy + clamp(input.local * size, vec2f(0.5), size - 0.5);
-        let uv = texel / vec2f(textureDimensions(atlas, 0));
-        let color = textureSampleLevel(atlas, linear_sampler, uv, 0.0);
-        return vec4f(color.rgb * input.tint.rgb, color.a * input.tint.a);
+        return sprite(input);
     }
     let nearest = clamp(input.local.x, 0.0, input.shape.x);
     let radius = length(input.local - vec2f(nearest, 0.0));
     let outside = saturate(input.shape.y + 0.5 - radius);
     let hole = saturate(input.shape.z + 0.5 - radius);
     return vec4f(input.tint.rgb, (outside - hole) * input.tint.a);
+}
+
+fn sprite(input: Quad) -> vec4f {
+    // Clamp to texel centers to avoid filtering across adjacent regions.
+    let size = input.region.zw;
+    let texel = input.region.xy + clamp(input.local * size, vec2f(0.5), size - 0.5);
+    let uv = texel / vec2f(textureDimensions(atlas, 0));
+    let color = textureSampleLevel(atlas, linear_sampler, uv, 0.0);
+    return vec4f(color.rgb * input.tint.rgb, color.a * input.tint.a);
+}
+
+// Canvas skinTexture(image, null) keeps the emitted RGB but uses its peak
+// for coverage. Black lighting texels must not darken the host background.
+@fragment
+fn lighting(input: Quad) -> @location(0) vec4f {
+    let color = sprite(input);
+    let rgb = color.rgb * color.a;
+    return vec4f(rgb, max(max(rgb.r, rgb.g), rgb.b));
 }

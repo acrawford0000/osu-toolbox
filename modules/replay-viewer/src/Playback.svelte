@@ -120,6 +120,7 @@
       colors: [p.colors[0], p.colors[1]],
       skin: p.skin,
       trails: p.trails,
+      flyingNotes: p.flyingNotes,
       showHidden: p.showHidden,
       showFlashlight: p.showFlashlight,
       cursorSize: p.cursorSize,

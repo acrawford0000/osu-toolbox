@@ -11,15 +11,57 @@ const [directory, manifest, media, output, ...flags] = process.argv.slice(2);
 const current = directory === '--current';
 const solo = flags.includes('--solo');
 const unlimited = flags.includes('--unlimited');
+const recovery = flags.includes('--recovery-control');
+const beam = flags.includes('--beam=3')
+  ? 3
+  : flags.includes('--beam=2')
+    ? 2
+    : flags.includes('--beam=1')
+      ? 1
+      : current && !solo && !recovery
+        ? unlimited
+          ? 2
+          : 1
+        : 0;
+const inspectLive = flags.includes('--live');
+const profile = flags.includes('--profile');
+const continuous = flags.includes('--continuous');
+const layers = flags.includes('--layers');
+const mainLayer = current && !recovery;
+const artwork = flags.includes('--artwork');
 const tileHeight = flags.includes('--tile-height=455') ? 455 : 540;
 if (
   !output ||
+  (recovery && (solo || beam || layers || flags.includes('--main-layer'))) ||
+  (layers && !unlimited) ||
+  (!unlimited && flags.some((flag) => flag.startsWith('--beam='))) ||
+  (continuous && (!unlimited || inspectLive)) ||
+  (((beam && unlimited) || inspectLive || profile) && (!unlimited || solo)) ||
+  flags.filter((flag) => flag.startsWith('--beam=')).length > 1 ||
   (solo && tileHeight !== 540) ||
   new Set(flags).size !== flags.length ||
-  flags.some((flag) => !current || !['--solo', '--unlimited', '--tile-height=455'].includes(flag))
+  flags.some(
+    (flag) =>
+      !current ||
+      ![
+        '--solo',
+        '--recovery-control',
+        '--unlimited',
+        '--tile-height=455',
+        '--beam=1',
+        '--beam=2',
+        '--beam=3',
+        '--live',
+        '--profile',
+        '--layers',
+        '--main-layer',
+        '--artwork',
+        '--continuous',
+      ].includes(flag),
+  )
 )
   throw Error(
-    'Use <reference directory> or --current, then <manifest> <media> <output>. Only --current accepts --solo, --unlimited and --tile-height=455.',
+    'Use <reference directory> or --current, then <manifest> <media> <output>. Only --current accepts --solo, --recovery-control, --unlimited, --tile-height=455, --beam=1, --beam=2 or --beam=3, --live, --layers, --main-layer, --artwork, --continuous and --profile.',
   );
 const read = (p) => JSON.parse(readFileSync(p, 'utf8').replace(/^\uFEFF/, ''));
 const pin = current
@@ -73,6 +115,12 @@ const environment = {
   recordingDigests: mayday.cells.slice(0, 3).map((cell) => cell.replay.sha256),
   backgroundDigest: read(media).background.sha256,
   pausedMs: 212000,
+  beam,
+  continuous,
+  inspectLive,
+  layers,
+  mainLayer,
+  artwork,
   observation: 'Full-canvas clear before drawing, silent linked preview',
 };
 mkdirSync(output);
@@ -82,11 +130,18 @@ const result = await gridMetrics(
   true,
   {
     pin,
+    recovery,
     solo,
     tileHeight,
+    beam,
+    continuous,
+    inspectLive,
+    layers,
+    mainLayer,
+    artwork,
     plays,
     background,
-    targets: [212000, 226959, 230662, 239950],
+    targets: continuous ? [211100] : [212000, 226959, 230662, 239950],
     async setup(page, index) {
       await page.evaluate(code + ';globalThis.parseFixture=fixtureLoader.parseSkin;');
       await page.evaluate(
@@ -132,6 +187,80 @@ const result = await gridMetrics(
             ),
         ),
       );
+      if (inspectLive) {
+        const [main, grid] = pages;
+        const records = [];
+        // These seeks stay in Unlimited. Future anchors hold chart time constant
+        // until the exact requested set has reached the visible canvases.
+        for (const time of [...environment.targets, 238905, 212000]) {
+          await Promise.all(pages.map((p) => p.evaluate((t) => window.armLive(t), time)));
+          await main.evaluate((t) => window.seekLive(t), time);
+          await Promise.all(
+            pages.map((p) =>
+              p.waitForFunction(() => window.liveCommit, undefined, { timeout: 10000 }),
+            ),
+          );
+          const primary = await main.evaluate(() => window.captureLive());
+          if (
+            primary.commit.time !== time ||
+            primary.commit.beam !== mainLayer ||
+            primary.commit.deferred !== (mainLayer && layers) ||
+            primary.tiles.length !== 1
+          )
+            throw Error('Wrong main renderer or time');
+          const { commit, tiles } = await grid.evaluate(() => window.captureLive());
+          if (
+            commit.time !== time ||
+            commit.beam !== !!beam ||
+            commit.deferred !== (!!beam && layers) ||
+            tiles.length !== 4
+          )
+            throw Error('Wrong live renderer or time');
+          const label = records.length + '-' + time;
+          writeFileSync(
+            join(output, label + '-main.png'),
+            Buffer.from(primary.tiles[0].split(',')[1], 'base64'),
+          );
+          for (const [index, tile] of tiles.entries())
+            writeFileSync(
+              join(output, label + '-' + index + '.png'),
+              Buffer.from(tile.split(',')[1], 'base64'),
+            );
+          await grid.screenshot({ path: join(output, label + '-live.png') });
+          records.push({ ...commit, main: primary.commit });
+        }
+        writeFileSync(join(output, 'live.json'), JSON.stringify(records));
+        if (beam) {
+          // Deliberately lose the worker-owned device only after timing and pixel capture.
+          const recover = async (page, expected, name) => {
+            const worker = page.workers().find((w) => w.url().includes('beam.worker'));
+            if (!worker) throw Error('Missing Beam worker for recovery check');
+            await worker.evaluate(() => {
+              const get = GPUCanvasContext.prototype.getCurrentTexture;
+              GPUCanvasContext.prototype.getCurrentTexture = function () {
+                GPUCanvasContext.prototype.getCurrentTexture = get;
+                this.getConfiguration().device.destroy();
+                return get.call(this);
+              };
+            });
+            await page.waitForFunction(() => window.liveCommit?.beam === false, undefined, {
+              timeout: 15000,
+            });
+            const commit = await page.evaluate(() => window.liveCommit);
+            if (
+              page.workers().length !== expected ||
+              commit.time !== 212000 ||
+              commit.renderers.some((r) => r !== 'WebGPU')
+            )
+              throw Error('Failed to recover independent WebGPU workers');
+            writeFileSync(join(output, name), JSON.stringify(commit));
+          };
+          await recover(grid, 4, 'recovery.json');
+          if (mainLayer) await recover(main, 1, 'main-recovery.json');
+        }
+        await main.evaluate(() => window.seekForStill(212000));
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
       for (const [i, page] of pages.entries())
         await page.screenshot({ path: join(output, i ? 'grid.png' : 'main.png') });
       for (const target of environment.targets) {
@@ -142,6 +271,11 @@ const result = await gridMetrics(
         }
       }
       await pages[0].evaluate(() => window.closeStillChannel());
+      if (profile) {
+        const { profileGrid } = await import('./beam-profile.mjs');
+        const timings = await profileGrid(pages[1], plays, tileHeight, !!beam);
+        writeFileSync(join(output, 'gpu.json'), JSON.stringify(timings, null, 2));
+      }
     },
   },
   unlimited,
@@ -160,7 +294,9 @@ if (unlimited) {
   for (const scene of solo ? ['solo'] : ['solo', 'grid'])
     for (const time of environment.targets) {
       const values = (key) =>
-        result.samples[scene + '-' + time + '-' + key].toSorted((a, b) => a - b)[1].toFixed(2);
+        result.samples[scene + '-' + time + '-' + key]
+          .toSorted((a, b) => a - b)
+          [continuous ? 0 : 1].toFixed(2);
       console.log(
         scene,
         time,

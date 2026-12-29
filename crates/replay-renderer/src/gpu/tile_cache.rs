@@ -1,11 +1,11 @@
-//! The WebGPU path retains the closest segment index at each pixel of a dense
+//! The GPU path retains the closest segment index at each pixel of a dense
 //! slider tile. Fades, colour, coverage and ordering still use the live draw.
 use super::tile_slots::{BYTES, JOBS, Slots};
 use super::{Instance, wgpu};
 
 fn supported(device: &wgpu::Device) -> bool {
     let l = device.limits();
-    l.max_storage_buffers_per_shader_stage >= 2
+    l.max_storage_buffers_per_shader_stage >= if cfg!(target_arch = "wasm32") { 2 } else { 3 }
         && l.max_storage_buffer_binding_size >= BYTES
         && l.max_buffer_size >= BYTES
         && l.max_bind_groups >= 2
@@ -17,6 +17,9 @@ fn supported(device: &wgpu::Device) -> bool {
 }
 
 pub(super) fn shader(device: &wgpu::Device) -> String {
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut code = include_str!("../gpu.wgsl").to_owned();
+    #[cfg(target_arch = "wasm32")]
     let mut code = include_str!("../gpu.wgsl")
         .replace(
             "var<storage, read> segments: array<vec4f>",
@@ -63,7 +66,7 @@ impl Cache {
         device: &wgpu::Device,
         pipeline: &wgpu::RenderPipeline,
         compute: &wgpu::ComputePipeline,
-        segments: &wgpu::TextureView,
+        segments: &super::SegmentStore,
     ) -> Self {
         let indices = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Replay segment indices"),
@@ -83,7 +86,10 @@ impl Cache {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 2,
+                    #[cfg(target_arch = "wasm32")]
                     resource: wgpu::BindingResource::TextureView(segments),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    resource: segments.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
@@ -115,6 +121,21 @@ impl Cache {
         self.slots.invalidate();
     }
 
+    pub(super) fn prepare_owned(
+        &mut self,
+        compute: &wgpu::ComputePipeline,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        instances: &mut [Instance],
+    ) {
+        let Some(count) = self.assign(queue, instances) else {
+            return;
+        };
+        let mut encoder = device.create_command_encoder(&Default::default());
+        self.dispatch(compute, &mut encoder, count);
+        queue.submit([encoder.finish()]);
+    }
+
     pub(super) fn prepare(
         &mut self,
         compute: &wgpu::ComputePipeline,
@@ -122,17 +143,32 @@ impl Cache {
         encoder: &mut wgpu::CommandEncoder,
         instances: &mut [Instance],
     ) {
+        if let Some(count) = self.assign(queue, instances) {
+            self.dispatch(compute, encoder, count);
+        }
+    }
+
+    fn assign(&mut self, queue: &wgpu::Queue, instances: &mut [Instance]) -> Option<u32> {
         let pending = self.slots.assign(instances);
         if pending.is_empty() {
-            return;
+            return None;
         }
         queue.write_buffer(&self.jobs, 0, pending.as_flattened().as_flattened());
+        Some(pending.len() as u32)
+    }
+
+    fn dispatch(
+        &self,
+        compute: &wgpu::ComputePipeline,
+        encoder: &mut wgpu::CommandEncoder,
+        count: u32,
+    ) {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("Cache replay tiles"),
             timestamp_writes: None,
         });
         pass.set_pipeline(compute);
         pass.set_bind_group(0, &self.write, &[]);
-        pass.dispatch_workgroups(1, 4, pending.len() as u32);
+        pass.dispatch_workgroups(1, 4, count);
     }
 }

@@ -304,6 +304,7 @@ impl Cache {
 
 #[derive(Clone, Copy)]
 struct RenderOptions {
+    recording: usize,
     stable_field: bool,
     cursor_size: f32,
     trails: bool,
@@ -314,6 +315,7 @@ struct RenderOptions {
 impl RenderOptions {
     fn new(cursor_size: f32, trails: bool, mania_speed: i32) -> Self {
         Self {
+            recording: 0,
             stable_field: false,
             cursor_size: if cursor_size.is_finite() {
                 cursor_size.clamp(0.4, 2.)
@@ -351,6 +353,28 @@ pub struct Judgement {
     pub time: f64,
     /// True for any successful grade.
     pub hit: bool,
+}
+
+// Resolve both the grow/fade and digit lifetime at the actual judgement.
+fn head_reaction(
+    judgement: Option<Judgement>,
+    time: f64,
+    until: f64,
+    decay: f64,
+) -> (f64, f32, bool) {
+    let elapsed = judgement.map_or(-until, |j| time - j.time);
+    let lifetime = if judgement.is_some_and(|j| !j.hit) {
+        75.
+    } else {
+        decay
+    };
+    let burst = judgement.is_some_and(|j| j.hit) && elapsed > 0.;
+    let scale = if burst {
+        (1. + 0.4 * (1. - (1. - elapsed.min(decay) / decay).powi(2))) as f32
+    } else {
+        1.
+    };
+    ((1. - elapsed / lifetime).clamp(0., 1.), scale, burst)
 }
 
 /// Per-ruleset chart geometry and reusable raster layers.
@@ -620,6 +644,16 @@ impl ReplayRenderer {
                 .modes
                 .raster(&self.map, time_ms, frames, self.options, &mut canvas);
         }
+        // The procedural fallback for a recorded play also needs timed fades,
+        // responsive circle sizes and the final approach pass.
+        static DEFAULT_SKIN: std::sync::LazyLock<skin::Skin> =
+            std::sync::LazyLock::new(skin::Skin::default);
+        let timings = self.modes.outcomes(self.options.recording);
+        let skin = if skin.is_none() && !timings.is_empty() {
+            Some(&*DEFAULT_SKIN)
+        } else {
+            skin
+        };
         let art = skin.map(raster_skin::Art::new);
         let size = (width, height, self.options.stable_field);
         if self.cache.size != size {
@@ -638,7 +672,8 @@ impl ReplayRenderer {
         let decay = if imported { 240. } else { 175. };
         let fade_ms = 400. * (approach / 450.).min(1.);
         let left = if art.is_some() {
-            self.ends.partition_point(|end| end + decay < time_ms)
+            let history = if timings.is_empty() { decay } else { 700. };
+            self.ends.partition_point(|end| end + history < time_ms)
         } else {
             visible.start
         };
@@ -687,11 +722,17 @@ impl ReplayRenderer {
             } else {
                 1.
             };
-            if opacity <= 0. {
+            let (head_alpha, head_scale, burst) = head_reaction(
+                timings.get(index).and_then(|t| t.head),
+                time_ms,
+                until,
+                decay,
+            );
+            if opacity <= 0. && (o.kind == "spinner" || head_alpha <= 0.) {
                 continue;
             }
             let tint = tint_for(index);
-            if !o.path.is_empty() {
+            if opacity > 0. && !o.path.is_empty() {
                 let style = TrackStyle {
                     size,
                     shaded,
@@ -782,7 +823,7 @@ impl ReplayRenderer {
                     Some(3. * scale),
                     [red, green, blue, (opacity * 255.).round() as u8],
                 );
-            } else if until >= 0. || (art.is_some() && until > -decay) {
+            } else if (art.is_none() && until >= 0.) || (art.is_some() && head_alpha > 0.) {
                 self.stats.heads += 1;
                 if let Some(art) = &art {
                     art.head(
@@ -790,11 +831,11 @@ impl ReplayRenderer {
                         &mut canvas,
                         raster_skin::Circle {
                             center: head,
-                            radius: r,
+                            radius: r * head_scale,
                             tint,
-                            opacity: (fade * (1. + until / decay).min(1.)) as f32,
+                            opacity: (fade * head_alpha) as f32,
                             slider: !o.path.is_empty(),
-                            number: self.combo_number[index],
+                            number: if burst { 0 } else { self.combo_number[index] },
                         },
                     );
                 } else {
@@ -822,7 +863,13 @@ impl ReplayRenderer {
             for index in (left..right).rev() {
                 let o = &objects[index];
                 let until = o.time - time_ms;
-                if until < 0. || o.kind == "spinner" {
+                if until < 0.
+                    || o.kind == "spinner"
+                    || timings
+                        .get(index)
+                        .and_then(|t| t.head)
+                        .is_some_and(|j| j.time <= time_ms)
+                {
                     continue;
                 }
                 let alpha = if imported {
@@ -839,6 +886,36 @@ impl ReplayRenderer {
                         tint_for(index),
                         alpha as f32,
                     );
+                }
+            }
+        }
+        let results = self.modes.standard_results(self.options.recording);
+        if !results.is_empty()
+            && let Some(skin) = skin
+        {
+            let layout = self.sprites.layout(skin);
+            for (i, object) in objects.iter().enumerate().take(right).skip(left) {
+                if let Some(hit) = results.get(i).copied().flatten()
+                    && let Some(p) = layout.popup(object, hit, time_ms, &field)
+                {
+                    if let Some(image) = p
+                        .image
+                        .and_then(|n| skin.images.values().nth(n))
+                        .filter(raster_skin::valid)
+                    {
+                        self.sprites.cropped(
+                            &mut canvas,
+                            image,
+                            p.center,
+                            p.scale,
+                            (modes::RESULT_SIZE, p.opacity as f32),
+                        );
+                    } else if p
+                        .fallback(|primitive| primitive.raster(&mut canvas))
+                        .is_none()
+                    {
+                        return false;
+                    }
                 }
             }
         }

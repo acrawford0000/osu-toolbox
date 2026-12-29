@@ -365,3 +365,327 @@ fn viewer_catch_contact_visibility_rotation_and_seek() {
     assert!(render(&renderer, 900.).is_empty());
     assert!(!render(&renderer, 300.).is_empty());
 }
+
+#[test]
+fn native_mania_feedback_uses_real_edges_per_player_and_resets_on_auto() {
+    let map = chart(3, "64,192,1000,1,0\n64,192,1500,128,0,1800:0:0:0:0:");
+    let frames = [
+        (0., 0., 0., 0),
+        (1025., 1., 0., 0),
+        (1070., 0., 0., 0),
+        (1500., 1., 0., 0),
+        (1800., 0., 0., 0),
+        (2100., 0., 0., 0),
+    ];
+    let mut skin = Skin::default();
+    for key in [
+        "mania-key1",
+        "lightingn",
+        "lightingl",
+        "mania-hit300",
+        "mania-hit300g",
+    ] {
+        insert(&mut skin, key, 96, 48, 1);
+    }
+    let art = ModeArt::new(&skin);
+    let mut chart = crate::ReplayRenderer::new(map).expect("mania");
+    chart.set_recorded_input(2, &frames, false, None);
+    let draw = |chart: &crate::ReplayRenderer, time: f64, recording: usize| {
+        let mut out = Vec::new();
+        chart
+            .modes
+            .draw_skinned(
+                &chart.map,
+                time,
+                &frames,
+                (800, 480),
+                RenderOptions {
+                    recording,
+                    ..Default::default()
+                },
+                &art,
+                |p| {
+                    out.push(p);
+                    Some(())
+                },
+            )
+            .expect("valid stage");
+        out
+    };
+    let first = draw(&chart, 1050., 2);
+    assert!(find(&skin, &first, "lightingn").additive);
+    assert!(!find(&skin, &first, "mania-hit300").additive);
+    let hold = draw(&chart, 1710., 2);
+    assert!(find(&skin, &hold, "lightingl").additive);
+    let release = draw(&chart, 1820., 2);
+    assert!(!find(&skin, &release, "mania-hit300g").additive);
+    assert_eq!(draw(&chart, 1050., 2), first);
+    assert!(!draw(&chart, 1050., 0).iter().any(|p| p.additive));
+    chart.set_recorded_input(2, &[], false, None);
+    assert_eq!(draw(&chart, 1050., 2), draw(&chart, 1050., 0));
+}
+
+#[test]
+fn taiko_strong_second_hand_is_spent_once() {
+    let mut chart =
+        crate::ReplayRenderer::new(chart(1, "256,192,1000,1,4\n256,192,1060,1,0")).expect("taiko");
+    let mut second_hit = |lazer, dt, keys| {
+        let frames = [
+            (0., 0., 0., 0),
+            (1000., 0., 0., 1),
+            (1000. + dt, 0., 0., keys),
+            (1300., 0., 0., 0),
+        ];
+        chart.set_recorded_input(0, &frames, lazer, None);
+        chart.modes.recordings[0].timings[1]
+            .head
+            .expect("resolved")
+            .hit
+    };
+    assert!(!second_hit(false, 15., 5));
+    assert!(second_hit(false, 30., 5));
+    assert!(!second_hit(true, 30., 5));
+    assert!(second_hit(true, 15., 4));
+}
+
+#[test]
+fn native_taiko_flight_follows_the_strike_and_expires_after_800_ms() {
+    let mut chart = crate::ReplayRenderer::new(chart(1, "256,192,1000,1,0")).expect("taiko");
+    let frames = [
+        (0., 0., 0., 0),
+        (980., 0., 0., 1),
+        (990., 0., 0., 0),
+        (2000., 0., 0., 0),
+    ];
+    chart.set_recorded_input(0, &frames, false, None);
+    let mut skin = Skin::default();
+    insert(&mut skin, "taikohitcircle", 128, 128, 1);
+    let art = ModeArt::new(&skin);
+    let draw = |time, flying_notes| {
+        let mut out = Vec::new();
+        chart
+            .modes
+            .draw_skinned(
+                &chart.map,
+                time,
+                &frames,
+                (800, 480),
+                RenderOptions {
+                    flying_notes,
+                    ..RenderOptions::default()
+                },
+                &art,
+                |p| {
+                    out.push(p);
+                    Some(())
+                },
+            )
+            .expect("valid lane");
+        out
+    };
+    let start = draw(980., true);
+    let apex = draw(1280., true);
+    let a = find(&skin, &start, "taikohitcircle");
+    let b = find(&skin, &apex, "taikohitcircle");
+    assert!(b.a.1 < a.a.1 && b.alpha < a.alpha && b.b.0 < a.b.0);
+    assert!(!draw(1780., true).iter().any(|p| p.sprite == a.sprite));
+    assert_eq!(draw(980., true), start);
+    assert!(!draw(1280., false).iter().any(|p| p.sprite == a.sprite));
+    assert_eq!(draw(979., false), draw(979., true));
+}
+
+#[test]
+fn standard_grade_uses_recorded_time_and_clamps_the_last_frame() {
+    let map = chart(0, "100,128,1000,2,4,L|200:128,1,100");
+    let o = &map.objects[0];
+    let mut skin = Skin {
+        frame_rate: 60.,
+        ..Skin::default()
+    };
+    for name in ["hit100", "hit100-0", "hit100-1", "hit100-3"] {
+        insert(&mut skin, name, 128, 48, 2);
+    }
+    let art = ModeArt::new(&skin);
+    let field = crate::Field {
+        dx: 0.,
+        dy: 0.,
+        radius: 32.,
+        scale: 1.,
+    };
+    let result = crate::live_hud::HitResult {
+        time: 1500.,
+        grade: 2,
+        tail: true,
+    };
+    let draw = |now| art.popup(o, result, now, &field);
+    assert!(draw(1499.).is_none());
+    let early = draw(1500.).expect("grade");
+    assert_eq!(early.image, Some(1));
+    assert_eq!(early.center, field.screen(*o.path.last().expect("tail")));
+    let late = draw(1920.).expect("fade");
+    assert_eq!(late.image, Some(2));
+    assert!(late.scale < early.scale && late.opacity < early.opacity);
+    assert!(draw(2000.).is_none());
+    assert_eq!(draw(1500.).expect("return seek").image, early.image);
+    let mut partial = art.clone();
+    partial.uploaded_results(|i| i != 2);
+    assert_eq!(
+        partial
+            .popup(o, result, 1920., &field)
+            .expect("partial upload")
+            .image,
+        Some(1)
+    );
+    let fallback = ModeArt::default()
+        .popup(o, result, 1500., &field)
+        .expect("default 100");
+    assert!(fallback.image.is_none());
+    let mut strokes = Vec::new();
+    fallback
+        .fallback(|p| {
+            strokes.push(p);
+            Some(())
+        })
+        .expect("100");
+    assert_eq!(strokes.len(), 10);
+    assert_eq!(strokes[0].tint, [156, 220, 130]);
+    assert!(result_sprite("hit0-0") && result_sprite("hit300"));
+    assert!(!result_sprite("hit-0") && !result_sprite("hit100-xyz"));
+}
+
+#[test]
+fn stable_hold_prefix_separates_body_ticks_release_and_timed_edges() {
+    let map = chart(3, "64,192,1000,128,0,1500:0:0:0:0:\n64,192,2000,1,0");
+    let mut view = crate::ReplayRenderer::new(map).expect("valid chart");
+    let frames = [
+        (0., 0., 0., 0),
+        (1000., 1., 0., 0),
+        (1100., 1., 0., 0),
+        (1300., 1., 0., 0),
+        (1510., 0., 0., 0),
+        (2210., 0., 0., 0),
+    ];
+    view.set_recorded_input(0, &frames, false, None);
+    let hud = view.mode_hud(0).expect("hold");
+    assert_eq!(hud.frame(999.).accuracy, "100.00%");
+    assert_eq!(hud.frame(1000.).combo, "0×");
+    assert_eq!(hud.frame(1300.).combo, "2×");
+    assert_eq!(hud.frame(1509.).ur, "—");
+    assert_eq!(hud.frame(1510.).combo, "3×");
+    assert_eq!(hud.frame(1510.).ur, "50.0");
+    assert_eq!(hud.frame(1510.).marks().len(), 2);
+    assert_eq!(hud.frame(2210.).accuracy, "50.00%");
+    assert_eq!(hud.frame(2210.).combo, "0×");
+    assert_eq!(hud.frame(1100.).combo, "1×");
+    assert!(view.mode_hud(1).is_none());
+}
+
+#[test]
+fn modern_mania_and_taiko_use_different_grade_weights() {
+    let mut piano = crate::ReplayRenderer::new(chart(3, "64,192,1000,1,0")).expect("chart");
+    piano.set_recorded_input(0, &[(0., 0., 0., 0), (1035., 1., 0., 0)], true, None);
+    assert_eq!(
+        piano.mode_hud(0).expect("mania").frame(1035.).accuracy,
+        "98.36%"
+    );
+    let mut drum = crate::ReplayRenderer::new(chart(1, "64,192,1000,1,0")).expect("chart");
+    drum.set_recorded_input(0, &[(0., 0., 0., 0), (1060., 0., 0., 1)], false, None);
+    assert_eq!(
+        drum.mode_hud(0).expect("taiko").frame(1060.).accuracy,
+        "50.00%"
+    );
+}
+
+#[test]
+fn lazer_mania_uses_subframe_offsets_only_for_grading() {
+    let mut map = chart(3, "64,192,1000,128,0,2000:0:0:0:0:");
+    map.od = 7.;
+    let mut view = crate::ReplayRenderer::new(map).expect("chart");
+    // At OD7 a Great release ends at 1.5 * 43.5 ms.
+    let frames = [(0., 0., 0., 0), (1000., 1., 0., 0), (2065., 0., 0., 0)];
+    view.set_timed_input(0, &frames, true, None, &[0, 0, 400], false);
+    view.set_timed_input(1, &frames, true, None, &[0, 0, 500], false);
+    view.set_timed_input(2, &frames, true, None, &[0, 400], false);
+    let hud = view.mode_hud(0).expect("judgements");
+    assert_eq!(hud.frame(2064.).accuracy, "100.00%");
+    assert_eq!(hud.frame(2065.).accuracy, "82.79%");
+    assert_eq!(hud.frame(2065.).combo, "2×");
+    for slot in 1..=2 {
+        assert_eq!(
+            view.mode_hud(slot).expect("raw").frame(2065.).accuracy,
+            "99.18%"
+        );
+    }
+    assert_eq!(hud.frame(1000.).combo, "1×");
+}
+
+#[test]
+fn catch_prefix_rewinds_with_plate_contacts_and_input_directions() {
+    let mut map = chart(2, "100,192,1000,1,0\n480,192,1100,1,0\n80,192,1300,1,0");
+    map.cs = 5.;
+    let mut view = crate::ReplayRenderer::new(map).expect("chart");
+    assert!(view.modes.drops[0].dash);
+    assert_ne!(view.modes.drops[0].angle, 0.);
+    let frames = [
+        (900., 50., 0., 0),
+        (1000., 100., 0., 1),
+        (1100., 100., 0., 1),
+        (1300., 80., 0., 0),
+    ];
+    view.set_recorded_input(0, &frames, true, None);
+    let hud = view.mode_hud(0).expect("catch");
+    assert_eq!(hud.frame(1300.).accuracy, "66.67%");
+    assert_eq!(hud.frame(1300.).combo, "1×");
+    assert_eq!(
+        hud.catch_grades(1300.).collect::<Vec<_>>(),
+        [true, false, true]
+    );
+    assert_eq!(hud.frame(1100.).keys, [1, 1, 1, 0]);
+    assert_eq!(hud.frame(1100.).active, [true, true, false, false]);
+    assert_eq!(hud.frame(1100.).accuracy, "50.00%");
+    assert_eq!(hud.frame(1000.).combo, "1×");
+    assert_eq!(hud.frame(900.).keys, [0, 0, 1, 0]);
+    view.set_recorded_input(0, &[], false, None);
+    assert!(view.mode_hud(0).is_none());
+}
+
+#[test]
+fn catch_motion_estimate_can_move_contact_across_the_plate_edge() {
+    let mut map = chart(2, "100,192,1000,1,0");
+    map.cs = 5.;
+    let mut view = crate::ReplayRenderer::new(map).expect("chart");
+    let frames = [(999., 140., 0., 0), (1001., 144., 0., 0)];
+    view.set_timed_input(0, &frames, true, None, &[0, 0], false);
+    view.set_timed_input(1, &frames, true, None, &[-400, -400], false);
+    assert_eq!(
+        view.mode_hud(0).expect("raw").frame(1000.).accuracy,
+        "0.00%"
+    );
+    assert_eq!(
+        view.mode_hud(1).expect("adjusted").frame(1000.).accuracy,
+        "0.00%"
+    );
+    view.set_timed_input(2, &frames, true, None, &[400, 400], false);
+    assert_eq!(
+        view.mode_hud(2).expect("adjusted").frame(1000.).accuracy,
+        "100.00%"
+    );
+}
+
+#[test]
+fn historical_lazer_fractional_window_keeps_43ms_boundary() {
+    let mut map = chart(3, "64,192,1000,1,0");
+    map.od = 7.;
+    let mut view = crate::ReplayRenderer::new(map).expect("chart");
+    let frames = [(0., 0., 0., 0), (1043., 1., 0., 0)];
+    view.set_timed_input(0, &frames, true, None, &[0, 400], true);
+    view.set_timed_input(1, &frames, true, None, &[0, 400], false);
+    assert_eq!(
+        view.mode_hud(0).expect("old").frame(1043.).accuracy,
+        "65.57%"
+    );
+    assert_eq!(
+        view.mode_hud(1).expect("new").frame(1043.).accuracy,
+        "98.36%"
+    );
+}

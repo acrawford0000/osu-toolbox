@@ -65,6 +65,7 @@ export type Payload =
       colors: [string, string];
       cursorSize: number;
       trails: boolean;
+      flyingNotes?: boolean;
       distinctCursors?: boolean;
       genericCatchers?: boolean;
       tintPatterns?: boolean;
@@ -186,6 +187,7 @@ export class Linked {
       this.p.acceleration,
       this.p.cursorSize,
       this.p.trails,
+      this.p.flyingNotes,
       this.p.showHidden,
       this.p.showFlashlight,
       this.p.end,
@@ -380,6 +382,7 @@ export class Linked {
         p.tintPatterns,
         this.session.tintMisses,
         p.trails,
+        p.flyingNotes,
         p.showHidden,
         p.showFlashlight,
         p.cursorSize,
@@ -570,6 +573,7 @@ export class Linked {
         tintPatterns: p.tintPatterns,
         tintMisses: this.session.tintMisses,
         trails: p.trails,
+        flyingNotes: p.flyingNotes,
         showHidden: p.showHidden,
         showFlashlight: p.showFlashlight,
         dim: this.scene ? undefined : p.dim,

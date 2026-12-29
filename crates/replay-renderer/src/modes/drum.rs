@@ -35,9 +35,8 @@ impl Scene<'_> {
                 self.sprite(img, center, (self.w, h), PLAIN, 255)?;
             }
             let period = point.beat_length * f64::from(point.meter);
-            if period > 0.
-                && let Some(img) = self.art.get("taiko-barline", self.time)
-            {
+            if period > 0. {
+                let barline = self.art.get("taiko-barline", self.time);
                 let next = ((self.time - point.tempo_start) / period)
                     .ceil()
                     .max(if point.omit_first_bar_line { 1. } else { 0. });
@@ -47,7 +46,16 @@ impl Scene<'_> {
                     let x = target
                         + ((t - self.time) * speed * 1000. * p.velocity / p.beat_length) as f32;
                     if x <= self.w {
-                        self.sprite(img, (x, y), (2. * u, h), PLAIN, 255)?;
+                        if let Some(img) = barline {
+                            self.sprite(img, (x, y), (2. * u, h), PLAIN, 255)?;
+                        } else {
+                            let r = (1.5 * u).max(1.) * 0.5;
+                            let half = h * 0.5 - 12. * u;
+                            let previous = self.line_alpha;
+                            self.line_alpha = 140;
+                            self.line((x + r, y - half), (x + r, y + half), r, WHITE)?;
+                            self.line_alpha = previous;
+                        }
                     }
                 }
             }

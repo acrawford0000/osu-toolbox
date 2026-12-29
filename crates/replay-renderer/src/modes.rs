@@ -1,12 +1,13 @@
 //! Native non-standard playfields. Input and geometry share an absolute chart
 //! clock. These are visual projections, not judgements or score simulation.
-use super::{Frame, RenderOptions, circle, paint, recorded};
+use super::{Frame, RenderOptions, circle_rgba, paint, recorded};
 use osu_replay::{Beatmap, HitObject};
 use tiny_skia::{LineCap, PathBuilder, PixmapMut, Stroke, Transform};
 
 mod drum;
 mod fruit;
 pub use fruit::ViewerFruit;
+mod feedback;
 mod mania;
 use super::skin::Skin;
 use std::collections::BTreeMap;
@@ -49,7 +50,10 @@ impl Clip {
 pub(super) struct ModeArt {
     clips: Arc<BTreeMap<String, Clip>>,
     stages: Arc<BTreeMap<usize, mania::Stage>>,
+    combo_digits: [Option<Image>; 10],
+    combo_overlap: f32,
     colors: Arc<[Tint]>,
+    hyper_dash: Option<Tint>,
 }
 
 impl ModeArt {
@@ -81,6 +85,18 @@ impl ModeArt {
         }
         for (name, mut frames) in animations {
             frames.sort_unstable_by_key(|f| f.0);
+            if RESULTS.contains(&name) {
+                frames.dedup_by_key(|f| f.0);
+                let count = frames
+                    .iter()
+                    .enumerate()
+                    .take_while(|(i, (n, _))| i == n)
+                    .count();
+                if count == 0 {
+                    continue;
+                }
+                frames.truncate(count);
+            }
             let fps = if skin.frame_rate > 0. {
                 skin.frame_rate
             } else {
@@ -95,8 +111,14 @@ impl ModeArt {
             );
         }
         let mut art = Self {
+            combo_digits: std::array::from_fn(|n| {
+                let prefix = skin.combo_prefix.as_deref().unwrap_or("score");
+                clips.get(&format!("{prefix}-{n}"))?.at(0.)
+            }),
+            combo_overlap: skin.combo_overlap,
             clips: Arc::new(clips),
             colors: Arc::from(skin.colors.as_slice()),
+            hyper_dash: skin.hyper_dash,
             ..Self::default()
         };
         let mut stages = BTreeMap::new();
@@ -114,6 +136,146 @@ impl ModeArt {
     }
 }
 
+const RESULTS: [&str; 4] = ["hit0", "hit50", "hit100", "hit300"];
+
+pub(super) fn result_sprite(name: &str) -> bool {
+    let base = name
+        .rsplit_once('-')
+        .filter(|(_, n)| (1..=4).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(name, |(base, _)| base);
+    RESULTS.contains(&base)
+}
+
+pub(super) struct Popup {
+    pub(super) image: Option<usize>,
+    grade: u8,
+    pub(super) center: Pixel,
+    pub(super) scale: f32,
+    pub(super) opacity: f64,
+}
+
+pub(super) const RESULT_SIZE: u32 = 384;
+
+impl Popup {
+    /// Readable vector fallback for skins without a result image, including
+    /// partial atlas uploads. Both native renderers consume the same strokes.
+    pub(super) fn fallback(&self, mut emit: impl FnMut(Primitive) -> Option<()>) -> Option<()> {
+        let (tint, digits): (_, &[u8]) = match self.grade {
+            0 => ([255, 82, 116], &[]),
+            1 => ([253, 215, 120], b"50"),
+            2 => ([156, 220, 130], b"100"),
+            _ => return Some(()),
+        };
+        let (x, y) = self.center;
+        let size = self.scale * 38.;
+        let pos = |a: f32, b: f32| (x + a * size, y + b * size);
+        let mut line = |a, b| {
+            emit(Primitive {
+                sprite: None,
+                additive: false,
+                rotation: 0.,
+                a,
+                b,
+                outer: size * 0.09,
+                inner: -1.,
+                tint,
+                alpha: (self.opacity * 255.).round() as u8,
+            })
+        };
+        if digits.is_empty() {
+            line(pos(-0.54, -0.54), pos(0.54, 0.54))?;
+            return line(pos(-0.54, 0.54), pos(0.54, -0.54));
+        }
+        for (i, digit) in digits.iter().enumerate() {
+            let dx = (i as f32 - (digits.len() - 1) as f32 * 0.5) * 0.76;
+            let points: &[(f32, f32)] = match digit {
+                b'1' => &[(-0.2, -0.3), (0., -0.45), (0., 0.45)],
+                b'5' => &[
+                    (0.22, -0.45),
+                    (-0.22, -0.45),
+                    (-0.22, 0.),
+                    (0.22, 0.),
+                    (0.22, 0.45),
+                    (-0.22, 0.45),
+                ],
+                _ => &[
+                    (-0.22, -0.45),
+                    (0.22, -0.45),
+                    (0.22, 0.45),
+                    (-0.22, 0.45),
+                    (-0.22, -0.45),
+                ],
+            };
+            for segment in points.windows(2) {
+                line(
+                    pos(dx + segment[0].0, segment[0].1),
+                    pos(dx + segment[1].0, segment[1].1),
+                )?;
+            }
+        }
+        Some(())
+    }
+}
+
+impl ModeArt {
+    /// Incomplete uploads keep the original clock and hold the last
+    /// contiguous frame. Absent art uses the same fallback as a missing skin.
+    pub(super) fn uploaded_results(&mut self, has: impl Fn(usize) -> bool) {
+        for name in RESULTS {
+            if let Some(clip) = Arc::make_mut(&mut self.clips).get_mut(name)
+                && let Some(n) = clip.frames.iter().position(|img| !has(img.index))
+            {
+                clip.frames = Arc::from(&clip.frames[..n]);
+            }
+        }
+    }
+
+    /// Match the viewer's non-looping hit sprites on an absolute chart clock.
+    pub(super) fn popup(
+        &self,
+        o: &HitObject,
+        result: super::live_hud::HitResult,
+        now: f64,
+        field: &super::Field,
+    ) -> Option<Popup> {
+        let age = now - result.time;
+        if !(0.0..500.).contains(&age) {
+            return None;
+        }
+        let label = *RESULTS.get(usize::from(result.grade))?;
+        let image = self.clips.get(label).and_then(|clip| {
+            let frame = (age * f64::from(clip.fps) / 1000.) as usize;
+            clip.frames
+                .get(frame)
+                .or_else(|| clip.frames.last())
+                .map(|image| image.index)
+        });
+        if image.is_none() && result.grade == 3 {
+            return None;
+        }
+        let head = (o.x, o.y);
+        let point = if o.kind == "spinner" {
+            (256., 192.)
+        } else if result.tail && o.spans % 2 == 1 {
+            o.path.last().copied().unwrap_or(head)
+        } else {
+            head
+        };
+        let mut center = field.screen(point);
+        if result.grade == 0 {
+            center.1 += 22. * field.scale * (age as f32 / 500.).powi(2);
+        }
+        let scale = field.radius / 64. * (1. + 0.22 * (1. - (age as f32 / 110.).min(1.)).powi(2));
+        Some(Popup {
+            image,
+            grade: result.grade,
+            center,
+            scale,
+            opacity: ((500. - age) / 180.).min(1.),
+        })
+    }
+}
+
 type Pixel = (f32, f32);
 type Tint = [u8; 3];
 const WHITE: Tint = [255, 249, 236];
@@ -128,6 +290,7 @@ const VISIBLE: usize = 1024;
 /// negative) or a ring. Emit in painter's order on either backend.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Primitive {
+    pub(super) additive: bool,
     pub(super) rotation: f32,
     /// Sprite index, with a = pixel center and b = signed pixel size (negative mirrors that axis).
     pub(super) sprite: Option<usize>,
@@ -150,7 +313,8 @@ impl Primitive {
             } else {
                 (self.outer, None)
             };
-            circle(canvas, self.a, r, stroke, self.tint);
+            let [red, green, blue] = self.tint;
+            circle_rgba(canvas, self.a, r, stroke, [red, green, blue, self.alpha]);
         } else {
             let [r, g, b] = self.tint;
             let mut brush = paint(self.tint);
@@ -190,6 +354,7 @@ pub(super) fn trail(
         {
             let weight = i as f32 / 18.;
             emit(Primitive {
+                additive: false,
                 rotation: 0.,
                 sprite: None,
                 a,
@@ -206,6 +371,8 @@ pub(super) fn trail(
 }
 
 struct Scene<'a> {
+    reactions: &'a feedback::Track,
+    additive: bool,
     viewer: bool,
     rotation: f32,
     line_alpha: u8,
@@ -222,6 +389,7 @@ struct Scene<'a> {
 impl Scene<'_> {
     fn sprite(&mut self, image: Image, a: Pixel, b: Pixel, tint: Tint, alpha: u8) -> Option<()> {
         (self.emit)(Primitive {
+            additive: self.additive,
             rotation: self.rotation,
             sprite: Some(image.index),
             a,
@@ -234,6 +402,7 @@ impl Scene<'_> {
     }
     fn line(&mut self, a: Pixel, b: Pixel, r: f32, tint: Tint) -> Option<()> {
         (self.emit)(Primitive {
+            additive: false,
             rotation: 0.,
             sprite: None,
             a,
@@ -249,6 +418,7 @@ impl Scene<'_> {
     }
     fn ring(&mut self, p: Pixel, r: f32, width: f32, tint: Tint) -> Option<()> {
         (self.emit)(Primitive {
+            additive: false,
             rotation: 0.,
             sprite: None,
             a: p,
@@ -270,6 +440,7 @@ impl Scene<'_> {
 /// visible list on the stack even for pathological overlapping holds.
 #[derive(Default)]
 pub(super) struct Modes {
+    recordings: [feedback::Track; 4],
     pub(super) hidden: bool,
     pub(super) standard: Option<(f32, f64)>,
     pub(super) viewer_scroll: Option<(f64, bool)>,
@@ -285,6 +456,27 @@ pub(super) struct Modes {
 }
 
 impl Modes {
+    pub(super) fn outcomes(&self, slot: usize) -> &[super::ViewerTiming] {
+        if self.timings.is_empty() {
+            let input = &self.recordings[slot];
+            input
+                .standard
+                .as_ref()
+                .map_or(&input.timings, super::live_hud::LiveHud::timings)
+        } else {
+            &self.timings
+        }
+    }
+    pub(super) fn standard_results(&self, slot: usize) -> &[Option<super::live_hud::HitResult>] {
+        if !self.timings.is_empty() {
+            return &[];
+        }
+        self.recordings[slot]
+            .standard
+            .as_ref()
+            .map_or(&[], super::live_hud::LiveHud::results)
+    }
+
     pub(super) fn new(map: &Beatmap) -> Self {
         let mut data = Self::default();
         if map.mode == 2 {
@@ -384,6 +576,8 @@ impl Modes {
             return None;
         }
         let mut scene = Scene {
+            reactions: &self.recordings[options.recording],
+            additive: false,
             viewer: !self.timings.is_empty(),
             rotation: 0.,
             line_alpha: 255,
@@ -435,6 +629,35 @@ impl Modes {
         // The viewer paints its skinned lane and grade behind this transparent note layer.
         if self.timings.is_empty() {
             s.drum_lane(unit, y, target, speed)?;
+            let grades = &s.reactions.grades;
+            let count = grades.partition_point(|e| e.0 <= s.time);
+            if let Some(&(at, _, grade)) = grades[..count].last()
+                && s.time - at < 250.
+            {
+                let key = match grade {
+                    3 => "taiko-hit300",
+                    2 => "taiko-hit100",
+                    _ => "taiko-hit0",
+                };
+                if let Some(clip) = s.art.clips.get(key) {
+                    let age = s.time - at;
+                    let index =
+                        (age * if clip.fps > 0. {
+                            f64::from(clip.fps)
+                        } else {
+                            20.
+                        } / 1000.) as usize;
+                    if let Some(&img) = clip.frames.get(index).or_else(|| clip.frames.last()) {
+                        s.sprite(
+                            img,
+                            (target, y),
+                            (150. * unit, 150. * unit * img.h / img.w),
+                            PLAIN,
+                            (255. * (1. - age / 250.)).round() as u8,
+                        )?;
+                    }
+                }
+            }
         }
         let mut keys = s.input().map_or(0, |f| f.3);
         let mut notes = [drum::Note::default(); VISIBLE];
@@ -448,7 +671,7 @@ impl Modes {
             }
             if o.end + 90. < s.time
                 || self
-                    .timings
+                    .outcomes(s.options.recording)
                     .get(i)
                     .and_then(|t| t.head)
                     .is_some_and(|j| j.time <= s.time)
@@ -511,6 +734,7 @@ impl Modes {
         if !self.timings.is_empty() {
             return Some(());
         }
+        s.drum_reactions(target, y, height)?;
         if let Some(bar) = s.art.get("taiko-bar-left", s.time) {
             s.sprite(bar, (90. * unit, y), (180. * unit, height), PLAIN, 255)?;
             return s.strikes(keys, unit, y);
@@ -543,7 +767,7 @@ impl Modes {
 
     fn mania(&self, s: &mut Scene<'_>) -> Option<()> {
         let map = s.map;
-        let lanes = map.cs.round_ties_even().clamp(1., 18.) as usize;
+        let lanes = (map.cs.round_ties_even() as usize).clamp(1, 18);
         let unit = s.h / 480.;
         let stage = s.art.stages.get(&lanes);
         let width = (56. * unit).min(s.w / lanes as f32);
@@ -561,7 +785,10 @@ impl Modes {
         };
         let mut keys = s
             .input()
-            .filter(|_| self.timings.is_empty() || s.frames.last().is_some_and(|f| s.time <= f.0))
+            .filter(|_| {
+                self.outcomes(s.options.recording).is_empty()
+                    || s.frames.last().is_some_and(|f| s.time <= f.0)
+            })
             .map_or(0, |f| f.1 as u32);
         let recorded_speed = s.input().map_or(0., |f| {
             (f64::from(f.2) * 6000. / self.dominant).round() / 10.
@@ -581,11 +808,12 @@ impl Modes {
         let scroll = |t| if constant { t } else { self.scroll_at(map, t) };
         let now = scroll(s.time);
         let y = |t| line - ((scroll(t) - now) * scale) as f32;
+        let mut flashes = [None; 18];
         let mut notes = [(0_usize, 0., 0., false, 255); VISIBLE];
         let mut count = 0;
-        let first = self.ends.partition_point(|&end| end + 120. < s.time);
+        let first = self.ends.partition_point(|&end| end + 320. < s.time);
         for (i, o) in map.objects.iter().enumerate().skip(first) {
-            if o.end + 120. < s.time {
+            if o.end + 320. < s.time {
                 continue;
             }
             let lane = ((o.x * lanes as f64 / 512.) as usize).min(lanes - 1);
@@ -593,16 +821,24 @@ impl Modes {
                 keys |= 1 << lane;
             }
             let hold = o.end > o.time;
-            let (head, alpha) = if let Some(timing) = self.timings.get(i) {
+            let (head, alpha) = if let Some(timing) = self.outcomes(s.options.recording).get(i) {
                 let judged = timing.head.filter(|j| j.time <= s.time);
                 let outcome = if hold { timing.tail } else { timing.head };
-                if outcome.is_some_and(|j| j.hit && j.time <= s.time) {
-                    continue;
-                }
                 let held = hold
                     && judged.is_some_and(|j| j.hit)
                     && keys & (1 << lane) != 0
                     && s.time <= o.end;
+                if !s.viewer
+                    && let Some(j) = timing.tail.filter(|t| t.time <= s.time).or(judged)
+                    && j.hit
+                    && (held || s.time - j.time < 160.)
+                    && flashes[lane].is_none_or(|(at, _)| at < j.time)
+                {
+                    flashes[lane] = Some((j.time, held));
+                }
+                if o.end + 120. < s.time || outcome.is_some_and(|j| j.hit && j.time <= s.time) {
+                    continue;
+                }
                 let mut opacity = (1. + (o.end - s.time) / 120.).clamp(0., 1.)
                     * if hold && judged.is_some() && !held {
                         0.46
@@ -642,7 +878,7 @@ impl Modes {
             }
         }
         if let Some(stage) = stage {
-            return stage.paint(s, keys, &notes[..count], y);
+            return stage.paint(s, keys, &notes[..count], y, &flashes);
         }
         for i in 0..lanes {
             let pressed = keys & (1 << i) != 0;
@@ -697,30 +933,54 @@ impl Modes {
         }
         let scale = (s.w / 640.).min(s.h / 480.);
         let line = s.h * 0.86;
-        let r = (54.4 - 4.48 * s.map.cs.clamp(0., 10.) as f32) * 1.00041;
+        let r = (54.4 - 4.48 * s.map.cs.clamp(0., 10.)) as f32;
         let half = 106.75 * r / 64.;
         let centre = s.w * 0.5;
         let x = |v: f64| centre + (v.clamp(0., 512.) as f32 - 256.) * scale;
         let ar = s.map.ar.clamp(0., 10.);
         let preempt = 1200. + (5. - ar) * if ar > 5. { 150. } else { 120. };
         let first = self.drops.partition_point(|o| o.time < s.time - 250.);
-        s.line((x(0.), line), (x(512.), line), scale, EDGE)?;
-        for o in self.drops[first..].iter().take(VISIBLE) {
-            if o.time > s.time + preempt {
+        if s.art.clips.is_empty() {
+            s.line(
+                (x(0.) - 8. * scale, line),
+                (x(512.) + 8. * scale, line),
+                scale,
+                EDGE,
+            )?;
+        }
+        let [red, green, blue] = s.art.hyper_dash.unwrap_or([252, 95, 120]);
+        for (i, o) in self.drops[first..].iter().take(VISIBLE).enumerate() {
+            if o.time >= s.time + preempt {
                 break;
             }
             if o.time <= s.time
-                && (s.frames.is_empty()
-                    || recorded(s.frames, o.time).is_some_and(|p| {
-                        (p.0.clamp(0., 512.) - o.x).abs() <= f64::from(half * 0.8)
-                    }))
+                && s.reactions
+                    .contacts
+                    .get(first + i)
+                    .copied()
+                    .unwrap_or_else(|| {
+                        s.frames.is_empty()
+                            || recorded(s.frames, o.time).is_some_and(|p| {
+                                (p.0.clamp(0., 512.) - o.x).abs() <= f64::from(half * 0.8)
+                            })
+                    })
             {
                 continue;
             }
             let y = line - ((o.time - s.time) / preempt) as f32 * s.h * (440. / 480.);
             let alpha = ((1. + (o.time - s.time) / 250.).clamp(0., 1.) * 255.) as u8;
-            s.fruit(o, (x(o.x), y), r * scale, alpha, None)?;
+            s.rotation = o.tilt(s.time);
+            s.line_alpha = alpha;
+            s.fruit(
+                o,
+                (x(o.x), y),
+                r * scale,
+                alpha,
+                o.dash.then_some(([red, green, blue, 255], scale)),
+            )?;
         }
+        s.rotation = 0.;
+        s.line_alpha = 255;
         let pos = if s.frames.is_empty() {
             self.auto_x(s.time)
         } else {
@@ -778,6 +1038,8 @@ impl Modes {
 
 #[derive(Clone, Copy)]
 struct Drop {
+    angle: f32,
+    dash: bool,
     index: usize,
     combo: Option<usize>,
     time: f64,
@@ -804,6 +1066,7 @@ const MAX_DROPS: usize = 400_000;
 fn catch_objects(map: &Beatmap) -> Vec<Drop> {
     let mut drops = Vec::with_capacity(map.objects.len().min(MAX_DROPS));
     let mut random = Placement([1337, 842502087, 3579807591, 273326509]);
+    let mut rotation = Placement(random.0);
     let mut lengths = Vec::new();
     let mut combo = 0;
     for (index, o) in map.objects.iter().enumerate() {
@@ -813,7 +1076,14 @@ fn catch_objects(map: &Beatmap) -> Vec<Drop> {
             if drops.len() >= MAX_DROPS {
                 return None;
             }
+            let limit = if size >= 1. {
+                std::f64::consts::PI / 9.
+            } else {
+                std::f64::consts::PI
+            };
             drops.push(Drop {
+                angle: ((rotation.next() * 2. - 1.) * limit) as f32,
+                dash: false,
                 index,
                 combo: Some(combo),
                 time,
@@ -865,6 +1135,7 @@ fn catch_objects(map: &Beatmap) -> Vec<Drop> {
         }
     }
     drops.sort_by(|a, b| a.time.total_cmp(&b.time));
+    fruit::mark_dashes(&mut drops, fruit::half_plate(map));
     drops
 }
 

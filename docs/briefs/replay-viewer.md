@@ -209,3 +209,118 @@ the experiment and its scheduling hook were removed. No shared Rust edits.
 ### Native play search and details
 
 The installed picker shares SearchField and PlayFilters. Its verified-page predicate runs after calculator selection and before the page fills. The continuation offset counts candidates, while the visible count only includes matches. Run `tooling/slint-library-check.ps1 -Artwork` for the synthetic comparison matrix.
+
+### Beam playback
+
+Tauri uses a shared WebGPU worker for compatible standard playfields in
+both paced and Unlimited FPS playback. Each window requests one set at a
+time in paced playback. Unlimited FPS allows two outstanding sets and
+presents the newest completed bitmap on the next refresh. A packed grid
+shares one ordered instance upload and four clipped texture regions.
+Keep the single-view pipeline for other modes and for recovery on device
+loss. Test both windows, backwards seeks, HUD composition and recovery
+with the procedures in the native grid guide.
+
+### Beam measurements
+
+The experimental release built from the renderer at 7209f13 ran in Toolbox
+WebView2 159 on an RTX 3070. Both test arms used the same executable,
+four different skins, background art, HUDs, three recordings and Auto.
+Use `pnpm replay:beam` with `-Order ABBA -Depth 2 -Layers -MainLayer -Artwork
+-Live -ProfileGpu -Solo` and the private manifests, new output directory
+and shared timing lock described in the native grid guide. This compares
+the complete configuration including the separate main layers. It does
+not isolate the cost of any single optimization.
+
+Across 24 short windows per arm at 960 × 540, median distinct four-tile
+sets per second increased from 188.5 to 522.6. Median canvas age fell
+from 8.25 to 4.65 ms. The p99 completion gap fell from 8.25 to 4.1 ms,
+but the worst increased from 16.8 to 23.1 ms. At 960 × 455, distinct sets
+rose from 177.7 to 491.1 and median canvas age fell from 9.2 to 5.1 ms.
+The 455 main-to-grid chart skew p95 increased from 6.2–6.6 to 8.5–8.9 ms.
+Both configurations still drew about 143 canvas sets/s on this display.
+
+A 30.6-second pass near 210000 ms at 540 produced 466.9 distinct sets/s
+versus 186.9 with independent workers. The Beam main view reached 916.1
+distinct times/s alongside the grid. Separately, the first skin alone
+reached 1187.5 distinct times/s with 922 in the slowest rolling second
+and a 17 ms completion gap. Recheck under system load. Exploratory runs
+during compilation saw gaps above 300 ms.
+
+Six held chart times at each height verified both active paths. The 540
+grid stayed within two premultiplied channel levels. The lower-left 455
+input label M1 had a recurring 63-pixel raster difference. Both arms had
+minor changes on the return seek. Both windows recovered to independent
+WebGPU workers after forced device loss. Recheck long gaps, HUD rasterization and
+cross-window pacing when testing other hardware.
+
+### Beam and linked monitor follow-up
+
+The renderer uses the viewer projection and skin feedback from
+9ceeb8c. Unlimited FPS on supported standard grids sends one synchronized
+submission through WebGPU. Two outstanding sets bound queue age. Both main
+and grid compose the destination-dependent feedback and HUD over the field
+before transferring a complete bitmap. Visible draws stay on rAF. The optional
+deferred overlay trial counts only playfields until the visible commit.
+Report these boundaries separately and exclude diagnostic readbacks from timings.
+
+Slint reuses the shared F9 overlay on the linked window. Sample the two
+windows separately, share one process sampler and leave recordings on the
+main window. The Windows renderer preference applies on restart to both.
+Exercise the persisted preference and the actual backend, F9, live pop-out
+captures and the native hardware tests before handing off. The native GPU
+experiment reuses the dense slider cache on devices with sufficient storage
+bindings. Cache fills precede any frame that may use their indices.
+
+The WebView2 feedback task captures real graded events, additive mania
+lighting and a return seek. The taiko note reaction uses the recorded
+judgement time and the lane height. Keep captures and manifests local.
+
+Native five-view tests now distinguish each window's AfterRendering rate
+from full five-playfield GPU completions. The optional `--gpu-stream` producer
+reuses the five skin atlases and a fixed pool of four target sets. Two
+submissions can be in flight. The two window callbacks own the displayed
+slot until both draws are submitted. Reject stale clocks after seeks and
+settings changes. Keep the ordinary render path for bootstrap and fallback.
+The HUD and chrome update on presentation. Recheck both backends and default
+FIFO alongside uncapped windows. Compare input handling and sampled ages.
+
+Native NoMod feedback is visual only. Reconstruct events off the UI thread
+per recording, select the corresponding timeline on all five views and keep
+the browser's own judgement feed authoritative on WebView2. Check procedural
+taiko opacity, Stepmania additive lighting and the two 300 variants on actual
+inputs. Use the same frames as the WebView2 captures via the optional feedback
+directory on the existing Slint mode capture task.
+
+The paired standard captures exposed a missing native Bloo 100. Select
+the recorded standard grade with the shared review (classic slider tail or
+modern head) and draw it above approaches and below the cursor. Check skin
+animation, incomplete uploads, grade fallback and the zero-to-500 ms
+lifetime. The standard native task now accepts the web feedback directory.
+
+For the Slint background producer, serialize surface reconfiguration with
+the full sequence of worker submissions, including slider cache fills.
+Hold no surface guard while waiting for completion. Repeat cold starts
+with both --gpu-stream and --uncapped on DX12 and Vulkan. Verify both
+windows reach Immediate or Mailbox and recheck FIFO.
+
+Use the same recorded sample, skin and offset when comparing the native
+HUD with Canvas and WebGPU. The Stepmania checks cover the combo stars,
+accuracy, 300 versus MAX, holds, lighting and the timing meter. Black
+lighting texels contribute zero coverage. Check taiko at a strong paired
+hit and after a backward seek with Flying notes enabled and disabled.
+Standard NM uses the shared health calibration and judgement history.
+
+Use the procedures in tooling/native-grid/README.md to separate completed
+replay sets, linked-window callbacks and actual scanout. Preserve the
+default paced path and the regular Slint HUD fallback. Check visible
+player cards and F9 in both windows separately from timed trials.
+
+For native catch and mania, install the full decoded NM input through
+`set_replay_input`. Keep the recorded clock for playback, using the
+decoder's sub-millisecond estimates only at judgement boundaries.
+Use the same plate contacts for catch disappearance, catcher state and
+live results. The mode fixture runner's `-CheckHud` option checks both
+sides of judgement boundaries against the Canvas prefixes, including 7K
+holds and catch direction changes. Recheck the strip and three counters
+in both native windows when changing Viewer options or HUD visibility.

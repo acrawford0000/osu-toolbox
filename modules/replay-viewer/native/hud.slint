@@ -5,7 +5,26 @@ export struct TimingMark {
     opacity: float,
     grade: int,
 }
+export struct HudGlyph {
+    art: image,
+    left: float,
+    top: float,
+    w: float,
+    h: float,
+}
 export struct PlayReadout {
+    mania: bool,
+    taiko: bool,
+    catcher: bool,
+    catch-results: [bool],
+    catch-pressed: [bool],
+    key-art: image,
+    key-w: float,
+    key-h: float,
+    digits: [HudGlyph],
+    combo-digits: [HudGlyph],
+    score-digits: [HudGlyph],
+    estimated: bool,
     player: string,
     skin: string,
     bar-background: image,
@@ -92,124 +111,300 @@ export component ReplayHud inherits Rectangle {
 
     private property <string> name: root.live.player == "" ? root.player : root.live.player;
     private property <length> scale-height: clamp(root.height / 48, 8px, 20px);
+    private property <bool> stage: root.live.mania || root.live.taiko || root.live.catcher;
+    // A missing judgement track still has a ruleset. In particular a mania
+    // recording must never gain a standard life bar or mouse counters.
+    private property <bool> summary: root.stage && root.live.accuracy == "";
+    private property <length> legacy: root.height / 768;
     private property <bool> custom-bar: root.live.bar-density > 0;
-    if root.show-score && root.custom-bar: Rectangle {
-        clip: true;
-        private property <length> unit: root.height / 768;
-        Image {
-            x: 0; y: 0; source: root.live.bar-background;
-            width: parent.unit * self.source.width / max(1, root.live.bar-density);
-            height: parent.unit * self.source.height / max(1, root.live.bar-density);
-            image-fit: fill;
-        }
-        if root.live.has-health && root.live.fill-density == 0: Rectangle {
-            x: parent.unit * 10; y: parent.unit * 14;
-            width: parent.unit * root.live.bar-background.width / max(1,root.live.bar-density);
-            height: parent.unit * 10; background: #10162c; border-radius: self.height / 2;
-            Rectangle {
-                x: 0; width: parent.width * clamp(root.live.health,0,1);
-                border-radius: self.height / 2; background: #ef9abe;
-            }
-        }
-        if root.live.has-health && root.live.health > 0 && root.live.fill-density > 0: Rectangle {
-            x: parent.unit * (root.live.bar-fixed ? 12 : 4.8);
-            y: parent.unit * (root.live.bar-fixed ? 12.48 : 16);
-            width: bar-art.width * clamp(root.live.health, 0, 1); height: bar-art.height;
+    // Replay textures change every draw. Keep them and the moving progress
+    // indicator out of this layer, whose inputs change only on HUD updates.
+    Rectangle {
+        cache-rendering-hint: true;
+        if root.show-score && !root.live.mania && root.custom-bar: Rectangle {
             clip: true;
-            bar-art := Image {
-                x: 0; y: 0; source: root.live.bar-fill;
-                width: root.height / 768 * self.source.width / max(1, root.live.fill-density);
-                height: root.height / 768 * self.source.height / max(1, root.live.fill-density);
+            private property <length> unit: root.height / 768;
+            Image {
+                x: 0; y: 0; source: root.live.bar-background;
+                width: parent.unit * self.source.width / max(1, root.live.bar-density);
+                height: parent.unit * self.source.height / max(1, root.live.bar-density);
                 image-fit: fill;
             }
-        }
-        if root.live.has-health && root.live.fill-density > 0: Image {
-            private property <bool> low: !root.live.bar-fixed && root.live.health < 0.5;
-            private property <bool> urgent: self.low && root.live.health < 0.2;
-            private property <float> density: self.urgent ? root.live.critical-density : self.low ? root.live.danger-density : root.live.marker-density;
-            source: self.urgent ? root.live.critical : self.low ? root.live.danger : root.live.bar-marker;
-            visible: self.density > 0;
-            width: parent.unit * self.source.width / max(1,self.density);
-            height: parent.unit * self.source.height / max(1,self.density);
-            x: parent.unit * ((root.live.bar-fixed ? 12 : 4.8) + root.live.bar-fill.width * clamp(root.live.health,0,1) / max(1,root.live.fill-density)) - self.width / 2;
-            y: parent.unit * (root.live.bar-fixed ? 12.48 + root.live.bar-fill.height / max(1,root.live.fill-density) / 2 : 16) - self.height / 2;
-        }
-    }
-    if root.name != "" && root.height >= 110px && root.width >= 180px: Rectangle {
-        x: 0; y: root.scale-height * 0.7;
-        width: min(root.width * 0.46, root.scale-height * 12.5);
-        height: root.scale-height * 3;
-        private property <length> size: root.scale-height;
-        if root.show-score && !root.custom-bar: Rectangle {
-            x: parent.height / 2; y: parent.size;
-            width: parent.width - self.x; height: parent.size;
-            border-radius: self.height / 2;
-            background: #262626;
-            clip: true;
-            if root.live.has-health: Rectangle {
-                x: 0; width: parent.width * clamp(root.live.health, 0, 1);
-                background: #55c9ff;
-                accessible-role: text;
-                accessible-label: "Recorded health " + round(root.live.health * 100) + "%";
+            if !root.stage && root.live.has-health && root.live.fill-density == 0: Rectangle {
+                x: parent.unit * 10; y: parent.unit * 14;
+                width: parent.unit * root.live.bar-background.width / max(1,root.live.bar-density);
+                height: parent.unit * 10; background: #10162c; border-radius: self.height / 2;
+                Rectangle {
+                    x: 0; width: parent.width * clamp(root.live.health,0,1);
+                    border-radius: self.height / 2; background: #ef9abe;
+                }
+            }
+            if root.live.has-health && root.live.health > 0 && root.live.fill-density > 0: Rectangle {
+                x: parent.unit * (root.live.bar-fixed ? 12 : 4.8);
+                y: parent.unit * (root.live.bar-fixed ? 12.48 : 16);
+                width: bar-art.width * clamp(root.live.health, 0, 1); height: bar-art.height;
+                clip: true;
+                bar-art := Image {
+                    x: 0; y: 0; source: root.live.bar-fill;
+                    width: root.height / 768 * self.source.width / max(1, root.live.fill-density);
+                    height: root.height / 768 * self.source.height / max(1, root.live.fill-density);
+                    image-fit: fill;
+                }
+            }
+            if root.live.has-health && root.live.fill-density > 0: Image {
+                private property <bool> low: !root.live.bar-fixed && root.live.health < 0.5;
+                private property <bool> urgent: self.low && root.live.health < 0.2;
+                private property <float> density: self.urgent ? root.live.critical-density : self.low ? root.live.danger-density : root.live.marker-density;
+                source: self.urgent ? root.live.critical : self.low ? root.live.danger : root.live.bar-marker;
+                visible: self.density > 0;
+                width: parent.unit * self.source.width / max(1,self.density);
+                height: parent.unit * self.source.height / max(1,self.density);
+                x: parent.unit * ((root.live.bar-fixed ? 12 : 4.8) + root.live.bar-fill.width * clamp(root.live.health,0,1) / max(1,root.live.fill-density)) - self.width / 2;
+                y: parent.unit * (root.live.bar-fixed ? 12.48 + root.live.bar-fill.height / max(1,root.live.fill-density) / 2 : 16) - self.height / 2;
             }
         }
-        if root.show-score && !root.custom-bar: Rectangle {
-            x: 0; width: parent.height; border-radius: self.width / 2;
-            background: #262626; border-color: #0061a0; border-width: 1px;
-        }
-        if !root.custom-bar || !root.show-score || root.live.fill-density == 0: Counter {
-            x: root.show-score && !root.custom-bar ? parent.height * 0.97 : root.inset;
-            width: root.width * 0.47 - self.x;
-            y: 0; height: parent.size; font-size: parent.size;
-            text: root.name + (root.live.skin == "" ? "" : " · " + root.live.skin);
-        }
-        // A globe is the replay viewer's fallback when no flag is available.
-        if root.show-score && root.height >= 180px: Rectangle {
-            x: parent.size * 0.4; y: parent.height + 2px;
-            width: parent.size * 2; height: parent.size * 1.45;
-            border-radius: 3px; background: #27374add;
-            Path {
-                width: parent.height * 0.7; height: self.width;
-                viewbox-width: 16; viewbox-height: 16;
-                stroke: #d5dfef; stroke-width: 1px;
-                commands: "M1 8a7 7 0 1 0 14 0a7 7 0 1 0 -14 0M1 8h14M8 1C4 4 4 12 8 15C12 12 12 4 8 1";
+        if !root.stage && root.name != "" && root.height >= 110px && root.width >= 180px: Rectangle {
+            x: 0; y: root.scale-height * 0.7;
+            width: min(root.width * 0.46, root.scale-height * 12.5);
+            height: root.scale-height * 3;
+            private property <length> size: root.scale-height;
+            if root.show-score && !root.custom-bar: Rectangle {
+                x: parent.height / 2; y: parent.size;
+                width: parent.width - self.x; height: parent.size;
+                border-radius: self.height / 2;
+                background: #262626;
+                clip: true;
+                if root.live.has-health: Rectangle {
+                    x: 0; width: parent.width * clamp(root.live.health, 0, 1);
+                    background: #55c9ff;
+                    accessible-role: text;
+                    accessible-label: "Recorded health " + round(root.live.health * 100) + "%";
+                }
+            }
+            if root.show-score && !root.custom-bar: Rectangle {
+                x: 0; width: parent.height; border-radius: self.width / 2;
+                background: #262626; border-color: #0061a0; border-width: 1px;
+            }
+            if !root.custom-bar || !root.show-score || root.live.fill-density == 0: Counter {
+                x: root.show-score && !root.custom-bar ? parent.height * 0.97 : root.inset;
+                width: root.width * 0.47 - self.x;
+                y: 0; height: parent.size; font-size: parent.size;
+                text: root.name + (root.live.skin == "" ? "" : " · " + root.live.skin);
+            }
+            // A globe is the replay viewer's fallback when no flag is available.
+            if root.show-score && root.height >= 180px: Rectangle {
+                x: parent.size * 0.4; y: parent.height + 2px;
+                width: parent.size * 2; height: parent.size * 1.45;
+                border-radius: 3px; background: #27374add;
+                Path {
+                    width: parent.height * 0.7; height: self.width;
+                    viewbox-width: 16; viewbox-height: 16;
+                    stroke: #d5dfef; stroke-width: 1px;
+                    commands: "M1 8a7 7 0 1 0 14 0a7 7 0 1 0 -14 0M1 8h14M8 1C4 4 4 12 8 15C12 12 12 4 8 1";
+                }
+            }
+            // No live performance estimate is exposed by the native renderer yet.
+            if root.show-score && root.height >= 180px: Copy {
+                x: parent.size * 3.8; y: parent.height + 2px;
+                height: parent.size * 1.45; vertical-alignment: center;
+                text: "— pp"; color: #b4edff; opacity: 0.55;
+                font-size: parent.size * 1.5; font-weight: 600;
             }
         }
-        // No live performance estimate is exposed by the native renderer yet.
-        if root.show-score && root.height >= 180px: Copy {
-            x: parent.size * 3.8; y: parent.height + 2px;
-            height: parent.size * 1.45; vertical-alignment: center;
-            text: "— pp"; color: #b4edff; opacity: 0.55;
-            font-size: parent.size * 1.5; font-weight: 600;
-        }
-    }
-    if root.show-score && root.height >= 180px && root.live.mods.length > 0: Rectangle {
-        x: 0; y: max(32px, root.height * 0.12);
-        width: parent.width - 34px * root.unit - 10px; height: 22px * root.unit;
-        for code[i] in root.live.mods: Rectangle {
-            width: 42px * root.unit;
-            x: parent.width - (root.live.mods.length - i) * (self.width + 3px);
-            visible: self.x >= root.width * 0.48;
-            background: #27374add; border-radius: 4px;
-            Copy {
-                text: code; horizontal-alignment: center; vertical-alignment: center;
-                font-size: 13px * root.unit; color: #f2f8ff; font-weight: 700;
+        if root.show-score && root.height >= 180px && root.live.mods.length > 0: Rectangle {
+            x: 0; y: max(32px, root.height * 0.12);
+            width: parent.width - 34px * root.unit - 10px; height: 22px * root.unit;
+            for code[i] in root.live.mods: Rectangle {
+                width: 42px * root.unit;
+                x: parent.width - (root.live.mods.length - i) * (self.width + 3px);
+                visible: self.x >= root.width * 0.48;
+                background: #27374add; border-radius: 4px;
+                Copy {
+                    text: code; horizontal-alignment: center; vertical-alignment: center;
+                    font-size: 13px * root.unit; color: #f2f8ff; font-weight: 700;
+                }
             }
         }
-    }
-    if root.show-score && root.height >= 64px: Counter {
-        text: root.live.score == "" ? root.score : root.live.score;
-        font-size: clamp(min(36px * root.height / 768px, root.width / 20), 12px, 44px);
-        letter-spacing: self.font-size * 0.07;
-        horizontal-alignment: right; x: root.width * 0.5; y: -0.009 * root.height; width: root.width * 0.5 - 6px;
-    }
-    if root.show-score && root.live.accuracy != "": Counter {
-        text: root.live.accuracy; font-size: max(12px, root.height * 0.035);
-        horizontal-alignment: right; x: 8px; y: max(14px, root.height * 0.06); width: root.width - 16px;
+        if root.show-score && root.live.digits.length > 0: Rectangle {
+            accessible-role: text;
+            accessible-label: root.live.accuracy;
+            // Keep the complete legacy glyph boxes. Transparent padding in
+            // the percent sprite can place the digits over the stage.
+            for glyph in root.live.digits: Image {
+                source: glyph.art;
+                x: root.width + glyph.left * root.legacy;
+                y: glyph.top * root.legacy;
+                width: glyph.w * root.legacy; height: glyph.h * root.legacy;
+                image-fit: fill;
+            }
+            if root.stage: Counter {
+                text: "—"; font-size: 27px * root.height / 768px;
+                x: root.width - self.width; y: 0;
+            }
+        }
+        if root.show-score && root.live.score-digits.length > 0 && root.height >= 64px: Rectangle {
+            accessible-role: text;
+            accessible-label: root.live.score;
+            for glyph in root.live.score-digits: Image {
+                source: glyph.art;
+                x: root.width + glyph.left * root.legacy; y: glyph.top * root.legacy;
+                width: glyph.w * root.legacy; height: glyph.h * root.legacy; image-fit: fill;
+            }
+            if root.live.estimated: Counter {
+                text: "≈"; font-size: 18 * root.legacy;
+                x: root.width + (root.live.score-digits[0].left - 20) * root.legacy;
+                y: (root.live.score-digits[0].top + root.live.score-digits[0].h * 0.5) * root.legacy - self.height / 2;
+            }
+        }
+        if root.summary && !root.linked && root.name != "" && (root.live.mania || !root.custom-bar): Counter {
+            text: root.name; x: root.inset; y: root.inset;
+            width: root.width * 0.4; font-size: root.scale-height;
+        }
+        if root.show-score && (!root.stage || root.summary) && root.live.score-digits.length == 0 && root.height >= 64px: Counter {
+            text: root.live.score == "" ? root.score : root.live.score;
+            font-size: clamp(min(36px * root.height / 768px, root.width / 20), 12px, 44px);
+            letter-spacing: self.font-size * 0.07;
+            horizontal-alignment: right; x: root.width * 0.5; y: -0.009 * root.height; width: root.width * 0.5 - 6px;
+        }
+        if root.show-score && root.live.accuracy != "" && root.live.digits.length == 0: Counter {
+            text: root.live.accuracy; font-size: max(12px, root.height * 0.035);
+            horizontal-alignment: right; x: 8px; y: max(14px, root.height * 0.06); width: root.width - 16px;
+        }
+        if root.show-score && root.live.combo-digits.length > 0 && root.height >= 68px: Rectangle {
+            accessible-role: text;
+            accessible-label: root.live.combo;
+            if root.live.combo != "0×": Rectangle {
+                for glyph in root.live.combo-digits: Image {
+                    source: glyph.art;
+                    x: glyph.left * root.legacy; y: root.height + glyph.top * root.legacy;
+                    width: glyph.w * root.legacy; height: glyph.h * root.legacy; image-fit: fill;
+                }
+            }
+        }
+        if root.show-score && (root.summary || (!root.live.mania && !root.live.catcher)) && root.live.combo-digits.length == 0 && root.height >= 68px: Counter {
+            text: root.live.combo == "" ? root.combo : root.live.combo;
+            font-size: clamp(46px * root.height / 768px, 16px, 50px);
+            letter-spacing: self.font-size * 0.06;
+            x: 0; y: parent.height - self.height + 3px;
+            // Nonstandard modes label the replay maximum instead of a live count.
+            width: root.live.combo == "" && root.live.great == 0 && (root.live.ur == "" || root.live.ur == "—")
+                ? root.width * 0.64 : root.width * 0.3;
+        }
+        if root.show-score && !root.stage && root.live.ur != "" && root.live.ur != "—" && root.width > 380px: Counter {
+            text: root.live.ur + " UR";
+            font-size: max(11px, root.height * (root.linked ? 0.02 : 0.026));
+            // Anchor to the meter so the lower input card leaves the value readable.
+            x: root.linked || parent.width < 540px ? parent.width * 0.408 - root.scale-height - 6px - self.width : 0.23 * parent.width;
+            y: parent.height - self.height - (root.linked ? 0px : root.inset + 2px);
+        }
+        if root.show-score && root.live.great > 0 && (root.width > 380px || root.stage): Rectangle {
+            height: root.stage ? 14 * root.legacy : max(8px, parent.height * (root.linked ? 0.023 : 0.03));
+            width: root.stage ? 200 * root.legacy : parent.width * (root.linked ? 0.184 : 0.26);
+            x: (parent.width - self.width) / 2; y: parent.height - self.height;
+            // Upright early and late markers flank the horizontal timing bar.
+            for late in 2: Path {
+                width: root.stage ? 14 * root.legacy : root.scale-height * (root.linked ? 1 : 1.28); height: self.width * 0.8;
+                x: late == 0 ? -self.width - 3px : parent.width + 3px;
+                viewbox-width: 20; viewbox-height: 16;
+                fill: #f2f8ff;
+                commands: late == 0
+                    ? "M3 8Q5 5 12 6L9 2Q9 0 14 4L13 1Q14 0 16 5Q22 8 16 9L20 12L13 10L8 11L1 15L4 11Q0 11 1 8Z"
+                    : "M1 10Q2 2 8 2Q14 2 16 8Q20 5 20 9Q19 12 15 11L15 14L12 14L11 11H6L4 14H2L3 11Z";
+            }
+            Rectangle { height: 2px; background: #88a723ae; }
+            if !root.lazer && !root.stage: Rectangle { width: parent.width * root.live.ok; height: 3px; background: #699e3b; }
+            Rectangle { width: parent.width * root.live.great; height: root.stage ? 2 * root.legacy : 3px; background: #4ab1e6; }
+            Rectangle {
+                width: 8px * root.unit; height: self.width; border-radius: self.width / 2;
+                background: #2d9ecb; border-color: #6cd2ff; border-width: 2px * root.unit;
+            }
+            for mark in root.live.marks: Rectangle {
+                width: root.stage ? 4 * root.legacy : 4px * root.unit; height: 100%; x: mark.position * parent.width - self.width / 2;
+                background: mark.grade == 5 ? #fff4ae : mark.grade == 4 ? #72dfa5
+                    : mark.grade == 3 ? #5accff : mark.grade == 2 ? #98eb53 : #ffaa44;
+                opacity: mark.opacity;
+            }
+            if root.live.mean >= 0: Path {
+                width: 9px * root.unit; height: 6px * root.unit;
+                x: root.live.mean * parent.width - self.width / 2;
+                y: -6px * root.unit;
+                viewbox-width: 9; viewbox-height: 6;
+                commands: "M1 1L4.5 4.5L8 1";
+                stroke: #f2f8ff; stroke-width: 1.7px * root.unit;
+            }
+        }
+        // Legacy catch uses the last 28 judgements instead of an error window.
+        if root.show-score && root.live.catcher: Rectangle {
+            width: (27 * 8.25 + 7) * 1.7 * root.legacy;
+            height: 7 * 1.7 * root.legacy;
+            y: parent.height - self.height;
+            for hit[i] in root.live.catch-results: Rectangle {
+                width: parent.height;
+                x: (28 - root.live.catch-results.length + i) * 8.25 * 1.7 * root.legacy;
+                background: hit ? #5bceff : #ee334e;
+            }
+        }
+        if root.live.catcher && !root.summary && root.keys >= 0: Rectangle {
+            x: root.width - 46 * root.legacy;
+            y: root.height / 2 - 56.65 * root.legacy;
+            width: 46 * root.legacy;
+            for label[i] in ["Dash", "Left", "Right"]: Rectangle {
+                private property <bool> pressed: root.live.catch-pressed.length > i && root.live.catch-pressed[i];
+                private property <length> u: root.legacy * (self.pressed ? 0.8 : 1);
+                height: 46 * root.legacy;
+                y: i * 47.2 * root.legacy;
+                if root.live.key-w > 0: Image {
+                    source: root.live.key-art;
+                    width: root.live.key-w * parent.u; height: root.live.key-h * parent.u;
+                    colorize: !parent.pressed ? transparent : i < 2 ? #ffde00 : #f8009e;
+                }
+                if root.live.key-w == 0: Rectangle {
+                    width: 36.8 * parent.u; height: self.width; border-radius: 3 * parent.u;
+                    background: parent.pressed ? #55c9ff : #27374abb;
+                }
+                Copy {
+                    text: root.live.counts.length > i && root.live.counts[i] != "0" ? root.live.counts[i] : label;
+                    color: #f2f8ff; font-size: 12 * parent.u;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+            }
+        }
+        if root.live.taiko && root.keys >= 0: Rectangle {
+            private property <length> unit: root.height / 480;
+            private property <length> column: min(self.unit * 84, root.width / 5);
+            width: self.column * 4; height: self.unit * 24;
+            y: self.unit * 272;
+            for label[i] in ["L rim", "L centre", "R centre", "R rim"]: Rectangle {
+                private property <bool> pressed: mod(floor(root.keys / [2, 1, 4, 8][i]), 2) == 1;
+                x: i * parent.column + parent.unit; width: parent.column - 2 * parent.unit;
+                background: self.pressed ? #ffafc9 : #0b172c; border-radius: 4 * parent.unit;
+                border-width: parent.unit; border-color: self.pressed ? #f2f8ff : #ffffff42;
+                Copy {
+                    text: label; font-size: root.height * 0.02292; font-weight: 700;
+                    horizontal-alignment: center; vertical-alignment: center;
+                    color: parent.pressed ? #0b172c : #f2f8ff;
+                }
+            }
+        }
+        if root.inputs && !root.stage && root.height >= 68px: Rectangle {
+            width: root.strip;
+            height: root.key-height;
+            x: root.inset;
+            y: min(parent.height * 0.85 - root.key-height * 0.1, parent.height - root.key-height - 22px);
+            for key[i] in (root.lazer ? ["Left", "Right"] : ["K1", "K2", "M1", "M2"]) : KeyLight {
+                value: root.live.counts.length > i && root.live.counts[i] != "0" ? root.live.counts[i] : key;
+                width: root.key-width;
+                x: i * (root.key-width + root.gap);
+                down: i == 0 ? root.k1 || (root.lazer && root.m1)
+                    : i == 1 ? root.k2 || (root.lazer && root.m2)
+                    : i == 2 ? root.m1 : root.m2;
+            }
+        }
     }
     if root.show-score && root.progress >= 0 && root.height >= 180px: Rectangle {
-        width: 22px * root.unit; height: self.width;
-        x: parent.width - self.width - 8px; y: max(32px, parent.height * 0.12);
+        width: root.stage ? 31 * root.legacy : 22px * root.unit; height: self.width;
+        x: parent.width - self.width - (root.stage ? 120 * root.legacy : 8px);
+        y: root.stage ? 39.5 * root.legacy : max(32px, parent.height * 0.12);
         border-radius: self.width / 2;
         border-width: 1px; border-color: #f2f8ff;
         background: #06102280;
@@ -226,70 +421,5 @@ export component ReplayHud inherits Rectangle {
             Close {}
         }
         Rectangle { width: 3px; height: 3px; border-radius: 2px; background: #fff; }
-    }
-    if root.show-score && root.height >= 68px: Counter {
-        text: root.live.combo == "" ? root.combo : root.live.combo;
-        font-size: clamp(46px * root.height / 768px, 16px, 50px);
-        letter-spacing: self.font-size * 0.06;
-        x: 0; y: parent.height - self.height + 3px;
-        // Nonstandard modes label the replay maximum instead of a live count.
-        width: root.live.combo == "" && root.live.great == 0 && (root.live.ur == "" || root.live.ur == "—")
-            ? root.width * 0.64 : root.width * 0.3;
-    }
-    if root.show-score && root.live.ur != "" && root.live.ur != "—" && root.width > 470px: Counter {
-        text: root.live.ur + " UR";
-        font-size: max(11px, root.height * (root.linked ? 0.02 : 0.026));
-        // Anchor to the meter so the lower input card leaves the value readable.
-        x: root.linked ? parent.width * 0.408 - root.scale-height - 6px - self.width : 0.23 * parent.width;
-        y: parent.height - self.height - (root.linked ? 0px : root.inset + 2px);
-    }
-    if root.show-score && root.live.great > 0 && root.width > 380px: Rectangle {
-        height: max(8px, parent.height * (root.linked ? 0.023 : 0.03));
-        width: parent.width * (root.linked ? 0.184 : 0.26);
-        x: (parent.width - self.width) / 2; y: parent.height - self.height;
-        // Upright early and late markers flank the horizontal timing bar.
-        for late in 2: Path {
-            width: root.scale-height * (root.linked ? 1 : 1.28); height: self.width * 0.8;
-            x: late == 0 ? -self.width - 3px : parent.width + 3px;
-            viewbox-width: 20; viewbox-height: 16;
-            fill: #f2f8ff;
-            commands: late == 0
-                ? "M3 8Q5 5 12 6L9 2Q9 0 14 4L13 1Q14 0 16 5Q22 8 16 9L20 12L13 10L8 11L1 15L4 11Q0 11 1 8Z"
-                : "M1 10Q2 2 8 2Q14 2 16 8Q20 5 20 9Q19 12 15 11L15 14L12 14L11 11H6L4 14H2L3 11Z";
-        }
-        Rectangle { height: 2px; background: #88a723ae; }
-        if !root.lazer: Rectangle { width: parent.width * root.live.ok; height: 3px; background: #699e3b; }
-        Rectangle { width: parent.width * root.live.great; height: 3px; background: #4ab1e6; }
-        Rectangle {
-            width: 8px * root.unit; height: self.width; border-radius: self.width / 2;
-            background: #2d9ecb; border-color: #6cd2ff; border-width: 2px * root.unit;
-        }
-        for mark in root.live.marks: Rectangle {
-            width: 4px * root.unit; height: 100%; x: mark.position * parent.width - self.width / 2;
-            background: mark.grade == 3 ? #5accff : mark.grade == 2 ? #98eb53 : #ffaa44;
-            opacity: mark.opacity;
-        }
-        if root.live.mean >= 0: Path {
-            width: 9px * root.unit; height: 6px * root.unit;
-            x: root.live.mean * parent.width - self.width / 2;
-            y: -6px * root.unit;
-            viewbox-width: 9; viewbox-height: 6;
-            commands: "M1 1L4.5 4.5L8 1";
-            stroke: #f2f8ff; stroke-width: 1.7px * root.unit;
-        }
-    }
-    if root.inputs && root.height >= 68px: Rectangle {
-        width: root.strip;
-        height: root.key-height;
-        x: root.inset;
-        y: min(parent.height * 0.85 - root.key-height * 0.1, parent.height - root.key-height - 22px);
-        for key[i] in (root.lazer ? ["Left", "Right"] : ["K1", "K2", "M1", "M2"]) : KeyLight {
-            value: root.live.counts.length > i && root.live.counts[i] != "0" ? root.live.counts[i] : key;
-            width: root.key-width;
-            x: i * (root.key-width + root.gap);
-            down: i == 0 ? root.k1 || (root.lazer && root.m1)
-                : i == 1 ? root.k2 || (root.lazer && root.m2)
-                : i == 2 ? root.m1 : root.m2;
-        }
     }
 }

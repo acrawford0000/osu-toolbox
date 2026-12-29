@@ -123,6 +123,7 @@ export type PaintView = {
   skin: Skin;
   colors: [string, string];
   trails: boolean;
+  flyingNotes?: boolean;
   showHidden: boolean;
   showFlashlight: boolean;
   cursorSize: number;

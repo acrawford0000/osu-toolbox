@@ -76,6 +76,25 @@ pub enum Fallback {
     Limit,
 }
 
+/// Native legacy counter coordinates in 768-high HUD space.
+/// Score and accuracy are top right. Combo uses the bottom left origin.
+#[derive(Clone, Copy, Debug)]
+pub struct CounterPlacement {
+    /// Offset from the counter's anchor.
+    pub offset: [f32; 2],
+    /// Sprite scaling after density correction.
+    pub scale: [f32; 2],
+}
+
+impl CounterPlacement {
+    fn new(y: f32, scale: f32) -> Self {
+        Self {
+            offset: [0., y],
+            scale: [scale; 2],
+        }
+    }
+}
+
 /// Gameplay assets prepared for rendering and playback on either host.
 pub struct Skin {
     /// Origin of the selected skin.
@@ -86,6 +105,8 @@ pub struct Skin {
     pub colors: Vec<Rgb>,
     /// Where the combo colors came from.
     pub palette: Palette,
+    /// Legacy catch hyperdash outline.
+    pub hyper_dash: Option<Rgb>,
     /// Optional slider outline color.
     pub slider_border: Option<Rgb>,
     /// Optional slider body color override.
@@ -102,6 +123,16 @@ pub struct Skin {
     pub hit_circle_prefix: String,
     /// Signed overlap between adjacent digits in logical skin units.
     pub hit_circle_overlap: f32,
+    /// Legacy score and combo artwork, including custom mania stage digits.
+    pub score_prefix: String,
+    /// Override for the stage combo font. Defaults to the literal prefix “score”.
+    pub combo_prefix: Option<String>,
+    /// Logical spacing adjustments for the score and combo counters.
+    pub score_overlap: f32,
+    /// Logical spacing adjustment for the combo counter.
+    pub combo_overlap: f32,
+    /// Standard legacy score, accuracy and combo anchors, in that order.
+    pub counters: [CounterPlacement; 3],
     /// Whether to anchor the cursor at its center.
     pub cursor_centre: bool,
     /// Whether the cursor grows on a press.
@@ -133,6 +164,7 @@ impl Default for Skin {
                 [249, 187, 99],
             ],
             palette: Palette::Toolbox,
+            hyper_dash: None,
             slider_border: None,
             slider_track: None,
             slider_ball: None,
@@ -141,6 +173,15 @@ impl Default for Skin {
             overlay_above_number: true,
             hit_circle_prefix: "default".into(),
             hit_circle_overlap: -2.,
+            counters: [
+                CounterPlacement::new(0., 0.96),
+                CounterPlacement::new(38., 0.576),
+                CounterPlacement::new(0., 1.28),
+            ],
+            score_prefix: "score".into(),
+            combo_prefix: None,
+            score_overlap: 0.,
+            combo_overlap: 0.,
             cursor_centre: true,
             cursor_expand: true,
             cursor_rotate: true,
@@ -179,6 +220,45 @@ impl Skin {
                 (base == stem || (stem == "sliderb" && frame(base).is_some())).then_some(*reason)
             })
             .unwrap_or(Fallback::Missing)
+    }
+
+    fn counter_layout(&mut self, text: &str) -> Option<()> {
+        let layout: serde_json::Value = serde_json::from_str(text).ok()?;
+        let targets = layout.get("DrawableInfo")?;
+        for entry in ["global", "osu"]
+            .iter()
+            .filter_map(|key| targets.get(*key)?.as_array())
+            .flatten()
+            .take(2048)
+        {
+            let Some(name) = entry
+                .get("Type")
+                .and_then(|v| v.as_str())
+                .and_then(|v| v.split(',').next()?.rsplit('.').next())
+            else {
+                continue;
+            };
+            let (counter, anchor) = match name {
+                "LegacyScoreCounter" => (0, 33),
+                "LegacyAccuracyCounter" => (1, 33),
+                "LegacyDefaultComboCounter" => (2, 12),
+                _ => continue,
+            };
+            if entry["Anchor"].as_i64() != Some(anchor)
+                || entry["Origin"].as_i64() != Some(anchor)
+                || entry["Rotation"].as_f64().unwrap_or(0.) != 0.
+            {
+                continue;
+            }
+            let offset = ["x", "y"].map(|k| entry["Position"][k].as_f64().unwrap_or(0.) as f32);
+            let scale = ["x", "y"].map(|k| entry["Scale"][k].as_f64().unwrap_or(1.) as f32);
+            if offset.iter().all(|x| x.abs() <= 4096.)
+                && scale.iter().all(|s| (0.01..=8.).contains(s))
+            {
+                self.counters[counter] = CounterPlacement { offset, scale };
+            }
+        }
+        Some(())
     }
 
     fn metadata(&mut self, text: &str) -> Option<()> {
@@ -248,6 +328,7 @@ impl Skin {
                 "name" if self.name == "Custom skin" && !value.is_empty() => {
                     self.name = value.chars().take(96).collect()
                 }
+                "hyperdashfruit" => self.hyper_dash = rgb(value),
                 "sliderborder" => self.slider_border = rgb(value),
                 "slidertrackoverride" => self.slider_track = rgb(value),
                 "sliderball" => self.slider_ball = rgb(value),
@@ -255,6 +336,23 @@ impl Skin {
                 "sliderballflip" => self.slider_ball_flip = value != "0",
                 "hitcircleoverlayabovenumber" | "hitcircleoverlayabovenumer" => {
                     self.overlay_above_number = value != "0"
+                }
+                "scoreprefix" => {
+                    self.score_prefix = asset_stem(value).unwrap_or_else(|| "score".into())
+                }
+                "comboprefix" => self.combo_prefix = asset_stem(value),
+                "combooverlap" | "scoreoverlap" => {
+                    let overlap = value
+                        .parse::<f32>()
+                        .ok()
+                        .filter(|n| n.is_finite())
+                        .unwrap_or(0.)
+                        .clamp(-128., 128.);
+                    if key == "combooverlap" {
+                        self.combo_overlap = overlap;
+                    } else {
+                        self.score_overlap = overlap;
+                    }
                 }
                 "hitcircleprefix" => {
                     self.hit_circle_prefix = asset_stem(value).unwrap_or_else(|| "default".into());
@@ -517,7 +615,24 @@ fn asset_stem(value: &str) -> Option<String> {
 }
 
 pub(super) fn mania_references(skin: &Skin) -> BTreeSet<String> {
-    let mut references = BTreeSet::new();
+    // Root lighting sprites are implicit even without a LightingN/L key
+    // in skin.ini. This also admits their numbered animation frames.
+    let mut references = BTreeSet::from(["lightingn".to_owned(), "lightingl".to_owned()]);
+    {
+        for prefix in [
+            skin.score_prefix.as_str(),
+            skin.combo_prefix.as_deref().unwrap_or("score"),
+        ] {
+            references.extend((0..10).map(|n| format!("{prefix}-{n}")));
+        }
+        references.insert(format!(
+            "{}-x",
+            skin.combo_prefix.as_deref().unwrap_or("score")
+        ));
+        for suffix in ["dot", "percent"] {
+            references.insert(format!("{}-{suffix}", skin.score_prefix));
+        }
+    }
     for (field, value) in skin.mania.values().flatten() {
         if !(field.starts_with("noteimage")
             || field.starts_with("keyimage")
@@ -642,9 +757,12 @@ fn priority(name: &str, prefix: &str, references: &BTreeSet<String>) -> Option<(
         {
             4
         }
+        // Keep skin-defined standard judgement sprites and their numbered
+        // frames, without displacing mandatory playfield and sound assets.
+        _ if super::modes::result_sprite(stem) => 11004,
         // The desktop HUD samples these separately from the playfield atlas.
-        "scorebar-bg" | "scorebar-colour" | "scorebar-colour-0" | "scorebar-marker"
-        | "scorebar-ki" | "scorebar-kidanger" | "scorebar-kidanger2" => 10999,
+        "inputoverlay-key" | "scorebar-bg" | "scorebar-colour" | "scorebar-colour-0"
+        | "scorebar-marker" | "scorebar-ki" | "scorebar-kidanger" | "scorebar-kidanger2" => 10999,
         // Even the last standard slider frame precedes optional mode art.
         _ => match frame(stem) {
             Some(index) => 20 + index,
@@ -695,6 +813,14 @@ fn load(source: Source, mut files: Vec<(String, File<'_>)>) -> Reply<Skin> {
         if let Err(reason) = result {
             skin.rejected.insert(key.into(), reason);
         }
+    }
+    if let Some((_, file)) = files
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("mainhudcomponents.json"))
+        && let Ok(bytes) = file.read(CONFIG, &mut remaining)
+        && let Some(text) = config_text(&bytes)
+    {
+        skin.counter_layout(&text);
     }
     let references = mania_references(&skin);
     if source == Source::Stable {

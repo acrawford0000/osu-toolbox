@@ -8,20 +8,33 @@ use serde::{Deserialize, Serialize};
 const MAX: usize = 250_000;
 const LIMIT: f64 = 21_600_000.0;
 
+/// Parts of a hit object used when calibrating and applying health changes.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-enum Kind {
+pub enum Kind {
+    /// Ordinary scored hit.
     Note,
+    /// Mania hold.
     Hold,
+    /// Legacy slider, including repeat and tick counts.
     Slider,
+    /// Internal slider tick.
     Tick,
+    /// Slider head or repeat.
     Edge,
+    /// Slider end.
     Tail,
+    /// Required spinner rotation.
     Spin,
+    /// Bonus spinner rotation.
     Bonus,
+    /// Catch droplet.
     Droplet,
+    /// Catch tiny droplet.
     Tiny,
+    /// Catch banana.
     Banana,
+    /// Taiko spinner.
     Swell,
 }
 
@@ -54,7 +67,86 @@ fn range(hp: f64, a: f64, b: f64, c: f64) -> f64 {
     b + (hp - 5.) * if hp < 5. { b - a } else { c - b } / 5.
 }
 
+impl HealthCurve {
+    /// Sample on the chart clock, including all judgements at this instant.
+    /// Hosts clamp to the last recorded frame before calling this method.
+    #[must_use]
+    pub fn at(&self, time: f64) -> f64 {
+        let end = self.points.partition_point(|p| p.0 <= time);
+        self.points[..end]
+            .last()
+            .map_or(self.initial, |&(t, hp, rate)| {
+                (hp - (time - t) * rate).max(0.)
+            })
+    }
+}
+
 impl HealthInput {
+    /// Calibrate standard NM on the complete map, independently of replay length.
+    /// Returns None when expansion of modern slider parts would exceed the
+    /// same bounded input as the WebView health command.
+    pub fn standard(
+        map: &crate::Beatmap,
+        legacy: bool,
+        events: Vec<(f64, Kind, u8, u8)>,
+    ) -> Option<Self> {
+        if map.mode != 0
+            || events.len() > MAX
+            || map.objects.len() > MAX
+            || map.breaks.len() > 20_000
+        {
+            return None;
+        }
+        let mut chart = Vec::with_capacity(map.objects.len());
+        for o in &map.objects {
+            if chart.len() == MAX {
+                return None;
+            }
+            if o.kind == "slider" && o.end > o.time && o.spans > 0 {
+                let ticks = u32::try_from(o.ticks.len()).ok()?.checked_mul(o.spans)?;
+                if legacy {
+                    chart.push((o.time, o.end, Kind::Slider, ticks, o.spans.checked_add(1)?));
+                } else {
+                    if ticks.checked_add(o.spans)? as usize >= MAX - chart.len() {
+                        return None;
+                    }
+                    chart.push((o.time, o.time, Kind::Note, 0, 0));
+                    let length = (o.end - o.time) / f64::from(o.spans);
+                    for j in 0..o.spans {
+                        for &tick in &o.ticks {
+                            let progress = if j % 2 == 0 { tick } else { 1. - tick };
+                            let t = o.time + length * (f64::from(j) + progress);
+                            chart.push((t, t, Kind::Tick, 0, 0));
+                        }
+                        let t = o.time + length * f64::from(j + 1);
+                        chart.push((t, t, Kind::Edge, 0, 0));
+                    }
+                }
+            } else {
+                let start = if !legacy && o.kind == "spinner" {
+                    o.end
+                } else {
+                    o.time
+                };
+                chart.push((start, o.end, Kind::Note, 0, 0));
+            }
+        }
+        if !legacy {
+            chart.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
+        Some(Self {
+            mode: 0,
+            legacy,
+            hp: map.hp.unwrap_or(5.),
+            retries: 0,
+            start: map.objects.first()?.time,
+            end: map.objects.last()?.end,
+            breaks: map.breaks.clone(),
+            chart,
+            events,
+        })
+    }
+
     fn validate(&self) -> Result<(), Error> {
         let bounded = |t: f64| (-LIMIT..=LIMIT).contains(&t);
         if self.mode > 3

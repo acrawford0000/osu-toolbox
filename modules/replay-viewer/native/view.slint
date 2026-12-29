@@ -46,8 +46,10 @@ export global Player {
     in-out property <int> skin-b;
     in-out property <int> skin-c;
     in-out property <int> skin-d;
+    in-out property <bool> gpu-hud;
     in-out property <image> frame;
     in-out property <image> backdrop;
+    in-out property <bool> stage-shade;
     in-out property <string> name;
     in-out property <string> score;
     in-out property <PlayReadout> stats-a;
@@ -80,6 +82,7 @@ export global Player {
     in-out property <float> duration;
     in-out property <float> time;
     in-out property <string> clock;
+    in-out property <string> card-clock;
     in-out property <bool> playing;
     in-out property <bool> loading;
     in-out property <bool> compare;
@@ -366,7 +369,8 @@ component MainHud inherits ReplayHud {
     score: Player.score;
     combo: Player.combo;
     progress: Player.progress;
-    keys: ViewerOptions.show-keys && Player.standard ? Player.inputs : -1;
+    keys: !ViewerOptions.show-keys ? -1 : Player.stats-a.catcher ? 0
+        : Player.standard || Player.stats-a.taiko ? Player.inputs : -1;
     lazer: Player.lazer;
 }
 
@@ -386,10 +390,10 @@ component FocusedPlayer inherits Rectangle {
         // Keep live textures under square scissor clips. Rounded clips cache
         // the layer even when wgpu updates its texture in place.
         width: root.field-width; height: root.field-height; background: #080910; clip: true;
-        Image { source: Player.backdrop; width: 100%; height: 100%; image-fit: cover; opacity: 1 - ViewerOptions.dim; }
+        Image { source: Player.backdrop; width: 100%; height: 100%; image-fit: cover; opacity: Player.stage-shade ? 1 : 1 - ViewerOptions.dim; }
         Image { source: Player.frame; width: 100%; height: 100%; image-fit: contain; }
         if ViewerOptions.fps-text != "": RenderRate { x: (parent.width - self.width) / 2; }
-        if ViewerOptions.show-hud: MainHud {}
+        if ViewerOptions.show-hud && !Player.gpu-hud: MainHud {}
         TouchArea { enabled: Player.ready; clicked => { Player.toggle(); } }
     }
     HorizontalLayout {
@@ -974,10 +978,10 @@ export component Viewer inherits PlaybackKeys {
                     // A rounded clip would cache the live GPU texture.
                     horizontal-stretch: 1; clip: true; border-radius: Player.duration > 0 ? 0px : 12px;
                     if Player.duration > 0: Rectangle { background: #080910; }
-                    if Player.backdrop.width > 0: Image { source: Player.backdrop; width: 100%; height: 100%; image-fit: cover; opacity: 1 - ViewerOptions.dim; }
+                    if Player.backdrop.width > 0: Image { source: Player.backdrop; width: 100%; height: 100%; image-fit: cover; opacity: Player.stage-shade ? 1 : 1 - ViewerOptions.dim; }
                     Image { source: Player.frame; width: 100%; height: 100%; image-fit: contain; }
                     if ViewerOptions.fps-text != "": RenderRate { x: (parent.width - self.width) / 2; }
-                    if Player.duration > 0 && ViewerOptions.show-hud: MainHud {}
+                    if Player.duration > 0 && ViewerOptions.show-hud && !Player.gpu-hud: MainHud {}
                     if Player.duration <= 0: Heading {
                         text: Player.loading ? "Loading…" : "Open a replay or beatmap";
                         horizontal-alignment: center; vertical-alignment: center;
@@ -1014,11 +1018,11 @@ component GridReadout inherits Rectangle {
     in property <length> stage-height;
     callback release-focus();
     private property <float> left: mod(slot, 2) == 0 ? 0.01 : 0.99;
-    // On compact grids the corner cards reach the timing meter and score.
-    // Only offset their initial positions. Drag and keyboard placement stay unrestricted.
-    private property <float> clearance: stage-width < 1700px
-        ? clamp(stage-height * 0.065, 24px, 48px) / max(1px, stage-height - self.height) : 0.01;
-    private property <float> top: slot == 1 ? clearance : slot < 2 ? 0.01 : 1 - clearance;
+    // Leave the score, health, input counters and timing meter visible
+    // under the four cards. Drag and keyboard placement stay unrestricted.
+    private property <float> clearance: clamp(stage-height * 0.09, 24px, 124px)
+        / max(1px, stage-height - self.height);
+    private property <float> top: slot < 2 ? clearance : 1 - clearance;
     width: min(288px, stage-width * 0.48);
     x: left * (stage-width - self.width);
     y: top * (stage-height - self.height);
@@ -1058,41 +1062,49 @@ component GridReadout inherits Rectangle {
     private property <bool> lights: root.mask >= 0 && root.width >= 142px;
     height: root.lights ? 70px : 34px;
     border-radius: 8px;
-    background: Palette.panel.with-alpha(0.88);
-    VerticalLayout {
-        padding: 8px; spacing: 4px;
-        HorizontalLayout {
-            spacing: 4px;
-            Copy {
-                text: root.label;
-                font-weight: 600; font-size: 13px;
-                min-width: 0px;
-                horizontal-stretch: 0;
-                vertical-alignment: center;
+    // Keep the millisecond clock outside this cached layer. Key transitions,
+    // palette or layout changes invalidate the card, regular playback does not.
+    Rectangle {
+        cache-rendering-hint: true;
+        border-radius: 8px;
+        background: Palette.panel.with-alpha(0.88);
+        VerticalLayout {
+            padding: 8px; spacing: 4px;
+            HorizontalLayout {
+                spacing: 4px;
+                Copy {
+                    text: root.label;
+                    font-weight: 600; font-size: 13px;
+                    min-width: 0px;
+                    horizontal-stretch: 0;
+                    vertical-alignment: center;
+                }
+                if root.width >= 264px: Copy {
+                    text: "· " + Player.ruleset;
+                    width: self.preferred-width;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if root.width >= 210px: Rectangle { width: 72px; }
             }
-            if root.width >= 264px: Copy {
-                text: "· " + Player.ruleset;
-                width: self.preferred-width;
-                font-size: 13px;
-                vertical-alignment: center;
-            }
-            Rectangle { horizontal-stretch: 1; }
-            if root.width >= 210px: Copy {
-                text: root.clock; width: 72px; horizontal-alignment: right;
-                vertical-alignment: center; color: Palette.muted; font-size: 12px;
+            if root.lights: HorizontalLayout {
+                spacing: 6px; alignment: start; height: 32px;
+                for name[i] in (root.lazer ? ["Left","Right"] : ["K1","K2","M1","M2"]): Rectangle {
+                    private property <bool> down: i == 0 ? root.k1 || (root.lazer && root.m1)
+                        : i == 1 ? root.k2 || (root.lazer && root.m2) : i == 2 ? root.m1 : root.m2;
+                    width: root.lazer ? (i == 0 ? 40px : 47px) : min(32px, (root.width - 34px) / 4);
+                    border-radius: 8px;
+                    background: self.down ? #abffd7 : Palette.hover;
+                    Copy { text: name; color: parent.down ? #102b23 : Palette.text; font-size: root.lazer ? 12px : 14px; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; }
+                }
             }
         }
-        if root.lights: HorizontalLayout {
-            spacing: 6px; alignment: start; height: 32px;
-            for name[i] in (root.lazer ? ["Left","Right"] : ["K1","K2","M1","M2"]): Rectangle {
-                private property <bool> down: i == 0 ? root.k1 || (root.lazer && root.m1)
-                    : i == 1 ? root.k2 || (root.lazer && root.m2) : i == 2 ? root.m1 : root.m2;
-                width: root.lazer ? (i == 0 ? 40px : 47px) : min(32px, (root.width - 34px) / 4);
-                border-radius: 8px;
-                background: self.down ? #abffd7 : Palette.hover;
-                Copy { text: name; color: parent.down ? #102b23 : Palette.text; font-size: root.lazer ? 12px : 14px; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; }
-            }
-        }
+    }
+    if root.width >= 210px: Copy {
+        x: root.width - 80px; y: 8px; height: 18px;
+        text: root.clock; width: 72px; horizontal-alignment: right;
+        vertical-alignment: center; color: Palette.muted; font-size: 12px;
     }
 }
 component Tile inherits Rectangle {
@@ -1102,13 +1114,18 @@ component Tile inherits Rectangle {
     clip: true;
     in property <int> mask: -1;
     in property <bool> lazer;
+    if !Player.matched-surface: Image {
+        source: Player.backdrop; width: 100%; height: 100%; image-fit: cover;
+        opacity: Player.stage-shade ? 1 : 1 - ViewerOptions.dim;
+    }
     Image { source: root.frame; width: 100%; height: 100%; image-fit: contain; }
-    if ViewerOptions.show-hud && !Player.matched-surface: ReplayHud {
+    if ViewerOptions.show-hud && !Player.matched-surface && !Player.gpu-hud: ReplayHud {
         linked: true;
         live: root.slot == 0 ? Player.stats-a : root.slot == 1 ? Player.stats-b : root.slot == 2 ? Player.stats-c : Player.stats-d;
         show-score: ViewerOptions.show-score;
         progress: Player.progress;
-        keys: ViewerOptions.show-keys && Player.standard ? root.mask : -1;
+        keys: !ViewerOptions.show-keys ? -1 : self.live.catcher ? 0
+            : Player.standard || self.live.taiko ? root.mask : -1;
         lazer: root.lazer;
     }
 }
@@ -1151,7 +1168,7 @@ export component LinkedViewer inherits Window {
                     for name[i] in [Player.label-a, Player.label-b, Player.label-c, Player.label-d]: GridReadout {
                         stage-width: grid.width; stage-height: grid.height;
                         slot: i; label: ["A", "B", "C", "D"][i] + " · " + name;
-                        clock: Player.clock-text(Player.time, true);
+                        clock: Player.card-clock;
                         mask: ViewerOptions.show-keys && Player.standard
                             ? (i == 0 ? Player.inputs : i == 1 ? Player.inputs-b : i == 2 ? Player.inputs-c : Player.inputs-d)
                             : -1;
@@ -1170,7 +1187,7 @@ export component LinkedViewer inherits Window {
         // Dragging a card remains unrestricted.
         private property <length> card: ViewerOptions.show-hud
             ? (ViewerOptions.show-keys && Player.standard && grid.width * 0.48 >= 142px ? 70px : 34px)
-                + (grid.width < 1700px ? clamp(grid.height * 0.065, 24px, 48px) : 0.01 * grid.height) + 8px
+                + clamp(grid.height * 0.09, 24px, 124px) + 8px
             : 0px;
         top-inset: card;
         bottom-inset: card;

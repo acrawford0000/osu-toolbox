@@ -50,7 +50,7 @@ export function gridTargets(times) {
 function workload(forceSynthetic) {
   const config = join(workDir('benchmarks'), 'grid.local.json');
   if (forceSynthetic || !existsSync(config)) {
-    console.log('Synthetic grid · solo + four workers');
+    console.log('Synthetic grid · solo + four tiles');
     return { plays: [synthetic()], targets: [84480] };
   }
   try {
@@ -70,7 +70,7 @@ function workload(forceSynthetic) {
       )
     )
       throw Error();
-    console.log('Local grid · ' + plays.length + ' recording(s) · solo + four workers');
+    console.log('Local grid · ' + plays.length + ' recording(s) · solo + four tiles');
     return { plays, targets };
   } catch {
     throw Error(
@@ -153,7 +153,27 @@ export function unlimitedStats(run, count) {
 
 // Run inside the actual linked preview. Only the clock, replay data and
 // small synthetic legacy skin come from the harness. No audio or user profile.
-async function playback({ plays, targets, count, session, background, unlimited }) {
+async function playback({
+  plays,
+  targets,
+  count,
+  session,
+  background,
+  unlimited,
+  inspectLive,
+  traceBeam,
+  continuous,
+  artwork,
+}) {
+  // PreviewGrid intentionally accepts only page-local object URLs. Keep the
+  // original data-URL workload selectable for historical comparisons.
+  if (artwork && count === 4) {
+    const bytes = Uint8Array.fromBase64(background.split(',')[1]);
+    const image = new Image();
+    background = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
+    image.src = background;
+    await image.decode();
+  }
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const channel = new BroadcastChannel('osu-toolbox.preview.' + location.hash.slice(9));
   const remote = session && count === 1 && new BroadcastChannel('osu-toolbox.preview.1-' + session);
@@ -192,12 +212,12 @@ async function playback({ plays, targets, count, session, background, unlimited 
     inputs: { order: 'original', layout: 'original', taiko: false, mania: false },
   };
   let anchor;
-  function tick(time, rate, first = false) {
+  function tick(time, rate, first = false, lead = 0) {
     const clock = {
       time,
       rate,
-      at: performance.now() + performance.timeOrigin,
-      end: Math.max(...targets) + 3000,
+      at: performance.now() + performance.timeOrigin + lead,
+      end: Math.max(...targets) + (continuous ? 34000 : 3000),
       quality: 1,
       trails: true,
       cursorSize: 1,
@@ -243,6 +263,15 @@ async function playback({ plays, targets, count, session, background, unlimited 
   await delay(background && window.fixtureSkins?.[0]?.rendererFiles ? 3800 : 1400);
   const nodes = [...document.querySelectorAll('canvas')].filter((c) => c.width >= 700);
   if (nodes.length !== count) throw Error('Unexpected preview canvas count.');
+  if (
+    artwork &&
+    count === 4 &&
+    nodes.some((node) => {
+      const cell = node.closest('.cell');
+      return !cell || !getComputedStyle(cell).backgroundImage.includes(background);
+    })
+  )
+    throw Error('Grid artwork missing');
   let frames;
   const proto = CanvasRenderingContext2D.prototype,
     clear = proto.clearRect;
@@ -277,23 +306,24 @@ async function playback({ plays, targets, count, session, background, unlimited 
       tick(target - 1600, 1);
     }
   }
-  // The uncapped loop creates its workers on play and retires them on pause.
+  // The live worker starts on play and retires on pause.
   // Warm once, then seek both live windows together for each timed sample.
-  if (unlimited) {
+  if (unlimited || traceBeam) {
     await play(targets[0]);
     const deadline = performance.now() + 10000;
     while (!(window.__replayFrames?.completed >= 4 && window.__replayFrames.displayed > 0)) {
       if (performance.now() > deadline)
-        throw Error('Unlimited FPS did not start. Check the linked preview build.');
+        throw Error('Replay sampling did not start. Check the linked preview build.');
       await delay(30);
     }
   }
   let workers;
-  for (let trial = 1; trial <= 3; trial++)
+  const trials = continuous ? 1 : 3;
+  for (let trial = 1; trial <= trials; trial++)
     for (const target of targets) {
       await play(target);
       await delay(500);
-      const metrics = unlimited && window.__replayFrames;
+      const metrics = (unlimited || traceBeam) && window.__replayFrames;
 
       const completed = [],
         times = [],
@@ -302,6 +332,19 @@ async function playback({ plays, targets, count, session, background, unlimited 
       let frameId;
       const counters = {};
       const previous = metrics?.oncomplete;
+      const commits = [];
+      const oldPresent = metrics?.onpresent;
+      if (metrics)
+        metrics.onpresent = (at, time, beam, deferred, depth) => {
+          commits.push([
+            at,
+            time,
+            at + performance.timeOrigin - anchor.at - (time - anchor.time) / anchor.rate,
+            beam,
+            deferred,
+            depth,
+          ]);
+        };
       if (metrics) {
         for (const name of ['completed', 'tiles', 'displayed', 'dropped'])
           counters[name] = metrics[name];
@@ -322,11 +365,12 @@ async function playback({ plays, targets, count, session, background, unlimited 
       frameId = requestAnimationFrame(callback);
       frames = nodes.map(() => []);
       const start = performance.now();
-      await delay(1940);
+      await delay(continuous ? 30600 : 1940);
       const end = performance.now();
       cancelAnimationFrame(frameId);
       if (metrics) {
         metrics.oncomplete = previous;
+        metrics.onpresent = oldPresent;
         for (const name of Object.keys(counters)) counters[name] = metrics[name] - counters[name];
       }
       runs.push({
@@ -335,23 +379,27 @@ async function playback({ plays, targets, count, session, background, unlimited 
         start,
         end,
         callbacks,
-        ...(metrics ? { completed, times, ages, counters } : {}),
+        ...(metrics ? { completed, times, ages, counters, commits } : {}),
         renderers: nodes.map((c) => c.dataset.renderer ?? 'unknown'),
         frames,
         sizes: nodes.map((c) => [c.width, c.height]),
       });
       frames = undefined;
-      if (unlimited) workers ??= await window.benchmarkWorkers();
+      workers ??= await window.benchmarkWorkers();
       // Both windows must close the timing interval before the clock owner
       // pauses. Otherwise worker teardown can enter the grid's last sample.
       if (session) await window.gridReady();
-      if ((!unlimited || (trial === 3 && target === targets.at(-1))) && (!session || count === 1))
+      if (
+        (!(unlimited || traceBeam) || (trial === trials && target === targets.at(-1))) &&
+        (!session || count === 1)
+      )
         tick(rest, 0);
       await delay(440);
     }
   // The verified reference can seek both windows for stills after every timing sample.
   if (background && session && count === 1) {
     window.seekForStill = (time) => tick(time, 0);
+    if (inspectLive) window.seekLive = (time) => tick(time, 1, false, 15000);
     window.closeStillChannel = () => {
       channel.close();
       if (remote) remote.close();
@@ -359,6 +407,21 @@ async function playback({ plays, targets, count, session, background, unlimited 
   } else {
     channel.close();
     if (remote) remote.close();
+  }
+  if (inspectLive) {
+    window.armLive = (target) => {
+      window.liveCommit = undefined;
+      window.__replayFrames.onpresent = (at, time, beam, deferred, depth) => {
+        window.liveCommit =
+          time === target
+            ? { at, time, beam, deferred, depth, renderers: nodes.map((n) => n.dataset.renderer) }
+            : undefined;
+      };
+    };
+    window.captureLive = () => ({
+      commit: window.liveCommit,
+      tiles: nodes.map((node) => node.toDataURL()),
+    });
   }
   if (session && hidden) throw Error('A WebView2 window was hidden during playback.');
   const gl = c.cloneNode().getContext('webgl2');
@@ -459,22 +522,46 @@ export async function gridMetrics(
         scale: Math.min(1, 1260 / viewport.width, 690 / viewport.height),
       });
     }
-    await page.addInitScript((unlimited) => {
-      if (unlimited) localStorage.setItem('replay.unlimited', 'true');
-      localStorage.setItem('replay.grid.inputs.dock', '"float"');
-      const channel = new BroadcastChannel('osu-toolbox.preview.' + location.hash.slice(9));
-      channel.onmessage = ({ data }) => {
-        if (data.type === 'hello') {
-          window.previewReady = true;
-          channel.close();
+    await page.addInitScript(
+      ({ unlimited, beam, layers, recovery }) => {
+        // Exercise the production recovery path without a shipping opt-out.
+        if (recovery) {
+          window.Worker = class extends Worker {
+            constructor(url, options) {
+              if (options?.name?.startsWith('Beam '))
+                throw Error('Simulated worker startup failure');
+              super(url, options);
+            }
+          };
         }
-      };
-    }, unlimited);
+        if ((unlimited && (beam === 1 || beam === 3)) || layers)
+          window.__replayTraceOptions = { depth: beam, layers };
+        if (unlimited) localStorage.setItem('replay.unlimited', 'true');
+        localStorage.setItem('replay.grid.inputs.dock', '"float"');
+        const channel = new BroadcastChannel('osu-toolbox.preview.' + location.hash.slice(9));
+        channel.onmessage = ({ data }) => {
+          if (data.type === 'hello') {
+            window.previewReady = true;
+            channel.close();
+          }
+        };
+      },
+      {
+        unlimited,
+        beam: reference?.beam,
+        layers: reference?.layers,
+        recovery: reference?.recovery,
+      },
+    );
     if (session) await page.reload();
     else await page.goto('http://localhost/#preview-1-11111111-1111-1111-1111-111111111111');
     await page.waitForFunction(() => window.previewReady);
     if (reference) await reference.setup(page, index);
-    if (unlimited) await page.exposeFunction('benchmarkWorkers', () => page.workers().length);
+    const traceBeam = !!(count === 4 ? reference?.beam : reference?.mainLayer);
+    await page.exposeFunction('benchmarkWorkers', () => ({
+      count: page.workers().length,
+      packed: page.workers().some((worker) => worker.url().includes('beam.worker')),
+    }));
     const {
       runs,
       sizes,
@@ -484,13 +571,41 @@ export async function gridMetrics(
     } = await page.evaluate(playback, {
       plays,
       background: reference?.background,
+      inspectLive: reference?.inspectLive,
+      traceBeam,
+      continuous: reference?.continuous,
+      artwork: reference?.artwork,
       unlimited,
       targets,
       count,
       session,
     });
-    const workers = activeWorkers ?? page.workers().length;
-    if (count === 4 && workers !== 4) throw Error('Grid did not retain four independent workers.');
+    const workers = activeWorkers.count;
+    if (traceBeam) {
+      if (
+        workers !== 1 ||
+        runs.some(
+          (r) =>
+            !r.commits?.length ||
+            r.commits.length !== r.counters.displayed ||
+            r.commits.some(
+              (row) =>
+                !row[3] ||
+                row[4] !== !!reference.layers ||
+                row[5] !== (!unlimited ? 1 : count === 1 ? 2 : reference.beam),
+            ) ||
+            r.renderers.some((name) => name !== 'WebGPU'),
+        )
+      )
+        throw Error('Missing live single-worker Beam sets or unexpected fallback.');
+    } else if (count === 4) {
+      const packed = !reference && activeWorkers.packed;
+      if (
+        workers !== (packed ? 1 : 4) ||
+        (packed && runs.some((r) => r.renderers.some((name) => name !== 'WebGPU')))
+      )
+        throw Error('Unexpected worker count or backend for the active grid.');
+    }
     return { scene, count, sizes, workers, adapter, runs, timeOrigin };
   }
   function record({ scene, count, sizes, workers, adapter, runs }) {
