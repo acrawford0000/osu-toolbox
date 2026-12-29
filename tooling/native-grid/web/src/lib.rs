@@ -1,7 +1,5 @@
 //! WebView probe using the same chart, GPU instance encoder and raster backend.
 #![forbid(unsafe_code)]
-#[path = "../../src/composite.rs"]
-mod composite;
 use replay_renderer::{ReplayRenderer, Strategy, gpu::GpuRenderer};
 use wasm_bindgen::prelude::*;
 use web_sys::{HtmlCanvasElement, OffscreenCanvas};
@@ -15,7 +13,6 @@ struct Gpu {
     device: Device,
     queue: Queue,
     renderer: GpuRenderer,
-    composite: composite::Composite,
     lost: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 #[wasm_bindgen]
@@ -159,17 +156,16 @@ impl Player {
             config.alpha_mode = CompositeAlphaMode::PreMultiplied;
         }
         surface.configure(&device, &config);
-        let mut renderer = GpuRenderer::new(&device, &queue);
+        let mut renderer = GpuRenderer::for_surface(&device, &queue, config.format)
+            .ok_or_else(|| error("Unsupported surface format"))?;
         renderer.set_skin_for_mode(&self.skin, self.chart.mode());
         renderer.set_transparent(self.overlay);
         renderer.set_stable_field(self.stable);
-        let composite = composite::Composite::new(&device, config.format);
         self.gpu = Some(Gpu {
             surface,
             device,
             queue,
             renderer,
-            composite,
             lost,
         });
         Ok(())
@@ -179,18 +175,13 @@ impl Player {
         if g.lost.load(std::sync::atomic::Ordering::Acquire) {
             return Err(error("Device lost"));
         }
-        let mut enc = g.device.create_command_encoder(&Default::default());
-        let tex = g
-            .renderer
-            .encode(&mut enc, &self.chart, time, &self.frames, self.w, self.h)
-            .ok_or_else(|| error("Over budget"))?;
         let frame = match g.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(f) | CurrentSurfaceTexture::Suboptimal(f) => f,
             _ => return Err(error("Surface lost")),
         };
-        g.composite
-            .draw(&g.device, &mut enc, &frame.texture, &[tex]);
-        g.queue.submit([enc.finish()]);
+        g.renderer
+            .draw_into(&self.chart, time, &self.frames, &frame.texture)
+            .ok_or_else(|| error("Over budget"))?;
         g.queue.present(frame);
         Ok(())
     }

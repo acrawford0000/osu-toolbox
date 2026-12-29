@@ -14,7 +14,8 @@
   let maniaSpeed = $state<number>();
   import { observeSurface } from './render-size';
   import { applyReplicaFlag } from './flags';
-  import { onMount, type Snippet } from 'svelte';
+  import { Unlimited } from './unlimited';
+  import { onDestroy, onMount, type Snippet } from 'svelte';
   import {
     PreviewWindow,
     startDraw,
@@ -92,6 +93,9 @@
   const session = crypto.randomUUID();
   const id = location.hash.slice('#preview-'.length);
   let canvas = $state<HTMLCanvasElement>();
+  let retry = $state(0);
+  const unlimited = new Unlimited(() => retry++);
+  onDestroy(() => unlimited.stop());
   let tick = $state.raw<Extract<Payload, { type: 'tick' }>>();
   let map = $state.raw<Extract<Payload, { type: 'map' }>>();
   let skin = $state.raw<Skin>();
@@ -292,7 +296,8 @@
       look = skin,
       other = secondSkin,
       badges = labels;
-    if (!ctx || !state || !selection || !look || !resize) return;
+    void retry;
+    if (!ctx || !state || !selection || !look || !resize) return unlimited.stop();
     let raf = 0;
     const render = () => {
       const time = Math.min(
@@ -300,8 +305,7 @@
         state.time +
           state.rate * Math.max(0, performance.timeOrigin + performance.now() - state.at),
       );
-      const start = startDraw(ctx.canvas, look);
-      paint(ctx, {
+      const view = {
         ...selection,
         ...state,
         skin: look,
@@ -312,12 +316,23 @@
         maniaSpeed: speedOverride,
         secondManiaSpeed: otherSpeed,
         previewHud: !!state.scene,
-      });
-      finishDraw(start);
+      };
+      const active = unlimited.update(
+        !!state.unlimited && time < state.end,
+        [{ ctx, view: { ...view, time: state.time + state.chartOffset } }],
+        state,
+        state.acceleration,
+      );
+      if (!active) {
+        const start = startDraw(ctx.canvas, look);
+        paint(ctx, view);
+        finishDraw(start);
+      }
       if (state.rate && time < state.end) raf = requestAnimationFrame(render);
     };
     // Clock corrections replace the pending frame rather than painting a second one.
-    if (state.rate) raf = requestAnimationFrame(render);
+    if (!state.unlimited) unlimited.stop();
+    if (state.rate && !state.unlimited) raf = requestAnimationFrame(render);
     else render();
     return () => cancelAnimationFrame(raf);
   });

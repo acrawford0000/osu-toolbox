@@ -44,7 +44,7 @@ export {
   type HostSample,
   type DisplayPreferences,
 } from './diagnostics.svelte';
-export { startDraw, finishDraw, profileTask } from './meters';
+export { startDraw, finishDraw, finishSample, profileTask } from './meters';
 export { screenHistory } from './screen-history.svelte';
 export { default as Collection } from './components/Collection.svelte';
 export { default as LabelValue } from './components/LabelValue.svelte';

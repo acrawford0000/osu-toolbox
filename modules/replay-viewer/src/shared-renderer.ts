@@ -186,6 +186,25 @@ export function prepareShared(owner: object, v: PaintView, w: number, h: number)
   return slotFor(owner, v, w, h)?.building;
 }
 
+// The WASM adapter configures this exact surface. Wait on its actual queue,
+// never a separately requested device. Canvas2D composition follows the field.
+const lost = new WeakSet<GPUDevice>();
+const observed = new WeakSet<GPUDevice>();
+export function submittedField(owner: object) {
+  const slot = slots.get(owner);
+  if (slot?.backend !== 'webgpu' || !slot.canvas) return;
+  const context = slot.canvas.getContext('webgpu') as GPUCanvasContext | null;
+  const device = context?.getConfiguration?.()?.device;
+  if (!device) return;
+  if (!observed.has(device)) {
+    observed.add(device);
+    void device.lost.then(() => lost.add(device));
+  }
+  return device.queue.onSubmittedWorkDone().then(() => {
+    if (lost.has(device)) throw Error('Replay GPU lost');
+  });
+}
+
 // Keep the existing visible canvas and HUD, including captureStream and input routing.
 export function sharedField(
   ctx: CanvasRenderingContext2D,
@@ -204,7 +223,16 @@ export function sharedField(
   try {
     slot.engine.options(v.cursorSize, v.trails, v.maniaSpeed ?? 0);
     slot.engine.draw(v.time);
-    ctx.drawImage(slot.canvas, 0, 0);
+    // Each successful draw presents a fresh surface. Transfer that image
+    // once, before drawing the HUD, to avoid Chromium's canvas-source copy.
+    if (slot.backend === 'webgpu' && ctx.canvas instanceof OffscreenCanvas) {
+      const field = slot.canvas.transferToImageBitmap();
+      try {
+        ctx.drawImage(field, 0, 0);
+      } finally {
+        field.close();
+      }
+    } else ctx.drawImage(slot.canvas, 0, 0);
     slot.redraw = undefined;
     sharedStatus(slot.backend);
     return true;

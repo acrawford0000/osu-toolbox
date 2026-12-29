@@ -493,6 +493,70 @@ for (const [count, dx, dy] of [
   });
 }
 
+test('confirmed tiles preserve submission order and cancel every outstanding draw on stop', async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const sent: number[] = [],
+      returned: number[] = [];
+    const canvas = document.createElement('canvas');
+    class InlineURL extends URL {
+      constructor(input: string | URL) {
+        super(input, 'http://localhost/');
+      }
+    }
+    let reply!: () => void;
+    class WorkerStub {
+      onmessage?: (event: MessageEvent) => void;
+      postMessage(data: TileMessage) {
+        if (data.type !== 'draw') return;
+        if (!data.confirm) throw Error('Expected confirmed worker draw');
+        sent.push(data.view.time);
+        reply = () => {
+          const buffer = new OffscreenCanvas(canvas.width, canvas.height);
+          buffer.getContext('2d');
+          this.onmessage?.(
+            new MessageEvent('message', {
+              data: { bitmap: buffer.transferToImageBitmap(), stats: { renderer: 'WebGPU' } },
+            }),
+          );
+        };
+      }
+      terminate() {}
+    }
+    Object.assign(window, { URL: InlineURL, Worker: WorkerStub });
+    const tile = new ReplayGPU.TileRenderer(canvas.getContext('2d')!);
+    const view = probe.view(0, '#999999');
+    view.skin.images = {};
+    function submit(time: number) {
+      tile.draw(
+        { ...view, time },
+        'webgpu',
+        () => {},
+        false,
+        { time, at: time, rate: 1 },
+        (result) => {
+          returned.push(result ? time : -time);
+          result?.bitmap.close();
+        },
+      );
+    }
+    submit(1);
+    await Promise.resolve();
+    reply();
+    submit(2);
+    submit(3);
+    submit(4);
+    reply();
+    reply();
+    submit(5);
+    tile.stop();
+    reply();
+    return { sent, returned };
+  });
+  expect(result).toEqual({ sent: [1, 2, 3, 4, 5], returned: [1, 2, 3, -4, -5] });
+});
+
 test('delayed tiles present continuous playback but discard pre-seek and pre-pause frames', async ({
   page,
 }) => {

@@ -139,8 +139,10 @@ async function run() {
       csv: { type: 'boolean' },
       synthetic: { type: 'boolean' },
       webview2: { type: 'boolean' },
+      unlimited: { type: 'boolean' },
     },
   });
+  if (values.unlimited && action !== 'grid') throw Error('Use --unlimited with grid');
   if (values.webview2 && action !== 'grid') throw Error('Use --webview2 with grid');
   if ((values.csv || values.synthetic) && !['grid', 'auto'].includes(action))
     throw Error('Use --csv or --synthetic with grid or auto');
@@ -194,6 +196,8 @@ async function run() {
       environment,
       values.synthetic,
       values.webview2,
+      undefined,
+      values.unlimited,
     ));
   } else if (action === 'auto') {
     const { autoMetrics } = await import('./auto-metrics.mjs');
@@ -214,11 +218,33 @@ async function run() {
     samples,
   };
   if (action === 'grid' || action === 'auto') {
-    console.log('Median of 3 · target ms | updates/s | p95 ms | worst ms | gaps >33 ms');
+    console.log(
+      values.unlimited
+        ? 'Median of 3 · target ms | completed/s | ms/completion | distinct times/s | ms/distinct time | age p95 ms | complete p95 ms | p99 ms | worst ms | rAFs in worst gap | displayed/s | canvas p99 ms | canvas gaps >10 ms (%) | dropped | rAF/s | rAF p99 ms'
+        : 'Median of 3 · target ms | updates/s | p95 ms | worst ms | gaps >33 ms',
+    );
     for (const scene of action === 'auto' ? ['auto'] : ['solo', 'grid']) {
       for (const target of environment.targets) {
         const key = scene + '-' + target;
-        const columns = ['updates-per-s', 'p95-ms', 'worst-ms', 'gaps-over-33ms'];
+        const columns = values.unlimited
+          ? [
+              'completed-per-s',
+              'ms-per-completion',
+              'distinct-times-per-s',
+              'ms-per-distinct-time',
+              'age-p95-ms',
+              'complete-p95-ms',
+              'complete-p99-ms',
+              'complete-worst-ms',
+              'raf-during-worst-gap',
+              'displayed-per-s',
+              'p99-ms',
+              'canvas-over-10-pct',
+              'dropped',
+              'raf-per-s',
+              'raf-p99-ms',
+            ]
+          : ['updates-per-s', 'p95-ms', 'worst-ms', 'gaps-over-33ms'];
         console.log(
           key,
           columns.map((metric) => median(samples[key + '-' + metric]).toFixed(1)).join(' | '),

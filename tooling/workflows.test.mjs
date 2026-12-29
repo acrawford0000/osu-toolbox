@@ -8,7 +8,7 @@ import { components } from './discovery.mjs';
 import { expired } from './cleanup.mjs';
 import { inventory, checkArtifacts } from './release-prepare.mjs';
 import { median, compare, replayMetrics } from './benchmark.mjs';
-import { gridStats, gridTargets } from './grid-metrics.mjs';
+import { gridStats, gridTargets, unlimitedStats } from './grid-metrics.mjs';
 import { benchmarkBinary, debugEndpoint } from './grid-webview2.mjs';
 import { svelteFiles } from './validate-svelte.mjs';
 
@@ -72,13 +72,51 @@ test('grid timing counts missed updates, including a pause at the end', () => {
   assert.deepEqual(gridStats([10, 20, 30, 70], 0, 120), {
     rate: 4000 / 120,
     p95: 50,
+    p99: 50,
     worst: 50,
+    over10Pct: 100 / 3,
     stalls: 2,
   });
+  assert.equal(gridStats([50, 60, 70], 0, 150).over10Pct, 0);
+  assert.equal(gridStats([5, 16, 28], 0, 29).over10Pct, 100);
   assert.throws(() => gridStats([100], 0, 180), /stopped/);
   assert.deepEqual(gridTargets([1600, 10000]), [1600, 10000]);
   for (const input of [[], [1400], [2000, 2000], [null], ['2100']])
     assert.throws(() => gridTargets(input));
+});
+
+test('Unlimited measures complete samples separately from tile draws and display commits', () => {
+  const run = {
+    start: 0,
+    end: 20,
+    completed: [2, 4, 6.5, 10],
+    callbacks: [1, 4, 5, 9, 10, 11, 13, 17, 20],
+    times: [1000, 1002, 1004, 1006],
+    ages: [5, 3, 4, 1],
+    counters: { completed: 4, tiles: 16, displayed: 2, dropped: 1 },
+  };
+  const stats = unlimitedStats(run, 4);
+  assert.equal(stats['completed-per-s'], 200);
+  assert.equal(stats['distinct-times-per-s'], 200);
+  assert.equal(unlimitedStats({ ...run, times: [1, 1, 2, 3] }, 4)['distinct-times-per-s'], 150);
+  assert.equal(stats['ms-per-completion'], 5);
+  assert.equal(stats['ms-per-distinct-time'], 5);
+  assert.equal(unlimitedStats({ ...run, times: [1, 1, 2, 3] }, 4)['ms-per-distinct-time'], 20 / 3);
+  assert.equal(stats['age-p50-ms'], 3);
+  assert.equal(stats['age-p95-ms'], 5);
+  assert.throws(() => unlimitedStats({ ...run, ages: [1] }, 4), /inconsistent/);
+  assert.equal(stats['displayed-per-s'], 100);
+  assert.equal(stats['complete-p99-ms'], 10);
+  assert.equal(stats['raf-during-worst-gap'], 3);
+  const middle = unlimitedStats({ ...run, completed: [2, 4, 10, 16] }, 4);
+  assert.equal(middle['raf-during-worst-gap'], 2);
+  const leading = unlimitedStats({ ...run, completed: [9, 11, 13, 17] }, 4);
+  assert.equal(leading['raf-during-worst-gap'], 3);
+  assert.equal(stats['over-360-budget'], 1);
+  assert.equal(stats['over-480-budget'], 2);
+  assert.throws(() => unlimitedStats(run, 1), /inconsistent/);
+  assert.throws(() => unlimitedStats({ ...run, counters: undefined }, 4), /inconsistent/);
+  assert.throws(() => unlimitedStats({ ...run, times: [0, 1, 1, 0] }, 4), /inconsistent/);
 });
 
 test('WebView2 rejects older executables before starting the launcher', () => {

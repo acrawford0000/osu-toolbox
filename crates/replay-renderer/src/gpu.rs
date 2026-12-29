@@ -305,6 +305,10 @@ fn upload_atlas(
 // RGBA32F texel, fetched at integer coordinates without filtering.
 #[cfg(target_arch = "wasm32")]
 type SegmentStore = wgpu::TextureView;
+#[cfg(target_arch = "wasm32")]
+mod tile_cache;
+#[cfg(any(target_arch = "wasm32", test))]
+mod tile_slots;
 #[cfg(not(target_arch = "wasm32"))]
 type SegmentStore = wgpu::Buffer;
 impl Atlas {
@@ -962,13 +966,23 @@ struct Target {
     view: wgpu::TextureView,
 }
 
+#[derive(Clone)]
+struct Pipelines {
+    render: wgpu::RenderPipeline,
+    format: wgpu::TextureFormat,
+    #[cfg(target_arch = "wasm32")]
+    compute: Option<wgpu::ComputePipeline>,
+}
+
 /// Owns a reusable GPU texture and instance buffer for one replay viewport.
 pub struct GpuRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    pipeline: wgpu::RenderPipeline,
+    pipelines: Pipelines,
     instances: wgpu::Buffer,
     segments: SegmentStore,
+    #[cfg(target_arch = "wasm32")]
+    cache: Option<tile_cache::Cache>,
     batch: Batch,
     atlas: Atlas,
     binding: wgpu::BindGroup,
@@ -1001,23 +1015,31 @@ impl GpuRenderer {
 
     /// Create with the device and queue used for presentation by the host.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        Self::with_format(device, queue, FORMAT)
+    }
+
+    /// Match the host's linear, eight-bit presentation format. The skin atlas stays RGBA.
+    /// Siblings and offscreen textures created by this renderer use the same output format.
+    pub fn for_surface(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+    ) -> Option<Self> {
+        matches!(format, FORMAT | wgpu::TextureFormat::Bgra8Unorm)
+            .then(|| Self::with_format(device, queue, format))
+    }
+
+    fn with_format(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+    ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Replay shapes"),
             #[cfg(not(target_arch = "wasm32"))]
             source: wgpu::ShaderSource::Wgsl(include_str!("gpu.wgsl").into()),
             #[cfg(target_arch = "wasm32")]
-            source: wgpu::ShaderSource::Wgsl(
-                include_str!("gpu.wgsl")
-                    .replace(
-                        "var<storage, read> segments: array<vec4f>",
-                        "var segments: texture_2d<f32>",
-                    )
-                    .replace(
-                        "segments[index]",
-                        "textureLoad(segments,vec2i(vec2u(index%256u,index/256u)),0)",
-                    )
-                    .into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(tile_cache::shader(device).into()),
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Replay shapes"),
@@ -1043,7 +1065,7 @@ impl GpuRenderer {
                 entry_point: Some("fragment"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: FORMAT,
+                    format,
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -1054,7 +1076,12 @@ impl GpuRenderer {
         Self::viewport(
             device,
             queue,
-            pipeline,
+            Pipelines {
+                render: pipeline,
+                format,
+                #[cfg(target_arch = "wasm32")]
+                compute: tile_cache::pipeline(device, &shader),
+            },
             upload_atlas(device, queue, None, None),
         )
     }
@@ -1066,7 +1093,7 @@ impl GpuRenderer {
         Self::viewport(
             &self.device,
             &self.queue,
-            self.pipeline.clone(),
+            self.pipelines.clone(),
             (self.batch.art.clone(), self.atlas.clone()),
         )
     }
@@ -1077,7 +1104,7 @@ impl GpuRenderer {
         Self::viewport(
             &self.device,
             &self.queue,
-            self.pipeline.clone(),
+            self.pipelines.clone(),
             upload_atlas(&self.device, &self.queue, skin, None),
         )
     }
@@ -1088,7 +1115,7 @@ impl GpuRenderer {
         Self::viewport(
             &self.device,
             &self.queue,
-            self.pipeline.clone(),
+            self.pipelines.clone(),
             upload_atlas(&self.device, &self.queue, skin, Some(mode)),
         )
     }
@@ -1103,7 +1130,7 @@ impl GpuRenderer {
     fn viewport(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        pipeline: wgpu::RenderPipeline,
+        pipelines: Pipelines,
         (art, atlas): (Art, Atlas),
     ) -> Self {
         let instances = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1136,13 +1163,20 @@ impl GpuRenderer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let binding = atlas.bind(device, &pipeline, &segments);
+        let binding = atlas.bind(device, &pipelines.render, &segments);
+        #[cfg(target_arch = "wasm32")]
+        let cache = pipelines
+            .compute
+            .as_ref()
+            .map(|compute| tile_cache::Cache::new(device, &pipelines.render, compute, &segments));
         Self {
             atlas,
             binding,
             device: device.clone(),
             queue: queue.clone(),
-            pipeline,
+            pipelines,
+            #[cfg(target_arch = "wasm32")]
+            cache,
             segments,
             instances,
             batch: Batch {
@@ -1186,7 +1220,7 @@ impl GpuRenderer {
         (self.batch.art, self.atlas) = upload_atlas(&self.device, &self.queue, Some(skin), mode);
         self.binding = self
             .atlas
-            .bind(&self.device, &self.pipeline, &self.segments);
+            .bind(&self.device, &self.pipelines.render, &self.segments);
     }
 
     /// Render one absolute chart time. Returns None for invalid input or a frame
@@ -1217,16 +1251,7 @@ impl GpuRenderer {
         width: u32,
         height: u32,
     ) -> Option<wgpu::Texture> {
-        let limit = self.device.limits().max_texture_dimension_2d.min(8192);
-        if !time_ms.is_finite()
-            || !(1..=limit).contains(&width)
-            || !(1..=limit).contains(&height)
-            || width * height > 16_777_216
-        {
-            return None;
-        }
-        self.batch
-            .prepare(renderer, time_ms, frames, width, height)?;
+        self.prepare(renderer, time_ms, frames, width, height)?;
         let size = wgpu::Extent3d {
             width,
             height,
@@ -1243,7 +1268,7 @@ impl GpuRenderer {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: FORMAT,
+                format: self.pipelines.format,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::RENDER_ATTACHMENT
                     | if cfg!(test) {
@@ -1257,7 +1282,82 @@ impl GpuRenderer {
             self.target = Some(Target { texture, view });
         }
         let target = self.target.as_ref()?;
+        let view = target.view.clone();
         let image = target.texture.clone();
+        self.record(encoder, &view);
+        Some(image)
+    }
+
+    /// Render directly into a single-sample, single-layer texture on this device.
+    /// Submit immediately so cache updates and the frame that uses them stay together.
+    /// Invalid targets and over-budget frames return None without scheduling uploads.
+    pub fn draw_into(
+        &mut self,
+        renderer: &ReplayRenderer,
+        time_ms: f64,
+        frames: &[Frame],
+        target: &wgpu::Texture,
+    ) -> Option<()> {
+        if target.format() != self.pipelines.format
+            || target.dimension() != wgpu::TextureDimension::D2
+            || target.depth_or_array_layers() != 1
+            || target.sample_count() != 1
+            || target.mip_level_count() != 1
+            || !target
+                .usage()
+                .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+        {
+            return None;
+        }
+        self.prepare(renderer, time_ms, frames, target.width(), target.height())?;
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        #[cfg(target_arch = "wasm32")]
+        if let (Some(cache), Some(compute)) = (&mut self.cache, &self.pipelines.compute)
+            && !self.batch.tracks.segments.is_empty()
+        {
+            cache.prepare(
+                compute,
+                &self.queue,
+                &mut encoder,
+                &mut self.batch.instances,
+            );
+        }
+        self.record(&mut encoder, &target.create_view(&Default::default()));
+        self.queue.submit([encoder.finish()]);
+        Some(())
+    }
+
+    fn prepare(
+        &mut self,
+        renderer: &ReplayRenderer,
+        time_ms: f64,
+        frames: &[Frame],
+        width: u32,
+        height: u32,
+    ) -> Option<()> {
+        let limit = self.device.limits().max_texture_dimension_2d.min(8192);
+        if !time_ms.is_finite()
+            || !(1..=limit).contains(&width)
+            || !(1..=limit).contains(&height)
+            || width * height > 16_777_216
+        {
+            return None;
+        }
+        self.batch
+            .prepare(renderer, time_ms, frames, width, height)?;
+        // Geometry is append-only between resets. Invalidate before either
+        // presentation path can upload a replacement under the same indices.
+        #[cfg(target_arch = "wasm32")]
+        if self.batch.tracks.uploaded == 0
+            && !self.batch.tracks.segments.is_empty()
+            && let Some(cache) = &mut self.cache
+        {
+            cache.invalidate();
+        }
+        Some(())
+    }
+
+    fn record(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
         let tracks = &mut self.batch.tracks;
         if tracks.uploaded < tracks.segments.len() {
             #[cfg(target_arch = "wasm32")]
@@ -1313,7 +1413,7 @@ impl GpuRenderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Replay"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &target.view,
+                    view,
                     resolve_target: None,
                     depth_slice: None,
                     ops: wgpu::Operations {
@@ -1333,13 +1433,16 @@ impl GpuRenderer {
                 ..Default::default()
             });
             if !instances.is_empty() {
-                pass.set_pipeline(&self.pipeline);
+                pass.set_pipeline(&self.pipelines.render);
                 pass.set_bind_group(0, &self.binding, &[]);
+                #[cfg(target_arch = "wasm32")]
+                if let Some(cache) = &self.cache {
+                    pass.set_bind_group(1, &cache.read, &[]);
+                }
                 pass.set_vertex_buffer(0, self.instances.slice(..));
                 pass.draw(0..4, 0..instances.len() as u32);
             }
         }
-        Some(image)
     }
 }
 
@@ -1717,7 +1820,7 @@ mod tests {
         assert_eq!(first.atlas.view, second.atlas.view);
         assert_ne!(first.atlas.view.texture(), separate.atlas.view.texture());
         for sibling in [&second, &separate] {
-            assert_eq!(first.pipeline, sibling.pipeline);
+            assert_eq!(first.pipelines.render, sibling.pipelines.render);
             assert_ne!(first.instances, sibling.instances);
             assert_ne!(first.segments, sibling.segments);
             assert_ne!(first.binding, sibling.binding);
@@ -1794,14 +1897,46 @@ mod tests {
             .ok_or("second view")?;
         assert_ne!(other, texture);
 
+        // Compare presentation targets with the original sampleable texture,
+        // including a rejected target before a valid BGRA frame.
+        use wgpu::TextureFormat::{Bgra8Unorm, Rgba8UnormSrgb};
+        assert!(GpuRenderer::for_surface(&device, &queue, Rgba8UnormSrgb).is_none());
+        let mut direct = GpuRenderer::for_surface(&device, &queue, Bgra8Unorm).ok_or("BGRA")?;
+        direct.set_skin(&skin);
+        assert!(direct.draw_into(&demo, 2050., &frames, &other).is_none());
+        let surface = |format| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Test surface"),
+                size: texture.size(),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            })
+        };
+        let bgra = surface(Bgra8Unorm);
+        direct
+            .draw_into(&demo, 2050., &frames, &bgra)
+            .ok_or("direct")?;
+        let mut alpha = second.sibling();
+        alpha.set_transparent(true);
+        let rgba = surface(FORMAT);
+        alpha
+            .draw_into(&demo, 2050., &frames, &rgba)
+            .ok_or("overlay")?;
+        assert!(alpha.target.is_none() && direct.target.is_none());
+
         // Read back only in this test, after the final submission.
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Replay test pixels"),
-            size: 2 * 640 * 480 * 4,
+            size: 4 * 640 * 480 * 4,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        for (source, offset) in [(&texture, 0), (&other, 640 * 480 * 4)] {
+        for (index, source) in [&texture, &other, &bgra, &rgba].into_iter().enumerate() {
+            let offset = index as u64 * 640 * 480 * 4;
             encoder.copy_texture_to_buffer(
                 source.as_image_copy(),
                 wgpu::TexelCopyBufferInfo {
@@ -1828,6 +1963,15 @@ mod tests {
             &pixels[start..start + 4]
         };
         assert_eq!(pixel(0, 0), [13, 15, 23, 255]);
+        assert_eq!(pixel(0, 3 * 480), [0; 4]);
+        assert_eq!(pixel(84, 3 * 480 + 78), [20, 90, 170, 255]);
+        let bytes = 640 * 480 * 4;
+        for (original, direct) in pixels[bytes..2 * bytes]
+            .chunks_exact(4)
+            .zip(pixels[2 * bytes..3 * bytes].chunks_exact(4))
+        {
+            assert_eq!(direct, [original[2], original[1], original[0], original[3]]);
+        }
         assert_eq!(pixel(84, 78), [255, 255, 240, 255]); // interpolated cursor
         assert_eq!(pixel(390, 240), [91, 181, 237, 255]); // slider ball
         assert_eq!(pixel(335, 240), [43, 50, 67, 255]); // track

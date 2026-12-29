@@ -18,6 +18,7 @@
   } from '@osu-toolbox/ui';
   import { onMount, untrack } from 'svelte';
   import type { PaintView } from './model';
+  import { Unlimited, type Field } from './unlimited';
   import { TileRenderer } from './tile-renderer';
   import { paint } from './paint';
   import { observeSurface } from './render-size';
@@ -54,7 +55,7 @@
   function accelerationStatus() {
     const states = Array.from(renderers.values(), (r) => r.stats?.shared ?? r.stats?.status);
     const active = new Set(states.filter((s) => s && s !== 'idle'));
-    return [...active].join(' + ') || replayAcceleration().status;
+    return unlimited.status() || [...active].join(' + ') || replayAcceleration().status;
   }
   let graphics = $state<string>(replayAcceleration().status);
   $effect(() => {
@@ -152,6 +153,8 @@
   }
   // A host clock correction can arrive while a frame is already queued.
   // Keep that callback and let it consume the most recent view and clock.
+  let retry = $state(0);
+  const unlimited = new Unlimited(() => retry++);
   let queued: number | undefined;
   let nextFrame: (() => void) | undefined;
   function schedule(draw: () => void) {
@@ -174,6 +177,7 @@
     onVisibility();
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      unlimited.stop();
       cancelFrame();
       document.removeEventListener('visibilitychange', onVisibility);
     };
@@ -184,8 +188,16 @@
     const c = clock,
       cells = grid.tiles,
       nodes = surfaces;
-    if (inactive || !resize) return cancelFrame();
+    void retry;
+    if (inactive || !resize) {
+      unlimited.stop();
+      return cancelFrame();
+    }
+    const uncapped = grid.unlimited;
     const acceleration = grid.acceleration;
+    // Disabling also clears a worker failure so the next enable can retry.
+    if (!uncapped) unlimited.update(false, [], c, acceleration);
+    else if (!c.rate) unlimited.stop();
     setReplayAcceleration(acceleration);
     const combined = comparison;
     const overrides = [...speeds];
@@ -199,7 +211,7 @@
         renderers.get(canvas)?.stop();
         renderers.delete(canvas);
         if (!cells[i]?.skin) ctx.clearRect(0, 0, canvas.width, canvas.height);
-      } else if (!renderers.has(canvas)) renderers.set(canvas, new TileRenderer(ctx));
+      }
     }
     let previous = -1;
     function render() {
@@ -210,6 +222,7 @@
         position = time;
         previous = now;
       }
+      const fields: Field[] = [];
       for (const [i, t] of cells.entries()) {
         if (combined && i > 0) break;
         const other = combined ? cells[1] : null;
@@ -219,7 +232,7 @@
           ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
           continue;
         }
-        const start = startDraw(ctx.canvas, t.skin);
+
         const view: PaintView = {
           replay: t.replay,
           map: t.map,
@@ -238,20 +251,47 @@
           showHidden: c.showHidden,
           cursorSize,
         };
-        const renderer = renderers.get(ctx.canvas);
-        if (renderer)
-          renderer.draw(view, acceleration, () => finishDraw(start), !c.rate || time === c.end, c);
-        else {
-          paint(ctx, view);
-          finishDraw(start);
-        }
+        fields.push({ ctx, view });
       }
+      const active =
+        uncapped &&
+        unlimited.update(
+          uncapped && !combined && time < c.end && fields.length === cells.filter(Boolean).length,
+          fields.map(({ ctx, view }) => ({
+            ctx,
+            view: { ...view, time: view.time - time + c.time },
+          })),
+          c,
+          acceleration,
+        );
+      if (active) {
+        for (const renderer of renderers.values()) renderer.stop();
+        renderers.clear();
+      } else
+        for (const { ctx, view } of fields) {
+          const start = startDraw(ctx.canvas, view.skin);
+          if (!combined && !renderers.has(ctx.canvas))
+            renderers.set(ctx.canvas, new TileRenderer(ctx));
+          const renderer = renderers.get(ctx.canvas);
+          if (renderer)
+            renderer.draw(
+              view,
+              acceleration,
+              () => finishDraw(start),
+              !c.rate || time === c.end,
+              c,
+            );
+          else {
+            paint(ctx, view);
+            finishDraw(start);
+          }
+        }
       if (c.rate && time < c.end) schedule(render);
     }
-    if (c.rate) schedule(render);
+    if (c.rate && !uncapped) schedule(render);
     else {
       cancelFrame();
-      render();
+      untrack(render);
     }
   });
   const readouts = $derived.by(() => {
@@ -513,7 +553,7 @@
   description="Display and input preferences for this grid window."
 >
   <Layout kind="inset">
-    <DisplayOptions p={grid} />
+    <DisplayOptions p={grid} workerStatus={() => unlimited.status()} />
     {#if taiko}
       <Layout kind="compact">
         <TaikoInputs

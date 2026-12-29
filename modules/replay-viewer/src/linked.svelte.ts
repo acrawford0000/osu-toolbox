@@ -44,6 +44,8 @@ export type Payload =
     }
   | {
       type: 'tick';
+      unlimited?: boolean;
+      frameEpoch?: number;
       acceleration: import('./gpu').ReplayAcceleration;
       chartOffset: number;
       secondOffset: number;
@@ -179,6 +181,8 @@ export class Linked {
       this.p.inputs,
       this.p.dim,
       this.p.quality,
+      this.p.unlimited,
+      this.p.frameEpoch,
       this.p.acceleration,
       this.p.cursorSize,
       this.p.trails,
@@ -367,6 +371,8 @@ export class Linked {
         p.background,
         p.dim,
         p.quality,
+        p.unlimited,
+        p.frameEpoch,
         p.acceleration,
         this.gridSettings,
         p.distinctCursors,
@@ -536,6 +542,8 @@ export class Linked {
       send({
         type: 'tick',
         acceleration: p.acceleration,
+        unlimited: p.unlimited,
+        frameEpoch: p.frameEpoch,
         chartOffset,
         secondOffset,
         flag: flagCode(replay),

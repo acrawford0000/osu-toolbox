@@ -25,6 +25,19 @@ Strategy::Cached, (width, height), &mut rgba, (skin, has_background))`.
    Check the boolean result. Use a premultiplied RGBA8 buffer of width × height × 4.
    Apply the same chart options and offsets when switching paths.
 
+For a single surface, use `GpuRenderer::for_surface` with its linear RGBA8 or
+BGRA8 format and `draw_into` with the acquired texture. This submits immediately.
+Present that frame on the same queue. The web adapter uses this path for WebGPU
+and WebGL 2. Native hosts that composite multiple sources still use `encode`.
+
+On compute-capable WebGPU devices each view reserves 4 MiB of GPU storage for
+closest-segment indices. Up to 128 new 32 × 32 tiles are computed per frame.
+The compute pass reads segment geometry and writes one byte per pixel. The
+render pass reads these indices and applies the current opacity, color and
+coverage in draw order. A full bucket or update budget leaves the original
+segment range intact. Geometry resets invalidate the cache. WebGL 2 always
+evaluates the original ranges.
+
 Record CPU encode time (including upload scheduling), submission, queue
 completion and each host presentation callback separately. Completion includes
 queue backlog. GPU pass time requires timestamp queries. A grid callback covers

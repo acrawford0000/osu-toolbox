@@ -44,6 +44,8 @@ export type GridClock = {
   trails: boolean;
   showHidden: boolean;
   showFlashlight: boolean;
+  unlimited?: boolean;
+  frameEpoch?: number;
   acceleration: ReplayAcceleration;
 };
 export type GridUpdate = { type: 'grid'; clock: GridClock; setup?: GridSetup };
@@ -80,6 +82,8 @@ export function sendGrid(links: Linked, slot: GridSlot, now: number, force: bool
     showHidden: p.showHidden,
     showFlashlight: p.showFlashlight,
     acceleration: p.acceleration,
+    unlimited: p.unlimited,
+    frameEpoch: p.frameEpoch,
   };
   const payload: GridUpdate = { type: 'grid', clock };
   if (change) {

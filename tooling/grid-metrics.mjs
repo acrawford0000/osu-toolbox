@@ -87,15 +87,73 @@ export function gridStats(frameTimes, start, end) {
   gaps.sort((a, b) => a - b);
   return {
     rate: (1000 * frameTimes.length) / (end - start),
+    p99: gaps[Math.ceil(gaps.length * 0.99) - 1],
     p95: gaps[Math.ceil(gaps.length * 0.95) - 1],
     worst: gaps.at(-1),
+    // Only complete intervals have two known canvas commits. Count stalls
+    // separately with both clipped window edges included.
+    over10Pct:
+      (100 * frameTimes.slice(1).filter((t, i) => t - frameTimes[i] > 10).length) /
+      (frameTimes.length - 1),
     stalls: gaps.filter((g) => g > 33).length,
+  };
+}
+
+// One event is a complete synchronized sample, even in a four-worker grid.
+// Display commits and browser callbacks have independent clocks.
+export function unlimitedStats(run, count) {
+  const { start, end, completed, times, counters } = run;
+  if (
+    !counters ||
+    completed.length < 2 ||
+    counters.completed !== completed.length ||
+    counters.tiles !== completed.length * count ||
+    times.length !== completed.length ||
+    !times.every((t, i) => Number.isFinite(t) && (!i || t >= times[i - 1])) ||
+    times.at(-1) === times[0] ||
+    !completed.every((t, i) => t >= start && t <= end && (!i || t >= completed[i - 1])) ||
+    !Number.isSafeInteger(counters.dropped) ||
+    counters.dropped < 0 ||
+    !Number.isSafeInteger(counters.displayed) ||
+    counters.displayed < 1
+  )
+    throw Error(
+      'Missing or inconsistent Unlimited FPS results. Check the preview build and renderer.',
+    );
+  const ages = run.ages?.toSorted((a, b) => a - b);
+  if (!ages || ages.length !== completed.length || ages.some((v) => !Number.isFinite(v) || v < -1))
+    throw Error('Missing or inconsistent sample ages.');
+  const result = gridStats(completed, start, end);
+
+  const hz = 1000 / (end - start);
+  const distinct = new Set(times).size;
+  // Use the first longest gap, including the leading and trailing edges.
+  const index = completed.findIndex((t, i) => t - (completed[i - 1] ?? start) === result.worst);
+  const gapEnd = completed[index] ?? end;
+  const gapStart = index === -1 ? completed.at(-1) : (completed[index - 1] ?? start);
+  // Reciprocal throughput uses the whole window, including the edges.
+  // Sample age can span several intervals when submissions overlap.
+  return {
+    'completed-per-s': result.rate,
+    'distinct-times-per-s': distinct * hz,
+    'ms-per-completion': (end - start) / completed.length,
+    'ms-per-distinct-time': (end - start) / distinct,
+    'age-p50-ms': ages[Math.ceil(ages.length * 0.5) - 1],
+    'age-p95-ms': ages[Math.ceil(ages.length * 0.95) - 1],
+    'complete-p95-ms': result.p95,
+    'complete-p99-ms': result.p99,
+    'complete-worst-ms': result.worst,
+    'raf-during-worst-gap': run.callbacks.filter((t) => t > gapStart && t < gapEnd).length,
+    'displayed-per-s': counters.displayed * hz,
+    dropped: counters.dropped,
+    'over-360-budget': completed.slice(1).filter((t, i) => t - completed[i] > 1000 / 360).length,
+    'over-480-budget': completed.slice(1).filter((t, i) => t - completed[i] > 1000 / 480).length,
   };
 }
 
 // Run inside the actual linked preview. Only the clock, replay data and
 // small synthetic legacy skin come from the harness. No audio or user profile.
-async function playback({ plays, targets, count, session, background }) {
+async function playback({ plays, targets, count, session, background, unlimited }) {
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const channel = new BroadcastChannel('osu-toolbox.preview.' + location.hash.slice(9));
   const remote = session && count === 1 && new BroadcastChannel('osu-toolbox.preview.1-' + session);
@@ -133,6 +191,7 @@ async function playback({ plays, targets, count, session, background }) {
     options: cells.map(({ id }) => ({ value: id, label: id })),
     inputs: { order: 'original', layout: 'original', taiko: false, mania: false },
   };
+  let anchor;
   function tick(time, rate, first = false) {
     const clock = {
       time,
@@ -145,8 +204,10 @@ async function playback({ plays, targets, count, session, background }) {
       showHidden: true,
       showFlashlight: true,
       acceleration: 'auto',
+      ...(unlimited ? { unlimited: true } : {}),
       dim: 0.5,
     };
+    anchor = clock;
     if (count === 4) channel.postMessage({ type: 'grid', clock, setup: first ? setup : undefined });
     else {
       if (remote && !first) remote.postMessage({ type: 'grid', clock });
@@ -179,7 +240,7 @@ async function playback({ plays, targets, count, session, background }) {
   document.documentElement.setAttribute('data-window-fullscreen', '');
   const rest = background ? targets[0] : Math.max(0, Math.min(...targets) - 4000);
   tick(rest, 0, true);
-  await delay(1400);
+  await delay(background && window.fixtureSkins?.[0]?.rendererFiles ? 3800 : 1400);
   const nodes = [...document.querySelectorAll('canvas')].filter((c) => c.width >= 700);
   if (nodes.length !== count) throw Error('Unexpected preview canvas count.');
   let frames;
@@ -197,38 +258,95 @@ async function playback({ plays, targets, count, session, background }) {
     document.addEventListener('visibilitychange', () => {
       hidden ||= document.hidden;
     });
+  async function play(target) {
+    if (session && count === 4) {
+      const clockReceived = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error('Missing linked grid clock.')), 5000);
+        channel.onmessage = ({ data }) => {
+          if (data.type !== 'grid' || !data.clock.rate) return;
+          anchor = data.clock;
+          clearTimeout(timer);
+          channel.onmessage = null;
+          resolve();
+        };
+      });
+      await window.gridReady();
+      await clockReceived;
+    } else {
+      if (session) await window.gridReady();
+      tick(target - 1600, 1);
+    }
+  }
+  // The uncapped loop creates its workers on play and retires them on pause.
+  // Warm once, then seek both live windows together for each timed sample.
+  if (unlimited) {
+    await play(targets[0]);
+    const deadline = performance.now() + 10000;
+    while (!(window.__replayFrames?.completed >= 4 && window.__replayFrames.displayed > 0)) {
+      if (performance.now() > deadline)
+        throw Error('Unlimited FPS did not start. Check the linked preview build.');
+      await delay(30);
+    }
+  }
+  let workers;
   for (let trial = 1; trial <= 3; trial++)
     for (const target of targets) {
-      if (session && count === 4) {
-        const clockReceived = new Promise((resolve, reject) => {
-          const timer = setTimeout(() => reject(Error('Missing linked grid clock.')), 5000);
-          channel.onmessage = ({ data }) => {
-            if (data.type !== 'grid' || !data.clock.rate) return;
-            clearTimeout(timer);
-            channel.onmessage = null;
-            resolve();
-          };
-        });
-        await window.gridReady();
-        await clockReceived;
-      } else {
-        if (session) await window.gridReady();
-        tick(target - 1600, 1);
-      }
+      await play(target);
       await delay(500);
+      const metrics = unlimited && window.__replayFrames;
+
+      const completed = [],
+        times = [],
+        ages = [],
+        callbacks = [];
+      let frameId;
+      const counters = {};
+      const previous = metrics?.oncomplete;
+      if (metrics) {
+        for (const name of ['completed', 'tiles', 'displayed', 'dropped'])
+          counters[name] = metrics[name];
+        metrics.oncomplete = (now, chartTime, tiles) => {
+          completed.push(now);
+          // The host anchors chart time to performance.timeOrigin. A larger
+          // queue can raise throughput at the expense of older samples.
+          ages.push(
+            now + performance.timeOrigin - anchor.at - (chartTime - anchor.time) / anchor.rate,
+          );
+          times.push(tiles === count ? chartTime : NaN);
+        };
+      }
+      const callback = () => {
+        callbacks.push(performance.now());
+        frameId = requestAnimationFrame(callback);
+      };
+      frameId = requestAnimationFrame(callback);
       frames = nodes.map(() => []);
       const start = performance.now();
       await delay(1940);
+      const end = performance.now();
+      cancelAnimationFrame(frameId);
+      if (metrics) {
+        metrics.oncomplete = previous;
+        for (const name of Object.keys(counters)) counters[name] = metrics[name] - counters[name];
+      }
       runs.push({
         trial,
         target,
         start,
-        end: performance.now(),
+        end,
+        callbacks,
+        ...(metrics ? { completed, times, ages, counters } : {}),
+        renderers: nodes.map((c) => c.dataset.renderer ?? 'unknown'),
         frames,
         sizes: nodes.map((c) => [c.width, c.height]),
       });
       frames = undefined;
-      if (!session || count === 1) tick(rest, 0);
+      if (unlimited) workers ??= await window.benchmarkWorkers();
+      // Both windows must close the timing interval before the clock owner
+      // pauses. Otherwise worker teardown can enter the grid's last sample.
+      if (session) await window.gridReady();
+      if ((!unlimited || (trial === 3 && target === targets.at(-1))) && (!session || count === 1))
+        tick(rest, 0);
       await delay(440);
     }
   // The verified reference can seek both windows for stills after every timing sample.
@@ -247,6 +365,7 @@ async function playback({ plays, targets, count, session, background }) {
   const info = gl?.getExtension('WEBGL_debug_renderer_info');
   return {
     runs,
+    workers,
     timeOrigin: performance.timeOrigin,
     sizes: nodes.map((c) => [c.width, c.height]),
     adapter: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unreported',
@@ -290,16 +409,42 @@ export async function viewerBrowser(environment) {
   return { browser, open };
 }
 
-export async function gridMetrics(environment, forceSynthetic, webview2 = false, reference) {
+export async function gridMetrics(
+  environment,
+  forceSynthetic,
+  webview2 = false,
+  reference,
+  unlimited = false,
+) {
+  environment.frameMode = unlimited ? 'unlimited' : 'refresh';
   environment.host = webview2 ? 'toolbox-linked-webview2' : 'standalone-chromium';
   const { plays, targets } = reference ?? workload(forceSynthetic);
   environment.fixture = createHash('sha256').update(JSON.stringify(plays)).digest('hex');
   environment.targets = targets;
   const samples = {},
     csv = ['tiles,target_ms,trial,tile,width,height,updates_per_s,p95_ms,worst_ms,gaps_over_33ms'];
+  const timing = ['raf-per-s', 'raf-p99-ms', 'raf-worst-ms'];
+  if (unlimited)
+    timing.push(
+      'completed-per-s',
+      'distinct-times-per-s',
+      'ms-per-completion',
+      'ms-per-distinct-time',
+      'age-p50-ms',
+      'age-p95-ms',
+      'complete-p95-ms',
+      'complete-p99-ms',
+      'complete-worst-ms',
+      'raf-during-worst-gap',
+      'displayed-per-s',
+      'dropped',
+      'over-360-budget',
+      'over-480-budget',
+    );
+  csv[0] += ',p99_ms,renderer,canvas_over_10_pct,' + timing.join(',');
   const viewports = [
     { width: reference ? 1150 : 1124, height: reference ? 733 : 632 },
-    { width: 1920, height: 1080 },
+    { width: 1920, height: 2 * (reference?.tileHeight ?? 540) },
   ];
   async function measure(page, index, session) {
     const count = index ? 4 : 1;
@@ -314,7 +459,8 @@ export async function gridMetrics(environment, forceSynthetic, webview2 = false,
         scale: Math.min(1, 1260 / viewport.width, 690 / viewport.height),
       });
     }
-    await page.addInitScript(() => {
+    await page.addInitScript((unlimited) => {
+      if (unlimited) localStorage.setItem('replay.unlimited', 'true');
       localStorage.setItem('replay.grid.inputs.dock', '"float"');
       const channel = new BroadcastChannel('osu-toolbox.preview.' + location.hash.slice(9));
       channel.onmessage = ({ data }) => {
@@ -323,25 +469,44 @@ export async function gridMetrics(environment, forceSynthetic, webview2 = false,
           channel.close();
         }
       };
-    });
+    }, unlimited);
     if (session) await page.reload();
     else await page.goto('http://localhost/#preview-1-11111111-1111-1111-1111-111111111111');
     await page.waitForFunction(() => window.previewReady);
     if (reference) await reference.setup(page, index);
-    const { runs, sizes, adapter, timeOrigin } = await page.evaluate(playback, {
+    if (unlimited) await page.exposeFunction('benchmarkWorkers', () => page.workers().length);
+    const {
+      runs,
+      sizes,
+      adapter,
+      timeOrigin,
+      workers: activeWorkers,
+    } = await page.evaluate(playback, {
       plays,
       background: reference?.background,
+      unlimited,
       targets,
       count,
       session,
     });
-    const workers = page.workers().length;
+    const workers = activeWorkers ?? page.workers().length;
     if (count === 4 && workers !== 4) throw Error('Grid did not retain four independent workers.');
     return { scene, count, sizes, workers, adapter, runs, timeOrigin };
   }
   function record({ scene, count, sizes, workers, adapter, runs }) {
     environment[scene] = { sizes, workers, adapter };
-    for (const { trial, target, start, end, frames } of runs) {
+    environment[scene].renderers = [...new Set(runs.flatMap((r) => r.renderers))].sort();
+    for (const run of runs) {
+      const { trial, target, start, end, frames, renderers } = run;
+      const raf = gridStats(run.callbacks, start, end);
+      const results = {
+        'raf-per-s': raf.rate,
+        'raf-p99-ms': raf.p99,
+        'raf-worst-ms': raf.worst,
+        ...(unlimited ? unlimitedStats(run, count) : {}),
+      };
+      for (const [name, value] of Object.entries(results))
+        (samples[scene + '-' + target + '-' + name] ??= []).push(value);
       const stats = frames.map((f, i) => {
         const row = gridStats(f, start, end);
         csv.push(
@@ -355,6 +520,10 @@ export async function gridMetrics(environment, forceSynthetic, webview2 = false,
             row.p95.toFixed(1),
             row.worst.toFixed(1),
             row.stalls,
+            row.p99.toFixed(2),
+            renderers[i],
+            row.over10Pct.toFixed(2),
+            ...timing.map((name) => results[name].toFixed(2)),
           ].join(','),
         );
         return row;
@@ -362,7 +531,9 @@ export async function gridMetrics(environment, forceSynthetic, webview2 = false,
       for (const [name, metric, reduce] of [
         ['updates-per-s', 'rate', Math.min],
         ['p95-ms', 'p95', Math.max],
+        ['p99-ms', 'p99', Math.max],
         ['worst-ms', 'worst', Math.max],
+        ['canvas-over-10-pct', 'over10Pct', Math.max],
         ['gaps-over-33ms', 'stalls', Math.max],
       ])
         (samples[scene + '-' + target + '-' + name] ??= []).push(
@@ -374,10 +545,13 @@ export async function gridMetrics(environment, forceSynthetic, webview2 = false,
   if (webview2) {
     executableSha256 = await linkedWebViews(
       environment,
-      async (pages, session) => {
+      async (windows, session) => {
+        const pages = reference?.solo ? windows.slice(0, 1) : windows;
+        if (reference?.solo) environment.host = 'toolbox-solo-webview2';
         // Both measured windows finish warming up before the owner sends each seek.
         let waiting;
         function ready() {
+          if (pages.length === 1) return;
           if (!waiting) {
             waiting = Promise.withResolvers();
             return waiting.promise;

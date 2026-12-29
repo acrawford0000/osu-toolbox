@@ -436,6 +436,21 @@ export class Player {
   private mediaId = 0;
   private raf = 0;
   private last = 0;
+  get frameAnchor() {
+    return this.last;
+  }
+  frameEpoch = $state(0);
+  private uncapped = $state(false);
+  get unlimited() {
+    return this.uncapped;
+  }
+  set unlimited(value: boolean) {
+    this.uncapped = value;
+    save(this.prefix + 'unlimited', value);
+  }
+  get supportsUnlimited() {
+    return this.manageSkins;
+  }
   private resume = false;
   private mediaHash = '';
   private bookmarkKey = '';
@@ -510,6 +525,7 @@ export class Player {
     }
     this.hidden = manageSkins || stored<boolean>(this.prefix + 'hidden', false) === true;
     this.flashlight = manageSkins || stored<boolean>(this.prefix + 'flashlight', false) === true;
+    this.uncapped = manageSkins && stored<boolean>(this.prefix + 'unlimited', false) === true;
     this.graphics = accelerationChoice(stored<string>(this.prefix + 'acceleration', 'auto'));
     this.cursorTrails = stored<boolean>(this.prefix + 'trails', true) !== false;
     const cursor = stored(this.prefix + 'cursorSize', 1);
@@ -1057,6 +1073,7 @@ export class Player {
   }
   seek(t: number) {
     if (!Number.isFinite(t)) return;
+    this.frameEpoch++;
     this.marker = -1;
     this.time = Math.max(0, Math.min(this.end, t));
     this.last = performance.now();

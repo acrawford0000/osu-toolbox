@@ -69,10 +69,15 @@ fn distance_squared(pixel: vec2f, segment: vec4f) -> f32 {
     return dot(diff, diff);
 }
 
+fn tile_span(input: Quad) -> vec2u {
+    return vec2u(input.shape.yz);
+}
+
 fn slider(input: Quad) -> vec4f {
     let r = input.shape.x;
-    let first = u32(input.shape.y);
-    let end = first + u32(input.shape.z);
+    let span = tile_span(input);
+    let first = span.x;
+    let end = first + span.y;
     var nearest = (r + 0.5) * (r + 0.5);
     // Issue independent reads and projections together before reducing.
     // The scalar tail stays inside this tile's span, even for one segment.

@@ -1,4 +1,4 @@
-import { prepareShared } from './shared-renderer';
+import { prepareShared, submittedField } from './shared-renderer';
 import { paint } from './paint';
 import { replayAcceleration, setReplayAcceleration, sharedPreference } from './gpu';
 import { installWorkerFlag } from './flags';
@@ -8,7 +8,14 @@ import type { PaintView, Skin } from './model';
 let game: Pick<PaintView, 'map' | 'replay' | 'skin'>;
 const buffer = new OffscreenCanvas(1, 1);
 const ctx = buffer.getContext('2d')!;
-self.onmessage = async ({ data }: MessageEvent<TileMessage>) => {
+// Serialize access to the shared canvas, including async renderer recovery.
+// A detached bitmap may wait for its GPU fence while the next field draws.
+let drawing = Promise.resolve();
+let replies = Promise.resolve();
+self.onmessage = ({ data }: MessageEvent<TileMessage>) => {
+  drawing = drawing.then(() => draw(data)).catch(() => self.postMessage({ failed: true }));
+};
+async function draw(data: TileMessage) {
   if (data.type === 'load') {
     const { skin, replay, map, flag, badge } = data;
     // The shared sprite routines read intrinsic image dimensions, never DOM
@@ -44,8 +51,32 @@ self.onmessage = async ({ data }: MessageEvent<TileMessage>) => {
       paint(context, view);
     }
   }
+  // A bitmap transfer alone can defer rendering. Fence WebGPU asynchronously.
+  // The compatibility path uses a blocking read on this worker only.
+  const fence =
+    data.confirm && replayAcceleration().renderer === 'WebGPU' && submittedField(buffer);
+  if (data.confirm && !fence) ctx.getImageData(0, 0, 1, 1);
   const bitmap = buffer.transferToImageBitmap();
-  self.postMessage({ bitmap, stats: replayAcceleration() } satisfies TileResult, {
-    transfer: [bitmap],
-  });
-};
+  const stats = replayAcceleration();
+  // Install the rejection handler immediately, even when an older fence
+  // is pending. Never let a fallback bitmap overtake a WebGPU sample.
+  const completed =
+    fence &&
+    fence.then(
+      () => true,
+      () => false,
+    );
+  replies = replies
+    .then(async () => {
+      if (completed && !(await completed)) {
+        bitmap.close();
+        self.postMessage({ failed: true });
+        return;
+      }
+      self.postMessage({ bitmap, stats } satisfies TileResult, { transfer: [bitmap] });
+    })
+    .catch(() => {
+      bitmap.close();
+      self.postMessage({ failed: true });
+    });
+}

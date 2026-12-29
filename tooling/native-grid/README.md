@@ -70,13 +70,53 @@ only serves the static test entry point and bindings on ephemeral loopback.
 With GRID_MANIFEST set, set GRID_TIMESTAMPS=1 and run web/check.mjs without
 --software. This requires the optional WebGPU timestamp-query feature. Only
 the isolated test page intercepts device creation and pass descriptors. The
-scalar reference skips the eight-segment loop and uses the same scalar tail
-for all segments. The order is scalar, batched, batched, scalar. Each trial
-warms 32 draws, then samples 480 chart times from 236000 to 240263.1 ms.
-The sum covers five playfield render passes across five devices, excluding
-final composites and presentation. Wait for submitted work every 32 draws,
-then resolve and read query buffers at the end. This measures GPU cost,
-not wall-clock latency. Browser timestamps may be quantized.
+scalar reference skips the eight-segment loop on cache misses. Both variants
+use the same cache policy. The order is scalar, batched, batched, scalar. Each
+trial warms 32 draws, then samples 480 chart times from 236000 to 240263.1 ms.
+Each sample sums all compute and render pass intervals across five devices.
+The pass counts include warmup. Wait for submitted work every 32 draws, then
+resolve and read query buffers at the end. Browser timestamps can be quantized.
+This excludes host work, upload scheduling, queue waits and presentation.
+To compare an older build including its composite passes, point GRID_WASM_DIR
+at its generated bindings and run this same harness on both builds.
+
+## Mayday playback and frame pacing
+
+From the repository root, build the current Toolbox and the release
+`replay-probe` decoder. Use the private, hash-checked manifests and fresh output
+directories outside Git. The second command requires a viewer build that
+implements Unlimited playback in both linked windows.
+
+```powershell
+node tooling/slint-reference-grid.mjs --current $manifest $media ../mayday-refresh
+node tooling/slint-reference-grid.mjs --current $manifest $media ../mayday-unlimited --unlimited
+```
+
+The current build loads the WASM skin assets. The original reference directory
+argument still selects only the pinned release. Check the executable digest,
+actual renderer per tile, 1122 × 631 main and four 960 × 540 grid surfaces.
+Use `--solo` on a `--current` run to activate only the main playback window.
+The second preview stays idle. In Unlimited mode, `age-p50-ms` and
+`age-p95-ms` measure from the sampled replay clock to the completion callback.
+These include queue and worker delay and exclude display wait.
+Compare `distinct-times-per-s` with completions to detect multiple draws
+at the same clock timestamp. The millisecond columns divide the full
+measurement window by the completion count or distinct timestamp count.
+Check these alongside p99 gaps, age and canvas pacing. A low mean interval
+can coexist with older queued frames and occasional long stalls.
+`raf-during-worst-gap` counts animation callbacks strictly inside the first
+longest completion gap of each trial, including gaps at the window edges.
+It tells you whether callbacks continued while completions stalled.
+The canvas p99 includes clipped gaps at the start and end of a measurement.
+`canvas-over-10-pct` uses only intervals between consecutive canvas updates.
+Both canvas metrics report the worst tile for each trial before taking the
+median across trials. The CSV includes each tile separately.
+Append `--tile-height=455` to either `--current` command for a 1920 × 910
+grid with four 960 × 455 surfaces. Both windows play together without audio. Three trials cover each of 212000,
+226959, 230662 and 239950 ms. The raw file includes browser callback times,
+canvas updates and, for Unlimited, the completion and chart times. See the
+[metric definitions](../../docs/development-tools.md#measure).
+Capture and paused seeks run after the timing windows.
 
 ## Desktop Toolbox and Replay Viewer builds
 

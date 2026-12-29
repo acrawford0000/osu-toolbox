@@ -117,6 +117,16 @@ The Vulkan probe renders one recording on a shared chart clock into four or eigh
 
 The Slint host and experimental Tauri native and WASM probes use checkout-relative paths. Compare the renderer tree and local edits before attributing a fix to both hosts. Require the same source revision, clean renderer diff, tested backend and matching inputs for cross-host timing. A shared Cargo target only reuses build artifacts. The released Tauri WebGL2 and Canvas code has a separate implementation.
 
+## Tauri Unlimited FPS
+
+The opt-in worker loop samples independent playfields against the transport.
+Bound WebGPU work to three frames for one field or one set for multiple
+fields. Keep only the latest completed set for the rAF presenter. Reject stale seek, pause and resize results. The overlay distinguishes
+worker completion, display callbacks and aggregate draws. Check both hosts
+with the Unlimited FPS and four-mode grid scenarios, then run Mayday in
+WebView2 using matched backing sizes, recordings, skins and WASM bindings.
+The WebGPU fence covers playfield work. HUD scanout is outside this metric.
+
 ## Shared renderer integration
 
 Keep the native two-window Vulkan experiment separate from the default Tauri WebView
@@ -124,3 +134,64 @@ build. The latter draws the Rust playfield through WASM on the viewer canvas
 and linked workers. See [build and verification](../../tooling/native-grid/README.md).
 Continue to compare composed frames, check memory at eight tiles
 and confirm modded replay behavior, loss recovery and resize costs on each host.
+
+### Tauri WebGPU frame pacing
+
+The WASM player now draws into the acquired surface. WebGPU caches the closest
+slider segment per pixel and WebGL 2 uses the original segment loop. Compare
+both with the [Mayday probes](../../tooling/native-grid/README.md#mayday-playback-and-frame-pacing).
+At 2a82e37 plus the renderer edits, two local RTX 3070 trials on WebView2
+159 reduced mean GPU pass time for five views from 1.26 to 0.56 ms. The probe
+includes compute and composite work and excludes presentation, HUD and audio.
+At 960 × 455, refresh-synced throughput varied between runs. A matched-clock
+comparison measured 141.9 vs 142.3 updates/s per tile, with identical paused
+captures at all four positions. Earlier runs were slower after the change.
+In a 960 × 540 Unlimited experiment, overlapping WebGPU samples improved
+main completions from 187 to 341/s and synchronized sets from 134 to 153/s.
+Median age of a completed set rose from 7.1 to 13.1 ms with two sets in flight.
+The shorter grid also lost throughput, so keep one set in flight. The final
+worker transfers each WebGPU field before HUD composition to avoid Chromium’s
+canvas-source snapshot. In the 540-pixel run this configuration completed
+581 main frames/s and 156 sets/s with 6.4 ms median set age. Use `--solo`
+to isolate the main playfield. Solo reached 1410 completions/s and 1331 distinct
+chart times/s, with p99 gaps of 3.7 ms and a 19.4 ms outlier. The 455-pixel
+grid still had a 40.7 ms stall. A completion is distinct from a visible canvas
+update or physical scanout.
+
+### Unlimited interval comparison
+
+Two alternating Mayday comparisons on WebView2 kept the three-draw solo
+pipeline and one synchronized grid set. Suppressing equal timestamps in
+flight reduced distinct solo samples from 1142 to 775/s and from 1306 to
+1210/s. Both 960 × 455 grid comparisons also favored the control for
+throughput. Removed the guard. All 24 paired paused captures and 80 live
+bitmap checks matched. The benchmark reports milliseconds per completion
+and distinct timestamp plus animation callbacks inside the longest gap.
+During the control's worst 69 ms grid gap eight callbacks ran. Trace worker
+dispatch, transfer and queue acknowledgement together before changing the
+synchronization boundary.
+
+### Linked worker and presentation probe
+
+Keep the four parallel workers. A benchmark-only single-worker probe reused
+one device with four submissions and one combined bitmap. Across alternating
+Mayday trials, median paired distinct grid throughput changed by −6.9% at
+455 and −12.4% at 540. Main throughput improved while grid sample age and
+long canvas gaps regressed. No shared Rust changes in this experiment.
+At 455 the slowest tile in 899 late sets spent a median 10.4 ms between
+bitmap creation and queue acknowledgement. This is wall time including
+scheduling. PresentMon identified both swap chains using separate pulses,
+but reported zero PresentId values. Match timelines by window and time only.
+Keep present traces separate from timed trials. The grid benchmark also
+reports canvas p99 and the fraction of complete intervals over 10 ms.
+
+### Linked main queue contention
+
+Temporarily suspending main rendering while keeping the window and clock
+active raised diagnostic grid throughput from 129 to 243 sets/s at 455 and
+144 to 258 at 540. Do not ship suppression. With both windows drawing, a
+two-frame main queue improved grid throughput in 30 of 32 matched trials
+but reduced main throughput in 27 and increased main completion p99 in all
+four pooled comparisons. Display-paced refill lost main canvas updates.
+Keep three outstanding solo/main frames and one parallel grid set. Both
+the experiment and its scheduling hook were removed. No shared Rust edits.
