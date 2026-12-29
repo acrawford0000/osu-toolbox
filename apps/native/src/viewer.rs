@@ -48,6 +48,23 @@ struct Details {
     sound_plan: crate::replay_native::SoundPlan,
 }
 impl Details {
+    fn install(
+        &mut self,
+        renderer: &mut ReplayRenderer,
+        slot: usize,
+        replay: Option<&osu_replay::Replay>,
+    ) {
+        let Some(recording) = replay else {
+            renderer.set_recorded_input(slot, &[], false, None);
+            return;
+        };
+        renderer.set_replay_input(slot, recording, Some(&self.live));
+        if let Some(hud) = renderer.mode_hud(slot) {
+            self.live = hud;
+            self.mode_hud = true;
+        }
+    }
+
     // The decoder validates the sample order and range. Never show future HP.
     fn health_at(&self, time: f64) -> Option<f32> {
         if let Some(hp) = self.live.health(time) {
@@ -361,6 +378,14 @@ fn load_scorebar(out: &mut PlayReadout, skin: &skin::Skin) {
             sprite.height,
         ))
     };
+    if out.catcher
+        && let Some(key) = skin.image("inputoverlay-key")
+    {
+        out.key_art = image(key);
+        let density = f32::from(key.density.max(1));
+        out.key_w = key.width as f32 / density;
+        out.key_h = key.height as f32 / density;
+    }
     let Some(bg) = skin.images.get("scorebar-bg") else {
         return;
     };
@@ -483,25 +508,22 @@ impl Session {
             {
                 return Err("Choose NM recordings matching the exact beatmap revision.");
             }
-            Ok((Details::new(&mut r, &self.renderer), r.frames))
+            Ok((Details::new(&mut r, &self.renderer), r))
         };
-        let mut players = Default::default();
-        let mut inputs: [Frames; 4] = Default::default();
-        let labels: &mut [Details; 4] = &mut players;
+        // Validate all four sources before replacing any active recording.
+        let mut players: [Details; 4] = Default::default();
+        let mut recordings: [Option<osu_replay::Replay>; 4] = Default::default();
         for (index, path) in paths.into_iter().enumerate() {
             if let Some(path) = path {
-                (labels[index], inputs[index]) = read(path)?;
+                let (player, replay) = read(path)?;
+                players[index] = player;
+                recordings[index] = Some(replay);
             }
         }
-        for (slot, (input, player)) in inputs.iter().zip(&mut players).enumerate() {
-            self.renderer
-                .set_recorded_input(slot, input, player.lazer, Some(&player.live));
-            if let Some(hud) = self.renderer.mode_hud(slot) {
-                player.live = hud;
-                player.mode_hud = true;
-            }
+        for (slot, (recording, player)) in recordings.iter().zip(&mut players).enumerate() {
+            player.install(&mut self.renderer, slot, recording.as_ref());
         }
-        let [first, b, c, d] = inputs;
+        let [first, b, c, d] = recordings.map(|r| r.map(|v| v.frames).unwrap_or_default());
         self.frames = first;
         self.art.players = players;
         self.others = Some([b, c, d]);
@@ -678,16 +700,7 @@ fn open_recording(
         Details::default(),
     ];
     for (slot, player) in s.art.players.iter_mut().enumerate() {
-        s.renderer.set_recorded_input(
-            slot,
-            if slot == 0 { &r.frames } else { &[] },
-            player.lazer,
-            Some(&player.live),
-        );
-        if let Some(hud) = s.renderer.mode_hud(slot) {
-            player.live = hud;
-            player.mode_hud = true;
-        }
+        player.install(&mut s.renderer, slot, (slot == 0).then_some(&r));
     }
     s.frames = r.frames;
     s.others = None;
@@ -1577,7 +1590,7 @@ pub(crate) fn connect(
                             };
                             accuracy_fonts = std::array::from_fn(|i| font(i, false));
                             combo_fonts = std::array::from_fn(|i| {
-                                if session.renderer.mode() == 3 {
+                                if matches!(session.renderer.mode(), 2 | 3) {
                                     None
                                 } else {
                                     font(i, true)
@@ -1593,6 +1606,7 @@ pub(crate) fn connect(
                                 let mut readout = PlayReadout {
                                     mania: session.renderer.mode() == 3,
                                     taiko: session.renderer.mode() == 1,
+                                    catcher: session.renderer.mode() == 2,
                                     player: if session.input(i + 1).is_empty() {
                                         "Auto".into()
                                     } else if player.label.trim().is_empty() {
@@ -1989,7 +2003,19 @@ pub(crate) fn connect(
                             .iter()
                             .map(|c| slint::SharedString::from(c.to_string()))
                             .collect::<Vec<_>>();
+                        let (catch_results, catch_pressed) = if base.catcher {
+                            (
+                                slint::ModelRc::new(slint::VecModel::from(
+                                    player.live.catch_grades(t).collect::<Vec<_>>(),
+                                )),
+                                slint::ModelRc::from(&f.active[..3]),
+                            )
+                        } else {
+                            Default::default()
+                        };
                         PlayReadout {
+                            catch_results,
+                            catch_pressed,
                             score_digits: if player.mode_hud {
                                 Default::default()
                             } else {

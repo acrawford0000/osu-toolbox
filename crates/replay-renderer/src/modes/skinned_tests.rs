@@ -595,3 +595,97 @@ fn modern_mania_and_taiko_use_different_grade_weights() {
         "50.00%"
     );
 }
+
+#[test]
+fn lazer_mania_uses_subframe_offsets_only_for_grading() {
+    let mut map = chart(3, "64,192,1000,128,0,2000:0:0:0:0:");
+    map.od = 7.;
+    let mut view = crate::ReplayRenderer::new(map).expect("chart");
+    // At OD7 a Great release ends at 1.5 * 43.5 ms.
+    let frames = [(0., 0., 0., 0), (1000., 1., 0., 0), (2065., 0., 0., 0)];
+    view.set_timed_input(0, &frames, true, None, &[0, 0, 400], false);
+    view.set_timed_input(1, &frames, true, None, &[0, 0, 500], false);
+    view.set_timed_input(2, &frames, true, None, &[0, 400], false);
+    let hud = view.mode_hud(0).expect("judgements");
+    assert_eq!(hud.frame(2064.).accuracy, "100.00%");
+    assert_eq!(hud.frame(2065.).accuracy, "82.79%");
+    assert_eq!(hud.frame(2065.).combo, "2×");
+    for slot in 1..=2 {
+        assert_eq!(
+            view.mode_hud(slot).expect("raw").frame(2065.).accuracy,
+            "99.18%"
+        );
+    }
+    assert_eq!(hud.frame(1000.).combo, "1×");
+}
+
+#[test]
+fn catch_prefix_rewinds_with_plate_contacts_and_input_directions() {
+    let mut map = chart(2, "100,192,1000,1,0\n480,192,1100,1,0\n80,192,1300,1,0");
+    map.cs = 5.;
+    let mut view = crate::ReplayRenderer::new(map).expect("chart");
+    assert!(view.modes.drops[0].dash);
+    assert_ne!(view.modes.drops[0].angle, 0.);
+    let frames = [
+        (900., 50., 0., 0),
+        (1000., 100., 0., 1),
+        (1100., 100., 0., 1),
+        (1300., 80., 0., 0),
+    ];
+    view.set_recorded_input(0, &frames, true, None);
+    let hud = view.mode_hud(0).expect("catch");
+    assert_eq!(hud.frame(1300.).accuracy, "66.67%");
+    assert_eq!(hud.frame(1300.).combo, "1×");
+    assert_eq!(
+        hud.catch_grades(1300.).collect::<Vec<_>>(),
+        [true, false, true]
+    );
+    assert_eq!(hud.frame(1100.).keys, [1, 1, 1, 0]);
+    assert_eq!(hud.frame(1100.).active, [true, true, false, false]);
+    assert_eq!(hud.frame(1100.).accuracy, "50.00%");
+    assert_eq!(hud.frame(1000.).combo, "1×");
+    assert_eq!(hud.frame(900.).keys, [0, 0, 1, 0]);
+    view.set_recorded_input(0, &[], false, None);
+    assert!(view.mode_hud(0).is_none());
+}
+
+#[test]
+fn catch_motion_estimate_can_move_contact_across_the_plate_edge() {
+    let mut map = chart(2, "100,192,1000,1,0");
+    map.cs = 5.;
+    let mut view = crate::ReplayRenderer::new(map).expect("chart");
+    let frames = [(999., 140., 0., 0), (1001., 144., 0., 0)];
+    view.set_timed_input(0, &frames, true, None, &[0, 0], false);
+    view.set_timed_input(1, &frames, true, None, &[-400, -400], false);
+    assert_eq!(
+        view.mode_hud(0).expect("raw").frame(1000.).accuracy,
+        "0.00%"
+    );
+    assert_eq!(
+        view.mode_hud(1).expect("adjusted").frame(1000.).accuracy,
+        "0.00%"
+    );
+    view.set_timed_input(2, &frames, true, None, &[400, 400], false);
+    assert_eq!(
+        view.mode_hud(2).expect("adjusted").frame(1000.).accuracy,
+        "100.00%"
+    );
+}
+
+#[test]
+fn historical_lazer_fractional_window_keeps_43ms_boundary() {
+    let mut map = chart(3, "64,192,1000,1,0");
+    map.od = 7.;
+    let mut view = crate::ReplayRenderer::new(map).expect("chart");
+    let frames = [(0., 0., 0., 0), (1043., 1., 0., 0)];
+    view.set_timed_input(0, &frames, true, None, &[0, 400], true);
+    view.set_timed_input(1, &frames, true, None, &[0, 400], false);
+    assert_eq!(
+        view.mode_hud(0).expect("old").frame(1043.).accuracy,
+        "65.57%"
+    );
+    assert_eq!(
+        view.mode_hud(1).expect("new").frame(1043.).accuracy,
+        "98.36%"
+    );
+}

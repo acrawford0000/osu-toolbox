@@ -294,3 +294,26 @@ image on supported surfaces. Check actual present modes in the CSV.
 acquisition, setup, painting, flush and presentation. Use it only for
 diagnostics. The producer excludes player cards, backdrop, controls and
 F9. Verify them with a separate `-SnapshotPerformance` run.
+
+### Check the actual native counters against Canvas
+
+Build the two offline checkers inside the checkout. Use an existing
+mode fixture manifest outside the checkout. Include 7K and catch as
+well as 4K and taiko. These checks use matching NM chart revisions.
+
+```powershell
+cargo build --locked -p score-engine --example replay_check
+cargo build --locked -p toolbox-slint --example hud_check
+node tooling/native-grid/check-mode-hud.mjs $manifest
+```
+
+The checker reads the production Canvas judgement prefixes just before
+and at event boundaries. It checks up to 8,002 timestamps in reverse
+order for each recording, including the manifest timestamp. It compares
+displayed accuracy and combo. For catch it also samples input transitions,
+counts and the last 28 judgements. It checks the data used by the HUD.
+Use screenshots to verify skin layouts and the text actually displayed. Expected values travel through a
+bounded pipe. Results identify mismatches by sample index. Add
+`-CheckHud` to `tooling/slint-mode-skins.ps1` to run the checker before
+capturing real windows. Keep the same-clock visual checks for placement,
+sprites, animation and fading.

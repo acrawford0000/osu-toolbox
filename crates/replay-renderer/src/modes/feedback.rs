@@ -7,6 +7,8 @@ use crate::{Judgement, ReplayRenderer, ViewerTiming, live_hud::LiveHud};
 #[derive(Default)]
 pub(super) struct Track {
     pub(super) mode_hud: Option<LiveHud>,
+    pub(super) contacts: Vec<bool>,
+    pub(super) lazer: bool,
     pub(super) standard: Option<LiveHud>,
     pub(super) timings: Vec<ViewerTiming>,
     pub(super) grades: Vec<(f64, usize, u8)>,
@@ -22,11 +24,60 @@ impl ReplayRenderer {
         lazer: bool,
         hud: Option<&LiveHud>,
     ) {
+        self.set_timed_input(slot, frames, lazer, hud, &[], false);
+    }
+
+    /// As for [Self::set_recorded_input], with the decoder's optional per-frame
+    /// estimates in microseconds. Keep the exported clock for playback and UR.
+    pub fn set_replay_input(
+        &mut self,
+        slot: usize,
+        replay: &osu_replay::Replay,
+        hud: Option<&LiveHud>,
+    ) {
+        let offsets = if replay.mode == 2 {
+            &replay.catch_offsets
+        } else {
+            &replay.input_offsets
+        };
+        if self.map.mode != replay.mode || replay.mods != 0 || replay.rate != 1. {
+            self.set_recorded_input(slot, &[], false, None);
+            return;
+        }
+        self.set_timed_input(
+            slot,
+            &replay.frames,
+            replay.version >= crate::judgments::LAZER,
+            hud,
+            offsets.as_deref().unwrap_or_default(),
+            crate::judgments::fractional_windows(replay),
+        );
+    }
+
+    pub(super) fn set_timed_input(
+        &mut self,
+        slot: usize,
+        frames: &[Frame],
+        lazer: bool,
+        hud: Option<&LiveHud>,
+        offsets: &[i16],
+        fractional: bool,
+    ) {
         let Some(track) = self.modes.recordings.get_mut(slot) else {
             return;
         };
         *track = Track::default();
-        if frames.is_empty() || frames.len() > 500_000 || !matches!(self.map.mode, 0 | 1 | 3) {
+        if frames.is_empty() || frames.len() > 500_000 || self.map.mode > 3 {
+            return;
+        }
+        let offsets = if lazer && offsets.len() == frames.len() {
+            offsets
+        } else {
+            &[]
+        };
+        track.lazer = lazer;
+        if self.map.mode == 2 {
+            track.catch_input(&self.map, &self.modes.drops, frames, offsets);
             return;
         }
         if self.map.mode == 0 {
@@ -37,14 +88,14 @@ impl ReplayRenderer {
             .timings
             .resize(self.map.objects.len(), ViewerTiming::default());
         if self.map.mode == 1 {
-            track.taiko(&self.map, frames, lazer)
+            track.taiko(&self.map, frames, lazer, offsets, fractional)
         } else {
-            track.mania(&self.map, frames, lazer)
+            track.mania(&self.map, frames, lazer, offsets, fractional)
         }
         track.grades.sort_by(|a, b| a.0.total_cmp(&b.0));
     }
 
-    /// Share the same taiko and mania events that drive stage grades and combo artwork.
+    /// Share the recorded non-standard judgements with the visible counters.
     pub fn mode_hud(&self, slot: usize) -> Option<LiveHud> {
         self.modes.recordings.get(slot)?.mode_hud.clone()
     }
@@ -55,23 +106,36 @@ impl ReplayRenderer {
     }
 }
 
+fn offset_at(offsets: &[i16], index: usize) -> f64 {
+    offsets
+        .get(index)
+        .filter(|v| v.unsigned_abs() < 500)
+        .map_or(0., |&us| f64::from(us) / 1000.)
+}
+
 impl Track {
-    fn taiko(&mut self, map: &Beatmap, frames: &[Frame], lazer: bool) {
+    fn taiko(
+        &mut self,
+        map: &Beatmap,
+        frames: &[Frame],
+        lazer: bool,
+        offsets: &[i16],
+        fractional: bool,
+    ) {
         let od = map.od.clamp(0., 10.);
-        let great = (50. - 3. * od).floor() - 0.5;
-        let ok = (if od <= 5. {
+        let window = |v: f64| if fractional { v } else { v.floor() - 0.5 };
+        let great = window(50. - 3. * od);
+        let ok = window(if od <= 5. {
             120. - 8. * od
         } else {
             110. - 6. * od
-        })
-        .floor()
-            - 0.5;
-        let outer = (if od <= 5. {
+        });
+        let miss = if od <= 5. {
             135. - 8. * od
         } else {
             120. - 5. * od
-        })
-        .floor();
+        };
+        let outer = if lazer { window(miss) } else { miss.floor() };
         let mut previous = 0;
         let mut edges = frames
             .iter()
@@ -98,7 +162,7 @@ impl Track {
                 if let Some(&(t, pressed, index)) = edges.first().filter(|e| e.0 <= o.time + ok) {
                     let correct = if o.sound & 10 != 0 { 10 } else { 5 };
                     let hand = pressed & correct;
-                    let error = (t - o.time).abs();
+                    let error = (t - o.time + offset_at(offsets, index)).abs();
                     let grade = if hand == 0 || error > ok {
                         0
                     } else if error <= great {
@@ -166,13 +230,20 @@ impl Track {
                 map.objects.first().map_or(0., |o| o.time),
                 true,
                 lazer,
-                [0., great - 0.5, 0., ok - 0.5, ok - 0.5],
+                [0., great, 0., ok, ok],
                 &events,
             ));
         }
     }
 
-    fn mania(&mut self, map: &Beatmap, frames: &[Frame], lazer: bool) {
+    fn mania(
+        &mut self,
+        map: &Beatmap,
+        frames: &[Frame],
+        lazer: bool,
+        offsets: &[i16],
+        fractional: bool,
+    ) {
         let mut events = Vec::new();
         let mut body_work = 0usize;
         const LIMIT: usize = crate::judgments::MAX_EVENTS;
@@ -187,25 +258,28 @@ impl Track {
         let columns = (map.cs.round_ties_even() as usize).clamp(1, 18);
         let od = map.od.clamp(0., 10.);
         let perfect = if lazer {
-            (19.4 + (od - 5.) / 5. * if od <= 5. { -3. } else { -5.5 }).floor()
+            19.4 + (od - 5.) / 5. * if od <= 5. { -3. } else { 13.9 - 19.4 }
         } else {
             16.
         };
-        let windows = [
+        let window = |v: f64| if fractional { v } else { v.floor() + 0.5 };
+        let limits = [
             perfect,
-            (64. - 3. * od).floor(),
-            (97. - 3. * od).floor(),
-            (127. - 3. * od).floor(),
-            (151. - 3. * od).floor(),
-        ];
+            64. - 3. * od,
+            97. - 3. * od,
+            127. - 3. * od,
+            151. - 3. * od,
+        ]
+        .map(window);
+        let windows = limits.map(f64::floor);
         let grade = |error: f64| {
-            windows
+            limits
                 .iter()
                 .zip([5, 3, 4, 2, 1])
-                .find(|(w, _)| error.abs() <= **w + 0.5)
+                .find(|(w, _)| error.abs() <= **w)
                 .map_or(0, |v| v.1)
         };
-        let bound = (188. - 3. * od).floor() + 0.5;
+        let bound = window(188. - 3. * od);
         let Some(last) = frames.last().map(|f| f.0) else {
             return;
         };
@@ -231,6 +305,7 @@ impl Track {
                 }
             }
             let edge = |i: usize| edges.get(i).map_or(f64::INFINITY, |&f| frames[f].0);
+            let offset = |i: usize| edges.get(i).map_or(0., |&n| offset_at(offsets, n));
             let order = |i: usize| {
                 if lazer {
                     edges.get(i).map_or(usize::MAX, |f| {
@@ -252,7 +327,7 @@ impl Track {
                     key += 2;
                 }
                 let down = edge(key);
-                let deadline = o.time + if lazer { windows[4] + 0.5 } else { windows[3] };
+                let deadline = o.time + if lazer { limits[4] } else { windows[3] };
                 if deadline < frames[0].0 {
                     continue;
                 }
@@ -271,7 +346,11 @@ impl Track {
                 if at > last {
                     continue;
                 }
-                let result = if accepted { grade(at - o.time) } else { 0 };
+                let result = if accepted {
+                    grade(at - o.time + offset(key))
+                } else {
+                    0
+                };
                 self.timings[index].head = Some(Judgement {
                     time: at,
                     hit: result > 0,
@@ -302,12 +381,7 @@ impl Track {
                     }
                     continue;
                 }
-                let expiry = o.end
-                    + if lazer {
-                        1.5 * (windows[4] + 0.5)
-                    } else {
-                        windows[3]
-                    };
+                let expiry = o.end + if lazer { 1.5 * limits[4] } else { windows[3] };
                 let tail_start = o.end - windows[4];
                 let head_close = o.time + windows[4];
                 let mut tail = expiry;
@@ -316,7 +390,7 @@ impl Track {
                 let mut release_error = None;
                 let mut release_order = usize::MAX;
                 let mut close = if lazer {
-                    next.min(o.end + windows[4] + 0.5)
+                    next.min(o.end + limits[4])
                 } else {
                     expiry
                 };
@@ -333,16 +407,16 @@ impl Track {
                     let press = edge(key);
                     // A lazer regrip in the next note's window belongs to
                     // that head. Preserve its edge when it also ends a hold.
-                    if lazer
+                    let shared = lazer
                         && (!accepted || key != first_press)
                         && o.end < next
-                        && press >= next - bound
-                        && grade(press - next) > 0
-                    {
+                        && press >= next - bound;
+                    if shared && grade(press - next + offset(key)) > 0 {
                         tail = press;
                         break;
                     }
-                    let up = edge(key + 1);
+                    let up_edge = key + 1;
+                    let up = edge(up_edge);
                     // Stable awards an ungraded tick on the first recorded
                     // update at each 100 ms threshold. Regrips restart it.
                     if !lazer && body_work < 4_000_000 {
@@ -365,11 +439,13 @@ impl Track {
                                     combo: 1,
                                     error: None,
                                 });
-                                tick = time + 100.;
+                                tick += 100.;
                             }
                         }
                     }
-                    key += 2;
+                    if !shared {
+                        key += 2;
+                    }
                     // An uninterrupted stable hold closes on an actual recorded
                     // update through the 50 window, even if no up edge exists.
                     let release = if up >= expiry && !lazer {
@@ -384,12 +460,15 @@ impl Track {
                             push(ModeEvent {
                                 time: release,
                                 object: index,
-                                order: order(key - 1),
+                                order: order(up_edge),
                                 grade: 0,
                                 counts: false,
                                 combo: -1,
                                 error: None,
                             });
+                        }
+                        if shared {
+                            break;
                         }
                         dropped = true;
                         if !lazer
@@ -406,10 +485,10 @@ impl Track {
                         tail = release;
                         if up < expiry {
                             release_error = Some(delta);
-                            release_order = order(key - 1);
+                            release_order = order(up_edge);
                         }
                         if lazer {
-                            value = grade(delta / 1.5);
+                            value = grade((delta + offset(up_edge)) / 1.5);
                             if value > 0 && (dropped || result == 0) {
                                 value = 1;
                             }
@@ -420,7 +499,7 @@ impl Track {
                                 (press - o.time).abs()
                             };
                             value = [
-                                (5, perfect * 1.2),
+                                (5, windows[0] * 1.2),
                                 (3, windows[1] * 1.1),
                                 (4, windows[2]),
                                 (2, windows[3]),
@@ -475,7 +554,7 @@ impl Track {
                 map.objects.first().map_or(0., |o| o.time),
                 false,
                 lazer,
-                windows,
+                limits,
                 &events,
             ));
         }

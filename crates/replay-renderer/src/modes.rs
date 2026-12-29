@@ -53,6 +53,7 @@ pub(super) struct ModeArt {
     combo_digits: [Option<Image>; 10],
     combo_overlap: f32,
     colors: Arc<[Tint]>,
+    hyper_dash: Option<Tint>,
 }
 
 impl ModeArt {
@@ -117,6 +118,7 @@ impl ModeArt {
             combo_overlap: skin.combo_overlap,
             clips: Arc::new(clips),
             colors: Arc::from(skin.colors.as_slice()),
+            hyper_dash: skin.hyper_dash,
             ..Self::default()
         };
         let mut stages = BTreeMap::new();
@@ -931,30 +933,54 @@ impl Modes {
         }
         let scale = (s.w / 640.).min(s.h / 480.);
         let line = s.h * 0.86;
-        let r = (54.4 - 4.48 * s.map.cs.clamp(0., 10.) as f32) * 1.00041;
+        let r = (54.4 - 4.48 * s.map.cs.clamp(0., 10.)) as f32;
         let half = 106.75 * r / 64.;
         let centre = s.w * 0.5;
         let x = |v: f64| centre + (v.clamp(0., 512.) as f32 - 256.) * scale;
         let ar = s.map.ar.clamp(0., 10.);
         let preempt = 1200. + (5. - ar) * if ar > 5. { 150. } else { 120. };
         let first = self.drops.partition_point(|o| o.time < s.time - 250.);
-        s.line((x(0.), line), (x(512.), line), scale, EDGE)?;
-        for o in self.drops[first..].iter().take(VISIBLE) {
-            if o.time > s.time + preempt {
+        if s.art.clips.is_empty() {
+            s.line(
+                (x(0.) - 8. * scale, line),
+                (x(512.) + 8. * scale, line),
+                scale,
+                EDGE,
+            )?;
+        }
+        let [red, green, blue] = s.art.hyper_dash.unwrap_or([252, 95, 120]);
+        for (i, o) in self.drops[first..].iter().take(VISIBLE).enumerate() {
+            if o.time >= s.time + preempt {
                 break;
             }
             if o.time <= s.time
-                && (s.frames.is_empty()
-                    || recorded(s.frames, o.time).is_some_and(|p| {
-                        (p.0.clamp(0., 512.) - o.x).abs() <= f64::from(half * 0.8)
-                    }))
+                && s.reactions
+                    .contacts
+                    .get(first + i)
+                    .copied()
+                    .unwrap_or_else(|| {
+                        s.frames.is_empty()
+                            || recorded(s.frames, o.time).is_some_and(|p| {
+                                (p.0.clamp(0., 512.) - o.x).abs() <= f64::from(half * 0.8)
+                            })
+                    })
             {
                 continue;
             }
             let y = line - ((o.time - s.time) / preempt) as f32 * s.h * (440. / 480.);
             let alpha = ((1. + (o.time - s.time) / 250.).clamp(0., 1.) * 255.) as u8;
-            s.fruit(o, (x(o.x), y), r * scale, alpha, None)?;
+            s.rotation = o.tilt(s.time);
+            s.line_alpha = alpha;
+            s.fruit(
+                o,
+                (x(o.x), y),
+                r * scale,
+                alpha,
+                o.dash.then_some(([red, green, blue, 255], scale)),
+            )?;
         }
+        s.rotation = 0.;
+        s.line_alpha = 255;
         let pos = if s.frames.is_empty() {
             self.auto_x(s.time)
         } else {
@@ -1012,6 +1038,8 @@ impl Modes {
 
 #[derive(Clone, Copy)]
 struct Drop {
+    angle: f32,
+    dash: bool,
     index: usize,
     combo: Option<usize>,
     time: f64,
@@ -1038,6 +1066,7 @@ const MAX_DROPS: usize = 400_000;
 fn catch_objects(map: &Beatmap) -> Vec<Drop> {
     let mut drops = Vec::with_capacity(map.objects.len().min(MAX_DROPS));
     let mut random = Placement([1337, 842502087, 3579807591, 273326509]);
+    let mut rotation = Placement(random.0);
     let mut lengths = Vec::new();
     let mut combo = 0;
     for (index, o) in map.objects.iter().enumerate() {
@@ -1047,7 +1076,14 @@ fn catch_objects(map: &Beatmap) -> Vec<Drop> {
             if drops.len() >= MAX_DROPS {
                 return None;
             }
+            let limit = if size >= 1. {
+                std::f64::consts::PI / 9.
+            } else {
+                std::f64::consts::PI
+            };
             drops.push(Drop {
+                angle: ((rotation.next() * 2. - 1.) * limit) as f32,
+                dash: false,
                 index,
                 combo: Some(combo),
                 time,
@@ -1099,6 +1135,7 @@ fn catch_objects(map: &Beatmap) -> Vec<Drop> {
         }
     }
     drops.sort_by(|a, b| a.time.total_cmp(&b.time));
+    fruit::mark_dashes(&mut drops, fruit::half_plate(map));
     drops
 }
 

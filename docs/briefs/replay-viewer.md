@@ -311,3 +311,12 @@ Use the procedures in tooling/native-grid/README.md to separate completed
 replay sets, linked-window callbacks and actual scanout. Preserve the
 default paced path and the regular Slint HUD fallback. Check visible
 player cards and F9 in both windows separately from timed trials.
+
+For native catch and mania, install the full decoded NM input through
+`set_replay_input`. Keep the recorded clock for playback, using the
+decoder's sub-millisecond estimates only at judgement boundaries.
+Use the same plate contacts for catch disappearance, catcher state and
+live results. The mode fixture runner's `-CheckHud` option checks both
+sides of judgement boundaries against the Canvas prefixes, including 7K
+holds and catch direction changes. Recheck the strip and three counters
+in both native windows when changing Viewer options or HUD visibility.

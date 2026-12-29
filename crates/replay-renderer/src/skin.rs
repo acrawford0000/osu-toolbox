@@ -105,6 +105,8 @@ pub struct Skin {
     pub colors: Vec<Rgb>,
     /// Where the combo colors came from.
     pub palette: Palette,
+    /// Legacy catch hyperdash outline.
+    pub hyper_dash: Option<Rgb>,
     /// Optional slider outline color.
     pub slider_border: Option<Rgb>,
     /// Optional slider body color override.
@@ -162,6 +164,7 @@ impl Default for Skin {
                 [249, 187, 99],
             ],
             palette: Palette::Toolbox,
+            hyper_dash: None,
             slider_border: None,
             slider_track: None,
             slider_ball: None,
@@ -325,6 +328,7 @@ impl Skin {
                 "name" if self.name == "Custom skin" && !value.is_empty() => {
                     self.name = value.chars().take(96).collect()
                 }
+                "hyperdashfruit" => self.hyper_dash = rgb(value),
                 "sliderborder" => self.slider_border = rgb(value),
                 "slidertrackoverride" => self.slider_track = rgb(value),
                 "sliderball" => self.slider_ball = rgb(value),
@@ -757,8 +761,8 @@ fn priority(name: &str, prefix: &str, references: &BTreeSet<String>) -> Option<(
         // frames, without displacing mandatory playfield and sound assets.
         _ if super::modes::result_sprite(stem) => 11004,
         // The desktop HUD samples these separately from the playfield atlas.
-        "scorebar-bg" | "scorebar-colour" | "scorebar-colour-0" | "scorebar-marker"
-        | "scorebar-ki" | "scorebar-kidanger" | "scorebar-kidanger2" => 10999,
+        "inputoverlay-key" | "scorebar-bg" | "scorebar-colour" | "scorebar-colour-0"
+        | "scorebar-marker" | "scorebar-ki" | "scorebar-kidanger" | "scorebar-kidanger2" => 10999,
         // Even the last standard slider frame precedes optional mode art.
         _ => match frame(stem) {
             Some(index) => 20 + index,

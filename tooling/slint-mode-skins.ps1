@@ -5,6 +5,7 @@ param(
     [string]$FeedbackDir,
     [switch]$ReturnSeek,
     [switch]$CheckFlyingNotes,
+    [switch]$CheckHud,
     [ValidateSet('vulkan','dx12','software')][string[]]$Backend=@('vulkan','software'),
     [string]$Binary='target/release/toolbox-slint.exe'
 )
@@ -14,6 +15,10 @@ $data=Get-Content -LiteralPath $Manifest -Raw|ConvertFrom-Json
 $dir=(New-Item -ItemType Directory $Output).FullName
 $cases=@($data.cases)
 if (!$cases.Count) {throw 'No mode fixtures'}
+if ($CheckHud) {
+    node tooling/native-grid/check-mode-hud.mjs $Manifest
+    if ($LASTEXITCODE) {throw 'Canvas and native counter mismatch'}
+}
 $used=@{}
 foreach($case in $cases) {
     $name=$case.id

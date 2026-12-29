@@ -38,6 +38,7 @@ struct History {
     first: f64,
     lazer: bool,
     has_score: bool,
+    catch: bool,
     auto: bool,
     great: f32,
     ok: f32,
@@ -76,6 +77,25 @@ fn buttons(mask: u32, lazer: bool) -> u8 {
     // Stable sets M1/M2 alongside K1/K2. Preserve physical transfers.
     let keyboard = ((mask >> 2) & 3) as u8;
     keyboard | (((mask as u8 & 3) & !keyboard) << 2)
+}
+
+fn input_history(states: impl Iterator<Item = (f64, u8)>) -> Vec<Input> {
+    let mut inputs = Vec::new();
+    let mut input = Input::default();
+    for (time, down) in states {
+        if down == input.down {
+            continue;
+        }
+        let rising = down & !input.down;
+        for (i, count) in input.counts.iter_mut().enumerate() {
+            *count += u32::from(rising & (1 << i) != 0);
+        }
+        input.time = time;
+        input.down = down;
+        inputs.push(input);
+    }
+
+    inputs
 }
 
 const HISTORY: usize = 50;
@@ -220,6 +240,76 @@ pub(super) struct ModeEvent {
 }
 
 impl LiveHud {
+    /// Each non-banana event is one unit of accuracy. Tiny droplets do not
+    /// change combo and catch has no error window or unstable rate.
+    pub(super) fn catch_events(
+        first: f64,
+        lazer: bool,
+        frames: &[Frame],
+        results: impl Iterator<Item = (f64, bool, bool)>,
+    ) -> Self {
+        let mut combo = 0;
+        let mut successes = 0u32;
+        let events = results
+            .enumerate()
+            .map(|(i, (time, hit, small))| {
+                if !small {
+                    combo = if hit { combo + 1 } else { 0 };
+                }
+                successes += u32::from(hit);
+                Prefix {
+                    time,
+                    grade: if hit { 3 } else { 0 },
+                    combo,
+                    accuracy: Some(100. * f64::from(successes) / (i + 1) as f64),
+                    ..Prefix::default()
+                }
+            })
+            .collect();
+        // A direction belongs to the interval leading into the next sample.
+        let inputs = input_history(
+            frames
+                .iter()
+                .enumerate()
+                .map(|(i, &(time, x, _, buttons))| {
+                    let direction =
+                        frames
+                            .get(i + 1)
+                            .filter(|next| next.0 > time)
+                            .map_or(0, |next| {
+                                if next.1 < x {
+                                    2
+                                } else if next.1 > x {
+                                    4
+                                } else {
+                                    0
+                                }
+                            });
+                    (time, direction | u8::from(buttons == 1))
+                }),
+        );
+        Self(Arc::new(History {
+            first,
+            lazer,
+            catch: true,
+            events,
+            inputs,
+            ..History::default()
+        }))
+    }
+
+    /// Oldest to newest, right aligned in the legacy catch result meter.
+    pub fn catch_grades(&self, time: f64) -> impl Iterator<Item = bool> + '_ {
+        let end = if self.0.catch {
+            self.0.events.partition_point(|e| e.time <= time)
+        } else {
+            0
+        };
+        self.0.events[end.saturating_sub(28)..end]
+            .iter()
+            .map(|e| e.grade != 0)
+    }
+
     pub(super) fn mode_events(
         first: f64,
         taiko: bool,
@@ -227,7 +317,7 @@ impl LiveHud {
         windows: [f64; 5],
         results: &[ModeEvent],
     ) -> Self {
-        let limit = windows[4] + 0.5;
+        let limit = windows[4];
         let position = |error: f64| (0.5 + error / (2. * limit)).clamp(0., 1.) as f32;
         let mut events = Vec::with_capacity(results.len());
         let mut prefix = Prefix::default();
@@ -268,8 +358,8 @@ impl LiveHud {
             first,
             lazer,
             events,
-            great: ((windows[1] + 0.5) / limit) as f32,
-            ok: ((windows[3] + 0.5) / limit) as f32,
+            great: (windows[1] / limit) as f32,
+            ok: (windows[3] / limit) as f32,
             ..History::default()
         }))
     }
@@ -390,22 +480,13 @@ impl LiveHud {
             events.push(prefix);
         }
 
-        let mut inputs = Vec::new();
-        let mut input = Input::default();
-        for &(time, _, _, mask) in frames {
-            let down = buttons(mask, lazer);
-            if down == input.down {
-                continue;
-            }
-            let rising = down & !input.down;
-            for (i, count) in input.counts.iter_mut().enumerate() {
-                *count += u32::from(rising & (1 << i) != 0);
-            }
-            input.time = time;
-            input.down = down;
-            inputs.push(input);
-        }
+        let inputs = input_history(
+            frames
+                .iter()
+                .map(|&(time, _, _, mask)| (time, buttons(mask, lazer))),
+        );
         Self(Arc::new(History {
+            catch: false,
             health: if auto {
                 None
             } else {
@@ -487,7 +568,9 @@ impl LiveHud {
                 .map_or_else(|| "—".into(), |ur| format!("{:.1}", round_tie_up(ur, 4.))),
             keys: input.counts,
             active: std::array::from_fn(|i| input.down & (1 << i) != 0),
-            labels: if h.lazer {
+            labels: if h.catch {
+                &["Dash", "Left", "Right"]
+            } else if h.lazer {
                 &["Left", "Right"]
             } else {
                 &["K1", "K2", "M1", "M2"]

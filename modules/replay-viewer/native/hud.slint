@@ -15,6 +15,12 @@ export struct HudGlyph {
 export struct PlayReadout {
     mania: bool,
     taiko: bool,
+    catcher: bool,
+    catch-results: [bool],
+    catch-pressed: [bool],
+    key-art: image,
+    key-w: float,
+    key-h: float,
     digits: [HudGlyph],
     combo-digits: [HudGlyph],
     score-digits: [HudGlyph],
@@ -105,7 +111,7 @@ export component ReplayHud inherits Rectangle {
 
     private property <string> name: root.live.player == "" ? root.player : root.live.player;
     private property <length> scale-height: clamp(root.height / 48, 8px, 20px);
-    private property <bool> stage: root.live.mania || root.live.taiko;
+    private property <bool> stage: root.live.mania || root.live.taiko || root.live.catcher;
     private property <length> legacy: root.height / 768;
     private property <bool> custom-bar: root.live.bar-density > 0;
     // Replay textures change every draw. Keep them and the moving progress
@@ -268,7 +274,7 @@ export component ReplayHud inherits Rectangle {
                 }
             }
         }
-        if root.show-score && !root.live.mania && root.live.combo-digits.length == 0 && root.height >= 68px: Counter {
+        if root.show-score && !root.live.mania && !root.live.catcher && root.live.combo-digits.length == 0 && root.height >= 68px: Counter {
             text: root.live.combo == "" ? root.combo : root.live.combo;
             font-size: clamp(46px * root.height / 768px, 16px, 50px);
             letter-spacing: self.font-size * 0.06;
@@ -318,6 +324,42 @@ export component ReplayHud inherits Rectangle {
                 viewbox-width: 9; viewbox-height: 6;
                 commands: "M1 1L4.5 4.5L8 1";
                 stroke: #f2f8ff; stroke-width: 1.7px * root.unit;
+            }
+        }
+        // Legacy catch uses the last 28 judgements instead of an error window.
+        if root.show-score && root.live.catcher: Rectangle {
+            width: (27 * 8.25 + 7) * 1.7 * root.legacy;
+            height: 7 * 1.7 * root.legacy;
+            y: parent.height - self.height;
+            for hit[i] in root.live.catch-results: Rectangle {
+                width: parent.height;
+                x: (28 - root.live.catch-results.length + i) * 8.25 * 1.7 * root.legacy;
+                background: hit ? #5bceff : #ee334e;
+            }
+        }
+        if root.live.catcher && root.keys >= 0: Rectangle {
+            x: root.width - 46 * root.legacy;
+            y: root.height / 2 - 56.65 * root.legacy;
+            width: 46 * root.legacy;
+            for label[i] in ["Dash", "Left", "Right"]: Rectangle {
+                private property <bool> pressed: root.live.catch-pressed.length > i && root.live.catch-pressed[i];
+                private property <length> u: root.legacy * (self.pressed ? 0.8 : 1);
+                height: 46 * root.legacy;
+                y: i * 47.2 * root.legacy;
+                if root.live.key-w > 0: Image {
+                    source: root.live.key-art;
+                    width: root.live.key-w * parent.u; height: root.live.key-h * parent.u;
+                    colorize: !parent.pressed ? transparent : i < 2 ? #ffde00 : #f8009e;
+                }
+                if root.live.key-w == 0: Rectangle {
+                    width: 36.8 * parent.u; height: self.width; border-radius: 3 * parent.u;
+                    background: parent.pressed ? #55c9ff : #27374abb;
+                }
+                Copy {
+                    text: root.live.counts.length > i && root.live.counts[i] != "0" ? root.live.counts[i] : label;
+                    color: #f2f8ff; font-size: 12 * parent.u;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
             }
         }
         if root.live.taiko && root.keys >= 0: Rectangle {

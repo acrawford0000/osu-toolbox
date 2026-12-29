@@ -330,7 +330,8 @@ component MainHud inherits ReplayHud {
     score: Player.score;
     combo: Player.combo;
     progress: Player.progress;
-    keys: ViewerOptions.show-keys && (Player.standard || Player.stats-a.taiko) ? Player.inputs : -1;
+    keys: !ViewerOptions.show-keys ? -1 : Player.stats-a.catcher ? 0
+        : Player.standard || Player.stats-a.taiko ? Player.inputs : -1;
     lazer: Player.lazer;
 }
 
@@ -870,7 +871,8 @@ component Tile inherits Rectangle {
         live: root.slot == 0 ? Player.stats-a : root.slot == 1 ? Player.stats-b : root.slot == 2 ? Player.stats-c : Player.stats-d;
         show-score: ViewerOptions.show-score;
         progress: Player.progress;
-        keys: ViewerOptions.show-keys && (Player.standard || self.live.taiko) ? root.mask : -1;
+        keys: !ViewerOptions.show-keys ? -1 : self.live.catcher ? 0
+            : Player.standard || self.live.taiko ? root.mask : -1;
         lazer: root.lazer;
     }
 }
