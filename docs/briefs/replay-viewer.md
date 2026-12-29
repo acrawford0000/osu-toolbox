@@ -212,3 +212,36 @@ main independently with its original pipeline depth of three, measure its
 own commits and compare both windows at matching chart times. Separate
 profiling runs from the timed windows. Check full playback from 210000 ms,
 backward seeks and device loss before interpreting the throughput.
+
+### Beam measurements
+
+The experimental release built from the renderer at 7209f13 ran in Toolbox
+WebView2 159 on an RTX 3070. Both test arms used the same executable,
+four different skins, background art, HUDs, three recordings and Auto.
+Use `pnpm replay:beam` with `-Order ABBA -Depth 2 -Layers -MainLayer -Artwork
+-Live -ProfileGpu -Solo` and the private manifests, new output directory
+and shared timing lock described in the native grid guide. This compares
+the complete configuration including the separate main layers. It does
+not isolate the cost of any single optimization.
+
+Across 24 short windows per arm at 960 × 540, median distinct four-tile
+sets per second increased from 188.5 to 522.6. Median canvas age fell
+from 8.25 to 4.65 ms. The p99 completion gap fell from 8.25 to 4.1 ms,
+but the worst increased from 16.8 to 23.1 ms. At 960 × 455, distinct sets
+rose from 177.7 to 491.1 and median canvas age fell from 9.2 to 5.1 ms.
+The 455 main-to-grid chart skew p95 increased from 6.2–6.6 to 8.5–8.9 ms.
+Both configurations still drew about 143 canvas sets/s on this display.
+
+A 30.6-second pass near 210000 ms at 540 produced 466.9 distinct sets/s
+versus 186.9 with independent workers. The Beam main view reached 916.1
+distinct times/s alongside the grid. Separately, the first skin alone
+reached 1187.5 distinct times/s with 922 in the slowest rolling second
+and a 17 ms completion gap. Recheck under system load. Exploratory runs
+during compilation saw gaps above 300 ms.
+
+Six held chart times at each height verified both active paths. The 540
+grid stayed within two premultiplied channel levels. The lower-left 455
+input label M1 had a recurring 63-pixel raster difference. Both arms had
+minor changes on the return seek. Both windows recovered to independent
+WebGPU workers after forced device loss. Keep Beam opt-in pending further
+hardware, long-tail, HUD rasterization and cross-window pacing checks.
