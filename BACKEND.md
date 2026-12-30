@@ -29,6 +29,12 @@ For replay details, reuse `Profile::search_scoped_replays` for the current score
 
 Run `pnpm capability beatmap-catalog` before planning a new app that needs installed maps. Reuse [the shared catalog](docs/beatmap-catalog.md) for metadata, exact revisions, collection filters, songs and difficulty. Use the [shared history](docs/shared-score-storage.md) for imported scores and coordinate background jobs with its writer lease. Add a missing lookup to this boundary when needed. Do not create an app-specific map index or rescan on open.
 
+## Building .osz archives
+
+Use [`score_engine::write_osz`](crates/score-engine/src/osz.rs) with a fresh seekable staging file and borrowed pairs of names and byte slices. Pass safe relative names with forward slashes. The caller validates content and bounds, checks the destination grant, syncs when needed and publishes without overwriting. Discard a failed staging file.
+
+For a tournament use [`tournament::PoolSets`](crates/score-engine/src/tournament/sets.rs) to merge exact sibling difficulties. Stream the returned files into the destination. The byte-returning APIs remain available for callers that need a single archive in memory. See [the comparison](docs/osu-sync-comparison.md) and [export tests](crates/score-engine/tests/tournament.rs).
+
 ## Shipped examples
 
 - [osu-replay](crates/osu-replay/README.md) owns bounded replay decoding and timed object geometry. Use `osu_replay::decode` and `osu_replay::beatmap` for local bytes, and `Profile::replay_bytes` for a verified local score. Use `verifier_core::valid_skin_sample` and `verifier_core::waveform` for bounded audio decoding. The desktop picker and archive grants live in `score-bridge`. See [Replay Viewer](docs/replay-viewer.md).

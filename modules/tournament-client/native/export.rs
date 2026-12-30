@@ -3,7 +3,7 @@ use super::{Session, State, Toolbox, calculate};
 use crate::destination::Guard;
 use score_engine::{
     mapsets::Asset,
-    tournament::{collection_db, selected_osz},
+    tournament::{PoolSets, collection_db},
 };
 use slint::ComponentHandle;
 use std::{
@@ -13,11 +13,6 @@ use std::{
     path::{Path, PathBuf},
 };
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
-
-// This host-independent helper merges selected sibling difficulties into one .osz.
-// Keep the bridge's slot shape private to the adapter.
-#[path = "../../../packages/score-bridge/src/managed/pool/sets.rs"]
-mod sets;
 
 struct Slot {
     slot: String,
@@ -159,9 +154,8 @@ impl Pool {
             return Err(LARGE.into());
         }
         let mut found = HashMap::new();
-        let mut sets = sets::Sets::default();
+        let mut sets = PoolSets::default();
         let mut zip = ZipWriter::new(writer);
-        let mut budget = 2u64 << 30;
         for path in paths {
             let expected = if self.charts { "osu" } else { "osz" };
             if !path
@@ -206,16 +200,8 @@ impl Pool {
                 if self.charts {
                     archive_file(&mut zip, &format!("Charts/{id}.osu"), data)?;
                 } else {
-                    let packed = selected_osz(&files, id, &meta.hash).map_err(|_| {
-                        format!(
-                            "{} · Missing or conflicting map assets. Choose a complete mapset.",
-                            slot.slot
-                        )
-                    })?;
-                    budget = budget
-                        .checked_sub(packed.len() as u64)
-                        .ok_or("Split pools larger than 2 GiB.")?;
-                    sets.add(slot, &packed, &meta.hash)?;
+                    sets.add_selected(&files, id, &meta.hash)
+                        .map_err(|e| format!("{} · {e}", slot.slot))?;
                 }
                 found.insert(id, meta.hash);
             }
@@ -242,7 +228,14 @@ impl Pool {
             .map_err(|_| WRITE)?;
             hashes.push(hash.clone());
         }
-        sets.finish(&mut |name, data| archive_file(&mut zip, name, data))?;
+        for (name, mut file) in sets.finish().map_err(|_| WRITE)? {
+            zip.start_file(
+                name,
+                SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+            )
+            .map_err(|_| WRITE)?;
+            std::io::copy(&mut file, &mut zip).map_err(|_| WRITE)?;
+        }
         archive_file(&mut zip, "Mappool.csv", manifest.as_bytes())?;
         archive_file(
             &mut zip,

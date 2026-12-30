@@ -3,10 +3,8 @@ use super::CHANGED;
 use crate::{Error, downloads, mapsets::Asset};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::{Cursor, Write},
     path::Path,
 };
-use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 const AUDIO: &str = "The selected difficulty needs its original local audio.";
 const SAMPLE: &str = "A custom sample referenced by this difficulty is missing.";
@@ -14,7 +12,6 @@ const UNREADABLE: &str =
     "A referenced media file is empty, unreadable or exceeds the local media limit.";
 const LIMIT: &str = "The difficulty exceeds the export limits.";
 const UNSAFE: &str = "The selected difficulty has an unsafe or ambiguous filename.";
-const WRITE: &str = "Could not encode the selected difficulty.";
 
 fn filename(input: &str) -> Result<String, Error> {
     downloads::asset(input).map_err(|_| Error::Operation(UNSAFE.into()))?;
@@ -87,7 +84,13 @@ fn referenced(chart: &[u8]) -> Result<BTreeSet<String>, Error> {
     Ok(files)
 }
 
-fn chart(files: &[Asset], id: u32, revision: &str) -> Result<(String, String), Error> {
+struct Chart {
+    map: String,
+    audio: String,
+    set: Option<u32>,
+}
+
+fn chart(files: &[Asset], id: u32, revision: &str) -> Result<Chart, Error> {
     for file in files {
         let Some(bytes) = file.bytes.as_deref() else {
             continue;
@@ -109,12 +112,29 @@ fn chart(files: &[Asset], id: u32, revision: &str) -> Result<(String, String), E
             .audio
             .as_deref()
             .ok_or_else(|| Error::Operation(AUDIO.into()))?;
-        return Ok((name, audio_name(audio)?));
+        return Ok(Chart {
+            map: name,
+            audio: audio_name(audio)?,
+            set: meta.set_id,
+        });
     }
     Err(Error::Operation(CHANGED.into()))
 }
 
-pub(super) fn archive(files: &[Asset], id: u32, revision: &str) -> Result<Vec<u8>, Error> {
+pub(super) struct Selection<'a> {
+    pub set: Option<u32>,
+    pub members: Vec<(String, &'a [u8])>,
+}
+
+pub(super) fn select<'a>(
+    files: &'a [Asset],
+    id: u32,
+    revision: &str,
+) -> Result<Selection<'a>, Error> {
+    let revision = crate::catalog::query::revision(revision)?;
+    if id == 0 || files.is_empty() || files.len() > 8192 {
+        return Err(Error::Operation(CHANGED.into()));
+    }
     let mut index = BTreeMap::new();
     let mut input = 128usize << 20;
     for file in files {
@@ -133,7 +153,7 @@ pub(super) fn archive(files: &[Asset], id: u32, revision: &str) -> Result<Vec<u8
             return Err(Error::Operation(UNSAFE.into()));
         }
     }
-    let (map, audio) = chart(files, id, revision)?;
+    let Chart { map, audio, set } = chart(files, id, &revision)?;
     let read = |name: &str| {
         index.get(&name.to_lowercase()).and_then(|asset| {
             asset
@@ -174,15 +194,5 @@ pub(super) fn archive(files: &[Asset], id: u32, revision: &str) -> Result<Vec<u8
             .ok_or_else(|| Error::Operation(LIMIT.into()))?;
         members.push((name, data));
     }
-    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-    for (name, data) in members {
-        zip.start_file(name, options)
-            .map_err(|_| Error::Operation(WRITE.into()))?;
-        zip.write_all(data)?;
-    }
-    Ok(zip
-        .finish()
-        .map_err(|_| Error::Operation(WRITE.into()))?
-        .into_inner())
+    Ok(Selection { set, members })
 }

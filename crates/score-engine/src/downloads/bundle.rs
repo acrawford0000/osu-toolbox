@@ -52,7 +52,7 @@ impl Bundle {
             .suffix(".osz")
             .tempfile()
             .map_err(|_| STORAGE)?;
-        let mut zip = zip::ZipWriter::new(output.as_file_mut());
+        let mut zip = crate::osz::Encoder::new(output.as_file_mut()).map_err(|_| STORAGE)?;
         let mut names = HashSet::new();
         let mut audio = Vec::new();
         let mut target = None;
@@ -94,12 +94,7 @@ impl Bundle {
                 return Err(INVALID.into());
             }
             remaining = remaining.checked_sub(size).ok_or(INVALID)?;
-            zip.start_file(
-                name,
-                zip::write::SimpleFileOptions::default()
-                    .compression_method(zip::CompressionMethod::Stored),
-            )
-            .map_err(|_| STORAGE)?;
+            let member = zip.start(&name).map_err(|_| STORAGE)?;
             let mut input = entry.by_ref().take(size + 1);
             if matches!(extension.as_str(), "osu" | "osb") {
                 if size > osu_media::MAX_MAP_BYTES as u64 {
@@ -111,7 +106,7 @@ impl Bundle {
                     return Err(INVALID.into());
                 }
                 chart::references(&bytes)?;
-                zip.write_all(&bytes).map_err(|_| STORAGE)?;
+                member.write_all(&bytes).map_err(|_| STORAGE)?;
                 if extension == "osu" {
                     let meta = osu_media::parse(&bytes).map_err(|_| INVALID)?;
                     let id = osu_replay::beatmap(&bytes)
@@ -129,7 +124,7 @@ impl Bundle {
                         target = Some(bytes)
                     }
                 }
-            } else if std::io::copy(&mut input, &mut zip).map_err(|_| INVALID)? != size {
+            } else if std::io::copy(&mut input, member).map_err(|_| INVALID)? != size {
                 return Err(INVALID.into());
             }
         }

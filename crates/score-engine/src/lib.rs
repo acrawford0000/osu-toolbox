@@ -3,6 +3,8 @@
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
 pub mod archive;
+mod osz;
+pub use osz::write_osz;
 mod game_import;
 pub mod storyboard;
 pub mod tablet;

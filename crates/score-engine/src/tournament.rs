@@ -13,6 +13,8 @@
 //! ```
 
 mod package;
+mod sets;
+pub use sets::{PoolExportError, PoolSets};
 
 use crate::{Error, GameSource, Profile, collections::sql, maps::LocalMap, sources};
 use osu_db::{CollectionList, collection::Collection};
@@ -288,6 +290,16 @@ impl Profile {
         id: u32,
         revision: &str,
     ) -> Result<Vec<u8>, Error> {
+        let set = self.tournament_files(installation, id, revision)?;
+        selected_osz(&set.files, id, revision)
+    }
+
+    fn tournament_files(
+        &self,
+        installation: &str,
+        id: u32,
+        revision: &str,
+    ) -> Result<crate::mapsets::Mapset, Error> {
         if id == 0 {
             return Err(Error::Operation(CHANGED.into()));
         }
@@ -304,7 +316,7 @@ impl Profile {
         if source != grant(self, installation)? {
             return Err(Error::Operation(REFRESH.into()));
         }
-        selected_osz(&set.files, id, &hash)
+        Ok(set)
     }
 }
 
@@ -319,11 +331,12 @@ pub fn selected_osz(
     id: u32,
     revision: &str,
 ) -> Result<Vec<u8>, Error> {
-    let hash = crate::catalog::query::revision(revision)?;
-    if id == 0 || files.is_empty() || files.len() > 8192 {
-        return Err(Error::Operation(CHANGED.into()));
-    }
-    package::archive(files, id, &hash)
+    let selection = package::select(files, id, revision)?;
+    let entries = selection
+        .members
+        .iter()
+        .map(|(name, data)| (name.as_str(), *data));
+    Ok(crate::write_osz(std::io::Cursor::new(Vec::new()), entries)?.into_inner())
 }
 
 /// Encode a standalone stable collection for the exported revisions in pool order.

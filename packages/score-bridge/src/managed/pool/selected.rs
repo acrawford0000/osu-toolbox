@@ -1,10 +1,9 @@
 //! Match user-selected archives by online difficulty ID. Never extract their names to disk.
-use super::{Request, WRITE};
+use super::Request;
 use crate::managed::archive;
-use score_engine::mapsets::Asset;
+use score_engine::{mapsets::Asset, tournament::PoolSets};
 use std::{
     collections::HashMap,
-    io::{Read, Seek, Write},
     path::{Path, PathBuf},
 };
 use tauri_plugin_dialog::DialogExt;
@@ -14,25 +13,7 @@ const LARGE: &str = "Choose up to 32 mapsets, each up to 128 MiB of expanded map
 
 pub(super) struct Picked {
     pub(super) hashes: Vec<String>,
-    files: HashMap<u32, std::fs::File>,
-}
-impl Picked {
-    pub(super) fn load(&self, id: u32) -> Result<Vec<u8>, String> {
-        let mut file = self.files.get(&id).ok_or(BAD)?;
-        let mut bytes = Vec::new();
-        const LIMIT: u64 = 65 << 20;
-        if file.metadata().map_err(|_| BAD)?.len() > LIMIT {
-            return Err(LARGE.into());
-        }
-        file.rewind().map_err(|_| BAD)?;
-        file.take(LIMIT + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| BAD)?;
-        if bytes.len() as u64 > LIMIT {
-            return Err(LARGE.into());
-        }
-        Ok(bytes)
-    }
+    pub(super) sets: PoolSets,
 }
 fn contents(path: &Path) -> Result<Vec<Asset>, String> {
     if !path
@@ -93,7 +74,7 @@ pub(super) fn collect(request: &Request, paths: &[PathBuf]) -> Result<Picked, St
     if !(1..=32).contains(&paths.len()) {
         return Err(LARGE.into());
     }
-    let mut files = HashMap::new();
+    let mut sets = PoolSets::default();
     let mut found = HashMap::new();
     for path in paths {
         let assets = contents(path)?;
@@ -129,16 +110,8 @@ pub(super) fn collect(request: &Request, paths: &[PathBuf]) -> Result<Picked, St
                 }
                 continue;
             }
-            let bytes =
-                score_engine::tournament::selected_osz(&assets, id, &meta.hash).map_err(|_| {
-                    format!(
-                        "{} needs a valid chart and audio with safe asset paths.",
-                        slot.slot
-                    )
-                })?;
-            let mut file = tempfile::tempfile().map_err(|_| WRITE)?;
-            file.write_all(&bytes).map_err(|_| WRITE)?;
-            files.insert(id, file);
+            sets.add_selected(&assets, id, &meta.hash)
+                .map_err(|error| format!("{} · {error}", slot.slot))?;
             found.insert(id, meta.hash);
         }
     }
@@ -162,7 +135,7 @@ pub(super) fn collect(request: &Request, paths: &[PathBuf]) -> Result<Picked, St
                 })
         })
         .collect::<Result<_, _>>()?;
-    Ok(Picked { hashes, files })
+    Ok(Picked { hashes, sets })
 }
 
 pub(super) fn pick(window: &tauri::Window, request: &Request) -> Result<Option<Picked>, String> {
@@ -181,20 +154,4 @@ pub(super) fn pick(window: &tauri::Window, request: &Request) -> Result<Option<P
         .map(|p| p.into_path().map_err(|_| BAD))
         .collect::<Result<Vec<_>, _>>()?;
     collect(request, &paths).map(Some)
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn oversized_temporary_archive_is_rejected() -> std::io::Result<()> {
-        let file = tempfile::tempfile()?;
-        file.set_len((65 << 20) + 1)?;
-        let picked = Picked {
-            hashes: vec![],
-            files: HashMap::from([(9, file)]),
-        };
-        assert_eq!(picked.load(9), Err(LARGE.to_string()));
-        Ok(())
-    }
 }

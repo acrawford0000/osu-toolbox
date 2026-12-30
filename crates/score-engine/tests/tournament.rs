@@ -1,7 +1,7 @@
 //! Native pool workflow. Everything including the game folders is disposable.
 use score_engine::{
     Installation, Profile,
-    tournament::{PoolStatus, collection_db, selected_osz},
+    tournament::{PoolSets, PoolStatus, collection_db, selected_osz},
 };
 use std::{
     error::Error,
@@ -103,6 +103,15 @@ fn exact_local_export_rechecks_identity_audio_and_grant_in_both_hosts() -> Test 
             .tournament_osz(&grant, 123, &rows[3].revision)
             .is_err()
     );
+    let mut pool = PoolSets::default();
+    pool.add_installed(&profile, &grant, 123, &hash)?;
+    let sets = pool.finish()?;
+    assert_eq!(sets.len(), 1);
+    assert_eq!(sets[0].0, "Songs/difficulty-123.osz");
+    let mut set_archive = ZipArchive::new(&sets[0].1)?;
+    let mut song = Vec::new();
+    set_archive.by_name("music.ogg")?.read_to_end(&mut song)?;
+    assert_eq!(song, AUDIO);
     let bytes = profile.tournament_osz(&grant, 123, &hash)?;
     let mut archive = ZipArchive::new(Cursor::new(bytes))?;
     let mut names: Vec<_> = archive.file_names().collect();
@@ -269,5 +278,60 @@ fn lazer_pool_uses_manifest_names_and_verifies_the_store_without_writing_it() ->
     names.sort_unstable();
     assert_eq!(names, vec!["Normal.osu", "a.wav"]);
     assert_eq!(before, fs::read(realm)?);
+    Ok(())
+}
+
+#[test]
+fn sibling_difficulties_share_audio_and_a_conflict_invalidates_the_entire_export() -> Test {
+    use score_engine::mapsets::Asset;
+    fn add(
+        pool: &mut PoolSets,
+        id: u32,
+        audio: &[u8],
+    ) -> Result<(), score_engine::tournament::PoolExportError> {
+        let chart = CHART.replace("BeatmapID:123", &format!("BeatmapID:{id}\nBeatmapSetID:77"));
+        let hash = format!("{:x}", md5::compute(&chart));
+        let asset = |name: String, bytes: &[u8]| Asset {
+            name,
+            size: bytes.len() as u64,
+            bytes: Some(bytes.into()),
+            hash: None,
+        };
+        pool.add_selected(
+            &[
+                asset(format!("{id}.osu"), chart.as_bytes()),
+                asset("music.ogg".into(), audio),
+                asset("ping.wav".into(), b"sample"),
+            ],
+            id,
+            &hash,
+        )
+    }
+    let mut pool = PoolSets::default();
+    add(&mut pool, 123, AUDIO)?;
+    add(&mut pool, 456, AUDIO)?;
+    let mut sets = pool.finish()?;
+    assert_eq!(sets.len(), 1);
+    let (name, file) = sets.pop().ok_or("missing set")?;
+    assert_eq!(name, "Songs/77.osz");
+    let mut archive = ZipArchive::new(file)?;
+    assert_eq!(archive.len(), 4);
+    for id in [123, 456] {
+        let mut chart = String::new();
+        archive
+            .by_name(&format!("{id}.osu"))?
+            .read_to_string(&mut chart)?;
+        assert_eq!(
+            chart,
+            CHART.replace("BeatmapID:123", &format!("BeatmapID:{id}\nBeatmapSetID:77"))
+        );
+    }
+    let mut pool = PoolSets::default();
+    add(&mut pool, 123, AUDIO)?;
+    assert!(matches!(
+        add(&mut pool, 456, b"OggSother"),
+        Err(score_engine::tournament::PoolExportError::Conflict)
+    ));
+    assert!(pool.finish().is_err());
     Ok(())
 }

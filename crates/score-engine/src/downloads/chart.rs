@@ -3,11 +3,9 @@
 use super::valid_hash;
 #[cfg(test)]
 use super::{Controller, Install, publish};
-use std::{
-    io::{Read, Write},
-    path::Path,
-    time::Duration,
-};
+#[cfg(test)]
+use std::io::Write;
+use std::{io::Read, path::Path, time::Duration};
 use tempfile::TempPath;
 
 const MAX_CHART: usize = 8 << 20;
@@ -247,12 +245,7 @@ fn package(set: Option<u32>, hash: &str, bytes: &[u8]) -> Result<TempPath, Strin
         .tempfile()
         .map_err(|_| STORAGE)?;
     // Fixed filename and one stored member. No remote names or secondary assets.
-    let mut zip = zip::ZipWriter::new(output.as_file_mut());
-    let options =
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    zip.start_file(NAME, options).map_err(|_| STORAGE)?;
-    zip.write_all(bytes).map_err(|_| STORAGE)?;
-    zip.finish()
+    crate::write_osz(output.as_file_mut(), [(NAME, bytes)])
         .map_err(|_| STORAGE)?
         .sync_all()
         .map_err(|_| STORAGE)?;

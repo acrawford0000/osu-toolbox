@@ -1,17 +1,16 @@
 //! Tournament exports use fresh operator-selected destinations outside every game.
 pub mod host;
 mod selected;
-mod sets;
 use super::{STORAGE, export_folder, folder, media_library, shared_home};
 use score_engine::{
     FolderRegistry, Profile, ReplayDestination,
-    tournament::{PoolMap, PoolStatus, collection_db},
+    tournament::{PoolMap, PoolSets, PoolStatus, collection_db},
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    io::Write,
+    io::{Read, Write},
     path::Path,
     time::Duration,
 };
@@ -196,27 +195,29 @@ fn unique(hashes: &[String]) -> Vec<String> {
     let mut seen = HashSet::new();
     hashes.iter().filter(|h| seen.insert(*h)).cloned().collect()
 }
+
 fn archive_file<W: Write + std::io::Seek>(
     zip: &mut ZipWriter<W>,
     name: &str,
-    data: &[u8],
+    mut data: impl Read,
 ) -> Result<(), String> {
     zip.start_file(
         name,
         SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
     )
     .map_err(|_| WRITE)?;
-    zip.write_all(data).map_err(|_| WRITE.into())
+    std::io::copy(&mut data, zip).map_err(|_| WRITE)?;
+    Ok(())
 }
 
 fn write_pool(
     req: &Request,
     mut hashes: Vec<String>,
-    mut load: impl FnMut(&Slot) -> Result<Vec<u8>, String>,
-    mut put: impl FnMut(&str, &[u8]) -> Result<(), String>,
+    sets: PoolSets,
+    mut load_chart: impl FnMut(&Slot) -> Result<Vec<u8>, String>,
+    mut put: impl FnMut(&str, &mut dyn Read) -> Result<(), String>,
 ) -> Result<usize, String> {
     let charts = matches!(req.action, Action::Charts);
-    let mut sets = sets::Sets::default();
     let mut written = HashMap::<u32, String>::new();
     let mut total = 0u64;
     for (i, slot) in req.slots.iter().enumerate() {
@@ -230,12 +231,12 @@ fn write_pool(
             }
             continue;
         }
-        let bytes = load(slot)?;
-        total = total.saturating_add(bytes.len() as u64);
-        if total > MAX {
-            return Err("The pool exceeds 2 GiB. Split it into smaller rounds.".into());
-        }
         let hash = if charts {
+            let bytes = load_chart(slot)?;
+            total = total.saturating_add(bytes.len() as u64);
+            if total > MAX {
+                return Err("The pool exceeds 2 GiB. Split it into smaller rounds.".into());
+            }
             let hash = osu_media::parse(&bytes).map_err(|_| CHANGED)?.hash;
             if slot.revision.as_ref().is_some_and(|r| r != &hash) {
                 return Err(format!(
@@ -243,21 +244,19 @@ fn write_pool(
                     slot.slot
                 ));
             }
+            put(&format!("Charts/{id}.osu"), &mut bytes.as_slice())?;
             hashes.push(hash.clone());
             hash
         } else {
             hashes.get(i).ok_or(CHANGED)?.clone()
         };
-        if charts {
-            put(&format!("Charts/{id}.osu"), &bytes)?;
-        } else {
-            sets.add(slot, &bytes, &hash)?;
-        }
         written.insert(id, hash);
     }
-    sets.finish(&mut put)?;
+    for (name, mut file) in sets.finish().map_err(|_| WRITE)? {
+        put(&name, &mut file)?;
+    }
     if matches!(req.action, Action::Zip | Action::Files) {
-        put("Read me.txt", concat!(
+        put("Read me.txt", &mut concat!(
             "Extract the ZIP. Mappool.csv lists every slot and its exact difficulty.\r\n",
             "Each .osz under Songs has only the selected difficulties for one set.\r\n",
             "Open only missing sets. In lazer a partial set can replace an existing full set.\r\n",
@@ -265,10 +264,12 @@ fn write_pool(
             "Never overwrite an existing collection.db. Merge it using a collection manager.\r\n"
         ).as_bytes())?;
     }
-    put("Mappool.csv", manifest(req, &hashes).as_bytes())?;
+    put("Mappool.csv", &mut manifest(req, &hashes).as_bytes())?;
     put(
         "collection.db",
-        &collection_db(&req.name, &unique(&hashes)).map_err(|_| WRITE)?,
+        &mut collection_db(&req.name, &unique(&hashes))
+            .map_err(|_| WRITE)?
+            .as_slice(),
     )?;
     Ok(written.len())
 }
@@ -296,10 +297,14 @@ impl<'a> Staging<'a> {
         }
         Ok(())
     }
-    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+    fn write(&self, name: &str, mut bytes: &[u8]) -> Result<(), String> {
+        self.copy(name, &mut bytes)
+    }
+    fn copy(&self, name: &str, source: &mut dyn Read) -> Result<(), String> {
         self.check()?;
         let mut out = fs::File::create_new(self.root.join(name)).map_err(|_| WRITE)?;
-        out.write_all(bytes).map_err(|_| WRITE.into())
+        std::io::copy(source, &mut out).map_err(|_| WRITE)?;
+        Ok(())
     }
 }
 
@@ -314,39 +319,38 @@ fn publish(
     let registry = FolderRegistry::open(&shared_home(&home)).map_err(|_| STORAGE)?;
     let path = export_folder(profile, folder)?;
     let grant = ReplayDestination::select(&registry, &path)?;
-    let selected = if matches!(request.action, Action::Files) {
+    let (hashes, sets) = if matches!(request.action, Action::Files) {
         let Some(inputs) = selected::pick(window, request)? else {
             return Ok(None);
         };
-        Some(inputs)
+        (inputs.hashes, inputs.sets)
     } else {
-        None
+        let mut sets = PoolSets::default();
+        if matches!(request.action, Action::Zip | Action::Host { .. }) {
+            let mut seen = HashSet::new();
+            for slot in &request.slots {
+                if seen.insert(slot.beatmap_id) {
+                    sets.add_installed(
+                        profile,
+                        &request.source,
+                        slot.beatmap_id,
+                        slot.revision.as_deref().ok_or(CHANGED)?,
+                    )
+                    .map_err(|e| format!("{} · {e}", slot.slot))?;
+                }
+            }
+        }
+        (hashes, sets)
     };
-    let hashes = selected
-        .as_ref()
-        .map_or(hashes, |input| input.hashes.clone());
     grant.check(&registry)?;
     let base = filename(&request.name);
     let mut first = true;
     let load = |s: &Slot| {
-        if let Some(input) = &selected {
-            return input.load(s.beatmap_id);
+        if !first {
+            std::thread::sleep(Duration::from_millis(1100));
         }
-        if matches!(request.action, Action::Charts) {
-            if !first {
-                std::thread::sleep(Duration::from_millis(1100));
-            }
-            first = false;
-            score_engine::pool_chart(s.beatmap_id).map_err(|e| format!("{} · {e}", s.slot))
-        } else {
-            profile
-                .tournament_osz(
-                    &request.source,
-                    s.beatmap_id,
-                    s.revision.as_deref().ok_or(CHANGED)?,
-                )
-                .map_err(|_| format!("{} · Recheck the revision, original audio, samples and media limits. Unsafe or missing files cannot be packaged.", s.slot))
-        }
+        first = false;
+        score_engine::pool_chart(s.beatmap_id).map_err(|e| format!("{} · {e}", s.slot))
     };
     let slots = request.slots.len();
     if matches!(request.action, Action::Zip | Action::Files | Action::Charts) {
@@ -365,7 +369,7 @@ fn publish(
         }
         let mut temporary = tempfile::NamedTempFile::new_in(&path).map_err(|_| WRITE)?;
         let mut zip = ZipWriter::new(temporary.as_file_mut());
-        let count = write_pool(request, hashes, load, |name, bytes| {
+        let count = write_pool(request, hashes, sets, load, |name, bytes| {
             archive_file(&mut zip, name, bytes)
         })?;
         zip.finish()
@@ -402,8 +406,8 @@ fn publish(
         } => {
             pinned.check()?;
             host::prepare(root, acronym, *size, *ipc, skin_file.as_deref())?;
-            write_pool(request, hashes, load, |name, bytes| {
-                pinned.write(name, bytes)
+            write_pool(request, hashes, sets, load, |name, bytes| {
+                pinned.copy(name, bytes)
             })?
         }
         Action::Collection => {
@@ -481,7 +485,7 @@ pub async fn tournament_export(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Cursor, Read};
+    use std::io::Cursor;
 
     fn request() -> Result<Request, serde_json::Error> {
         serde_json::from_value(
@@ -502,24 +506,20 @@ mod tests {
             );
             archive_file(&mut input, &format!("{id}.osu"), data.as_bytes())?;
         }
-        archive_file(&mut input, "music.ogg", b"OggS000000000000")?;
-        archive_file(&mut input, "private.txt", b"test")?;
+        archive_file(&mut input, "music.ogg", b"OggS000000000000".as_slice())?;
+        archive_file(&mut input, "private.txt", b"test".as_slice())?;
         input.finish()?;
         let chosen = selected::collect(&req, &[path])?;
         let hashes = chosen.hashes.clone();
         let mut zip = ZipWriter::new(Cursor::new(Vec::<u8>::new()));
-        let mut reads = Vec::new();
         let total = write_pool(
             &req,
             hashes,
-            |s| {
-                reads.push(s.beatmap_id);
-                chosen.load(s.beatmap_id)
-            },
+            chosen.sets,
+            |_| panic!("local selections never fetch charts"),
             |n, b| archive_file(&mut zip, n, b),
         )?;
         assert_eq!(total, 2);
-        assert_eq!(reads, [17, 31]);
         let mut result = zip::ZipArchive::new(zip.finish()?)?;
         assert_eq!(result.len(), 4);
         assert!(result.by_name("Read me.txt").is_ok());
@@ -556,19 +556,21 @@ mod tests {
     fn refuses_paths_duplicate_labels_and_partial_loads() -> Result<(), Box<dyn std::error::Error>>
     {
         let mut req = request()?;
+        req.action = Action::Charts;
         let result = write_pool(
             &req,
-            vec!["a".repeat(32); 3],
+            Vec::new(),
+            PoolSets::default(),
             |s| {
                 if s.beatmap_id == 31 {
                     Err("Missing audio".into())
                 } else {
-                    Ok(vec![1])
+                    Ok(b"osu file format v14\n[Metadata]\nTitle:Fixture\nBeatmapID:17\n[HitObjects]\n64,192,500,1,0\n".to_vec())
                 }
             },
             |_, _| Ok(()),
         );
-        assert!(result.is_err());
+        assert_eq!(result, Err("Missing audio".into()));
         req.slots[0].slot = "HD1".to_string();
         assert!(validate(&req).is_err());
         req.slots[0].slot = "../file".to_string();
