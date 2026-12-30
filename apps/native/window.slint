@@ -55,7 +55,7 @@ export component Toolbox inherits Window {
     in-out property <string> route: "";
     in-out property <string> return-route;
     in property <bool> standalone;
-    private property <string> app-title: route == "" ? "osu! Toolbox" : route == "playstyle-analyzer" ? "Playstyle Analyzer" : route == "collection-manager" ? "Collection Manager" : route == "beatmap-explorer" ? "Beatmap Explorer" : route == "score-downloader" ? "Score Downloader" : route == "replay-manager" ? "Replay Manager" : route == "skin-studio" ? "Skin Studio" : route == "medal-browser" ? "Medal Browser" : route == "score-explorer" ? "Score Explorer" : route == "mapset-verifier" ? "Mapset Verifier" : route == "tournament-client" ? "Tournament Client" : route == "chart" ? "osu! Chart" : route == "beatmap-auditor" ? "Beatmap Auditor" : route == "replay-viewer" ? "Replay Viewer" : "Lyric Storyboard";
+    private property <string> app-title: route == "" ? "osu! Toolbox" : route == "playstyle-analyzer" ? "Playstyle Analyzer" : route == "collection-manager" ? "Collection Manager" : route == "beatmap-explorer" ? "Beatmap Explorer" : route == "score-downloader" ? "Score Downloader" : route == "replay-manager" ? "Replay Manager" : route == "skin-studio" ? "Skin Studio" : route == "medal-browser" ? "Medal Browser" : route == "score-explorer" ? "Score Explorer" : route == "mapset-verifier" ? "Mapset Verifier" : route == "tournament-client" ? "Tournament Client" : route == "chart" ? "Player Progress" : route == "beatmap-auditor" ? "Beatmap Auditor" : route == "replay-viewer" ? "Replay Viewer" : "Lyric Storyboard";
     title: standalone ? app-title : "osu! Toolbox";
     preferred-width: 1280px; preferred-height: 800px;
     min-width: 480px; min-height: 420px;
