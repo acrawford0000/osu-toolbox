@@ -7,43 +7,137 @@ pub(super) struct Motion {
     paths: PathLengths,
 }
 
-// Lengths are in chart space. Share one table across skins, sizes, Auto
-// and seeks. Oversized charts keep the original uncached path beyond
-// the budget of 2 MiB of points and 100,000 object offsets.
+// Arc lengths are in chart space and independent of skins and viewports.
+// Store each vertex on typical maps. For larger paths store cumulative
+// checkpoints, then walk only the enclosing block of original segments.
 #[derive(Default)]
 struct PathLengths {
     starts: Vec<u32>,
     data: Vec<f64>,
+    stride: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Distances<'a> {
+    samples: &'a [f64],
+    stride: usize,
 }
 
 impl PathLengths {
     fn new(objects: &[HitObject]) -> Self {
         const POINTS: usize = 262_144;
-        let mut table = Self::default();
-        let mut count = 0;
-        for o in objects.iter().take(100_000) {
-            let len = if o.path.len() >= 2 && o.end > o.time {
-                o.path.len()
+        let objects = &objects[..objects.len().min(100_000)];
+        let segments = |o: &HitObject| {
+            if o.end > o.time {
+                o.path.len().saturating_sub(1)
             } else {
                 0
-            };
-            if len > POINTS - count {
-                break;
             }
-            table.starts.push(count as u32);
-            count += len;
+        };
+        let count = objects.iter().map(segments).sum::<usize>();
+        // Each nonempty path takes ceil(segments / stride) checkpoints.
+        // Reserve a rounding slot per object when the full table won't fit.
+        let stride = if count <= POINTS {
+            1
+        } else {
+            count.div_ceil(POINTS - objects.len())
+        };
+        let mut starts = Vec::with_capacity(objects.len() + 1);
+        let mut len = 0;
+        for o in objects {
+            starts.push(len as u32);
+            len += segments(o).div_ceil(stride);
         }
-        table.data.reserve_exact(count);
-        for o in &objects[..table.starts.len()] {
-            append_distances(o, &mut table.data);
+        starts.push(len as u32);
+        let mut data = Vec::with_capacity(len);
+        for o in objects {
+            if segments(o) == 0 {
+                continue;
+            }
+            let mut total = 0.;
+            for (i, p) in o.path.windows(2).enumerate() {
+                total += segment_length(p);
+                if stride == 1 || (i + 1).is_multiple_of(stride) || i + 2 == o.path.len() {
+                    data.push(total);
+                }
+            }
         }
-        table.starts.push(count as u32);
-        table
+        debug_assert_eq!(data.len(), len);
+        Self {
+            starts,
+            data,
+            stride,
+        }
     }
 
-    fn get(&self, i: usize) -> Option<&[f64]> {
-        let pair = self.starts.get(i..)?.first_chunk::<2>()?;
-        Some(&self.data[pair[0] as usize..pair[1] as usize])
+    fn get(&self, i: usize) -> Distances<'_> {
+        let samples = self
+            .starts
+            .get(i..)
+            .and_then(|s| s.first_chunk::<2>())
+            .map_or(&[][..], |&[a, b]| &self.data[a as usize..b as usize]);
+        Distances {
+            samples,
+            stride: self.stride,
+        }
+    }
+}
+
+fn segment_length(p: &[Point]) -> f64 {
+    (p[1].0 - p[0].0).hypot(p[1].1 - p[0].1)
+}
+
+impl Distances<'_> {
+    pub(super) fn length(self, o: &HitObject) -> f64 {
+        self.samples
+            .last()
+            .copied()
+            .unwrap_or_else(|| o.path.windows(2).map(segment_length).sum())
+    }
+
+    pub(super) fn at(self, o: &HitObject, fraction: f64) -> Point {
+        let target = fraction * self.length(o);
+        let block = self.samples.partition_point(|&d| d <= target);
+        let mut from = if block == 0 {
+            0.
+        } else {
+            self.samples[block - 1]
+        };
+        let first = block * self.stride;
+        if let Some(&end) = self.samples.get(block) {
+            if self.stride == 1 {
+                return mix(
+                    o.path[first],
+                    o.path[first + 1],
+                    (target - from) / (end - from),
+                );
+            }
+        } else if !self.samples.is_empty() {
+            return o.path.last().copied().unwrap_or((o.x, o.y));
+        }
+        // For a partial last block and repeated vertices, use the same
+        // cumulative sums and strict upper bound as the dense table.
+        let end = if self.samples.is_empty() {
+            o.path.len()
+        } else {
+            (first + self.stride + 1).min(o.path.len())
+        };
+        for p in o.path[first..end].windows(2) {
+            let next = from + segment_length(p);
+            if next > target {
+                return mix(p[0], p[1], (target - from) / (next - from));
+            }
+            from = next;
+        }
+        o.path.last().copied().unwrap_or((o.x, o.y))
+    }
+
+    fn position(self, o: &HitObject, time: f64) -> Point {
+        if self.samples.is_empty() {
+            return position(o, time);
+        }
+        let phase = ((time - o.time) / (o.end - o.time)).clamp(0., 1.) * f64::from(o.spans);
+        self.at(o, 1. - (phase % 2. - 1.).abs())
     }
 }
 
@@ -61,40 +155,6 @@ fn release_time(objects: &[HitObject], i: usize, end: f64) -> f64 {
         .get(i + 1)
         .map_or(f64::INFINITY, |next| start + (next.time - start) * 0.45);
     end.max((end + if end > start { 1. } else { 50. }).min(limit))
-}
-
-fn append_distances(o: &HitObject, lengths: &mut Vec<f64>) {
-    if o.path.len() < 2 || o.end <= o.time {
-        return;
-    }
-    lengths.push(0.);
-    let mut total = 0.;
-    for p in o.path.windows(2) {
-        total += (p[1].0 - p[0].0).hypot(p[1].1 - p[0].1);
-        lengths.push(total);
-    }
-}
-pub(super) fn path_distance(o: &HitObject) -> Vec<f64> {
-    let mut lengths = Vec::with_capacity(o.path.len());
-    append_distances(o, &mut lengths);
-    lengths
-}
-fn sampled_position(o: &HitObject, time: f64, lengths: &[f64]) -> Point {
-    if lengths.is_empty() {
-        return position(o, time);
-    }
-    let phase = ((time - o.time) / (o.end - o.time)).clamp(0., 1.) * f64::from(o.spans);
-    path_at(o, lengths, 1. - (phase % 2. - 1.).abs())
-}
-
-pub(super) fn path_at(o: &HitObject, lengths: &[f64], fraction: f64) -> Point {
-    let target = fraction * lengths.last().copied().unwrap_or(0.);
-    let next = lengths.partition_point(|&d| d <= target);
-    if next == 0 || next >= lengths.len() {
-        return o.path.last().copied().unwrap_or((o.x, o.y));
-    }
-    let t = (target - lengths[next - 1]) / (lengths[next] - lengths[next - 1]);
-    mix(o.path[next - 1], o.path[next], t)
 }
 
 impl Motion {
@@ -116,14 +176,11 @@ impl Motion {
     }
 
     pub(super) fn position(&self, i: usize, o: &HitObject, time: f64) -> Point {
-        sampled_position(o, time, self.paths.get(i).unwrap_or_default())
+        self.paths.get(i).position(o, time)
     }
 
-    pub(super) fn distances(&self, i: usize, o: &HitObject) -> std::borrow::Cow<'_, [f64]> {
-        match self.paths.get(i) {
-            Some(data) => data.into(),
-            None => path_distance(o).into(),
-        }
+    pub(super) fn distances(&self, i: usize) -> Distances<'_> {
+        self.paths.get(i)
     }
 }
 
@@ -152,10 +209,10 @@ impl ReplayRenderer {
             if count > 96_001 || frames.len() > 600_000 {
                 return Vec::new();
             }
-            let distances = self.auto.distances(i, o);
+            let distances = self.auto.distances(i);
             for j in 0..=count {
                 let time = o.time + length * j as f64 / count.max(1) as f64;
-                let (px, py) = sampled_position(o, time, &distances);
+                let (px, py) = distances.position(o, time);
                 let px = (px - offset) as f32;
                 let py = (py - offset) as f32;
                 if j == 0 && travel > 50. {
@@ -259,10 +316,7 @@ mod tests {
         slider.spans = 4;
         let motion = Motion::new(&map);
         let o = &map.objects[2];
-        assert!(matches!(
-            motion.distances(2, o),
-            std::borrow::Cow::Borrowed(_)
-        ));
+        assert_eq!(motion.distances(2).stride, 1);
         for step in (0..=800).rev().chain(0..=800) {
             let time = o.time + (o.end - o.time) * f64::from(step) / 800.;
             let (x, y) = motion.position(2, o, time);
@@ -270,10 +324,30 @@ mod tests {
             assert!((x - u).hypot(y - v) < 1e-9);
             assert_eq!(motion.position(100_000, o, time), (u, v));
         }
-        map.objects[2].path.resize(262_145, (0., 0.));
-        let paths = PathLengths::new(&map.objects);
-        assert!(paths.get(2).is_none());
-        assert!(paths.get(1).is_some());
+    }
+
+    #[test]
+    fn oversized_motion_index_preserves_bends_and_partial_blocks() {
+        let mut o = ReplayRenderer::demo().expect("demo").map.objects.remove(2);
+        o.path = (0..=1_001)
+            .map(|i| {
+                let n = i / 3;
+                (f64::from(n % 90), f64::from(n % 13))
+            })
+            .collect();
+        o.spans = 3;
+        let objects = vec![o; 300];
+        let index = PathLengths::new(&objects);
+        assert!(index.data.len() <= 262_144);
+        let last = index.get(299);
+        assert_eq!(last.stride, 2);
+        assert_eq!(last.samples.len(), 501);
+        let o = &objects[299];
+        let dense = PathLengths::new(std::slice::from_ref(o));
+        for step in (0..=4000).rev() {
+            let time = o.time + (o.end - o.time) * f64::from(step) / 4000.;
+            assert_eq!(last.position(o, time), dense.get(0).position(o, time));
+        }
     }
 
     #[test]

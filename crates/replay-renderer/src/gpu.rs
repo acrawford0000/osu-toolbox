@@ -731,7 +731,7 @@ impl Batch {
     // Viewer animation follows chart time, including seeks and reverse spans.
     fn animated_ball(
         &mut self,
-        distances: &[f64],
+        distances: super::auto::Distances<'_>,
         o: &super::HitObject,
         time: f64,
         field: &Field,
@@ -744,14 +744,14 @@ impl Batch {
         let phase = spans * (elapsed / duration).clamp(0., 1.);
         let reverse = (phase.floor().min(spans - 1.) as u32) % 2 == 1;
         let t = 1. - (phase % 2. - 1.).abs();
-        let at = |u| super::auto::path_at(o, distances, u);
+        let at = |u| distances.at(o, u);
         let (x, y) = at(t);
         let (a, b) = at(if t > 0.999 { t - 0.001 } else { t + 0.001 });
         let mut angle = (b - y).atan2(a - x);
         if reverse != (t > 0.999) {
             angle += std::f64::consts::PI;
         }
-        let speed = distances.last().copied().unwrap_or(0.) * spans / duration;
+        let speed = distances.length(o) * spans / duration;
         let delay = (0.15 / speed.max(1e-6)).max(1.) * 1000. / 60.;
         let frames = &self.art.ball_frames;
         let image = frames
@@ -912,7 +912,7 @@ impl Batch {
                 && time <= o.end
             {
                 self.animated_ball(
-                    &renderer.auto.distances(index, o),
+                    renderer.auto.distances(index),
                     o,
                     time,
                     &field,
@@ -1831,7 +1831,7 @@ mod tests {
         let mut sample = |time| {
             batch
                 .animated_ball(
-                    &crate::auto::path_distance(&slider),
+                    demo.auto.distances(2),
                     &slider,
                     time,
                     &field,

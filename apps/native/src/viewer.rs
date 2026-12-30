@@ -262,11 +262,13 @@ enum Sharing {
     Atlas,
 }
 impl Sharing {
-    fn experiment() -> Self {
+    fn configured() -> Self {
         match std::env::var("TOOLBOX_REPLAY_SHARING").as_deref() {
             Ok("pipeline") => Self::Pipeline,
-            Ok("atlas") => Self::Atlas,
-            _ => Self::Separate,
+            Ok("separate") => Self::Separate,
+            // Only the main and linked A use the same skin. Siblings own
+            // their writable buffers, cache slots and targets independently.
+            _ => Self::Atlas,
         }
     }
 }
@@ -1483,7 +1485,7 @@ pub(crate) fn connect(
             ) => {
                 invalidate.set(true);
                 active.replace(Some(Batch {
-                    sharing: Sharing::experiment(),
+                    sharing: Sharing::configured(),
                     device: device.clone(),
                     queue: queue.clone(),
                     views: Vec::new(),

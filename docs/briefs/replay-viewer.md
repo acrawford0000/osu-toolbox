@@ -390,3 +390,12 @@ after reverse seeks differed by at most one channel level. All 18 native
 Mania and Taiko images matched the earlier branch. These controls measure
 changes against the prior renderer. Absolute gameplay fidelity is a
 separate check.
+
+The follow-up keeps the cumulative distance samples within 2 MiB per
+chart, plus the per-object offsets. Oversized charts use a wider stride
+and scan the original segments between checkpoints. A 300,300-segment
+test checks the last path against a dense table in reverse time.
+Sharing immutable atlas data between main and linked A saved 11,427,840
+logical bytes in Mayday. Both atlas trials, both pipeline-only trials
+and both separate trials matched the same paused DX12 captures. The
+first-frame times overlapped, so treat this as a memory saving.
