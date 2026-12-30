@@ -16,19 +16,21 @@ export component ResultsGallery inherits Window {
     default-font-family: "Inter";
     background: Palette.bg;
     private property <int> page;
+    private property <int> page-size: 2;
     private property <int> state;
     private property <int> selected: -1;
     private property <int> pinned: -1;
     private property <string> track: collection.current-index == 1 ? "Blue Hour" : "Sea of Glass";
     private property <int> count: root.track.to-lowercase().starts-with(search.text.to-lowercase()) ? 32 : 0;
-    private property <int> index: root.page * 2;
+    private property <int> index: root.page * root.page-size;
     private property <string> heading: root.track + " · Take " + (root.index + 1);
-    private property <bool> light;
+    in-out property <bool> light;
     function theme() {
         Palette.index = root.light ? 1 : 0;
         Widgets.color-scheme = root.light ? ColorScheme.light : ColorScheme.dark;
     }
     init => { root.theme(); }
+    changed light => { root.theme(); }
     forward-focus: search;
     FocusScope {
         x: 0px; y: 0px; width: root.width; height: root.height;
@@ -45,11 +47,11 @@ export component ResultsGallery inherits Window {
                 }
                 Action {
                     label: root.light ? "Dark theme" : "Light theme";
-                    clicked => { root.light = !root.light; root.theme(); }
+                    clicked => { root.light = !root.light; }
                 }
             }
             search := LibrarySearch {
-                height: 40px; controls-width: 156px;
+                stack: root.width < 560px; height: self.stack ? 88px : 40px; controls-width: 156px;
                 label: "Search recordings";
                 placeholder-text: "Search recordings";
                 edited => { root.page = 0; }
@@ -66,8 +68,8 @@ export component ResultsGallery inherits Window {
                 description: root.state == 0 ? "Try the title “" + root.track + "”." : "";
                 action: root.state == 2 ? "Retry" : "Clear search";
                 activated => {
-                    if root.state == 2 { root.state = 0; } else { search.text = ""; }
-                    search.focus();
+                    if root.state == 2 { root.state = 0; } else { search.text = ""; root.page = 0; }
+                    search.focus-and-select();
                 }
             }
             if root.state == 0 && root.count > 0: VerticalLayout {
@@ -90,7 +92,8 @@ export component ResultsGallery inherits Window {
                         }
                     }
                 }
-                MediaRow {
+                if root.page-size > 1: MediaRow {
+                    height: root.width < 600px ? 72px : 88px;
                     heading: root.track + " · Take " + (root.index + 2);
                     action: "Inspect";
                     selected: root.selected == root.index + 1;
@@ -102,7 +105,9 @@ export component ResultsGallery inherits Window {
                 text: root.selected < 0 ? "Choose a recording to inspect." : "Inspecting take " + (root.selected + 1);
             }
             if root.state == 0 && root.count > 0: Pager {
-                page: root.page; size: 2; total: root.count; noun: "recordings";
+                page: root.page; size: root.page-size; total: root.count; noun: "recordings";
+                choices: ["1 per page", "2 per page"]; size-index: root.page-size - 1;
+                resize(choice) => { root.page-size = choice + 1; root.page = 0; }
                 step(delta) => { root.page += delta; }
                 jump(index) => { root.page = index; }
             }

@@ -1,0 +1,86 @@
+import "inter.ttf";
+import { Palette as Widgets } from "std-widgets.slint";
+import { Action, Copy, Heading, Note, Palette, Panel, ControlColors } from "controls.slint";
+import { CheckBox, Slider } from "adjustments.slint";
+import { SearchablePicker } from "searchable-picker.slint";
+import { MediaCover } from "media-cover.slint";
+import { MetricGrid } from "metric-grid.slint";
+
+// Offline fixture. The player picker returns source indices, not filtered positions.
+export component PickerGallery inherits Window {
+    title: "Toolbox selection";
+    preferred-width: 720px; preferred-height: 500px;
+    min-width: 400px; min-height: 500px;
+    default-font-family: "Inter";
+    background: Palette.bg;
+    in-out property <bool> light;
+    in-out property <int> player: 1;
+    private property <[string]> players: ["Aki", "Nori", "Aki"];
+    private property <float> accuracy: [96.42,98.16,99.73][player];
+    private property <bool> matches: accuracy >= threshold.value && (!full.checked || player == 2);
+    function theme() {
+        Palette.index = root.light ? 1 : 0;
+        Widgets.color-scheme = root.light ? ColorScheme.light : ColorScheme.dark;
+    }
+    init => { root.theme(); }
+    changed light => { root.theme(); }
+    forward-focus: picker;
+    VerticalLayout {
+        padding: 20px; spacing: 14px; alignment: start;
+        HorizontalLayout {
+            spacing: 8px;
+            Heading { text: "Player targets"; vertical-alignment: center; horizontal-stretch: 1; }
+            Action { label: root.light ? "Dark theme" : "Light theme"; clicked => { root.light = !root.light; } }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            MediaCover { width: 48px; height: 48px; thumbnail: true; }
+            VerticalLayout {
+                spacing: 4px;
+                Note { text: "Player · source index " + root.player; }
+                picker := SearchablePicker {
+                    label: "Player"; search-label: "Search players";
+                    model: root.players; current-index: root.player;
+                    // A host normally supplies this callback for an arbitrary model.
+                    filter(names, query) => {
+                        let q = query.to-lowercase();
+                        if q == "" { return [0,1,2]; }
+                        if names[0].to-lowercase().starts-with(q) { return [0,2]; }
+                        if names[1].to-lowercase().starts-with(q) { return [1]; }
+                        return [];
+                    }
+                    selected(index) => { root.player = index; }
+                }
+            }
+        }
+        MetricGrid {
+            labels: ["Accuracy", "Combo", "Misses", "Score"];
+            values: [root.accuracy + "%", ["482×","722×","815×"][root.player],
+                ["3","1","0"][root.player], ["716,902","844,017","932,061"][root.player]];
+            notes: ["Final", "Best", "Total", "Recorded"];
+        }
+        Panel {
+            VerticalLayout {
+                padding: 14px; spacing: 10px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Copy { text: "Target · " + round(threshold.value) + "%"; width: 108px; }
+                    threshold := Slider { accessible-label: "Target accuracy"; minimum: 90; value: 98; }
+                }
+                full := CheckBox { text: "Require a full combo"; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Copy {
+                text: root.matches ? "Target met" : "Below target";
+                color: root.matches ? ControlColors.success : ControlColors.warning;
+                accessible-live-region: polite; vertical-alignment: center; horizontal-stretch: 1;
+            }
+            Action {
+                label: "Reset";
+                clicked => { root.player = 1; threshold.value = 98; full.checked = false; picker.focus(); }
+            }
+        }
+    }
+}

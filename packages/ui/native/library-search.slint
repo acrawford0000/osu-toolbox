@@ -12,6 +12,8 @@ export component LibrarySearch inherits Rectangle {
     callback accepted(string);
     callback cleared();
     forward-focus: query;
+    out property <bool> has-focus: query.has-focus;
+    public function focus-and-select() { query.focus-and-select(); }
     in property <bool> stack;
     in property <length> controls-width: filters.preferred-width;
     preferred-width: 480px;
