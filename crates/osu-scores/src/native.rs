@@ -25,7 +25,7 @@ pub struct Sliders {
 /// A completed play. Accuracy is the recorded percentage, not a value reconstructed
 /// with today's slider weights. Projections recompute it from their revised hits.
 pub struct Play {
-    /// Head judgements. Catch already counts missed droplets in misses.
+    /// Head judgements including hold releases for native lazer mania.
     pub hits: Hits,
     /// Highest achieved combo.
     pub combo: u32,
@@ -70,7 +70,10 @@ impl Chart {
     /// The legacy offset is stored separately by rosu and applied on read by ParseCore.
     #[must_use]
     pub fn decode(bytes: &[u8], reference: &lazer_pp::Beatmap) -> Option<Self> {
-        if reference.is_convert
+        // For native catch the checked Gemini path matched lazer and beat the
+        // two-decoder path in every paired timing round. Skip the second decode.
+        if reference.mode as u8 == crate::Ruleset::Catch as u8
+            || reference.is_convert
             || reference.hit_objects.is_empty()
             || reference.hit_objects.len() > 100_000
             || !within_budget(bytes)
@@ -79,7 +82,7 @@ impl Chart {
             return None;
         }
         let map = Beatmap::from_bytes(bytes);
-        // Overlapping catch spinners can generate many objects while the last end
+        // Overlapping holds and spinners can generate many objects while the last end
         // time still looks reasonable. Budget cumulative time before expanding any.
         let mut remaining_ms = 50_000_000.0;
         for object in &map.objects {
@@ -176,12 +179,7 @@ impl Difficulty {
         let complete = match self.0 {
             Osu(_) => great + ok + meh + miss == u64::from(max.great),
             Taiko(_) => great + ok + miss == u64::from(max.great),
-            Catch(_) => {
-                great <= u64::from(max.great)
-                    && ok <= u64::from(max.large_tick_hit)
-                    && great + ok + miss == u64::from(max.great) + u64::from(max.large_tick_hit)
-                    && meh + good == u64::from(max.small_tick_hit)
-            }
+            Catch(_) => return Err("Use the checked catch calculator"),
             Mania(_) => great + ok + meh + perfect + good + miss == u64::from(max.perfect),
         };
         if !complete {
@@ -210,19 +208,12 @@ impl Difficulty {
                 hits.large_tick_miss = s.missed;
                 hits.slider_tail_hit = s.tails;
             }
-            Catch(_) => {
-                hits.ok = 0;
-                hits.meh = 0;
-                hits.large_tick_hit = h.n100;
-                hits.small_tick_hit = h.n50;
-                hits.small_tick_miss = h.n_katu;
-            }
             Mania(_) => {
                 hits.perfect = h.n_geki;
                 hits.good = h.n_katu;
             }
             Taiko(_) => hits.meh = 0,
-            Osu(_) => {}
+            Osu(_) | Catch(_) => {}
         }
         let accuracy = |h: &parsecore::Hits| {
             // Only osu!standard uses Score.accuracy. Other modes evaluate the judgements directly.
@@ -246,13 +237,10 @@ impl Difficulty {
                 .map_or_else(|| accuracy(&hits), |v| v / 100.),
             classic_points: legacy.then_some(u64::from(play.raw_score)),
         };
-        match self.0 {
-            Catch(_) => {
-                hits.great = max.great;
-                hits.large_tick_hit = max.large_tick_hit;
-            }
-            Mania(_) => hits.perfect += hits.miss,
-            Osu(_) | Taiko(_) => hits.great += hits.miss,
+        if matches!(self.0, Mania(_)) {
+            hits.perfect += hits.miss;
+        } else {
+            hits.great += hits.miss;
         }
         hits.miss = 0;
         if matches!(self.0, Osu(_)) && !legacy {
@@ -293,9 +281,9 @@ mod tests {
 
     #[test]
     fn overlapping_spinners_share_the_duration_limit() {
-        let mut bytes = b"osu file format v14\n[General]\nMode:2\n[HitObjects]\n".to_vec();
+        let mut bytes = b"osu file format v14\n[General]\nMode:0\n[HitObjects]\n".to_vec();
         bytes.extend_from_slice(b"256,192,1000,8,0,30001000\n256,192,2000,8,0,30002000\n");
-        let map = lazer_pp::Beatmap::from_bytes(&bytes).expect("valid catch chart");
+        let map = lazer_pp::Beatmap::from_bytes(&bytes).expect("valid standard chart");
         assert!(Chart::decode(&bytes, &map).is_none());
     }
 }

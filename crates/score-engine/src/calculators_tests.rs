@@ -412,7 +412,7 @@ fn dt_matches_lazer_with_misses_lost_combo_and_an_uncollected_slider() {
 }
 
 #[test]
-fn native_dt_counts_droplets_and_mania_releases_like_lazer() {
+fn dt_matches_lazer_for_taiko_catch_and_mania() {
     for (mode, counts, combo, expected) in [
         (1, [97, 1, 0, 0, 0, 2], 100, 259.30030033830764),
         (2, [99, 1, 12, 0, 2, 3], 103, 309.48912449807335),
@@ -431,10 +431,8 @@ fn native_dt_counts_droplets_and_mania_releases_like_lazer() {
         let result = map
             .calculate(&s, Some(&serde_json::json!({})), None)
             .unwrap();
-        assert!(matches!(
-            map.diffs.values().next(),
-            Some(Attributes::Native(_))
-        ));
+        let cached = map.diffs.values().next().unwrap();
+        assert_eq!(matches!(cached, Attributes::Gemini(_)), mode == 2);
         assert_eq!(result.max_combo, combo);
         assert!(
             (result.pp - expected).abs() < 1e-8,
