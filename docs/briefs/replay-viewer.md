@@ -21,6 +21,7 @@ Use Rust for stable and lazer gameplay across standard, taiko, catch and mania. 
 
 ## Current work
 
+- **Linked windows and playback in Slint** — Compare the same installed difficulty in A–B or A–D. Keep playback running across Viewer, Linked windows and All inputs. Preserve other slots when changing layout. The hitsounds level remains session-wide. Verify with the viewer-ui comparison script and the native viewer-pages scenarios.
 - **Installed library in Slint** — Dalton chose the released Tauri layout for both contexts. Reuse the shared folder registry, exact-revision score engine reads and renderer skin loaders. Replays, Beatmaps and Skins must work without manual file export. Validate source revocation, partial or unavailable media, stale searches, keyboard recovery, Auto playback and replacing a linked track without disturbing other tracks. Native modded and converted replay playback remains a separate gap.
 
 - **Replay search performance** — A separate metadata queue batches 16 visible revisions, revalidates 128 recent previews and ignores late replies. The native search index is scoped to one observed history version. Verify cross-host results, removal, refresh and repeated literal queries with the [card benchmark](../card-benchmark.md) and replay search tests.

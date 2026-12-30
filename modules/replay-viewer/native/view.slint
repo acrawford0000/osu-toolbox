@@ -146,6 +146,12 @@ export global Player {
     in-out property <bool> loading;
     in-out property <bool> compare;
     in-out property <bool> linked;
+    in-out property <bool> paired;
+    in-out property <[int]> offsets: [0,0,0,0];
+    in-out property <[string]> results: ["","","",""];
+    in-out property <string> recorded-final;
+    in-out property <string> difficulty;
+    public pure function track-time(i: int) -> float { return max(0, time + offsets[i]); }
     in-out property <bool> looping;
     in-out property <float> loop-start;
     in-out property <float> loop-end;
@@ -221,6 +227,8 @@ export global Player {
 }
 
 export component PlaybackKeys inherits FocusScope {
+    in property <bool> session-page;
+    callback back-to-viewer();
     in property <bool> remote;
     key-pressed(e) => {
         if Player.library-visible { if e.text == Key.Escape { Player.library(3,0); return accept; } return reject; }
@@ -233,6 +241,7 @@ export component PlaybackKeys inherits FocusScope {
             return accept;
         }
         if e.text == Key.Escape && Player.immersive { Player.fullscreen(false); return accept; }
+        if e.text == Key.Escape && root.session-page { root.back-to-viewer(); return accept; }
         if !Player.ready || e.modifiers.control || e.modifiers.alt { return reject; }
         if root.remote && e.text == Key.F9 && !e.modifiers.shift && !e.modifiers.meta {
             if !e.repeat { Player.open("metrics"); }
@@ -517,15 +526,15 @@ component SkinChoice inherits HorizontalLayout {
 
 component FileActions inherits HorizontalLayout {
     callback link();
-    if Player.library-kind == 0 && Player.library-slot == 0: Action {
+    if Player.library-kind == 0: Action {
         label: "Open score link"; enabled: !Player.loading && !Player.library-busy;
         clicked => { root.link(); }
     }
     spacing: 6px; alignment: start;
 
-    if Player.library-kind != 2 && Player.library-slot == 0: Action {
+    if Player.library-kind != 2: Action {
         label: Player.library-kind == 1 ? "Open beatmap" : "Open replay"; primary: true; enabled: !Player.loading;
-        clicked => { Player.file(Player.library-kind == 1 ? "map" : "replay"); }
+        clicked => { Player.file(Player.library-kind == 1 ? "map" : ["replay","file-b","file-c","file-d"][Player.library-slot]); }
     }
     if Player.library-kind == 2: Action {
         label: "Skin folder"; primary: true; enabled: Player.ready;
@@ -757,7 +766,7 @@ component LibraryPicker inherits FocusScope {
     VerticalLayout {
         visible: root.linking;
         spacing: 12px;
-        Heading { text: "Open score link"; font-size: 20px; }
+        Heading { text: Player.library-slot == 0 ? "Open score link" : "Open score link for " + ["A","B","C","D"][Player.library-slot]; font-size: 20px; }
         Note { text: "Use your shared osu! connection to request a replay. Availability depends on the score."; wrap: word-wrap; }
         Note { text: "Requires an installed matching beatmap and a recording with no mods."; wrap: word-wrap; }
         Heading { text: "osu! score URL"; font-size: 13px; }
@@ -1085,7 +1094,7 @@ export component ReplayTransport inherits Panel {
     private property <bool> narrow: self.width < 640px;
     private property <bool> stacked: self.width < 1020px;
     private property <bool> folded;
-    height: (self.folded ? 144px : 190px) + (self.stacked ? 44px : 0px) + (self.narrow ? 44px : 0px);
+    height: (self.folded ? 144px : 190px) + (self.stacked ? 44px : 0px) + (self.narrow ? 66px : 0px);
     VerticalLayout {
         padding: root.narrow ? 12px : 16px; spacing: 7px;
         HorizontalLayout {
@@ -1104,6 +1113,10 @@ export component ReplayTransport inherits Panel {
                 accessible-label: root.folded ? "Expand timeline" : "Collapse timeline";
                 clicked => { root.folded = !root.folded; }
             }
+        }
+        if root.narrow: Copy {
+            text: "Object density · " + Player.clock-text(max(0, Player.duration - Player.time), true) + " remaining";
+            color: Palette.muted; font-size: 12px;
         }
         if !root.folded: Timeline { position: Player.time; duration: Player.duration; seek(t) => { Player.seek(t); } }
         if root.folded: Slider {
@@ -1148,6 +1161,34 @@ export component ReplayTransport inherits Panel {
     }
 }
 
+export component TrackKeys inherits Rectangle {
+    in property <int> slot;
+    in property <bool> compact;
+    min-width: 0px; preferred-width: 180px; horizontal-stretch: 1;
+    height: compact ? 26px : 32px;
+    lights := HorizontalLayout {
+        x: 0; y: 0; width: 100%; height: 100%;
+        private property <bool> lazer: Player.standard && [Player.lazer,Player.lazer-b,Player.lazer-c,Player.lazer-d][root.slot];
+        private property <int> count: Player.ruleset == "osu!mania" ? Player.columns : Player.ruleset == "osu!catch" ? 3 : self.lazer ? 2 : 4;
+        spacing: 4px; alignment: start;
+        for j in lights.count: Rectangle {
+            private property <int> mask: [Player.inputs,Player.inputs-b,Player.inputs-c,Player.inputs-d][root.slot];
+            private property <int> bit: [1,2,4,8,16,32,64,128,256,512,1024,2048,4096,8192,16384,32768,65536,131072][j];
+            private property <bool> down: mask >= 0 && (!Player.standard ? mod(mask,bit*2) >= bit :
+                lights.lazer ? (j == 0 ? mod(mask,2) == 1 || mod(mask,8) >= 4 : mod(mask,4) >= 2 || mask >= 8) :
+                j == 0 ? mod(mask,8) >= 4 : j == 1 ? mask >= 8 : j == 2 ? mod(mask,2) == 1 && mod(mask,8) < 4 : mod(mask,4) >= 2 && mask < 8);
+            height: root.compact ? 26px : 32px; width: min(root.compact ? 42px : 54px, lights.width / max(1,lights.count) - 4px); border-radius: 8px;
+            background: down ? (Player.ruleset == "osu!taiko" ? (mod(j,2) == 0 ? #ff8945 : #55bafa) : Palette.accent) : Palette.hover;
+            Heading {
+                x: 0; width: 100%; height: 100%;
+                text: Player.ruleset == "osu!mania" ? "" + (j+1) : Player.ruleset == "osu!taiko" ? ["Don L","Rim L","Don R","Rim R"][j] :
+                    Player.ruleset == "osu!catch" ? ["Dash","Left","Right"][j] : lights.lazer ? ["Left","Right"][j] : ["K1","K2","M1","M2"][j];
+                font-size: parent.width < 22px ? 10px : 14px; color: parent.down ? Palette.bg : Palette.text; horizontal-alignment: center; vertical-alignment: center;
+            }
+        }
+    }
+}
+
 component InspectorBody inherits VerticalLayout {
     callback collapse();
     private property <float> at: Player.ready ? TimelineState.inspect(Player.time, TimelineState.revision, 0) : -1;
@@ -1161,12 +1202,12 @@ component InspectorBody inherits VerticalLayout {
         spacing: 5px;
         HorizontalLayout {
             Heading {
-                text: (root.missed ? "Miss" : "Break") + " · " + TimelineState.inspect(Player.time, TimelineState.revision, 2) + " of " + TimelineState.inspect(Player.time, TimelineState.revision, 3);
+                text: (root.missed ? "Miss" : "Break") + " " + TimelineState.inspect(Player.time, TimelineState.revision, 2) + " of " + TimelineState.inspect(Player.time, TimelineState.revision, 3);
                 font-size: 22px; color: root.missed ? Palette.error : Palette.accent; horizontal-stretch: 1;
             }
             Copy { text: Player.clock-text(root.at, true); vertical-alignment: center; }
         }
-        Note { text: "Estimated · " + round(abs(Player.time - root.at)) + (Player.time < root.at ? " ms ahead" : " ms ago"); }
+        Note { text: "Estimated · " + Player.clock-text(abs(Player.time - root.at), true) + (Player.time < root.at ? " ahead" : " ago"); }
         HorizontalLayout {
             spacing: 6px; alignment: start;
             Action { label: "Jump to event"; size: small; variant: secondary; clicked => { Player.seek(root.at); } }
@@ -1183,29 +1224,23 @@ component InspectorBody inherits VerticalLayout {
     if root.at < 0: Note { text: "No estimated misses or breaks on supported objects."; }
     HorizontalLayout {
         Heading { text: Player.automatic ? "Auto inputs" : "Recorded inputs"; font-size: 14px; horizontal-stretch: 1; }
-        Copy { text: Player.clock-text(Player.time, true); font-size: 12px; color: Palette.muted; }
+        Copy { text: Player.clock-text(Player.track-time(0), true); font-size: 12px; color: Palette.muted; }
     }
-    if Player.standard && Player.inputs >= 0: HorizontalLayout {
-        spacing: 5px; alignment: start;
-        for key[i] in ["K1", "K2", "M1", "M2"]: Rectangle {
-            width: 42px; height: 30px; border-radius: 8px;
-            private property <bool> down: i == 0 ? mod(Player.inputs, 8) >= 4 : i == 1 ? mod(Player.inputs, 16) >= 8
-                : i == 2 ? mod(Player.inputs, 2) == 1 && mod(Player.inputs, 8) < 4 : mod(Player.inputs, 4) >= 2 && mod(Player.inputs, 16) < 8;
-            background: self.down ? Palette.accent : Palette.field;
-            Copy { text: key; color: parent.down ? Palette.onAccent : Palette.text; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
-        }
-        Rectangle { horizontal-stretch: 1; }
-    }
+    if Player.inputs >= 0: TrackKeys { slot: 0; compact: true; }
     if TimelineState.inputs.width > 0: HorizontalLayout {
-        Copy { text: "Inputs · 4s"; color: Palette.muted; font-size: 12px; horizontal-stretch: 1; }
-        Copy { text: Player.clock-text(Player.time, true); color: Palette.accent; font-size: 12px; }
+        spacing: 4px;
+        Copy { text: "Inputs · 4s"; color: Palette.muted; font-size: 11px; horizontal-stretch: 1; }
+        for delta in [-2000,0,2000]: Copy {
+            text: Player.clock-text(max(0, Player.time + Player.offsets[0] + delta), true);
+            color: delta == 0 ? Palette.accent : Palette.muted; font-size: 11px;
+        }
     }
     RecordedInputs { position: Player.time; lazer: Player.lazer; }
     HorizontalLayout {
         Copy { text: Player.automatic ? "Auto" : Player.lazer ? "lazer" : "stable"; color: Palette.muted; horizontal-stretch: 1; }
-        Copy { text: Player.stats-a.ur; }
+        if Player.stats-a.ur != "": Copy { text: Player.stats-a.ur + " UR"; }
     }
-    if !Player.automatic: Note { text: Player.score + " · " + Player.combo; }
+    if !Player.automatic: Note { text: "Recorded final · " + Player.recorded-final; wrap: word-wrap; }
     EventNavigation { time: Player.time; seek(t) => { Player.seek(t); } }
     Rectangle { height: 1px; background: Palette.border; }
     if Player.compare: VerticalLayout {
@@ -1256,6 +1291,7 @@ export component Viewer inherits PlaybackKeys {
     private property <bool> compact: self.width < 680px;
     private property <bool> side: self.width >= 1152px && self.height >= 640px;
     private property <bool> inspector-hidden;
+    private property <bool> window-actions;
     private property <bool> browsing: Player.library-visible;
     changed browsing => { if !self.browsing && self.visible { root.focus(); } }
     if Player.library-visible: LibraryPicker { width: 100%; height: 100%; manage(section) => { root.manage(section); } }
@@ -1267,7 +1303,7 @@ export component Viewer inherits PlaybackKeys {
         content-width: self.visible-width;
         content-height: body.preferred-height;
         body := VerticalLayout {
-            width: scroll.visible-width; height: self.preferred-height;
+            width: scroll.visible-width - (root.side && !root.inspector-hidden ? 0px : 10px); height: self.preferred-height;
             spacing: 16px; alignment: start;
             VerticalLayout {
                 spacing: 6px;
@@ -1315,11 +1351,27 @@ export component Viewer inherits PlaybackKeys {
                     enabled: !Player.loading; clicked => { root.focus(); Player.open("toggle-auto"); }
                 }
                 if Player.duration > 0: Action {
-                    label: "Linked windows (" + (Player.linked && Player.compare ? 1 : 0) + ")";
-                    size: small; clicked => { root.manage("compare"); }
+                    label: "Linked windows (" + (Player.linked && Player.compare ? 1 : 0) + (root.window-actions ? ")  ⌃" : ")  ⌄");
+                    size: small; clicked => { root.window-actions = !root.window-actions; }
                 }
                 if Player.duration <= 0: Action { label: "Search replays"; primary: true; enabled: !Player.loading; clicked => { root.manage("search"); } }
                 if Player.duration <= 0: Action { label: "Viewer options"; clicked => { root.options(); } }
+            }
+            if root.window-actions && Player.duration > 0: HorizontalLayout {
+                spacing: 6px; alignment: start;
+                Action { label: "Manage windows"; size: small; clicked => { root.manage("compare"); } }
+                Action {
+                    label: Player.linked ? "Close replay grid" : "Open replay grid"; size: small; enabled: Player.ready;
+                    clicked => {
+                        if Player.compare { Player.linked = !Player.linked; } else { Player.open("grid"); }
+                        root.manage("compare");
+                    }
+                }
+                Action {
+                    label: root.compact ? "+ Replay" : "+  Add another replay"; accessible-label: "Add another replay";
+                    size: small; enabled: Player.ready && Player.next-track > 0;
+                    clicked => { Player.search-library(0, Player.next-track); }
+                }
             }
             if Player.duration <= 0: HorizontalLayout {
                 spacing: 6px; alignment: start;
@@ -1333,7 +1385,7 @@ export component Viewer inherits PlaybackKeys {
                 height: (body.width - (root.side && !root.inspector-hidden && Player.duration > 0 ? self.inspector-width + 16px : 0px)) * 9 / 16;
                 Panel {
                     // A rounded clip would cache the live GPU texture.
-                    horizontal-stretch: 1; clip: true; border-radius: Player.duration > 0 ? 0px : 12px;
+                    horizontal-stretch: 1; clip: true; border-radius: 12px;
                     if Player.duration > 0: Rectangle { background: #080910; }
                     if Player.backdrop.width > 0: Image { source: Player.backdrop; width: 100%; height: 100%; image-fit: cover; opacity: Player.stage-shade ? 1 : 1 - ViewerOptions.dim; }
                     Image { source: Player.frame; width: 100%; height: 100%; image-fit: contain; }
@@ -1501,7 +1553,12 @@ export component LinkedViewer inherits Window {
             padding: Player.immersive ? 0px : 8px; spacing: Player.immersive ? 0px : 8px;
             if !Player.immersive: HorizontalLayout {
                 height: 34px; spacing: 12px;
-                Heading { text: Player.title; horizontal-stretch: 1; vertical-alignment: center; }
+                Heading { text: "Replay grid · " + Player.title; min-width: 0px; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+                ComboBox {
+                    width: 138px; model: ["Side by side", "Four games"]; accessible-label: "Grid layout";
+                    current-index: Player.paired ? 0 : 1;
+                    selected(index) => { Player.open(index == 0 ? "grid-pair" : "grid-four"); }
+                }
                 Copy { text: Player.clock; color: Palette.accent; vertical-alignment: center; }
                 Action {
                     label: Player.playing ? "Pause" : "Play"; enabled: Player.ready;
@@ -1516,16 +1573,17 @@ export component LinkedViewer inherits Window {
                 vertical-stretch: 1; background: Palette.border;
                 private property <length> gap: Player.immersive ? 0px : 2px;
                 private property <length> w: (self.width - gap) / 2;
-                private property <length> h: (self.height - gap) / 2;
+                private property <length> h: Player.paired ? self.height : (self.height - gap) / 2;
                 Tile { x: 0; y: 0; width: grid.w; height: grid.h; frame: Player.tile-a; mask: Player.inputs; lazer: Player.lazer; }
                 Tile { slot: 1; x: grid.w + grid.gap; y: 0; width: grid.w; height: grid.h; frame: Player.tile-b; mask: Player.inputs-b; lazer: Player.lazer-b; }
-                Tile { slot: 2; x: 0; y: grid.h + grid.gap; width: grid.w; height: grid.h; frame: Player.tile-c; mask: Player.inputs-c; lazer: Player.lazer-c; }
-                Tile { slot: 3; x: grid.w + grid.gap; y: grid.h + grid.gap; width: grid.w; height: grid.h; frame: Player.tile-d; mask: Player.inputs-d; lazer: Player.lazer-d; }
+                if !Player.paired: Tile { slot: 2; x: 0; y: grid.h + grid.gap; width: grid.w; height: grid.h; frame: Player.tile-c; mask: Player.inputs-c; lazer: Player.lazer-c; }
+                if !Player.paired: Tile { slot: 3; x: grid.w + grid.gap; y: grid.h + grid.gap; width: grid.w; height: grid.h; frame: Player.tile-d; mask: Player.inputs-d; lazer: Player.lazer-d; }
                 if ViewerOptions.show-hud && !Player.matched-surface: Rectangle {
                     for name[i] in [Player.label-a, Player.label-b, Player.label-c, Player.label-d]: GridReadout {
+                        visible: !Player.paired || i < 2;
                         stage-width: grid.width; stage-height: grid.height;
                         slot: i; label: ["A", "B", "C", "D"][i] + " · " + name;
-                        clock: Player.card-clock;
+                        clock: Player.offsets[i] == 0 ? Player.card-clock : Player.clock-text(Player.track-time(i), true);
                         mask: ViewerOptions.show-keys && Player.standard
                             ? (i == 0 ? Player.inputs : i == 1 ? Player.inputs-b : i == 2 ? Player.inputs-c : Player.inputs-d)
                             : -1;

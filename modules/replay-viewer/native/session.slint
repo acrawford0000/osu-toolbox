@@ -1,7 +1,7 @@
-import { ScrollView } from "std-widgets.slint";
+import { ScrollView, ComboBox } from "std-widgets.slint";
 import { Action, Palette, Heading, Note, Panel, Copy } from "../../../packages/ui/native/controls.slint";
 import { Slider } from "../../../packages/ui/native/adjustments.slint";
-import { Player, Tile, ReplayTransport, HitSource } from "view.slint";
+import { Player, PlaybackKeys, TrackKeys, Tile, ReplayTransport, HitSource } from "view.slint";
 import { ViewerOptions } from "options.slint";
 import { Roster } from "roster.slint";
 import { RecordedInputs } from "timeline.slint";
@@ -19,21 +19,40 @@ component WindowsList inherits Panel {
     VerticalLayout {
         padding: 16px; spacing: 12px;
         Heading { text: "Windows"; font-size: 16px; }
-        for name[i] in [Player.label-a, Player.label-b, Player.label-c, Player.label-d]: VerticalLayout {
-            spacing: 4px;
-            if i == 0 || Player.compare: Action {
-                label: i == 0 ? Player.ruleset + "  ·  Main" : "Track " + ["A","B","C","D"][i] + "  ·  " + name;
-                min-width: 0px; accessible-label: self.label;
-                variant: row; row-selected: Player.preview-slot == i;
-                border-color: self.row-selected ? Palette.accent.with-alpha(0.55) : Palette.border; border-width: 1px;
-                clicked => { Player.preview-slot = i; }
+        for i in (Player.compare ? 4 : 1): Action {
+            private property <string> name: [Player.label-a, Player.label-b, Player.label-c, Player.label-d][i];
+            private property <string> title: Player.ruleset + (i == 0 ? " · Main" : " · Track " + ["A","B","C","D"][i]);
+            private property <string> details: ["A","B","C","D"][i] + " · " + name + " · " + Player.difficulty;
+            min-width: 0px; height: 78px; accessible-label: title + " · " + details;
+            variant: row; row-selected: Player.preview-slot == i;
+            border-color: self.row-selected ? Palette.accent.with-alpha(0.55) : Palette.border;
+            clicked => { Player.preview-slot = i; }
+            Heading {
+                x: 12px; y: 14px; width: parent.width - 24px; height: 20px;
+                text: parent.title; horizontal-alignment: center; font-size: 14px; overflow: elide;
             }
-            if i == 0 || Player.compare: Note {
-                text: ["A","B","C","D"][i] + "  ·  " + name + (i == 0 ? "  ·  " + Player.title : "");
+            Copy {
+                x: 12px; y: 43px; width: parent.width - 24px; height: 20px;
+                text: parent.details; color: Palette.muted; font-size: 13px; overflow: elide;
             }
         }
         Action { label: "All inputs"; clicked => { root.inputs(); } }
         Note { text: "One soundtrack · Play and seek in either window"; }
+    }
+}
+
+component TrackActions inherits VerticalLayout {
+    in property <int> slot;
+    callback browse(int);
+    spacing: 8px; alignment: start;
+    if root.slot > 0 || Player.next-track > 0: Action {
+        label: root.slot == 0 ? "+  Add replay to " + ["A","B","C","D"][Player.next-track] : "Replace " + ["A","B","C","D"][root.slot];
+        enabled: Player.ready;
+        clicked => { root.browse(root.slot == 0 ? Player.next-track : root.slot); }
+    }
+    if root.slot > 0 && [Player.label-a,Player.label-b,Player.label-c,Player.label-d][root.slot] != "Auto": Action {
+        label: "Replace with Auto"; enabled: Player.ready;
+        clicked => { Player.open(["","auto-b","auto-c","auto-d"][root.slot]); }
     }
 }
 
@@ -44,6 +63,8 @@ component Preview inherits Panel {
     private property <string> name: [Player.label-a,Player.label-b,Player.label-c,Player.label-d][slot];
     private property <string> skin: [Player.stats-a.skin,Player.stats-b.skin,Player.stats-c.skin,Player.stats-d.skin][slot];
     in property <length> area-width;
+    in property <length> viewport;
+    private property <length> video-width: min(area-width - 24px, max(210px, viewport - 410px) * 16 / 9);
     private property <bool> narrow: area-width < 580px;
     VerticalLayout {
         padding: 12px; spacing: 10px;
@@ -54,37 +75,46 @@ component Preview inherits Panel {
             if !root.narrow: Rectangle { horizontal-stretch: 1; }
             Action {
                 width: min(208px, root.area-width * 0.44);
-                label: root.skin == "" ? "Change skin" : root.skin;
+                label: (root.skin == "" ? "Change skin" : root.skin) + "  ⌄";
                 accessible-label: "Skin for " + root.letter;
                 enabled: Player.ready;
                 clicked => { root.browse(2, root.slot); }
             }
             VerticalLayout {
                 width: min(192px, root.area-width * 0.44);
-                Copy { text: "Hitsounds  " + round(ViewerOptions.hits * 100) + "%"; font-size: 13px; }
-                Slider { accessible-label: "Hitsound volume"; maximum: 1; step: 0.01; value <=> ViewerOptions.hits; }
+                Copy { text: "Session hitsounds  " + round(ViewerOptions.hits * 100) + "%"; font-size: 13px; }
+                Slider { accessible-label: "Session hitsound volume"; maximum: 1; step: 0.01; value <=> ViewerOptions.hits; }
             }
         }
-        Tile {
-            slot: root.slot;
-            height: max(1px, (root.area-width - 24px) * 9 / 16);
+        Rectangle {
+            height: root.video-width * 9 / 16;
+            Tile {
+            x: (parent.width - self.width) / 2;
+            slot: root.slot; width: root.video-width; height: 100%;
             frame: root.slot == 0 ? Player.frame : Player.tile-a;
             mask: [Player.inputs,Player.inputs-b,Player.inputs-c,Player.inputs-d][root.slot];
             lazer: [Player.lazer,Player.lazer-b,Player.lazer-c,Player.lazer-d][root.slot];
+            }
         }
         HorizontalLayout {
-            spacing: 8px;
-            Heading { text: root.letter + " · " + root.name; font-size: 14px; horizontal-stretch: 1; vertical-alignment: center; }
-            Action {
-                visible: root.slot != 0 || Player.next-track > 0;
-                label: root.slot == 0 ? "+  Add to " + ["A","B","C","D"][Player.next-track] : "Replace"; size: small; enabled: Player.ready;
-                clicked => { root.browse(0, root.slot == 0 ? Player.next-track : root.slot); }
+            spacing: 10px;
+            Rectangle {
+                horizontal-stretch: 1; border-width: 1px; border-color: Palette.accent.with-alpha(0.65);
+                background: Palette.accent.with-alpha(0.055); border-radius: 10px;
+                VerticalLayout {
+                    padding: 12px; spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 4px;
+                        Heading { text: root.letter + " · " + root.name; horizontal-stretch: 1; font-size: 14px; }
+                        Copy { text: "Selected"; color: Palette.muted; font-size: 12px; }
+                    }
+                    Note { text: Player.difficulty + " · " + Player.results[root.slot]; wrap: word-wrap; }
+                    TrackKeys { slot: root.slot; compact: true; }
+                }
             }
-            if root.slot > 0: Action {
-                label: "Use Auto"; size: small; enabled: Player.ready;
-                clicked => { Player.open(["","auto-b","auto-c","auto-d"][root.slot]); }
-            }
+            if !root.narrow: TrackActions { slot: root.slot; width: (root.area-width - 34px) / 2; browse(i) => { root.browse(0,i); } }
         }
+        if root.narrow: TrackActions { slot: root.slot; browse(i) => { root.browse(0,i); } }
         if Player.compare && Player.standard: HitSource {}
         if Player.compare: Action { label: "Remove B–D and keep A"; enabled: Player.ready; clicked => { Player.open("solo"); } }
     }
@@ -99,27 +129,9 @@ component InputTracks inherits VerticalLayout {
                 HorizontalLayout {
                     spacing: 8px;
                     Heading { text: ["A","B","C","D"][i] + " · " + name; font-size: 16px; horizontal-stretch: 1; vertical-alignment: center; }
-                    Copy { text: Player.clock-text(Player.time,true); vertical-alignment: center; }
+                    Copy { text: Player.clock-text(Player.track-time(i),true); vertical-alignment: center; }
                 }
-                lights := HorizontalLayout {
-                    private property <bool> lazer: Player.standard && [Player.lazer,Player.lazer-b,Player.lazer-c,Player.lazer-d][i];
-                    private property <int> count: Player.ruleset == "osu!mania" ? Player.columns : Player.ruleset == "osu!catch" ? 3 : self.lazer ? 2 : 4;
-                    spacing: 4px; alignment: start;
-                    for j in lights.count: Rectangle {
-                        private property <int> mask: [Player.inputs,Player.inputs-b,Player.inputs-c,Player.inputs-d][i];
-                        private property <int> bit: [1,2,4,8,16,32,64,128,256,512,1024,2048,4096,8192,16384,32768,65536,131072][j];
-                        private property <bool> down: mask >= 0 && (!Player.standard ? mod(mask,bit*2) >= bit :
-                            lights.lazer ? (j == 0 ? mod(mask,2) == 1 || mod(mask,8) >= 4 : mod(mask,4) >= 2 || mask >= 8) :
-                            j == 0 ? mod(mask,8) >= 4 : j == 1 ? mask >= 8 : j == 2 ? mod(mask,2) == 1 && mod(mask,8) < 4 : mod(mask,4) >= 2 && mask < 8);
-                        height: 32px; width: min(54px, lights.width / max(1,lights.count) - 4px); border-radius: 8px;
-                        background: down ? (Player.ruleset == "osu!taiko" ? (mod(j,2) == 0 ? #ff8945 : #55bafa) : Palette.accent) : Palette.hover;
-                        Heading {
-                            text: Player.ruleset == "osu!mania" ? "" + (j+1) : Player.ruleset == "osu!taiko" ? ["Don L","Rim L","Don R","Rim R"][j] :
-                                Player.ruleset == "osu!catch" ? ["Dash","Left","Right"][j] : lights.lazer ? ["Left","Right"][j] : ["K1","K2","M1","M2"][j];
-                            font-size: parent.width < 22px ? 10px : 14px; color: parent.down ? Palette.bg : Palette.text; horizontal-alignment: center; vertical-alignment: center;
-                        }
-                    }
-                }
+                TrackKeys { slot: i; }
                 if i == 0 && Player.standard: RecordedInputs { position: Player.time; lazer: Player.lazer; }
             }
         }
@@ -135,7 +147,17 @@ component GridButton inherits Action {
     }
 }
 
-export component SessionPage inherits FocusScope {
+component GridActions inherits HorizontalLayout {
+    spacing: 10px; alignment: start;
+    ComboBox {
+        width: 146px; accessible-label: "Grid layout"; model: ["Side by side","Four games"];
+        current-index: Player.paired ? 0 : 1;
+        selected(index) => { Player.paired = index == 0; }
+    }
+    GridButton {}
+}
+
+export component SessionPage inherits PlaybackKeys {
     in property <bool> inputs;
     callback navigate(string);
     callback browse(int, int);
@@ -144,17 +166,14 @@ export component SessionPage inherits FocusScope {
     private property <int> count: Player.compare ? 4 : 1;
     init => { root.focus(); }
     changed inputs => { scroll.content-y = 0px; root.focus(); }
-    key-pressed(e) => {
-        if e.text == Key.Escape { root.navigate("viewer"); return accept; }
-        if e.text == " " && Player.ready { if !e.repeat { Player.toggle(); } return accept; }
-        return reject;
-    }
+    session-page: true;
+    back-to-viewer => { root.navigate("viewer"); }
     scroll := ScrollView {
         horizontal-scrollbar-policy: always-off;
         content-width: self.visible-width;
         content-height: body.preferred-height;
         body := VerticalLayout {
-            width: scroll.visible-width; height: self.preferred-height;
+            width: scroll.visible-width - 10px; height: self.preferred-height;
             alignment: start; spacing: 16px;
             HorizontalLayout {
                 spacing: 12px;
@@ -175,23 +194,23 @@ export component SessionPage inherits FocusScope {
                         VerticalLayout {
                             horizontal-stretch: 1;
                             Heading { text: "Replay grid"; font-size: 15px; }
-                            Note { text: "Four synchronized views. Unassigned tracks play automatically."; }
+                            Note { text: Player.paired ? "Side by side shows A and B. Choose Four games to include C and D." : "Compare synchronized plays on the same difficulty. Unassigned tracks use Auto."; }
                         }
-                        if !root.narrow: GridButton {}
+                        if !root.narrow: GridActions {}
                     }
-                    if root.narrow: HorizontalLayout { alignment: start; GridButton {} }
+                    if root.narrow: GridActions {}
                 }
             }
             if !root.inputs && Player.duration > 0 && !root.narrow: HorizontalLayout {
                 spacing: 12px;
                 VerticalLayout {
-                    alignment: start; width: min(360px,body.width * 0.33);
+                    alignment: start; width: min(384px,body.width * 0.33);
                     WindowsList { inputs => { root.navigate("inputs"); } }
                 }
-                Preview { area-width: body.width - min(360px,body.width * 0.33) - 12px; horizontal-stretch: 1; browse(k,i) => { root.browse(k,i); } }
+                Preview { viewport: root.height; area-width: body.width - min(384px,body.width * 0.33) - 12px; horizontal-stretch: 1; browse(k,i) => { root.browse(k,i); } }
             }
             if !root.inputs && Player.duration > 0 && root.narrow: WindowsList { inputs => { root.navigate("inputs"); } }
-            if !root.inputs && Player.duration > 0 && root.narrow: Preview { area-width: body.width; browse(k,i) => { root.browse(k,i); } }
+            if !root.inputs && Player.duration > 0 && root.narrow: Preview { viewport: root.height; area-width: body.width; browse(k,i) => { root.browse(k,i); } }
             if Player.duration > 0: ReplayTransport { done => { root.focus(); } }
             if !root.inputs: HorizontalLayout {
                 spacing: 6px; alignment: start;

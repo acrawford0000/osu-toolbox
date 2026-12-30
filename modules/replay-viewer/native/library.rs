@@ -71,6 +71,11 @@ impl Selection {
     }
 }
 
+pub(super) fn local_track(bytes: &[u8], slot: usize) -> Result<Selection> {
+    let replay = Library::decode(bytes, &AtomicBool::new(false))?;
+    Ok(Selection::Track(Box::new(replay), slot))
+}
+
 pub(super) fn installed_chart(hash: &str) -> Result<Session> {
     chart(maps::Maps::open()?.load(hash)?, hash)
 }
@@ -382,7 +387,7 @@ impl Library {
         }
         Ok(r)
     }
-    fn link(&mut self, url: &str, stop: &AtomicBool) -> Result<Selection> {
+    fn link(&mut self, url: &str, slot: usize, stop: &AtomicBool) -> Result<Selection> {
         use score_engine::ReplayDownloadError as Error;
         if url.len() > 512 || stop.load(Ordering::Acquire) {
             return Err("Enter a short osu! score URL.");
@@ -396,6 +401,9 @@ impl Library {
         let r = Self::decode(&bytes, stop)?;
         if stop.load(Ordering::Acquire) {
             return Err("Cancelled.");
+        }
+        if slot > 0 {
+            return Ok(Selection::Track(Box::new(r), slot));
         }
         let hash = r.hash.clone();
         self.play(&hash, Some(r))
@@ -826,7 +834,8 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
                 p.invoke_library_artwork(Default::default(), false);
                 Job::Close
             }
-            6 if p.get_library_slot() == 0 && p.get_library_kind() == 0 => {
+            6 if (0..=3).contains(&p.get_library_slot()) && p.get_library_kind() == 0 => {
+                let slot = p.get_library_slot() as usize;
                 p.set_library_status("Requesting replay…".into());
                 let url = p.get_score_url();
                 p.set_score_url(Default::default());
@@ -836,7 +845,7 @@ pub(super) fn connect(ui: &Toolbox, render: SyncSender<Request>) {
                 let check = stop.clone();
                 if let Err(message) = links.start(
                     stop.clone(),
-                    move || Library::default().link(&url, &check),
+                    move || Library::default().link(&url, slot, &check),
                     move |result| {
                         if let Ok(mut next) = pending.lock()
                             && id == epoch.load(Ordering::Acquire)
@@ -993,7 +1002,7 @@ mod paging_tests {
             ..Default::default()
         };
         assert!(matches!(
-            lib.link("https://example.org/scores/42", &AtomicBool::new(false)),
+            lib.link("https://example.org/scores/42", 0, &AtomicBool::new(false)),
             Err("Paste an https://osu.ppy.sh/scores/ link.")
         ));
         assert!(matches!(&lib.keys[..], [Key::Map(hash)] if hash == "saved"));

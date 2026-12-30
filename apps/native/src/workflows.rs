@@ -1201,7 +1201,20 @@ fn seed_artwork() -> Result<()> {
     Ok(())
 }
 
-fn evidence(ui: &Toolbox, name: &str) -> Result<()> {
+thread_local! {
+    static GRID: std::cell::RefCell<Option<slint::Weak<crate::bindings::LinkedViewer>>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn observe_grid(grid: &crate::bindings::LinkedViewer) {
+    GRID.with(|cell| cell.replace(Some(grid.as_weak())));
+}
+
+fn grid_window() -> Result<crate::bindings::LinkedViewer> {
+    GRID.with(|cell| cell.borrow().as_ref().and_then(slint::Weak::upgrade))
+        .ok_or_else(|| "Missing linked grid".into())
+}
+
+fn evidence(ui: &impl ComponentHandle, name: &str) -> Result<()> {
     let dir = tempfile::tempdir()?;
     let start = Instant::now();
     crate::smoke::capture(ui, dir.path(), name)?;
@@ -1948,6 +1961,7 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             if ui.get_viewer_section() != "compare" || p.get_library_visible() {
                 return Ok(Wait);
             }
+            p.set_paired(true);
             println!("Viewer click add");
         }
         33 => {
@@ -1968,7 +1982,14 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
                 p.get_compare() && p.get_linked() && p.get_label_b() == "ABC" && p.get_time() == 1.,
                 "B opens in synced grid",
             )?;
+            check(
+                p.get_paired()
+                    && p.get_results().row_count() == 4
+                    && p.get_offsets().row_count() == 4,
+                "paired layout and track metadata survive Add",
+            )?;
             ui.set_viewer_section("compare".into());
+            p.set_paired(false);
             p.set_linked(false);
             p.set_preview_slot(1);
         }
@@ -2011,8 +2032,84 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             evidence(ui, "paused-b")?;
             ui.set_viewer_section("inputs".into());
         }
-        _ => {
+        39 => {
             evidence(ui, "inputs")?;
+            p.set_playing(true);
+            p.set_looping(true);
+            ui.set_viewer_section("viewer".into());
+        }
+        40 => {
+            check(p.get_playing(), "All inputs to Viewer keeps playing")?;
+            if p.get_time() < 80. {
+                return Ok(Wait);
+            }
+            ui.set_viewer_section("compare".into());
+        }
+        41 => {
+            check(p.get_playing(), "Viewer to Linked windows keeps playing")?;
+            ui.set_viewer_section("inputs".into());
+        }
+        42 => {
+            check(
+                p.get_playing(),
+                "Linked windows to All inputs keeps playing",
+            )?;
+            p.set_paired(true);
+            p.set_linked(true);
+            ui.set_viewer_section("compare".into());
+        }
+        43 => {
+            if !p.get_linked() || p.get_tile_a().size().width == 0 {
+                return Ok(Wait);
+            }
+            let grid = grid_window()?;
+            let remote = grid.global::<Player>();
+            if !remote.get_paired() || remote.get_tile_b().size().width == 0 {
+                return Ok(Wait);
+            }
+            evidence(&grid, "grid-pair")?;
+            p.set_playing(false);
+            ui.window().set_minimized(true);
+        }
+        44 => {
+            if !ui.window().is_minimized() {
+                return Ok(Wait);
+            }
+            grid_window()?.global::<Player>().invoke_seek(1.);
+        }
+        45 => {
+            let grid = grid_window()?;
+            let remote = grid.global::<Player>();
+            if remote.get_time() != 1. {
+                return Ok(Wait);
+            }
+            remote.invoke_open("grid-four".into());
+            remote.invoke_open("toggle".into());
+        }
+        46 => {
+            let grid = grid_window()?;
+            let remote = grid.global::<Player>();
+            if remote.get_paired()
+                || remote.get_time() < 100.
+                || remote.get_tile_d().size().width == 0
+            {
+                return Ok(Wait);
+            }
+            check(
+                ui.window().is_minimized() && p.get_playing() && p.get_linked(),
+                "grid keeps time while owner is minimized",
+            )?;
+            evidence(&grid, "grid-four")?;
+            ui.window().set_minimized(false);
+        }
+        _ => {
+            if ui.window().is_minimized() {
+                return Ok(Wait);
+            }
+            p.set_paired(false);
+            p.set_linked(false);
+            p.set_playing(false);
+            p.set_looping(false);
             ui.set_viewer_section("viewer".into());
             return Ok(Done);
         }

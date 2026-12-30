@@ -71,7 +71,13 @@ impl Page {
     pub fn restore(self, ui: &Toolbox) {
         if self.route != ui.get_route() || self.settings || self.section != ui.get_viewer_section()
         {
-            ui.global::<Player>().set_playing(false);
+            if self.settings
+                || self.route != ui.get_route()
+                || self.route != "replay-viewer"
+                || !matches!(self.section.as_str(), "viewer" | "compare" | "inputs")
+            {
+                ui.global::<Player>().set_playing(false);
+            }
             ui.global::<StudioState>().set_playing(false);
             ui.global::<Draft>().set_playing(false);
         }

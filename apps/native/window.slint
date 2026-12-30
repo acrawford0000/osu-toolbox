@@ -65,7 +65,9 @@ export component Toolbox inherits Window {
         && !(root.route == "replay-viewer" && root.viewer-section == "viewer" && !root.settings-open && Player.immersive);
     forward-focus: home;
     in-out property <string> viewer-section: "viewer";
-    changed viewer-section => { Player.playing = false; StudioState.playing = false; if self.viewer-section == "viewer" && root.route == "replay-viewer" { viewer.focus(); } }
+    changed viewer-section => {
+        if self.viewer-section != "viewer" && self.viewer-section != "compare" && self.viewer-section != "inputs" { Player.playing = false; }
+        StudioState.playing = false; if self.viewer-section == "viewer" && root.route == "replay-viewer" { viewer.focus(); } }
     // Only viewer and studio can own subpages. Preserve restored sections on re-entry.
     changed route => { if root.route != "replay-viewer" && root.route != "skin-studio" { root.viewer-section = "viewer"; } StudioState.playing = false; if root.route == "" { root.return-route = ""; } if root.route == "lyric-storyboard" { editor.focus(); } else if root.route == "replay-viewer" { viewer.focus(); } }
     private property <bool> confirming: Draft.confirm;

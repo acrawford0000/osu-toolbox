@@ -44,6 +44,8 @@ struct Details {
     combo: String,
     lazer: bool,
     review: String,
+    accuracy: Option<f64>,
+    misses: u32,
     analysis: Option<Arc<crate::replay_native::Analysis>>,
     sound_plan: crate::replay_native::SoundPlan,
 }
@@ -109,6 +111,8 @@ impl Details {
             live,
             analysis,
             sound_plan,
+            accuracy: r.accuracy,
+            misses: r.misses,
             score: format!("Final score {}", r.score),
             combo: format!("Max combo {}×", r.combo),
             lazer: r.version >= 30000000,
@@ -610,6 +614,15 @@ fn open(session: &mut Option<Session>, action: &str) -> Result<(String, f32), &'
                 s.art.mix = None;
             }
             s.others.get_or_insert_with(Default::default);
+        }
+        "file-b" | "file-c" | "file-d" => {
+            let slot = match action {
+                "file-b" => 1,
+                "file-c" => 2,
+                _ => 3,
+            };
+            let bytes = pick("osr", osu_replay::MAX_REPLAY_BYTES)?;
+            return library::local_track(&bytes, slot)?.apply(session);
         }
         "auto-b" | "auto-c" | "auto-d" => {
             let s = session.as_mut().ok_or("Open a replay first.")?;
@@ -1121,7 +1134,11 @@ fn open_link(
     });
     let main = ui.as_weak();
     linked.global::<Player>().on_open(move |action| {
-        if action == "metrics"
+        if matches!(action.as_str(), "grid-pair" | "grid-four")
+            && let Some(ui) = main.upgrade()
+        {
+            ui.global::<Player>().set_paired(action == "grid-pair");
+        } else if action == "metrics"
             && let Some(ui) = main.upgrade()
         {
             let prefs = ui.global::<crate::bindings::Preferences>();
@@ -1172,6 +1189,9 @@ fn open_link(
     }
     trace.link(&linked);
     linked.show()?;
+    if std::env::args_os().any(|arg| arg == "--viewer-pages") {
+        crate::workflows::observe_grid(&linked);
+    }
     Ok(linked)
 }
 
@@ -1180,6 +1200,9 @@ fn keeps_position(action: &str) -> bool {
         action,
         "grid"
             | "solo"
+            | "file-b"
+            | "file-c"
+            | "file-d"
             | "auto-b"
             | "auto-c"
             | "auto-d"
@@ -1587,6 +1610,11 @@ pub(crate) fn connect(
             epoch.set(epoch.get().wrapping_add(1));
             requested = None;
         }
+        let owner_visible = !ui.window().is_minimized();
+        if linked_grid && !owner_visible {
+            // The grid remains the presentation clock while the owner is minimized.
+            outstanding.set(false);
+        }
         if !linked_grid {
             waiting.set(false);
         }
@@ -1602,6 +1630,8 @@ pub(crate) fn connect(
             other.set_show_keys(options.get_show_keys());
             other.set_show_score(options.get_show_score());
             other.set_dim(options.get_dim());
+            remote.set_paired(p.get_paired());
+            remote.set_offsets(p.get_offsets());
             remote.set_standard(p.get_standard());
             remote.set_ruleset(p.get_ruleset());
             remote.set_backdrop(p.get_backdrop());
@@ -1628,7 +1658,14 @@ pub(crate) fn connect(
                 remote.set_tile_b(b.clone());
                 remote.set_tile_c(c.clone());
                 remote.set_tile_d(d.clone());
-                remote.set_clock(p.get_clock());
+                remote.set_clock(
+                    format!(
+                        "{} / {}",
+                        crate::lyrics::clock(at as i32),
+                        crate::lyrics::clock(p.get_duration() as i32)
+                    )
+                    .into(),
+                );
                 remote.set_time(at);
                 remote.set_card_clock(crate::lyrics::clock(at as i32).into());
                 p.set_frame(main.clone());
@@ -1638,7 +1675,9 @@ pub(crate) fn connect(
             {
                 p.set_frame(main);
             }
-            ui.window().request_redraw();
+            if owner_visible {
+                ui.window().request_redraw();
+            }
         };
         if reset.replace(false) {
             outstanding.set(false);
@@ -1792,7 +1831,13 @@ pub(crate) fn connect(
                                         .art
                                         .skins
                                         .get(i)
-                                        .map_or("", |skin| skin.name.trim())
+                                        .map(|skin| {
+                                            skin.name
+                                                .split_whitespace()
+                                                .collect::<Vec<_>>()
+                                                .join(" ")
+                                        })
+                                        .unwrap_or_default()
                                         .into(),
                                     mods: slint::ModelRc::new(slint::VecModel::from(mods)),
                                     ..Default::default()
@@ -1806,6 +1851,31 @@ pub(crate) fn connect(
                                 }
                                 readout
                             });
+                            p.set_offsets(slint::ModelRc::new(slint::VecModel::from(
+                                session.offsets.to_vec(),
+                            )));
+                            let results = session
+                                .art
+                                .players
+                                .iter()
+                                .enumerate()
+                                .map(|(i, play)| {
+                                    let mods = if play.mods.is_empty() {
+                                        "NM".to_owned()
+                                    } else {
+                                        play.mods.join("")
+                                    };
+                                    let accuracy = play
+                                        .accuracy
+                                        .map(|value| format!(" · {value:.2}% final"))
+                                        .unwrap_or_default();
+                                    slint::SharedString::from(format!(
+                                        "{mods} · {} ms{accuracy}",
+                                        session.offsets[i]
+                                    ))
+                                })
+                                .collect::<Vec<_>>();
+                            p.set_results(slint::ModelRc::new(slint::VecModel::from(results)));
                             p.set_label_a(name(0));
                             p.set_label_b(name(1));
                             p.set_label_c(name(2));
@@ -1816,6 +1886,16 @@ pub(crate) fn connect(
                             } else {
                                 first.label.clone().into()
                             });
+                            p.set_recorded_final(
+                                format!(
+                                    "{} points · {} · {} {}",
+                                    first.score.trim_start_matches("Final score "),
+                                    first.combo.trim_start_matches("Max combo "),
+                                    first.misses,
+                                    if first.misses == 1 { "miss" } else { "misses" }
+                                )
+                                .into(),
+                            );
                             p.set_score(first.score.clone().into());
                             p.set_combo(first.combo.clone().into());
                             p.set_lazer(first.lazer);
@@ -1867,6 +1947,14 @@ pub(crate) fn connect(
                                 bookmarks.select(&ui, &session.hash, session.renderer.mode());
                                 selected_chart = Some(session.hash.clone());
                             }
+                            p.set_difficulty(
+                                title
+                                    .rsplit_once(" [")
+                                    .map_or(title.as_str(), |(_, version)| {
+                                        version.strip_suffix(']').unwrap_or(version)
+                                    })
+                                    .into(),
+                            );
                             p.set_title(title.into());
                             p.set_duration(duration);
                             p.invoke_seek(if session.art.keep_position {
@@ -1918,7 +2006,7 @@ pub(crate) fn connect(
         }
         let paused = !in_viewer
             || ui.get_settings_open()
-            || ui.window().is_minimized()
+            || (!owner_visible && !linked_grid)
             || ui.get_route() != "replay-viewer"
             || p.get_skin_picker()
             || p.get_library_visible()
@@ -2171,8 +2259,10 @@ pub(crate) fn connect(
                         // the worker renders or retires. Never wait for it
                         // or issue a duplicate submission on the UI thread.
                         waiting.set(grid);
-                        outstanding.set(true);
-                        ui.window().request_redraw();
+                        outstanding.set(owner_visible);
+                        if owner_visible {
+                            ui.window().request_redraw();
+                        }
                         if grid && let Some(linked) = &link.0 {
                             linked.window().request_redraw();
                         }
@@ -2354,14 +2444,16 @@ pub(crate) fn connect(
                 {
                     trace.submit(key.1, grid, pumped, encoding);
                     waiting.set(linked_grid);
-                    outstanding.set(true);
+                    outstanding.set(owner_visible);
                     publish(key.1, image, cfg.gpu_hud && grid && g.overlay.is_some());
                     // Slint marks both windows dirty above. For immediate playback,
                     // wake winit directly instead of waiting for its refresh timer.
                     // The two AfterRendering callbacks still gate the next batch.
                     if fast || ((mailbox || direct_sync) && live) {
                         use slint::winit_030::WinitWindowAccessor;
-                        let _ = ui.window().with_winit_window(|w| w.request_redraw());
+                        if owner_visible {
+                            let _ = ui.window().with_winit_window(|w| w.request_redraw());
+                        }
                         if grid && let Some(linked) = &link.0 {
                             let _ = linked.window().with_winit_window(|w| w.request_redraw());
                         }
