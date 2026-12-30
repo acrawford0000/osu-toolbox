@@ -327,3 +327,29 @@ live results. The mode fixture runner's `-CheckHud` option checks both
 sides of judgement boundaries against the Canvas prefixes, including 7K
 holds and catch direction changes. Recheck the strip and three counters
 in both native windows when changing Viewer options or HUD visibility.
+
+## Taiko tempo and layout reuse experiment
+
+Keep timing and scroll separate. The Rust taiko timeline indexes heads,
+overlapping rolls, Auto circles and measure sections once per chart. The
+web adapter passes each recording's combo and preserves tempo anchors
+under constant scroll. Cover 49/50 and 149/150 combo, an approaching tempo
+change, dense inherited points, a fractional beat and a backward seek.
+For a visible check, use two different face colors, 150 prior successful
+hits, 500 ms beats from zero and 200 ms beats from 16350. At 16251 ms
+the 16300 and 16400 heads should show frame zero and frame one respectively.
+
+The standard distance shader can merge collinear runs in projected space.
+Preserve corners, reversals and the raw path for timing. Check skinned
+slider crossings in both the linked main and four-view grid. The DX12
+Mayday grid and main captures at 228500 ms matched the v0.12.0 images
+byte for byte on the test machine. One matching seek does not prove
+equivalence across the chart.
+
+Use `-CheckHudLayout` with the live GPU HUD and linked grid before timing.
+It requires actual layout reuse and compares against fresh geometry in
+all five views. Keep this flag out of performance runs. For queue depth
+comparisons, run `-Stream -StreamDepth 1` and `-Stream -StreamDepth 2`
+on the same executable. On WebView2 use `--current --unlimited` with
+`--beam=1` or `--beam=2`. Compare the age of committed frames, callback
+gaps and linked skew separately from completed sets per second.

@@ -568,13 +568,14 @@ impl Track {
 }
 
 impl super::Scene<'_> {
-    pub(super) fn drum_reactions(&mut self, target: f32, y: f32, height: f32) -> Option<()> {
-        let events = &self.reactions.grades;
-        let end = events.partition_point(|e| e.0 <= self.time);
-        let first = events
-            .partition_point(|e| e.0 <= self.time - 800.)
-            .max(end.saturating_sub(128));
-        for &(at, index, result) in &events[first..end] {
+    pub(super) fn drum_reactions(
+        &mut self,
+        target: f32,
+        y: f32,
+        height: f32,
+        hits: impl Iterator<Item = (f64, usize, u8)>,
+    ) -> Option<()> {
+        for (at, index, result) in hits {
             if result > 0 && !self.options.flying_notes {
                 continue;
             }
@@ -608,7 +609,6 @@ impl super::Scene<'_> {
                     ..Default::default()
                 },
                 y - height * lift,
-                false,
             )?;
         }
         Some(())

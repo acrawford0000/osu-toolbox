@@ -18,6 +18,8 @@ Select **Set A** and **Set B** or press **[** and **]** to mark the interval. Pr
 
 For osu!taiko, **Viewer options → Display → Flying notes** remembers whether successful hits fly upward in renderers that support this effect. It starts enabled. It does not change judgements, input timing or misses.
 
+If your taiko skin includes two note faces, the faces alternate every beat from 50 combo and every half beat from 150 combo. Each note follows the tempo where it starts. Notes on opposite sides of a tempo change can show different faces at the same time, even with constant scroll speed.
+
 ## Toolbox copies
 
 Open **Search replays → More filters → Collection** and select a saved version under **Toolbox copies**. Use the list-plus button beside Collection to create an empty copy. Choose **Add to copy** on a recording or Auto result to append the exact revision, including a repeat, or start a copy with that difficulty.

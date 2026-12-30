@@ -259,7 +259,7 @@ fn viewer_taiko_matches_canvas_aspect_and_uses_combo_face_until_hit() {
         }),
         tail: None,
     }];
-    data.drum_pulse = true;
+    data.viewer_drum_combo = 150;
     let mut skin = Skin::default();
     for name in [
         "taikohitcircle",
@@ -287,13 +287,13 @@ fn viewer_taiko_matches_canvas_aspect_and_uses_combo_face_until_hit() {
             .expect("viewer");
             out
         };
-        let out = render(970.);
+        let out = render(700.);
         let base = find(&skin, &out, "taikohitcircle");
         assert!((base.b.0 - 95. * unit).abs() < 0.001);
         assert!((base.a.1 - (h as f32 * 135. / 480. + 100. * unit)).abs() < 0.001);
         assert_eq!(base.a, find(&skin, &out, "taikohitcircleoverlay-1").a);
         assert!(render(980.).is_empty());
-        assert_eq!(render(970.), out);
+        assert_eq!(render(700.), out);
     }
     data.hidden = true;
     let mut faded = Vec::new();
@@ -688,4 +688,63 @@ fn historical_lazer_fractional_window_keeps_43ms_boundary() {
         view.mode_hud(1).expect("new").frame(1043.).accuracy,
         "98.36%"
     );
+}
+
+#[test]
+fn taiko_comparison_uses_separate_combos_for_recordings_auto_and_seeks() {
+    use std::fmt::Write;
+    let mut source = String::new();
+    let mut frames = vec![(0., 0., 0., 0)];
+    for i in 1..=51 {
+        let t = i * 100;
+        writeln!(source, "256,192,{t},1,0").expect("object");
+        frames.extend([(f64::from(t), 0., 0., 1), (f64::from(t + 20), 0., 0., 0)]);
+    }
+    let mut miss = frames.clone();
+    miss[99].3 = 2;
+    let mut chart = crate::ReplayRenderer::new(chart(1, &source)).expect("chart");
+    chart.set_recorded_input(0, &frames, false, None);
+    chart.set_recorded_input(1, &miss, false, None);
+    chart.set_recorded_input(2, &[], false, None);
+    let mut skin = Skin::default();
+    for key in [
+        "taikohitcircleoverlay-0",
+        "taikohitcircleoverlay-1",
+        "taiko-hit300",
+    ] {
+        insert(&mut skin, key, 64, 64, 1);
+    }
+    let art = ModeArt::new(&skin);
+    let draw = |recording, time, input: &[Frame]| {
+        let mut out = Vec::new();
+        chart
+            .modes
+            .draw_skinned(
+                &chart.map,
+                time,
+                input,
+                (960, 540),
+                RenderOptions {
+                    recording,
+                    flying_notes: false,
+                    ..RenderOptions::default()
+                },
+                &art,
+                |p| {
+                    out.push(p);
+                    Some(())
+                },
+            )
+            .expect("scene");
+        out
+    };
+    let hit = draw(0, 5010., &frames);
+    let face = find(&skin, &hit, "taikohitcircleoverlay-1").sprite;
+    assert!(!draw(1, 5010., &miss).iter().any(|p| p.sprite == face));
+    let auto = draw(2, 5010., &[]);
+    assert!(auto.iter().any(|p| p.sprite == face));
+    find(&skin, &auto, "taiko-hit300");
+    assert!(!draw(3, 5010., &frames).iter().any(|p| p.sprite == face));
+    assert!(!draw(0, 4999., &frames).iter().any(|p| p.sprite == face));
+    assert_eq!(draw(0, 5010., &frames), hit);
 }

@@ -174,6 +174,26 @@ impl Atlas<'_> {
 }
 
 type Quad = [[u8; 4]; 16];
+// An Overlay owns a single session's atlas. Keep one immutable layout per
+// viewport between discrete changes, never a frame history. Main and A use
+// different sizes and alignments even though their recording is the same.
+#[derive(Clone, Copy, PartialEq)]
+struct LayoutKey {
+    size: [u32; 2],
+    state: (usize, usize, bool),
+    has_input: bool,
+    linked: bool,
+}
+
+#[derive(Default)]
+struct Layout {
+    owner: std::sync::Weak<crate::replay_native::Analysis>,
+    key: Option<LayoutKey>,
+    quads: Vec<Quad>,
+    progress: usize,
+    marks: Option<usize>,
+}
+
 struct Draw<'a> {
     quads: &'a mut Vec<Quad>,
     w: f32,
@@ -298,17 +318,15 @@ impl Draw<'_> {
     fn paint(
         &mut self,
         player: &super::Details,
-        has_input: bool,
+        key: LayoutKey,
         bar: &Bar,
         at: f64,
         progress: f32,
-        linked: bool,
-    ) -> Option<()> {
+        layout: &mut Layout,
+    ) -> Option<bool> {
         let (w, h) = (self.w, self.h);
         let unit = (h / 540.).clamp(0.8, 1.5);
         let px = h / 768.;
-        let label = (h / 48.).clamp(8., 20.);
-        let f = player.live.frame(at);
         self.image(bar.base, 0., 0., px, 1.);
         if let Some(hp) = player.health_at(at) {
             let x = if bar.fixed { 12. } else { 4.8 } * px;
@@ -340,6 +358,69 @@ impl Draw<'_> {
                 );
             }
         }
+        let linked = key.linked;
+        let owner = player.analysis.as_ref()?;
+        let reused =
+            layout.key == Some(key) && layout.owner.as_ptr() == std::sync::Arc::as_ptr(owner);
+        if !reused {
+            layout.key = None;
+            layout.quads.clear();
+            layout.marks = None;
+            let mut staging = Draw {
+                quads: &mut layout.quads,
+                w,
+                h,
+            };
+            let (progress_index, marks_index) =
+                staging.prepare(player, key.has_input, bar, at, linked)?;
+            layout.progress = progress_index;
+            layout.marks = marks_index;
+            layout.owner = std::sync::Arc::downgrade(owner);
+            layout.key = Some(key);
+        }
+        // Leave the cached geometry immutable. Patch the radial progress
+        // and insert the current marks before the average indicator and keys.
+        let base = self.quads.len();
+        let split = layout.marks.unwrap_or(layout.quads.len());
+        self.quads.extend_from_slice(&layout.quads[..split]);
+        self.quads[base + layout.progress][15] = progress.to_ne_bytes();
+        if layout.marks.is_some() {
+            let bw = w * if linked { 0.184 } else { 0.26 };
+            let bh = (h * if linked { 0.023 } else { 0.03 }).max(8.);
+            let x = (w - bw) * 0.5;
+            for mark in player.live.marks_at(at) {
+                let color = match mark.grade {
+                    3 => 0x5accffff,
+                    2 => 0x98eb53ff,
+                    _ => 0xffaa44ff,
+                };
+                self.quad(
+                    [x + bw * mark.position - 2. * unit, h - bh, 4. * unit, bh],
+                    [0.; 4],
+                    rgba(color, mark.opacity),
+                    0.,
+                    -1.,
+                );
+            }
+            self.quads.extend_from_slice(&layout.quads[split..]);
+        }
+        Some(reused)
+    }
+
+    fn prepare(
+        &mut self,
+        player: &super::Details,
+        has_input: bool,
+        bar: &Bar,
+        at: f64,
+        linked: bool,
+    ) -> Option<(usize, Option<usize>)> {
+        let (w, h) = (self.w, self.h);
+        let unit = (h / 540.).clamp(0.8, 1.5);
+        let px = h / 768.;
+        let label = (h / 48.).clamp(8., 20.);
+        let f = player.live.frame(at);
+        let mut marks = None;
         let top = label * 3.7 + 2.;
         self.rect([label * 0.4, top, label * 2., label * 1.45], 0x27374add, 3.);
         self.quad(
@@ -399,13 +480,14 @@ impl Draw<'_> {
             let size = (46. * px).clamp(16., 50.);
             self.text(&f.combo, [0., h - size * 0.5], size, 0., 0.06, None)?;
         }
+        let progress = self.quads.len();
         let d = 22. * unit;
         self.quad(
             [w - d - 8., (h * 0.12).max(32.), d, d],
             [0.; 4],
             rgba(0x06102280, 1.),
             d * 0.5,
-            progress,
+            0.,
         );
         if f.ur != "—" {
             let size = (h * if linked { 0.02 } else { 0.026 }).max(11.);
@@ -443,20 +525,7 @@ impl Draw<'_> {
             for (r, c) in [(4. * unit, 0x6cd2ffff), (2. * unit, 0x2d9ecbff)] {
                 self.rect([w * 0.5 - r, mid - r, 2. * r, 2. * r], c, r);
             }
-            for mark in f.marks() {
-                let color = match mark.grade {
-                    3 => 0x5accffff,
-                    2 => 0x98eb53ff,
-                    _ => 0xffaa44ff,
-                };
-                self.quad(
-                    [x + bw * mark.position - 2. * unit, h - bh, 4. * unit, bh],
-                    [0.; 4],
-                    rgba(color, mark.opacity),
-                    0.,
-                    -1.,
-                );
-            }
+            marks = Some(self.quads.len());
             if let Some(avg) = f.mean {
                 self.quad(
                     [
@@ -473,7 +542,7 @@ impl Draw<'_> {
             }
         }
         if !has_input {
-            return Some(());
+            return Some((progress, marks));
         }
         let kh = 19. * unit;
         let kw = if player.lazer { 34. } else { 20. } * unit;
@@ -499,7 +568,7 @@ impl Draw<'_> {
                 Some(if down { INK } else { LIGHT }),
             )?;
         }
-        Some(())
+        Some((progress, marks))
     }
 }
 
@@ -508,8 +577,11 @@ pub(super) struct Overlay {
     group: wgpu::BindGroup,
     buffer: wgpu::Buffer,
     bars: [Bar; 4],
+    layouts: [Layout; 5],
     quads: Vec<Quad>,
     duration: f32,
+    verify_layout: bool,
+    verified_views: u8,
 }
 
 impl Overlay {
@@ -605,8 +677,11 @@ impl Overlay {
             group,
             buffer,
             bars,
+            layouts: Default::default(),
             quads: Vec::with_capacity(MAX),
             duration: s.duration(),
+            verify_layout: std::env::args_os().any(|arg| arg == "--check-hud-layout"),
+            verified_views: 0,
         })
     }
 
@@ -622,8 +697,11 @@ impl Overlay {
             group: self.group.clone(),
             buffer,
             bars: self.bars.clone(),
+            layouts: Default::default(),
             quads: Vec::with_capacity(MAX),
             duration: self.duration,
+            verify_layout: self.verify_layout,
+            verified_views: 0,
         }
     }
 
@@ -649,20 +727,53 @@ impl Overlay {
                 w: image.width() as f32,
                 h: image.height() as f32,
             };
-            draw.paint(
+            let input = s.input(i);
+            let frames = if input.is_empty() {
+                s.art.auto_frames.as_slice()
+            } else {
+                input
+            };
+            let key = LayoutKey {
+                size: [image.width(), image.height()],
+                state: player.live.index(at),
+                linked: i > 0,
+                has_input: frames.first().is_some_and(|frame| frame.0 <= at),
+            };
+            let progress = (time / self.duration).clamp(0., 1.);
+            let reused = draw.paint(
                 player,
-                if s.input(i).is_empty() {
-                    s.art.auto_frames.as_slice()
-                } else {
-                    s.input(i)
-                }
-                .first()
-                .is_some_and(|frame| frame.0 <= at),
+                key,
                 &self.bars[slot],
                 at,
-                (time / self.duration).clamp(0., 1.),
-                i > 0,
+                progress,
+                &mut self.layouts[i],
             )?;
+            if self.verify_layout && reused {
+                let mut reference = Vec::new();
+                Draw {
+                    quads: &mut reference,
+                    w: draw.w,
+                    h: draw.h,
+                }
+                .paint(
+                    player,
+                    key,
+                    &self.bars[slot],
+                    at,
+                    progress,
+                    &mut Layout::default(),
+                )?;
+                if &draw.quads[first as usize..] != reference.as_slice() {
+                    eprintln!("Replay HUD layout mismatch in view {i}");
+                    return None;
+                }
+                if self.verified_views != 0b11111 {
+                    self.verified_views |= 1 << i;
+                    if self.verified_views == 0b11111 {
+                        eprintln!("Replay HUD layout reuse checked in all five views");
+                    }
+                }
+            }
             if self.quads.len() > MAX {
                 return None;
             }

@@ -426,6 +426,64 @@ impl Atlas {
 const TILE: u32 = 32;
 type Segment = [[u8; 4]; 4];
 
+// Only the tiled distance shader uses this path. A connected run on the
+// same line has exactly the coverage of its two extreme points, even if
+// it doubles back. Retain every bend. Ball positions, ticks and grading
+// always sample the original curve. No second vertex buffer is needed.
+fn body_segments<'a>(
+    field: &'a Field,
+    path: &'a [Point],
+) -> impl Iterator<Item = (Pixel, Pixel)> + 'a {
+    let mut points = path.iter().map(|&p| field.screen(p)).peekable();
+    let mut previous = points.next();
+    std::iter::from_fn(move || {
+        let origin = previous?;
+        let mut end = points.next()?;
+        while end == origin && points.peek().is_some() {
+            end = points.next()?;
+        }
+        let (mut lo, mut hi) = (origin, end);
+        let dx = f64::from(end.0) - f64::from(origin.0);
+        let dy = f64::from(end.1) - f64::from(origin.1);
+        let coordinate = |p: Pixel| if dx.abs() >= dy.abs() { p.0 } else { p.1 };
+        if coordinate(lo) > coordinate(hi) {
+            std::mem::swap(&mut lo, &mut hi);
+        }
+        while let Some(&p) = points.peek() {
+            // Projected f32 coordinates widened before the determinant. A
+            // tolerance here would turn near-straight curves into chords.
+            let x = f64::from(p.0) - f64::from(origin.0);
+            let y = f64::from(p.1) - f64::from(origin.1);
+            if x * dy != y * dx {
+                break;
+            }
+            let a = if coordinate(p) < coordinate(lo) {
+                p
+            } else {
+                lo
+            };
+            let b = if coordinate(p) > coordinate(hi) {
+                p
+            } else {
+                hi
+            };
+            // Keep the shorter side of a merged diagonal's bin rectangle
+            // within one tile. Otherwise joining can increase candidate work.
+            if (b.0 - a.0).abs().min((b.1 - a.1).abs()) > TILE as f32 {
+                break;
+            }
+            (lo, hi) = (a, b);
+            end = points.next()?;
+        }
+        previous = Some(end);
+        Some(if coordinate(origin) <= coordinate(end) {
+            (lo, hi)
+        } else {
+            (hi, lo)
+        })
+    })
+}
+
 #[derive(Default)]
 struct Tracks {
     // Each link points to the previous segment in that tile. Zero ends a list.
@@ -623,12 +681,10 @@ impl Batch {
         // Project each segment once. A tile can usually address a contiguous
         // slice of this path, even when dozens of other tiles see the same line.
         let base = self.tracks.segments.len();
-        if path.len().saturating_sub(1) > MAX_INSTANCES - base {
-            return None;
-        }
-        for (i, pair) in path.windows(2).enumerate() {
-            let a = field.screen(pair[0]);
-            let b = field.screen(pair[1]);
+        for (i, (a, b)) in body_segments(field, path).enumerate() {
+            if self.tracks.segments.len() >= MAX_INSTANCES {
+                return None;
+            }
             self.tracks
                 .segments
                 .push([a.0, a.1, b.0 - a.0, b.1 - a.1].map(f32::to_le_bytes));
@@ -2180,7 +2236,7 @@ mod tests {
     }
 
     #[test]
-    fn stacked_tracks_share_contiguous_segments_across_tiles() {
+    fn stacked_straight_tracks_upload_one_segment_per_body() {
         let mut batch = Batch::default();
         batch.art.head = Some(Region {
             origin: [0, 0],
@@ -2200,11 +2256,45 @@ mod tests {
                 .track(&field, &path, [50; 3], [960, 540])
                 .expect("stacked track");
         }
-        assert_eq!(batch.tracks.segments.len(), 32 * 200);
+        assert_eq!(batch.tracks.segments.len(), 32);
         for quad in &batch.instances {
             let first = f32::from_le_bytes(quad[5]) as usize;
             let count = u16::from_le_bytes([quad[10][2], quad[10][3]]) as usize;
-            assert!(count > 0 && first % 200 + count <= 200);
+            assert_eq!(count, 1);
+            assert!(first < 32);
+        }
+    }
+
+    #[test]
+    fn slider_body_merging_preserves_backtracks_turns_and_motion() {
+        let path = [
+            (0., 0.),
+            (0., 0.),
+            (35., 0.),
+            (5., 0.),
+            (5., 10.),
+            (5., 10.),
+            (5., 20.),
+            (5.001, 30.),
+        ];
+        for scale in [0.75, 1., 1.5] {
+            let field = Field {
+                dx: 7.,
+                dy: 9.,
+                scale,
+                radius: 4.,
+            };
+            let actual: Vec<_> = body_segments(&field, &path).collect();
+            let p = |i| field.screen(path[i]);
+            assert_eq!(actual, [(p(0), p(2)), (p(3), p(6)), (p(6), p(7))]);
+            let chart = ReplayRenderer::demo().expect("demo");
+            let mut slider = chart.objects()[0].clone();
+            slider.path = path[..7].to_vec();
+            slider.time = 0.;
+            slider.end = 85.;
+            slider.spans = 1;
+            // The ball travels 35 right, 30 back, then 10 down at 75 ms.
+            assert_eq!(position(&slider, 75.), (5., 10.));
         }
     }
 
@@ -2232,11 +2322,15 @@ mod tests {
         assert_eq!(batch.instances[0][10], [0, 0, 3, 0]);
         assert_eq!(f32::from_le_bytes(batch.instances[1][5]), 3.);
         assert_eq!(batch.tracks.segments.len(), 6);
-        assert!(
-            batch
-                .track(&field, &[(10., 10.); 258], [50; 3], [64; 2])
-                .is_none()
-        );
+        batch
+            .track(&field, &[(10., 10.); 258], [50; 3], [64; 2])
+            .expect("one point");
+        let dense: Vec<_> = [(6., 6.), (16., 24.), (24., 6.)]
+            .into_iter()
+            .cycle()
+            .take(258)
+            .collect();
+        assert!(batch.track(&field, &dense, [50; 3], [64; 2]).is_none());
     }
 
     #[test]

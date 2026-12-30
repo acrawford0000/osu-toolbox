@@ -51,7 +51,7 @@ async function open({ width, height, tiles, layers }: Extract<BeamRequest, { typ
       digits: player.has_combo_font(),
     });
     render = (data) => {
-      player.options(data.cursorSize, data.trails, 0, false, data.showHidden && !!hidden, true);
+      player.options(data.cursorSize, data.trails, 0, 0, data.showHidden && !!hidden, true);
       player.draw(times[0]!);
     };
   } else {

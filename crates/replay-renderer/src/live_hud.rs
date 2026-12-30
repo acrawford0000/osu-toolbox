@@ -581,20 +581,36 @@ impl LiveHud {
             marks: [Mark::default(); HISTORY],
             len: 0,
         };
-        for e in &h.events[end.saturating_sub(HISTORY)..end] {
-            let Some(position) = e.position else { continue };
-            let age = time - e.time;
-            if age <= 5100. {
+        for mark in self.marks_through(end, time) {
+            frame.marks[frame.len] = mark;
+            frame.len += 1;
+        }
+        frame
+    }
+
+    /// Sample only fading hit-error marks when the score and key layout can
+    /// be reused. Draw order and expiry match [Self::frame] across seeks.
+    pub fn marks_at(&self, time: f64) -> impl Iterator<Item = Mark> + '_ {
+        let end = self.0.events.partition_point(|e| e.time <= time);
+        self.marks_through(end, time)
+    }
+
+    fn marks_through(&self, end: usize, time: f64) -> impl Iterator<Item = Mark> + '_ {
+        self.0.events[end.saturating_sub(HISTORY)..end]
+            .iter()
+            .filter_map(move |e| {
+                let position = e.position?;
+                let age = time - e.time;
+                if age > 5100. {
+                    return None;
+                }
                 let fade = (age / 100.).min(1.) * (1. - ((age - 100.) / 5000.).max(0.));
-                frame.marks[frame.len] = Mark {
+                Some(Mark {
                     position,
                     opacity: (0.65 * fade) as f32,
                     grade: e.grade,
-                };
-                frame.len += 1;
-            }
-        }
-        frame
+                })
+            })
     }
 }
 
@@ -647,6 +663,11 @@ mod tests {
         assert_eq!(hud.frame(999.).accuracy, "100.00%");
         assert_eq!(hud.frame(999.).score, "00000000");
         assert_eq!(hud.frame(1449.).keys, [1, 1, 0, 0]);
+        assert_eq!(hud.index(1449.), hud.index(1549.));
+        assert_eq!(hud.marks_at(1449.).last().expect("new mark").opacity, 0.);
+        assert_eq!(hud.marks_at(1549.).last().expect("peak").opacity, 0.65);
+        assert_eq!(hud.marks_at(6550.).count(), 0);
+        assert_eq!(hud.marks_at(1499.).last().expect("seek").opacity, 0.325);
     }
 
     #[test]

@@ -68,3 +68,15 @@ assert_eq!(BeamRenderer::extent(960, 455), Some([1920, 935]));
 `draw` takes four `BeamView` samples and submits only a complete set.
 On rejection retry with the ordinary single-view path. The host owns
 presentation, backgrounds, HUD and GPU loss recovery.
+
+## Where to change replay visuals
+
+- `modes/drum/timeline.rs` indexes taiko heads, overlapping rolls, tempo and measure boundaries when a chart loads. `modes/drum.rs` samples that index at the requested time. Keep tempo data even when overriding scroll velocity. The WASM adapter supplies the current recording's combo through `set_viewer_drum_combo` before each frame. A single animation flag cannot describe notes on both sides of a tempo change. Native playback samples the live hit history or the Auto circle index.
+- `gpu.rs` prepares standard slider bodies. `body_segments` joins exactly collinear runs in projected space for distance shading. Never use this reduced path for slider motion, hit testing or ticks. `gpu/tile_slots.rs` and `gpu/tile_cache.rs` own reusable distance tiles. `gpu/beam.rs` batches compatible views.
+- `live_hud.rs` samples replay history. The native adapter in `apps/native/src/viewer_hud.rs` holds one layout per viewport. It refreshes text and input counters on state changes and always samples health, progress and fading hit marks at the current time. `viewer_stream.rs` handles scheduling and completed texture sets.
+
+To compare reused HUD quads with a cold layout on each of the five views, run the following from the repository root with local manifests. This extra work invalidates timing results. Omit `-CheckHudLayout` when measuring throughput.
+
+```powershell
+pwsh -NoProfile -File tooling/slint-viewer.ps1 -Manifest $manifest -Media $media -Backend dx12 -GridOnly -FullGrid -GpuHud -Pump -Unlimited -CheckHudLayout -Short -Trials 1 -Output $output
+```

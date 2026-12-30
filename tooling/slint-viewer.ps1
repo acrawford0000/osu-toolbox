@@ -17,6 +17,7 @@ param(
     [ValidateSet(1,2)][int]$StreamDepth=2,
     [switch]$Stream,
     [switch]$GpuHud,
+    [Parameter(ParameterSetName="Capture")][switch]$CheckHudLayout,
     [switch]$SlintHud,
     [switch]$FullGrid,
     [string]$Binary,
@@ -218,7 +219,7 @@ $exe=if ($Binary){(Resolve-Path -LiteralPath $Binary).Path}else{Join-Path $targe
 if ($FeedbackDir) {
     # Use exactly the chart times selected by the packaged web viewer, including
     # the return to the first hit. The last process visits a later frame first.
-    if ($Case -ne 'mayday' -or $Media -or $DefaultSkin -or $SnapshotPerformance -or $Unlimited -or $Stream -or $Uncapped -or $Interleave -or $MatchSurfaces -or $Audible) {
+    if ($CheckHudLayout -or $Case -ne 'mayday' -or $Media -or $DefaultSkin -or $SnapshotPerformance -or $Unlimited -or $Stream -or $Uncapped -or $Interleave -or $MatchSurfaces -or $Audible) {
         throw 'Feedback captures use the four Mayday skins with a paused clock'
     }
     $samples=@(Get-Content -LiteralPath (Join-Path $FeedbackDir 'standard/feedback-auto.json') -Raw|ConvertFrom-Json | ForEach-Object {$_})
@@ -256,6 +257,12 @@ if ($SlintHud) {
     $flags+='--slint-hud'
 }
 if (($GpuHud -or $Stream) -and $MatchSurfaces) { throw 'GPU HUD requires the regular replay viewer' }
+if ($CheckHudLayout) {
+    if (!$GridOnly -or !$GpuHud -or $SnapshotSeek -or $SnapshotPerformance -or $Backend -eq 'software') {
+        throw 'CheckHudLayout requires a live GPU HUD grid'
+    }
+    $flags+='--check-hud-layout'
+}
 if ($FullGrid) {
     if ($MatchSurfaces -or $SnapshotWindowed -or !$GridOnly) { throw 'FullGrid requires a visible HUD grid' }
     $flags+='--full-grid'
@@ -325,7 +332,7 @@ $meta=[ordered]@{
     input=(Get-FileHash -LiteralPath $manifestPath).Hash
     system=[Environment]::OSVersion.VersionString
     media=[bool]$Media;audible=$Audible.IsPresent;scenario=$Case;trials=$Trials;short=$Short.IsPresent;defaultSkin=($DefaultSkin.IsPresent -or $Case -eq 'serious')
-    metric=if ($SnapshotPerformance){'Overlay evidence only. Readback invalidates timings.'}elseif ($SnapshotSeek){'Paused main and linked grid captures'}else{'Slint AfterRendering on each window. Shared grid callback, no compositor or physical display fence.'}
+    metric=if ($CheckHudLayout){'Validation only. Cold layout comparisons invalidate timings.'}elseif ($SnapshotPerformance){'Overlay evidence only. Readback invalidates timings.'}elseif ($SnapshotSeek){'Paused main and linked grid captures'}else{'Slint AfterRendering on each window. Shared grid callback, no compositor or physical display fence.'}
 }
 if ($Interleave) {
     foreach ($kind in 'timer','pump') {
@@ -349,6 +356,9 @@ for ($i=0;$i -lt $Trials;$i++) {
         & $exe @runFlags --viewer-trace $begin $end $mode @paths 2> "$prefix.log" | Set-Content -LiteralPath "$prefix.csv"
         if ($LASTEXITCODE){throw "Viewer failed in $mode trial $i"}
         $report=Get-Content -Raw -LiteralPath "$prefix.log"
+        if ($CheckHudLayout -and ($report -notmatch 'Replay HUD layout reuse checked in all five views' -or $report -match 'Replay HUD layout mismatch')) {
+            throw 'GPU HUD did not reproduce a fresh layout'
+        }
         if ($SlintHud -and $report -match '(?m)^Replay GPU HUD active=true') {throw 'Expected widget HUD'}
         if ($Backend -ne 'software' -and $report -notmatch "Desktop adapter [^\r\n]+ $Backend (DiscreteGpu|IntegratedGpu|VirtualGpu|Other)") {
             throw "Expected hardware $Backend adapter. See $prefix.log"
