@@ -1,49 +1,49 @@
 # osu! Toolbox
 
-Browse your osu!stable and osu!lazer scores, compare replays, check mapsets and edit skins in one desktop app. Add your game folders once and use them across Toolbox.
+osu! Toolbox brings 14 apps for osu!stable and osu!lazer together on your desktop. Find a play where you almost got a full combo, loop the tricky part of the replay, or build a practice collection from your favorite maps.
 
-**[Download osu! Toolbox](https://github.com/acrawford0000/osu-toolbox/releases)** · [Getting started](#getting-started) · [Build from source](CONTRIBUTING.md)
+**[Download osu! Toolbox](https://github.com/acrawford0000/osu-toolbox/releases)** · [Getting started](#getting-started) · [Browse the apps](#browse-the-apps) · [Build from source](CONTRIBUTING.md)
 
-![Score Explorer showing local plays in the dark theme](tests/score-explorer.spec.ts-snapshots/explorer-dark-win32.png)
+![osu! Toolbox home screen with Replay Viewer selected in the app list and a preview of two plays on the same beatmap](docs/images/toolbox-home.png)
 
 ## Getting started
 
-1. Open [Releases](https://github.com/acrawford0000/osu-toolbox/releases) and choose the download for your operating system. If you choose the Windows portable ZIP, extract the whole archive and run `osu-toolbox.exe`.
-2. Open **Score Explorer → Import scores → Detect installations**. Select **Add** for each folder you want, or choose **Add installation** to browse manually. You can use stable and lazer together.
-3. Close osu! and choose **Scan scores**. Once the scan finishes, select a play to see its details, listen to the song or watch an available replay.
+1. **Download Toolbox.** Choose the **Tauri** build for your system on the [Releases page](https://github.com/acrawford0000/osu-toolbox/releases). On Windows, run the installer or extract the entire portable ZIP and open `osu-toolbox.exe`. Files with `-slint-` in the name are preview builds.
+2. **Try a sample (optional).** Open **Score Explorer → Try sample** to explore fictional scores without adding a game folder.
+3. **Add your game folders.** In **Score Explorer**, choose **Import scores → Detect installations**. Select **Add** beside each folder you want, or use **Add installation** to browse. You can add both stable and lazer.
+4. **Find a play.** Close osu! and choose **Scan scores**. Once the scan finishes, pick a score to see the details, play the song or watch the replay if one is available.
 
-You can also try **Score Explorer → Try sample** before adding a game folder. Your imported history stays on your computer and works offline. Online features such as player history lookups need an internet connection.
+Your imported scores stay on your computer, so you can browse them offline. For online features like looking up another player’s scores, set up the [osu! API connection](docs/shared-api.md) in **Global Settings**.
 
-Choose a [Home screen layout](docs/toolbox.md) in **Global Settings**. The carousel shows offline previews in your theme. You can also browse compact cards, group apps by task or set up four shortcuts.
+## Browse the apps
 
-## Explore your library
+Press **/** on the home screen to search by name or task. Select an app to preview it, then press **Enter** to open it. The star beside **Open** adds it to your favorites.
 
-| App                                                         | What you can do                                                                                                                             |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Playstyle Analyzer](docs/playstyle-analyzer.md)            | Inspect skills and supporting scores, check jump aim and compare confirmed tablet periods offline.                                          |
-| [Score Explorer](docs/score-explorer.md)                    | Filter plays by player, mode or collection. Find scores worth retrying, compare players and explore your plays on the Score Map.            |
-| [Tournament Client](docs/tournament-client.md)              | Run a best-of match offline and show a linked scoreboard in a separate capture window.                                                      |
-| [Medal Browser](docs/medal-browser.md)                      | Search medal hints, check earned dates and browse saved player progress offline.                                                            |
-| [Score Downloader](docs/score-explorer.md#score-downloader) | Browse Best, Pinned and #1 scores, watch public replays or import compatible plays into a game.                                             |
-| [Replay Manager](docs/replay-manager.md)                    | Find local recordings, verify copies, favorite a play and open it in Replay Viewer.                                                         |
-| [Collection Manager](docs/collection-manager.md)            | Edit local copies of stable and lazer collections, preview difficulties and restore prior versions.                                         |
-| [Lyrics to Storyboard Generator](docs/lyric-storyboard.md)  | Turn timed text into an osu! storyboard and preview each cue offline.                                                                       |
-| [Beatmap Auditor](docs/beatmap-auditor.md)                  | Check indexed .osu files for missing copies, changed revisions and matching contents.                                                       |
-| [Beatmap Explorer](docs/beatmap-explorer.md)                | Explore every installed difficulty, including maps you haven’t played. Select a circle to inspect the mapset or press **/** to search.      |
-| [Replay Viewer](docs/replay-viewer.md)                      | Open a recording or watch Auto. Compare two cursors on the same standard map, stack taiko lanes or watch four games in a synchronized grid. |
-| [osu! Chart](docs/osu-chart.md)                             | Add players and compare their history over time. Hover over the chart to see the closest readings for each player.                          |
-| [Music player](docs/music.md)                               | Select **Browse music** in the sidebar to search songs or shuffle a collection. Playback continues as you switch apps.                      |
-
-## Create and review
-
-- **[Skin Studio](docs/skin-studio.md)** lets you edit a working copy, mix elements from different skins and preview changes on a replay. Compare two skins side by side before exporting.
-- **[Mapset Verifier](docs/mapset-verifier.md)** checks saved mapsets from stable or lazer. Jump to an issue on the timeline or compare difficulties in the matrix. [Check coverage](docs/mapset-verifier-parity.csv) is still evolving, so review skipped checks and consider the mapper’s intent.
+| App                                                         | What you can do                                                                                        |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| [Beatmap Auditor](docs/beatmap-auditor.md)                  | Find missing files, changed beatmaps and duplicates across game folders.                               |
+| [Beatmap Explorer](docs/beatmap-explorer.md)                | Browse maps by mode or gameplay tag, including ones you haven’t played.                                |
+| [Collection Manager](docs/collection-manager.md)            | Organize local copies of your collections, preview maps and restore earlier versions.                  |
+| [Lyrics to Storyboard Generator](docs/lyric-storyboard.md)  | Turn timed lyrics into an osu! storyboard and preview each line before exporting.                      |
+| [Mapset Verifier](docs/mapset-verifier.md)                  | Spot timing conflicts and compare difficulties. [See what’s checked](docs/mapset-verifier-parity.csv). |
+| [Medal Browser](docs/medal-browser.md)                      | Look up hints, see when you earned each medal and pick your next challenge.                            |
+| [Music player](docs/music.md) (shared)                      | Use **Browse music** to shuffle a collection while you work in any app.                                |
+| [osu! Chart](docs/osu-chart.md)                             | Compare your progress with friends over time in any of the four game modes.                            |
+| [Playstyle Analyzer](docs/playstyle-analyzer.md)            | Find your strongest skills and check your jump aim in replays.                                         |
+| [Replay Manager](docs/replay-manager.md)                    | Find saved replays, check for identical copies and mark favorites to watch later.                      |
+| [Replay Viewer](docs/replay-viewer.md)                      | Loop a tricky section, compare attempts or watch four replays in sync.                                 |
+| [Score Downloader](docs/score-explorer.md#score-downloader) | Browse a player’s best, pinned and #1 scores, then save or watch available replays.                    |
+| [Score Explorer](docs/score-explorer.md)                    | Filter your plays by player, mode or collection and find near misses worth another try.                |
+| [Skin Studio](docs/skin-studio.md)                          | Mix skin elements and compare two skins side by side on the same replay.                               |
+| [Tournament Client](docs/tournament-client.md)              | Run a best-of match and open a separate scoreboard for your stream.                                    |
 
 ## Make it yours
 
-Use **Global Settings** to manage game folders, [updates](docs/updates.md), [performance stats](docs/performance.md) and an optional [osu! API connection](docs/shared-api.md). Choose a theme at the bottom of the sidebar.
+Choose a [home screen layout](docs/toolbox.md) in **Global Settings → Home layout**. Keep the carousel shown above, switch to compact cards, group apps by task or set up four shortcuts. **Global Settings** also lets you manage game folders, [updates](docs/updates.md) and [performance stats](docs/performance.md).
 
-![Theme picker with nine palettes](tests/themes.spec.ts-snapshots/picker-win32.png)
+Open the theme picker to choose a palette or follow your system’s light or dark setting.
+
+![Toolbox theme picker with nine color palettes and a System option](tests/themes.spec.ts-snapshots/picker-win32.png)
 
 [Third-party notices](THIRD_PARTY_NOTICES.md)
 
