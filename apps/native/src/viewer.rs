@@ -287,6 +287,7 @@ impl Batch {
         t: f32,
         i: usize,
         cfg: RenderSettings,
+        hud: Option<&overlay::Overlay>,
     ) -> Option<wgpu::Texture> {
         view.set_transparent(s.art.background.is_some() || s.stage_shade());
         let (w, h) = cfg.size(i);
@@ -294,13 +295,17 @@ impl Batch {
         view.set_flying_notes(cfg.flying_notes);
         view.select_recording(i.saturating_sub(1));
         view.set_stable_field(s.stable_field(i));
-        view.encode(
+        view.encode_with_overlay(
             encoder,
             &s.renderer,
             f64::from(t) + f64::from(s.offsets[i.saturating_sub(1)]),
             s.input(i),
-            w,
-            h,
+            (w, h),
+            |pass| {
+                if let Some(hud) = hud {
+                    hud.draw(pass, i);
+                }
+            },
         )
     }
 
@@ -317,6 +322,10 @@ impl Batch {
                 label: Some("Replay main and linked playfields"),
             });
         let views = cfg.views(grid);
+        let mut hud = self.overlay.as_mut().filter(|_| grid && cfg.gpu_hud);
+        if let Some(hud) = hud.as_deref_mut() {
+            hud.prepare(&self.queue, s, t, cfg)?;
+        }
         let mut images = Vec::with_capacity(views.len());
         for i in views {
             while i >= self.views.len() {
@@ -345,14 +354,16 @@ impl Batch {
                 }
                 self.views.push(view);
             }
-            let texture = Self::encode_view(&mut self.views[i], &mut encoder, s, t, i, cfg)?;
+            let texture = Self::encode_view(
+                &mut self.views[i],
+                &mut encoder,
+                s,
+                t,
+                i,
+                cfg,
+                hud.as_deref(),
+            )?;
             images.push(texture);
-        }
-        if cfg.gpu_hud
-            && grid
-            && let Some(hud) = &mut self.overlay
-        {
-            hud.encode(&self.queue, &mut encoder, s, t, &images)?;
         }
         let converted = images
             .into_iter()

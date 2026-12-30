@@ -365,3 +365,28 @@ zero measurements, then four at a BPM change. A separate surface per
 label was slower in a software Canvas trial and was discarded. Native
 custom layout support is narrower. The legacy artwork-only mode fixture
 does not exercise imported player or map text.
+
+### Mayday frame preparation and compositing
+
+On the tempo test branch each chart shares cumulative lengths for
+standard slider motion. Use the original path for ball direction,
+reversals and Auto. Clip each projected draw cell to its padded segment
+bounds, retaining a 32-pixel aligned origin for compute jobs. The shader
+can skip the segment loop for a straight tile or a closest-segment hit.
+Run the ignored GPU tests after changes. The cropped cache test abandons
+a cold encoder, retries and compares with uncropped, unindexed geometry.
+
+In Slint, prepare the five GPU HUD ranges before encoding. Upload the
+pooled buffer once and draw each range at the end of that playfield's
+pass in both the worker and the synchronous path. Keep the Slint widget
+fallback and the worker's independent resources. A stalled playback
+producer must leave both window callbacks running.
+
+On the RTX 3070, two alternating headless Vulkan Mayday pairs measured
+3,285–3,435 sets/s against 2,719–2,731 before. The last eight seconds
+cost 203–221 µs median CPU encoding and 342 µs GPU time for five fields.
+This probe excludes presentation and HUD. Separately, ten DX12 captures
+after reverse seeks differed by at most one channel level. All 18 native
+Mania and Taiko images matched the earlier branch. These controls measure
+changes against the prior renderer. Absolute gameplay fidelity is a
+separate check.

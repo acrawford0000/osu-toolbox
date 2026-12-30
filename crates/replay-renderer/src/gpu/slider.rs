@@ -131,8 +131,19 @@ impl Batch {
             let hi = self.tracks.bins[head as usize - 1].0;
             let mut lo = hi;
             let mut count = 0;
+            // This runs once when a template is built. Intersect the tile
+            // with the padded bounds of just the segments that touch it.
+            let mut min = [f32::INFINITY; 2];
+            let mut max = [f32::NEG_INFINITY; 2];
             while link != 0 {
                 (lo, link) = self.tracks.bins[link as usize - 1];
+                let segment = self.tracks.segments[base + lo as usize].map(f32::from_le_bytes);
+                for k in 0..2 {
+                    let a = segment[k];
+                    let b = a + segment[k + 2];
+                    min[k] = min[k].min(a.min(b));
+                    max[k] = max[k].max(a.max(b));
+                }
                 count += 1;
                 if count > 256 {
                     return None;
@@ -159,12 +170,21 @@ impl Batch {
                 }
                 start
             };
-            let x = ((tile % columns) * TILE) as f32;
-            let y = ((tile / columns) * TILE) as f32;
+            let crop = |k: usize, cell: u32| {
+                let start = (cell * TILE) as f32;
+                let low = start.max((min[k] - pad).floor());
+                let high = (start + TILE as f32).min((max[k] + pad).ceil());
+                (low, high - low)
+            };
+            let (x, w) = crop(0, tile % columns);
+            let (y, h) = crop(1, tile / columns);
+            if w <= 0. || h <= 0. {
+                continue;
+            }
             let count = count as u16;
             self.capsule(
                 (x, y),
-                (TILE as f32, TILE as f32),
+                (w, h),
                 field.radius,
                 first as f32,
                 self.art.track.unwrap_or(tint),
@@ -221,8 +241,161 @@ impl Batch {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Region, ReplayRenderer, position};
+    use super::super::{Region, ReplayRenderer};
     use super::*;
+    use crate::position;
+
+    #[test]
+    #[ignore = "requires a native WGPU adapter with compute"]
+    fn cropped_cache_survives_abandoned_frame() -> Result<(), Box<dyn std::error::Error>> {
+        use super::super::{GpuRenderer, Skin, Sprite, wgpu};
+
+        let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+        let instance = wgpu::Instance::default();
+        let adapter = runtime.block_on(instance.request_adapter(&Default::default()))?;
+        let (device, queue) = runtime.block_on(adapter.request_device(&Default::default()))?;
+        let mut map = ReplayRenderer::demo()?.map;
+        map.objects[2].path = (0..=24)
+            .map(|i| (256. + f64::from(i) * 3., 191. + f64::from(i % 2) * 5.))
+            .collect();
+        let mut chart = ReplayRenderer::new(map).ok_or("chart")?;
+        chart.set_viewer_standard(11., 1450.)?;
+        let mut skin = Skin::default();
+        skin.images.insert(
+            "hitcircle".into(),
+            Sprite {
+                width: 2,
+                height: 2,
+                density: 1,
+                rgba: vec![255; 16],
+            },
+        );
+        let mut gpu = GpuRenderer::new(&device, &queue);
+        gpu.set_skin(&skin);
+        let mut abandoned = device.create_command_encoder(&Default::default());
+        gpu.encode(&mut abandoned, &chart, 2050., &[], 640, 455)
+            .ok_or("fill")?;
+        assert!(gpu.batch.instances.iter().any(|q| {
+            let [a, b, lo, hi] = q[10];
+            a == 0
+                && b == 0
+                && u16::from_le_bytes([lo, hi]) > 256
+                && (f32::from_le_bytes(q[0]) % 32. != 0. || f32::from_le_bytes(q[1]) % 32. != 0.)
+        }));
+        drop(abandoned);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let image = gpu
+            .encode(&mut encoder, &chart, 2050., &[], 640, 455)
+            .ok_or("retry")?;
+        let bytes = 640 * 455 * 4;
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Cropped tile comparison"),
+            size: bytes * 2,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let copy = |encoder: &mut wgpu::CommandEncoder, offset| {
+            encoder.copy_texture_to_buffer(
+                image.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset,
+                        bytes_per_row: Some(640 * 4),
+                        rows_per_image: None,
+                    },
+                },
+                image.size(),
+            );
+        };
+        copy(&mut encoder, 0);
+        queue.submit([encoder.finish()]);
+        // Recreate the reference from full cells and original segment spans.
+        // Keep the same pipeline, skin, blend order, format and chart sample.
+        gpu.prepare(&chart, 2050., &[], 640, 455)
+            .ok_or("reference")?;
+        for quad in &mut gpu.batch.instances {
+            let [a, b, lo, hi] = quad[10];
+            if a == 0 && b == 0 && (lo != 0 || hi != 0) {
+                for k in 0..2 {
+                    quad[k] = ((f32::from_le_bytes(quad[k]) / 32.).floor() * 32.).to_le_bytes();
+                    quad[k + 2] = 32_f32.to_le_bytes();
+                }
+            }
+        }
+        let mut encoder = device.create_command_encoder(&Default::default());
+        gpu.record(
+            &mut encoder,
+            &image.create_view(&Default::default()),
+            |_| {},
+        );
+        copy(&mut encoder, bytes);
+        queue.submit([encoder.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        readback.map_async(wgpu::MapMode::Read, .., move |result| {
+            let _ = tx.send(result);
+        });
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+        rx.try_recv()??;
+        let data = readback.get_mapped_range(..)?;
+        let (a, b) = data.split_at(bytes as usize);
+        let delta = a
+            .iter()
+            .zip(b)
+            .map(|(x, y)| x.abs_diff(*y))
+            .max()
+            .ok_or("empty")?;
+        assert!(delta <= 1, "max channel delta {delta}");
+        Ok(())
+    }
+
+    #[test]
+    fn cropped_tiles_cover_the_entire_antialiased_stroke_once() {
+        let mut batch = Batch::default();
+        batch.art.head = Some(Region {
+            origin: [0; 2],
+            size: [128; 2],
+            density: 1.,
+        });
+        let field = Field {
+            dx: 0.,
+            dy: 0.,
+            scale: 1.,
+            radius: 5.25,
+        };
+        let path = [
+            (-10., 30.25),
+            (46.75, 48.),
+            (42., 30.),
+            (80., 80.),
+            (15., 78.),
+        ];
+        batch.track(&field, &path, [50; 3], [96; 2]).expect("track");
+        let mut area = 0;
+        let mut covered = [false; 96 * 96];
+        for quad in &batch.instances {
+            let [x, y, w, h] = std::array::from_fn(|i| f32::from_le_bytes(quad[i]) as usize);
+            area += w * h;
+            for j in y..y + h {
+                for i in x..x + w {
+                    assert!(!std::mem::replace(&mut covered[j * 96 + i], true));
+                }
+            }
+        }
+        assert!(area < batch.instances.len() * 32 * 32);
+        for (i, drawn) in covered.into_iter().enumerate() {
+            let x = (i % 96) as f64 + 0.5;
+            let y = (i / 96) as f64 + 0.5;
+            for pair in path.windows(2) {
+                let (a, b) = pair[0];
+                let (u, v) = (pair[1].0 - a, pair[1].1 - b);
+                let t = (((x - a) * u + (y - b) * v) / (u * u + v * v)).clamp(0., 1.);
+                if (x - a - t * u).hypot(y - b - t * v) < 5.75 {
+                    assert!(drawn, "missing at {x}, {y}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn stacked_straight_tracks_upload_one_segment_per_body() {

@@ -1,7 +1,7 @@
 //! Native full-resolution replay HUD for the standard five-view GPU stream.
 //! One atlas per loaded session, one small upload for all five views. A
 //! view that cannot be represented here keeps the regular Slint overlay.
-use super::{Session, digits::Font, wgpu};
+use super::{RenderSettings, Session, digits::Font, wgpu};
 use crate::replay_native::skin::Sprite;
 use std::fmt::Write as _;
 
@@ -578,6 +578,7 @@ pub(super) struct Overlay {
     buffer: wgpu::Buffer,
     bars: [Bar; 4],
     layouts: [Layout; 5],
+    ranges: [std::ops::Range<u32>; 5],
     quads: Vec<Quad>,
     duration: f32,
     verify_layout: bool,
@@ -678,6 +679,7 @@ impl Overlay {
             buffer,
             bars,
             layouts: Default::default(),
+            ranges: Default::default(),
             quads: Vec::with_capacity(MAX),
             duration: s.duration(),
             verify_layout: std::env::args_os().any(|arg| arg == "--check-hud-layout"),
@@ -698,6 +700,7 @@ impl Overlay {
             buffer,
             bars: self.bars.clone(),
             layouts: Default::default(),
+            ranges: Default::default(),
             quads: Vec::with_capacity(MAX),
             duration: self.duration,
             verify_layout: self.verify_layout,
@@ -705,27 +708,25 @@ impl Overlay {
         }
     }
 
-    pub(super) fn encode(
+    // Write all ranges once. Queue writes precede every pass in the submission.
+    pub(super) fn prepare(
         &mut self,
         queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
         s: &Session,
         time: f32,
-        images: &[wgpu::Texture],
+        cfg: RenderSettings,
     ) -> Option<()> {
-        if images.len() != 5 {
-            return None;
-        }
         self.quads.clear();
         let mut first = 0;
-        for (i, image) in images.iter().enumerate() {
+        for (i, range) in self.ranges.iter_mut().enumerate() {
+            let (width, height) = cfg.size(i);
             let slot = i.saturating_sub(1);
             let player = &s.art.players[slot];
             let at = f64::from(time) + f64::from(s.offsets[slot]);
             let mut draw = Draw {
                 quads: &mut self.quads,
-                w: image.width() as f32,
-                h: image.height() as f32,
+                w: width as f32,
+                h: height as f32,
             };
             let input = s.input(i);
             let frames = if input.is_empty() {
@@ -734,7 +735,7 @@ impl Overlay {
                 input
             };
             let key = LayoutKey {
-                size: [image.width(), image.height()],
+                size: [width, height],
                 state: player.live.index(at),
                 linked: i > 0,
                 has_input: frames.first().is_some_and(|frame| frame.0 <= at),
@@ -777,28 +778,18 @@ impl Overlay {
             if self.quads.len() > MAX {
                 return None;
             }
-            let view = image.create_view(&Default::default());
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Replay HUD"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.group, &[]);
-            pass.set_vertex_buffer(0, self.buffer.slice(..));
             let end = self.quads.len() as u32;
-            pass.draw(0..4, first..end);
+            *range = first..end;
             first = end;
         }
         queue.write_buffer(&self.buffer, 0, self.quads.as_flattened().as_flattened());
         Some(())
+    }
+
+    pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, i: usize) {
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.group, &[]);
+        pass.set_vertex_buffer(0, self.buffer.slice(..));
+        pass.draw(0..4, self.ranges[i].clone());
     }
 }

@@ -42,8 +42,10 @@ impl Slots {
                 continue;
             }
             let first = f32::from_le_bytes(quad[5]) as u32;
-            let x = f32::from_le_bytes(quad[0]) as u32;
-            let y = f32::from_le_bytes(quad[1]) as u32;
+            // Geometry can be inset within a cell. Compute and fragment
+            // addresses always use the same full 32x32 grid.
+            let x = f32::from_le_bytes(quad[0]) as u32 & !(TILE - 1);
+            let y = f32::from_le_bytes(quad[1]) as u32 & !(TILE - 1);
             let origin = x | (y << 16);
             let tag = [origin, first, count];
             let hash = first.wrapping_mul(0x9e37_79b9) ^ origin.wrapping_mul(0x85eb_ca6b);
@@ -88,6 +90,22 @@ mod tests {
         let [lo, hi] = count.to_le_bytes();
         quad[10] = [0, 0, lo, hi];
         quad
+    }
+
+    #[test]
+    fn clipped_quads_keep_compute_origin_aligned() {
+        let mut slots = Slots::new();
+        let mut a = tile(72, 12);
+        a[0] = 63_f32.to_le_bytes();
+        a[1] = 71_f32.to_le_bytes();
+        let mut b = a;
+        b[0] = 32_f32.to_le_bytes();
+        b[1] = 64_f32.to_le_bytes();
+        let mut frame = [a, b];
+        let jobs = slots.assign(&mut frame);
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(u32::from_le_bytes(jobs[0][0]), 32 | (64 << 16));
+        assert_eq!(frame[0][10], frame[1][10]);
     }
 
     #[test]

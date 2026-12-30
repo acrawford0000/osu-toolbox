@@ -22,9 +22,13 @@ window events, background composition, audio, HUD and transport.
    texture handle reused until resize. Composite before reuse. Encode each view
    once per batch, then submit once on the same queue. A cold dense slider can
    submit an extra compute fill before returning from encode. The fill survives
-   an abandoned frame. Warm frames reuse the cached tile distances.
-   Never copy pixels to the
-   CPU in the display loop. `draw` submits immediately for a single view.
+   an abandoned frame. Warm frames reuse cached closest-segment indices.
+   For a native GPU HUD, use `encode_with_overlay` with a `(width, height)`
+   pair and a closure. It runs after the playfield and lighting, even on
+   empty fields. Bind the HUD pipeline, its atlas and a vertex buffer in
+   the closure. Upload all views once and draw each view's own range.
+   Never copy pixels to the CPU in the display loop. `draw` submits
+   immediately for a single view.
 4. If a device or any texture is unavailable, discard the incomplete batch and
    render all views via mutable `chart.render_skinned(time_ms, frames,
 Strategy::Cached, (width, height), &mut rgba, (skin, has_background))`.
@@ -73,6 +77,7 @@ presentation, backgrounds, HUD and GPU loss recovery.
 
 - `modes/drum/timeline.rs` indexes taiko heads, overlapping rolls, tempo and measure boundaries when a chart loads. `modes/drum.rs` samples that index at the requested time. Keep tempo data even when overriding scroll velocity. The WASM adapter supplies the current recording's combo through `set_viewer_drum_combo` before each frame. A single animation flag cannot describe notes on both sides of a tempo change. Native playback samples the live hit history or the Auto circle index.
 - `gpu/slider.rs` prepares standard slider bodies. `body_segments` joins exactly collinear runs in projected space for distance shading. Never use this reduced path for slider motion, hit testing or ticks. `gpu/tile_slots.rs` and `gpu/tile_cache.rs` own reusable distance tiles. `gpu/beam.rs` batches compatible views.
+- `auto.rs` measures the original slider paths once per chart for Auto, raster and GPU motion. Projected track geometry stays per viewport. Cropped quads may start inside a tile, while the compute cache always uses the aligned cell origin.
 - `live_hud.rs` samples replay history. The native adapter in `apps/native/src/viewer_hud.rs` holds one layout per viewport. It refreshes text and input counters on state changes and always samples health, progress and fading hit marks at the current time. `viewer_stream.rs` handles scheduling and completed texture sets.
 - The web adapter's `modules/replay-viewer/src/skin-labels.ts` prepares imported labels and split headers. Keep label text and measurements separate from the changing counters and transforms in `skin-hud.ts`. A label that references BPM must also update during a speed ramp or a seek.
 
@@ -80,4 +85,14 @@ To compare reused HUD quads with a cold layout on each of the five views, run th
 
 ```powershell
 pwsh -NoProfile -File tooling/slint-viewer.ps1 -Manifest $manifest -Media $media -Backend dx12 -GridOnly -FullGrid -GpuHud -Pump -Unlimited -CheckHudLayout -Short -Trials 1 -Output $output
+```
+
+To compare a saved Tauri executable with the same WebView2 workload,
+pass its path and known SHA-256 together. The working checkout still
+supplies fixture preparation and the benchmark code. Record both
+executable digests, use a new output directory per run and alternate
+which build goes first. The historic reference keeps its fixed digest.
+
+```powershell
+node tooling/slint-reference-grid.mjs --current $manifest $media $output --unlimited "--binary=$exe" "--sha256=$digest"
 ```

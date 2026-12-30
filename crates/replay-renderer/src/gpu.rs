@@ -1,6 +1,6 @@
 //! One ordered instance stream per replay tile, on the host's device and queue.
 use super::skin::{Palette, Skin, Sprite};
-use super::{Field, Frame, Point, RenderOptions, ReplayRenderer, position};
+use super::{Field, Frame, Point, RenderOptions, ReplayRenderer};
 use crate::wgpu;
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
@@ -439,7 +439,6 @@ struct Tracks {
     transform: (u32, u32, bool),
     ranges: HashMap<usize, Range<usize>>,
     templates: Vec<Instance>,
-    distances: HashMap<usize, Vec<f64>>,
 }
 
 impl Tracks {
@@ -449,7 +448,6 @@ impl Tracks {
         self.segments.clear();
         self.uploaded = 0;
         self.templates.clear();
-        self.distances.clear();
         self.ranges.clear();
     }
 }
@@ -733,18 +731,13 @@ impl Batch {
     // Viewer animation follows chart time, including seeks and reverse spans.
     fn animated_ball(
         &mut self,
-        index: usize,
+        distances: &[f64],
         o: &super::HitObject,
         time: f64,
         field: &Field,
         tint: Tint,
         held: Option<Point>,
     ) -> Option<()> {
-        let distances = self
-            .tracks
-            .distances
-            .entry(index)
-            .or_insert_with(|| super::auto::path_distance(o));
         let elapsed = time - o.time;
         let duration = (o.end - o.time).max(1.);
         let spans = f64::from(o.spans.max(1));
@@ -918,10 +911,17 @@ impl Batch {
                 && time >= o.time
                 && time <= o.end
             {
-                self.animated_ball(index, o, time, &field, tint, held_cursor)?;
+                self.animated_ball(
+                    &renderer.auto.distances(index, o),
+                    o,
+                    time,
+                    &field,
+                    tint,
+                    held_cursor,
+                )?;
             }
             if !viewer && !o.path.is_empty() && time >= o.time && time <= o.end {
-                let ball = field.screen(position(o, time));
+                let ball = field.screen(renderer.auto.position(index, o, time));
                 if let Some(radius) = field.follow_radius(held_cursor, ball) {
                     if let Some(image) = self.art.follow {
                         self.sprite(image, ball, r / 64., [255; 3], 0., false)?;
@@ -1494,6 +1494,21 @@ impl GpuRenderer {
         width: u32,
         height: u32,
     ) -> Option<wgpu::Texture> {
+        self.encode_with_overlay(encoder, renderer, time_ms, frames, (width, height), |_| {})
+    }
+
+    /// Like [Self::encode], with a final host draw in the same render pass.
+    /// The overlay runs once even on an empty field. It must bind its own
+    /// pipeline, resources and buffers and use the viewport's color format.
+    pub fn encode_with_overlay(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        renderer: &ReplayRenderer,
+        time_ms: f64,
+        frames: &[Frame],
+        (width, height): (u32, u32),
+        overlay: impl FnOnce(&mut wgpu::RenderPass<'_>),
+    ) -> Option<wgpu::Texture> {
         self.prepare(renderer, time_ms, frames, width, height)?;
         let size = wgpu::Extent3d {
             width,
@@ -1541,7 +1556,7 @@ impl GpuRenderer {
                 &mut self.batch.instances,
             );
         }
-        self.record(encoder, &view);
+        self.record(encoder, &view, overlay);
         Some(image)
     }
 
@@ -1578,7 +1593,11 @@ impl GpuRenderer {
                 &mut self.batch.instances,
             );
         }
-        self.record(&mut encoder, &target.create_view(&Default::default()));
+        self.record(
+            &mut encoder,
+            &target.create_view(&Default::default()),
+            |_| {},
+        );
         self.queue.submit([encoder.finish()]);
         Some(())
     }
@@ -1612,7 +1631,12 @@ impl GpuRenderer {
         Some(())
     }
 
-    fn record(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
+    fn record(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        overlay: impl FnOnce(&mut wgpu::RenderPass<'_>),
+    ) {
         upload_tracks(&self.queue, &self.segments, &mut self.batch.tracks);
         #[cfg(not(target_arch = "wasm32"))]
         if self.batch.glow.is_some() && self.glow.is_none() {
@@ -1701,6 +1725,7 @@ impl GpuRenderer {
                     pass.draw(0..4, 0..end);
                 }
             }
+            overlay(&mut pass);
         }
     }
 }
@@ -1805,7 +1830,14 @@ mod tests {
             .collect();
         let mut sample = |time| {
             batch
-                .animated_ball(0, &slider, time, &field, [255; 3], None)
+                .animated_ball(
+                    &crate::auto::path_distance(&slider),
+                    &slider,
+                    time,
+                    &field,
+                    [255; 3],
+                    None,
+                )
                 .expect("ball");
             batch.instances.pop().expect("sprite")
         };
@@ -2255,10 +2287,24 @@ mod tests {
 
         let mut gpu = GpuRenderer::new(&device, &queue);
         let mut demo = ReplayRenderer::demo()?;
+        // A HUD is independent of playfield content. Abandon this encoder
+        // as a host would when a later view in a group is rejected.
+        let mut abandoned = device.create_command_encoder(&Default::default());
+        let mut calls = 0;
+        demo.set_viewer_standard(24., 620.)?;
+        gpu.encode_with_overlay(&mut abandoned, &demo, -2000., &[], (320, 240), |_| {
+            calls += 1
+        })
+        .ok_or("empty overlay")?;
+        assert_eq!(calls, 1);
+        assert!(gpu.batch.instances.is_empty());
+        drop(abandoned);
+        let mut demo = ReplayRenderer::demo()?;
         // At 2050 ms use 1450 ms preempt so the next head has faded in fully.
         demo.map.ar = 5. - 250. / 120.;
         // Sample right at a segment join to catch accumulated opacity.
         demo.map.objects[2].path = vec![(256., 192.), (271., 192.), (396., 192.)];
+        demo.auto = crate::auto::Motion::new(&demo.map);
         assert!(gpu.draw(&demo, 0., &[], 0, 480).is_none());
         let first = gpu.draw(&demo, 5400., &[], 320, 240).ok_or("first frame")?;
         let frames = [(2000., 10., 10., 0), (2100., 30., 50., 0)];

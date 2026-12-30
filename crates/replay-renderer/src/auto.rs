@@ -4,6 +4,47 @@ use super::{Beatmap, Frame, HitObject, Point, ReplayRenderer, judgments, mix, po
 pub(super) struct Motion {
     offsets: Vec<f64>,
     interval: f64,
+    paths: PathLengths,
+}
+
+// Lengths are in chart space. Share one table across skins, sizes, Auto
+// and seeks. Oversized charts keep the original uncached path beyond
+// the budget of 2 MiB of points and 100,000 object offsets.
+#[derive(Default)]
+struct PathLengths {
+    starts: Vec<u32>,
+    data: Vec<f64>,
+}
+
+impl PathLengths {
+    fn new(objects: &[HitObject]) -> Self {
+        const POINTS: usize = 262_144;
+        let mut table = Self::default();
+        let mut count = 0;
+        for o in objects.iter().take(100_000) {
+            let len = if o.path.len() >= 2 && o.end > o.time {
+                o.path.len()
+            } else {
+                0
+            };
+            if len > POINTS - count {
+                break;
+            }
+            table.starts.push(count as u32);
+            count += len;
+        }
+        table.data.reserve_exact(count);
+        for o in &objects[..table.starts.len()] {
+            append_distances(o, &mut table.data);
+        }
+        table.starts.push(count as u32);
+        table
+    }
+
+    fn get(&self, i: usize) -> Option<&[f64]> {
+        let pair = self.starts.get(i..)?.first_chunk::<2>()?;
+        Some(&self.data[pair[0] as usize..pair[1] as usize])
+    }
 }
 
 fn span(objects: &[HitObject], i: usize) -> f64 {
@@ -22,18 +63,20 @@ fn release_time(objects: &[HitObject], i: usize, end: f64) -> f64 {
     end.max((end + if end > start { 1. } else { 50. }).min(limit))
 }
 
-// Measure once per path, then binary search every motion sample on the loader.
-pub(super) fn path_distance(o: &HitObject) -> Vec<f64> {
+fn append_distances(o: &HitObject, lengths: &mut Vec<f64>) {
     if o.path.len() < 2 || o.end <= o.time {
-        return Vec::new();
+        return;
     }
-    let mut lengths = Vec::with_capacity(o.path.len());
     lengths.push(0.);
     let mut total = 0.;
     for p in o.path.windows(2) {
         total += (p[1].0 - p[0].0).hypot(p[1].1 - p[0].1);
         lengths.push(total);
     }
+}
+pub(super) fn path_distance(o: &HitObject) -> Vec<f64> {
+    let mut lengths = Vec::with_capacity(o.path.len());
+    append_distances(o, &mut lengths);
     lengths
 }
 fn sampled_position(o: &HitObject, time: f64, lengths: &[f64]) -> Point {
@@ -60,6 +103,7 @@ impl Motion {
             return Self {
                 offsets: Vec::new(),
                 interval: 10.,
+                paths: PathLengths::default(),
             };
         }
         let duration: f64 = (0..map.objects.len()).map(|i| span(&map.objects, i)).sum();
@@ -67,6 +111,18 @@ impl Motion {
         Self {
             offsets: judgments::stacks(map, radius),
             interval: (duration / 96_000.).max(10.),
+            paths: PathLengths::new(&map.objects),
+        }
+    }
+
+    pub(super) fn position(&self, i: usize, o: &HitObject, time: f64) -> Point {
+        sampled_position(o, time, self.paths.get(i).unwrap_or_default())
+    }
+
+    pub(super) fn distances(&self, i: usize, o: &HitObject) -> std::borrow::Cow<'_, [f64]> {
+        match self.paths.get(i) {
+            Some(data) => data.into(),
+            None => path_distance(o).into(),
         }
     }
 }
@@ -96,7 +152,7 @@ impl ReplayRenderer {
             if count > 96_001 || frames.len() > 600_000 {
                 return Vec::new();
             }
-            let distances = path_distance(o);
+            let distances = self.auto.distances(i, o);
             for j in 0..=count {
                 let time = o.time + length * j as f64 / count.max(1) as f64;
                 let (px, py) = sampled_position(o, time, &distances);
@@ -140,7 +196,7 @@ impl ReplayRenderer {
         let objects = &self.map.objects;
         let point = |i: usize, elapsed: f64| {
             let o = &objects[i];
-            let (x, y) = position(o, o.time + elapsed);
+            let (x, y) = self.auto.position(i, o, o.time + elapsed);
             let offset = self.auto.offsets.get(i).copied().unwrap_or_default();
             (x - offset, y - offset)
         };
@@ -187,6 +243,38 @@ impl ReplayRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_lengths_match_scalar_walk_through_turns_and_seeks() {
+        let mut map = ReplayRenderer::demo().expect("demo").map;
+        let slider = &mut map.objects[2];
+        slider.path = vec![
+            (0., 0.),
+            (0., 0.),
+            (9., 12.),
+            (9., 12.),
+            (-2., 15.),
+            (1., 1.),
+        ];
+        slider.spans = 4;
+        let motion = Motion::new(&map);
+        let o = &map.objects[2];
+        assert!(matches!(
+            motion.distances(2, o),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        for step in (0..=800).rev().chain(0..=800) {
+            let time = o.time + (o.end - o.time) * f64::from(step) / 800.;
+            let (x, y) = motion.position(2, o, time);
+            let (u, v) = position(o, time);
+            assert!((x - u).hypot(y - v) < 1e-9);
+            assert_eq!(motion.position(100_000, o, time), (u, v));
+        }
+        map.objects[2].path.resize(262_145, (0., 0.));
+        let paths = PathLengths::new(&map.objects);
+        assert!(paths.get(2).is_none());
+        assert!(paths.get(1).is_some());
+    }
 
     #[test]
     fn auto_samples_match_release_across_overlaps_jumps_and_spins() {

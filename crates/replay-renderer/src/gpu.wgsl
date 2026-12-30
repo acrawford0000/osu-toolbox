@@ -73,12 +73,14 @@ fn tile_span(input: Quad) -> vec2u {
     return vec2u(input.shape.yz);
 }
 
-fn slider(input: Quad) -> vec4f {
-    let r = input.shape.x;
-    let span = tile_span(input);
+fn closest(input: Quad, span: vec2u, r: f32) -> f32 {
     let first = span.x;
     let end = first + span.y;
     var nearest = (r + 0.5) * (r + 0.5);
+    // Both straight tiles and warm compute-cache hits have one segment.
+    if span.y == 1u {
+        return min(nearest, distance_squared(input.local, segment_at(first)));
+    }
     // Issue independent reads and projections together before reducing.
     // The scalar tail stays inside this tile's span, even for one segment.
     var i = first;
@@ -96,21 +98,34 @@ fn slider(input: Quad) -> vec4f {
     for (; i < end; i++) {
         nearest = min(nearest, distance_squared(input.local, segment_at(i)));
     }
-    let d = sqrt(nearest);
+    return nearest;
+}
+
+fn slider(input: Quad) -> vec4f {
+    let r = input.shape.x;
+    let d = sqrt(closest(input, tile_span(input), r));
+    if d >= r + 0.5 { return vec4f(0.0); }
     let inner = r * (52.0 / 64.0);
     let inside = saturate(0.5 + inner - d);
+    let edge = saturate(0.5 + r * (59.0 / 64.0) - d);
+    if inside == 0.0 && edge == 1.0 {
+        return vec4f(input.region.rgb, input.tint.a);
+    }
     var shade = 0.0;
-    if inside < 1.0 {
+    if edge < 1.0 {
         for (var i = 0; i < 5; i++) {
             let mask = saturate(0.5 + r * (1.0 - f32(i) / 64.0) - d);
             shade += (1.0 - shade) * mask * (16.0 / 255.0);
         }
     }
-    let edge = saturate(0.5 + r * (59.0 / 64.0) - d);
     let outline = mix(vec4f(0.0, 0.0, 0.0, shade), vec4f(input.region.rgb, 1.0), edge);
+    if inside == 0.0 {
+        return vec4f(outline.rgb / max(outline.a, 0.000001), outline.a * input.tint.a);
+    }
     let level = clamp(floor(13.0 * (1.0 - d / inner) + 0.5), 1.0, 12.0);
     let t = saturate(0.5 + inner * (1.0 - level / 13.0) - d);
     let body = mix(band(input.tint.rgb, level - 1.0), band(input.tint.rgb, level), t);
+    if inside == 1.0 { return vec4f(body, 0.7 * input.tint.a); }
     let layer = mix(outline * (1.0 - inside), vec4f(body, 1.0), inside);
     return vec4f(layer.rgb / max(layer.a, 0.000001), layer.a * (1.0 - 0.3 * inside) * input.tint.a);
 }
