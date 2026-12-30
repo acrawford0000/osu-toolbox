@@ -619,6 +619,8 @@ component CopyEditor inherits FocusScope {
 }
 
 component LibraryPicker inherits FocusScope {
+    in property <string> picker-parent;
+    private property <string> back-label: picker-parent == "compare" ? "Linked windows" : picker-parent == "inputs" ? "All inputs" : "Back to viewer";
     private property <bool> short: self.height < 528px;
     private property <bool> linking;
     private property <bool> submitted;
@@ -674,8 +676,8 @@ component LibraryPicker inherits FocusScope {
         }
     }
     private property <int> revision: Player.library-revision;
-    changed revision => { root.current = -1; results.content-y = 0px; search.focus(); }
-    init => { search.focus(); }
+    changed revision => { root.current = -1; results.content-y = 0px; search.focus-and-select(); }
+    init => { search.focus-and-select(); }
     function reset-search() {
         Player.reverse-sort = false;
         Player.collection-index = 0;
@@ -797,12 +799,12 @@ component LibraryPicker inherits FocusScope {
             }
             if root.compact-sort: Action { label: "Search options"; size: small; clicked => { root.sorting = true; } }
             if !root.narrow: FileActions { link => { root.linking = true; } }
-            if !root.narrow: Action { label: "←  Back to viewer"; clicked => { Player.library(3, 0); } }
+            if !root.narrow: Action { label: "←  " + root.back-label; clicked => { Player.library(3, 0); } }
         }
         if root.narrow: HorizontalLayout {
             spacing: 6px; alignment: start;
             FileActions { link => { root.linking = true; } }
-            Action { label: "←  Back to viewer"; accessible-label: "Back to viewer"; clicked => { Player.library(3, 0); } }
+            Action { label: "←  " + root.back-label; accessible-label: root.back-label; clicked => { Player.library(3, 0); } }
         }
         Panel {
             height: fields.preferred-height;
@@ -1286,6 +1288,7 @@ component ViewerAction inherits Action {
 }
 
 export component Viewer inherits PlaybackKeys {
+    in property <string> picker-parent;
     callback options();
     callback manage(string);
     private property <bool> compact: self.width < 680px;
@@ -1293,8 +1296,8 @@ export component Viewer inherits PlaybackKeys {
     private property <bool> inspector-hidden;
     private property <bool> window-actions;
     private property <bool> browsing: Player.library-visible;
-    changed browsing => { if !self.browsing && self.visible { root.focus(); } }
-    if Player.library-visible: LibraryPicker { width: 100%; height: 100%; manage(section) => { root.manage(section); } }
+    changed browsing => { if !self.browsing && self.visible && root.picker-parent == "viewer" { root.focus(); } }
+    if Player.library-visible: LibraryPicker { picker-parent: root.picker-parent; width: 100%; height: 100%; manage(section) => { root.manage(section); } }
     if Player.skin-picker: InstalledPicker { width: 100%; height: 100%; }
     if Player.immersive && !Player.skin-picker && !Player.library-visible: FocusedPlayer { width: 100%; height: 100%; resume-focus => { root.focus(); } }
     if !Player.immersive && !Player.skin-picker && !Player.library-visible: scroll := ScrollView {

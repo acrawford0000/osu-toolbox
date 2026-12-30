@@ -67,7 +67,7 @@ export component Toolbox inherits Window {
     in-out property <string> viewer-section: "viewer";
     changed viewer-section => {
         if self.viewer-section != "viewer" && self.viewer-section != "compare" && self.viewer-section != "inputs" { Player.playing = false; }
-        StudioState.playing = false; if self.viewer-section == "viewer" && root.route == "replay-viewer" { viewer.focus(); } }
+        StudioState.playing = false; if self.viewer-section == "viewer" && root.route == "replay-viewer" && !Player.library-visible { viewer.focus(); } }
     // Only viewer and studio can own subpages. Preserve restored sections on re-entry.
     changed route => { if root.route != "replay-viewer" && root.route != "skin-studio" { root.viewer-section = "viewer"; } StudioState.playing = false; if root.route == "" { root.return-route = ""; } if root.route == "lyric-storyboard" { editor.focus(); } else if root.route == "replay-viewer" { viewer.focus(); } }
     private property <bool> confirming: Draft.confirm;
@@ -262,23 +262,23 @@ export component Toolbox inherits Window {
             }
             reject
         }
-        visible: !Player.matched-surface && !root.settings-open && root.route == "replay-viewer" && (root.viewer-section == "viewer" || root.viewer-section == "options");
+        visible: !Player.matched-surface && !root.settings-open && root.route == "replay-viewer" && (root.viewer-section == "viewer" || root.viewer-section == "options" || (Player.library-visible && (root.viewer-section == "compare" || root.viewer-section == "inputs")));
         x: Player.immersive ? 0px : editor.x; y: Player.immersive ? 0px : editor.y;
         width: Player.immersive ? root.width : editor.width; height: Player.immersive ? root.height : editor.height;
         viewer := Viewer {
+            picker-parent: root.viewer-section;
             width: 100%; height: 100%;
             options => { root.viewer-section = "options"; }
             manage(section) => { root.navigate(section); }
         }
     }
     if root.route == "replay-viewer" && !root.settings-open && (root.viewer-section == "compare" || root.viewer-section == "inputs"): SessionPage {
+        visible: !Player.library-visible;
         x: editor.x; y: editor.y; width: editor.width; height: editor.height;
         inputs: root.viewer-section == "inputs";
         navigate(key) => { root.navigate(key); }
-        browse(kind, slot) => {
-            root.viewer-section = "viewer";
-            Player.search-library(kind, slot);
-        }
+        // Keep the session and scroll position alive behind its picker.
+        browse(kind, slot) => { Player.search-library(kind, slot); }
     }
     if root.route == "skin-studio" && !root.settings-open && root.viewer-section == "studio": Studio { artwork: SkinStudioState.preview; reference: SkinStudioState.comparison; asset-name: SkinStudioState.selected; x: editor.x; y: editor.y; width: editor.width; height: editor.height; }
     ChartView {
@@ -346,7 +346,7 @@ export component Toolbox inherits Window {
             return-route: root.return-route;
             settings-open: root.settings-open;
             has-session: Player.duration > 0;
-            viewer-section: root.viewer-section == "viewer" && Player.library-visible ? (Player.library-kind == 2 ? "skins" : "search") : root.viewer-section == "options" ? "viewer" : root.viewer-section;
+            viewer-section: Player.library-visible && root.route == "replay-viewer" ? (Player.library-kind == 2 ? "skins" : "search") : root.viewer-section == "options" ? "viewer" : root.viewer-section;
             navigate(key) => { root.navigate(key); }
         }
     }

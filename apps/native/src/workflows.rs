@@ -1965,6 +1965,16 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             println!("Viewer click add");
         }
         33 => {
+            if !p.get_library_visible() {
+                return Ok(Wait);
+            }
+            crate::smoke::key(ui, "a".into());
+            check(
+                p.get_library_query() == "a",
+                "replay search takes first key over previous query",
+            )?;
+        }
+        34 => {
             if !p.get_library_visible() || p.get_library_busy() {
                 return Ok(Wait);
             }
@@ -1974,7 +1984,7 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             )?;
             p.invoke_library(2, 0);
         }
-        34 => {
+        35 => {
             if p.get_library_busy() || p.get_library_visible() {
                 return Ok(Wait);
             }
@@ -1988,19 +1998,64 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
                     && p.get_offsets().row_count() == 4,
                 "paired layout and track metadata survive Add",
             )?;
-            ui.set_viewer_section("compare".into());
+            check(
+                ui.get_viewer_section() == "compare",
+                "select replay returns to Linked windows",
+            )?;
             p.set_paired(false);
             p.set_linked(false);
             p.set_preview_slot(1);
         }
-        35 => {
+        36 => {
             if p.get_tile_a().size().width == 0 {
                 return Ok(Wait);
             }
             evidence(ui, "track-b")?;
+            let (root, _) = sandbox()?;
+            let folder = root.join("fixture/Skins/Quartz");
+            std::fs::create_dir(root.join("fixture/Skins"))?;
+            std::fs::create_dir(&folder)?;
+            std::fs::write(folder.join("skin.ini"), b"[General]\nName: Quartz")?;
+            println!("Viewer click skin");
+        }
+        37 => {
+            if !p.get_library_visible() {
+                return Ok(Wait);
+            }
+            check(
+                p.get_library_kind() == 2 && p.get_library_slot() == 1,
+                "skin picker targets B",
+            )?;
+            crate::smoke::key(ui, "q".into());
+            check(p.get_library_query() == "q", "skin search takes first key")?;
+        }
+        38 => {
+            if p.get_library_busy() {
+                return Ok(Wait);
+            }
+            check(
+                p.get_library_rows().row_count() == 1,
+                "skin search matches Quartz",
+            )?;
+            p.invoke_library(2, 0);
+        }
+        39 => {
+            if p.get_library_busy() || p.get_library_visible() {
+                return Ok(Wait);
+            }
+            check(
+                ui.get_viewer_section() == "compare" && p.get_preview_slot() == 1,
+                "apply skin returns to Linked windows on B",
+            )?;
+        }
+        40 => {
+            if p.get_stats_b().skin != "Quartz" {
+                return Ok(Wait);
+            }
+            evidence(ui, "linked-skin")?;
             p.invoke_open("auto-b".into());
         }
-        36 => {
+        41 => {
             check(
                 p.get_label_b() == "Auto" && p.get_name() == "ABC" && p.get_time() == 1.,
                 "Auto replaces only B",
@@ -2011,7 +2066,7 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             p.set_looping(true);
             p.set_playing(true);
         }
-        37 => {
+        42 => {
             if p.get_tile_a().size().width == 0 || p.get_time() < 120. {
                 return Ok(Wait);
             }
@@ -2025,31 +2080,31 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             p.set_tile_a(Default::default());
             p.invoke_seek(1.);
         }
-        38 => {
+        43 => {
             if p.get_tile_a().size().width == 0 {
                 return Ok(Wait);
             }
             evidence(ui, "paused-b")?;
             ui.set_viewer_section("inputs".into());
         }
-        39 => {
+        44 => {
             evidence(ui, "inputs")?;
             p.set_playing(true);
             p.set_looping(true);
             ui.set_viewer_section("viewer".into());
         }
-        40 => {
+        45 => {
             check(p.get_playing(), "All inputs to Viewer keeps playing")?;
             if p.get_time() < 80. {
                 return Ok(Wait);
             }
             ui.set_viewer_section("compare".into());
         }
-        41 => {
+        46 => {
             check(p.get_playing(), "Viewer to Linked windows keeps playing")?;
             ui.set_viewer_section("inputs".into());
         }
-        42 => {
+        47 => {
             check(
                 p.get_playing(),
                 "Linked windows to All inputs keeps playing",
@@ -2058,7 +2113,7 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             p.set_linked(true);
             ui.set_viewer_section("compare".into());
         }
-        43 => {
+        48 => {
             if !p.get_linked() || p.get_tile_a().size().width == 0 {
                 return Ok(Wait);
             }
@@ -2067,17 +2122,29 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             if !remote.get_paired() || remote.get_tile_b().size().width == 0 {
                 return Ok(Wait);
             }
-            evidence(&grid, "grid-pair")?;
+            // The owner can publish both tile textures before the new FemtoVG
+            // window has a device and queue. Retry on the next bounded workflow
+            // tick, without skipping the screenshot or masking other failures.
+            if let Err(error) = evidence(&grid, "grid-pair") {
+                if error
+                    .to_string()
+                    .contains("take_snapshot is not supported by this FemtoVG backend")
+                {
+                    grid.window().request_redraw();
+                    return Ok(Wait);
+                }
+                return Err(error);
+            }
             p.set_playing(false);
             ui.window().set_minimized(true);
         }
-        44 => {
+        49 => {
             if !ui.window().is_minimized() {
                 return Ok(Wait);
             }
             grid_window()?.global::<Player>().invoke_seek(1.);
         }
-        45 => {
+        50 => {
             let grid = grid_window()?;
             let remote = grid.global::<Player>();
             if remote.get_time() != 1. {
@@ -2086,7 +2153,7 @@ fn replay(ui: &Toolbox, phase: usize) -> Result<Step> {
             remote.invoke_open("grid-four".into());
             remote.invoke_open("toggle".into());
         }
-        46 => {
+        51 => {
             let grid = grid_window()?;
             let remote = grid.global::<Player>();
             if remote.get_paired()

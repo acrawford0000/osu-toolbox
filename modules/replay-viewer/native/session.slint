@@ -164,7 +164,8 @@ export component SessionPage inherits PlaybackKeys {
     private property <bool> narrow: self.width < 860px;
     private property <bool> files;
     private property <int> count: Player.compare ? 4 : 1;
-    init => { root.focus(); }
+    init => { if root.visible { root.focus(); } }
+    changed visible => { if self.visible { root.focus(); } }
     changed inputs => { scroll.content-y = 0px; root.focus(); }
     session-page: true;
     back-to-viewer => { root.navigate("viewer"); }
