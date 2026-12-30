@@ -24,6 +24,9 @@
       | 'between'
       | 'atlas-controls'
       | 'toolbar'
+      | 'filter-grid'
+      | 'filter-limits'
+      | 'filter-pair'
       | 'inset'
       | 'summary'
       | 'frame'
@@ -89,8 +92,14 @@
     kind === 'heading' && 'grid gap-2.5 px-4 py-2',
     kind === 'atlas-controls' &&
       'grid grid-cols-1 gap-3 min-[28rem]:grid-cols-2 md:grid-cols-[minmax(12rem,1fr)_minmax(9rem,12.5rem)_minmax(9rem,12.5rem)_auto] max-md:[&>:first-child]:col-span-full max-md:[&>:last-child]:col-span-full',
+    kind === 'filter-limits' &&
+      'grid grid-cols-1 @min-[36rem]:grid-cols-2 @min-[76rem]:grid-cols-4 gap-3 items-stretch',
+    kind === 'filter-pair' &&
+      'grid grid-cols-1 @min-[21rem]:grid-cols-2 items-end gap-2 rounded-lg border bg-background/30 p-2.5',
+    kind === 'filter-grid' &&
+      'grid grid-cols-[repeat(auto-fit,minmax(min(100%,10.25rem),1fr))] gap-3 items-start',
     kind === 'toolbar' &&
-      'grid grid-cols-1 gap-2.5 min-[23rem]:grid-cols-2 lg:grid-cols-[minmax(10rem,1fr)_minmax(8rem,0.36fr)_10rem_11rem_auto_12.5rem] max-lg:[&>:first-child]:col-span-full max-lg:[&>:last-child]:col-span-full',
+      'grid grid-cols-1 gap-2.5 @min-[21rem]:grid-cols-2 @min-[45rem]:grid-cols-[repeat(3,minmax(0,1fr))_auto_12.5rem] @min-[61rem]:grid-cols-[minmax(10rem,1fr)_minmax(8rem,0.36fr)_10rem_11rem_auto_12.5rem] @max-[61rem]:[&>:first-child]:col-span-full @max-[45rem]:[&>:last-child]:col-span-full',
     kind === 'inset' && 'grid gap-3.5 p-4 grid-cols-1',
     kind === 'summary' && 'grid gap-2 px-3.5 py-3.5 text-[13px]',
     kind === 'frame' && 'rounded-xl border bg-card overflow-hidden',

@@ -46,6 +46,7 @@ export function watchScores(update: (maintenance: boolean) => Promise<ScanReport
     wake = setTimeout(() => void check(false), 700);
   }
 
+  window.addEventListener('toolbox-check-scores', resume);
   window.addEventListener('focus', resume);
   document.addEventListener('visibilitychange', resume);
   resume();
@@ -53,6 +54,7 @@ export function watchScores(update: (maintenance: boolean) => Promise<ScanReport
     disposed = true;
     clearTimeout(wake);
     clearTimeout(inventory);
+    window.removeEventListener('toolbox-check-scores', resume);
     window.removeEventListener('focus', resume);
     document.removeEventListener('visibilitychange', resume);
   };

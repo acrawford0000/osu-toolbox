@@ -4,13 +4,14 @@ import { recording } from './replay-recording';
 const fullscreen = (page: Page) => page.locator('html[data-window-fullscreen]');
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
-for (const [host, port] of [
-  ['Toolbox', 4420],
-  ['Replay Viewer', 4425],
-  ['Skin Studio', 4426],
+const toolbox = 'http://127.0.0.1:4420/';
+for (const [app, route] of [
+  ['Toolbox', ''],
+  ['Replay Viewer', '#replay-viewer'],
+  ['Skin Studio', '#skin-studio'],
 ] as const) {
-  test(host + ' browser fullscreen follows the document and restores on exit', async ({ page }) => {
-    await page.goto('http://127.0.0.1:' + port + '/');
+  test(app + ' browser fullscreen follows the document and restores on exit', async ({ page }) => {
+    await page.goto(toolbox + route);
     await expect(page.getByRole('main')).toBeVisible();
     await page.keyboard.press('Alt+Enter');
     await expect(fullscreen(page)).toHaveCount(1);
@@ -73,7 +74,7 @@ async function openReplay(page: Page) {
       },
     });
   }, recording());
-  await page.goto('http://127.0.0.1:4425/');
+  await page.goto(toolbox + '#replay-viewer');
   await button(page, 'Open replay').click();
 }
 

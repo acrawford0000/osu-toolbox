@@ -87,57 +87,44 @@
 
   function center(current: number, activeId: string | undefined) {
     return (list: HTMLDivElement) => {
-      const row = list.children[current] as HTMLElement | undefined;
+      const strip = list.firstElementChild as HTMLElement;
+      const row = strip.children[current] as HTMLElement | undefined;
       if (!row || !activeId) return;
       const direction = movement;
       movement = undefined;
       const centerTop = () => row.offsetTop - (list.clientHeight - row.offsetHeight) / 2;
       let target = centerTop();
-      let frame = 0;
-      let wrap: Animation[] = [];
-      function stop() {
-        cancelAnimationFrame(frame);
-        for (const animation of wrap) animation.cancel();
-      }
-      if (!direction || prefersReducedMotion.current) {
-        list.scrollTop = target;
-      } else if (direction === 'step') {
-        // Interrupted turns start at the visible position, even when reversing.
-        const from = list.scrollTop;
-        const start = performance.now();
-        function advance(now: number) {
-          const progress = Math.max(0, Math.min(1, (now - start) / 220));
-          list.scrollTop = target + (from - target) * (1 - progress) ** 3;
-          if (progress < 1) frame = requestAnimationFrame(advance);
-        }
-        frame = requestAnimationFrame(advance);
-      } else {
-        // Enter from the requested side without scrolling through the entire catalog.
-        list.scrollTop = target;
-        const offset = direction === 'wrap-up' ? '-50%' : '50%';
-        wrap = Array.from(list.children, (item) =>
-          item.animate(
-            [
-              { transform: `translateY(${offset})`, opacity: 0.35 },
-              { transform: 'none', opacity: 1 },
-            ],
-            { duration: 200, easing: 'cubic-bezier(0.2, 0.8, 0.3, 1)' },
-          ),
+      // Commit the scroll position once. Animate the visual delta on one layer
+      // so the compositor can keep moving while a preview decodes.
+      const from = list.scrollTop;
+      const interrupted = strip.getAnimations()[0];
+      const remaining = interrupted ? new DOMMatrix(getComputedStyle(strip).transform).m42 : 0;
+      interrupted?.cancel();
+      list.scrollTop = target;
+      let motion: Animation | undefined;
+      if (direction && !prefersReducedMotion.current) {
+        const step = direction === 'step';
+        const delta = step
+          ? list.scrollTop - from + remaining
+          : row.offsetHeight * (direction === 'wrap-up' ? -0.5 : 0.5);
+        motion = strip.animate(
+          [
+            { transform: 'translateY(' + delta + 'px)', opacity: step ? 1 : 0.35 },
+            { transform: 'translateY(0px)', opacity: 1 },
+          ],
+          { duration: step ? 220 : 200, easing: 'cubic-bezier(0.2, 0.8, 0.3, 1)' },
         );
       }
       const resize = new ResizeObserver(() => {
         const next = centerTop();
         if (next === target) return;
-        stop();
+        motion?.cancel();
         target = next;
         list.scrollTop = target;
       });
       resize.observe(list);
       resize.observe(row);
-      return () => {
-        stop();
-        resize.disconnect();
-      };
+      return () => resize.disconnect();
     };
   }
   async function select(i: number, focus = false) {
@@ -149,7 +136,7 @@
       await tick();
       document
         .getElementById(reelId)
-        ?.children[next]?.querySelector('button')
+        ?.firstElementChild?.children[next]?.querySelector('button')
         ?.focus({ preventScroll: true });
     }
   }
@@ -218,7 +205,8 @@
       )
         return;
       const sameRow =
-        event.detail === 2 && event.target.closest('[data-carousel-row]') === node.children[index];
+        event.detail === 2 &&
+        event.target.closest('[data-carousel-row]') === node.firstElementChild?.children[index];
       const sameSpot =
         event.timeStamp - first.time <= 500 &&
         Math.hypot(event.clientX - first.x, event.clientY - first.y) <= 6;
@@ -301,53 +289,61 @@
       </div>
     </div>
     {#if active}
-      <div class="reel" id={reelId} {@attach center(index, active?.id)} {@attach browseReel}>
-        {#each filtered as app, i (app.id)}
-          {@const selected = app === active}
-          {@const distance = Math.abs(i - index)}
-          <div
-            class="position"
-            data-carousel-row
-            style:--left={(selected ? 5.5 : Math.min(21, 11 + distance ** 1.75)) + '%'}
-            style:--stripe={'var(--chart-' + ((apps.indexOf(app) % 5) + 1) + ')'}
-            style:--hue={((apps.indexOf(app) * 67) % 360) + 'deg'}
-          >
-            <div class={['track', { selected }]}>
-              <Button
-                variant="ghost"
-                class="min-w-0 h-full flex-1 justify-start text-left bg-transparent hover:bg-transparent px-3 sm:px-5 gap-3 focus-visible:-outline-offset-4"
-                aria-label={'Preview ' + app.title}
-                aria-pressed={selected}
-                tabindex={selected ? 0 : -1}
-                onclick={(event) => previewRow(event, i)}
-              >
-                <span class="glyph"><Icon name={app.icon} size={24} /></span>
-                <span class="min-w-0">
-                  <strong>{app.title}</strong>
-                  <span class="caption">{app.caption}</span>
+      <div
+        class="reel"
+        data-carousel-viewport
+        id={reelId}
+        {@attach center(index, active?.id)}
+        {@attach browseReel}
+      >
+        <div class="strip">
+          {#each filtered as app, i (app.id)}
+            {@const selected = app === active}
+            {@const distance = Math.abs(i - index)}
+            <div
+              class="position"
+              data-carousel-row
+              style:--left={(selected ? 5.5 : Math.min(21, 11 + distance ** 1.75)) + 'cqw'}
+              style:--stripe={'var(--chart-' + ((apps.indexOf(app) % 5) + 1) + ')'}
+              style:--hue={((apps.indexOf(app) * 67) % 360) + 'deg'}
+            >
+              <div class={['track', { selected }]}>
+                <Button
+                  variant="ghost"
+                  class="min-w-0 h-full flex-1 justify-start text-left bg-transparent hover:bg-transparent px-3 sm:px-5 gap-3 focus-visible:-outline-offset-4"
+                  aria-label={'Preview ' + app.title}
+                  aria-pressed={selected}
+                  tabindex={selected ? 0 : -1}
+                  onclick={(event) => previewRow(event, i)}
+                >
+                  <span class="glyph"><Icon name={app.icon} size={24} /></span>
+                  <span class="min-w-0">
+                    <strong>{app.title}</strong>
+                    <span class="caption">{app.caption}</span>
+                  </span>
+                </Button>
+                <span class="art">
+                  <ToolIllustration illustration={app.illustration} class="h-full w-full" />
                 </span>
-              </Button>
-              <span class="art">
-                <ToolIllustration illustration={app.illustration} class="h-full w-full" />
-              </span>
-              <Button
-                variant="ghost"
-                class="mr-3 size-9 shrink-0 rounded-full bg-background/65 text-foreground hover:bg-background"
-                href={app.href}
-                aria-label={'Open ' + app.title}
-                title={'Open ' + app.title}
-                data-home-app={app.id}
-                tabindex={selected ? 0 : -1}
-                onfocus={(event) => {
-                  if (event.currentTarget.matches(':focus-visible')) void select(i);
-                }}
-                onclick={() => (selection = app.id)}
-              >
-                <Icon name="ArrowUpRight" />
-              </Button>
+                <Button
+                  variant="ghost"
+                  class="mr-3 size-9 shrink-0 rounded-full bg-background/65 text-foreground hover:bg-background"
+                  href={app.href}
+                  aria-label={'Open ' + app.title}
+                  title={'Open ' + app.title}
+                  data-home-app={app.id}
+                  tabindex={selected ? 0 : -1}
+                  onfocus={(event) => {
+                    if (event.currentTarget.matches(':focus-visible')) void select(i);
+                  }}
+                  onclick={() => (selection = app.id)}
+                >
+                  <Icon name="ArrowUpRight" />
+                </Button>
+              </div>
             </div>
-          </div>
-        {/each}
+          {/each}
+        </div>
       </div>
     {:else}
       <StateView
@@ -387,6 +383,7 @@
                   {#key preview}
                     <img
                       src={preview}
+                      decoding="async"
                       data-app-preview={active.id}
                       alt={active.title + ' preview'}
                       class={{ pending: preview !== displayed }}
@@ -613,13 +610,19 @@
     position: relative;
     overflow: auto;
     overflow-x: hidden;
+    overflow-anchor: none;
     scrollbar-width: none;
     overscroll-behavior: contain;
     mask-image: linear-gradient(transparent, black 6%, black 94%, transparent);
     container-type: size;
   }
-  .reel::before,
-  .reel::after {
+  .strip {
+    position: relative;
+    /* Shifted rows extend past the right edge. Keep focus from scrolling sideways. */
+    overflow: clip;
+  }
+  .strip::before,
+  .strip::after {
     content: '';
     display: block;
     height: calc(50cqh - var(--step) / 2);
@@ -629,7 +632,8 @@
     display: flex;
     align-items: center;
     position: relative;
-    padding-left: var(--left);
+    --shift: var(--left);
+    transform: translateX(var(--shift));
   }
   .track {
     position: relative;
@@ -662,12 +666,13 @@
       transparent 110%
     );
   }
-  .track :global(> button),
   .track :global(> a),
   .art {
-    transform: skewX(9deg);
+    transform: translateX(calc(-1 * var(--shift))) skewX(9deg);
   }
   .track :global(> button) {
+    transform: skewX(9deg);
+    padding-right: 21cqw;
     color: inherit;
   }
   .track strong {
@@ -699,7 +704,7 @@
   .art {
     position: absolute;
     right: 10%;
-    width: 26%;
+    width: 22%;
     color: var(--stripe);
     pointer-events: none;
     opacity: 0.86;
@@ -732,7 +737,7 @@
   .position:has(.selected)::before {
     content: '';
     position: absolute;
-    left: calc(var(--left) - 1.7rem);
+    left: -1.7rem;
     border: 0.55rem solid transparent;
     border-left: 0.8rem solid var(--foreground);
   }
@@ -741,7 +746,7 @@
     outline-offset: 1px;
   }
   .position:hover {
-    padding-left: calc(var(--left) - 0.5rem);
+    --shift: calc(var(--left) - 0.5rem);
   }
   footer {
     grid-column: 1/-1;
@@ -772,13 +777,14 @@
     border: 1px solid var(--border);
   }
   @media (prefers-reduced-motion: no-preference) {
+    .strip,
     .position {
-      transition: padding-left 0.22s ease;
+      will-change: transform;
     }
-    .track {
-      transition:
-        height 0.2s,
-        box-shadow 0.2s;
+    .position,
+    .track :global(> a),
+    .art {
+      transition: transform 220ms cubic-bezier(0.2, 0.8, 0.3, 1);
     }
   }
   @media (max-height: 815px) {
@@ -818,7 +824,7 @@
       font-size: 1.2rem;
     }
     .position:has(.selected)::before {
-      left: calc(var(--left) - 1.2rem);
+      left: -1.2rem;
     }
   }
   @media (max-width: 1020px) {
@@ -875,10 +881,10 @@
       padding-inline: 4vw;
     }
     .position {
-      padding-left: min(9%, var(--left));
+      --shift: min(9cqw, var(--left));
     }
     .position:hover {
-      padding-left: min(9%, var(--left));
+      --shift: min(9cqw, var(--left));
     }
     .reel {
       --step: 3.85rem;

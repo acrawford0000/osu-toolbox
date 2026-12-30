@@ -29,7 +29,7 @@ tokio = { version = "1", features = ["sync", "macros"] }
 toolbox-storage = { path = "../../crates/toolbox-storage" }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Networking_Connectivity"] }
+windows = { version = "0.62", features = ["Networking_Connectivity", "Devices_Display_Core", "Foundation_Numerics", "UI_WindowManagement"] }
 windows-registry = "0.6"
 
 [dev-dependencies]

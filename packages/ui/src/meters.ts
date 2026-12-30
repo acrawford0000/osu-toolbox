@@ -14,6 +14,15 @@ let last = 0;
 let raf = 0;
 let frames = 0;
 let draws = 0;
+let monitorHz = 0,
+  paced = 0;
+export function setMonitorRefresh(hz: number) {
+  if (hz !== monitorHz) paced = 0;
+  monitorHz = hz;
+}
+export function recordPacedFrame() {
+  if (measuring) paced++;
+}
 let completed = 0,
   sampleWidth = 0;
 export function finishSample(width: number) {
@@ -41,7 +50,7 @@ export function monitorFrames(active: boolean, capture: boolean, cadence: boolea
   recording = capture;
   generation++;
   work = [];
-  completed = sampleWidth = 0;
+  paced = completed = sampleWidth = 0;
   frames = draws = intervals.length = paints.length = 0;
   if (active && cadence) raf = requestAnimationFrame(frame);
 }
@@ -127,6 +136,7 @@ export function sampleView(elapsed: number, includeSizes: boolean) {
   const sample = {
     ms: rounded(elapsed),
     renderer: activeRenderers(),
+    ...(monitorHz ? { monitorHz, pacedFps: rounded((1000 * paced) / elapsed) } : {}),
     fps: frames ? rounded((1000 * frames) / elapsed) : null,
     ...(completed ? { renderFps: rounded((1000 * completed) / elapsed), sampleWidth } : {}),
     draws: rounded((1000 * draws) / elapsed),
@@ -135,7 +145,7 @@ export function sampleView(elapsed: number, includeSizes: boolean) {
     sizes: includeSizes ? footprint() : null,
     operations: work,
   };
-  completed = sampleWidth = 0;
+  paced = completed = sampleWidth = 0;
   frames = draws = intervals.length = paints.length = 0;
   work = [];
   return sample;

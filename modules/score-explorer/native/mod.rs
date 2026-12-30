@@ -33,20 +33,12 @@ use std::{
 };
 
 #[derive(Deserialize)]
-struct BaseStats {
-    ar: f32,
-    cs: f32,
-    od: f32,
-    hp: f32,
-}
-
-#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Play {
     id: String,
     #[serde(default)]
     status: String,
-    map_stats: Option<BaseStats>,
+    map_stats: Option<score_engine::MapStats>,
     #[serde(skip)]
     identity: String,
     #[serde(default)]

@@ -1,13 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import { themeNames } from '../packages/ui/src/theme';
+import { launcherApps } from '../tooling/catalog.mjs';
 
-import { hostNames } from '../tooling/browser-builds.mjs';
-
-// Mapset Verifier currently ships inside Toolbox only.
-const appIds = [
-  'mapset-verifier',
-  ...hostNames.filter((id) => id !== 'toolbox' && id !== 'showcase'),
-].sort();
+const appIds = launcherApps()
+  .map((app) => app.id)
+  .sort();
 
 async function expectCatalog(page: Page) {
   const links = page.locator('[data-home-app]');
@@ -111,12 +108,12 @@ test('Home · keyboard, search, favorites and selection survive an app visit', a
   await expect(button(page, 'Preview Beatmap Auditor')).toBeFocused();
   await expect(page.getByText(`1 of ${appIds.length} apps`, { exact: true })).toBeVisible();
   await page.keyboard.press('ArrowLeft');
-  await expect(button(page, 'Preview osu! Chart')).toBeFocused();
+  await expect(button(page, 'Preview Player Progress')).toBeFocused();
   await page.keyboard.press('ArrowRight');
   await expect(button(page, 'Preview Beatmap Auditor')).toBeFocused();
   await page.reload();
   await button(page, 'Favorites').click();
-  await expect(link(page, 'Open osu! Chart')).toBeVisible();
+  await expect(link(page, 'Open Player Progress')).toBeVisible();
   await expect(link(page, 'Open Replay Manager')).toHaveCount(0);
   await expect(page.locator('[data-launch-motion]')).toHaveCount(0);
 });
@@ -166,7 +163,7 @@ test('Home · focus survives clearing a query and removing the last favorite', a
   await expect(query).toHaveValue('');
   await button(page, 'Favorites').press('Enter');
   await button(page, 'Remove from favorites').press('Space');
-  await expect(button(page, 'Preview osu! Chart')).toBeFocused();
+  await expect(button(page, 'Preview Player Progress')).toBeFocused();
   await button(page, 'Remove from favorites').press('Space');
   await expect(button(page, 'Show all apps')).toBeVisible();
   await expect(query).toBeFocused();
@@ -183,7 +180,7 @@ test('Home · wheel and keys scroll the carousel through intermediate positions 
   const centered = () =>
     selected.evaluate((button) => {
       const row = button.closest('[data-carousel-row]')!;
-      const reel = row.parentElement!.getBoundingClientRect();
+      const reel = row.closest('[data-carousel-viewport]')!.getBoundingClientRect();
       const bounds = row.getBoundingClientRect();
       return Math.abs(bounds.top + bounds.height / 2 - reel.top - reel.height / 2) < 2;
     });
@@ -197,16 +194,21 @@ test('Home · wheel and keys scroll the carousel through intermediate positions 
     const before = next.getBoundingClientRect().top;
     const target = row.getBoundingClientRect().top;
     button.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 100 }));
+    const viewport = row.closest('[data-carousel-viewport]')!;
     const samples = [];
+    const offsets = new Set<number>();
     for (let i = 0; i < 60; i++) {
       await new Promise(requestAnimationFrame);
+      offsets.add(viewport.scrollTop);
       const y = next.getBoundingClientRect().top;
       if (Math.abs(y - target) < 2) break;
       if (y < before - 1 && y > target + 1) samples.push(y);
     }
-    return samples;
+    return { samples, scrollPositions: offsets.size };
   });
-  expect(positions.length).toBeGreaterThan(0);
+  // The strip moves visually while the viewport stays parked at its destination.
+  expect(positions.scrollPositions).toBe(1);
+  expect(positions.samples.length).toBeGreaterThan(0);
   await expect(selected).not.toHaveAttribute('aria-label', initial!);
   await expect.poll(centered).toBe(true);
   await page.keyboard.press('ArrowLeft');
@@ -386,7 +388,7 @@ test('Home · Back and Forward restore each launcher search and selection', asyn
   await page.goto(url);
   const query = page.getByRole('searchbox', { name: 'Find an app or task' });
   await query.fill('chart');
-  await link(page, 'Open osu! Chart').click();
+  await link(page, 'Open Player Progress').click();
   await link(page, 'Back to Toolbox').click();
   await query.fill('medal');
   await page.goBack();

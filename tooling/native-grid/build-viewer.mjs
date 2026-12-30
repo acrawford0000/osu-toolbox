@@ -1,4 +1,4 @@
-// The two Tauri hosts embed the same locally built Rust WASM module.
+// Toolbox embeds the locally built Rust WASM module.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -43,12 +43,10 @@ const env = { OSU_REPLAY_WASM_DIR: compatibility ? '' : pkg };
 if (frontend) {
   run(process.execPath, [pnpm, 'build'], process.cwd(), env);
 } else {
-  for (const app of ['toolbox', 'replay-viewer']) {
-    run(
-      process.execPath,
-      [pnpm, 'tauri', 'build', '--no-bundle'],
-      join(root, 'apps/desktop', app),
-      { OSU_REPLAY_REUSE_BINDINGS: process.argv.includes('--reuse-bindings') ? '1' : '0' },
-    );
-  }
+  run(
+    process.execPath,
+    [pnpm, 'tauri', 'build', '--no-bundle'],
+    join(root, 'apps/desktop/toolbox'),
+    { OSU_REPLAY_REUSE_BINDINGS: process.argv.includes('--reuse-bindings') ? '1' : '0' },
+  );
 }

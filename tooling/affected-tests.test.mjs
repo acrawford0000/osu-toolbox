@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { affectedPlan, browserSpecs, specHosts } from './affected-tests.mjs';
-import { distributionDigest, hostNames } from './browser-builds.mjs';
+import { distributionDigest, hostNames, hostPath, hosts } from './browser-builds.mjs';
+import { launcherApps } from './catalog.mjs';
 import { capturePlan } from './screenshots.mjs';
 
 const pkg = (name, directory, deps = []) => ({
@@ -16,34 +17,41 @@ const packages = [
   pkg('module-replay-viewer', 'modules/replay-viewer'),
   pkg('module-skin-studio', 'modules/skin-studio', ['module-replay-viewer']),
   pkg('toolbox', 'apps/desktop/toolbox', ['module-skin-studio']),
-  pkg('skin-studio', 'apps/desktop/skin-studio', ['module-skin-studio']),
-  pkg('replay-viewer', 'apps/desktop/replay-viewer', ['module-replay-viewer']),
 ];
 const specs = browserSpecs();
 
-test('preview coverage is known for current specs and includes computed ports', () => {
-  for (const path of specs)
-    assert.notEqual(specHosts(path, readFileSync(path, 'utf8')), null, path);
-  for (const [path, expected] of [
-    ['collection-manager', ['toolbox', 'collection-manager']],
-    ['replay-manager', ['toolbox', 'replay-manager']],
-    ['fullscreen', ['toolbox', 'replay-viewer', 'skin-studio']],
-    ['playback', ['toolbox', 'score-explorer']],
-    ['beatmap-auditor', ['toolbox', 'beatmap-auditor']],
-    ['medal-browser', ['toolbox', 'medal-browser']],
-    ['replay-preview', ['toolbox', 'replay-viewer']],
-    ['skin-studio-workspace', ['skin-studio']],
-  ]) {
-    const spec = 'tests/' + path + '.spec.ts';
-    assert.deepEqual(specHosts(spec, readFileSync(spec, 'utf8')), expected);
+test('browser specs use only the registered preview servers', () => {
+  assert.deepEqual(hostNames, ['toolbox', 'showcase']);
+  assert.equal(hostPath('toolbox'), 'apps/desktop/toolbox');
+  assert.equal(hostPath('showcase'), 'apps/showcase');
+  assert.throws(() => hostPath('skin-studio'), /Unknown preview host/);
+  for (const path of specs) {
+    const source = readFileSync(path, 'utf8');
+    assert.notEqual(specHosts(path, source), null, path);
+    // Check HTTP previews and environment defaults. Tournament fixtures also mock WebSockets.
+    for (const [, port] of source.matchAll(
+      /(?:https?:\/\/(?:127\.0\.0\.1|localhost):|_PORT\s*(?:\?\?|\|\|)\s*['"]?)(\d+)\b/g,
+    ))
+      assert.ok(Object.values(hosts).includes(Number(port)), path + ' uses preview port ' + port);
   }
-  assert.equal(specHosts('tests/osu-chart.spec.ts', 'const port = 4424;'), null);
 });
 
-test('affected graph includes the replay viewer, Skin Studio and Toolbox consumers', () => {
+test('computed app URLs select Toolbox and mismatched ports force full coverage', () => {
+  for (const name of [
+    'collection-manager',
+    'mapset-verifier',
+    'skin-studio-workspace',
+    'fullscreen',
+  ]) {
+    const spec = 'tests/' + name + '.spec.ts';
+    assert.deepEqual(specHosts(spec, readFileSync(spec, 'utf8')), ['toolbox']);
+  }
+  assert.equal(specHosts('tests/osu-chart.spec.ts', 'const port = 4421;'), null);
+});
+
+test('affected modules use Toolbox for direct and cross-app coverage', () => {
   const scoped = affectedPlan(['modules/replay-viewer/src/Program.svelte'], specs, packages);
-  for (const app of ['toolbox', 'replay-viewer', 'skin-studio'])
-    assert.ok(scoped.hosts.includes(app));
+  assert.deepEqual(scoped.hosts, ['toolbox', 'showcase']);
   for (const name of [
     'replay-viewer',
     'skin-studio-workspace',
@@ -59,8 +67,14 @@ test('scoped checks build only necessary hosts and unclassified changes fall bac
   const narrower = affectedPlan(['tests/osu-chart.spec.ts'], specs, packages);
   assert.deepEqual(narrower, {
     specs: ['tests/osu-chart.spec.ts'],
-    hosts: ['toolbox', 'chart'],
+    hosts: ['toolbox'],
   });
+  assert.deepEqual(affectedPlan(['tests/foundation.spec.ts'], specs, packages).hosts, [
+    'toolbox',
+    'showcase',
+  ]);
+  assert.deepEqual(affectedPlan(['tests/themes.spec.ts'], specs, packages).hosts, ['showcase']);
+  assert.deepEqual(affectedPlan(['tests/atlas-pan.spec.ts'], specs, packages).hosts, []);
   for (const change of [
     'packages/ui/src/tokens.css',
     'tooling/vite.ts',
@@ -84,6 +98,17 @@ test('future dynamically routed specs expand workspace changes to full coverage'
     assert.deepEqual(affectedPlan([change], all, packages, read).specs, all);
 });
 
+test('screenshots open every launcher ID on Toolbox and keep showcase separate', () => {
+  for (const { id } of launcherApps()) {
+    const plan = capturePlan({ app: id });
+    assert.equal(plan.app, id);
+    assert.equal(plan.host, 'toolbox');
+    assert.equal(plan.route, '#' + id);
+    assert.deepEqual(capturePlan({ app: id, route: '#' + id }), plan);
+  }
+  assert.equal(capturePlan({ route: '#components' }).host, 'showcase');
+});
+
 test('screenshot plans validate names, safe routes and deterministic viewports', () => {
   assert.deepEqual(
     capturePlan({
@@ -94,6 +119,7 @@ test('screenshot plans validate names, safe routes and deterministic viewports',
     }),
     {
       app: 'toolbox',
+      host: 'toolbox',
       route: '#api',
       themes: ['dark', 'light'],
       viewports: [
@@ -105,6 +131,8 @@ test('screenshot plans validate names, safe routes and deterministic viewports',
   );
   for (const invalid of [
     { app: '../../elsewhere' },
+    { app: 'not-a-launcher-app' },
+    { app: 'mapset-verifier', route: '#chart' },
     { route: 'https://example.org/' },
     { theme: 'unknown' },
     { viewport: '0x0' },

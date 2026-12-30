@@ -1,5 +1,6 @@
-//! Anonymous catalog reads and validated public medal art. No player credentials or solutions.
+//! Anonymous catalog reads and validated public medal art. No player credentials.
 mod artwork;
+mod solution;
 pub use artwork::Picture;
 
 use reqwest::{Client, redirect::Policy};
@@ -34,6 +35,10 @@ struct Entry {
     description: String,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     gamemode: Option<String>,
+    #[serde(default)]
+    solution: serde_json::Value,
+    #[serde(default, rename = "Is_Solution_Found")]
+    found: serde_json::Value,
     // A bad optional picture must not discard the public hint.
     #[serde(default)]
     link: serde_json::Value,
@@ -48,6 +53,12 @@ struct Medal {
     mode: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     picture: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "solution::cached"
+    )]
+    solution: Option<String>,
 }
 
 /// Validated public fields, shared between hosts for the current OS user.
@@ -139,6 +150,10 @@ impl Catalog {
                     name: entry.name,
                     description: entry.description,
                     category: entry.grouping,
+                    solution: entry
+                        .solution
+                        .as_str()
+                        .and_then(|text| solution::plain(text, entry.found.as_u64() == Some(1))),
                     mode: mode.into(),
                     picture: entry
                         .link

@@ -4,8 +4,8 @@ import type { DropOffer } from '../modules/replay-viewer/src/model';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const toolbox = 'http://127.0.0.1:4420/';
-const studio = 'http://127.0.0.1:4426/';
-const viewer = 'http://127.0.0.1:4425/';
+const studio = toolbox + '#skin-studio';
+const viewer = toolbox + '#replay-viewer';
 
 async function setup(page: Page) {
   await page.setViewportSize({ width: 1540, height: 980 });
@@ -97,63 +97,56 @@ const replay = (token: number): DropOffer => ({
   name: 'take-' + token + '.osr',
 });
 
-for (const [host, url] of Object.entries({
-  toolbox: toolbox + '#skin-studio',
-  standalone: studio,
-})) {
-  test(
-    host +
-      ' · Studio confirms a replay before any working copy exists and keeps it across skin drops',
-    async ({ page }) => {
-      await setup(page);
-      await page.goto(url);
-      await button(page, 'New skin').waitFor();
-      await drop(page, 'studio', replay(1));
-      const dialog = page.getByRole('dialog');
-      await expect(dialog).toHaveAccessibleName('Load replay?');
-      await expect(dialog).toContainText('take-1.osr');
-      expect(await calls(page)).toEqual([]);
-      await page.keyboard.press('Escape');
-      await expect.poll(() => calls(page)).toContain('discard:1');
-      await drop(page, 'studio', replay(2));
-      await drop(page, 'studio', replay(3));
-      await expect(dialog).toContainText('take-3.osr');
-      await button(page, 'Load replay').click();
-      await expect(page.getByText(/Replay loaded. Open or create a skin/)).toBeVisible();
-      expect(await calls(page)).toEqual(['discard:1', 'discard:2', 'replay:3']);
-      await drop(page, 'studio', { kind: 'assets', token: 8, names: ['sample.wav'] });
-      await expect(button(page, 'Import files only')).toHaveCount(0);
-      await button(page, 'Save to Toolbox uploads').click();
-      await expect(page.getByText(/Saved to Toolbox uploads/)).toBeVisible();
-      await drop(page, 'studio', { kind: 'skin', token: 4, name: 'Archive.osk' });
-      await expect(dialog).toContainText('Archive.osk');
-      expect(await calls(page)).not.toContain('studio:4');
-      await button(page, 'Open skin').click();
-      await expect(page.getByRole('heading', { name: 'Archive skin' })).toBeVisible();
-      const preview = page.getByText(/Afterglow.*Nori/);
-      await expect(preview).toBeVisible();
-      await drop(page, 'studio', replay(99));
-      await button(page, 'Load replay').click();
-      await expect(page.getByText(/This drop expired/)).toBeVisible();
-      await expect(preview).toBeVisible();
-      await button(page, 'skin.ini').click();
-      const ini = page.getByLabel('skin.ini source');
-      await ini.fill('[General]\nName: Archive skin\nAuthor: Edited in Studio');
-      await drop(page, 'studio', replay(5));
-      await button(page, 'Cancel').click();
-      await expect(ini).toHaveValue(/Edited in Studio/);
-      expect(await calls(page)).not.toContain('replay:5');
-      await drop(page, 'studio', replay(6));
-      await button(page, 'Load replay').click();
-      await expect(preview).toBeVisible();
-      await expect(page.getByRole('heading', { name: 'Archive skin' })).toBeVisible();
-      await button(page, 'skin.ini').click();
-      await expect(ini).toHaveValue(/Edited in Studio/);
-      await button(page, 'Undo').click();
-      await expect(ini).not.toHaveValue(/Edited in Studio/);
-    },
-  );
-}
+test('Studio confirms a replay before any working copy exists and keeps it across skin drops', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(studio);
+  await button(page, 'New skin').waitFor();
+  await drop(page, 'studio', replay(1));
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toHaveAccessibleName('Load replay?');
+  await expect(dialog).toContainText('take-1.osr');
+  expect(await calls(page)).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => calls(page)).toContain('discard:1');
+  await drop(page, 'studio', replay(2));
+  await drop(page, 'studio', replay(3));
+  await expect(dialog).toContainText('take-3.osr');
+  await button(page, 'Load replay').click();
+  await expect(page.getByText(/Replay loaded. Open or create a skin/)).toBeVisible();
+  expect(await calls(page)).toEqual(['discard:1', 'discard:2', 'replay:3']);
+  await drop(page, 'studio', { kind: 'assets', token: 8, names: ['sample.wav'] });
+  await expect(button(page, 'Import files only')).toHaveCount(0);
+  await button(page, 'Save to Toolbox uploads').click();
+  await expect(page.getByText(/Saved to Toolbox uploads/)).toBeVisible();
+  await drop(page, 'studio', { kind: 'skin', token: 4, name: 'Archive.osk' });
+  await expect(dialog).toContainText('Archive.osk');
+  expect(await calls(page)).not.toContain('studio:4');
+  await button(page, 'Open skin').click();
+  await expect(page.getByRole('heading', { name: 'Archive skin' })).toBeVisible();
+  const preview = page.getByText(/Afterglow.*Nori/);
+  await expect(preview).toBeVisible();
+  await drop(page, 'studio', replay(99));
+  await button(page, 'Load replay').click();
+  await expect(page.getByText(/This drop expired/)).toBeVisible();
+  await expect(preview).toBeVisible();
+  await button(page, 'skin.ini').click();
+  const ini = page.getByLabel('skin.ini source');
+  await ini.fill('[General]\nName: Archive skin\nAuthor: Edited in Studio');
+  await drop(page, 'studio', replay(5));
+  await button(page, 'Cancel').click();
+  await expect(ini).toHaveValue(/Edited in Studio/);
+  expect(await calls(page)).not.toContain('replay:5');
+  await drop(page, 'studio', replay(6));
+  await button(page, 'Load replay').click();
+  await expect(preview).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Archive skin' })).toBeVisible();
+  await button(page, 'skin.ini').click();
+  await expect(ini).toHaveValue(/Edited in Studio/);
+  await button(page, 'Undo').click();
+  await expect(ini).not.toHaveValue(/Edited in Studio/);
+});
 
 for (const [app, url] of Object.entries({ viewer, studio })) {
   test(
@@ -180,7 +173,7 @@ for (const [app, url] of Object.entries({ viewer, studio })) {
 
 test('Toolbox revokes offers on exit and only the visible app handles a drop', async ({ page }) => {
   await setup(page);
-  await page.goto(toolbox + '#replay-viewer');
+  await page.goto(viewer);
   await drop(page, 'viewer', replay(10));
   await expect(page.getByRole('dialog')).toHaveAccessibleName('Load replay?');
   await page.evaluate(() => (location.hash = '#tools'));

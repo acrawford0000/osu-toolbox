@@ -41,7 +41,7 @@ if(!$ExtendedOnly){
     Invoke-ViewerCase 'standard' $Modes @('--feedback','--sample-ms=212000')
 }
 if($Extended -or $ExtendedOnly){
-    foreach($variant in 'standalone','software','eight','mixed','field-mods','hidden','catch-mods','spinner'){
+    foreach($variant in 'software','eight','mixed','field-mods','hidden','catch-mods','spinner'){
         Invoke-ViewerCase $variant $Modes @("--$variant")
     }
 }

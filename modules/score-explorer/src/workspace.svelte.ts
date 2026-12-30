@@ -28,6 +28,7 @@ import { ScoreCollections } from './collections.svelte';
 import { GameplayTags } from './patterns.svelte';
 import { ScoreMapState } from './atlasState.svelte';
 
+export type NearbyPage = ReturnType<ScoreStore['nearby']>;
 type Attempts = ReturnType<ScoreStore['attempts']>;
 export type Kind = 'managed' | 'sample';
 export type Section = 'scores' | 'progress' | 'compare' | 'retry' | 'map';
@@ -78,7 +79,19 @@ export class Workspace {
   detailNotice = $state('');
   historyError = $state(false);
   selectedId = $state('');
-  selected = $derived(this.result?.rows.find((s) => s.id === this.selectedId));
+  nearbyPage = $state.raw<NearbyPage>();
+  nearbyId = $state('');
+  get playPage() {
+    return this.nearbyPage ?? this.result;
+  }
+  get cardId() {
+    return this.nearbyPage ? this.nearbyId : this.selectedId;
+  }
+  set cardId(id: string) {
+    if (this.nearbyPage) this.nearbyId = id;
+    else this.selectedId = id;
+  }
+  selected = $derived(this.playPage?.rows.find((s) => s.id === this.cardId));
   history = $state.raw<Attempts>();
   historyPage = $state(0);
   anyMods = $state(false);
@@ -205,7 +218,24 @@ export class Workspace {
     }
     this.artwork = retained;
   }
-  private async media(rows: Score[], covers = rows) {
+  // Nearby plays temporarily owns visible covers and replay checks. Keep
+  // the normal result, filters, paging and selection intact underneath.
+  private regularMedia: [Score[], Score[]] = [[], []];
+  private media(rows: Score[], covers = rows) {
+    this.regularMedia = [rows, covers];
+    if (!this.nearbyPage) return this.loadMedia(rows, covers);
+  }
+  showNearby(page?: NearbyPage) {
+    this.nearbyPage = page;
+    if (this.disposed) return;
+    if (page) {
+      if (!page.rows.some((s) => s.id === this.nearbyId)) this.nearbyId = '';
+      void this.loadMedia(page.rows, page.rows);
+    } else {
+      void this.loadMedia(...this.regularMedia);
+    }
+  }
+  private async loadMedia(rows: Score[], covers: Score[]) {
     const job = ++this.mediaId;
     this.local = [];
     if (!this.details) this.remote = undefined;
@@ -225,9 +255,7 @@ export class Workspace {
     void desktop.prioritize(ids).catch(() => {
       /* Prioritization is optional during a scan. */
     });
-    // Replay indicators only appear in Explore. Other sections check the
-    // single requested play when opening its detail dialog.
-    if (this.section === 'scores') {
+    if (this.nearbyPage || this.section === 'scores') {
       this.checking = true;
       void desktop
         .replays(ids)
@@ -296,11 +324,14 @@ export class Workspace {
     }
   }
   inspect(score: Score) {
-    this.selectedId = score.id;
-    this.showDetails(score, this.page * this.size + (this.result?.ids.indexOf(score.id) ?? 0));
+    this.cardId = score.id;
+    const page = this.nearbyPage ?? this;
+    const index = this.playPage?.rows.findIndex((s) => s.id === score.id) ?? -1;
+    this.showDetails(score, index < 0 ? -1 : page.page * page.size + index);
   }
   detailTrigger() {
-    if (this.section === 'scores') return document.getElementById('play-' + this.selectedId);
+    if (this.nearbyPage || this.section === 'scores')
+      return document.getElementById('play-' + this.cardId);
     return this.opener?.isConnected ? this.opener : document.getElementById('main');
   }
   showDetails(score?: Score, rank = -1) {
@@ -324,13 +355,27 @@ export class Workspace {
   }
   async step(delta: number) {
     const rank = this.detailRank + delta;
-    if (!this.result || this.detailRank < 0 || rank < 0 || rank >= this.result.total) return;
+    const result = this.playPage;
+    if (!result || this.detailRank < 0 || rank < 0 || rank >= result.total) return;
     const token = ++this.navigationId;
     try {
       // Adjacent results can be outside this page. Query a single score without
       // disturbing the grid, its artwork, or its replay availability.
+      const nearby = this.nearbyPage;
+      const page = nearby ?? this;
       const score =
-        this.result.rows[rank - this.page * this.size] ?? (await this.query(rank, 1)).rows[0];
+        result.rows[rank - page.page * page.size] ??
+        (nearby
+          ? (
+              await this.client.request(
+                'nearby',
+                nearby.playerId,
+                nearby.from,
+                nearby.to,
+                Math.floor(rank / nearby.size),
+              )
+            ).rows[rank % nearby.size]
+          : (await this.query(rank, 1)).rows[0]);
       if (score && token === this.navigationId) this.showDetails(score, rank);
     } catch {
       if (token === this.navigationId) this.detailError = 'Could not open that play.';

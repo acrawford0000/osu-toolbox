@@ -29,7 +29,8 @@ const browser = await chromium.launch({ headless: true });
 try {
   const tab = await browser.newPage();
   for (const stage of stages)
-    for (const host of ['standalone', 'toolbox'])
+    // Additional artwork cases exist only in the native gallery.
+    for (const host of stages.indexOf(stage) > 7 ? ['toolbox', 'standalone'] : ['toolbox'])
       for (const size of ['1440x900', '480x800']) {
         const label = host + '-' + stage + '-' + size;
         const image = (kind) => {

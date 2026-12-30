@@ -23,6 +23,7 @@ export function plan(files) {
   if (!files.length)
     throw new Error('No changes found. After committing use --base HEAD~1 or a branch point.');
   let agents = false,
+    catalog = false,
     ui = false,
     rust = false,
     full = false;
@@ -35,6 +36,8 @@ export function plan(files) {
       agents = true;
     } else if (path === 'DESIGN_SYSTEM.md') {
       ui = true; // The public component inventory has a contract test.
+    } else if (/^docs\/[^/]+\.md$/.test(path)) {
+      catalog = true;
     } else if (/^(?:docs\/.*|[^/]+)\.md$/.test(path)) {
       continue;
     } else if (/^crates\/(?:chart-engine|score-engine|toolbox-storage)\/src\//.test(path)) {
@@ -55,6 +58,7 @@ export function plan(files) {
   }
   const steps = agents ? ['python tooling/check-agents.py'] : [];
   if (full || (ui && rust)) return [...steps, 'pnpm verify'];
+  if (catalog && !ui) steps.push('pnpm catalog');
   steps.push('pnpm format:check');
   if (ui) steps.push('pnpm check', 'pnpm build', 'pnpm test');
   if (rust) steps.push('pnpm check:rust');

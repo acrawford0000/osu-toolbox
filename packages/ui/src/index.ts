@@ -7,6 +7,9 @@ export { default as FileButton } from './components/FileButton.svelte';
 export { collectionChoices, copyPin } from './music';
 export { default as CollectionPicker } from './components/CollectionPicker.svelte';
 export { default as CopyAction } from './components/CopyAction.svelte';
+export { default as ToggleFilter } from './components/ToggleFilter.svelte';
+export { default as FilterPanel } from './components/FilterPanel.svelte';
+export { default as ComparisonFields } from './components/ComparisonFields.svelte';
 export { default as LibrarySearch } from './components/LibrarySearch.svelte';
 export { default as SearchField } from './components/SearchField.svelte';
 export { default as SearchPicker } from './components/SearchPicker.svelte';
@@ -44,7 +47,14 @@ export {
   type HostSample,
   type DisplayPreferences,
 } from './diagnostics.svelte';
-export { startDraw, finishDraw, finishSample, profileTask } from './meters';
+export {
+  startDraw,
+  finishDraw,
+  finishSample,
+  profileTask,
+  recordPacedFrame,
+  setMonitorRefresh,
+} from './meters';
 export { screenHistory } from './screen-history.svelte';
 export { default as Collection } from './components/Collection.svelte';
 export { default as LabelValue } from './components/LabelValue.svelte';

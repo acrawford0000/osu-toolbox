@@ -14,14 +14,11 @@ export default defineConfig({
     reducedMotion: 'reduce',
     colorScheme: process.env.LIBRARY_EVIDENCE_THEME === 'light' ? 'light' : 'dark',
   },
-  webServer: ['score-explorer', 'toolbox'].map((app, i) => ({
+  webServer: {
     command:
-      'pnpm --filter @osu-toolbox/' +
-      app +
-      ' exec vite --host 127.0.0.1 --strictPort --port ' +
-      (49431 + i),
+      'pnpm --filter @osu-toolbox/toolbox exec vite --host 127.0.0.1 --strictPort --port 49432',
     cwd: root,
-    url: 'http://127.0.0.1:' + (49431 + i),
+    url: 'http://127.0.0.1:49432',
     reuseExistingServer: false,
-  })),
+  },
 });

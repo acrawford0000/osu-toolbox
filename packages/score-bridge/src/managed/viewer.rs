@@ -806,6 +806,9 @@ pub(super) fn search_profile(state: &Managed, home: &Path) -> Reply<std::sync::A
 #[derive(Deserialize)]
 pub struct ReplaySearch {
     #[serde(default)]
+    comparisons: Vec<score_engine::ReplayComparison>,
+    mods: Option<score_engine::ReplayModFilter>,
+    #[serde(default)]
     order: score_engine::ReplayOrder,
     #[serde(default, rename = "nameLinks")]
     name_links: Vec<score_engine::ReplayNameLink>,
@@ -832,6 +835,8 @@ pub async fn viewer_search(
     studio: Option<bool>,
 ) -> Reply<score_engine::ReplaySearchPage> {
     let ReplaySearch {
+        comparisons,
+        mods,
         order,
         name_links,
         query,
@@ -854,7 +859,8 @@ pub async fn viewer_search(
     if hash.is_some() && mapset.is_some() {
         return Err("Choose either a single difficulty or the whole mapset.");
     }
-    if query.len() > 256
+    if comparisons.len() > 64
+        || query.len() > 256
         || collection
             .as_ref()
             .is_some_and(|(key, version)| key.len() > 64 || version.len() > 32)
@@ -897,6 +903,8 @@ pub async fn viewer_search(
                 kind.as_deref(),
                 mode,
                 score_engine::ReplayScope {
+                    comparisons: &comparisons,
+                    mods: mods.as_ref(),
                     accepts: None,
                     order,
                     name_links: &name_links,
@@ -947,6 +955,29 @@ mod tests {
     use super::*;
     use std::fs;
     use tauri::ipc::IpcResponse;
+
+    #[test]
+    fn replay_search_accepts_only_known_comparisons() -> serde_json::Result<()> {
+        let mut filters = serde_json::json!({"query":"song","offset":0});
+        assert!(
+            serde_json::from_value::<ReplaySearch>(filters.clone())?
+                .comparisons
+                .is_empty()
+        );
+        filters["comparisons"] = serde_json::json!([
+            {"field":"ar","operator":">","value":10},
+            {"field":"stars","operator":"<=","value":6.25}
+        ]);
+        assert_eq!(
+            serde_json::from_value::<ReplaySearch>(filters.clone())?
+                .comparisons
+                .len(),
+            2
+        );
+        filters["comparisons"][0]["field"] = serde_json::json!("artist");
+        assert!(serde_json::from_value::<ReplaySearch>(filters).is_err());
+        Ok(())
+    }
 
     #[test]
     fn player_selection_is_optional_and_preserves_the_recorded_name() -> serde_json::Result<()> {

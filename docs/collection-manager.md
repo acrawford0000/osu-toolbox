@@ -1,6 +1,6 @@
 # Collection Manager
 
-Open **Collection Manager** in Toolbox or run the standalone app. Both use the same Toolbox copies, shared game folders and offline [beatmap catalog](beatmap-catalog.md). Dalton approved [C · Change review](briefs/collection-manager-C.png). The desktop editor keeps the proposed entries beside the changes and backup details. Compact windows stack the controls below the list.
+Open **Collection Manager** in Toolbox. It uses Toolbox copies, shared game folders and offline [beatmap catalog](beatmap-catalog.md). Dalton approved [C · Change review](briefs/collection-manager-C.png). The desktop editor keeps the proposed entries beside the changes and backup details. Compact windows stack the controls below the list.
 
 ## Make and edit a copy
 
@@ -41,15 +41,15 @@ Run `cargo test --locked -p score-engine --test collection_exchange` for indepen
 
 ## Owners and limits
 
-- [Program](../modules/collection-manager/src/Program.svelte) owns AppShell navigation. [Session](../modules/collection-manager/src/session.svelte.ts) preserves drafts and controls native requests. [Draft](../modules/collection-manager/src/draft.svelte.ts) separates occurrence identity from presentation, including filters, ordering, grouping and paging. Both [Toolbox](../apps/desktop/toolbox/src/App.svelte) and [standalone](../apps/desktop/collection-manager/src/App.svelte) inject the same bridge and viewer.
+- [Program](../modules/collection-manager/src/Program.svelte) owns AppShell navigation. [Session](../modules/collection-manager/src/session.svelte.ts) preserves drafts and controls native requests. [Draft](../modules/collection-manager/src/draft.svelte.ts) separates occurrence identity from presentation, including filters, ordering, grouping and paging. [Toolbox](../apps/desktop/toolbox/src/App.svelte) injects the bridge and viewer.
 - [Native commands](../packages/score-bridge/src/managed/copies.rs) run on the managed media profile. [Ordered reads](../crates/score-engine/src/collection_copies.rs) pin source revisions and resolve optional catalog metadata. The existing distinct member API still serves filters. On older catalogs refresh all sources to build the artist and difficulty sort indexes. Sorting uses difficulty labels, not calculated star ratings.
 - [Version storage](../crates/score-engine/src/collection_copies/store.rs) lives outside the disposable catalog. Limits are 10,000 copies, 10,000 versions per copy, 100,000 entries per version and 256 UTF-8 bytes per local name. The bridge pages game memberships in batches of 500 and resolves up to 100 distinct revisions per request.
 
 ## Verification
 
-Run `cargo test --locked -p score-engine --test collection_copies --test catalog_identity` for synthetic cross-host recovery, conflicting mapsets, catalog publication, stale concurrent saves and rollback. Run `cargo test --locked -p score-bridge --lib hidden_dirty_copy_blocks` for lock exclusion without an updater. Run `pnpm test:affected` with the [Collection Manager browser spec](../tests/collection-manager.spec.ts) selected by the changed files. Set `COLLECTION_CAPTURE` to an output directory for both hosts’ screenshots. The browser fixture exercises shared playback with silent PCM, Auto preview, grouping, ordered duplicates, a retained missing map, keyboard controls, failed saves and restore in both directions.
+Run `cargo test --locked -p score-engine --test collection_copies --test catalog_identity` for synthetic cross-host recovery, conflicting mapsets, catalog publication, stale concurrent saves and rollback. Run `cargo test --locked -p score-bridge --lib hidden_dirty_copy_blocks` for lock exclusion without an updater. Run `pnpm test:affected` with the [Collection Manager browser spec](../tests/collection-manager.spec.ts) selected by the changed files. Set `COLLECTION_CAPTURE` to an output directory for Toolbox screenshots. The browser fixture exercises shared playback with silent PCM, Auto preview, grouping, ordered duplicates, a retained missing map, keyboard controls, failed saves and restore in both directions.
 
-Browser IPC is simulated. Native tests exercise real SQLite with synthetic inputs. OS dialogs, packaged executables, platform webviews, large personal libraries and live update installation need separate validation. Standalone signing and feed setup remain release work.
+Browser IPC is simulated. Native tests exercise real SQLite with synthetic inputs. OS dialogs, packaged executables, platform webviews, large personal libraries and live update installation need separate validation.
 
 ## Native search and results
 

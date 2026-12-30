@@ -4,6 +4,7 @@
     label: string;
     slot: string;
     color: string;
+    slotColor?: string;
     segments: { start: number; end: number }[];
   };
 </script>
@@ -32,7 +33,7 @@
     }
     return Array.from(rows).sort(([a], [b]) => a - b);
   });
-  const slots = $derived(Array.from(new Map(lanes.map((l) => [l.slot, l.color]))));
+  const slots = $derived(Array.from(new Map(lanes.map((l) => [l.slot, l.slotColor ?? l.color]))));
 </script>
 
 <div class:dense class="lane-grid border-t pt-2" role="group" aria-label="Inputs · 4 seconds">

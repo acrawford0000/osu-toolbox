@@ -120,6 +120,7 @@ fn main() -> tauri::Result<()> {
                 score_bridge::managed::downloader::downloader_authorize,
                 score_bridge::managed::downloader::downloader_import,
                 score_bridge::managed::downloader::downloader_scores,
+                score_bridge::managed::downloader::downloader_leaderboard,
                 score_bridge::managed::downloader::downloader_folder,
                 score_bridge::managed::downloader::downloader_save,
                 score_bridge::managed::downloader::downloader_map,

@@ -5,6 +5,9 @@
     Dialog,
     Field,
     LibrarySearch,
+    FilterPanel,
+    ToggleFilter,
+    ComparisonFields,
     CollectionPicker,
     CopyAction,
     SearchField,
@@ -17,6 +20,9 @@
     StateView,
     Table,
   } from '@osu-toolbox/ui';
+
+  import { numericInput, recordingFields, modOptions } from '@osu-toolbox/score-queries';
+  let recordingQuery = $state('ar>10');
 
   const buttons = [
     ['default', 'Primary'],
@@ -147,6 +153,21 @@
         </Button>{/snippet}
     </StateView>
   {/if}
+</Panel>
+
+<Panel title="Played difficulty" icon="SlidersHorizontal">
+  <FilterPanel>
+    {#snippet toolbar(toggle)}
+      <Layout kind="field-action">
+        <SearchField label="Search recordings" bind:value={recordingQuery} />
+        {@render toggle()}
+      </Layout>
+    {/snippet}
+    {#snippet children()}
+      <ToggleFilter {...modOptions()} />
+      <ComparisonFields fields={recordingFields} model={numericInput} bind:query={recordingQuery} />
+    {/snippet}
+  </FilterPanel>
 </Panel>
 
 <Panel title="Library search" icon="Search">

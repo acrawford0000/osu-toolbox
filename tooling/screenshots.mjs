@@ -4,10 +4,11 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { themeNames } from '../packages/ui/src/theme.ts';
 import { hostNames, hostPath, prepareBuilds } from './browser-builds.mjs';
+import { launcherApps } from './catalog.mjs';
 import { workDir } from './work-files.mjs';
 
 const usage =
-  'pnpm screenshot [--app showcase] [--route #components] [--theme dark,light] ' +
+  'pnpm screenshot [--app <launcher-id>|toolbox|showcase] [--route #components] [--theme dark,light] ' +
   '[--viewport 1200x860,800x650] [--ready selector] [--plan] [--reuse]';
 
 export function capturePlan({
@@ -17,9 +18,16 @@ export function capturePlan({
   viewport = '1200x860',
   ready,
 }) {
-  if (!hostNames.includes(app)) throw new Error('Unknown app. Use ' + hostNames.join(', ') + '.');
   if (route && !/^#[a-z\d][a-z\d-]*$/i.test(route))
     throw new Error('Route must be an app hash such as #components.');
+  const host = app === 'showcase' ? 'showcase' : 'toolbox';
+  if (!hostNames.includes(app)) {
+    const ids = launcherApps().map(({ id }) => id);
+    if (!ids.includes(app))
+      throw new Error('Unknown app. Use ' + [...hostNames, ...ids].join(', ') + '.');
+    if (route && route !== '#' + app) throw new Error('Conflicting route for ' + app + '.');
+    route = '#' + app;
+  }
   const themes = [...new Set(theme.split(','))];
   if (themes.some((name) => name === 'system' || !Object.hasOwn(themeNames, name)))
     throw new Error(
@@ -39,14 +47,14 @@ export function capturePlan({
   });
   if (viewports.length * themes.length > 24)
     throw new Error('Choose at most 24 viewport and theme combinations.');
-  return { app, route, themes, viewports, ready };
+  return { app, host, route, themes, viewports, ready };
 }
 
 export async function capture(options, review) {
   const { chromium } = await import('@playwright/test');
   const { preview } = await import('vite');
   const server = await preview({
-    root: hostPath(options.app),
+    root: hostPath(options.host),
     appType: 'spa',
     preview: { host: '127.0.0.1', port: 0, strictPort: true },
   });
@@ -74,8 +82,8 @@ export async function capture(options, review) {
             });
             const page = await context.newPage();
             page.setDefaultTimeout(15000);
-            // Compact hosts put the theme chooser inside a closed drawer.
-            if (review)
+            // Compact Toolbox routes put the theme chooser inside a closed drawer.
+            if (review || options.host === 'toolbox')
               await page.addInitScript(
                 (value) => localStorage.setItem('osu-toolbox.theme.v1', value),
                 theme,
@@ -84,7 +92,7 @@ export async function capture(options, review) {
             if (options.route && new URL(page.url()).hash !== options.route)
               throw new Error('The app redirected away from ' + options.route + '.');
             await page.getByRole('main').waitFor();
-            if (!review) {
+            if (!review && options.host === 'showcase') {
               await page.getByRole('button', { name: /^Change theme,/ }).click();
               await page
                 .getByRole('dialog')
@@ -137,7 +145,7 @@ async function main() {
   if (values.help) return console.log(usage);
   const plan = capturePlan(values);
   if (values.plan) return console.log(JSON.stringify(plan, null, 2));
-  if (prepareBuilds([plan.app], values.reuse)) await capture(plan);
+  if (prepareBuilds([plan.host], values.reuse)) await capture(plan);
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

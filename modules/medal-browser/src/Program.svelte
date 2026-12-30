@@ -568,6 +568,12 @@
               </Button>
             </Layout>
           </Layout>
+          {#if !medals.some((m) => m.solution)}
+            <Note>
+              Refresh the catalog to save available medal solutions for offline viewing. Solutions
+              stay hidden until you reveal them.
+            </Note>
+          {/if}
           {#if !medals.some((m) => m.picture)}
             <Note>
               Refresh the catalog once to enable official medal pictures. Saved hints remain
@@ -620,7 +626,7 @@
           <StateView
             kind={catalogError ? 'error' : 'empty'}
             title="No saved medal catalog"
-            description="Download names, categories and hints from Osekai Inex. Missing pictures are saved automatically from osu! when you open Medal Browser. No username is sent for pictures."
+            description="Download names, categories, hints and solutions from Osekai Inex. Solutions stay hidden until you reveal them. Missing pictures are saved automatically from osu! when you open Medal Browser. No username is sent for pictures."
           >
             {#snippet action()}<Button onclick={() => loadCatalog(true)}>
                 <Icon name="Download" />{catalogError ? 'Retry download' : 'Download catalog'}

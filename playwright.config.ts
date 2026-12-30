@@ -2,7 +2,8 @@ import { defineConfig } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { hostNames, hosts } from './tooling/browser-builds.mjs';
 
-export function browserConfig(apps: string[] = hostNames) {
+export function browserConfig(previews: string[] = hostNames) {
+  if (previews.some((host) => !hostNames.includes(host))) throw new Error('Unknown preview host.');
   return defineConfig({
     testDir: fileURLToPath(new URL('./tests', import.meta.url)),
     outputDir: fileURLToPath(new URL('./test-results', import.meta.url)),
@@ -15,13 +16,13 @@ export function browserConfig(apps: string[] = hostNames) {
       trace: 'retain-on-failure',
     },
     expect: { toHaveScreenshot: { animations: 'disabled', maxDiffPixelRatio: 0.001 } },
-    webServer: apps.map((app) => ({
+    webServer: previews.map((host) => ({
       command:
         'pnpm --filter @osu-toolbox/' +
-        app +
+        host +
         ' exec vite preview --host 127.0.0.1 --strictPort --port ' +
-        hosts[app as keyof typeof hosts],
-      url: 'http://127.0.0.1:' + hosts[app as keyof typeof hosts],
+        hosts[host as keyof typeof hosts],
+      url: 'http://127.0.0.1:' + hosts[host as keyof typeof hosts],
       reuseExistingServer: false,
     })),
   });

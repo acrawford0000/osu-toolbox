@@ -49,6 +49,7 @@ pub fn replay_from_link(link: &str) -> Result<Vec<u8>, ReplayDownloadError> {
 pub struct ReplayDestination {
     pub(crate) path: PathBuf,
     identity: same_file::Handle,
+    registry_read: Mutex<()>,
 }
 
 impl ReplayDestination {
@@ -59,7 +60,11 @@ impl ReplayDestination {
     pub fn select(registry: &crate::FolderRegistry, selected: &Path) -> Result<Self, String> {
         let path = osu_media::selected_directory(selected).map_err(|_| FOLDER_ERROR)?;
         let identity = same_file::Handle::from_path(&path).map_err(|_| FOLDER_ERROR)?;
-        let destination = Self { path, identity };
+        let destination = Self {
+            path,
+            identity,
+            registry_read: Mutex::new(()),
+        };
         destination.check(registry)?;
         Ok(destination)
     }
@@ -69,7 +74,12 @@ impl ReplayDestination {
     /// # Errors
     /// Fails if the selected folder changed or now belongs to an installation.
     pub fn check(&self, registry: &crate::FolderRegistry) -> Result<(), String> {
-        let sources = registry.sources().map_err(|_| FOLDER_ERROR)?;
+        // Registry reads take a nonblocking file lock. Queue sibling checks
+        // briefly, leaving all network and file transfers independent.
+        let sources = {
+            let _read = self.registry_read.lock().map_err(|_| FOLDER_ERROR)?;
+            registry.sources().map_err(|_| FOLDER_ERROR)?
+        };
         if !replays::outside_game(&self.path, &sources)
             || same_file::Handle::from_path(&self.path).map_err(|_| FOLDER_ERROR)? != self.identity
         {
@@ -319,6 +329,7 @@ impl Service {
         }
         let bytes = self.download(key)?;
         let replay = osu_stable::replay(&bytes).map_err(|_| ReplayDownloadError::Mismatch)?;
+        let mut modern_id = None;
         if export {
             let recording =
                 osu_replay::decode(&bytes).map_err(|_| ReplayDownloadError::Mismatch)?;
@@ -333,6 +344,7 @@ impl Service {
                 .as_ref()
                 .and_then(|details| details["online_id"].as_u64())
                 .filter(|&id| id > 0);
+            modern_id = modern;
             let expected_legacy = value["legacy_score_id"].as_u64().filter(|&id| id > 0);
             let expected_modern = value["id"].as_u64();
             let has_id = legacy.is_some_and(|id| Some(id) == expected_legacy)
@@ -357,6 +369,13 @@ impl Service {
                 .as_deref()
                 .ok_or(ReplayDownloadError::Mismatch)?,
             replay.timestamp.timestamp_millis(),
+            || {
+                if export {
+                    modern_id
+                } else {
+                    osu_replay::decode(&bytes).ok()?.lazer?["online_id"].as_u64()
+                }
+            },
         ) {
             return Err(ReplayDownloadError::Mismatch);
         }
@@ -532,11 +551,19 @@ fn metadata_matches(value: &serde_json::Value, candidate: &Candidate<'_>) -> boo
             s.mode,
             &s.map_hash,
             date.timestamp_millis(),
+            || None,
         )
     })
 }
 
-fn matches_details(value: &serde_json::Value, key: &str, mode: u8, hash: &str, time: i64) -> bool {
+fn matches_details(
+    value: &serde_json::Value,
+    key: &str,
+    mode: u8,
+    hash: &str,
+    time: i64,
+    modern_id: impl FnOnce() -> Option<u64>,
+) -> bool {
     let id = if key.matches('/').count() == 1 {
         value["id"].as_u64()
     } else {
@@ -551,7 +578,15 @@ fn matches_details(value: &serde_json::Value, key: &str, mode: u8, hash: &str, t
         && value["ended_at"]
             .as_str()
             .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
-            .is_some_and(|a| a.timestamp_millis().abs_diff(time) <= 1000)
+            .is_some_and(|a| {
+                let drift = a.timestamp_millis().abs_diff(time);
+                // Some lazer files end slightly after the server timestamp.
+                // Require both independent identities before allowing that skew.
+                drift <= 1000
+                    || (drift <= 5000
+                        && value["beatmap"]["checksum"].is_string()
+                        && modern_id().is_some_and(|id| id > 0 && Some(id) == value["id"].as_u64()))
+            })
 }
 fn verify(bytes: &[u8], rows: &[Score]) -> Result<(), String> {
     let replay =

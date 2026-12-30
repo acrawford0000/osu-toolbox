@@ -446,6 +446,7 @@ fn read_export(
                     .flatten(),
                 pp: None,
                 stars: None,
+                played: None,
                 raw_score: header.score,
                 combo: header.combo.into(),
                 n300: header.hits.n300,

@@ -66,7 +66,10 @@
     ['PP if FC', 'fcPp', 1, ''],
   ] as const;
   const headingId = $props.id();
-  let onPage = $derived(view.section === 'scores' && view.result?.ids.includes(s.id));
+  let onPage = $derived(
+    (!!view.nearbyPage || view.section === 'scores') &&
+      view.playPage?.rows.some((row) => row.id === s.id),
+  );
   let extraArtwork = $state<string>();
   let extraReplay = $state<{ available: string[]; warning: boolean }>();
   let available = $derived((onPage ? view.local : extraReplay?.available)?.includes(s.id) ?? false);

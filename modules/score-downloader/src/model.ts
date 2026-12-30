@@ -1,5 +1,6 @@
 export type Category = 'best' | 'pinned' | 'firsts';
 export interface Score {
+  username?: string;
   id: string;
   beatmapId: number;
   beatmapsetId: number | null;
@@ -38,11 +39,13 @@ export type PlayRating = {
   base: { mode: number; cs: number; ar: number; od: number; hp: number };
 };
 export interface Downloader {
+  leaderboard(id: number, mode: number): Promise<Score[]>;
   scores(username: string, mode: number, category: Category, offset: number): Promise<Page>;
   authorize(target: string, count: number, secondary?: string): Promise<string | null>;
   install(
     target: string,
     id: string,
+    update: (stage: string) => void,
   ): Promise<{
     message: string;
     failed: boolean;
@@ -66,3 +69,24 @@ export const pp = (score: Score) => (score.pp == null ? '—' : score.pp.toFixed
 export const accuracy = (score: Score) => (score.accuracy * 100).toFixed(2) + '%';
 export const mods = (score: Score) => score.mods.join(' ') || 'NM';
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Parse difficulty links locally. Never send a pasted URL to the network. */
+export function difficulty(input: string) {
+  const match =
+    /^(?:https:\/\/osu\.ppy\.sh\/(?:b\/|beatmaps\/|beatmapsets\/\d+#(osu|taiko|fruits|catch|mania)\/))?(\d{1,10})\/?$/i.exec(
+      input.trim(),
+    );
+  const id = Number(match?.[2]);
+  if (!Number.isInteger(id) || id < 1 || id > 4294967295)
+    throw Error(
+      'Enter a beatmap difficulty ID or an osu! difficulty link, not a mapset ID or link.',
+    );
+  const modes: Record<string, string> = {
+    osu: '0',
+    taiko: '1',
+    fruits: '2',
+    catch: '2',
+    mania: '3',
+  };
+  return { id, mode: modes[match?.[1]?.toLowerCase() ?? ''] };
+}

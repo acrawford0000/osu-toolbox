@@ -18,6 +18,12 @@
     const lines: string[] = [];
     const shown = config.metrics;
     if (shown.includes('fps')) lines.push((sample?.fps?.toFixed(0) ?? '…') + ' FPS · rAF');
+    if (shown.includes('fps') && sample?.monitorHz)
+      lines.push(
+        sample.monitorHz.toFixed(2) +
+          ' Hz · display' +
+          (sample.pacedFps ? ' · ' + sample.pacedFps.toFixed(0) + ' FPS paced' : ''),
+      );
     if (shown.includes('fps') && sample?.renderFps)
       lines.push(
         sample.renderFps.toFixed(0) +

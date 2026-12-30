@@ -107,7 +107,7 @@
 
 {#if visible}
   <AppShell
-    name="Chart"
+    name="Player Progress"
     {rail}
     {footer}
     {backToToolbox}

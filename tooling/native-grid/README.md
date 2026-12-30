@@ -122,7 +122,7 @@ Capture and paused seeks run after the timing windows.
 
 Install the wasm32-unknown-unknown Rust target and wasm-bindgen CLI 0.2.130.
 Set WASM_BINDGEN if the CLI is outside PATH. From the workspace root run
-`pnpm build:replay-wasm`. It builds optimized executables for both Tauri hosts
+`pnpm build:replay-wasm`. It builds the optimized Toolbox executable
 without packaging. Use `--reuse-bindings` only if the Rust source, lockfiles
 and generated JS/WASM have not changed. Normal Tauri builds also include these assets. Set OSU_REPLAY_COMPATIBILITY=1
 to build without WASM. Plain Vite previews use the compatibility renderer. Keep the generated
@@ -144,7 +144,7 @@ Mania 7K in that order with id, time, chart, replay and skin), and REPLAY_CHECK
 to the replay_check decoder binary. File entries use path and sha256. Use local
 NM recordings and exported visual skin dictionaries. Run
 `node tooling/native-grid/check-viewer.mjs` from the repository root. Repeat with
-`--standalone`, `--eight` (includes generated Auto), `--mixed` (one unsupported slot) and `--software`. This uses
+`--eight` (includes generated Auto), `--mixed` (one unsupported slot) and `--software`. This uses
 the packaged frontend in isolated preview windows with injected preview messages.
 It checks committed bitmaps, visible canvas content and a paused seek after
 WebGPU device loss. It does not click through the library, measure refresh rate,

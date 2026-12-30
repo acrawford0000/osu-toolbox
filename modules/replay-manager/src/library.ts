@@ -1,3 +1,9 @@
+import {
+  matchesPlayed,
+  parsePlayedSearch,
+  modSelection,
+  matchesRecordingMods,
+} from '@osu-toolbox/score-queries';
 import { matchWords, type IconName } from '@osu-toolbox/ui';
 import type { Copy, Recording } from './desktop';
 
@@ -31,6 +37,8 @@ export const allModes = [
 ];
 export const defaults = {
   query: '',
+  mod: '',
+  modMatch: 'contains' as 'contains' | 'exact',
   installation: '',
   origin: '',
   order: '',
@@ -94,10 +102,14 @@ export function results(
 }
 
 // Match all location constraints and any filename terms on the same occurrence.
-export function matchingCopy({ query, installation, origin, client }: Filters) {
-  const match = matchWords(query);
+export function matchingCopy({ query, installation, origin, client, mod, modMatch }: Filters) {
+  const { query: words, comparisons } = parsePlayedSearch(query);
+  const match = matchWords(words);
+  const mods = modSelection(mod, modMatch);
   return ({ attempt: a, copies }: Recording) => {
-    const metadata = query
+    if (!matchesRecordingMods(a.modsDisplay, mods) || !matchesPlayed(a, comparisons))
+      return undefined;
+    const metadata = words
       ? [
           a.title === a.filename ? '' : a.title,
           a.artist,
@@ -113,7 +125,7 @@ export function matchingCopy({ query, installation, origin, client }: Filters) {
         (!client || c.source === client) &&
         (!origin || c.origin === origin) &&
         (!installation || c.installation === installation) &&
-        (!query || match(metadata + ' ' + (c.filename ?? ''))),
+        (!words || match(metadata + ' ' + (c.filename ?? ''))),
     );
   };
 }

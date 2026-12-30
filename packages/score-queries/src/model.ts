@@ -1,7 +1,9 @@
 // Adapted from osu! Score Explorer d4c00c2 (GPL-3.0-only). See THIRD_PARTY_NOTICES.md.
 import { collectionMatch, type CollectionFilter, type CollectionIndex } from './collection.ts';
 import type { PatternFilter, PatternIndex } from './patterns.ts';
-import { searchableScore, scoreSearch } from './searchText.ts';
+import { filterMod, matchesModSelection, modSelection, type ModSelection } from './modFilter.ts';
+import { playedDifficulty } from './difficulty.ts';
+import { difficultyFields, searchableScore, scoreSearch } from './searchText.ts';
 
 export type Score = {
   playerId?: number | null;
@@ -191,7 +193,7 @@ export const defaultFilters: Filters = {
   maxStars: null,
   maxMisses: null,
   mod: '',
-  modMatch: 'exact',
+  modMatch: 'contains',
   excludedMods: [],
   ascending: false,
   bestPerMap: false,
@@ -345,16 +347,18 @@ export function gainLabel(s: Score) {
   const n = fcGain(s);
   return n === null ? '—' : (n > 0 ? '+' : '') + n.toFixed(1);
 }
-function matchesMods(s: Score, f: Filters, want: string[]) {
+function matchesMods(s: Score, f: Filters, want: ModSelection) {
+  if (!f.mod && !f.excludedMods.length) return true;
   const present = modNames(s);
-  if (f.excludedMods.some((m) => present.includes(m))) return false;
+  if (f.excludedMods.some((m) => present.some((name) => filterMod(name) === filterMod(m))))
+    return false;
   if (!f.mod) return true;
-  if (f.mod === 'NM') return f.modMatch === 'exclude' ? present.length > 0 : !present.length;
-  if (f.modMatch === 'exclude') return !want.some((m) => present.includes(m));
-  return (
-    (f.modMatch === 'contains' || present.length === want.length) &&
-    want.every((m) => present.includes(m))
-  );
+  if (f.modMatch === 'exclude') {
+    return f.mod === 'NM'
+      ? present.length > 0
+      : !present.some((m) => want.values.includes(filterMod(m)));
+  }
+  return matchesModSelection(present, want);
 }
 function inRange(value: number | null, min: number | null, max: number | null) {
   return (
@@ -364,12 +368,6 @@ function inRange(value: number | null, min: number | null, max: number | null) {
 }
 const numericFields = new Map<string, (score: Score) => number | null | undefined>([
   ['stars', (s) => s.stars],
-  ['star', (s) => s.stars],
-  ['sr', (s) => s.stars],
-  ['ar', (s) => s.mapStats?.ar],
-  ['od', (s) => s.mapStats?.od],
-  ['cs', (s) => s.mapStats?.cs],
-  ['hp', (s) => s.mapStats?.hp],
   ['pp', (s) => s.pp],
   ['accuracy', (s) => s.accuracy],
   ['acc', (s) => s.accuracy],
@@ -381,7 +379,22 @@ const numericFields = new Map<string, (score: Score) => number | null | undefine
 ]);
 
 export function parseScoreSearch(search: string) {
-  return scoreSearch(search, numericFields);
+  // A play may have several bounds. Decode its settings once, only for queries that need them.
+  let previous: Score | undefined;
+  let played: ReturnType<typeof playedDifficulty> = null;
+  const fields = new Map(numericFields);
+  for (const [key] of difficultyFields) {
+    fields.set(key, (score) => {
+      if (previous !== score) {
+        previous = score;
+        played = score.mapStats
+          ? playedDifficulty({ ...score.mapStats, mode: score.mode }, score)
+          : null;
+      }
+      return played?.[key];
+    });
+  }
+  return scoreSearch(search, fields);
 }
 
 export function filterScores(
@@ -393,7 +406,7 @@ export function filterScores(
   const matches = collectionMatch(f.collection, collection);
   if (f.pattern && !patterns) throw new Error('Gameplay tags are unavailable.');
   const { terms, numeric } = parseScoreSearch(f.search);
-  const want = f.mod.match(/.{1,2}/g)?.map(canonicalName) ?? [];
+  const want = modSelection(f.mod, f.modMatch);
   const cleared = new Map<string, number>();
   if (f.hideCleared)
     for (const s of scores)

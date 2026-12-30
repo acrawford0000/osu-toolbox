@@ -1,4 +1,5 @@
 // Adapted from osu! Score Explorer d4c00c2 (GPL-3.0-only). See THIRD_PARTY_NOTICES.md.
+import { filterMod, modSelection } from './modFilter.ts';
 import { patternLabel } from './patterns.ts';
 import {
   defaultFilters,
@@ -55,7 +56,12 @@ export function conflicts(f: Filters): Adjustment[] {
         patch: { [high]: a, [low]: b },
       });
   }
-  if (f.modMatch !== 'exclude' && f.mod.match(/.{1,2}/g)?.some((m) => f.excludedMods.includes(m)))
+  if (
+    f.modMatch !== 'exclude' &&
+    modSelection(f.mod, f.modMatch).values.some((m) =>
+      f.excludedMods.some((ex) => filterMod(ex) === m),
+    )
+  )
     items.push({
       label: 'Clear exclusions',
       reason: 'A required mod is also excluded.',
@@ -75,7 +81,12 @@ export function criteria(f: Filters, preset: string) {
     add((f.collection.exclude ? 'Outside ' : 'In ') + f.collection.label, 'collection');
   if (!f.includeStable) add('No stable', 'includeStable');
   if (!f.includeLazer) add('No lazer', 'includeLazer');
-  if (f.mod) add(`${f.modMatch} ${f.mod}`, 'mod');
+  if (f.mod) {
+    const action =
+      f.modMatch === 'exclude' ? 'Without' : f.modMatch === 'exact' ? 'Strict match' : 'Includes';
+    const mods = modSelection(f.mod, f.modMatch).values.map((m) => (m === 'DT' ? 'DT / NC' : m));
+    add(action + ' ' + mods.join(' + '), 'mod');
+  }
   if (f.excludedMods.length) add('Without ' + f.excludedMods.join(', '), 'excludedMods');
   if (f.from) add('From ' + f.from + ' UTC', 'from');
   if (f.to) add('Through ' + f.to + ' UTC', 'to');

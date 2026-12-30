@@ -23,10 +23,11 @@ export class Downloads {
   }
   pending = $derived(this.items.filter((i) => i.status === 'Pending').length);
   private next = 0;
-  private wake?: () => void;
+  active = $derived(this.items.filter((i) => i.status === 'Saving'));
+  private wakes = new Set<() => void>();
   cancel() {
     this.stopping = true;
-    this.wake?.();
+    for (const wake of this.wakes) wake();
   }
   async start(api: Downloader, scores: Score[], destination?: Folder, ready?: () => void) {
     if (this.running) return;
@@ -88,13 +89,14 @@ export class Downloads {
       const ms = this.next - Date.now();
       this.wait = Math.ceil(ms / 1000);
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, Math.min(ms, 1000));
-        this.wake = () => {
+        const wake = () => {
           clearTimeout(timer);
+          this.wakes.delete(wake);
           resolve();
         };
+        const timer = setTimeout(wake, Math.min(ms, 1000));
+        this.wakes.add(wake);
       });
-      this.wake = undefined;
     }
     this.wait = 0;
   }
@@ -102,19 +104,22 @@ export class Downloads {
     this.error = '';
     let recovered = false;
     let pendingGame = false;
-    try {
-      for (const item of items) {
+    // A single iterator leases each item once. Native HTTP owns the shared quota.
+    const pending = items.values();
+    const worker = async () => {
+      for (const item of pending) {
         if (item.status !== 'Pending') continue;
         let retries = 0;
         while (!this.stopping) {
           await this.pause();
           if (this.stopping) return;
           item.status = 'Saving';
-          item.detail = '';
-          this.next = Date.now() + 6100;
+          item.detail = 'Downloading replay';
           try {
             if (this.folder?.game) {
-              const result = await api.install(token, item.score.id);
+              const result = await api.install(token, item.score.id, (stage) => {
+                if (item.status === 'Saving') item.detail = stage;
+              });
               recovered ||= result.recovered;
               pendingGame ||= result.pending;
               item.detail =
@@ -152,6 +157,9 @@ export class Downloads {
         }
         if (this.stopping) return;
       }
+    };
+    try {
+      await Promise.all(Array.from({ length: Math.min(3, items.length) }, worker));
     } finally {
       if (this.folder?.game && (this.finished || this.failed || this.partial))
         try {

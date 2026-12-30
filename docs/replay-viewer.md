@@ -6,7 +6,7 @@ In **Search replays**, choose **Open score link** to request a replay through th
 
 In the native viewer, choose **Search replays** in the sidebar. Filter by player, mode and game client, then choose a recording to watch. **Open replay** loads a local file. Select **Auto only** to browse installed maps or open a beatmap file. **Skins** and **Change skins** both open installed skins and the folder controls.
 
-Use **Include Auto maps** to mix recordings and installed beatmaps. Select all players and all recording sources to enable it. **More filters** includes collection, score history or exported files, result and score ranges. Use the arrow next to **Sort by** to reverse the order. Map stats describe the base difficulty. A rating beside a recording uses its mods when a verified calculation is available.
+Use **Include Auto maps** to mix recordings and installed beatmaps. Select all players and all recording sources to enable it. **More filters** includes collection, score history or exported files, [mod boxes](search.md#mod-filters) and played difficulty. Use the arrow next to **Sort by** to reverse the order. Map stats describe the base difficulty. A rating beside a recording uses its mods when a verified calculation is available.
 
 **Add to copy** saves the difficulty to a new or existing Toolbox copy. Adding the same difficulty again preserves both entries. If another window has changed the copy, reopen the picker to choose the latest version. Native playback currently requires a recording with frames, no mods and normal speed.
 
@@ -42,6 +42,10 @@ The [design review and parser assessment](replay-viewer-design/Plan.md) records 
 - In either viewer, drop one `.osr`, use **Open replay**, choose a local play under **Search replays**, or paste an official osu! score link. Only the online option needs the shared osu! connection. Availability depends on the score and server access.
 - If the matching map is missing, choose its `.osu` or `.osz` using **Locate beatmap**. This reads the exact revision without installing or extracting the set. Missing music leaves visual playback available.
 - Use **Change skins** or open **Skins** to search by name or author. Four **Simplified** options are available here too. The viewer pauses at the current position while browsing. Choose an installed skin, import an `.osk` or choose a skin folder. You can also drop a skin file or folder in the viewer and confirm **Apply skin**. The viewer remembers the last selection per mode locally. A last-mode preference restores the initial label before a new recording loads. The basic viewer keeps the selected custom skin. Linked comparisons can retain additional decoded skins until the plays are removed. Installed selections retain the opaque skin ID and client in the same IndexedDB entry as the preview files. Older caches and loose archives have no known installation. Select an installed copy again to establish its origin. See the [Skin Studio handoff](skin-studio/README.md).
+
+## Filter recordings in Toolbox
+
+Open **Search replays → More filters**. The panel opens below the search controls. Edit Stars, AR, OD, CS or HP there or combine them with words, for example `glass ar>10 stars>=5`. The same [played difficulty rules](search.md#search-played-difficulty-in-toolbox) apply when comparing recordings and choosing one in Skin Studio. Auto maps drop out while a played comparison or mod selection is active. Clear these filters to restore the previous Auto choice. A replay with no verified star rating remains searchable by name.
 
 ## Previewing installed beatmaps
 
@@ -97,6 +101,10 @@ Use `ReplayScope.order` with `Profile::search_scoped_replays`. Date search uses 
 - The same [drop prompt](../modules/replay-viewer/src/DropPrompt.svelte) handles Studio and Replay Viewer in the main window. A single dropped recording opens a confirmation naming the file and destination. **Cancel** and Escape revoke the offer. New offers replace older ones. They expire after a minute. Only the native process holds the path.
 
 ## Preview performance and library settings
+
+### Per-monitor pacing in Tauri
+
+On Windows each replay window uses the refresh rate of its current monitor while Unlimited FPS is off. Moving a window updates its target. All tiles in a grid share a single drawing schedule. The audio clock, playback speed and linked offsets stay independent of those schedules. If the rate is unavailable, the viewer follows the browser animation callbacks. Mixed refresh rates can still produce uneven callback gaps.
 
 ### Unlimited FPS in Tauri
 
@@ -211,7 +219,7 @@ Same-revision comparisons check ruleset and playfield geometry. Both use map tim
 - Input rows pair A and B by key. Colors follow the attempts on swap. For converted mania the viewer derives stage size using [lazer’s legacy converter](https://github.com/ppy/osu/blob/master/osu.Game.Rulesets.Mania/Beatmaps/ManiaBeatmapConverter.cs#L67-L103) and key modifiers. Matching the number of keys does not reproduce every generated pattern.
 - For a mirror, expand **Linked windows** above the playfield and choose **Follow viewer**, A or B for each window. A slot keeps its letter when attempts swap. A dedicated B window remains visible when the main viewer hides B and follows the main view when B is removed. Each window can change its source and skin, adjust its own hitsounds or control the shared playhead. A B-only window uses B's inputs and hitsounds. All new windows start muted.
 
-These choices combine [side-by-side replay review](https://osu.ppy.sh/community/forums/topics/2212932) with the [multi-cursor approach](https://github.com/Wieku/danser-go). Test different durations, missing health, fixed-rate differences, key counts, seek while paused, and B replacement in both hosts. Use matching real recordings separately from synthetic regression tests. Keep user data outside the repository.
+These choices combine [side-by-side replay review](https://osu.ppy.sh/community/forums/topics/2212932) with the [multi-cursor approach](https://github.com/Wieku/danser-go). Test different durations, missing health, fixed-rate differences, key counts, seek while paused, and B replacement in Toolbox. Use matching real recordings separately from synthetic regression tests. Keep user data outside the repository.
 
 ## Taiko motion and sound
 
@@ -305,7 +313,7 @@ Open **Linked windows** in Replay Viewer or Skin Studio. Pick a skin and **Pop o
 
 A linked Replay Viewer window's **Replay events** markers show the misses and breaks for its selected attempt. Select a marker or use **Prev event** and **Next event** to seek on the shared clock. A window that follows the comparison displays A's events. When space is tight the transport uses icon buttons with accessible names.
 
-One host can have up to ten simultaneous previews across both apps. The shared bridge reserves capacity and enforces the same limit on native creation. Closing a preview releases its slot. Each child receives a unique session token in its channel, native label and close request. The number is only a display label and can be reused independently in each app. Available memory and OS resources limit practical window count. The native handler rejects custom commands from children. Each origin-local BroadcastChannel exchanges a session handshake, changes to map and visual data, and clock updates. Children extrapolate the shared playback time between updates. Windows never receive decoded hit audio. A child draws gameplay and is view-only for editing. Edit in Studio. Each webview still allocates its own decoded visible skin and replay. Test close, rapid reopen, seeking, loops, device scaling, and suspend/resume on each OS.
+One host can have up to ten simultaneous previews across both apps. The shared bridge reserves capacity and enforces the same limit on native creation. Closing a preview releases its slot. Each child receives a unique session token in its channel, native label and close request. The number is only a display label and can be reused independently in each app. Available memory and OS resources limit practical window count. The native handler only lets a child control its own fullscreen state and read its current monitor’s refresh rate. Each origin-local BroadcastChannel exchanges a session handshake, changes to map and visual data, and clock updates. Children extrapolate the shared playback time between updates. Windows never receive decoded hit audio. A child draws gameplay and is view-only for editing. Edit in Studio. Each webview still allocates its own decoded visible skin and replay. Test close, rapid reopen, seeking, loops, device scaling, and suspend/resume on each OS.
 
 ## Interpreting playback estimates
 

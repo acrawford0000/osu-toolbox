@@ -5,7 +5,7 @@ Use this as a checklist against the released desktop code at `d6d40e3`. Each sec
 ## Host coverage and evidence
 
 - [Catalog](../apps/desktop/toolbox/src/catalog.ts) and [Toolbox host](../apps/desktop/toolbox/src/App.svelte) expose 14 apps. Each section ID below identifies the route `#<id>`, feature `modules/<id>/src/` and standalone host `apps/desktop/<id>/src/App.svelte`. **Mapset Verifier runs only in Toolbox.** There are 13 standalone app hosts. Standalone opens directly without Home or Back to Toolbox. Collection Manager, Replay Manager and Score Downloader also host Viewer internally for playback.
-- For each ID consult `docs/<id>.md` and `tests/<id>.spec.ts`. Use `osu-chart` for the Chart guide and spec. Score Downloader uses the [Score Explorer appendix](score-explorer.md#score-downloader), [screen](../modules/score-downloader/src/Program.svelte) and [queue](../modules/score-downloader/src/queue.svelte.ts). Additional test names below are relative to `tests/`.
+- For each ID consult `docs/<id>.md` and `tests/<id>.spec.ts`. Use `osu-chart` for the Chart guide and spec. Score Downloader uses the [Score Downloader guide](score-downloader.md), [screen](../modules/score-downloader/src/Program.svelte) and [queue](../modules/score-downloader/src/queue.svelte.ts). Additional test names below are relative to `tests/`.
 - Command names identify released behavior to compare. See [score operations](../packages/score-bridge/src/index.ts), [Chart](../packages/chart-bridge/src), [shared settings](../packages/api-bridge/src) and [host boundaries](architecture.md). A successful UI preview alone cannot prove native callbacks, durable writes or cross-window behavior.
 
 ## Shell, settings and shared state
@@ -24,7 +24,7 @@ Use this as a checklist against the released desktop code at `d6d40e3`. Each sec
 - Filter, sort and page Cards/Table, retain page size, save searches, copy a page and export filtered CSV. Open details, inspect judgments, PP, FC estimate and attempts. Exercise Progression periods, Retry pins and completion, Compare players, collection changes, tag analysis and Score map zoom, pan, arrows and selection. Keep retries distinct and untagged plays reachable.
 - In Toolbox open a local replay or explicitly Check online, then return to the same details and camera. Test replay export separately. Standalone Score Explorer has no embedded Viewer. Check `score_scan`, `score_import_file`, `score_calculator`, `score_save_csv`, `score_export_replay`, `retry-compare.spec.ts`, `score-map.spec.ts`, `patterns.spec.ts`.
 
-## osu! Chart (`chart`)
+## Player Progress (`chart`)
 
 - Try sample offline. In Manage players add names with individual modes, deduplicate by identity, change a mode, retry a failed row, toggle visibility, remove and clear. Explicit osu!track update on add starts unchecked. Ordinary retries and mode changes read history without requesting an update.
 - View the chart, switch among 13 metrics starting with SS ranks, check inverted rank, toggle legend lines, hover, touch or use arrows, zoom, pan and reset. Compare actual UTC sample times per player, preferring the earlier equidistant observation. Return from Home with the in-memory comparison intact. Check `chart_add`, `chart_retry`, `chart_update`, `chart_comparison`, `history-chart.spec.ts`, `crates/chart-engine/src/tests.rs`.

@@ -39,7 +39,7 @@ function workload(forceSynthetic) {
 }
 
 // The linked preview misses timeline and inspector costs. Enter through the
-// standalone search UI so the viewer generates Auto and renders the input lanes.
+// Toolbox search UI so the viewer generates Auto and renders the input lanes.
 async function openAuto(page, beatmap) {
   await page.addInitScript((map) => {
     const song = {
@@ -94,7 +94,7 @@ async function openAuto(page, beatmap) {
       },
     });
   }, beatmap);
-  await page.goto('http://localhost/');
+  await page.goto('http://localhost/#replay-viewer');
   await page.getByRole('button', { name: 'Search replays', exact: true }).click();
   await page.getByRole('checkbox', { name: 'Auto only' }).check();
   await page.getByRole('button', { name: /^Watch Auto Test/ }).click();
@@ -103,9 +103,10 @@ async function openAuto(page, beatmap) {
 
 export async function autoMetrics(environment, synthetic) {
   const { beatmap, targets } = workload(synthetic);
+  environment.host = 'toolbox-chromium';
   environment.fixture = createHash('sha256').update(JSON.stringify(beatmap)).digest('hex');
   environment.targets = targets;
-  console.log('Auto · ' + beatmap.objects.length + ' objects · standalone with input history');
+  console.log('Auto · ' + beatmap.objects.length + ' objects · Toolbox with input history');
   const { browser, open } = await viewerBrowser(environment);
   const csv = ['start_ms,trial,updates_per_s,p95_ms,worst_ms,gaps_over_33ms'],
     samples = {};

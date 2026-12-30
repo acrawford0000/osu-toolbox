@@ -1,3 +1,4 @@
+import type { PlayedValues } from '@osu-toolbox/score-queries';
 export interface Copy {
   id: string;
   source: string;
@@ -7,7 +8,7 @@ export interface Copy {
 }
 export interface Recording {
   key: string;
-  attempt: {
+  attempt: PlayedValues & {
     title: string;
     artist: string;
     difficulty: string;

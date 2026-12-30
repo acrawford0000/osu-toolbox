@@ -20,6 +20,7 @@ macro_rules! with_connection {
             api_bridge::performance::performance_preferences,
             api_bridge::performance::save_performance_preferences,
             api_bridge::performance::performance_sample,
+            api_bridge::performance::monitor_refresh,
             api_bridge::username::default_username,
             api_bridge::username::save_default_username,
             api_bridge::osu_api_status,

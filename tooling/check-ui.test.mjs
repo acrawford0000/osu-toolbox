@@ -37,7 +37,7 @@ function rejectAll(t, cases) {
 
 test('accepts public UI imports, domain components, semantic markup and bindings', (t) => {
   const result = check(t, {
-    'apps/desktop/new-tool/src/main.ts': `
+    'apps/desktop/toolbox/src/main.ts': `
       import '@osu-toolbox/ui/styles.css';
       import { applyTheme } from '@osu-toolbox/ui';
       // import 'bits-ui';
@@ -79,7 +79,7 @@ test('rejects raw controls and lookalikes, even inside snippets and nested block
   const cases = {};
   for (const tag of ['button', 'input', 'table', 'select', 'textarea', 'dialog', 'svg']) {
     const markup = tag === 'input' ? '<input />' : `<${tag}></${tag}>`;
-    cases[`apps/desktop/next/src/${tag}.svelte`] = [
+    cases[`apps/desktop/toolbox/src/${tag}.svelte`] = [
       `{#snippet view()}\n{#if shown}\n${markup}\n{/if}\n{/snippet}`,
       '3: Use @osu-toolbox/ui',
     ];
@@ -118,7 +118,7 @@ test('rejects local styling, directives, component overrides and second shadcn c
     'modules/new/markup.ts': ["node.setAttribute('role', 'button')", '1: Use @osu-toolbox/ui'],
     'modules/new/custom.css': ['', ' Keep styles'],
     'packages/data/overrides.scss': ['', ' Keep styles'],
-    'apps/desktop/future/components.json': ['{}', ' Keep styles'],
+    'apps/desktop/toolbox/components.json': ['{}', ' Keep styles'],
     'components.json': ['{}', ' Keep styles'],
   });
 });

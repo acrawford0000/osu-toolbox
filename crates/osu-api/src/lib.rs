@@ -10,7 +10,8 @@ mod vault;
 
 pub use http::matches;
 pub use http::{
-    Beatmap, Medal, PlayerMedals, PublicScore, ScoreCategory, ScorePage, ScoreResponse, UserProfile,
+    Beatmap, LeaderboardEntry, Medal, PlayerMedals, PublicScore, ScoreCategory, ScorePage,
+    ScoreResponse, UserProfile,
 };
 use http::{Budget, Token};
 use serde::Serialize;

@@ -27,14 +27,9 @@ export function benchmarkBinary(bytes) {
 
 // Own just the process started here. Never discover a port in an existing profile.
 export async function linkedWebViews(environment, run, options) {
-  const { software = false, standalone = false } = options ?? {};
+  const { software = false } = options ?? {};
   const pin = options?.path != null || options?.sha256 != null ? options : undefined;
-  const exe = resolve(
-    pin?.path ??
-      (standalone
-        ? 'target/release/osu-toolbox-replay-viewer.exe'
-        : 'target/release/osu-toolbox.exe'),
-  );
+  const exe = resolve(pin?.path ?? 'target/release/osu-toolbox.exe');
   if (process.platform !== 'win32' || !existsSync(exe))
     throw Error('WebView2 requires Windows and the selected release executable.');
   const executableSha256 = benchmarkBinary(readFileSync(exe));

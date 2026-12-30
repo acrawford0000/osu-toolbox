@@ -5,6 +5,9 @@
     Badge,
     Button,
     ComparisonPanel,
+    ComparisonFields,
+    FilterPanel,
+    ToggleFilter,
     Icon,
     LabelValue,
     Layout,
@@ -20,6 +23,13 @@
     Modal,
     StateView,
   } from '@osu-toolbox/ui';
+  import {
+    numericInput,
+    recordingFields,
+    modSelection,
+    modOptions,
+    modPatch,
+  } from '@osu-toolbox/score-queries';
   import GlobalSettings from '@osu-toolbox/api-bridge/global';
   import type { Manager, Recording, Inventory, RecordingLists, ListEdit } from './desktop';
   import {
@@ -220,7 +230,9 @@
   const active = $derived(rows.find((row) => row.key === selected));
   const pageKey = $derived(JSON.stringify([filters, section.value, currentPage, size]));
   const filtered = $derived(
-    Object.entries(filters).some(([field, value]) => field !== 'order' && !!value),
+    Object.entries(filters).some(
+      ([field, value]) => field !== 'order' && field !== 'modMatch' && !!value,
+    ),
   );
   const unavailableFavorites = $derived(
     Math.max(0, (inventory?.favoriteCount ?? 0) - library.filter((row) => row.favorite).length),
@@ -706,35 +718,58 @@
 {/snippet}
 
 {#snippet summary()}
-  <Layout kind="between">
-    <Layout kind="row">
-      <Button size="sm" variant="secondary" aria-expanded={more} onclick={() => (more = !more)}>
-        <Icon name="SlidersHorizontal" /> Filters{filters.client || filters.mode ? ' •' : ''}
-      </Button>
-      {#if more}
+  <FilterPanel
+    bind:open={more}
+    size="sm"
+    variant="secondary"
+    active={!!(filters.client || filters.mode || filters.mod)}
+  >
+    {#snippet toolbar(toggle)}
+      <Layout kind="between">
+        <Layout kind="row">
+          {@render toggle()}
+          <Button size="sm" variant="ghost" onclick={reset}>Reset filters</Button>
+        </Layout>
+        <Layout kind="row">
+          <LabelValue size="small" tone="muted">
+            {matches.length.toLocaleString()}
+            {matches.length === 1 ? 'recording' : 'recordings'}{inventory?.partial ? ' so far' : ''} ·
+            UTC
+          </LabelValue>
+          {#if !inspecting}{@render scanStatus()}{/if}
+        </Layout>
+      </Layout>
+    {/snippet}
+    {#snippet children()}
+      <Layout kind="filter-grid">
         <Select
-          compact
           label="Client"
           options={clients}
           bind:value={() => filters.client, (client) => change({ client })}
         />
         <Select
-          compact
           label="Mode"
           options={allModes}
           bind:value={() => filters.mode, (mode) => change({ mode })}
         />
-      {/if}
-      <Button size="sm" variant="ghost" onclick={reset}>Reset filters</Button>
-    </Layout>
-    <Layout kind="row">
-      <LabelValue size="small" tone="muted">
-        {matches.length.toLocaleString()}
-        {matches.length === 1 ? 'recording' : 'recordings'}{inventory?.partial ? ' so far' : ''} · UTC
-      </LabelValue>
-      {#if !inspecting}{@render scanStatus()}{/if}
-    </Layout>
-  </Layout>
+      </Layout>
+      <Note>
+        Search by played difficulty, including mods. Try ar&gt;10 or stars&gt;5. Unknown values are
+        skipped.
+      </Note>
+      <ToggleFilter
+        {...modOptions()}
+        bind:selection={
+          () => modSelection(filters.mod, filters.modMatch), (value) => change(modPatch(value))
+        }
+      />
+      <ComparisonFields
+        fields={recordingFields}
+        model={numericInput}
+        bind:query={() => filters.query, (query) => change({ query })}
+      />
+    {/snippet}
+  </FilterPanel>
   {#if inventory?.partial && inventory.unavailable}
     <Note>Some recording or beatmap files could not be verified.</Note>
   {/if}
@@ -858,9 +893,9 @@
           <StateView kind="error" title="Could not load recordings" description={error} />
         {:else if filtered}
           <StateView title="No matching recordings">
-            {#snippet action()}<Button variant="outline" onclick={reset}>
-                Reset filters
-              </Button>{/snippet}
+            {#snippet action()}{#if !more}<Button variant="outline" onclick={reset}>
+                  Reset filters
+                </Button>{/if}{/snippet}
           </StateView>
         {:else if section.value !== 'all'}
           <StateView

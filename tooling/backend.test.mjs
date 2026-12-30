@@ -19,6 +19,11 @@ function pkg(name, layer, dependencies = []) {
   };
 }
 
+test('a reusable crate cannot take a desktop name excluded from Cargo tests', () => {
+  const result = inspect([pkg('osu-toolbox-search', 'portable')]);
+  assert.match(result.errors.join(' '), /excluded from CI/);
+});
+
 test('all portable providers are discovered and a host may use an adapter', () => {
   const packages = [
     pkg('maps', 'portable'),

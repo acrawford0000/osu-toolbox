@@ -88,7 +88,10 @@ export class FolderEditor {
         ? await this.desktop.addDetected(choice.id)
         : await this.desktop.add(choice);
       if (!added && !detected) return;
-      if (added) playback.invalidate();
+      if (added) {
+        playback.invalidate();
+        window.dispatchEvent(new Event('toolbox-check-scores'));
+      }
       await this.refreshSources();
       this.message = added
         ? 'Installation saved for all Toolbox apps.'

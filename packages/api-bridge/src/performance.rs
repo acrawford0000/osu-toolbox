@@ -10,6 +10,28 @@ use std::{
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use tauri::{AppHandle, Manager};
 
+/// Current monitor's configured presentation frequency. Unknown rates leave
+/// the caller on the webview's native cadence. No device identifiers leave Rust.
+#[tauri::command]
+pub async fn monitor_refresh(window: tauri::Window) -> Option<f64> {
+    #[cfg(windows)]
+    {
+        let position = window.current_monitor().ok()??.work_area().position;
+        tauri::async_runtime::spawn_blocking(move || display::refresh(position.x, position.y))
+            .await
+            .ok()
+            .flatten()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        None
+    }
+}
+
+#[cfg(windows)]
+mod display;
+
 const FILE: &str = "performance-v1.json";
 const ERROR: &str = "Could not access performance settings.";
 type Reply<T> = Result<T, &'static str>;

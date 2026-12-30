@@ -2,10 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import type { Query, Summary, Finding, Kind, Copy } from '../modules/beatmap-auditor/src/desktop';
 
-const hosts = {
-  toolbox: process.env.AUDIT_TOOLBOX_PORT ?? '4420',
-  standalone: process.env.AUDIT_APP_PORT ?? '4431',
-};
+const port = process.env.AUDIT_TOOLBOX_PORT ?? '4420';
 const click = (p: Page, name: string) => p.getByRole('button', { name, exact: true }).click();
 const observed = new Date(2026, 11, 25, 14, 12).getTime();
 function fixtureRows(): Finding[] {
@@ -61,7 +58,7 @@ function fixtureRows(): Finding[] {
     };
   });
 }
-async function fixture(page: Page, host: keyof typeof hosts) {
+async function fixture(page: Page) {
   const state = {
     report: null as Summary | null,
     calls: [] as string[],
@@ -148,8 +145,8 @@ async function fixture(page: Page, host: keyof typeof hosts) {
       },
     });
   });
-  await page.goto('http://127.0.0.1:' + hosts[host] + '/');
-  if (host === 'toolbox') await page.getByRole('link', { name: 'Open Beatmap Auditor' }).click();
+  await page.goto('http://127.0.0.1:' + port + '/');
+  await page.getByRole('link', { name: 'Open Beatmap Auditor' }).click();
   await expect(page.getByText('Check indexed files', { exact: true })).toBeVisible();
   return state;
 }
@@ -161,52 +158,50 @@ async function shot(page: Page, name: string) {
   ).toBeTruthy();
   if (folder) await page.screenshot({ path: join(folder, name + '.png'), animations: 'disabled' });
 }
-for (const host of ['toolbox', 'standalone'] as const) {
-  test(
-    host + ' • load an empty index and recover an unchecked audio reference',
-    async ({ page }) => {
-      const state = await fixture(page, host);
-      state.token = '';
-      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-      await expect(page.getByText('Refresh the library first')).toBeVisible();
-      expect(state.calls).not.toContain('auditor_check');
-      expect(state.calls).not.toContain('beatmap_refresh');
-      await click(page, 'Refresh library');
-      await page.getByRole('dialog').getByRole('button', { name: 'Refresh library' }).click();
-      await expect(page.getByText('Check indexed files', { exact: true })).toBeVisible();
-      const map = state.rows[0]!;
-      state.rows = [
+test('load an empty index and recover an unchecked audio reference', async ({ page }) => {
+  const state = await fixture(page);
+  state.token = '';
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByText('Refresh the library first')).toBeVisible();
+  expect(state.calls).not.toContain('auditor_check');
+  expect(state.calls).not.toContain('beatmap_refresh');
+  await click(page, 'Refresh library');
+  await page.getByRole('dialog').getByRole('button', { name: 'Refresh library' }).click();
+  await expect(page.getByText('Check indexed files', { exact: true })).toBeVisible();
+  const map = state.rows[0]!;
+  state.rows = [
+    {
+      ...map,
+      id: 'audio-unchecked-0',
+      kind: 'unchecked',
+      asset: 'Unresolved audio',
+      copyTotal: 1,
+      copies: [
         {
-          ...map,
-          id: 'audio-unchecked-0',
-          kind: 'unchecked',
-          asset: 'Unresolved audio',
-          copyTotal: 1,
-          copies: [
-            {
-              ...map.copies[0]!,
-              status: 'unchecked',
-              affected: 'Glass Harbor · Expert · ' + map.revision,
-              reason: 'The indexed audio reference could not be resolved or accessed safely.',
-            },
-          ],
+          ...map.copies[0]!,
+          status: 'unchecked',
+          affected: 'Glass Harbor · Expert · ' + map.revision,
+          reason: 'The indexed audio reference could not be resolved or accessed safely.',
         },
-      ];
-      await click(page, 'Check files');
-      await page
-        .getByRole('button', { name: /Inspect Glass Harbor .*Unresolved audio.*Unchecked/ })
-        .click();
-      await expect(page.getByText(/could not be resolved or accessed safely/)).toBeVisible();
-      await click(page, 'Retry unchecked');
-      await expect(page.getByText('No issues found in checked files')).toBeVisible();
+      ],
     },
-  );
+  ];
+  await click(page, 'Check files');
+  await page
+    .getByRole('button', { name: /Inspect Glass Harbor .*Unresolved audio.*Unchecked/ })
+    .click();
+  await expect(page.getByText(/could not be resolved or accessed safely/)).toBeVisible();
+  await click(page, 'Retry unchecked');
+  await expect(page.getByText('No issues found in checked files')).toBeVisible();
+});
+for (const [source, asset] of [
+  ['stable 1', 'harbor.ogg'],
+  ['lazer 1', 'Store object ab1234567890…'],
+] as const) {
   test(
-    host + ' • load grouped audio, inspect every difficulty and recheck the asset',
+    source + ' • load grouped audio, inspect every difficulty and recheck the asset',
     async ({ page }) => {
-      const state = await fixture(page, host);
-      const source = host === 'toolbox' ? 'stable 1' : 'lazer 1';
-      const asset = host === 'toolbox' ? 'harbor.ogg' : 'Store object ab1234567890…';
+      const state = await fixture(page);
       const copies: Copy[] = Array.from({ length: 17 }, (_, i) => ({
         id: String(i + 21),
         source,
@@ -234,16 +229,16 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await trigger.press('Enter');
       await expect(page.getByText(/Glass Harbor · Level 1 ·/)).toBeVisible();
       await expect(page.getByRole('button', { name: 'Recheck audio' })).toHaveCount(1);
-      await shot(page, host + '-audio-list');
+      await shot(page, source + '-audio-list');
       await click(page, 'Next page');
       await expect(page.getByText(/Glass Harbor · Level 17 ·/)).toBeVisible();
       await click(page, 'Cards');
       await expect(page.getByText(/Glass Harbor · Level 17 ·/)).toBeVisible();
-      await shot(page, host + '-audio-cards');
+      await shot(page, source + '-audio-cards');
       await page.setViewportSize({ width: 540, height: 820 });
       await trigger.click();
       await expect(page.getByRole('dialog')).toBeVisible();
-      await shot(page, host + '-audio-dialog');
+      await shot(page, source + '-audio-dialog');
       await click(page, 'Recheck audio');
       await expect(page.getByRole('dialog')).toHaveCount(0);
       await expect(page.getByText('No matching findings')).toBeVisible();
@@ -252,83 +247,76 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await expect(page.getByLabel('Finding', { exact: true })).toHaveValue('audio');
     },
   );
-  test(
-    host + ' • expandable findings, card view, keyboard, persistence and return',
-    async ({ page }) => {
-      const state = await fixture(page, host);
-      expect(state.calls).not.toContain('auditor_check');
-      const back = page.getByRole('link', { name: 'Back to Toolbox' });
-      await expect(back).toHaveCount(host === 'toolbox' ? 1 : 0);
-      const list = page.getByRole('button', { name: 'List', exact: true });
-      const cards = page.getByRole('button', { name: 'Cards', exact: true });
-      await expect(list).toHaveAttribute('aria-pressed', 'true');
-      await click(page, 'Check files');
-      const glass = page.getByRole('button', { name: /^Inspect Glass Harbor ·/ });
-      await glass.press('Enter');
-      await expect(page.getByText('The indexed revision was readable here.')).toBeVisible();
-      await shot(page, host + '-list');
-      await cards.click();
-      await expect(glass).toHaveAttribute('aria-pressed', 'true');
-      await expect(page.getByText('File evidence')).toBeVisible();
-      await shot(page, host + '-cards');
-      await list.click();
-      await expect(glass).toHaveAttribute('aria-expanded', 'true');
-      await glass.press('Escape');
-      await expect(glass).toHaveAttribute('aria-expanded', 'false');
-      await page.keyboard.press('/');
-      const input = page.getByRole('searchbox', { name: 'Search beatmaps' });
-      await expect(input).toBeFocused();
-      await input.fill('Harbor');
-      await page.getByLabel('Finding', { exact: true }).selectOption('missing');
-      await page.getByLabel('Source', { exact: true }).selectOption('stable 1');
-      const other = page.getByRole('button', { name: /^Inspect Glass Harbor 7 / });
-      await other.click();
-      await cards.click();
-      await expect(other).toHaveAttribute('aria-pressed', 'true');
-      await expect(input).toHaveValue('Harbor');
-      if (host === 'toolbox') {
-        await back.click();
-        await page.getByRole('link', { name: 'Open Beatmap Auditor' }).click();
-        await expect(other).toHaveAttribute('aria-pressed', 'true');
-        await expect(other).toBeFocused();
-      }
-      await click(page, 'Global Settings');
-      await expect(
-        page.getByRole('heading', { name: 'Global Settings', exact: true }),
-      ).toBeVisible();
-      await page.goBack();
-      await expect(other).toBeFocused();
-      await list.click();
-      await expect(other).toHaveAttribute('aria-expanded', 'true');
-      await click(page, 'Clear filters');
-      await page.getByRole('button', { name: '2', exact: true }).click();
-      await other.click();
-      await cards.click();
-      await expect(other).toBeInViewport();
-      await expect(other).toHaveAttribute('aria-pressed', 'true');
-      expect(state.calls.filter((c) => c === 'auditor_check')).toHaveLength(1);
-      await page.reload();
-      await expect(cards).toHaveAttribute('aria-pressed', 'true');
-      await list.click();
-      await page.reload();
-      await expect(list).toHaveAttribute('aria-pressed', 'true');
-      await page.setViewportSize({ width: 540, height: 820 });
-      await glass.click();
-      await shot(page, host + '-compact-list');
-      await page.evaluate(() => window.scrollTo(0, 0));
-      await shot(page, host + '-compact-header');
-      await cards.click();
-      await glass.click();
-      await expect(page.getByRole('dialog')).toBeVisible();
-      await shot(page, host + '-compact-cards');
-      await page.keyboard.press('Escape');
-      await expect(glass).toBeFocused();
-      expect(state.calls).not.toContain('score_scan');
-    },
-  );
 }
+test('expandable findings, card view, keyboard, persistence and return', async ({ page }) => {
+  const state = await fixture(page);
+  expect(state.calls).not.toContain('auditor_check');
+  const back = page.getByRole('link', { name: 'Back to Toolbox' });
+  await expect(back).toHaveCount(1);
+  const list = page.getByRole('button', { name: 'List', exact: true });
+  const cards = page.getByRole('button', { name: 'Cards', exact: true });
+  await expect(list).toHaveAttribute('aria-pressed', 'true');
+  await click(page, 'Check files');
+  const glass = page.getByRole('button', { name: /^Inspect Glass Harbor ·/ });
+  await glass.press('Enter');
+  await expect(page.getByText('The indexed revision was readable here.')).toBeVisible();
+  await shot(page, 'toolbox-list');
+  await cards.click();
+  await expect(glass).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('File evidence')).toBeVisible();
+  await shot(page, 'toolbox-cards');
+  await list.click();
+  await expect(glass).toHaveAttribute('aria-expanded', 'true');
+  await glass.press('Escape');
+  await expect(glass).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('/');
+  const input = page.getByRole('searchbox', { name: 'Search beatmaps' });
+  await expect(input).toBeFocused();
+  await input.fill('Harbor');
+  await page.getByLabel('Finding', { exact: true }).selectOption('missing');
+  await page.getByLabel('Source', { exact: true }).selectOption('stable 1');
+  const other = page.getByRole('button', { name: /^Inspect Glass Harbor 7 / });
+  await other.click();
+  await cards.click();
+  await expect(other).toHaveAttribute('aria-pressed', 'true');
+  await expect(input).toHaveValue('Harbor');
+  await back.click();
+  await page.getByRole('link', { name: 'Open Beatmap Auditor' }).click();
+  await expect(other).toHaveAttribute('aria-pressed', 'true');
+  await expect(other).toBeFocused();
+  await click(page, 'Global Settings');
+  await expect(page.getByRole('heading', { name: 'Global Settings', exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(other).toBeFocused();
+  await list.click();
+  await expect(other).toHaveAttribute('aria-expanded', 'true');
+  await click(page, 'Clear filters');
+  await page.getByRole('button', { name: '2', exact: true }).click();
+  await other.click();
+  await cards.click();
+  await expect(other).toBeInViewport();
+  await expect(other).toHaveAttribute('aria-pressed', 'true');
+  expect(state.calls.filter((c) => c === 'auditor_check')).toHaveLength(1);
+  await page.reload();
+  await expect(cards).toHaveAttribute('aria-pressed', 'true');
+  await list.click();
+  await page.reload();
+  await expect(list).toHaveAttribute('aria-pressed', 'true');
+  await page.setViewportSize({ width: 540, height: 820 });
+  await glass.click();
+  await shot(page, 'toolbox-compact-list');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await shot(page, 'toolbox-compact-header');
+  await cards.click();
+  await glass.click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await shot(page, 'toolbox-compact-cards');
+  await page.keyboard.press('Escape');
+  await expect(glass).toBeFocused();
+  expect(state.calls).not.toContain('score_scan');
+});
 test('cancel, retry, recheck, publication and grant changes', async ({ page }) => {
-  const state = await fixture(page, 'standalone');
+  const state = await fixture(page);
   await click(page, 'Check files');
   await expect(page.getByText('Partial check')).toBeVisible();
   state.hold = true;
@@ -361,7 +349,7 @@ test('cancel, retry, recheck, publication and grant changes', async ({ page }) =
 test('compact resolution closes evidence, search limits recover, failed scope expires', async ({
   page,
 }) => {
-  const state = await fixture(page, 'standalone');
+  const state = await fixture(page);
   await page.setViewportSize({ width: 800, height: 800 });
   await click(page, 'Check files');
   const input = page.getByRole('searchbox', { name: 'Search beatmaps' });
@@ -392,7 +380,7 @@ test('compact resolution closes evidence, search limits recover, failed scope ex
 });
 
 test('invalid or blocked view storage keeps an operable session', async ({ page }) => {
-  await fixture(page, 'standalone');
+  await fixture(page);
   await page.evaluate(() => localStorage.setItem('beatmap-auditor.view.v1', 'unknown'));
   await page.reload();
   await expect(page.getByRole('button', { name: 'List', exact: true })).toHaveAttribute(

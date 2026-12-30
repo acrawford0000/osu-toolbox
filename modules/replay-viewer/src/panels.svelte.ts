@@ -33,13 +33,13 @@ export function inputRows(p: Player) {
   if (!p.replay || !p.map) return [];
   if (p.layout !== 'compare') {
     return p.showInputHistory
-      ? lanes(p.replay, p.map, p.time, p.inputs.order, 'A', p.colors[0], false)
+      ? lanes(p.replay, p.map, p.time, p.inputs.order, 'A', p.colors[0], false, p.inputs.taiko)
       : [];
   }
   const b = p.visibleSecond,
     separate = !!b && b.mode !== p.replay.mode;
   return [
-    ...lanes(p.replay, p.map, p.time, p.inputs.order, 'A', p.colors[0], separate),
+    ...lanes(p.replay, p.map, p.time, p.inputs.order, 'A', p.colors[0], separate, p.inputs.taiko),
     ...(b
       ? lanes(
           b,
@@ -49,6 +49,7 @@ export function inputRows(p: Player) {
           p.secondId,
           p.colors[1],
           separate,
+          p.inputs.taiko,
         )
       : []),
   ];

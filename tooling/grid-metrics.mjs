@@ -435,9 +435,9 @@ async function playback({
   };
 }
 
-export async function viewerBrowser(environment, toolbox = false) {
+export async function viewerBrowser(environment) {
   const built = await build({
-    root: resolve(toolbox ? 'apps/desktop/toolbox' : 'apps/desktop/replay-viewer'),
+    root: resolve('apps/desktop/toolbox'),
     logLevel: 'error',
     build: { write: false },
   });
@@ -480,7 +480,7 @@ export async function gridMetrics(
   unlimited = false,
 ) {
   environment.frameMode = unlimited ? 'unlimited' : 'refresh';
-  environment.host = webview2 ? 'toolbox-linked-webview2' : 'standalone-chromium';
+  environment.host = webview2 ? 'toolbox-linked-webview2' : 'toolbox-chromium';
   const { plays, targets } = reference ?? workload(forceSynthetic);
   environment.fixture = createHash('sha256').update(JSON.stringify(plays)).digest('hex');
   environment.targets = targets;

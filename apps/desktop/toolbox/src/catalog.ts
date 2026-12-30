@@ -16,15 +16,15 @@ export const apps: (HomeApp & { summary: string; carouselOrder: number })[] = [
   },
   {
     summary: 'Compare player stats across four game modes.',
-    title: 'osu! Chart',
+    title: 'Player Progress',
     icon: 'ChartLine',
     illustration: 'chart',
     description:
-      'Compare players over time using saved stats from osu!track across all four game modes.',
+      'Chart player stats over time with saved osu!track history across all four game modes.',
     href: '#chart',
     id: 'chart',
     carouselOrder: 110,
-    caption: 'Compare player progress',
+    caption: 'Compare players over time',
     group: 'Track progress',
   },
   {

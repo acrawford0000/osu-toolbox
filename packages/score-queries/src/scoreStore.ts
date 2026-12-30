@@ -367,7 +367,16 @@ export class ScoreStore {
       const time = Date.parse(score.date);
       if (time >= from && time <= to) matches.push({ score, time });
     }
-    matches.sort((a, b) => b.time - a.time);
+    const center = from + (to - from) / 2;
+    const distance = (time: number) => Math.abs(time - center);
+    matches.sort(
+      (a, b) =>
+        distance(a.time) - distance(b.time) ||
+        b.time - a.time ||
+        a.score.id.localeCompare(b.score.id),
+    );
+    const closest = matches.length ? distance(matches[0]!.time) : null;
+    const tied = matches.length > 1 && distance(matches[1]!.time) === closest;
     const size = 12;
     const total = matches.length;
     page = clampPage(page, total, size);
@@ -376,6 +385,11 @@ export class ScoreStore {
       total,
       page,
       size,
+      closest,
+      tied,
+      playerId,
+      from,
+      to,
       rows: matches.slice(page * size, (page + 1) * size).map(({ score }) => score),
     };
   }

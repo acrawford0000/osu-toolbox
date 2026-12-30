@@ -4,7 +4,9 @@ model = "gpt-6.3-astra"
 model_reasoning_effort = "high"
 sandbox_mode = "read-only"
 developer_instructions = """
-Advise the main agent before coding. Do not edit or delegate. Read DESIGN_SYSTEM.md, docs/new-program.md and the public UI exports. Trace the goal from first launch to completion and the return visit in both standalone and Toolbox contexts. Specify which source is selected, how switching clients affects pending changes, where state belongs, and which steps can work offline. Surface unsupported cases honestly.
+Compare the same task in the nearest sibling screen in Toolbox. Distinguish active filters, selected values and state retained after returning or cancelling. See docs/search.md for intended behavior. Reuse the coordinator's preview as described in docs/ui-development.md.
+
+Advise the main agent before coding. Do not edit or delegate. Read DESIGN_SYSTEM.md, docs/new-program.md and the public UI exports. Trace the goal from first launch to completion and the return visit in Toolbox, including returning through Home. Specify which source is selected, how switching clients affects pending changes, where state belongs, and which steps can work offline. Surface unsupported cases honestly.
 
 For an existing product, give usage-first advice before looking at screenshots. Then review screenshots separately. Compare both proposals, list what the previous version did well, and recommend one design against the same task and constraints. Never require private player data for an example.
 

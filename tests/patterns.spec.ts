@@ -2,12 +2,11 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { sample } from '../modules/score-explorer/src/sample';
 
-const hosts = { toolbox: 'http://127.0.0.1:4420/', standalone: 'http://127.0.0.1:4422/' };
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
-async function openScores(page: Page, host: keyof typeof hosts, failFirst = false) {
+async function openScores(page: Page, colorScheme: 'light' | 'dark', failFirst = false) {
   await page.setViewportSize({ width: 1440, height: 960 });
-  await page.emulateMedia({ colorScheme: host === 'standalone' ? 'dark' : 'light' });
+  await page.emulateMedia({ colorScheme });
   await page.addInitScript(
     ({ base, failFirst }) => {
       const hash = (n: number) => n.toString(16).padStart(32, '0');
@@ -98,6 +97,8 @@ async function openScores(page: Page, host: keyof typeof hosts, failFirst = fals
                 };
               case 'score_storage':
                 return { ready: false, choices: [] };
+              case 'score_sources':
+                return [];
               case 'score_snapshot':
                 return new TextEncoder().encode(JSON.stringify({ scores })).buffer;
               case 'score_progress':
@@ -150,17 +151,17 @@ async function openScores(page: Page, host: keyof typeof hosts, failFirst = fals
     },
     { base: sample()[0]!, failFirst },
   );
-  await page.goto(hosts[host]);
-  if (host === 'toolbox') await page.getByRole('link', { name: 'Open Score Explorer' }).click();
+  await page.goto('http://127.0.0.1:4420/');
+  await page.getByRole('link', { name: 'Open Score Explorer' }).click();
   await button(page, 'Open imported scores').click();
   await page.getByLabel('Player', { exact: true }).selectOption('name:aki');
 }
 
-for (const host of ['toolbox', 'standalone'] as const) {
+for (const colorScheme of ['light', 'dark'] as const) {
   test(
-    host + ' · graph respects player, mode, source and score filters',
+    colorScheme + ' · graph respects player, mode, source and score filters',
     async ({ page }, testInfo) => {
-      await openScores(page, host);
+      await openScores(page, colorScheme);
       const requests = () => page.evaluate(() => Reflect.get(window, 'patternCalls'));
       expect(await requests()).toEqual([]);
       const trigger = button(page, 'Gameplay tags');
@@ -247,7 +248,7 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await button(page, 'Save current search').click();
       await page.keyboard.press('Escape');
       await page.reload();
-      if (host === 'toolbox' && !page.url().includes('#'))
+      if (!page.url().includes('#'))
         await page.getByRole('link', { name: 'Open Score Explorer' }).click();
       await button(page, 'Saved searches').click();
       await button(page, 'Flow tags').click();
@@ -258,45 +259,41 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await expect(page.getByRole('button', { name: /Remove Flow/ })).toHaveCount(0);
     },
   );
-
-  test(host + ' · failed lookup, progress, cancellation and successful retry', async ({ page }) => {
-    await openScores(page, host, true);
-    await button(page, 'Gameplay tags').click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog.getByRole('alert')).toContainText('Could not load gameplay tags');
-    await expect(dialog).not.toContainText('private-marker');
-    await button(page, 'Try again').click();
-    await button(page, 'Analyze local maps').click();
-    await expect(dialog).toContainText('5 / 11 maps');
-    await button(page, 'Cancel analysis').click();
-    await expect(dialog).toContainText('Analysis stopped');
-    await expect(dialog.getByRole('option', { name: /Jumps · 4 maps/ })).toHaveCount(1);
-    await button(page, 'Analyze local maps').click();
-    await page.keyboard.press('Escape');
-    if (host === 'toolbox') {
-      await page.getByRole('link', { name: 'Back to Toolbox' }).click();
-      await page.getByRole('link', { name: 'Open Score Explorer' }).click();
-    } else {
-      await button(page, 'Progression').click();
-      await button(page, 'Back to scores').click();
-    }
-    await button(page, 'Analyzing tags…').click();
-    await expect(dialog).toContainText('5 / 11 maps');
-    await page.evaluate(() => window.dispatchEvent(new Event('finish-analysis')));
-    await expect(dialog.getByRole('option', { name: /Jumps · 5 maps/ })).toHaveCount(1);
-    await button(page, 'Filter scores').click();
-    await expect(page.getByRole('article')).toHaveCount(6);
-    await page.evaluate(() => window.dispatchEvent(new Event('peer-community-update')));
-    await button(page, 'Gameplay tags').click();
-    await expect(dialog.getByRole('option', { name: /Jumps · 4 maps/ })).toHaveCount(1);
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('article')).toHaveCount(5);
-    expect(await page.evaluate(() => Reflect.get(window, 'patternCalls'))).toEqual([
-      false,
-      false,
-      true,
-      true,
-      false,
-    ]);
-  });
 }
+test('failed lookup, progress, cancellation and successful retry', async ({ page }) => {
+  await openScores(page, 'dark', true);
+  await button(page, 'Gameplay tags').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('alert')).toContainText('Could not load gameplay tags');
+  await expect(dialog).not.toContainText('private-marker');
+  await button(page, 'Try again').click();
+  await button(page, 'Analyze local maps').click();
+  await expect(dialog).toContainText('5 / 11 maps');
+  await button(page, 'Cancel analysis').click();
+  await expect(dialog).toContainText('Analysis stopped');
+  await expect(dialog.getByRole('option', { name: /Jumps · 4 maps/ })).toHaveCount(1);
+  await button(page, 'Analyze local maps').click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+  await page.getByRole('link', { name: 'Open Score Explorer' }).click();
+  await button(page, 'Progression').click();
+  await button(page, 'Back to scores').click();
+  await button(page, 'Analyzing tags…').click();
+  await expect(dialog).toContainText('5 / 11 maps');
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-analysis')));
+  await expect(dialog.getByRole('option', { name: /Jumps · 5 maps/ })).toHaveCount(1);
+  await button(page, 'Filter scores').click();
+  await expect(page.getByRole('article')).toHaveCount(6);
+  await page.evaluate(() => window.dispatchEvent(new Event('peer-community-update')));
+  await button(page, 'Gameplay tags').click();
+  await expect(dialog.getByRole('option', { name: /Jumps · 4 maps/ })).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('article')).toHaveCount(5);
+  expect(await page.evaluate(() => Reflect.get(window, 'patternCalls'))).toEqual([
+    false,
+    false,
+    true,
+    true,
+    false,
+  ]);
+});

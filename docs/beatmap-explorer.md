@@ -82,7 +82,7 @@ In a second three-visit series after compilation finished, the classified atlas 
 
 The muted WebView2 also played a real song from the inspector, continued after returning to Toolbox and stopped using the shared player.
 
-To repeat the Rust measurements, prepare a disposable directory containing a `scratch-atlas` marker and a `folders` subdirectory with a copy of the folder registry. Run `cargo run --release --locked -p score-engine --example beatmap_atlas -- <scratch-directory> refresh`. Omit `refresh` to time only reads. Never target a live app profile. The [browser tests](../tests/beatmap-explorer.spec.ts) cover both hosts using synthetic fixtures to avoid publishing private data.
+To repeat the Rust measurements, prepare a disposable directory containing a `scratch-atlas` marker and a `folders` subdirectory with a copy of the folder registry. Run `cargo run --release --locked -p score-engine --example beatmap_atlas -- <scratch-directory> refresh`. Omit `refresh` to time only reads. Never target a live app profile. The [browser tests](../tests/beatmap-explorer.spec.ts) cover the Toolbox route using synthetic fixtures to avoid publishing private data.
 
 ## Isolated renderer measurements
 

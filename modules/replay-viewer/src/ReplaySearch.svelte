@@ -4,6 +4,9 @@
     BeatmapStats,
     type BeatmapDetails,
     Button,
+    ComparisonFields,
+    ToggleFilter,
+    FilterPanel,
     CopyAction,
     copyPin,
     Checkbox,
@@ -22,6 +25,9 @@
     formatMetric,
     hitCounts,
     playedDifficulty,
+    numericInput,
+    modOptions,
+    recordingFields,
   } from '@osu-toolbox/score-queries';
   import type { Viewer, SearchPage, Attempt, MapChoice } from './model';
   import { message, type Player } from './player.svelte';
@@ -55,7 +61,9 @@
   const across = $derived(compare && !quick && root.scope === 'song');
   const broaden = $derived(compare && !quick && root.scope === 'set');
   const exact = $derived(compare && !across && !broaden);
-  const recordingsOnly = $derived(!!(filters.player || filters.origin));
+  const comparingStats = $derived(filters.parsed.comparisons.length > 0);
+  const playedOnly = $derived(comparingStats || filters.mods.values.length > 0);
+  const recordingsOnly = $derived(!!(filters.player || filters.origin || playedOnly));
   const auto = $derived(
     detail || quick || recordingsOnly ? 'off' : (filters.auto ?? (compare ? 'include' : 'off')),
   );
@@ -234,7 +242,10 @@
     }
     timer = setTimeout(
       () => void load(0),
-      request.query && !untrack(() => current.response?.key === key) ? 220 : 0,
+      (request.query || request.comparisons?.length) &&
+        !untrack(() => current.response?.key === key)
+        ? 220
+        : 0,
     );
     return () => {
       active = false;
@@ -458,100 +469,127 @@
       {/if}
     {/snippet}
     {#snippet additional(collectionPicker)}
-      <Layout kind="between">
-        <Layout kind="row">
-          {#if !detail}
-            <Checkbox
-              label="Include Auto maps"
-              disabled={recordingsOnly}
-              bind:checked={() => auto !== 'off', (v) => changeAuto(v ? 'include' : 'off')}
-            />
-            <Checkbox
-              label="Auto only"
-              disabled={recordingsOnly}
-              bind:checked={() => auto === 'only', (v) => changeAuto(v ? 'only' : 'include')}
-            />
-          {/if}
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-expanded={filters.more}
-            onclick={() => (filters.more = !filters.more)}
-          >
-            <Icon name="SlidersHorizontal" />{filters.more ? 'Fewer filters' : 'More filters'}
-            {#if !filters.more && (filters.collection || filters.origin || (compare && !across && !detail))}
-              <Icon name="CircleDot" />
+      <FilterPanel
+        label="More filters"
+        expandedLabel="Fewer filters"
+        variant="ghost"
+        size="sm"
+        bind:open={filters.more}
+        active={!!(
+          playedOnly ||
+          filters.collection ||
+          filters.origin ||
+          (compare && !across && !detail)
+        )}
+      >
+        {#snippet toolbar(toggle)}
+          <Layout kind="between">
+            <Layout kind="row">
+              {#if !detail}
+                <Checkbox
+                  label="Include Auto maps"
+                  disabled={recordingsOnly}
+                  bind:checked={() => auto !== 'off', (v) => changeAuto(v ? 'include' : 'off')}
+                />
+                <Checkbox
+                  label="Auto only"
+                  disabled={recordingsOnly}
+                  bind:checked={() => auto === 'only', (v) => changeAuto(v ? 'only' : 'include')}
+                />
+              {/if}
+              {@render toggle()}
+              {#if playedOnly && !detail}
+                <Text size="tiny" tone="muted">Played filters limit results to recordings.</Text>
+              {:else if recordingsOnly && !detail}
+                <Text size="tiny" tone="muted">
+                  Choose All players and All recordings to include Auto.
+                </Text>
+              {/if}
+            </Layout>
+            <Button size="sm" variant="ghost" onclick={() => filters.reset()}>
+              <Icon name="RotateCcw" />Reset filters
+            </Button>
+          </Layout>
+        {/snippet}
+        {#snippet children()}
+          <Layout kind="row">
+            {@render collectionPicker()}
+            {#if compare && !detail}
+              <Select
+                label="Difficulty"
+                options={[
+                  { label: 'Across mapsets · align audio', value: 'song' },
+                  { label: 'Entire mapset', value: 'set' },
+                  { label: 'This difficulty', value: 'exact' },
+                ]}
+                bind:value={() => root.scope, scope}
+              />
             {/if}
-          </Button>
-          {#if recordingsOnly && !detail}
-            <Text size="tiny" tone="muted">
-              Choose All players and All recordings to include Auto.
-            </Text>
-          {/if}
-        </Layout>
-        <Button size="sm" variant="ghost" onclick={() => filters.reset()}>
-          <Icon name="RotateCcw" />Reset filters
-        </Button>
-      </Layout>
-      {#if filters.more}
-        <Layout kind="row">
-          {@render collectionPicker()}
+            {#if auto !== 'only'}
+              <Select
+                label="Recordings"
+                options={[
+                  { label: 'All recordings', value: '' },
+                  { label: 'Score history', value: 'history' },
+                  { label: 'Exported files', value: 'exports' },
+                ]}
+                bind:value={() => filters.origin, (v) => filters.update('origin', v)}
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                onclick={() => {
+                  forceRefresh = true;
+                  filters.first();
+                  filters.refresh++;
+                  window.dispatchEvent(new Event('toolbox-copies-changed'));
+                  void root.collections(viewer);
+                }}
+              >
+                <Icon name="RefreshCw" />Refresh
+              </Button>
+            {/if}
+            {#if auto !== 'off'}
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={root.scanning}
+                onclick={() => root.scan(viewer)}
+              >
+                <Icon name="RefreshCw" />{root.scanning ? 'Refreshing…' : 'Refresh beatmaps'}
+              </Button>
+            {/if}
+          </Layout>
           {#if compare && !detail}
-            <Select
-              label="Difficulty"
-              options={[
-                { label: 'Across mapsets · align audio', value: 'song' },
-                { label: 'Entire mapset', value: 'set' },
-                { label: 'This difficulty', value: 'exact' },
-              ]}
-              bind:value={() => root.scope, scope}
-            />
+            {#if across}
+              <Note>Different audio opens a waveform check. A supplies the music.</Note>
+            {:else if broaden}
+              <Note>Other difficulties in this set need the same audio file and offset.</Note>
+            {:else}
+              <Checkbox label="Keep map time when switching A" bind:checked={keep} />
+            {/if}
           {/if}
-          {#if auto !== 'only'}
-            <Select
-              label="Recordings"
-              options={[
-                { label: 'All recordings', value: '' },
-                { label: 'Score history', value: 'history' },
-                { label: 'Exported files', value: 'exports' },
-              ]}
-              bind:value={() => filters.origin, (v) => filters.update('origin', v)}
-            />
-            <Button
-              size="sm"
-              variant="outline"
-              onclick={() => {
-                forceRefresh = true;
+          <ToggleFilter
+            {...modOptions()}
+            bind:selection={
+              () => filters.mods,
+              (value) => {
+                filters.mods = value;
                 filters.first();
-                filters.refresh++;
-                window.dispatchEvent(new Event('toolbox-copies-changed'));
-                void root.collections(viewer);
-              }}
-            >
-              <Icon name="RefreshCw" />Refresh
-            </Button>
-          {/if}
-          {#if auto !== 'off'}
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={root.scanning}
-              onclick={() => root.scan(viewer)}
-            >
-              <Icon name="RefreshCw" />{root.scanning ? 'Refreshing…' : 'Refresh beatmaps'}
-            </Button>
-          {/if}
-        </Layout>
-        {#if compare && !detail}
-          {#if across}
-            <Note>Different audio opens a waveform check. A supplies the music.</Note>
-          {:else if broaden}
-            <Note>Other difficulties in this set need the same audio file and offset.</Note>
-          {:else}
-            <Checkbox label="Keep map time when switching A" bind:checked={keep} />
-          {/if}
-        {/if}
-      {/if}
+              }
+            }
+          />
+          <Note>
+            Search by played difficulty, including mods. Try ar&gt;10 or stars&gt;5. Unknown values
+            are skipped.
+          </Note>
+          <ComparisonFields
+            fields={recordingFields}
+            model={numericInput}
+            bind:query={() => filters.query, (value) => filters.update('query', value)}
+          />
+        {/snippet}
+      </FilterPanel>
     {/snippet}
   </LibrarySearch>
   {#if root.issue}<Note live>{root.issue}</Note>{/if}

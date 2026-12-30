@@ -8,7 +8,7 @@ use serde::Serialize;
 use std::time::{Duration, Instant};
 use std::{
     hash::{BuildHasher, RandomState},
-    sync::Mutex,
+    sync::{Mutex, RwLock},
 };
 use tauri::Manager;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -34,7 +34,8 @@ struct RatingInput {
 #[derive(Default)]
 pub(super) struct Session {
     ratings: Mutex<std::collections::VecDeque<RatingInput>>,
-    folder: Mutex<Option<(String, ReplayDestination)>>,
+    folder: RwLock<Option<(String, ReplayDestination)>>,
+    transfers: [Mutex<()>; 3],
     search: Mutex<()>,
     batch: Mutex<Option<Batch>>,
     pub(super) play: Mutex<Option<(String, score_engine::PreparedPlay)>>,
@@ -60,6 +61,69 @@ fn main_window(window: &Window) -> Reply<()> {
     }
 }
 
+impl Session {
+    fn transfer(&self) -> Reply<std::sync::MutexGuard<'_, ()>> {
+        self.transfers
+            .iter()
+            .find_map(|slot| slot.try_lock().ok())
+            .ok_or(BUSY)
+    }
+    fn remember<'a>(
+        &self,
+        mode: u8,
+        scores: impl Iterator<Item = &'a osu_api::PublicScore>,
+    ) -> Reply<()> {
+        let mut ratings = self.ratings.lock().map_err(|_| STORAGE)?;
+        for score in scores {
+            if let (Some(checksum), Some(mods)) = (&score.checksum, &score.rating_mods) {
+                ratings.push_front(RatingInput {
+                    id: score.id.clone(),
+                    checksum: checksum.clone(),
+                    mode,
+                    mods: mods.clone(),
+                    lazer: score.gameplay_lazer,
+                });
+            }
+        }
+        ratings.truncate(200);
+        Ok(())
+    }
+}
+
+/// Read a global leaderboard without opening the local library.
+///
+/// # Errors
+/// Rejects invalid difficulties, concurrent searches and unavailable score lists.
+#[tauri::command]
+pub async fn downloader_leaderboard(
+    window: Window,
+    id: u32,
+    mode: u8,
+) -> Result<Vec<osu_api::LeaderboardEntry>, String> {
+    main_window(&window)?;
+    blocking(window, move |state, _| {
+        let _search = state
+            .downloader
+            .search
+            .try_lock()
+            .map_err(|_| "A search is already running.")?;
+        let result = osu_api::OsuApi::default().beatmap_scores(id, mode);
+        if let Ok(rows) = &result {
+            state
+                .downloader
+                .remember(mode, rows.iter().map(|row| &row.play))?;
+        }
+        Ok(result)
+    })
+    .await?
+    .map_err(|err| match err {
+        osu_api::Error::Http(404) => {
+            "Beatmap or leaderboard unavailable. Check the difficulty ID and mode.".into()
+        }
+        _ => err.to_string(),
+    })
+}
+
 /// Resolve the player and fetch one public score page without opening a history.
 ///
 /// # Errors
@@ -82,19 +146,7 @@ pub async fn downloader_scores(
         let result =
             osu_api::OsuApi::default().user_scores(&username, mode, category, offset, || false);
         if let Ok(page) = &result {
-            let mut ratings = state.downloader.ratings.lock().map_err(|_| STORAGE)?;
-            for score in &page.scores {
-                if let (Some(checksum), Some(mods)) = (&score.checksum, &score.rating_mods) {
-                    ratings.push_front(RatingInput {
-                        id: score.id.clone(),
-                        checksum: checksum.clone(),
-                        mode,
-                        mods: mods.clone(),
-                        lazer: score.gameplay_lazer,
-                    });
-                }
-            }
-            ratings.truncate(200);
+            state.downloader.remember(mode, page.scores.iter())?;
         }
         Ok(result)
     })
@@ -156,7 +208,7 @@ pub async fn downloader_folder(window: Window) -> Result<Option<Selection>, Stri
     main_window(&window)?;
     blocking(window, |state, window| {
         let _picker = state.picker.try_lock().map_err(|_| PICKER_BUSY)?;
-        let mut grant = state.downloader.folder.try_lock().map_err(|_| BUSY)?;
+        let mut grant = state.downloader.folder.try_write().map_err(|_| BUSY)?;
         let Some(path) = folder(window, "Save replays outside your osu! folders")? else {
             return Ok(Ok(None));
         };
@@ -180,12 +232,13 @@ pub async fn downloader_folder(window: Window) -> Result<Option<Selection>, Stri
 /// Fetch, verify and publish one replay under its decimal score ID.
 ///
 /// # Errors
-/// Rejects stale grants, concurrent writes, invalid recordings and connection errors.
+/// Rejects stale grants, excess transfers, invalid recordings and connection errors.
 #[tauri::command]
 pub async fn downloader_save(window: Window, token: String, id: String) -> Result<String, String> {
     main_window(&window)?;
     blocking(window, move |state, window| {
-        let grant = state.downloader.folder.try_lock().map_err(|_| BUSY)?;
+        let _slot = state.downloader.transfer()?;
+        let grant = state.downloader.folder.try_read().map_err(|_| BUSY)?;
         let (_, destination) = grant
             .as_ref()
             .filter(|(key, _)| *key == token)
@@ -304,16 +357,38 @@ pub async fn downloader_import(
     window: Window,
     id: String,
     target: String,
+    progress: tauri::ipc::Channel<String>,
 ) -> Result<ImportResult, String> {
     main_window(&window)?;
     super::library(window, move |profile, state, _| {
-        let _exclusive = state.downloader.folder.try_lock().map_err(|_| BUSY)?;
-        let mut batch = state.downloader.batch.try_lock().map_err(|_| BUSY)?;
+        let _slot = state.downloader.transfer()?;
+        let valid = |b: &Batch| b.token == target && b.remaining > 0 && Instant::now() < b.expires;
+        if !state
+            .downloader
+            .batch
+            .lock()
+            .map_err(|_| BUSY)?
+            .as_ref()
+            .is_some_and(valid)
+        {
+            return Err("Confirm the game destination again to resume this batch.");
+        }
+        let report = |stage: &'static str| {
+            let _ = progress.send(stage.to_owned());
+        };
+        report("Downloading replay");
+        let recording = match profile.download_public(&id) {
+            Ok(play) => play,
+            Err(e) => return Ok(Err(e)),
+        };
+        report("Waiting to install");
+        let _exclusive = state.downloader.folder.write().map_err(|_| BUSY)?;
+        let mut batch = state.downloader.batch.lock().map_err(|_| BUSY)?;
         let grant = batch
             .as_mut()
-            .filter(|b| b.token == target && b.remaining > 0 && Instant::now() < b.expires)
+            .filter(|b| valid(b))
             .ok_or("Confirm the game destination again to resume this batch.")?;
-        let play = match profile.import_public(&id, &grant.destinations) {
+        let play = match profile.install_public(recording, &grant.destinations, report) {
             Ok(p) => p,
             Err(e) => return Ok(Err(e)),
         };

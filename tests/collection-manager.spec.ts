@@ -2,11 +2,8 @@ import { expect, test, type Page } from '@playwright/test';
 import type { Copy, Version } from '../modules/collection-manager/src/desktop';
 import { recording } from './replay-recording';
 
-const hosts = {
-  toolbox:
-    'http://127.0.0.1:' + (process.env.COLLECTION_TOOLBOX_PORT || 4420) + '/#collection-manager',
-  standalone: 'http://127.0.0.1:' + (process.env.COLLECTION_STANDALONE_PORT || 4428) + '/',
-};
+const url =
+  'http://127.0.0.1:' + (process.env.COLLECTION_TOOLBOX_PORT || 4420) + '/#collection-manager';
 const captures = process.env.COLLECTION_CAPTURE;
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const guard = (page: Page) => page.evaluate(() => sessionStorage.dirty);
@@ -19,7 +16,7 @@ const kite = '5'.repeat(32);
 const saved = [blue, paper, missing, west, hard, blue];
 const edited = [blue, blue, paper, missing, west, hard, kite];
 
-async function open(page: Page, host: keyof typeof hosts, hashes = saved) {
+async function open(page: Page, hashes = saved) {
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.addInitScript(
@@ -347,24 +344,24 @@ async function open(page: Page, host: keyof typeof hosts, hashes = saved) {
     },
     { beatmap: recording().beatmap, saved: hashes, kite },
   );
-  await page.goto(hosts[host]);
+  await page.goto(url);
   await expect(button(page, 'Select 6 · Blue Hour')).toBeVisible();
 }
 
-async function capture(page: Page, host: string, name: string) {
+async function capture(page: Page, name: string) {
   if (!captures) return;
   await page.evaluate(async () => {
     await document.fonts.ready;
     await Promise.all(Array.from(document.images, (img) => img.decode().catch(() => {})));
   });
   await page.screenshot({
-    path: captures + '/' + host + '-' + name + '.png',
+    path: captures + '/toolbox-' + name + '.png',
     animations: 'disabled',
   });
 }
 
 test('toolbox · return to new copies and keep edits when another app saves', async ({ page }) => {
-  await open(page, 'toolbox');
+  await open(page);
   const leave = page.getByRole('link', { name: 'Back to Toolbox' });
   const enter = page.getByRole('link', { name: 'Open Collection Manager' });
   const extra = page.getByRole('button', { name: /^Warmup/ });
@@ -433,122 +430,119 @@ test('toolbox · return to new copies and keep edits when another app saves', as
   await expect(page.getByRole('button', { name: /^Night drive/ })).toHaveCount(0);
 });
 
-for (const host of ['toolbox', 'standalone'] as const) {
-  test(
-    host + ' · replace one filtered missing occurrence and recheck the draft',
-    async ({ page }) => {
-      const other = '0'.repeat(32);
-      await open(page, host, [...saved, missing, other]);
-      const sort = page.getByLabel('Sort collection', { exact: true });
-      await sort.selectOption('order');
-      await button(page, 'Select 1 · Blue Hour').click();
-      await button(page, 'Down').click();
-      await button(page, 'Ascending').click();
-      const filter = button(page, 'Missing only · 3');
-      await filter.press('Space');
-      const find = page.getByLabel('Find an entry', { exact: true });
-      await find.fill('7f2a91');
-      const target = button(page, 'Select 7 · Missing difficulty');
-      await target.click();
-      await expect(button(page, 'Up')).toBeDisabled();
-      await expect(button(page, 'Select 8 · Missing difficulty')).toHaveCount(0);
-      await capture(page, host, 'filtered');
-      const replace = button(page, 'Replace…');
-      await replace.click();
-      const choose = button(page, 'Choose Kitefall');
-      await choose.click();
-      const dialog = page.getByRole('dialog', { name: 'Replace entry 7?' });
-      await expect(dialog).toContainText(missing);
-      await expect(dialog).toContainText(kite);
-      await capture(page, host, 'confirm');
-      await page.keyboard.press('Escape');
-      await expect(choose).toBeFocused();
-      await button(page, 'Back to copy').click();
-      await expect(target).toBeFocused();
-      await expect(find).toHaveValue('7f2a91');
-      await expect(filter).toHaveAttribute('aria-pressed', 'true');
-      async function confirm() {
-        await replace.click();
-        await choose.click();
-        await button(page, 'Replace entry').click();
-        await expect(button(page, 'Missing only · 2')).toBeVisible();
-        await expect(target).toHaveCount(0);
-        await expect(button(page, 'Select 3 · Missing difficulty')).toBeVisible();
-      }
-      await confirm();
-      await capture(page, host, 'replaced');
-      await button(page, 'Undo').click();
-      await expect(target).toBeFocused();
-      await expect(page.getByText(/Replaced entry 7 with/)).toHaveCount(0);
-      await expect(find).toHaveValue('7f2a91');
-      await expect(button(page, 'Descending')).toBeVisible();
-      await confirm();
-      await button(page, 'Game collections').click();
-      await page.evaluate((hash) => (sessionStorage.installed = hash), missing);
-      await button(page, 'Refresh all sources').click();
-      await expect(page.getByText('Library refreshed.')).toBeVisible();
-      await page
-        .getByRole('button', { name: /Night drive/ })
-        .first()
-        .click();
-      await expect(button(page, 'Missing only · 1')).toHaveAttribute('aria-pressed', 'true');
-      await expect(page.getByText('No entries match')).toBeVisible();
-      await find.fill('');
-      await expect(button(page, 'Select 8 · Missing difficulty')).toBeVisible();
-      await button(page, 'Missing only · 1').click();
-      await expect(button(page, 'Select 3 · Found again')).toBeVisible();
-      await expect(button(page, 'Select 7 · Kitefall')).toBeVisible();
-      await capture(page, host, 'rechecked');
-      await button(page, 'Save local copy').click();
-      await expect
-        .poll(() => page.evaluate(() => JSON.parse(sessionStorage.history || '[]')[0]?.hashes))
-        .toEqual([paper, blue, missing, west, hard, blue, kite, other]);
-    },
-  );
-
-  test(host + ' · stop replacement when the original reappears', async ({ page }) => {
-    await open(page, host);
-    await button(page, 'Missing only · 1').click();
-    await button(page, 'Select 3 · Missing difficulty').click();
-    await button(page, 'Replace…').click();
-    await button(page, 'Choose Kitefall').click();
-    await button(page, 'Cancel').click();
-    await expect(button(page, 'Choose Kitefall')).toBeFocused();
-    await button(page, 'Choose Kitefall').click();
-    await page.evaluate((hash) => (sessionStorage.reappeared = hash), missing);
+test('replace one filtered missing occurrence and recheck the draft', async ({ page }) => {
+  const other = '0'.repeat(32);
+  await open(page, [...saved, missing, other]);
+  const sort = page.getByLabel('Sort collection', { exact: true });
+  await sort.selectOption('order');
+  await button(page, 'Select 1 · Blue Hour').click();
+  await button(page, 'Down').click();
+  await button(page, 'Ascending').click();
+  const filter = button(page, 'Missing only · 3');
+  await filter.press('Space');
+  const find = page.getByLabel('Find an entry', { exact: true });
+  await find.fill('7f2a91');
+  const target = button(page, 'Select 7 · Missing difficulty');
+  await target.click();
+  await expect(button(page, 'Up')).toBeDisabled();
+  await expect(button(page, 'Select 8 · Missing difficulty')).toHaveCount(0);
+  await capture(page, 'filtered');
+  const replace = button(page, 'Replace…');
+  await replace.click();
+  const choose = button(page, 'Choose Kitefall');
+  await choose.click();
+  const dialog = page.getByRole('dialog', { name: 'Replace entry 7?' });
+  await expect(dialog).toContainText(missing);
+  await expect(dialog).toContainText(kite);
+  await capture(page, 'confirm');
+  await page.keyboard.press('Escape');
+  await expect(choose).toBeFocused();
+  await button(page, 'Back to copy').click();
+  await expect(target).toBeFocused();
+  await expect(find).toHaveValue('7f2a91');
+  await expect(filter).toHaveAttribute('aria-pressed', 'true');
+  async function confirm() {
+    await replace.click();
+    await choose.click();
     await button(page, 'Replace entry').click();
-    await expect(page.getByText(/original revision is now installed/)).toBeVisible();
-    await button(page, 'Back to copy').click();
-    await expect(button(page, 'Missing only · 0')).toBeFocused();
-    await expect(page.getByText('No missing difficulties')).toBeVisible();
-    await button(page, 'Missing only · 0').click();
-    await expect(button(page, 'Select 3 · Found again')).toBeVisible();
-    await expect(button(page, 'Undo')).toBeDisabled();
-    await expect(button(page, 'Collapse Paper Planets')).toBeVisible();
+    await expect(button(page, 'Missing only · 2')).toBeVisible();
+    await expect(target).toHaveCount(0);
+    await expect(button(page, 'Select 3 · Missing difficulty')).toBeVisible();
+  }
+  await confirm();
+  await capture(page, 'replaced');
+  await button(page, 'Undo').click();
+  await expect(target).toBeFocused();
+  await expect(page.getByText(/Replaced entry 7 with/)).toHaveCount(0);
+  await expect(find).toHaveValue('7f2a91');
+  await expect(button(page, 'Descending')).toBeVisible();
+  await confirm();
+  await button(page, 'Game collections').click();
+  await page.evaluate((hash) => (sessionStorage.installed = hash), missing);
+  await button(page, 'Refresh all sources').click();
+  await expect(page.getByText('Library refreshed.')).toBeVisible();
+  await page
+    .getByRole('button', { name: /Night drive/ })
+    .first()
+    .click();
+  await expect(button(page, 'Missing only · 1')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('No entries match')).toBeVisible();
+  await find.fill('');
+  await expect(button(page, 'Select 8 · Missing difficulty')).toBeVisible();
+  await button(page, 'Missing only · 1').click();
+  await expect(button(page, 'Select 3 · Found again')).toBeVisible();
+  await expect(button(page, 'Select 7 · Kitefall')).toBeVisible();
+  await capture(page, 'rechecked');
+  await button(page, 'Save local copy').click();
+  await expect
+    .poll(() => page.evaluate(() => JSON.parse(sessionStorage.history || '[]')[0]?.hashes))
+    .toEqual([paper, blue, missing, west, hard, blue, kite, other]);
+});
+
+test('stop replacement when the original reappears', async ({ page }) => {
+  await open(page);
+  await button(page, 'Missing only · 1').click();
+  await button(page, 'Select 3 · Missing difficulty').click();
+  await button(page, 'Replace…').click();
+  await button(page, 'Choose Kitefall').click();
+  await button(page, 'Cancel').click();
+  await expect(button(page, 'Choose Kitefall')).toBeFocused();
+  await button(page, 'Choose Kitefall').click();
+  await page.evaluate((hash) => (sessionStorage.reappeared = hash), missing);
+  await button(page, 'Replace entry').click();
+  await expect(page.getByText(/original revision is now installed/)).toBeVisible();
+  await button(page, 'Back to copy').click();
+  await expect(button(page, 'Missing only · 0')).toBeFocused();
+  await expect(page.getByText('No missing difficulties')).toBeVisible();
+  await button(page, 'Missing only · 0').click();
+  await expect(button(page, 'Select 3 · Found again')).toBeVisible();
+  await expect(button(page, 'Undo')).toBeDisabled();
+  await expect(button(page, 'Collapse Paper Planets')).toBeVisible();
+});
+test('first backup can create an empty copy', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    sessionStorage.noCopies = 'yes';
+    sessionStorage.corrupt = 'yes';
   });
-  test(host + ' · first backup can create an empty copy', async ({ page }) => {
-    await open(page, host);
-    await page.evaluate(() => {
-      sessionStorage.noCopies = 'yes';
-      sessionStorage.corrupt = 'yes';
-    });
-    await page.reload();
-    await button(page, 'Backups & restore').click();
-    await button(page, 'Import .osdb').click();
-    await button(page, 'Dismiss').click();
-    await page.evaluate(() => sessionStorage.removeItem('corrupt'));
-    await button(page, 'Import .osdb').click();
-    await button(page, 'Collection in backup').click();
-    await page.getByRole('button', { name: /2 · Night drive/ }).click();
-    await expect(page.getByText('This collection has no entries.')).toBeVisible();
-    await button(page, 'Create new Toolbox copy').click();
-    await expect(page.getByText(/New Toolbox copy created/)).toBeVisible();
-    expect(await page.evaluate(() => sessionStorage.changes)).toBe('1');
-    expect(await page.evaluate(() => JSON.parse(sessionStorage.imported).hashes)).toEqual([]);
-  });
-  test(host + ' · portable backups preserve ordered occurrences', async ({ page }) => {
-    await open(page, host);
-    await page.emulateMedia({ colorScheme: host === 'standalone' ? 'dark' : 'light' });
+  await page.reload();
+  await button(page, 'Backups & restore').click();
+  await button(page, 'Import .osdb').click();
+  await button(page, 'Dismiss').click();
+  await page.evaluate(() => sessionStorage.removeItem('corrupt'));
+  await button(page, 'Import .osdb').click();
+  await button(page, 'Collection in backup').click();
+  await page.getByRole('button', { name: /2 · Night drive/ }).click();
+  await expect(page.getByText('This collection has no entries.')).toBeVisible();
+  await button(page, 'Create new Toolbox copy').click();
+  await expect(page.getByText(/New Toolbox copy created/)).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.changes)).toBe('1');
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.imported).hashes)).toEqual([]);
+});
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(colorScheme + ' · portable backups preserve ordered occurrences', async ({ page }) => {
+    await open(page);
+    await page.emulateMedia({ colorScheme });
     await button(page, 'Select 6 · Blue Hour').click();
     await button(page, 'Remove').click();
     await button(page, 'Save local copy').click();
@@ -557,14 +551,14 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await exportOld.press('Enter');
     await expect(page.getByRole('dialog')).toContainText('6 MD5 hashes');
     await expect(page.getByRole('dialog')).toContainText('remove repeats');
-    await capture(page, host, 'export');
+    await capture(page, colorScheme + '-export');
     await page.keyboard.press('Escape');
     await expect(exportOld).toBeFocused();
     expect(await page.evaluate(() => sessionStorage.exported)).toBeUndefined();
     await page.setViewportSize({ width: 510, height: 780 });
     await exportOld.click();
     await expect(button(page, 'Choose folder')).toBeInViewport();
-    await capture(page, host, 'export-compact');
+    await capture(page, colorScheme + '-export-compact');
     await page.setViewportSize({ width: 1440, height: 960 });
     await button(page, 'Choose folder').click();
     await expect(page.getByText(/Backup saved as/)).toBeVisible();
@@ -588,7 +582,7 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await expect(
       page.getByText('6 entries · 1 repeat · 1 unresolved', { exact: true }),
     ).toBeVisible();
-    await capture(page, host, 'import');
+    await capture(page, colorScheme + '-import');
     await button(page, 'Collection in backup').click();
     await page.getByRole('button', { name: /2 · Night drive/ }).click();
     await expect(page.getByText('This collection has no entries.')).toBeVisible();
@@ -598,7 +592,7 @@ for (const host of ['toolbox', 'standalone'] as const) {
     await page.setViewportSize({ width: 510, height: 780 });
     await pick.click();
     await expect(field).toBeFocused();
-    await capture(page, host, 'import-compact');
+    await capture(page, colorScheme + '-import-compact');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       510,
     );
@@ -622,289 +616,283 @@ for (const host of ['toolbox', 'standalone'] as const) {
     });
     await expect(button(page, 'Select 6 · Blue Hour')).toBeVisible();
   });
-  test(host + ' · collect, play, preview and recover exact revisions', async ({ page }) => {
-    await open(page, host);
-    const select = (position: number, title: string) =>
-      button(page, 'Select ' + position + ' · ' + title);
-    const paperToggle = button(page, 'Collapse Paper Planets');
-    const paperExpand = button(page, 'Expand Paper Planets');
-    const sort = page.getByLabel('Sort collection', { exact: true });
-    const versions = () =>
-      page.evaluate(() =>
-        (JSON.parse(sessionStorage.history || '[]') as Copy[]).map((copy) => copy.hashes),
-      );
-    await expect(button(page, 'Collapse Blue Hour')).toHaveCount(0);
-    await expect(select(2, 'Paper Planets')).toBeVisible();
-    await expect(select(5, 'Paper Planets')).toBeVisible();
-    await paperToggle.press('Space');
-    await expect(paperExpand).toBeFocused();
-    await expect(paperExpand).toHaveAttribute('aria-expanded', 'false');
-    await expect(select(5, 'Paper Planets')).toHaveCount(0);
-    await paperExpand.press('Enter');
-    await expect(select(5, 'Paper Planets')).toBeVisible();
-
-    await expect(sort).toHaveValue('grouped');
-    await expect(page.getByRole('button', { name: /^Select / }).nth(2)).toHaveAccessibleName(
-      'Select 5 · Paper Planets',
-    );
-    await capture(page, host, 'first-open');
-    await sort.selectOption('order');
-    await expect(page.getByRole('button', { name: /^Select / }).nth(2)).toHaveAccessibleName(
-      'Select 3 · Missing difficulty',
-    );
-    await select(6, 'Blue Hour').click();
-    await button(page, 'Move to…').click();
-    await page.getByLabel('New position').fill('2');
-    await button(page, 'Move entry').click();
-    await expect(select(2, 'Blue Hour')).toBeVisible();
-    await expect(select(3, 'Paper Planets')).toBeVisible();
-    expect(await guard(page)).toBe('true');
-    await capture(page, host, 'order');
-    await sort.selectOption('title');
-    await button(page, 'Ascending').click();
-    await expect(button(page, 'Descending')).toBeVisible();
-    await expect(page.getByRole('button', { name: /^Select / }).first()).toHaveAccessibleName(
-      'Select 5 · Westbound',
-    );
-    const displayed = page.getByRole('button', { name: /^Select / });
-    await expect(displayed.nth(1)).toHaveAccessibleName('Select 6 · Paper Planets');
-    await expect(displayed.nth(2)).toHaveAccessibleName('Select 3 · Paper Planets');
-    await button(page, 'Descending').click();
-    await sort.selectOption('grouped');
-    await button(page, 'Add beatmap').click();
-    const search = page.getByLabel('Search beatmaps', { exact: true });
-    const browseSort = page.getByLabel('Sort beatmaps', { exact: true });
-    const firstResult = page.getByRole('button', { name: /^Preview / }).first();
-    await expect(firstResult).toHaveAccessibleName('Preview Amber Sky');
-    await browseSort.selectOption('artist');
-    await expect(firstResult).toHaveAccessibleName('Preview Glass Ocean');
-    await button(page, 'Ascending').click();
-    await expect(button(page, 'Descending')).toBeVisible();
-    await expect(firstResult).toHaveAccessibleName('Preview City Lights');
-    await button(page, 'Descending').click();
-    await browseSort.selectOption('title');
-    await expect(firstResult).toHaveAccessibleName('Preview Amber Sky');
-    await expect(page.getByRole('button', { name: /^Add Paper Planets · Extra/ })).toHaveCount(1);
-    await expect(page.getByRole('button', { name: /^Add Paper Planets · Hard/ })).toHaveCount(1);
-    await capture(page, host, 'browse');
-    await browseSort.selectOption('difficulty');
-    await search.fill('i');
-    await expect(button(page, 'Add Westbound')).toHaveCount(0);
-    await page.setViewportSize({ width: 920, height: 540 });
-    // Wait for filtered rows and the compact layout before fixing the scroll position.
-    await expect(button(page, 'Play Kitefall')).toBeVisible();
-    await expect(button(page, 'Open navigation')).toBeVisible();
-    const browseTop = 640;
-    await page.evaluate((top) => {
-      // Reproduce Back before the browser dispatches the next frame's scroll event.
-      const holdScroll = (event: Event) => event.stopImmediatePropagation();
-      window.addEventListener('scroll', holdScroll, true);
-      window.addEventListener(
-        'popstate',
-        () => window.removeEventListener('scroll', holdScroll, true),
-        {
-          once: true,
-        },
-      );
-      window.scrollTo(0, top);
-    }, browseTop);
-    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(browseTop);
-    await page.goBack();
-    await expect(button(page, 'Add beatmap')).toBeVisible();
-    await expect(sort).toHaveValue('grouped');
-    await page.goForward();
-    await expect(search).toHaveValue('i');
-    await expect(browseSort).toHaveValue('difficulty');
-    await expect(button(page, 'Preview Kitefall')).toBeVisible();
-    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(browseTop);
-    await page.setViewportSize({ width: 1440, height: 960 });
-    await expect(button(page, 'Add Westbound')).toHaveCount(0);
-    await button(page, 'Play Kitefall').click();
-    await expect(button(page, 'Pause audio')).toBeVisible();
-    await capture(page, host, 'playing');
-    await expect(page.getByRole('region', { name: 'Music player' })).toContainText('Kitefall');
-    expect(await page.evaluate(() => sessionStorage.track)).toBe(kite);
-    await button(page, 'Pause Kitefall').click();
-    const preview = button(page, 'Preview Kitefall');
-    await preview.scrollIntoViewIfNeeded();
-    const position = await page.evaluate(() => window.scrollY);
-    await preview.click();
-    await expect(page.getByText(/Auto preview · Generated inputs/).first()).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Kitefall [Expert]' })).toBeVisible();
-    expect(await guard(page)).toBe('true');
-    expect(await page.evaluate(() => sessionStorage.preview)).toBe(kite);
-    await capture(page, host, 'auto');
-    await button(page, 'Back to Collection Manager').click();
-    await expect(search).toHaveValue('i');
-    await expect(browseSort).toHaveValue('difficulty');
-    await expect(preview).toBeFocused();
-    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(position);
-    await expect(button(page, 'Add Westbound')).toHaveCount(0);
-    await button(page, 'Add Kitefall').click();
-    await expect(select(7, 'Kitefall')).toBeVisible();
-    await expect(select(2, 'Blue Hour')).toBeVisible();
-    await expect(select(7, 'Kitefall')).toHaveAttribute('aria-pressed', 'true');
-    if (host === 'toolbox') {
-      await page.getByRole('link', { name: 'Back to Toolbox' }).click();
-      await expect(page.getByRole('link', { name: 'Open Collection Manager' })).toBeVisible();
-      expect(await guard(page)).toBe('true');
-      await page.getByRole('link', { name: 'Open Collection Manager' }).click();
-      await expect(select(7, 'Kitefall')).toHaveAttribute('aria-pressed', 'true');
-    } else {
-      await expect(page.getByRole('link', { name: 'Back to Toolbox' })).toHaveCount(0);
-    }
-    await select(2, 'Blue Hour').click();
-    await page.mouse.move(0, 0);
-    await expect(sort).toHaveValue('grouped');
-    await expect(displayed.nth(2)).toHaveAccessibleName('Select 3 · Paper Planets');
-    await expect(displayed.nth(3)).toHaveAccessibleName('Select 6 · Paper Planets');
-    await capture(page, host, 'expanded');
-    await paperToggle.click();
-    await expect(select(6, 'Paper Planets')).toHaveCount(0);
-    await capture(page, host, 'collapsed');
-    await button(page, 'Inspect entry 4').click();
-    await expect(page.getByRole('dialog')).toContainText(missing);
-    await page.keyboard.press('Escape');
-    await page.setViewportSize({ width: 900, height: 780 });
-    await expect(paperExpand).toBeVisible();
-    await expect(button(page, 'Save local copy')).toBeEnabled();
-    await capture(page, host, 'compact');
-    await button(page, 'Save local copy').scrollIntoViewIfNeeded();
-    await expect(button(page, 'Save local copy')).toBeInViewport();
-    await capture(page, host, 'compact-review');
-    await paperExpand.press('Enter');
-    await expect(paperToggle).toBeFocused();
-    await expect(select(6, 'Paper Planets')).toBeVisible();
-    await page.keyboard.press('Tab');
-    await expect(button(page, 'Inspect entry 3')).toBeFocused();
-    await paperToggle.press('Space');
-    await expect(paperExpand).toBeFocused();
-    await sort.selectOption('artist');
-    const save = button(page, 'Save local copy');
-    await page.evaluate(() => {
-      sessionStorage.failSave = 'yes';
-    });
-    await save.click();
-    await expect(page.getByText(/Backup failed/)).toBeInViewport();
-    await expect(button(page, 'Dismiss')).toBeFocused();
-    await page.setViewportSize({ width: 1440, height: 960 });
-    expect(await guard(page)).toBe('true');
-    expect(await versions()).toHaveLength(0);
-    await page.evaluate(() => sessionStorage.removeItem('failSave'));
-    await save.click();
-    await expect.poll(versions).toEqual([edited, saved]);
-    expect(await page.evaluate(() => sessionStorage.changes)).toBe('1');
-    await expect.poll(() => guard(page)).toBe('false');
-    await page.reload();
-    await expect(select(7, 'Kitefall')).toBeVisible();
-    await button(page, 'Copy history').click();
-    await button(page, 'Preview version 1').click();
-    const restore = button(page, 'Restore local copy');
-    await expect(restore).toBeEnabled();
-    await capture(page, host, 'restore');
-    await button(page, 'Cancel').click();
-    await expect(restore).toHaveCount(0);
-    expect(await versions()).toEqual([edited, saved]);
-    await button(page, 'Preview version 1').click();
-    await restore.click();
-    await expect.poll(versions).toEqual([saved, edited, saved]);
-    await expect.poll(() => page.evaluate(() => sessionStorage.changes)).toBe('2');
-    await expect(select(6, 'Blue Hour')).toBeVisible();
-    await button(page, 'Copy history').click();
-    await button(page, 'Preview version 2').click();
-    await restore.click();
-    await expect.poll(versions).toEqual([edited, saved, edited, saved]);
-    await expect(select(7, 'Kitefall')).toBeVisible();
-  });
-
-  test(host + ' · delayed guard cannot remove a different selection', async ({ page }) => {
-    await open(page, host);
-    await page.evaluate(() => {
-      sessionStorage.delay = 'yes';
-    });
-    await button(page, 'Remove').click();
-    await expect.poll(() => page.evaluate(() => sessionStorage.requested)).toBe('yes');
-    await button(page, 'Select 6 · Blue Hour').click();
-    await page.evaluate(() => sessionStorage.removeItem('delay'));
-    await expect.poll(() => guard(page)).toBe('false');
-    await expect(button(page, 'Select 6 · Blue Hour')).toHaveAttribute('aria-pressed', 'true');
-    await expect(button(page, 'Save local copy')).toBeDisabled();
-  });
-  test(host + ' · paging cannot remove or move an offscreen occurrence', async ({ page }) => {
-    await open(page, host);
-    await page.evaluate(
-      ({ saved }) => {
-        sessionStorage.history = JSON.stringify([
-          {
-            version: {
-              id: 'test',
-              version: 1,
-              name: 'Paged copy',
-              origin: 'stable 1',
-              source: 'stable',
-              savedAt: 1,
-              count: 24,
-            },
-            hashes: Array(4).fill(saved).flat(),
-          },
-        ]);
-      },
-      { saved },
-    );
-    await page.reload();
-    await page.getByLabel('Sort collection').selectOption('order');
-    if (host === 'toolbox') {
-      const row = button(page, 'Select 18 · Blue Hour');
-      await row.click();
-      await expect(row).toBeInViewport();
-      await page.getByRole('link', { name: 'Back to Toolbox' }).click();
-      await page.getByRole('link', { name: 'Open Collection Manager' }).click();
-      await expect(row).toBeInViewport();
-      await expect(row).toBeFocused();
-    }
-    await button(page, 'Select 6 · Blue Hour').click();
-    await button(page, 'Next page').click();
-    await expect(button(page, 'Select 24 · Blue Hour')).toBeVisible();
-    for (const label of ['Remove', 'Up', 'Down', 'Move to…'])
-      await expect(button(page, label)).toBeDisabled();
-    await button(page, 'Select 24 · Blue Hour').click();
-    await expect(button(page, 'Remove')).toBeEnabled();
-    await button(page, 'Previous page').click();
-    await expect(button(page, 'Remove')).toBeDisabled();
-  });
-  test(host + ' · undo a filtered repeat and import a read-only source', async ({ page }) => {
-    await open(page, host);
-    const filter = page.getByLabel('Find an entry', { exact: true });
-    await page.getByLabel('Sort collection').selectOption('order');
-    await filter.fill('Blue Hour');
-    await button(page, 'Select 6 · Blue Hour').click();
-    await expect(button(page, 'Move to…')).toBeDisabled();
-    await button(page, 'Remove').click();
-    await expect(button(page, 'Select 1 · Blue Hour')).toBeVisible();
-    await expect(button(page, 'Select 6 · Blue Hour')).toHaveCount(0);
-    expect(await guard(page)).toBe('true');
-    await button(page, 'Undo').click();
-    await expect(button(page, 'Select 6 · Blue Hour')).toBeFocused();
-    await expect.poll(() => guard(page)).toBe('false');
-    await expect(button(page, 'Save local copy')).toBeDisabled();
-    await button(page, 'Game collections').click();
-    await button(page, 'Preview collection').click();
-    await expect(button(page, 'Create local copy')).toBeEnabled();
-    await page.getByLabel('Local copy name').fill('Night drive · Practice');
-    await capture(page, host, 'source');
-    await page.evaluate(() => {
-      sessionStorage.stale = 'yes';
-    });
-    await button(page, 'Create local copy').click();
-    await expect(page.getByText(/Source changed/)).toBeVisible();
-    expect(await page.evaluate(() => sessionStorage.created)).toBeUndefined();
-    await page.evaluate(() => sessionStorage.removeItem('stale'));
-    await button(page, 'Preview collection').click();
-    await page.getByLabel('Local copy name').fill('Night drive · Practice');
-    await button(page, 'Create local copy').click();
-    await expect(button(page, 'Select 6 · Blue Hour')).toBeVisible();
-    await expect(page.getByText(/Local copy created/)).toBeVisible();
-    expect(await page.evaluate(() => sessionStorage.changes)).toBe('1');
-    expect(await page.evaluate(() => sessionStorage.created)).toBe('Night drive · Practice');
-  });
 }
+test('collect, play, preview and recover exact revisions', async ({ page }) => {
+  await open(page);
+  const select = (position: number, title: string) =>
+    button(page, 'Select ' + position + ' · ' + title);
+  const paperToggle = button(page, 'Collapse Paper Planets');
+  const paperExpand = button(page, 'Expand Paper Planets');
+  const sort = page.getByLabel('Sort collection', { exact: true });
+  const versions = () =>
+    page.evaluate(() =>
+      (JSON.parse(sessionStorage.history || '[]') as Copy[]).map((copy) => copy.hashes),
+    );
+  await expect(button(page, 'Collapse Blue Hour')).toHaveCount(0);
+  await expect(select(2, 'Paper Planets')).toBeVisible();
+  await expect(select(5, 'Paper Planets')).toBeVisible();
+  await paperToggle.press('Space');
+  await expect(paperExpand).toBeFocused();
+  await expect(paperExpand).toHaveAttribute('aria-expanded', 'false');
+  await expect(select(5, 'Paper Planets')).toHaveCount(0);
+  await paperExpand.press('Enter');
+  await expect(select(5, 'Paper Planets')).toBeVisible();
+
+  await expect(sort).toHaveValue('grouped');
+  await expect(page.getByRole('button', { name: /^Select / }).nth(2)).toHaveAccessibleName(
+    'Select 5 · Paper Planets',
+  );
+  await capture(page, 'first-open');
+  await sort.selectOption('order');
+  await expect(page.getByRole('button', { name: /^Select / }).nth(2)).toHaveAccessibleName(
+    'Select 3 · Missing difficulty',
+  );
+  await select(6, 'Blue Hour').click();
+  await button(page, 'Move to…').click();
+  await page.getByLabel('New position').fill('2');
+  await button(page, 'Move entry').click();
+  await expect(select(2, 'Blue Hour')).toBeVisible();
+  await expect(select(3, 'Paper Planets')).toBeVisible();
+  expect(await guard(page)).toBe('true');
+  await capture(page, 'order');
+  await sort.selectOption('title');
+  await button(page, 'Ascending').click();
+  await expect(button(page, 'Descending')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Select / }).first()).toHaveAccessibleName(
+    'Select 5 · Westbound',
+  );
+  const displayed = page.getByRole('button', { name: /^Select / });
+  await expect(displayed.nth(1)).toHaveAccessibleName('Select 6 · Paper Planets');
+  await expect(displayed.nth(2)).toHaveAccessibleName('Select 3 · Paper Planets');
+  await button(page, 'Descending').click();
+  await sort.selectOption('grouped');
+  await button(page, 'Add beatmap').click();
+  const search = page.getByLabel('Search beatmaps', { exact: true });
+  const browseSort = page.getByLabel('Sort beatmaps', { exact: true });
+  const firstResult = page.getByRole('button', { name: /^Preview / }).first();
+  await expect(firstResult).toHaveAccessibleName('Preview Amber Sky');
+  await browseSort.selectOption('artist');
+  await expect(firstResult).toHaveAccessibleName('Preview Glass Ocean');
+  await button(page, 'Ascending').click();
+  await expect(button(page, 'Descending')).toBeVisible();
+  await expect(firstResult).toHaveAccessibleName('Preview City Lights');
+  await button(page, 'Descending').click();
+  await browseSort.selectOption('title');
+  await expect(firstResult).toHaveAccessibleName('Preview Amber Sky');
+  await expect(page.getByRole('button', { name: /^Add Paper Planets · Extra/ })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /^Add Paper Planets · Hard/ })).toHaveCount(1);
+  await capture(page, 'browse');
+  await browseSort.selectOption('difficulty');
+  await search.fill('i');
+  await expect(button(page, 'Add Westbound')).toHaveCount(0);
+  await page.setViewportSize({ width: 920, height: 540 });
+  // Wait for filtered rows and the compact layout before fixing the scroll position.
+  await expect(button(page, 'Play Kitefall')).toBeVisible();
+  await expect(button(page, 'Open navigation')).toBeVisible();
+  const browseTop = 640;
+  await page.evaluate((top) => {
+    // Reproduce Back before the browser dispatches the next frame's scroll event.
+    const holdScroll = (event: Event) => event.stopImmediatePropagation();
+    window.addEventListener('scroll', holdScroll, true);
+    window.addEventListener(
+      'popstate',
+      () => window.removeEventListener('scroll', holdScroll, true),
+      {
+        once: true,
+      },
+    );
+    window.scrollTo(0, top);
+  }, browseTop);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(browseTop);
+  await page.goBack();
+  await expect(button(page, 'Add beatmap')).toBeVisible();
+  await expect(sort).toHaveValue('grouped');
+  await page.goForward();
+  await expect(search).toHaveValue('i');
+  await expect(browseSort).toHaveValue('difficulty');
+  await expect(button(page, 'Preview Kitefall')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(browseTop);
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await expect(button(page, 'Add Westbound')).toHaveCount(0);
+  await button(page, 'Play Kitefall').click();
+  await expect(button(page, 'Pause audio')).toBeVisible();
+  await capture(page, 'playing');
+  await expect(page.getByRole('region', { name: 'Music player' })).toContainText('Kitefall');
+  expect(await page.evaluate(() => sessionStorage.track)).toBe(kite);
+  await button(page, 'Pause Kitefall').click();
+  const preview = button(page, 'Preview Kitefall');
+  await preview.scrollIntoViewIfNeeded();
+  const position = await page.evaluate(() => window.scrollY);
+  await preview.click();
+  await expect(page.getByText(/Auto preview · Generated inputs/).first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Kitefall [Expert]' })).toBeVisible();
+  expect(await guard(page)).toBe('true');
+  expect(await page.evaluate(() => sessionStorage.preview)).toBe(kite);
+  await capture(page, 'auto');
+  await button(page, 'Back to Collection Manager').click();
+  await expect(search).toHaveValue('i');
+  await expect(browseSort).toHaveValue('difficulty');
+  await expect(preview).toBeFocused();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(position);
+  await expect(button(page, 'Add Westbound')).toHaveCount(0);
+  await button(page, 'Add Kitefall').click();
+  await expect(select(7, 'Kitefall')).toBeVisible();
+  await expect(select(2, 'Blue Hour')).toBeVisible();
+  await expect(select(7, 'Kitefall')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+  await expect(page.getByRole('link', { name: 'Open Collection Manager' })).toBeVisible();
+  expect(await guard(page)).toBe('true');
+  await page.getByRole('link', { name: 'Open Collection Manager' }).click();
+  await expect(select(7, 'Kitefall')).toHaveAttribute('aria-pressed', 'true');
+  await select(2, 'Blue Hour').click();
+  await page.mouse.move(0, 0);
+  await expect(sort).toHaveValue('grouped');
+  await expect(displayed.nth(2)).toHaveAccessibleName('Select 3 · Paper Planets');
+  await expect(displayed.nth(3)).toHaveAccessibleName('Select 6 · Paper Planets');
+  await capture(page, 'expanded');
+  await paperToggle.click();
+  await expect(select(6, 'Paper Planets')).toHaveCount(0);
+  await capture(page, 'collapsed');
+  await button(page, 'Inspect entry 4').click();
+  await expect(page.getByRole('dialog')).toContainText(missing);
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 900, height: 780 });
+  await expect(paperExpand).toBeVisible();
+  await expect(button(page, 'Save local copy')).toBeEnabled();
+  await capture(page, 'compact');
+  await button(page, 'Save local copy').scrollIntoViewIfNeeded();
+  await expect(button(page, 'Save local copy')).toBeInViewport();
+  await capture(page, 'compact-review');
+  await paperExpand.press('Enter');
+  await expect(paperToggle).toBeFocused();
+  await expect(select(6, 'Paper Planets')).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(button(page, 'Inspect entry 3')).toBeFocused();
+  await paperToggle.press('Space');
+  await expect(paperExpand).toBeFocused();
+  await sort.selectOption('artist');
+  const save = button(page, 'Save local copy');
+  await page.evaluate(() => {
+    sessionStorage.failSave = 'yes';
+  });
+  await save.click();
+  await expect(page.getByText(/Backup failed/)).toBeInViewport();
+  await expect(button(page, 'Dismiss')).toBeFocused();
+  await page.setViewportSize({ width: 1440, height: 960 });
+  expect(await guard(page)).toBe('true');
+  expect(await versions()).toHaveLength(0);
+  await page.evaluate(() => sessionStorage.removeItem('failSave'));
+  await save.click();
+  await expect.poll(versions).toEqual([edited, saved]);
+  expect(await page.evaluate(() => sessionStorage.changes)).toBe('1');
+  await expect.poll(() => guard(page)).toBe('false');
+  await page.reload();
+  await expect(select(7, 'Kitefall')).toBeVisible();
+  await button(page, 'Copy history').click();
+  await button(page, 'Preview version 1').click();
+  const restore = button(page, 'Restore local copy');
+  await expect(restore).toBeEnabled();
+  await capture(page, 'restore');
+  await button(page, 'Cancel').click();
+  await expect(restore).toHaveCount(0);
+  expect(await versions()).toEqual([edited, saved]);
+  await button(page, 'Preview version 1').click();
+  await restore.click();
+  await expect.poll(versions).toEqual([saved, edited, saved]);
+  await expect.poll(() => page.evaluate(() => sessionStorage.changes)).toBe('2');
+  await expect(select(6, 'Blue Hour')).toBeVisible();
+  await button(page, 'Copy history').click();
+  await button(page, 'Preview version 2').click();
+  await restore.click();
+  await expect.poll(versions).toEqual([edited, saved, edited, saved]);
+  await expect(select(7, 'Kitefall')).toBeVisible();
+});
+
+test('delayed guard cannot remove a different selection', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    sessionStorage.delay = 'yes';
+  });
+  await button(page, 'Remove').click();
+  await expect.poll(() => page.evaluate(() => sessionStorage.requested)).toBe('yes');
+  await button(page, 'Select 6 · Blue Hour').click();
+  await page.evaluate(() => sessionStorage.removeItem('delay'));
+  await expect.poll(() => guard(page)).toBe('false');
+  await expect(button(page, 'Select 6 · Blue Hour')).toHaveAttribute('aria-pressed', 'true');
+  await expect(button(page, 'Save local copy')).toBeDisabled();
+});
+test('paging cannot remove or move an offscreen occurrence', async ({ page }) => {
+  await open(page);
+  await page.evaluate(
+    ({ saved }) => {
+      sessionStorage.history = JSON.stringify([
+        {
+          version: {
+            id: 'test',
+            version: 1,
+            name: 'Paged copy',
+            origin: 'stable 1',
+            source: 'stable',
+            savedAt: 1,
+            count: 24,
+          },
+          hashes: Array(4).fill(saved).flat(),
+        },
+      ]);
+    },
+    { saved },
+  );
+  await page.reload();
+  await page.getByLabel('Sort collection').selectOption('order');
+  const row = button(page, 'Select 18 · Blue Hour');
+  await row.click();
+  await expect(row).toBeInViewport();
+  await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+  await page.getByRole('link', { name: 'Open Collection Manager' }).click();
+  await expect(row).toBeInViewport();
+  await expect(row).toBeFocused();
+  await button(page, 'Select 6 · Blue Hour').click();
+  await button(page, 'Next page').click();
+  await expect(button(page, 'Select 24 · Blue Hour')).toBeVisible();
+  for (const label of ['Remove', 'Up', 'Down', 'Move to…'])
+    await expect(button(page, label)).toBeDisabled();
+  await button(page, 'Select 24 · Blue Hour').click();
+  await expect(button(page, 'Remove')).toBeEnabled();
+  await button(page, 'Previous page').click();
+  await expect(button(page, 'Remove')).toBeDisabled();
+});
+test('undo a filtered repeat and import a read-only source', async ({ page }) => {
+  await open(page);
+  const filter = page.getByLabel('Find an entry', { exact: true });
+  await page.getByLabel('Sort collection').selectOption('order');
+  await filter.fill('Blue Hour');
+  await button(page, 'Select 6 · Blue Hour').click();
+  await expect(button(page, 'Move to…')).toBeDisabled();
+  await button(page, 'Remove').click();
+  await expect(button(page, 'Select 1 · Blue Hour')).toBeVisible();
+  await expect(button(page, 'Select 6 · Blue Hour')).toHaveCount(0);
+  expect(await guard(page)).toBe('true');
+  await button(page, 'Undo').click();
+  await expect(button(page, 'Select 6 · Blue Hour')).toBeFocused();
+  await expect.poll(() => guard(page)).toBe('false');
+  await expect(button(page, 'Save local copy')).toBeDisabled();
+  await button(page, 'Game collections').click();
+  await button(page, 'Preview collection').click();
+  await expect(button(page, 'Create local copy')).toBeEnabled();
+  await page.getByLabel('Local copy name').fill('Night drive · Practice');
+  await capture(page, 'source');
+  await page.evaluate(() => {
+    sessionStorage.stale = 'yes';
+  });
+  await button(page, 'Create local copy').click();
+  await expect(page.getByText(/Source changed/)).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.created)).toBeUndefined();
+  await page.evaluate(() => sessionStorage.removeItem('stale'));
+  await button(page, 'Preview collection').click();
+  await page.getByLabel('Local copy name').fill('Night drive · Practice');
+  await button(page, 'Create local copy').click();
+  await expect(button(page, 'Select 6 · Blue Hour')).toBeVisible();
+  await expect(page.getByText(/Local copy created/)).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.changes)).toBe('1');
+  expect(await page.evaluate(() => sessionStorage.created)).toBe('Night drive · Practice');
+});

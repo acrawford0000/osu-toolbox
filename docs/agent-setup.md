@@ -6,6 +6,8 @@ Open the repository root in Codex. Project configuration applies in a trusted ch
 
 ## Effort and discovery
 
+For Tauri UI work give editors and reviewers the same [live preview handoff](ui-development.md#one-owner-per-shared-server). Identify the checkout and owner before reusing a port. Collect focused evidence from each reviewer and let one owner run the combined builds. The [catalog](catalog.md) maps launcher IDs to guides, Toolbox routes, tests and shared controls. Compare sibling workflows before proposing a new control.
+
 Keep GPT-6.3 Astra. The bounded component audit and delegated Svelte editor use medium effort. Workflow, design, independent visual review and project acceptance use high. Backend architecture and comprehensive product research retain xhigh. For targeted research give the product reviewer one decision and the affected journey.
 
 Use [svelte-development](../.agents/skills/svelte-development/SKILL.md) for the MCP workflow and optional pattern references. [Rust Skills](../.agents/skills/rust-skills/SKILL.md) indexes rule groups by task. For a focused interaction question use `python .agents/skills/ui-ux-pro-max/scripts/search.py "focus recovery" --domain ux`. Keep the existing tokens.

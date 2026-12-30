@@ -4,7 +4,9 @@
     Button,
     CollectionPicker,
     copyPin,
-    Dialog,
+    ComparisonFields,
+    ToggleFilter,
+    FilterPanel,
     Field,
     Icon,
     LabelValue,
@@ -17,17 +19,21 @@
     criteria,
     conflicts,
     defaultFilters,
-    numericSearchValue,
-    setNumericSearchValue,
-    validNumericSearchValue,
+    difficultyFields,
+    numericInput,
+    modOptions,
+    modPatch,
+    modSelection,
     type Filters,
   } from '@osu-toolbox/score-queries';
-  import { modes, presets, sortOptions, choices } from './play';
+  import { modes, presets, sortOptions } from './play';
   import type { Workspace } from './workspace.svelte';
-  let { view, search = $bindable(null) }: { view: Workspace; search?: HTMLInputElement | null } =
-    $props();
+  let {
+    view,
+    search = $bindable(null),
+    open = $bindable(false),
+  }: { view: Workspace; search?: HTMLInputElement | null; open?: boolean } = $props();
   let f = $derived(view.filters);
-  let open = $state(false);
   let collections = $derived(view.collections);
   let selection = $derived(
     f.collection && copyPin(f.collection.id)
@@ -65,27 +71,24 @@
     criteria(f, presets.find((p) => p.value === f.preset)?.label ?? 'All plays'),
   );
   let source = $derived(f.includeLazer ? (f.includeStable ? 'all' : 'lazer') : 'stable');
-  const difficultyFields = [
-    ['ar', 'Approach rate (AR)'],
-    ['od', 'Overall difficulty (OD)'],
-    ['cs', 'Circle size (CS)'],
-    ['hp', 'HP drain (HP)'],
-  ] as const;
-  let drafts = $state<Record<string, string>>({});
-  function editDifficulty(key: string, value: string) {
-    drafts[key] = value;
-    if (validNumericSearchValue(value))
-      view.patch({ search: setNumericSearchValue(f.search, key, value) }, true);
-  }
+  const mods = $derived(modOptions(view.summary.allMods));
   const limits = [
-    ['minStars', 'Min stars'],
-    ['maxStars', 'Max stars'],
-    ['minPp', 'Min PP'],
-    ['maxPp', 'Max PP'],
-    ['minAccuracy', 'Min accuracy (%)'],
-    ['maxAccuracy', 'Max accuracy (%)'],
-    ['maxMisses', 'Misses from 1 to'],
-    ['maxNon300', 'Non-300s from 1 to'],
+    [
+      ['minStars', 'Min stars'],
+      ['maxStars', 'Max stars'],
+    ],
+    [
+      ['minPp', 'Min PP'],
+      ['maxPp', 'Max PP'],
+    ],
+    [
+      ['minAccuracy', 'Min accuracy (%)'],
+      ['maxAccuracy', 'Max accuracy (%)'],
+    ],
+    [
+      ['maxMisses', 'Misses from 1 to'],
+      ['maxNon300', 'Non-300s from 1 to'],
+    ],
   ] as const;
   const showAll = { value: '', label: 'All players' };
   const both = [
@@ -94,7 +97,6 @@
     { value: 'lazer', label: 'lazer' },
   ];
   export async function reset() {
-    drafts = {};
     view.patch({ ...defaultFilters, mode: '' });
     await tick();
     search?.focus();
@@ -104,73 +106,63 @@
   }
 </script>
 
-<Layout kind="toolbar">
-  <Field
-    type="search"
-    compact
-    shortcut="/"
-    label="Search scores"
-    bind:ref={search}
-    placeholder="Search songs, artists, difficulties, mappers…"
-    bind:value={() => f.search, (search) => view.patch({ search }, true)}
-  />
-  <Select
-    compact
-    icon="UserRound"
-    label="Player"
-    options={[showAll, ...view.summary.players]}
-    bind:value={() => f.player, (v) => setValue('player', v)}
-  />
-  <Select
-    compact
-    label="Mode"
-    options={modes}
-    bind:value={() => f.mode, (v) => setValue('mode', v)}
-  />
-  <Select
-    compact
-    icon="HardDrive"
-    label="Source"
-    options={both}
-    bind:value={
-      () => source,
-      (v) => view.patch({ includeStable: v !== 'lazer', includeLazer: v !== 'stable' })
-    }
-  />
-  <Dialog
-    trigger="Filters"
-    bind:open={
-      () => open,
-      (value) => {
-        open = value;
-        if (value) {
-          drafts = {};
-          void collections.list();
-        }
-      }
-    }
-    variant="outline"
-    wide
-    title="Filters"
-    icon="SlidersHorizontal"
-    description="Combine words and filters in Search scores. Try stars>5 od=9 ar=10 or pp>=200 acc>=98 misses=0. Dates use UTC."
-  >
-    <Layout kind="grid">
-      <Select
-        label="Result"
-        options={[{ value: 'all', label: 'All plays' }, ...presets]}
-        bind:value={() => f.preset, (v) => setValue('preset', v)}
+<FilterPanel bind:open onopen={() => void collections.list()}>
+  {#snippet toolbar(toggle)}
+    <Layout kind="toolbar">
+      <Field
+        type="search"
+        compact
+        shortcut="/"
+        label="Search scores"
+        bind:ref={search}
+        placeholder="Search songs, artists, difficulties, mappers…"
+        bind:value={() => f.search, (search) => view.patch({ search }, true)}
       />
       <Select
-        label="Results per beatmap"
-        options={[
-          { value: 'all', label: 'Every play' },
-          { value: 'best', label: 'Best per map' },
-        ]}
+        compact
+        icon="UserRound"
+        label="Player"
+        options={[showAll, ...view.summary.players]}
+        bind:value={() => f.player, (v) => setValue('player', v)}
+      />
+      <Select
+        compact
+        label="Mode"
+        options={modes}
+        bind:value={() => f.mode, (v) => setValue('mode', v)}
+      />
+      <Select
+        compact
+        icon="HardDrive"
+        label="Source"
+        options={both}
         bind:value={
-          () => (f.bestPerMap ? 'best' : 'all'), (v) => setValue('bestPerMap', v === 'best')
+          () => source,
+          (v) => view.patch({ includeStable: v !== 'lazer', includeLazer: v !== 'stable' })
         }
       />
+      {@render toggle()}
+      <Layout kind="pair">
+        <Select
+          compact
+          label="Sort by"
+          options={sortOptions.map((o) =>
+            o.value === 'pp' && f.ascending ? { ...o, label: 'Lowest PP' } : o,
+          )}
+          bind:value={() => f.sort, (v) => setValue('sort', v)}
+        />
+        <Button
+          variant="outline"
+          aria-label={f.ascending ? 'Sort descending' : 'Sort ascending'}
+          onclick={() => setValue('ascending', !f.ascending)}
+        >
+          <Icon name={f.ascending ? 'ArrowUp' : 'ArrowDown'} />
+        </Button>
+      </Layout>
+    </Layout>
+  {/snippet}
+  {#snippet children(close)}
+    <Layout kind="filter-grid">
       <Layout kind={collections.canRefresh ? 'field-action' : 'tight'}>
         <CollectionPicker
           enabled={!view.sample}
@@ -214,58 +206,6 @@
           }
         }
       />
-    </Layout>
-    {#if collections.refreshError}<p role="alert">{collections.refreshError}</p>{/if}
-    {#if collections.refreshing}
-      <Note live>Refreshing collections…</Note>
-    {:else if collections.loading}
-      <Note live>Loading collections…</Note>
-    {:else if view.collectionError || collections.problem}
-      <Layout kind="row">
-        <p role="alert">{view.collectionError || collections.problem}</p>
-        <Button variant="outline" size="sm" onclick={() => view.reloadCollections()}>
-          Try again
-        </Button>
-      </Layout>
-    {:else if !collections.items.length}
-      <Note>
-        No game collections found. Add an osu!stable or osu!lazer installation and refresh the music
-        library.
-      </Note>
-    {:else if f.collection && !collections.refreshMessage}
-      <Note>
-        Collections match exact beatmap revisions across stable and lazer. Source filters apply to
-        the plays.
-      </Note>
-    {/if}
-    {#if collections.refreshMessage && !collections.loading}<Note live>
-        {collections.refreshMessage}
-      </Note>{/if}
-    <Layout kind="grid">
-      <Select
-        label="Mods"
-        options={[{ value: '', label: 'Any mods' }, ...choices(view.summary.modChoices)]}
-        bind:value={() => f.mod, (v) => setValue('mod', v)}
-      />
-      <Select
-        label="Match mods"
-        options={[
-          { value: 'exact', label: 'Exact match' },
-          { value: 'contains', label: 'Includes' },
-          { value: 'exclude', label: 'Excludes' },
-        ]}
-        bind:value={() => f.modMatch, (v) => setValue('modMatch', v as Filters['modMatch'])}
-      />
-      {#each limits as [key, label] (key)}
-        <RangeField
-          {label}
-          value={f[key]}
-          max={key.endsWith('Accuracy') ? 100 : undefined}
-          step={key === 'maxMisses' || key === 'maxNon300' ? '1' : 'any'}
-          min={key === 'maxMisses' || key === 'maxNon300' ? 1 : 0}
-          change={(value) => view.patch({ [key]: key === 'minStars' ? (value ?? 0) : value })}
-        />
-      {/each}
       <Field label="From" type="date" bind:value={() => f.from, (v) => setValue('from', v)} />
       <Field label="Through" type="date" bind:value={() => f.to, (v) => setValue('to', v)} />
       <Select
@@ -280,53 +220,92 @@
         }
       />
     </Layout>
-    <Note>
-      Enter a number or comparison like &gt;=8.5. These fields update Search scores. Plays with
-      missing difficulty values are skipped when you filter by them.
-    </Note>
-    <Layout kind="grid">
-      {#each difficultyFields as [key, label] (key)}
-        <Field
-          {label}
-          placeholder="Any"
-          error={validNumericSearchValue(drafts[key] ?? '')
-            ? undefined
-            : 'Enter a number or comparison, like >=8.5.'}
-          bind:value={
-            () => drafts[key] ?? numericSearchValue(f.search, key),
-            (value) => editDifficulty(key, value)
-          }
-        />
+
+    {#if collections.refreshError}<p role="alert">{collections.refreshError}</p>{/if}
+    {#if collections.refreshing}
+      <Note live>Refreshing collections…</Note>
+    {:else if collections.loading}
+      <Note live>Loading collections…</Note>
+    {:else if view.collectionError || collections.problem}
+      <Layout kind="row">
+        <p role="alert">{view.collectionError || collections.problem}</p>
+        <Button variant="outline" size="sm" onclick={() => view.reloadCollections()}>
+          Try again
+        </Button>
+      </Layout>
+    {:else if !collections.items.length}
+      <Note>
+        No game collections found. Check your osu!stable and osu!lazer installations in Global
+        Settings.
+      </Note>
+    {:else if f.collection && !collections.refreshMessage}
+      <Note>
+        Collections match exact beatmap revisions across stable and lazer. Source filters apply to
+        the plays.
+      </Note>
+    {/if}
+    {#if collections.refreshMessage && !collections.loading}<Note live>
+        {collections.refreshMessage}
+      </Note>{/if}
+    {#if f.modMatch === 'exclude' && f.mod}
+      <Layout kind="row">
+        <Note>Saved exclusion · {f.mod}</Note>
+        <Button
+          size="sm"
+          variant="outline"
+          onclick={() => view.patch({ mod: '', modMatch: 'contains' })}
+        >
+          Clear excluded mods
+        </Button>
+      </Layout>
+    {:else}
+      <ToggleFilter
+        {...mods}
+        bind:selection={
+          () => modSelection(f.mod, f.modMatch), (value) => view.patch(modPatch(value))
+        }
+      />
+    {/if}
+    <Layout kind="filter-limits">
+      {#each limits as pair (pair[0][0])}
+        <Layout kind="filter-pair">
+          {#each pair as [key, label] (key)}
+            <RangeField
+              {label}
+              value={f[key]}
+              max={key.endsWith('Accuracy') ? 100 : undefined}
+              step={key === 'maxMisses' || key === 'maxNon300' ? '1' : 'any'}
+              min={key === 'maxMisses' || key === 'maxNon300' ? 1 : 0}
+              change={(value) => view.patch({ [key]: key === 'minStars' ? (value ?? 0) : value })}
+            />
+          {/each}
+        </Layout>
       {/each}
     </Layout>
+    <Note>
+      Search by played difficulty, including mods. Try ar&gt;10, stars&gt;5 od=9 ar=10 or pp&gt;=200
+      acc&gt;=98 misses=0. Unknown values are skipped. Dates use UTC.
+    </Note>
+    <ComparisonFields
+      fields={difficultyFields}
+      model={numericInput}
+      bind:query={() => f.search, (search) => view.patch({ search }, true)}
+    />
     <Layout kind="between">
-      <Note live>
+      <Note>
         {view.loading
           ? 'Filtering…'
           : view.result?.total === 1
             ? '1 matching play'
             : (view.result?.total ?? 0) + ' matching plays'}
-      </Note><Button variant="outline" onclick={reset}>Reset filters</Button>
+      </Note>
+      <Layout kind="row">
+        <Button variant="ghost" onclick={reset}>Reset filters</Button>
+        <Button variant="outline" onclick={close}>Done</Button>
+      </Layout>
     </Layout>
-  </Dialog>
-  <Layout kind="pair">
-    <Select
-      compact
-      label="Sort by"
-      options={sortOptions.map((o) =>
-        o.value === 'pp' && f.ascending ? { ...o, label: 'Lowest PP' } : o,
-      )}
-      bind:value={() => f.sort, (v) => setValue('sort', v)}
-    />
-    <Button
-      variant="outline"
-      aria-label={f.ascending ? 'Sort descending' : 'Sort ascending'}
-      onclick={() => setValue('ascending', !f.ascending)}
-    >
-      <Icon name={f.ascending ? 'ArrowUp' : 'ArrowDown'} />
-    </Button>
-  </Layout>
-</Layout>
+  {/snippet}
+</FilterPanel>
 <Layout kind="between">
   <Layout kind="row">
     {#each active as chip (chip.label)}
@@ -354,7 +333,8 @@
   </Layout>
   <Layout kind="row">
     <LabelValue size="tiny" tone="muted">
-      {view.result?.maps ?? 0} maps · {view.result?.fcs ?? 0} FCs · {view.result?.years.length ?? 0} years
+      {view.result?.maps ?? 0} maps · {view.result?.fcs ?? 0} FCs · {view.result?.years.length ?? 0}
+      {view.result?.years.length === 1 ? 'year' : 'years'}
     </LabelValue>
     {#if view.desktop}
       <LabelValue size="tiny" tone="muted">

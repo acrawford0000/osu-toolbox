@@ -1,8 +1,7 @@
 <script lang="ts">
-  import { tick, untrack } from 'svelte';
+  import { untrack } from 'svelte';
   import {
     Button,
-    Modal,
     HistoryChart,
     LabelValue,
     Icon,
@@ -22,20 +21,10 @@
   import Actions from './Actions.svelte';
   import Filters from './Filters.svelte';
   import Plays from './Plays.svelte';
-  import Attempt from './Attempt.svelte';
+  import PlayDialog from './PlayDialog.svelte';
   import Retry from './Retry.svelte';
   import Compare from './Compare.svelte';
   import ScoreMap from './ScoreMap.svelte';
-  let modal = $state<Modal>();
-  async function step(delta: number) {
-    await view.step(delta);
-    await tick();
-    modal?.resetScroll(document.activeElement === document.body);
-  }
-  function showAttempt(score: Score) {
-    view.showDetails(score);
-    modal?.resetScroll(true);
-  }
   let {
     view,
     session,
@@ -57,6 +46,7 @@
   $effect(syncCollections);
   let search = $state<HTMLInputElement | null>(null);
   let filters = $state<Filters>();
+  let filtersOpen = $state(false);
   const titles = {
     scores: 'Explore scores',
     progress: 'Progression',
@@ -187,7 +177,7 @@
 {/if}
 {#if view.notice}<Note live>{view.notice}</Note>{/if}
 {#if view.section === 'scores'}
-  <Filters {view} bind:search bind:this={filters} />
+  <Filters {view} bind:search bind:open={filtersOpen} bind:this={filters} />
 {:else if view.section !== 'map' && (view.filters.collection || (view.section === 'progress' && view.filters.pattern))}
   <Layout kind="row">
     {#if view.section === 'progress' && view.filters.pattern}
@@ -232,7 +222,7 @@
     {/snippet}
   </StateView>
 {:else if view.section === 'scores'}
-  <Plays {view} reset={() => filters?.reset()} />
+  <Plays {view} reset={filtersOpen ? undefined : () => filters?.reset()} />
 {:else if view.section === 'retry'}
   <Retry {view} />
 {:else if view.section === 'compare'}
@@ -375,61 +365,4 @@
     />{/if}
 {/if}
 
-<Modal
-  title="Play details"
-  description={view.details
-    ? view.details.title + ' · ' + view.details.difficulty
-    : 'Selected play'}
-  bind:this={modal}
-  bind:open={
-    () => !!view.details,
-    (open) => {
-      if (!open) view.showDetails();
-    }
-  }
-  returnFocus={() => view.detailTrigger()}
->
-  {#snippet actions()}
-    {#if view.detailRank >= 0}
-      <Layout kind="line">
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Previous play"
-          disabled={view.detailRank === 0}
-          onclick={() => step(-1)}
-        >
-          <Icon name="ChevronLeft" />
-        </Button>
-        <LabelValue size="tiny" tone="muted">
-          {view.detailRank + 1} / {view.result?.total}
-        </LabelValue>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Next play"
-          disabled={view.detailRank + 1 >= (view.result?.total ?? 0)}
-          onclick={() => step(1)}
-        >
-          <Icon name="ChevronRight" />
-        </Button>
-      </Layout>
-    {:else if view.section === 'scores' && view.selected}
-      <Button
-        size="sm"
-        variant="ghost"
-        onclick={() => {
-          if (view.selected) view.inspect(view.selected);
-          modal?.resetScroll(true);
-        }}
-      >
-        <Icon name="ArrowLeft" />Back to result
-      </Button>
-    {/if}
-  {/snippet}
-  {#if view.details}
-    {#key view.details.id}
-      <Attempt s={view.details} {view} {play} {showAttempt} />
-    {/key}
-  {/if}
-</Modal>
+<PlayDialog {view} {play} />

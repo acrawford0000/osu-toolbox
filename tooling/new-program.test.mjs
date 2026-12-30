@@ -32,9 +32,6 @@ function fixture(t) {
     'apps/showcase/package.json',
     'packages/ui/package.json',
     `${toolbox}/package.json`,
-    'apps/desktop/score-explorer/src/main.ts',
-    `${toolbox}/src-tauri/tauri.conf.json`,
-    `${toolbox}/src-tauri/icons`,
   ]) {
     cpSync(join(import.meta.dirname, '..', file), path(file), { recursive: true });
   }
@@ -49,74 +46,27 @@ function fixture(t) {
   return { path, read, write, json, run };
 }
 
-test('builds separate shells with one reusable module each and the shared UI bootstrap', (t) => {
-  const { json, read, write, run } = fixture(t);
+test('defaults to a Toolbox module without a desktop host, ports or native resources', (t) => {
+  const { path, read, json, run } = fixture(t);
   const before = read(`${toolbox}/package.json`);
-  const native = json(`${toolbox}/src-tauri/tauri.conf.json`);
-  native.app.security.capabilities = ['toolbox-only'];
-  write(`${toolbox}/src-tauri/tauri.conf.json`, JSON.stringify(native));
-  write('apps/preview/package.json', '{"scripts":{"dev":"vite --port=1422"}}');
-  write(
-    'apps/desktop/test/src-tauri/tauri.conf.json',
-    '{"build":{"devUrl":"http://localhost:1423"}}',
-  );
-  for (const [slug, port] of [
-    ['first-tool', 1424],
-    ['next-tool', 1425],
-  ]) {
-    const app = `apps/desktop/${slug}`;
-    const feature = `modules/${slug}`;
-    const result = run(slug);
-    assert.equal(result.status, 0, result.stderr);
-    const shell = json(`${app}/package.json`);
-    const module = json(`${feature}/package.json`);
-    const config = json(`${app}/src-tauri/tauri.conf.json`);
-    assert.equal(shell.name, `@osu-toolbox/${slug}`);
-    assert.equal(module.name, `@osu-toolbox/module-${slug}`);
-    assert.equal(shell.dependencies[module.name], 'workspace:*');
-    assert.equal(module.dependencies['@osu-toolbox/api-bridge'], 'workspace:*');
-    assert.match(read(`${app}/src-tauri/src/main.rs`), /api_bridge::with_connection!/);
-    assert.match(read(`${app}/src-tauri/Cargo.toml`), /api-bridge.workspace = true/);
-    assert.equal(module.dependencies['@osu-toolbox/ui'], 'workspace:*');
-    assert.equal(read(`${app}/src/main.ts`), read('apps/desktop/score-explorer/src/main.ts'));
-    const standalone = read(`${app}/src/App.svelte`);
-    const program = read(`${feature}/${module.exports}`);
-    assert.deepEqual(compile(standalone, { filename: 'App.svelte' }).warnings, []);
-    assert.deepEqual(compile(program, { filename: 'Program.svelte' }).warnings, []);
-    assert.ok(standalone.includes(`import Program from '${module.name}'`));
-    assert.match(standalone, /<Program \/>/);
-    assert.doesNotMatch(standalone, /AppShell|backToToolbox/);
-    assert.match(program, /{#if visible}\s*<AppShell\s/);
-    assert.match(program, /<AppShell\b[^>]*{rail}/);
-    assert.match(program, /{backToToolbox}/);
-    assert.match(program, /{#snippet rail\(\)}/);
-    assert.match(program, /<RailItem /);
-    assert.match(program, /settings={{ current: settings,/);
-    assert.match(program, /<GlobalSettings \/>/);
-    assert.match(standalone, /<UpdateHost>/);
-    assert.match(read(`${app}/src-tauri/src/main.rs`), /score_bridge::managed::score_sources/);
-    assert.match(program, /<PageHeader /);
-    assert.ok(result.stdout.includes(`Add #${slug} to the launcher titles`));
-    assert.ok(result.stdout.includes(`visible={hash === '#${slug}'} backToToolbox="#tools"`));
-    assert.match(shell.scripts.dev, new RegExp(`--port ${port} --strictPort`));
-    assert.equal(config.build.devUrl, `http://127.0.0.1:${port}`);
-    assert.equal(config.identifier, `dev.acrawford.osu-toolbox.${slug}`);
-    assert.deepEqual(config.plugins.updater, {
-      pubkey: '',
-      endpoints: [],
-      requireSignedVersion: true,
-    });
-    assert.deepEqual(config.app.security.capabilities, [
-      {
-        identifier: 'update-notifications',
-        windows: ['main'],
-        permissions: ['core:event:allow-listen', 'core:event:allow-unlisten'],
-      },
-    ]);
-    assert.match(read(`${app}/src-tauri/Cargo.toml`), /layer = "desktop"/);
-    assert.match(read(`${app}/src-tauri/Cargo.toml`), new RegExp(`name = "osu-toolbox-${slug}"`));
-  }
+  const result = run('new-tool');
+  assert.equal(result.status, 0, result.stderr);
+  const module = json('modules/new-tool/package.json');
+  assert.equal(module.name, '@osu-toolbox/module-new-tool');
+  assert.equal(module.dependencies['@osu-toolbox/ui'], 'workspace:*');
+  const program = read('modules/new-tool/' + module.exports);
+  assert.deepEqual(compile(program, { filename: 'Program.svelte' }).warnings, []);
+  assert.match(program, /{backToToolbox}/);
+  assert.match(program, /{#if visible}/);
+  assert.match(program, /<AppShell\b[^>]*{rail}/);
+  assert.match(program, /<GlobalSettings \/>/);
+  assert.equal(module.dependencies['@osu-toolbox/api-bridge'], 'workspace:*');
+  assert.match(result.stdout, /Register #new-tool/);
+  assert.match(result.stdout, /pnpm dev/);
+  assert.doesNotMatch(result.stdout, /tauri dev|cargo check|on port/);
+  assert.equal(existsSync(path('apps/desktop/new-tool')), false);
   assert.equal(read(`${toolbox}/package.json`), before);
+  assert.match(run('new-tool').stderr, /already exists/);
 });
 
 test('rejects traversal, reserved names and ambiguous arguments before writing', (t) => {
@@ -136,18 +86,15 @@ test('rejects traversal, reserved names and ambiguous arguments before writing',
     assert.match(result.stderr, /Usage/);
   }
   assert.match(run('dist').stderr, /reserved/);
+  assert.match(run('global-settings').stderr, /reserved/);
+  assert.match(run('music').stderr, /reserved/);
   assert.ok(!existsSync(path('modules')));
 });
 
-test('refuses existing paths, package names, app IDs and crate names without partial output', (t) => {
+test('refuses existing paths and package names without partial output', (t) => {
   const { path, read, write, run } = fixture(t);
   write('modules/taken/file', 'preserve');
-  write(
-    'apps/desktop/other/src-tauri/tauri.conf.json',
-    '{"identifier":"dev.acrawford.osu-toolbox.duplicate"}',
-  );
-  write('crates/example/Cargo.toml', '[package]\nname = "osu-toolbox-existing"');
-  for (const slug of ['taken', 'toolbox', 'ui', 'showcase', 'duplicate', 'existing']) {
+  for (const slug of ['taken', 'toolbox', 'ui', 'showcase']) {
     const result = run(slug);
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, /already exists/);

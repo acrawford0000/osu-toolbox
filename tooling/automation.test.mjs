@@ -127,8 +127,13 @@ test('replacement manifest invalidates receipt', (t) => {
   writeFileSync(p, 'b');
   assert.notEqual(digest, manifestDigest(root));
 });
-test('compare both hosts and count changed pixels once', () => {
-  assert.equal(matrix({ app: 'score-downloader' }).length, 2);
+test('review each Toolbox route once and count changed pixels once', () => {
+  for (const app of ['score-downloader', 'mapset-verifier']) {
+    const plans = matrix({ app });
+    assert.equal(plans.length, 1);
+    assert.equal(plans[0].host, 'toolbox');
+    assert.equal(plans[0].route, '#' + app);
+  }
   assert.equal(differences([0, 0, 0, 0, 0, 0, 0, 0], [17, 17, 17, 0, 16, 0, 0, 0]), 50);
   assert.throws(() => differences([], []));
 });
@@ -200,6 +205,12 @@ test('Catch slider droplets, tiny misses and bonus bananas', () => {
 });
 test('brief requires scope and acceptance checks', () =>
   assert.throws(() => brief('project_reviewer', { goal: 'check' })));
+
+test('UI briefs direct workers to one coordinated live preview', () => {
+  const options = { goal: 'Compare pickers', own: ['packages/ui'], check: ['Focus'] };
+  assert.match(brief('component_reviewer', options), /Vite session.*docs\/ui-development.md/);
+  assert.doesNotMatch(brief('backend_reviewer', options), /Vite session/);
+});
 
 import { inventory as storage } from './storage-audit.mjs';
 test('storage audit distinguishes old, shared and unknown history owners without SQLite writes', (t) => {

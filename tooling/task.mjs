@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { git, read, workDir, main } from './work-files.mjs';
-import { context, review } from './discovery.mjs';
+import { context, describeApp, review } from './discovery.mjs';
 import { changedFiles } from './verify-changed.mjs';
 
 const names = (dir) => (existsSync(dir) ? readdirSync(dir).sort() : []);
@@ -95,6 +95,17 @@ export function brief(role, options) {
       ' first. Do not delegate, run usage tracking, commit or revert others’ work.',
     'Goal: ' + options.goal,
     'Scope: ' + options.own.join(', '),
+    ...([
+      'component_reviewer',
+      'ui_workflow',
+      'ui_designer',
+      'visual_design_reviewer',
+      'svelte-file-editor',
+    ].includes(role)
+      ? [
+          'Tauri UI: reuse the coordinator’s Vite session for this checkout (docs/ui-development.md). Coordinate any build or server restart.',
+        ]
+      : []),
     ...(options.handoff ? selectedNotes(options.handoff, options.include) : []),
     ...(options.decision ?? []).map((s) => 'Decision: ' + s),
     ...options.check.map((s) => 'Verify: ' + s),
@@ -169,8 +180,12 @@ export function handoff(app, o) {
     git('log', '-1', '--format=%h %s'),
     review(o.base),
   ];
-  if (app && existsSync('docs/briefs/' + app + '.md'))
-    notes.push('Working brief: docs/briefs/' + app + '.md');
+  if (app) {
+    const map = describeApp(app);
+    if (map) notes.push(map);
+    else if (existsSync('docs/briefs/' + app + '.md'))
+      notes.push('Working brief: docs/briefs/' + app + '.md');
+  }
   for (const [key, title] of [
     ['goal', 'Goal'],
     ['decision', 'Decision'],

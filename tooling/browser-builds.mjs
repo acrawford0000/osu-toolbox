@@ -17,23 +17,14 @@ import { workDir } from './work-files.mjs';
 
 export const hosts = {
   toolbox: 4420,
-  'playstyle-analyzer': 4432,
-  'tournament-client': 4434,
   showcase: 4421,
-  'score-explorer': 4422,
-  chart: 4423,
-  'beatmap-explorer': 4424,
-  'replay-viewer': 4425,
-  'skin-studio': 4426,
-  'score-downloader': 4427,
-  'collection-manager': 4428,
-  'replay-manager': 4430,
-  'beatmap-auditor': 4431,
-  'lyric-storyboard': 4433,
-  'medal-browser': 4429,
 };
 export const hostNames = Object.keys(hosts);
-export const hostPath = (host) => (host === 'showcase' ? 'apps/showcase' : 'apps/desktop/' + host);
+export function hostPath(host) {
+  if (host === 'toolbox') return 'apps/desktop/toolbox';
+  if (host === 'showcase') return 'apps/showcase';
+  throw new Error('Unknown preview host.');
+}
 
 export function runPnpm(args, env = process.env) {
   const executable = process.env.npm_execpath;
@@ -79,8 +70,9 @@ export function buildInputs() {
       .split('\0')
       .filter(
         (path) =>
-          /^(?:apps\/|modules\/|packages\/|tooling\/vite\.ts$|[^/]+$)/.test(path) &&
-          existsSync(path),
+          /^(?:apps\/(?:desktop\/toolbox|showcase)\/|modules\/|packages\/|tooling\/vite\.ts$|[^/]+$)/.test(
+            path,
+          ) && existsSync(path),
       );
     const envFiles = ['.', ...hostNames.map(hostPath)].flatMap((directory) =>
       readdirSync(directory)

@@ -204,189 +204,178 @@ test('tablet boundaries allow A B A and reject conflicts or backdating', () => {
   expect(compatible(a, { ...b, x: 10 })).toBeFalsy();
 });
 const button = (p: Page, name: string) => p.getByRole('button', { name, exact: true });
-for (const [host, port] of [
-  ['toolbox', 4420],
-  ['standalone', 4432],
-] as const) {
-  test(host + ' · inspect skills, measure recordings and correct the setup', async ({ page }) => {
-    const { scores, items } = history();
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.addInitScript(
-      ({ scores, items, pair }) => {
-        localStorage.setItem('osu-toolbox.home.v1', JSON.stringify({ layout: 'groups' }));
-        let blockFirst = true,
-          release: (() => void) | undefined;
-        Object.assign(window, {
-          isTauri: true,
-          __TAURI_INTERNALS__: {
-            transformCallback: () => 1,
-            unregisterCallback: () => {},
-            async invoke(cmd: string, args: { id: string }) {
-              switch (cmd) {
-                case 'update_startup':
-                  return {
-                    enabled: true,
-                    installed: false,
-                    version: '0.1.0',
-                    mode: 'manual',
-                    configured: true,
-                  };
-                case 'osu_api_status':
-                  return {
-                    saved: false,
-                    connected: false,
-                    enabled: false,
-                    clientId: '',
-                    message: '',
-                  };
-                case 'score_storage':
-                  return { ready: true, choices: [] };
-                case 'score_snapshot':
-                  return new TextEncoder().encode(
-                    JSON.stringify({
-                      scores: [...scores, { ...scores[0], player: 'Zed', id: 'other' }],
-                    }),
-                  ).buffer;
-                case 'score_patterns':
-                  return { items, cancelled: false };
-                case 'playstyle_cancel':
-                  release?.();
-                  return;
-                case 'playstyle_pair': {
-                  if (blockFirst) {
-                    blockFirst = false;
-                    await new Promise<void>((done) => (release = done));
-                  }
-                  const s = scores.find((s) => s.id === args.id)!;
-                  if (Number(s.id.slice(4)) >= 18) throw Error('missing');
-                  return { ...pair, replay: { ...pair.replay, hash: s.mapHash, date: s.date } };
+test('inspect skills, measure recordings and correct the setup', async ({ page }) => {
+  const { scores, items } = history();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(
+    ({ scores, items, pair }) => {
+      localStorage.setItem('osu-toolbox.home.v1', JSON.stringify({ layout: 'groups' }));
+      let blockFirst = true,
+        release: (() => void) | undefined;
+      Object.assign(window, {
+        isTauri: true,
+        __TAURI_INTERNALS__: {
+          transformCallback: () => 1,
+          unregisterCallback: () => {},
+          async invoke(cmd: string, args: { id: string }) {
+            switch (cmd) {
+              case 'update_startup':
+                return {
+                  enabled: true,
+                  installed: false,
+                  version: '0.1.0',
+                  mode: 'manual',
+                  configured: true,
+                };
+              case 'osu_api_status':
+                return {
+                  saved: false,
+                  connected: false,
+                  enabled: false,
+                  clientId: '',
+                  message: '',
+                };
+              case 'score_storage':
+                return { ready: true, choices: [] };
+              case 'score_snapshot':
+                return new TextEncoder().encode(
+                  JSON.stringify({
+                    scores: [...scores, { ...scores[0], player: 'Zed', id: 'other' }],
+                  }),
+                ).buffer;
+              case 'score_patterns':
+                return { items, cancelled: false };
+              case 'playstyle_cancel':
+                release?.();
+                return;
+              case 'playstyle_pair': {
+                if (blockFirst) {
+                  blockFirst = false;
+                  await new Promise<void>((done) => (release = done));
                 }
-                case 'viewer_open':
-                  Object.assign(window, { openedRecording: args });
-                  throw Error('Recording unavailable');
-                case 'viewer_installed_skins':
-                  return { skins: [], unavailable: 0 };
-                case 'playstyle_area':
-                  return [null, { width: 80, height: 50, x: 60, y: 45, rotation: 0 }];
-                case 'music_collections':
-                  return [];
-                default:
-                  return {};
+                const s = scores.find((s) => s.id === args.id)!;
+                if (Number(s.id.slice(4)) >= 18) throw Error('missing');
+                return { ...pair, replay: { ...pair.replay, hash: s.mapHash, date: s.date } };
               }
-            },
+              case 'viewer_open':
+                Object.assign(window, { openedRecording: args });
+                throw Error('Recording unavailable');
+              case 'viewer_installed_skins':
+                return { skins: [], unavailable: 0 };
+              case 'playstyle_area':
+                return [null, { width: 80, height: 50, x: 60, y: 45, rotation: 0 }];
+              case 'music_collections':
+                return [];
+              default:
+                return {};
+            }
           },
-        });
-      },
-      { scores, items, pair: recording(scores[0]!) },
-    );
-    await page.goto('http://127.0.0.1:' + port + '/');
-    const open = () => page.getByRole('link', { name: 'Open Playstyle Analyzer' }).click();
-    if (host === 'toolbox') await open();
-    await expect(page.getByRole('table', { name: 'Supporting plays' })).toBeVisible();
-    await button(page, 'Compare skills').click();
-    await expect(button(page, 'Skill details')).toBeFocused();
-    await button(page, 'Jumps').click();
-    await expect(button(page, 'Compare skills')).toBeFocused();
-    await expect(page.getByRole('heading', { name: 'Jumps' })).toBeVisible();
-    if (host === 'toolbox') {
-      await page.getByRole('link', { name: 'Back to Toolbox' }).click();
-      await open();
-      await expect(page.getByRole('heading', { name: 'Jumps' })).toBeVisible();
-    }
-    await button(page, 'Review aim').click();
-    await button(page, 'Analyze local replays').click();
-    await button(page, 'Cancel').click();
-    await expect(page.getByText(/· Cancelled/)).toBeVisible();
-    await button(page, 'Analyze local replays').click();
-    await expect(page.getByText(/72 \/ 72 checked/)).toBeVisible();
-    await expect(page.getByText('Overshoot tendency')).toBeVisible();
-    await button(page, 'Tablet history').first().click();
-    await button(page, 'Read current area').click();
-    await page.getByLabel('OpenTabletDriver profile').selectOption('2');
-    await page.getByLabel('Device, profile and display').fill('One');
-    await page.getByRole('checkbox').check();
-    await button(page, 'Save period').click();
-    await expect(page.getByText(/0 recordings/)).toBeVisible();
-    await button(page, 'Reset form').click();
-    for (const [field, value] of [
-      ['Device, profile and display', 'One'],
-      ['From (UTC, inclusive)', '2026-05-01'],
-      ['Until (UTC, exclusive)', '2026-06-01'],
-      ['Width (mm)', '80'],
-      ['Height (mm)', '50'],
-      ['Centre X (mm)', '60'],
-      ['Centre Y (mm)', '45'],
-      ['Rotation (°)', '0'],
-    ] as const)
-      await page.getByLabel(field, { exact: true }).fill(value);
-    await page.getByRole('checkbox').check();
-    await button(page, 'Save period').click();
-    await expect(page.getByText(/18 recordings/)).toBeVisible();
-    await button(page, 'Review aim').last().click();
-    await expect(page.getByText(/81.60 × 51.00/)).toBeVisible();
-    await button(page, 'Analyze selected periods').click();
-    await expect(page.getByText(/Selected period scan\s*72 \/ 72 checked/)).toBeVisible();
-    if (host === 'toolbox') {
-      await button(page, 'Next page').click();
-      const watch = page.getByRole('button', { name: /^Watch / }).first();
-      const name = await watch.getAttribute('aria-label');
-      await watch.press('Enter');
-      await expect
-        .poll(() => page.evaluate(() => Reflect.get(window, 'openedRecording')))
-        .toMatchObject({
-          scoreId: 'run-11',
-          client: 'stable',
-        });
-      await button(page, 'Search replays').click();
-      await expect(button(page, 'Back to scores')).toHaveCount(0);
-      await button(page, 'Back to Playstyle Analyzer').click();
-      await expect(page.getByText(/Selected period scan\s*72 \/ 72 checked/)).toBeVisible();
-      await expect(page.getByText('7–12 of 18 recordings', { exact: true })).toBeVisible();
-      await expect(watch).toHaveAttribute('aria-label', name!);
-    }
-    await button(page, 'Skills').click();
-    await expect(page.getByRole('heading', { name: 'Jumps' })).toBeVisible();
-    await button(page, 'Tablet history').click();
-    await button(page, 'Edit').last().click();
-    await page.getByLabel('Device, profile and display').fill('Corrected');
-    await button(page, 'Refresh').click();
-    await expect(page.getByLabel('Device, profile and display')).toHaveValue('Corrected');
-    await page.getByRole('checkbox').check();
-    await button(page, 'Save changes').click();
-    await expect(page.getByText(/Corrected · stable/)).toBeVisible();
-    await button(page, 'Clear history').click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Clear history' }).click();
-    await expect(page.getByText(/No confirmed periods/)).toBeVisible();
-    await button(page, 'Skills').click();
-    await page.getByLabel('Sample', { exact: true }).selectOption('best');
-    await expect(page.getByText(/Highest saved PP/)).toBeVisible();
-    await expect(page.getByLabel('Sample', { exact: true })).toBeFocused();
-    await page.getByLabel('Ruleset', { exact: true }).selectOption('1');
-    await expect(page.getByText('No plays in this sample')).toBeVisible();
-    await page.getByLabel('Ruleset', { exact: true }).selectOption('0');
-    await expect(page.getByRole('table', { name: 'Supporting plays' })).toBeVisible();
-    await button(page, 'Player').click();
-    await page.getByRole('button', { name: /Zed/ }).click();
-    await expect(page.getByText('Limited', { exact: true }).last()).toBeVisible();
-    await expect(page.getByText('1 play on 1 exact map')).toBeVisible();
-    await page.setViewportSize({ width: 500, height: 750 });
-    const region = page.getByRole('region', { name: 'Supporting plays' });
-    await expect(region).toHaveAttribute('tabindex', '0');
-    await region.focus();
-    await region.press('ArrowRight');
-    await expect.poll(() => region.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
-    await region.evaluate((el) => {
-      el.scrollLeft = el.scrollWidth;
+        },
+      });
+    },
+    { scores, items, pair: recording(scores[0]!) },
+  );
+  await page.goto('http://127.0.0.1:4420/');
+  const open = () => page.getByRole('link', { name: 'Open Playstyle Analyzer' }).click();
+  await open();
+  await expect(page.getByRole('table', { name: 'Supporting plays' })).toBeVisible();
+  await button(page, 'Compare skills').click();
+  await expect(button(page, 'Skill details')).toBeFocused();
+  await button(page, 'Jumps').click();
+  await expect(button(page, 'Compare skills')).toBeFocused();
+  await expect(page.getByRole('heading', { name: 'Jumps' })).toBeVisible();
+  await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+  await open();
+  await expect(page.getByRole('heading', { name: 'Jumps' })).toBeVisible();
+  await button(page, 'Review aim').click();
+  await button(page, 'Analyze local replays').click();
+  await button(page, 'Cancel').click();
+  await expect(page.getByText(/· Cancelled/)).toBeVisible();
+  await button(page, 'Analyze local replays').click();
+  await expect(page.getByText(/72 \/ 72 checked/)).toBeVisible();
+  await expect(page.getByText('Overshoot tendency')).toBeVisible();
+  await button(page, 'Tablet history').first().click();
+  await button(page, 'Read current area').click();
+  await page.getByLabel('OpenTabletDriver profile').selectOption('2');
+  await page.getByLabel('Device, profile and display').fill('One');
+  await page.getByRole('checkbox').check();
+  await button(page, 'Save period').click();
+  await expect(page.getByText(/0 recordings/)).toBeVisible();
+  await button(page, 'Reset form').click();
+  for (const [field, value] of [
+    ['Device, profile and display', 'One'],
+    ['From (UTC, inclusive)', '2026-05-01'],
+    ['Until (UTC, exclusive)', '2026-06-01'],
+    ['Width (mm)', '80'],
+    ['Height (mm)', '50'],
+    ['Centre X (mm)', '60'],
+    ['Centre Y (mm)', '45'],
+    ['Rotation (°)', '0'],
+  ] as const)
+    await page.getByLabel(field, { exact: true }).fill(value);
+  await page.getByRole('checkbox').check();
+  await button(page, 'Save period').click();
+  await expect(page.getByText(/18 recordings/)).toBeVisible();
+  await button(page, 'Review aim').last().click();
+  await expect(page.getByText(/81.60 × 51.00/)).toBeVisible();
+  await button(page, 'Analyze selected periods').click();
+  await expect(page.getByText(/Selected period scan\s*72 \/ 72 checked/)).toBeVisible();
+  await button(page, 'Next page').click();
+  const watch = page.getByRole('button', { name: /^Watch / }).first();
+  const name = await watch.getAttribute('aria-label');
+  await watch.press('Enter');
+  await expect
+    .poll(() => page.evaluate(() => Reflect.get(window, 'openedRecording')))
+    .toMatchObject({
+      scoreId: 'run-11',
+      client: 'stable',
     });
-    expect(
-      await region.evaluate(
-        (el) =>
-          el.querySelector('th:last-child')!.getBoundingClientRect().right <=
-          el.getBoundingClientRect().right + 1,
-      ),
-    ).toBeTruthy();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-      500,
-    );
+  await button(page, 'Search replays').click();
+  await expect(button(page, 'Back to scores')).toHaveCount(0);
+  await button(page, 'Back to Playstyle Analyzer').click();
+  await expect(page.getByText(/Selected period scan\s*72 \/ 72 checked/)).toBeVisible();
+  await expect(page.getByText('7–12 of 18 recordings', { exact: true })).toBeVisible();
+  await expect(watch).toHaveAttribute('aria-label', name!);
+  await button(page, 'Skills').click();
+  await expect(page.getByRole('heading', { name: 'Jumps' })).toBeVisible();
+  await button(page, 'Tablet history').click();
+  await button(page, 'Edit').last().click();
+  await page.getByLabel('Device, profile and display').fill('Corrected');
+  await button(page, 'Refresh').click();
+  await expect(page.getByLabel('Device, profile and display')).toHaveValue('Corrected');
+  await page.getByRole('checkbox').check();
+  await button(page, 'Save changes').click();
+  await expect(page.getByText(/Corrected · stable/)).toBeVisible();
+  await button(page, 'Clear history').click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Clear history' }).click();
+  await expect(page.getByText(/No confirmed periods/)).toBeVisible();
+  await button(page, 'Skills').click();
+  await page.getByLabel('Sample', { exact: true }).selectOption('best');
+  await expect(page.getByText(/Highest saved PP/)).toBeVisible();
+  await expect(page.getByLabel('Sample', { exact: true })).toBeFocused();
+  await page.getByLabel('Ruleset', { exact: true }).selectOption('1');
+  await expect(page.getByText('No plays in this sample')).toBeVisible();
+  await page.getByLabel('Ruleset', { exact: true }).selectOption('0');
+  await expect(page.getByRole('table', { name: 'Supporting plays' })).toBeVisible();
+  await button(page, 'Player').click();
+  await page.getByRole('button', { name: /Zed/ }).click();
+  await expect(page.getByText('Limited', { exact: true }).last()).toBeVisible();
+  await expect(page.getByText('1 play on 1 exact map')).toBeVisible();
+  await page.setViewportSize({ width: 500, height: 750 });
+  const region = page.getByRole('region', { name: 'Supporting plays' });
+  await expect(region).toHaveAttribute('tabindex', '0');
+  await region.focus();
+  await region.press('ArrowRight');
+  await expect.poll(() => region.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  await region.evaluate((el) => {
+    el.scrollLeft = el.scrollWidth;
   });
-}
+  expect(
+    await region.evaluate(
+      (el) =>
+        el.querySelector('th:last-child')!.getBoundingClientRect().right <=
+        el.getBoundingClientRect().right + 1,
+    ),
+  ).toBeTruthy();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(500);
+});

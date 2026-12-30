@@ -674,3 +674,37 @@ fn downloader_checks_the_legacy_namespace_even_with_an_exact_map() {
     ));
     worker.join().unwrap();
 }
+
+#[test]
+fn lazer_clock_skew_requires_matching_online_id_and_revision() {
+    const MAP: &str = "0123456789abcdef0123456789abcdef";
+    let mut data = serde_json::json!({"id":99,"ruleset_id":0,"beatmap":{"checksum":MAP},"ended_at":"1970-01-01T00:00:00Z"});
+    let check =
+        |v: &serde_json::Value, delta, id| matches_details(v, "scores/99", 0, MAP, delta, || id);
+    assert!(check(&data, 1217, Some(99)));
+    assert!(!check(&data, 1217, Some(98)));
+    assert!(!check(&data, 1217, None));
+    assert!(!check(&data, 5001, Some(99)));
+    data["beatmap"]["checksum"] = serde_json::Value::Null;
+    assert!(!check(&data, 1217, Some(99)));
+    data["beatmap"]["checksum"] = serde_json::json!("mismatch");
+    assert!(!check(&data, 1217, Some(99)));
+}
+
+#[test]
+fn parallel_destination_checks_do_not_compete_for_the_registry_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = crate::FolderRegistry::open(&dir.path().join("settings")).unwrap();
+    let output = dir.path().join("exports");
+    fs::create_dir(&output).unwrap();
+    let chosen = ReplayDestination::select(&registry, &output).unwrap();
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| {
+                for _ in 0..10 {
+                    chosen.check(&registry).unwrap();
+                }
+            });
+        }
+    });
+}

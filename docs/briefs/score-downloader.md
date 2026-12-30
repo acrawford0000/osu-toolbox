@@ -1,8 +1,10 @@
 # Score Downloader working brief
 
+[App guide](../score-downloader.md) · [Browser tests](../../tests/score-downloader.spec.ts)
+
 **Stage** Implementation · **Owner** Main agent
 
-**Next action** Verify both packaged hosts and monitor launcher failures.
+**Next action** Verify the packaged Toolbox workflow and monitor launcher failures. Keep previous standalone results as historical evidence.
 
 ## User goal and scope
 
@@ -13,6 +15,12 @@ Find a player, choose osu!, taiko, catch or mania, inspect Best, Pinned or #1s a
 - **Design** User explicitly approved [B, split inspector](../score-downloader-B.png). Separate inspection from checkbox selection. Enter searches or inspects, Space selects and Escape restores focus.
 - **Reuse** AppShell, Field, Select, Pager, Checkbox, Button, StateView and live Note. Use compact Table for A, SplitCollection and MediaRow for B, Collection and MediaCard for C. Keep domain state in the module.
 - **Evidence** [Best caps at 200](https://github.com/ppy/osu-web/blob/master/app/Models/Traits/UserScoreable.php). Fetch two pages of 100, preserve pin order and page firsts independently. Extend osu-api for typed lists and score-engine online_replays for safe online-only exports. Reuse score-bridge playback and [catalog](../beatmap-catalog.md) by replay hash.
+
+## Beatmap leaderboards and parallel transfers
+
+In Tauri, choose **Beatmaps** and paste a difficulty ID or an osu! difficulty link. **View leaderboard** from a player score opens the same difficulty. The [global score list](https://osu.ppy.sh/docs/#get-beatmap-scores) returns up to 100 scores in server order. Switch modes for converts. A new leaderboard lookup clears its checkboxes. Navigating between Player scores and Beatmaps keeps each selection separate.
+
+Three workers share the native request budget, including a rolling [ten replay requests per minute](https://github.com/ppy/osu-web/blob/master/config/osu.php) per process and HTTP 429 backoff. Cancel lets active transfers finish. Resume starts with pending files. Downloads shows each replay and the current phase of missing map recovery. The game writer stays exclusive while checking the exact revision, installing a missing map and importing the replay.
 
 ## Current work
 

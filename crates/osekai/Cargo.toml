@@ -10,7 +10,7 @@ publish.workspace = true
 [package.metadata.toolbox]
 layer = "adapter"
 capabilities = { medal-catalog = "osekai::download", medal-artwork = "osekai::Catalog::picture" }
-keywords = ["medal", "achievement", "osekai", "catalog", "artwork", "png"]
+keywords = ["medal", "achievement", "osekai", "catalog", "solutions", "artwork", "png"]
 
 [dependencies]
 png = "=0.18.1"

@@ -1,48 +1,47 @@
 import { globSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { hostNames, hostPath, hosts, prepareBuilds, runPnpm } from './browser-builds.mjs';
+import { hostNames, hosts, prepareBuilds, runPnpm } from './browser-builds.mjs';
 import { changedFiles } from './verify-changed.mjs';
 
 // Browser specs may compute URLs or navigate through fixtures. Keep their preview
 // hosts explicit. Any unclassified browser suite receives all preview servers.
-const hosted = {
-  'playstyle-analyzer': ['toolbox', 'playstyle-analyzer'],
-  'tournament-client': ['toolbox', 'tournament-client'],
-  'tournament-pool': ['toolbox', 'tournament-client'],
-  'tournament-lobby': ['toolbox', 'tournament-client'],
-  'tournament-spectate': ['toolbox', 'tournament-client'],
-  'nearby-plays': ['toolbox', 'medal-browser'],
-  'lyric-storyboard': ['toolbox', 'lyric-storyboard'],
-  'beatmap-auditor': ['toolbox', 'beatmap-auditor'],
-  'medal-browser': ['toolbox', 'medal-browser'],
-  'api-settings': ['toolbox', 'score-explorer'],
-  'beatmap-explorer': ['toolbox', 'beatmap-explorer'],
-  'collection-manager': ['toolbox', 'collection-manager'],
-  'replay-manager': ['toolbox', 'replay-manager'],
-  'file-drops': ['toolbox', 'replay-viewer', 'skin-studio'],
-  foundation: ['toolbox', 'showcase'],
-  fullscreen: ['toolbox', 'replay-viewer', 'skin-studio'],
-  'global-settings': ['toolbox', 'chart', 'score-explorer'],
-  'mapset-verifier': ['toolbox'],
-  'mapset-verifier-history': ['toolbox'],
-  'osu-chart': ['toolbox', 'chart'],
-  patterns: ['toolbox', 'score-explorer'],
-  home: ['toolbox'],
-  playback: ['toolbox', 'score-explorer'],
-  'replay-preview': ['toolbox', 'replay-viewer'],
-  'replay-session': ['toolbox', 'replay-viewer'],
-  'replay-viewer': ['toolbox', 'replay-viewer'],
-  'retry-compare': ['toolbox', 'score-explorer'],
-  'score-downloader': ['toolbox', 'score-downloader'],
-  'score-explorer': ['toolbox', 'score-explorer'],
-  'score-map': ['toolbox', 'score-explorer'],
-  'screen-history': ['toolbox', 'chart', 'score-explorer'],
-  'skin-studio-save': ['toolbox', 'skin-studio'],
-  'skin-studio-workspace': ['skin-studio'],
-  'skin-studio': ['toolbox', 'skin-studio'],
-  themes: ['showcase'],
-};
+const toolbox = new Set([
+  'api-settings',
+  'beatmap-auditor',
+  'beatmap-explorer',
+  'collection-manager',
+  'file-drops',
+  'fullscreen',
+  'global-settings',
+  'home',
+  'lyric-storyboard',
+  'mapset-verifier',
+  'mapset-verifier-history',
+  'medal-browser',
+  'nearby-plays',
+  'osu-chart',
+  'patterns',
+  'playback',
+  'playstyle-analyzer',
+  'replay-manager',
+  'replay-preview',
+  'replay-session',
+  'replay-viewer',
+  'retry-compare',
+  'score-downloader',
+  'score-explorer',
+  'score-map',
+  'screen-history',
+  'skin-studio',
+  'skin-studio-save',
+  'skin-studio-workspace',
+  'tournament-client',
+  'tournament-lobby',
+  'tournament-pool',
+  'tournament-spectate',
+]);
+const gallery = { foundation: ['toolbox', 'showcase'], themes: ['showcase'] };
 
 // These specs use source code or inline browser bundles, without Vite previews.
 const inline = new Set([
@@ -86,9 +85,11 @@ export function browserSpecs(root = '.') {
 
 export function specHosts(path, source) {
   const name = /^tests\/([^/]+)\.spec\.ts$/.exec(path)?.[1];
-  const declared =
-    name && (Object.hasOwn(hosted, name) ? hosted[name] : inline.has(name) ? [] : null);
-  if (!declared) return null;
+  let declared;
+  if (toolbox.has(name)) declared = ['toolbox'];
+  else if (Object.hasOwn(gallery, name)) declared = gallery[name];
+  else if (inline.has(name)) declared = [];
+  else return null;
   if (
     hostNames.some(
       (host) => new RegExp('\\b' + hosts[host] + '\\b').test(source) && !declared.includes(host),
@@ -100,7 +101,7 @@ export function specHosts(path, source) {
 }
 
 function workspace() {
-  return globSync('{apps/showcase,apps/desktop/*,modules/*,packages/*}/package.json').map(
+  return globSync('{apps/showcase,apps/desktop/toolbox,modules/*,packages/*}/package.json').map(
     (path) => {
       const metadata = JSON.parse(readFileSync(path, 'utf8'));
       return {
@@ -226,8 +227,14 @@ function main() {
   const env = { ...process.env, OSU_TOOLBOX_PREVIEW_HOSTS: plan.hosts.join(',') };
   for (const name of [
     'STUDIO_SAVE_TOOLBOX_URL',
-    'STUDIO_SAVE_URL',
-    'STUDIO_WORKSPACE_TEST_URL',
+    'STUDIO_GROUP_TOOLBOX_URL',
+    'COLLECTION_TOOLBOX_PORT',
+    'AUDIT_TOOLBOX_PORT',
+    'LYRIC_TOOLBOX_PORT',
+    'MEDAL_TOOLBOX_PORT',
+    'REPLAY_MANAGER_TOOLBOX_PORT',
+    'TOURNAMENT_TOOLBOX_PORT',
+    'VERIFIER_HOST',
     'BEATMAP_CAPTURE',
     'REPLAY_CAPTURE',
     'SCORE_MAP_CAPTURE',

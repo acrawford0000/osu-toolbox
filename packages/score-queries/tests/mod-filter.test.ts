@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { demoScores } from '../src/demo.ts';
+import {
+  defaultFilters,
+  filterScores,
+  matchesRecordingMods,
+  modOptions,
+  modPatch,
+  modSelection,
+  scoreMods,
+} from '../src/index.ts';
+
+const plays = [0, 64, 576, 72, 578, 8].map((mods, i) => ({
+  ...demoScores()[0]!,
+  id: String(i),
+  mods,
+  modsDisplay: '',
+  modsJson: '',
+}));
+
+test('score and recording filters share inclusive, strict and No Mod rules', () => {
+  for (const [mod, mode, expected] of [
+    ['DT', 'contains', [64, 576, 72, 578]],
+    ['DT', 'exact', [64, 576]],
+    ['NC', 'contains', [64, 576, 72, 578]],
+    ['HDDT', 'exact', [72]],
+    ['DTEZ', 'contains', [578]],
+    ['NM', 'contains', [0]],
+    ['', 'exact', [0, 64, 576, 72, 578, 8]],
+  ] as const) {
+    const selection = modSelection(mod, mode);
+    const filtered = filterScores(plays, { ...defaultFilters, ...modPatch(selection) });
+    assert.deepEqual(
+      filtered.map((p) => p.mods),
+      expected,
+    );
+    assert.deepEqual(
+      plays.filter((p) => matchesRecordingMods(scoreMods(p), selection)).map((p) => p.mods),
+      expected,
+    );
+  }
+  assert.equal(matchesRecordingMods('Unknown', modSelection('NM', 'contains')), false);
+  assert.equal(matchesRecordingMods('Unknown', modSelection('', 'contains')), true);
+});
+
+test('lazer acronyms, custom settings and existing exclusions retain the original play', () => {
+  const lazer = {
+    ...plays[0]!,
+    modsJson: JSON.stringify([
+      { acronym: 'NC', settings: { speed_change: 1.3 } },
+      { acronym: 'EZ' },
+    ]),
+  };
+  assert.equal(scoreMods(lazer), 'NCEZ');
+  assert.deepEqual(filterScores([lazer], { ...defaultFilters, mod: 'DT' }), [lazer]);
+  assert.deepEqual(filterScores([lazer], { ...defaultFilters, mod: 'DT', modMatch: 'exact' }), []);
+  assert.deepEqual(filterScores([lazer], { ...defaultFilters, excludedMods: ['DT'] }), []);
+  assert.deepEqual(
+    filterScores([lazer], { ...defaultFilters, mod: 'NC', modMatch: 'exclude' }),
+    [],
+  );
+  assert.equal(scoreMods(lazer), 'NCEZ');
+  assert.equal(
+    modOptions(['NC', 'DT']).options.filter((o) => o.value === 'DT' || o.value === 'NC').length,
+    1,
+  );
+});

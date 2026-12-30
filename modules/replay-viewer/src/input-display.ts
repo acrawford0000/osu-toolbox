@@ -11,6 +11,9 @@ export function inputOrder(mode: number, count: number, order: string) {
   }
   return Array.from({ length: count }, (_, i) => i);
 }
+function taikoColor(index: number) {
+  return index % 2 ? '#55bafa' : '#ff8945';
+}
 export function lights(r: Replay, m: Beatmap, time: number, skin: Skin, opts: InputOptions) {
   const names = labels(r, m),
     mask = keys(sample(r, time), r);
@@ -20,9 +23,7 @@ export function lights(r: Replay, m: Beatmap, time: number, skin: Skin, opts: In
       active: !!(mask & (1 << i)),
       color:
         r.mode === 1 && opts.taiko
-          ? i % 2
-            ? '#55bafa'
-            : '#ff8945'
+          ? taikoColor(i)
           : r.mode === 3 && opts.mania
             ? maniaLaneColor(skin, names.length, i)
             : undefined,
@@ -37,6 +38,7 @@ export function lanes(
   slot: string,
   color: string,
   separate: boolean,
+  taiko = false,
 ) {
   const names = labels(r, map),
     rows = segments(r, time, names.length);
@@ -48,7 +50,8 @@ export function lanes(
             channel: i + (separate && slot !== 'A' ? 100 : 0),
             label: (separate ? slot + ' · ' : '') + names[j]!,
             slot,
-            color,
+            slotColor: color,
+            color: r.mode === 1 && taiko ? taikoColor(j) : color,
             segments: rows[j]!,
           },
         ],

@@ -14,9 +14,13 @@ pub(crate) const IMPORT_SCHEMA: u8 = 5;
 /// Base difficulty settings for the exact beatmap revision, before mods.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct MapStats {
+    /// Base approach rate.
     pub ar: f32,
+    /// Base overall difficulty.
     pub od: f32,
+    /// Base circle size or key count.
     pub cs: f32,
+    /// Base drain rate.
     pub hp: f32,
 }
 

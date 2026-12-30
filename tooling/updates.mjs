@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 const releases = 'https://github.com/acrawford0000/osu-toolbox/releases';
-const hosts = ['toolbox', 'score-explorer', 'chart'];
+const [action, input, output, scope, ...extra] = process.argv.slice(2);
+const hosts = scope === '--toolbox-only' ? ['toolbox'] : ['toolbox', 'score-explorer', 'chart'];
 const read = (file) => readFileSync(file, 'utf8').trim();
 const json = (file) => JSON.parse(read(file));
 const decode = (text) => {
@@ -140,12 +141,10 @@ function create(action, input, output) {
 }
 
 try {
-  create(...process.argv.slice(2));
+  assert(!extra.length && (!scope || scope === '--toolbox-only'), 'See docs/updates.md for usage');
+  create(action, input, output);
   console.log(
-    'Validated ' +
-      hosts.length +
-      ' app ' +
-      (process.argv[2] === 'configure' ? 'configurations' : 'feeds'),
+    'Validated ' + hosts.length + ' app ' + (action === 'configure' ? 'configurations' : 'feeds'),
   );
 } catch (error) {
   // Avoid echoing file contents when a caller supplied an incorrect input file.

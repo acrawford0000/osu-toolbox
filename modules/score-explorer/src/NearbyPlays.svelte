@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, onDestroy, tick } from 'svelte';
   import { defaultUsername } from '@osu-toolbox/api-bridge';
   import {
     Button,
@@ -8,13 +8,12 @@
     LabelValue,
     Note,
     PageHeader,
-    Pager,
     Select,
     StateView,
-    Table,
   } from '@osu-toolbox/ui';
-  import { comparisonModes, scoreMods } from '@osu-toolbox/score-queries';
-  import { acc, sources } from './play';
+  import type { Score } from '@osu-toolbox/score-queries';
+  import Plays from './Plays.svelte';
+  import PlayDialog from './PlayDialog.svelte';
   import type { NearbyAward } from './model';
   import type { LibrarySession } from './library.svelte';
   import ScanStatus from './ScanStatus.svelte';
@@ -22,12 +21,14 @@
   let {
     award,
     change,
+    play,
     session,
     starting,
     explore,
     librarySettings,
   }: {
     award: NearbyAward;
+    play: (score: Score) => Promise<boolean>;
     change: (award: NearbyAward) => void;
     session: LibrarySession;
     starting: boolean;
@@ -35,6 +36,9 @@
     librarySettings: () => void;
   } = $props();
 
+  onDestroy(() => {
+    if (managed?.details) managed.showDetails();
+  });
   const options = ['5', '15', '30', '60', '180', '720'].map((value) => ({
     value,
     label:
@@ -54,7 +58,9 @@
     if (!background) player = undefined;
     if (document.hidden) return;
     const name = await defaultUsername().catch(() => null);
-    if (id === check) player = name;
+    if (id !== check) return;
+    player = name;
+    if (name !== award.username && managed?.details) managed.showDetails();
   }
   onMount(() => {
     void verifyPlayer();
@@ -62,7 +68,10 @@
     const timer = setInterval(() => {
       if (player !== undefined && !document.hidden) void verifyPlayer(true);
     }, 3000);
-    return () => clearInterval(timer);
+    return () => {
+      check++;
+      clearInterval(timer);
+    };
   });
   let verified = $derived(!!player && player === award.username);
   let center = $derived(Date.parse(award.earned));
@@ -88,7 +97,7 @@
 <Layout>
   <PageHeader
     title="Nearby plays"
-    description="Candidates only. A medal can depend on several plays."
+    description="Timing is a clue. Medal records do not identify the earning score, and some medals depend on several plays."
   >
     {#snippet actions()}
       <Button variant="outline" onclick={() => history.back()}>
@@ -171,51 +180,35 @@
           {#snippet action()}<Button onclick={librarySettings}>Library & settings</Button>{/snippet}
         </StateView>
       {:else}
-        <Layout kind="tight">
-          <Note live>
-            {result.total} candidate {result.total === 1 ? 'play' : 'plays'} · Newest first
-          </Note>
-          <Layout kind="frame">
-            <Table.Root density="compact" aria-label="Candidate plays">
-              <Table.Header>
-                <Table.Row>
-                  <Table.Head scope="col">Beatmap</Table.Head>
-                  <Table.Head scope="col">Played (UTC)</Table.Head>
-                  <Table.Head scope="col">Accuracy</Table.Head>
-                </Table.Row>
-              </Table.Header>
-              <Table.Body>
-                {#each result.rows as score (score.id)}
-                  <Table.Row>
-                    <Table.Cell wrap>
-                      <Layout kind="tight">
-                        <strong>{score.artist} – {score.title} [{score.difficulty}]</strong>
-                        <LabelValue tone="muted" size="small">
-                          {score.player} · {sources(score)} · {comparisonModes[score.mode]} · {scoreMods(
-                            score,
-                          )}
-                        </LabelValue>
-                      </Layout>
-                    </Table.Cell>
-                    <Table.Cell wrap>{utc(Date.parse(score.date))}</Table.Cell>
-                    <Table.Cell numeric>{acc(score.accuracy)}</Table.Cell>
-                  </Table.Row>
-                {/each}
-              </Table.Body>
-            </Table.Root>
-          </Layout>
-          <Pager
-            page={result.page}
-            size={result.size}
-            total={result.total}
-            noun="plays"
-            change={async (page) => {
-              change({ ...award, page });
-              document.getElementById('main')?.focus();
-              window.scrollTo(0, 0);
-            }}
-          />
-        </Layout>
+        <Note live>
+          {result.total} candidate {result.total === 1 ? 'play' : 'plays'} · Closest to award time first
+        </Note>
+        {#if managed}
+          {#key result}
+            <Plays
+              view={managed}
+              candidates={result}
+              go={async (page, focus) => {
+                change({ ...award, page });
+                document.getElementById('main')?.focus();
+                window.scrollTo(0, 0);
+                if (focus !== undefined) {
+                  await tick();
+                  const pending = request;
+                  const next = await pending?.catch(() => undefined);
+                  await tick();
+                  if (request !== pending || !next || !managed) return;
+                  const id = next.rows[focus]?.id;
+                  if (id) {
+                    managed.nearbyId = id;
+                    document.getElementById('play-' + id)?.focus();
+                  }
+                }
+              }}
+            />
+            <PlayDialog view={managed} {play} />
+          {/key}
+        {/if}
       {/if}
     {:catch}
       <StateView

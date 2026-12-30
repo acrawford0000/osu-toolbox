@@ -1,5 +1,6 @@
 <script lang="ts">
   import { stored, save } from './player.svelte';
+  import { displayPacer, watchMonitor } from './window-pacing';
   import GridPreview from './GridPreview.svelte';
   import { GridReceiver } from './grid-receiver.svelte';
   import { decodeVisual, type Batch } from './preview-skin';
@@ -94,6 +95,8 @@
   const id = location.hash.slice('#preview-'.length);
   let canvas = $state<HTMLCanvasElement>();
   let retry = $state(0);
+  onMount(watchMonitor);
+  const due = displayPacer();
   const unlimited = new Unlimited(() => retry++);
   onDestroy(() => unlimited.stop());
   let tick = $state.raw<Extract<Payload, { type: 'tick' }>>();
@@ -299,7 +302,11 @@
     void retry;
     if (!ctx || !state || !selection || !look || !resize) return unlimited.stop();
     let raf = 0;
-    const render = () => {
+    const render = (at = performance.now()) => {
+      if (!due(at, !!state.rate && !state.unlimited, state.frameEpoch)) {
+        raf = requestAnimationFrame(render);
+        return;
+      }
       const time = Math.min(
         state.end,
         state.time +

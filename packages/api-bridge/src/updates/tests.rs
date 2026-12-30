@@ -6,9 +6,6 @@ use tauri::test::{mock_builder, mock_context, noop_assets};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 const TOOLBOX: &str = include_str!("../../../../apps/desktop/toolbox/src-tauri/tauri.conf.json");
-const SCORE: &str =
-    include_str!("../../../../apps/desktop/score-explorer/src-tauri/tauri.conf.json");
-const CHART: &str = include_str!("../../../../apps/desktop/chart/src-tauri/tauri.conf.json");
 
 // Public verification vector only. The throwaway private key was never serialized.
 const KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IFRFU1QKUldSN3ZhaFhtQnNUZWdxUnI3eEtmTFhuaG9KTU14Zy9BaEZwSVVWUnIraXZlaFJQVXM3T0JZRXQK";
@@ -59,22 +56,17 @@ fn defaults_and_saved_choices_are_shared_but_portable_is_manual_by_default() -> 
 }
 
 #[test]
-fn release_identity_requires_each_hosts_exact_manifest_and_product() -> TestResult {
-    for (data, binary) in [
-        (TOOLBOX, "osu-toolbox"),
-        (SCORE, "osu-toolbox-score-explorer"),
-        (CHART, "osu-toolbox-chart"),
-    ] {
-        let mut config: tauri::Config = serde_json::from_str(data)?;
-        let product = Product::identify(&config).ok_or(UNAVAILABLE)?;
-        assert_eq!(product.binary, binary);
-        assert!(!trusted_key(&config));
-        let updater = config.plugins.0.get_mut("updater").ok_or(UNAVAILABLE)?;
-        updater["endpoints"] = json!(["https://example.invalid/app.json"]);
-        assert!(Product::identify(&config).is_none());
-        config.identifier.push_str(".preview");
-        assert!(Product::identify(&config).is_none());
-    }
+fn release_identity_requires_the_toolbox_manifest_and_product() -> TestResult {
+    let mut config: tauri::Config = serde_json::from_str(TOOLBOX)?;
+    let product = Product::identify(&config).ok_or(UNAVAILABLE)?;
+    assert_eq!(product.binary, "osu-toolbox");
+    assert!(!trusted_key(&config));
+    let mut wrong_host = config.clone();
+    wrong_host.identifier.push_str(".preview");
+    assert!(Product::identify(&wrong_host).is_none());
+    let updater = config.plugins.0.get_mut("updater").ok_or(UNAVAILABLE)?;
+    updater["endpoints"] = json!(["https://example.invalid/app.json"]);
+    assert!(Product::identify(&config).is_none());
     Ok(())
 }
 
@@ -120,13 +112,17 @@ fn real_updater_verifies_staged_bytes_signed_version_and_product_offline() -> Te
     ] {
         assert!(product.parse(&updater, tampered.as_bytes()).is_err());
     }
-    let chart = Product::identify(&serde_json::from_str(CHART)?).ok_or(UNAVAILABLE)?;
+    // A correctly signed Toolbox payload must not install as another product.
+    let other = Product {
+        binary: "other-product",
+        ..product
+    };
     assert!(
-        chart
+        other
             .parse(
                 &updater,
                 original
-                    .replace("/osu-toolbox-1.", "/osu-toolbox-chart-1.")
+                    .replace("/osu-toolbox-1.", "/other-product-1.")
                     .as_bytes()
             )
             .is_err()

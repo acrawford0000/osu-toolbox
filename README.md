@@ -19,23 +19,23 @@ Your imported scores stay on your computer, so you can browse them offline. For 
 
 Press **/** on the home screen to search by name or task. Select an app to preview it, then press **Enter** to open it. The star beside **Open** adds it to your favorites.
 
-| App                                                         | What you can do                                                                                        |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| [Beatmap Auditor](docs/beatmap-auditor.md)                  | Find missing files, changed beatmaps and duplicates across game folders.                               |
-| [Beatmap Explorer](docs/beatmap-explorer.md)                | Browse maps by mode or gameplay tag, including ones you haven’t played.                                |
-| [Collection Manager](docs/collection-manager.md)            | Organize local copies of your collections, preview maps and restore earlier versions.                  |
-| [Lyrics to Storyboard Generator](docs/lyric-storyboard.md)  | Turn timed lyrics into an osu! storyboard and preview each line before exporting.                      |
-| [Mapset Verifier](docs/mapset-verifier.md)                  | Spot timing conflicts and compare difficulties. [See what’s checked](docs/mapset-verifier-parity.csv). |
-| [Medal Browser](docs/medal-browser.md)                      | Look up hints, see when you earned each medal and pick your next challenge.                            |
-| [Music player](docs/music.md) (shared)                      | Use **Browse music** to shuffle a collection while you work in any app.                                |
-| [osu! Chart](docs/osu-chart.md)                             | Compare your progress with friends over time in any of the four game modes.                            |
-| [Playstyle Analyzer](docs/playstyle-analyzer.md)            | Find your strongest skills and check your jump aim in replays.                                         |
-| [Replay Manager](docs/replay-manager.md)                    | Find saved replays, check for identical copies and mark favorites to watch later.                      |
-| [Replay Viewer](docs/replay-viewer.md)                      | Loop a tricky section, compare attempts or watch four replays in sync.                                 |
-| [Score Downloader](docs/score-explorer.md#score-downloader) | Browse a player’s best, pinned and #1 scores, then save or watch available replays.                    |
-| [Score Explorer](docs/score-explorer.md)                    | Filter your plays by player, mode or collection and find near misses worth another try.                |
-| [Skin Studio](docs/skin-studio.md)                          | Mix skin elements and compare two skins side by side on the same replay.                               |
-| [Tournament Client](docs/tournament-client.md)              | Run a best-of match and open a separate scoreboard for your stream.                                    |
+| App                                                        | What you can do                                                                                        |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| [Beatmap Auditor](docs/beatmap-auditor.md)                 | Find missing files, changed beatmaps and duplicates across game folders.                               |
+| [Beatmap Explorer](docs/beatmap-explorer.md)               | Browse maps by mode or gameplay tag, including ones you haven’t played.                                |
+| [Collection Manager](docs/collection-manager.md)           | Organize local copies of your collections, preview maps and restore earlier versions.                  |
+| [Lyrics to Storyboard Generator](docs/lyric-storyboard.md) | Turn timed lyrics into an osu! storyboard and preview each line before exporting.                      |
+| [Mapset Verifier](docs/mapset-verifier.md)                 | Spot timing conflicts and compare difficulties. [See what’s checked](docs/mapset-verifier-parity.csv). |
+| [Medal Browser](docs/medal-browser.md)                     | Look up hints, see when you earned each medal and pick your next challenge.                            |
+| [Music player](docs/music.md) (shared)                     | Use **Browse music** to shuffle a collection while you work in any app.                                |
+| [Player Progress](docs/osu-chart.md)                       | Compare your progress with friends over time in any of the four game modes.                            |
+| [Playstyle Analyzer](docs/playstyle-analyzer.md)           | Find your strongest skills and check your jump aim in replays.                                         |
+| [Replay Manager](docs/replay-manager.md)                   | Find saved replays, check for identical copies and mark favorites to watch later.                      |
+| [Replay Viewer](docs/replay-viewer.md)                     | Loop a tricky section, compare attempts or watch four replays in sync.                                 |
+| [Score Downloader](docs/score-downloader.md)               | Browse a player’s best, pinned and #1 scores, then save or watch available replays.                    |
+| [Score Explorer](docs/score-explorer.md)                   | Filter your plays by player, mode or collection and find near misses worth another try.                |
+| [Skin Studio](docs/skin-studio.md)                         | Mix skin elements and compare two skins side by side on the same replay.                               |
+| [Tournament Client](docs/tournament-client.md)             | Run a best-of match and open a separate scoreboard for your stream.                                    |
 
 ## Make it yours
 
@@ -45,6 +45,6 @@ Open the theme picker to choose a palette or follow your system’s light or dar
 
 ![Toolbox theme picker with nine color palettes and a System option](tests/themes.spec.ts-snapshots/picker-win32.png)
 
-[Third-party notices](THIRD_PARTY_NOTICES.md)
+[Documentation](docs/README.md) · [App and component catalog](docs/catalog.md) · [Roadmap](TODO.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 osu! Toolbox is an independent community project unaffiliated with osu! or Monkeytype.

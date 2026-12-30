@@ -1,10 +1,10 @@
-# osu! Chart migration
+# Player Progress migration
 
 **Approved December 15, 2026.** The user chose [A · Full chart](osu-chart-design/A.png) with a separate Players view. Standardize the shared parent sidebar across every app. Keep the app name at the top, Back to Toolbox directly below in the combined host, then Settings and the theme picker at the bottom. Omit Contact in both hosts. Use the Toolbox UI library and its chart tokens. Do not add ECharts.
 
 ## Use the app
 
-Open **osu! Chart** in Toolbox or run `pnpm chart` independently. Choose **Try sample** to explore the fictional histories offline. **Manage players** opens the roster. Configure the [shared osu! connection](shared-api.md) in Settings for real lookups. Enter a username and choose its game mode. **Update osu!track when adding a player** starts unchecked. Checking it requests a public snapshot before reading the player's history. Retry and ordinary mode changes only read history.
+Open **Player Progress** in Toolbox. Choose **Try sample** to explore the fictional histories offline. **Manage players** opens the roster. Configure the [shared osu! connection](shared-api.md) in Settings for real lookups. Enter a username and choose its game mode. **Update osu!track when adding a player** starts unchecked. Checking it requests a public snapshot before reading the player's history. Retry and ordinary mode changes only read history.
 
 Choose **View chart**. The legend toggles lines. Hover, touch or use the arrow keys to inspect observations, scroll to zoom and drag to pan. Use Reset zoom to restore the full view. The date at the top follows the cursor. Each row shows the independently selected observation and its actual UTC time. The in-memory comparison survives returning to Toolbox in the same window.
 

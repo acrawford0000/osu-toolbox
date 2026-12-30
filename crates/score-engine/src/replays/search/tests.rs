@@ -111,6 +111,125 @@ fn player_search_latency() {
 }
 
 #[test]
+fn recorded_mods_filter_before_paging_and_are_part_of_the_sort_key() {
+    let fixture = Fixture::new();
+    let folder = fixture.install("stable").join("Data/r");
+    fs::create_dir_all(&folder).unwrap();
+    for mods in [0, 64, 576, 578, 72, 8] {
+        let mut play = score("stable");
+        play.id = format!("stable:{mods:04}");
+        play.map_hash = format!("{mods:032x}");
+        play.mods = mods;
+        fs::write(
+            folder.join(stable_filename(&play).unwrap()),
+            replay_bytes(&play, 20_170_101),
+        )
+        .unwrap();
+        fixture.add(&play);
+    }
+    for by in [ReplaySort::Date, ReplaySort::Combo, ReplaySort::Stars] {
+        let search = |values: &[&str], strict: bool| {
+            let mods: ReplayModFilter =
+                serde_json::from_value(serde_json::json!({ "values":values, "strict":strict }))
+                    .unwrap();
+            fixture
+                .profile
+                .search_scoped_replays(
+                    "",
+                    None,
+                    None,
+                    ReplayScope {
+                        mods: Some(&mods),
+                        order: ReplayOrder {
+                            by,
+                            ascending: false,
+                        },
+                        ..Default::default()
+                    },
+                    Some("history"),
+                    0,
+                )
+                .map(|page| page.rows.len())
+        };
+        assert_eq!(search(&["DT"], false).unwrap(), 4);
+        assert_eq!(search(&["DT"], true).unwrap(), 2);
+        assert_eq!(search(&["DT", "EZ"], true).unwrap(), 1);
+        assert_eq!(search(&["NM"], false).unwrap(), 1);
+        assert!(search(&["NM", "HD"], false).is_err());
+        assert!(search(&["HD", "HD"], false).is_err());
+    }
+}
+
+#[test]
+fn played_comparisons_precede_candidate_limits_and_invalidate_sorted_pages() {
+    let fixture = Fixture::new();
+    let folder = fixture.install("stable").join("Data/r");
+    fs::create_dir_all(&folder).unwrap();
+    fixture
+        .db
+        .execute(
+            "INSERT OR REPLACE INTO metadata VALUES('calculator','rosu')",
+            [],
+        )
+        .unwrap();
+    for index in 0..=CANDIDATES + 1 {
+        let mut play = score("stable");
+        play.id = format!("stable:{index:04}");
+        play.map_hash = format!("{index:032x}");
+        play.mods = if index > CANDIDATES { 64 } else { 0 };
+        play.map_stats = Some(library::MapStats {
+            ar: if play.mods == 64 { 9. } else { 10. },
+            od: 9.,
+            cs: 4.,
+            hp: 6.,
+        });
+        play.stars = Some(6.25);
+        play.calculation_version = library::ENGINE.into();
+        if play.mods == 0 {
+            play.date = "2018-01-01T00:00:00Z".into();
+        } else {
+            fs::write(
+                folder.join(stable_filename(&play).unwrap()),
+                replay_bytes(&play, 20_170_101),
+            )
+            .unwrap();
+        }
+        fixture.add(&play);
+    }
+    let search = |by, ascending, threshold| {
+        let comparisons: Vec<ReplayComparison> = serde_json::from_value(serde_json::json!([
+            {"field":"ar","operator":">","value":10},
+            {"field":"stars","operator":">","value":threshold}
+        ]))
+        .unwrap();
+        fixture
+            .profile
+            .search_scoped_replays(
+                "title",
+                None,
+                None,
+                ReplayScope {
+                    comparisons: &comparisons,
+                    order: ReplayOrder { by, ascending },
+                    ..Default::default()
+                },
+                Some("history"),
+                0,
+            )
+            .unwrap()
+    };
+    for by in [ReplaySort::Date, ReplaySort::Stars, ReplaySort::Combo] {
+        for ascending in [false, true] {
+            let page = search(by, ascending, 6.);
+            assert_eq!(page.rows.len(), 1);
+            assert!(page.next.is_none());
+            assert!((page.rows[0].played.unwrap().ar - 10.333333333).abs() < 1e-8);
+            assert!(search(by, ascending, 6.25).rows.is_empty());
+        }
+    }
+}
+
+#[test]
 fn filtered_history_continues_after_a_fully_rejected_candidate_batch() {
     let fixture = Fixture::new();
     let folder = fixture.install("stable").join("Data/r");
@@ -429,6 +548,13 @@ fn export_stats_follow_one_canonical_play_and_refresh_without_reindexing() {
     assert!(empty.rate.is_none() && empty.mapper.is_empty());
     play.date = "2026-02-20T01:55:59.492+00:00".into();
     play.pp = Some(321.0);
+    play.stars = Some(6.75);
+    play.map_stats = Some(library::MapStats {
+        ar: 10.,
+        od: 9.,
+        cs: 4.,
+        hp: 6.,
+    });
     play.calculation_version = crate::lazer::ENGINE.into();
     fixture.add(&play);
     // A pending selected calculator must never fall back to the base value.
@@ -436,6 +562,31 @@ fn export_stats_follow_one_canonical_play_and_refresh_without_reindexing() {
     assert_eq!(pending.accuracy, play.accuracy);
     assert_eq!(pending.pp, None);
     assert_eq!(pending.rate, Some(1.25));
+    let filtered = |field: &str, value: f64| {
+        let term: ReplayComparison = serde_json::from_value(
+            serde_json::json!({"field": field,"operator":">","value":value}),
+        )
+        .unwrap();
+        fixture
+            .profile
+            .search_scoped_replays(
+                "",
+                None,
+                None,
+                ReplayScope {
+                    comparisons: &[term],
+                    ..Default::default()
+                },
+                Some("exports"),
+                0,
+            )
+            .unwrap()
+            .rows
+            .len()
+    };
+    assert_eq!(filtered("ar", 10.5), 1);
+    assert_eq!(filtered("ar", 10.7), 0);
+    assert_eq!(filtered("stars", 6.), 0);
     assert!(pending.difficulty_adjust.is_none());
     assert_eq!(pending.mapper, play.mapper);
     fixture
@@ -443,6 +594,7 @@ fn export_stats_follow_one_canonical_play_and_refresh_without_reindexing() {
         .execute("UPDATE metadata SET data='rosu' WHERE key='calculator'", [])
         .unwrap();
     assert_eq!(read().pp, play.pp);
+    assert_eq!(filtered("stars", 6.), 1);
 
     let mut alias = play.clone();
     alias.id = "stable:copy".into();
@@ -451,6 +603,8 @@ fn export_stats_follow_one_canonical_play_and_refresh_without_reindexing() {
     fixture.add(&alias);
     let ambiguous = read();
     assert!(ambiguous.pp.is_none() && ambiguous.accuracy.is_none());
+    assert_eq!(filtered("ar", 10.), 0);
+    assert_eq!(filtered("stars", 6.), 0);
     fixture
         .db
         .execute(

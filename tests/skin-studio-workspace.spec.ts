@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-const standalone = process.env.STUDIO_WORKSPACE_TEST_URL ?? 'http://127.0.0.1:4426/';
+const studioUrl = 'http://127.0.0.1:4420/#skin-studio';
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const picker = (page: Page, name: string) => page.getByRole('combobox', { name, exact: true });
 
@@ -57,7 +57,7 @@ test('editing lazer song select uses the same layer in preview and keeps propert
       },
     });
   });
-  await page.goto(standalone);
+  await page.goto(studioUrl);
   await button(page, 'Import .osk').click();
   await expect(page.getByRole('heading', { name: 'Studio Test', exact: true })).toBeVisible();
   await picker(page, 'Scene').selectOption('song-select');

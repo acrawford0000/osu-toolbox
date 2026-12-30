@@ -14,6 +14,7 @@
     compact = false,
     shortcut,
     clearable = false,
+    onblur,
   }: {
     label: string;
     ref?: HTMLInputElement | null;
@@ -25,6 +26,7 @@
     compact?: boolean;
     shortcut?: string;
     clearable?: boolean;
+    onblur?: () => void;
   } = $props();
   const id = $props.id();
 </script>
@@ -53,6 +55,7 @@
       spellcheck={type === 'password' ? false : undefined}
       aria-keyshortcuts={shortcut}
       {placeholder}
+      {onblur}
       bind:value
       {disabled}
       aria-invalid={error ? true : undefined}

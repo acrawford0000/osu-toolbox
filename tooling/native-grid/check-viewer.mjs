@@ -90,7 +90,6 @@ const capture = process.env.REPLAY_PARITY_DIR;
 const inspect = process.argv.includes('--feedback');
 if (inspect) assert.ok(capture, 'Set a private capture directory');
 const software = process.argv.includes('--software');
-const standalone = process.argv.includes('--standalone');
 const mixed = process.argv.includes('--mixed') && !software;
 const catchMods = process.argv.includes('--catch-mods');
 const hidden = process.argv.includes('--hidden');
@@ -393,7 +392,7 @@ await linkedWebViews(
         await main.screenshot({ path: resolve(capture, 'main-' + acceleration + '.png') });
       }
       const animation = paints ? await main.evaluate(() => window.ballStyle) : undefined;
-      console.log({ standalone, acceleration, expected, results, paints, label, animation });
+      console.log({ host: 'toolbox', acceleration, expected, results, paints, label, animation });
       const wanted = Array(count).fill(expected);
       if (mixed && acceleration !== 'canvas') wanted[count - 1] = 'fallback';
       assert.deepEqual(results.filter(Boolean), wanted);
@@ -448,5 +447,5 @@ await linkedWebViews(
       }
     }
   },
-  { software, standalone },
+  { software },
 );

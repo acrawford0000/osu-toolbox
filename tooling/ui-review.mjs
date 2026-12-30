@@ -6,10 +6,7 @@ import { prepareBuilds } from './browser-builds.mjs';
 import { main, workDir } from './work-files.mjs';
 
 export function matrix({ app = 'score-downloader', theme, viewport = '1280x800,800x600', ready }) {
-  const plans = [capturePlan({ app, theme, viewport, ready })];
-  if (!['toolbox', 'showcase'].includes(app))
-    plans.push(capturePlan({ app: 'toolbox', route: '#' + app, theme, viewport, ready }));
-  return plans;
+  return [capturePlan({ app, theme, viewport, ready })];
 }
 export function differences(a, b) {
   if (a.length !== b.length || !a.length || a.length % 4) throw Error('Image sizes differ');
@@ -76,7 +73,7 @@ async function run() {
   if (o.baseline && !lstatSync(o.baseline).isDirectory()) throw Error('Invalid baseline');
   if (
     !prepareBuilds(
-      plans.map((plan) => plan.app),
+      plans.map((plan) => plan.host),
       o.reuse,
     )
   )
@@ -86,7 +83,7 @@ async function run() {
   console.log('Review folder', output);
   for (const plan of plans)
     await capture(plan, async ({ page, image, output: path }) => {
-      const name = (o.app ?? 'score-downloader') + '-' + plan.app + '-' + basename(path);
+      const name = plan.app + '-' + plan.host + '-' + basename(path);
       writeFileSync(join(output, name), image, { flag: 'wx' });
       const issues = await page.evaluate(() => {
         const result = [];

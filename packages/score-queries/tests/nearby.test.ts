@@ -42,3 +42,30 @@ test('nearby matches exact account IDs even when linked in either direction', ()
   assert.throws(() => store.nearby(1, center, center, 0));
   assert.throws(() => store.nearby(42, NaN, center, 0));
 });
+
+test('nearby ranks by absolute time across pages and keeps all closest ties', () => {
+  const store = new ScoreStore();
+  const center = Date.parse('2026-01-02T00:00:00Z');
+  const load = (times: number[]) => {
+    const scores = times.map((delta, i) => ({
+      ...demoScores()[0]!,
+      id: String(i),
+      playerId: 42,
+      date: new Date(center + delta).toISOString(),
+    }));
+    store.load(new TextEncoder().encode(JSON.stringify({ scores })).buffer);
+  };
+  const page = (p: number) => store.nearby(42, center - 60000, center + 60000, p);
+  load([40000, -200, 201, 5000]);
+  assert.deepEqual(
+    page(0).rows.map((row) => row.id),
+    ['1', '2', '3', '0'],
+  );
+  assert.equal(page(0).closest, 200);
+  assert.equal(page(0).tied, false);
+  load([30000, ...Array.from({ length: 13 }, (_, i) => (i % 2 ? 100 : -100))]);
+  assert.equal(page(1).closest, 100);
+  assert.equal(page(1).tied, true);
+  assert.equal(page(1).rows[1]?.id, '0');
+  assert.equal(new Set([...page(0).rows, ...page(1).rows].map((row) => row.id)).size, 14);
+});

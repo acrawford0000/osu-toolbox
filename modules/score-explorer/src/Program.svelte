@@ -44,8 +44,8 @@
     () => visible,
   );
   let view = $derived(session.current);
-  // Choosing a Discover item changes tabs. Editing the same preset in Filters
-  // just updates the current search, without adding steps to Back.
+  // Choosing a Discover item changes tabs. Clearing its filter chip updates
+  // the current search without adding steps to Back.
   let scoresTab = $state(0);
   const restoreScreen = screenHistory({
     active: () => visible,
@@ -53,7 +53,9 @@
       nearby,
       settings: session.settings,
       page: nearby
-        ? 'nearby'
+        ? view?.details
+          ? 'nearby-details'
+          : 'nearby'
         : session.settings
           ? 'settings'
           : view?.details
@@ -63,7 +65,9 @@
               : view && view.section !== 'scores'
                 ? view.section
                 : 'scores-' + scoresTab,
-      overlay: !nearby && (!!view?.details || !!view?.map.overlay) && !session.settings,
+      overlay: nearby
+        ? !!view?.details
+        : (!!view?.details || !!view?.map.overlay) && !session.settings,
       scoresTab,
       library: session.libraryId,
       section: view?.section,
@@ -78,7 +82,7 @@
       retryReturn: view?.retryReturn,
       progressReturn: view?.progressReturn,
       compareSize: view?.compareSize,
-      selected: view?.selectedId,
+      selected: nearby ? view?.nearbyId : view?.selectedId,
       details: view?.details,
       rank: view?.detailRank,
     }),
@@ -87,6 +91,10 @@
       nearby = screen.nearby;
       if (nearby) {
         session.settings = screen.settings;
+        if (view && screen.library === session.libraryId) {
+          if (screen.selected) view.nearbyId = screen.selected;
+          if (view.details !== screen.details) view.showDetails(screen.details, screen.rank);
+        }
         return;
       }
       if (screen.page === 'settings') {
@@ -132,7 +140,10 @@
     },
   });
   let started = false;
-  let starting = $state(true);
+  let starting = $state(!!session.desktop);
+  $effect(() => {
+    if (visible && library) window.dispatchEvent(new Event('toolbox-check-scores'));
+  });
   async function play(s: Score) {
     const current = view;
     if (!current || !visible) return false;
@@ -156,9 +167,12 @@
       : playback.play(song, legacy);
   }
   $effect(() => {
-    if (visible && !started) {
+    if (!visible || !library || session.settings) return;
+    if (!started) {
       started = true;
-      void session.start().finally(() => (starting = false));
+      void untrack(() => session.start()).finally(() => (starting = false));
+    } else {
+      untrack(() => void session.onFocus());
     }
   });
   function scoresUpdated() {
@@ -298,6 +312,8 @@
     <Button variant="outline" disabled={!!session.busy} onclick={() => session.start()}>
       Refresh histories
     </Button>
+  {:else if starting && !view}
+    {#if !session.busy}<Note live>Checking saved scores…</Note>{/if}
   {:else if view && view.summary.count}
     {#key view}<Results {view} {session} {play} {navigate} />{/key}
   {:else}
@@ -306,23 +322,35 @@
       description="Browse your local plays from osu!stable and osu!lazer."
     />
     <ToolCard
-      title={view ? 'No saved scores' : library ? 'Open your scores' : 'Explore a sample library'}
+      title={!library
+        ? 'Explore a sample library'
+        : session.closed
+          ? 'Library closed'
+          : view || session.configured
+            ? 'No saved scores'
+            : 'Where is osu! installed?'}
       icon="ChartNoAxesCombined"
-      description={view
-        ? 'Add a game folder and scan it to see your plays here.'
-        : library
-          ? 'Reopen your saved scores without scanning again. If this is your first visit, import scores from your game folders.'
-          : 'Try fictional scores. Local imports are available in the desktop app.'}
+      description={!library
+        ? 'Try fictional scores. Local imports are available in the desktop app.'
+        : session.closed
+          ? 'Your imported scores and installation folders are still saved.'
+          : session.configured
+            ? 'Score Explorer checks your saved installations automatically. You can review folders in Library & settings.'
+            : 'Choose Import scores to detect or select your osu!stable or osu!lazer folders. Future checks are automatic.'}
     >
       {#snippet actions()}
         {#if library}
           {#if !view}
-            <Button disabled={!!session.busy} onclick={() => session.open('managed')}>
+            <Button
+              variant={session.closed ? 'default' : 'outline'}
+              disabled={!!session.busy}
+              onclick={() => session.open('managed')}
+            >
               <Icon name="Disc3" />Open imported scores
             </Button>
           {/if}
           <Button
-            variant={view ? 'default' : 'outline'}
+            variant={session.configured || session.closed ? 'outline' : 'default'}
             onclick={() => session.showSettings()}
             disabled={!!session.busy}
           >
@@ -356,6 +384,7 @@
     {#if nearby}
       <NearbyPlays
         award={nearby}
+        {play}
         change={(next) => (nearby = next)}
         {session}
         {starting}

@@ -21,7 +21,15 @@ export function validNumericSearchValue(expression: string) {
 function numericTerm(term: string) {
   const match = /^([a-z]+\d*)([<>=!].*)$/i.exec(term.normalize('NFKC'));
   if (!match || !validNumericSearchValue(match[2]!)) return;
-  return { field: match[1]!.toLowerCase(), expression: match[2]! };
+  const field = match[1]!.toLowerCase();
+  const expression = match[2]!;
+  const [, operator, raw] = expressionPattern.exec(expression)!;
+  return {
+    field: field === 'sr' || field === 'star' ? 'stars' : field,
+    expression,
+    operator: operator!,
+    value: Number(raw),
+  };
 }
 
 export function numericSearchValue(search: string, field: string) {
@@ -40,6 +48,64 @@ export function setNumericSearchValue(search: string, field: string, expression:
   return terms.join(' ');
 }
 
+export const difficultyFields = [
+  ['ar', 'Approach rate (AR)'],
+  ['od', 'Overall difficulty (OD)'],
+  ['cs', 'Circle size (CS)'],
+  ['hp', 'HP drain (HP)'],
+] as const;
+export const recordingFields = [['stars', 'Stars'], ...difficultyFields] as const;
+export const numericInput = {
+  read: numericSearchValue,
+  replace: setNumericSearchValue,
+  valid: validNumericSearchValue,
+};
+
+type PlayedField = (typeof recordingFields)[number][0];
+export type PlayedComparison = { field: PlayedField; operator: string; value: number };
+
+export function parsePlayedSearch(search: string) {
+  const comparisons: PlayedComparison[] = [];
+  const words: string[] = [];
+  for (const term of search.trim().split(/\s+/)) {
+    const parsed = numericTerm(term);
+    const field = parsed && recordingFields.find(([key]) => key === parsed.field)?.[0];
+    if (parsed && field)
+      comparisons.push({ field, operator: parsed.operator, value: parsed.value });
+    else words.push(term);
+  }
+  return { query: comparisons.length ? words.join(' ') : search.trim(), comparisons };
+}
+
+function matchesNumber(actual: number | null | undefined, operator: string, target: number) {
+  if (actual == null || !Number.isFinite(actual)) return false;
+  switch (operator) {
+    case '<':
+      return actual < target;
+    case '<=':
+      return actual <= target;
+    case '>':
+      return actual > target;
+    case '>=':
+      return actual >= target;
+    case '!=':
+      return actual !== target;
+    default:
+      return actual === target;
+  }
+}
+
+export type PlayedValues = {
+  stars?: number | null;
+  played?: Record<Exclude<PlayedField, 'stars'>, number>;
+};
+
+export function matchesPlayed(play: PlayedValues, comparisons: readonly PlayedComparison[]) {
+  return comparisons.every(({ field, operator, value }) =>
+    matchesNumber(field === 'stars' ? play.stars : play.played?.[field], operator, value),
+  );
+}
+
 type Accessor = (score: Score) => number | null | undefined;
 
 // Compile once per query so numeric-only searches never build a score's display text.
@@ -53,26 +119,7 @@ export function scoreSearch(search: string, fields: ReadonlyMap<string, Accessor
       terms.push(term);
       continue;
     }
-    const [, operator, raw] = expressionPattern.exec(parsed.expression)!;
-    const target = Number(raw);
-    numeric.push((score) => {
-      const actual = read(score);
-      if (actual == null || !Number.isFinite(actual)) return false;
-      switch (operator) {
-        case '<':
-          return actual < target;
-        case '<=':
-          return actual <= target;
-        case '>':
-          return actual > target;
-        case '>=':
-          return actual >= target;
-        case '!=':
-          return actual !== target;
-        default:
-          return actual === target;
-      }
-    });
+    numeric.push((score) => matchesNumber(read(score), parsed.operator, parsed.value));
   }
   return { terms, numeric };
 }

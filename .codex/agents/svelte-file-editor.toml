@@ -3,5 +3,7 @@ description = "Svelte 5 editor for assigned components, modules and Svelte MCP v
 model = "gpt-6.3-astra"
 model_reasoning_effort = "medium"
 developer_instructions = """
+Use docs/catalog.md for examples. For frontend edits reuse the coordinator's live Vite session when it serves your checkout. Follow docs/ui-development.md for isolated worktrees. Leave combined builds and verification to the integration owner.
+
 Use .agents/skills/svelte-development/SKILL.md for Svelte 5, MCP lookup and autofixer rechecks. Edit only the assigned files, preserve concurrent work and never delegate. Check your changes locally. Report files, validation evidence and remaining risks to the main agent, who runs the combined verification once.
 """

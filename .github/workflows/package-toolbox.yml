@@ -82,7 +82,7 @@ jobs:
           appendFileSync(process.env.GITHUB_ENV, 'VERSION=' + version + '\n');
           appendFileSync(process.env.GITHUB_ENV, 'PREFIX=osu-toolbox-' + version + '-' + process.env.PLATFORM + '\n');
           const files = execFileSync('git',['ls-files','-z','*LICENSE*','licenses/*','THIRD_PARTY_NOTICES.md',
-            'docs/score-explorer.md','docs/beatmap-explorer.md','docs/replay-viewer.md','docs/skin-studio.md','docs/performance.md','docs/atlas.md']).toString().split('\0').filter(Boolean);
+            'docs/score-explorer.md','docs/score-downloader.md','docs/beatmap-explorer.md','docs/replay-viewer.md','docs/skin-studio.md','docs/performance.md','docs/atlas.md']).toString().split('\0').filter(Boolean);
           const resources = Object.fromEntries(files.map(file=>[resolve(file),file]));
           writeFileSync('bundle.json', JSON.stringify({bundle: {resources}}));
           if (process.env.PACKAGE_HOST !== 'tauri') {

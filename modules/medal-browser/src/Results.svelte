@@ -12,6 +12,7 @@
     MediaCard,
     Table,
   } from '@osu-toolbox/ui';
+  import Solution from './Solution.svelte';
   import type { Pictures } from './pictures';
   import type { Medal, Progress, OpenNearby } from './types';
 
@@ -139,6 +140,9 @@
   <Layout kind="tight">
     <strong>Medal hint</strong>
     <LabelValue>{medal.description || 'No public hint available.'}</LabelValue>
+    {#key medal.id}
+      <Solution text={medal.solution} />
+    {/key}
   </Layout>
 {/snippet}
 

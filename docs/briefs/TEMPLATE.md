@@ -7,7 +7,7 @@
 ## User goal and scope
 
 - <Who needs to do what? Include key preferences, constraints and exclusions.>
-- <Toolbox and standalone behavior, stable/lazer differences, offline and data boundaries.>
+- <Toolbox route, Home and return behavior, stable/lazer differences, offline and data boundaries.>
 
 ## Decisions
 

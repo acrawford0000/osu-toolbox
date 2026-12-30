@@ -1,4 +1,4 @@
-import { readNameLinks } from '@osu-toolbox/score-queries';
+import { parsePlayedSearch, readNameLinks, type ModSelection } from '@osu-toolbox/score-queries';
 import {
   copyPin,
   matchWords,
@@ -187,6 +187,8 @@ export class ReplayFilters {
   order = $state.raw<ReplayOrder>(newest);
   revision: string | number | undefined;
   query = $state('');
+  parsed = $derived(parsePlayedSearch(this.query));
+  mods = $state.raw<ModSelection>({ values: [], strict: false });
   source = $state('');
   origin = $state('');
   mode = $state('');
@@ -227,10 +229,12 @@ export class ReplayFilters {
     list.origin = this.origin;
     list.player = this.player;
     list.mode = this.mode;
+    list.mods = this.mods;
     this.remember('list-' + map.revision);
     this.detail = { map, list };
   }
   reset() {
+    this.mods = { values: [], strict: false };
     this.issue = '';
     this.order = newest;
     this.query = this.source = this.origin = this.mode = this.collection = '';
@@ -302,7 +306,9 @@ export class ReplayFilters {
     const pin = copyPin(this.collection);
     const selected = choices?.find((c) => c.id === this.collection);
     return {
-      query: this.query.trim(),
+      query: this.parsed.query,
+      comparisons: this.parsed.comparisons.length ? this.parsed.comparisons : undefined,
+      mods: this.mods.values.length ? this.mods : undefined,
       kind: this.source || null,
       origin: this.origin || null,
       order: this.order,

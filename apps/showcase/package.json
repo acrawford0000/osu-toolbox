@@ -8,6 +8,7 @@
     "build": "vite build"
   },
   "dependencies": {
+    "@osu-toolbox/score-queries": "workspace:*",
     "@osu-toolbox/ui": "workspace:*",
     "svelte": "catalog:"
   },

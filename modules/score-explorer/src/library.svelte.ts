@@ -29,6 +29,8 @@ export class LibrarySession {
   private deferredRefresh = false;
   private disposed = false;
   private checking = false;
+  closed = $state(false);
+  configured = $state(false);
   private retry?: () => Promise<void>;
   private nameLinks = readNameLinks();
   constructor(
@@ -49,17 +51,19 @@ export class LibrarySession {
         this.error = '';
       }
       this.choices = status.choices;
-      const previous = storage.get('managed');
-      if (
-        !this.choices.length &&
-        (previous === 'yes' || (status.ready && previous !== 'no')) &&
-        !this.settings
-      ) {
+      if (this.choices.length || this.settings || this.closed) return;
+      // The shared history is authoritative even after closing a library or
+      // trying a sample in an earlier session. Never wait for a scan to read it.
+      if (status.ready) {
         await this.open('managed');
-      } else if (!status.ready && !status.choices.length && previous !== 'no' && !this.settings) {
-        // An app already open on the empty welcome page can pick up a sibling's first import.
-        this.timer = setTimeout(() => void this.onFocus(), 5000);
+        return;
       }
+      const sources = await this.desktop.sources();
+      if (this.disposed || this.current || this.busy || this.settings || this.closed) return;
+      this.configured = sources.length > 0;
+      if (storage.get('managed') === 'yes') await this.open('managed');
+      else if (this.configured) await this.poll();
+      else this.timer = setTimeout(() => void this.onFocus(), 5000);
     } catch (e) {
       if (!this.disposed && !this.current) {
         this.error = reason(e);
@@ -90,7 +94,7 @@ export class LibrarySession {
     }
   }
   async onFocus() {
-    if (this.busy || this.disposed || !this.isVisible() || this.error) return;
+    if (this.busy || this.disposed || !this.isVisible() || this.error || this.closed) return;
     if (this.current?.kind === 'managed') await this.poll();
     else if (!this.current) await this.start();
   }
@@ -181,6 +185,7 @@ export class LibrarySession {
           : undefined;
       this.deferredRefresh = false;
       if (!preserve || old?.kind !== kind) this.libraryId++;
+      this.closed = false;
       this.current = next;
       old?.dispose();
       if (!background) this.settings = false;
@@ -205,6 +210,7 @@ export class LibrarySession {
     clearTimeout(this.timer);
     this.current?.dispose();
     this.libraryId++;
+    this.closed = true;
     this.current = undefined;
     this.deferredRefresh = false;
     this.error = '';
@@ -354,6 +360,17 @@ export class LibrarySession {
       this.current?.kind === 'managed'
     ) {
       this.timer = setTimeout(() => void this.poll(), 3000);
+    } else if (
+      this.epoch === epoch &&
+      id === this.request &&
+      !this.disposed &&
+      !this.current &&
+      !this.settings &&
+      !this.closed &&
+      !this.busy
+    ) {
+      // A sibling may finish the first import without a local update event.
+      this.timer = setTimeout(() => void this.onFocus(), 5000);
     }
   }
 }

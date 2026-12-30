@@ -1,19 +1,37 @@
+import { FramePacer } from '../modules/replay-viewer/src/frame-pacer';
 import { copies, exerciseCopy, append, key } from './copy-fixture';
 import { expect, test, type Page } from '@playwright/test';
 import { sample as scores } from '../modules/score-explorer/src/sample';
 import { recording } from './replay-recording';
 
-const routes = {
-  toolbox: 'http://127.0.0.1:4420/#replay-viewer',
-  standalone: 'http://127.0.0.1:4425/',
-};
+test('independent replay windows pace a shared clock without drift or catch-up bursts', () => {
+  const rates = [143.996, 74.973, 60, 59.94, 240, 0];
+  const windows = rates.map(() => new FramePacer());
+  const samples = rates.map(() => [] as number[]);
+  for (let i = 0; i < 1440; i++) {
+    const at = (i * 1000) / 144 + Math.sin(i) * 0.3;
+    windows.forEach((window, j) => {
+      if (window.due(at, rates[j]!)) samples[j]!.push(i);
+    });
+  }
+  expect(samples.map((s) => s.length)).toEqual([1440, 750, 600, 600, 1440, 1440]);
+  expect(samples[2]!.slice(1).every((v, i) => [2, 3].includes(v - samples[2]![i]!))).toBe(true);
+  const clock = windows[2]!;
+  expect(clock.due(10500, 60)).toBe(true);
+  expect(clock.due(10507, 60)).toBe(false);
+  expect(clock.due(10508, 75)).toBe(true);
+  expect(clock.due(10509, 75, 1)).toBe(true);
+  expect(clock.due(10510, 0)).toBe(true);
+  expect(clock.due(10511, 60)).toBe(true);
+});
+
+const viewerUrl = 'http://127.0.0.1:4420/#replay-viewer';
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const seek = (page: Page) => page.getByRole('slider', { name: 'Replay position' });
 const capture = process.env.REPLAY_CAPTURE;
 
 async function open(
   page: Page,
-  host: keyof typeof routes,
   missingMap = false,
   scoreRoute: false | { local?: boolean } = false,
   audio = false,
@@ -28,7 +46,11 @@ async function open(
       beatmap.mode = replay.mode = mode;
       Object.assign(replay, { playerId: 42 });
       // Two consecutive misses should share one clickable target in the compact bar.
-      if (mode === 1) replay.frames = replay.frames.filter(([time]) => time !== 38625);
+      if (mode === 1) {
+        replay.frames = replay.frames.filter(([time]) => time !== 38625);
+        const rims = replay.frames.find(([time]) => time === 25125);
+        if (rims) rims[3] = 10;
+      }
       let opened = 0,
         located = 0;
       const calls: string[] = [];
@@ -82,6 +104,8 @@ async function open(
           ) {
             calls.push(command + (args.kind ? '/' + args.kind : ''));
             switch (command) {
+              case 'monitor_refresh':
+                return Number(localStorage.getItem('fixture-monitor')) || null;
               case 'viewer_player_flag': {
                 const { target, action } = args as {
                   target: unknown;
@@ -522,337 +546,362 @@ async function open(
     await button(page, 'Open imported scores').click();
     return;
   }
-  await page.goto(routes[host]);
+  await page.goto(viewerUrl);
   await button(page, 'Open replay').click();
 }
 
-for (const host of ['toolbox', 'standalone'] as const) {
-  test(host + ' · Unlimited FPS is opt-in, persists and stops on pause', async ({ page }) => {
-    await open(page, host);
-    await button(page, 'Viewer options').click();
-    const option = page.getByRole('checkbox', { name: 'Unlimited FPS' });
-    await expect(option).not.toBeChecked();
-    await option.press('Space');
-    await expect(option).toBeChecked();
-    await page.evaluate(() =>
-      localStorage.setItem(
-        'osu-toolbox.performance.v1',
-        JSON.stringify({
-          enabled: true,
-          metrics: ['fps', 'draws'],
-          corner: 'br',
-          size: 13,
-          interval: 500,
-          color: null,
-          seconds: 30,
-        }),
-      ),
+test('toolbox · per-window refresh pacing follows monitor changes and pause', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('fixture-monitor', '30');
+    localStorage.setItem(
+      'osu-toolbox.performance.v1',
+      JSON.stringify({
+        enabled: true,
+        metrics: ['fps', 'draws'],
+        corner: 'br',
+        size: 13,
+        interval: 500,
+        color: null,
+        seconds: 30,
+      }),
     );
-    await page.reload();
-    await button(page, 'Open replay').click();
-    await button(page, 'Viewer options').click();
-    await expect(option).toBeChecked();
-    await page.keyboard.press('Escape');
-    await button(page, 'Play').click();
-    const count = () => page.evaluate(() => window.__replayFrames?.completed ?? 0);
-    await expect.poll(count).toBeGreaterThan(3);
-    await expect
-      .poll(() => page.evaluate(() => window.__replayFrames?.displayed ?? 0))
-      .toBeGreaterThan(0);
-    const overlay = page.getByRole('complementary', { name: 'Performance overlay' });
-    await expect(overlay).toContainText('FPS · render complete');
-    await expect(overlay).toContainText('FPS · rAF');
-    await expect(overlay).toContainText('draws/s');
-    await button(page, 'Pause').click();
-    await expect(overlay).not.toContainText('FPS · render complete');
-    const paused = await count();
-    await seek(page).fill('25000');
-    await expect(seek(page)).toHaveValue('25000');
-    expect(await count()).toBe(paused);
-    await button(page, 'Viewer options').click();
-    await option.uncheck();
-    await page.keyboard.press('Escape');
-    await button(page, 'Play').click();
-    await expect.poll(async () => Number(await seek(page).inputValue())).toBeGreaterThan(25200);
-    // Paced WebGPU still uses the renderer. It must not refill the queue
-    // between display ticks. Compatibility builds draw without a worker.
-    const paced = await page.evaluate(async () => {
-      const samples = window.__replayFrames!;
-      const start = samples.completed;
-      for (let tick = 0; tick < 24; tick++) {
-        await new Promise(requestAnimationFrame);
+  });
+  await open(page);
+  const overlay = page.getByRole('complementary', { name: 'Performance overlay' });
+  await expect(overlay).toContainText('30.00 Hz · display');
+  await button(page, 'Play').click();
+  await expect(overlay).toContainText('FPS paced');
+  await expect(overlay).toContainText('FPS · rAF');
+  await page.evaluate(() => {
+    localStorage.setItem('fixture-monitor', '74.973');
+    window.dispatchEvent(new Event('focus'));
+  });
+  await expect(overlay).toContainText('74.97 Hz · display');
+  await button(page, 'Pause').click();
+  await expect(overlay).not.toContainText('FPS paced');
+  await page.evaluate(() => {
+    localStorage.removeItem('fixture-monitor');
+    window.dispatchEvent(new Event('focus'));
+  });
+  await expect(overlay).not.toContainText('Hz · display');
+});
+test('toolbox · Unlimited FPS is opt-in, persists and stops on pause', async ({ page }) => {
+  await open(page);
+  await button(page, 'Viewer options').click();
+  const option = page.getByRole('checkbox', { name: 'Unlimited FPS' });
+  await expect(option).not.toBeChecked();
+  await option.press('Space');
+  await expect(option).toBeChecked();
+  await page.evaluate(() =>
+    localStorage.setItem(
+      'osu-toolbox.performance.v1',
+      JSON.stringify({
+        enabled: true,
+        metrics: ['fps', 'draws'],
+        corner: 'br',
+        size: 13,
+        interval: 500,
+        color: null,
+        seconds: 30,
+      }),
+    ),
+  );
+  await page.reload();
+  await button(page, 'Open replay').click();
+  await button(page, 'Viewer options').click();
+  await expect(option).toBeChecked();
+  await page.keyboard.press('Escape');
+  await button(page, 'Play').click();
+  const count = () => page.evaluate(() => window.__replayFrames?.completed ?? 0);
+  await expect.poll(count).toBeGreaterThan(3);
+  await expect
+    .poll(() => page.evaluate(() => window.__replayFrames?.displayed ?? 0))
+    .toBeGreaterThan(0);
+  const overlay = page.getByRole('complementary', { name: 'Performance overlay' });
+  await expect(overlay).toContainText('FPS · render complete');
+  await expect(overlay).toContainText('FPS · rAF');
+  await expect(overlay).toContainText('draws/s');
+  await button(page, 'Pause').click();
+  await expect(overlay).not.toContainText('FPS · render complete');
+  const paused = await count();
+  await seek(page).fill('25000');
+  await expect(seek(page)).toHaveValue('25000');
+  expect(await count()).toBe(paused);
+  await button(page, 'Viewer options').click();
+  await option.uncheck();
+  await page.keyboard.press('Escape');
+  await button(page, 'Play').click();
+  await expect.poll(async () => Number(await seek(page).inputValue())).toBeGreaterThan(25200);
+  // Paced WebGPU still uses the renderer. It must not refill the queue
+  // between display ticks. Compatibility builds draw without a worker.
+  const paced = await page.evaluate(async () => {
+    const samples = window.__replayFrames!;
+    const start = samples.completed;
+    for (let tick = 0; tick < 24; tick++) {
+      await new Promise(requestAnimationFrame);
+    }
+    return samples.completed - start;
+  });
+  expect(paced).toBeLessThanOrEqual(25);
+});
+test('toolbox · Unlimited FPS falls back when workers are blocked', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    window.Worker = class extends Worker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        if (options?.name === 'Replay tile' || options?.name?.startsWith('Beam '))
+          throw Error('Worker unavailable');
+        super(url, options);
       }
-      return samples.completed - start;
-    });
-    expect(paced).toBeLessThanOrEqual(25);
+    };
   });
-  test(host + ' · Unlimited FPS falls back when workers are blocked', async ({ page }) => {
-    await open(page, host);
-    await page.evaluate(() => {
-      window.Worker = class extends Worker {
-        constructor(url: string | URL, options?: WorkerOptions) {
-          if (options?.name === 'Replay tile' || options?.name?.startsWith('Beam '))
-            throw Error('Worker unavailable');
-          super(url, options);
+  await button(page, 'Viewer options').click();
+  await page.getByRole('checkbox', { name: 'Unlimited FPS' }).check();
+  await page.keyboard.press('Escape');
+  await button(page, 'Play').click();
+  const start = Number(await seek(page).inputValue());
+  await expect.poll(async () => Number(await seek(page).inputValue())).toBeGreaterThan(start + 250);
+  await button(page, 'Viewer options').click();
+  await expect(page.getByText(/Refresh synced · worker unavailable/)).toBeVisible();
+  expect(await page.evaluate(() => window.__replayFrames?.completed)).toBe(0);
+});
+test('toolbox · player flag survives offline reopening and keeps overrides separate', async ({
+  page,
+}) => {
+  await open(page);
+  await button(page, 'Viewer options').click();
+  const select = page.getByLabel('Flag country');
+  await button(page, 'Get flag from osu!').click();
+  await expect(select.locator('option:checked')).toContainText('United Kingdom');
+  await select.selectOption('JP');
+  await expect(select).toHaveValue('JP');
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => JSON.parse(localStorage.getItem('test-flag-{"account":42}') ?? '{}').manual,
+      ),
+    )
+    .toBe('JP');
+  await page.reload();
+  await button(page, 'Open replay').click();
+  await button(page, 'Viewer options').click();
+  await expect(select).toHaveValue('JP');
+  await button(page, 'Refresh from osu!').click();
+  await expect(page.getByText('Offline. Saved country unchanged.')).toBeVisible();
+  await expect(select).toHaveValue('JP');
+  await select.selectOption('');
+  await expect(select.locator('option:checked')).toContainText('United Kingdom');
+});
+test('toolbox · replay cards distinguish unavailable stats, reuse covers and preserve zero', async ({
+  page,
+}) => {
+  await open(page);
+  await page.evaluate(() => Reflect.set(window, 'holdBackground', true));
+  await button(page, 'Search replays').click();
+  const search = page.getByRole('searchbox', { name: 'Search replays' });
+  await expect(search).toBeFocused();
+  const results = page.getByRole('region', { name: 'Search results' });
+  await expect(results.getByText('2:28 · 210–240 BPM')).toBeVisible();
+  await page.waitForFunction(() => typeof Reflect.get(window, 'allowBackground') === 'function');
+  await page.evaluate(() => {
+    Reflect.set(window, 'holdBackground', false);
+    Reflect.get(window, 'allowBackground')();
+  });
+  await expect(results.locator('article img')).toHaveCount(1);
+  const backgrounds = async () =>
+    (await recordedCalls(page)).filter((c) => c === 'viewer_media/background').length;
+  const before = await backgrounds();
+  const details = async () =>
+    (await recordedCalls(page)).filter((c) => c === 'detail:' + 'a'.repeat(32)).length;
+  await expect(results.getByText('2:28 · 210–240 BPM')).toBeVisible();
+  const beforeDetails = await details();
+  const batches = async () =>
+    (await recordedCalls(page)).filter((c) => c === 'beatmap_card_details').length;
+  const beforeBatches = await batches();
+  expect(beforeBatches).toBeGreaterThan(0);
+  await search.fill('stats');
+  const cards = results.getByRole('article');
+  await expect(cards).toHaveCount(3);
+  await expect(results.locator('article img')).toHaveCount(3);
+  expect(await backgrounds()).toBe(before + 1);
+  await expect.poll(details).toBe(beforeDetails + 1);
+  expect(await batches()).toBe(beforeBatches + 1);
+  expect(await recordedCalls(page)).not.toContain('beatmap_details');
+  const sources = await results
+    .locator('article img')
+    .evaluateAll((images) => images.map((img) => img.getAttribute('src')));
+  expect(new Set(sources).size).toBe(1);
+  for (const text of ['Exported file', '300.3 pp', '97.44%', '6.92', '679,355'])
+    await expect(cards.nth(0)).toContainText(text);
+  for (const text of ['Score history', '0.0 pp', '0.00%'])
+    await expect(cards.nth(1)).toContainText(text);
+  await expect(cards.nth(2)).toContainText('PP unavailable');
+  await expect(cards.nth(2)).not.toContainText('0.0 pp');
+  await expect(cards.nth(2)).not.toContainText('★');
+  await expect(cards.nth(0)).toContainText('Map stats · Played');
+  await expect(cards.nth(1)).toContainText('AR 9.0');
+  await expect(cards.nth(1)).toContainText('★ 5.20');
+  await expect(cards.nth(2)).toContainText('Map stats · Base');
+  for (const stat of ['AR 10.3', 'CS 5.0', 'OD 9.1', 'HP 3.5', '2:28 · 210–240 BPM'])
+    await expect(cards.nth(0)).toContainText(stat);
+  await expect(cards.nth(0).getByText('2:28 · 210–240 BPM')).toHaveAttribute(
+    'title',
+    /1\.5× speed · Base 3:42/,
+  );
+  await expect(cards.nth(2)).toContainText('— · — BPM');
+  await snapshot(page, 'search');
+  await search.fill('none');
+  await expect(cards).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate(async (url) => {
+        try {
+          return (await fetch(url!)).ok;
+        } catch {
+          return false;
         }
-      };
-    });
-    await button(page, 'Viewer options').click();
-    await page.getByRole('checkbox', { name: 'Unlimited FPS' }).check();
-    await page.keyboard.press('Escape');
-    await button(page, 'Play').click();
-    const start = Number(await seek(page).inputValue());
-    await expect
-      .poll(async () => Number(await seek(page).inputValue()))
-      .toBeGreaterThan(start + 250);
-    await button(page, 'Viewer options').click();
-    await expect(page.getByText(/Refresh synced · worker unavailable/)).toBeVisible();
-    expect(await page.evaluate(() => window.__replayFrames?.completed)).toBe(0);
+      }, sources[0]),
+    )
+    .toBe(false);
+});
+test('toolbox · filter by player before paging and keep the selected mode and sort', async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'osu-toolbox.explorer.v1.nameLinks',
+      JSON.stringify([
+        { from: 'name:former', to: 'id:50' },
+        { from: null, to: 'id:32' },
+        { from: 'name:' + '歌'.repeat(100), to: 'id:32' },
+      ]),
+    ),
+  );
+  await open(page);
+  await button(page, 'Search replays').click();
+  const results = page.getByRole('region', { name: 'Search results' });
+  await expect(results.getByRole('article')).toContainText('Kira');
+  await button(page, 'Player').click();
+  const picker = page.getByRole('searchbox', { name: 'Search players' });
+  await expect(picker).toBeFocused();
+  await picker.fill('sora');
+  await picker.press('Enter');
+  await expect(results.getByRole('article')).toContainText('Sora');
+  await expect(results.getByRole('article')).toContainText('2:57 · 175–200 BPM');
+  const mode = page.getByLabel('Mode', { exact: true });
+  const sort = page.getByLabel('Sort by', { exact: true });
+  await mode.selectOption('1');
+  await sort.selectOption('stars');
+  await button(page, 'Next').click();
+  await expect(results.getByRole('article')).toContainText('Kinu – Second');
+  const requests = (await recordedCalls(page)).filter((c) => c.startsWith('recordings:'));
+  expect(JSON.parse(requests.at(-1)!.slice('recordings:'.length))).toMatchObject({
+    player: 'Sora',
+    nameLinks: [{ from: 'name:former', to: 'id:50' }],
+    mode: 1,
+    order: { by: 'stars', ascending: false },
+    offset: 295,
   });
-  test(
-    host + ' · player flag survives offline reopening and keeps overrides separate',
-    async ({ page }) => {
-      await open(page, host);
-      await button(page, 'Viewer options').click();
-      const select = page.getByLabel('Flag country');
-      await button(page, 'Get flag from osu!').click();
-      await expect(select.locator('option:checked')).toContainText('United Kingdom');
-      await select.selectOption('JP');
-      await expect(select).toHaveValue('JP');
-      await expect
-        .poll(() =>
-          page.evaluate(
-            () => JSON.parse(localStorage.getItem('test-flag-{"account":42}') ?? '{}').manual,
-          ),
-        )
-        .toBe('JP');
-      await page.reload();
-      await button(page, 'Open replay').click();
-      await button(page, 'Viewer options').click();
-      await expect(select).toHaveValue('JP');
-      await button(page, 'Refresh from osu!').click();
-      await expect(page.getByText('Offline. Saved country unchanged.')).toBeVisible();
-      await expect(select).toHaveValue('JP');
-      await select.selectOption('');
-      await expect(select.locator('option:checked')).toContainText('United Kingdom');
-    },
-  );
-  test(
-    host + ' · replay cards distinguish unavailable stats, reuse covers and preserve zero',
-    async ({ page }) => {
-      await open(page, host);
-      await page.evaluate(() => Reflect.set(window, 'holdBackground', true));
-      await button(page, 'Search replays').click();
-      const search = page.getByRole('searchbox', { name: 'Search replays' });
-      await expect(search).toBeFocused();
-      const results = page.getByRole('region', { name: 'Search results' });
-      await expect(results.getByText('2:28 · 210–240 BPM')).toBeVisible();
-      await page.waitForFunction(
-        () => typeof Reflect.get(window, 'allowBackground') === 'function',
-      );
-      await page.evaluate(() => {
-        Reflect.set(window, 'holdBackground', false);
-        Reflect.get(window, 'allowBackground')();
-      });
-      await expect(results.locator('article img')).toHaveCount(1);
-      const backgrounds = async () =>
-        (await recordedCalls(page)).filter((c) => c === 'viewer_media/background').length;
-      const before = await backgrounds();
-      const details = async () =>
-        (await recordedCalls(page)).filter((c) => c === 'detail:' + 'a'.repeat(32)).length;
-      await expect(results.getByText('2:28 · 210–240 BPM')).toBeVisible();
-      const beforeDetails = await details();
-      const batches = async () =>
-        (await recordedCalls(page)).filter((c) => c === 'beatmap_card_details').length;
-      const beforeBatches = await batches();
-      expect(beforeBatches).toBeGreaterThan(0);
-      await search.fill('stats');
-      const cards = results.getByRole('article');
-      await expect(cards).toHaveCount(3);
-      await expect(results.locator('article img')).toHaveCount(3);
-      expect(await backgrounds()).toBe(before + 1);
-      await expect.poll(details).toBe(beforeDetails + 1);
-      expect(await batches()).toBe(beforeBatches + 1);
-      expect(await recordedCalls(page)).not.toContain('beatmap_details');
-      const sources = await results
-        .locator('article img')
-        .evaluateAll((images) => images.map((img) => img.getAttribute('src')));
-      expect(new Set(sources).size).toBe(1);
-      for (const text of ['Exported file', '300.3 pp', '97.44%', '6.92', '679,355'])
-        await expect(cards.nth(0)).toContainText(text);
-      for (const text of ['Score history', '0.0 pp', '0.00%'])
-        await expect(cards.nth(1)).toContainText(text);
-      await expect(cards.nth(2)).toContainText('PP unavailable');
-      await expect(cards.nth(2)).not.toContainText('0.0 pp');
-      await expect(cards.nth(2)).not.toContainText('★');
-      await expect(cards.nth(0)).toContainText('Map stats · Played');
-      await expect(cards.nth(1)).toContainText('AR 9.0');
-      await expect(cards.nth(1)).toContainText('★ 5.20');
-      await expect(cards.nth(2)).toContainText('Map stats · Base');
-      for (const stat of ['AR 10.3', 'CS 5.0', 'OD 9.1', 'HP 3.5', '2:28 · 210–240 BPM'])
-        await expect(cards.nth(0)).toContainText(stat);
-      await expect(cards.nth(0).getByText('2:28 · 210–240 BPM')).toHaveAttribute(
-        'title',
-        /1\.5× speed · Base 3:42/,
-      );
-      await expect(cards.nth(2)).toContainText('— · — BPM');
-      await snapshot(page, host, 'search');
-      await search.fill('none');
-      await expect(cards).toHaveCount(0);
-      await expect
-        .poll(() =>
-          page.evaluate(async (url) => {
-            try {
-              return (await fetch(url!)).ok;
-            } catch {
-              return false;
-            }
-          }, sources[0]),
-        )
-        .toBe(false);
-    },
-  );
-  test(
-    host + ' · filter by player before paging and keep the selected mode and sort',
-    async ({ page }) => {
-      await page.addInitScript(() =>
-        localStorage.setItem(
-          'osu-toolbox.explorer.v1.nameLinks',
-          JSON.stringify([
-            { from: 'name:former', to: 'id:50' },
-            { from: null, to: 'id:32' },
-            { from: 'name:' + '歌'.repeat(100), to: 'id:32' },
-          ]),
-        ),
-      );
-      await open(page, host);
-      await button(page, 'Search replays').click();
-      const results = page.getByRole('region', { name: 'Search results' });
-      await expect(results.getByRole('article')).toContainText('Kira');
-      await button(page, 'Player').click();
-      const picker = page.getByRole('searchbox', { name: 'Search players' });
-      await expect(picker).toBeFocused();
-      await picker.fill('sora');
-      await picker.press('Enter');
-      await expect(results.getByRole('article')).toContainText('Sora');
-      await expect(results.getByRole('article')).toContainText('2:57 · 175–200 BPM');
-      const mode = page.getByLabel('Mode', { exact: true });
-      const sort = page.getByLabel('Sort by', { exact: true });
-      await mode.selectOption('1');
-      await sort.selectOption('stars');
-      await button(page, 'Next').click();
-      await expect(results.getByRole('article')).toContainText('Kinu – Second');
-      const requests = (await recordedCalls(page)).filter((c) => c.startsWith('recordings:'));
-      expect(JSON.parse(requests.at(-1)!.slice('recordings:'.length))).toMatchObject({
-        player: 'Sora',
-        nameLinks: [{ from: 'name:former', to: 'id:50' }],
-        mode: 1,
-        order: { by: 'stars', ascending: false },
-        offset: 295,
-      });
-      await button(page, 'Reset filters').click();
-      await expect(mode).toHaveValue('');
-      await expect(sort).toHaveValue('date');
-      await expect(button(page, 'Player')).toContainText('All players');
-      await expect(results.getByRole('article')).toContainText('Kira');
-      await page.getByRole('checkbox', { name: 'Include Auto maps' }).check();
-      await expect(results.getByRole('article')).toHaveCount(25);
-      await expect(results.getByRole('article').nth(1)).toContainText('★ 5.11');
-      await button(page, 'Next').click();
-      await expect(results.getByRole('article')).toHaveCount(1);
-      await expect(results.getByRole('article')).toContainText('Orbits 24');
-      await button(page, 'Previous').click();
-      await expect(results.getByRole('article')).toHaveCount(25);
-      await page.setViewportSize({ width: 420, height: 800 });
-      await expect(mode).toBeVisible();
-      await expect
-        .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
-        .toBeLessThanOrEqual(420);
-    },
-  );
-  test(host + ' · compact Escape dismisses navigation before replay B search', async ({ page }) => {
-    await open(page, host);
-    await button(page, 'Compare').click();
-    const comparison = page.getByRole('complementary', { name: 'Replay comparison' });
-    await comparison.getByRole('button', { name: 'Search replays' }).click();
-    const chooser = page.getByRole('heading', { name: 'Choose replay · B' });
-    await expect(chooser).toBeVisible();
-    await page.setViewportSize({ width: 1024, height: 800 });
-    const navigation = button(page, 'Open navigation');
-    await navigation.press('Enter');
-    await expect(page.getByRole('dialog', { name: 'Navigation' })).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(navigation).toBeFocused();
-    await expect(chooser).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(chooser).toHaveCount(0);
-    await expect(comparison).toBeVisible();
-  });
-  test(
-    host + ' · add replay B from search and compare a different difficulty on one clock',
-    async ({ page }) => {
-      await open(page, host);
-      await seek(page).fill('25000');
-      await button(page, 'Search replays').click();
-      await page.getByRole('button', { name: /Use as B/ }).click();
-      await expect(page.getByLabel(/^B · Kira/)).toBeVisible();
-      await expect(seek(page)).toHaveValue('25000');
-      await expect(button(page, 'Overlay')).toBeEnabled();
-      expect(await recordedCalls(page)).not.toContain('viewer_same_audio');
-      const compare = page.getByRole('complementary', { name: 'Replay comparison' });
-      await compare.getByRole('button', { name: 'Search replays' }).click();
-      const heading = page.getByRole('heading', { name: 'Choose replay · B' });
-      await expect(heading).toBeVisible();
-      const query = page.getByRole('searchbox', { name: 'Search replays' });
-      await expect(query).toBeFocused();
-      await expect(query).toHaveValue('Afterglow');
-      await expect(page.getByLabel('Mode', { exact: true })).toHaveValue('');
-      await expect(page.getByRole('checkbox', { name: 'Include Auto maps' })).toBeChecked();
-      const match = page.getByRole('article').filter({ hasText: 'Kira' });
-      await expect(match).toContainText('351× 300');
-      await expect(match).toContainText('Highest combo 512×');
-      await expect(match.getByRole('button', { name: /Use as B · Beyond/ })).toBeVisible();
-      await snapshot(page, host, 'choose');
-      await button(page, 'More filters').click();
-      const difficulty = page.getByLabel('Difficulty', { exact: true });
-      await expect(difficulty).toHaveValue('song');
-      await page.getByLabel('Game client').selectOption('lazer');
-      await difficulty.selectOption('set');
-      await page.getByRole('button', { name: /Use as B · Edited/ }).click();
-      await expect(page.getByText(/same playable audio file/)).toBeVisible();
-      await button(page, 'Cancel').click();
-      await expect(button(page, 'Overlay')).toBeEnabled();
-      await expect(page.getByLabel(/^B · Kira/)).toBeVisible();
-      await compare.getByRole('button', { name: 'Search replays' }).click();
-      await expect(page.getByLabel('Game client')).toHaveValue('lazer');
-      await expect(difficulty).toHaveValue('set');
-      await page.getByRole('button', { name: /Use as B · Expert/ }).click();
-      await expect(heading).toHaveCount(0);
-      await expect(button(page, 'Split view')).toHaveAttribute('aria-pressed', 'true');
-      await expect(button(page, 'Overlay')).toBeDisabled();
-      const experimental = page.getByLabel('Experimental difficulty overlay');
-      await experimental.check();
-      await button(page, 'Hidden visuals').click();
-      await snapshot(page, host, 'difficulty-overlay');
-      await expect(button(page, 'Overlay')).toHaveAttribute('aria-pressed', 'true');
-      await page.getByLabel('Tint hitcircles by player').uncheck();
-      await experimental.uncheck();
-      await expect(compare).toContainText('A · Beyond / B · Expert');
-      await expect(seek(page)).toHaveValue('25000');
-      await button(page, 'Auto for B').click();
-      await button(page, 'Restore B').click();
-      await button(page, 'Swap A/B').click();
-      await expect(compare).toContainText('A · Expert / B · Beyond');
-      await expect(seek(page)).toHaveValue('25000');
-      await button(page, 'Remove B').click();
-      await expect(page.getByLabel(/^A · Kira/)).toBeVisible();
-      await expect(button(page, 'Open second replay')).toBeVisible();
-    },
-  );
-}
+  await button(page, 'Reset filters').click();
+  await expect(mode).toHaveValue('');
+  await expect(sort).toHaveValue('date');
+  await expect(button(page, 'Player')).toContainText('All players');
+  await expect(results.getByRole('article')).toContainText('Kira');
+  await page.getByRole('checkbox', { name: 'Include Auto maps' }).check();
+  await expect(results.getByRole('article')).toHaveCount(25);
+  await expect(results.getByRole('article').nth(1)).toContainText('★ 5.11');
+  await button(page, 'Next').click();
+  await expect(results.getByRole('article')).toHaveCount(1);
+  await expect(results.getByRole('article')).toContainText('Orbits 24');
+  await button(page, 'Previous').click();
+  await expect(results.getByRole('article')).toHaveCount(25);
+  await page.setViewportSize({ width: 420, height: 800 });
+  await expect(mode).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(420);
+});
+test('toolbox · compact Escape dismisses navigation before replay B search', async ({ page }) => {
+  await open(page);
+  await button(page, 'Compare').click();
+  const comparison = page.getByRole('complementary', { name: 'Replay comparison' });
+  await comparison.getByRole('button', { name: 'Search replays' }).click();
+  const chooser = page.getByRole('heading', { name: 'Choose replay · B' });
+  await expect(chooser).toBeVisible();
+  await page.setViewportSize({ width: 1024, height: 800 });
+  const navigation = button(page, 'Open navigation');
+  await navigation.press('Enter');
+  await expect(page.getByRole('dialog', { name: 'Navigation' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(navigation).toBeFocused();
+  await expect(chooser).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(chooser).toHaveCount(0);
+  await expect(comparison).toBeVisible();
+});
+test('toolbox · add replay B from search and compare a different difficulty on one clock', async ({
+  page,
+}) => {
+  await open(page);
+  await seek(page).fill('25000');
+  await button(page, 'Search replays').click();
+  await page.getByRole('button', { name: /Use as B/ }).click();
+  await expect(page.getByLabel(/^B · Kira/)).toBeVisible();
+  await expect(seek(page)).toHaveValue('25000');
+  await expect(button(page, 'Overlay')).toBeEnabled();
+  expect(await recordedCalls(page)).not.toContain('viewer_same_audio');
+  const compare = page.getByRole('complementary', { name: 'Replay comparison' });
+  await compare.getByRole('button', { name: 'Search replays' }).click();
+  const heading = page.getByRole('heading', { name: 'Choose replay · B' });
+  await expect(heading).toBeVisible();
+  const query = page.getByRole('searchbox', { name: 'Search replays' });
+  await expect(query).toBeFocused();
+  await expect(query).toHaveValue('Afterglow');
+  await expect(page.getByLabel('Mode', { exact: true })).toHaveValue('');
+  await expect(page.getByRole('checkbox', { name: 'Include Auto maps' })).toBeChecked();
+  const match = page.getByRole('article').filter({ hasText: 'Kira' });
+  await expect(match).toContainText('351× 300');
+  await expect(match).toContainText('Highest combo 512×');
+  await expect(match.getByRole('button', { name: /Use as B · Beyond/ })).toBeVisible();
+  await snapshot(page, 'choose');
+  await button(page, 'More filters').click();
+  const difficulty = page.getByLabel('Difficulty', { exact: true });
+  await expect(difficulty).toHaveValue('song');
+  await page.getByLabel('Game client').selectOption('lazer');
+  await difficulty.selectOption('set');
+  await page.getByRole('button', { name: /Use as B · Edited/ }).click();
+  await expect(page.getByText(/same playable audio file/)).toBeVisible();
+  await button(page, 'Cancel').click();
+  await expect(button(page, 'Overlay')).toBeEnabled();
+  await expect(page.getByLabel(/^B · Kira/)).toBeVisible();
+  await compare.getByRole('button', { name: 'Search replays' }).click();
+  await expect(page.getByLabel('Game client')).toHaveValue('lazer');
+  await expect(difficulty).toHaveValue('set');
+  await page.getByRole('button', { name: /Use as B · Expert/ }).click();
+  await expect(heading).toHaveCount(0);
+  await expect(button(page, 'Split view')).toHaveAttribute('aria-pressed', 'true');
+  await expect(button(page, 'Overlay')).toBeDisabled();
+  const experimental = page.getByLabel('Experimental difficulty overlay');
+  await experimental.check();
+  await button(page, 'Hidden visuals').click();
+  await snapshot(page, 'difficulty-overlay');
+  await expect(button(page, 'Overlay')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByLabel('Tint hitcircles by player').uncheck();
+  await experimental.uncheck();
+  await expect(compare).toContainText('A · Beyond / B · Expert');
+  await expect(seek(page)).toHaveValue('25000');
+  await button(page, 'Auto for B').click();
+  await button(page, 'Restore B').click();
+  await button(page, 'Swap A/B').click();
+  await expect(compare).toContainText('A · Expert / B · Beyond');
+  await expect(seek(page)).toHaveValue('25000');
+  await button(page, 'Remove B').click();
+  await expect(page.getByLabel(/^A · Kira/)).toBeVisible();
+  await expect(button(page, 'Open second replay')).toBeVisible();
+});
 
 test('two Auto previews across modes, review audio and keep A on cancel', async ({ page }) => {
-  await open(page, 'toolbox');
+  await open(page);
   await button(page, 'Search replays').click();
   await page.getByRole('checkbox', { name: 'Auto only' }).click();
   await button(page, 'Watch Auto Kinu – Orbits 1 [Beyond]').click();
@@ -891,7 +940,7 @@ test('two Auto previews across modes, review audio and keep A on cancel', async 
   await expect(side.getByRole('button', { name: /Align audio · B -250 ms/ })).toBeVisible();
 });
 test('float transport, event inspector and window mixer and rejoin them', async ({ page }) => {
-  await open(page, 'toolbox');
+  await open(page);
   const detach = async (name: string) => {
     const popup = page.waitForEvent('popup');
     await button(page, 'Pop out ' + name).click();
@@ -918,7 +967,7 @@ test('float transport, event inspector and window mixer and rejoin them', async 
   await expect(button(page, 'New window skin')).toBeVisible();
 });
 test('mania speed hotkeys stay in the focused replay window', async ({ page }) => {
-  await open(page, 'standalone', false, false, false, 3);
+  await open(page, false, false, false, 3);
   const speed = (p: Page) => p.getByRole('slider', { name: 'Mania scroll speed' });
   await speed(page).fill('22');
   await page.locator('canvas').first().click();
@@ -939,11 +988,11 @@ test('mania speed hotkeys stay in the focused replay window', async ({ page }) =
   await child.close();
 });
 
-async function snapshot(page: Page, host: string, layout: string) {
+async function snapshot(page: Page, layout: string) {
   if (!capture) return;
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({
-    path: capture + '/' + host + '-' + layout + '.png',
+    path: capture + '/toolbox-' + layout + '.png',
     animations: 'disabled',
   });
 }
@@ -975,310 +1024,350 @@ async function recordedCalls(page: Page) {
   return page.evaluate(() => Reflect.get(window, 'replayCalls') as string[]);
 }
 
-for (const host of ['toolbox', 'standalone'] as const) {
-  test(
-    host + ' · browse all difficulties, watch Auto, return to an exact page and filter recordings',
-    async ({ page }) => {
-      await open(page, host);
-      await page.goto(routes[host]);
-      await page.reload();
-      await button(page, 'Search replays').click();
-      const show = page.getByRole('checkbox', { name: 'Auto only' });
-      await show.click();
-      await expect(page.getByLabel('Sort by', { exact: true })).toHaveCount(0);
-      const search = page.getByRole('searchbox', { name: 'Search beatmaps' });
-      await search.fill('Orbits');
-      await button(page, 'More filters').click();
-      await page.getByLabel('Game client').selectOption('stable');
-      await page.getByLabel('Mode', { exact: true }).selectOption('0');
-      await page.getByLabel('Collection', { exact: true }).selectOption('list-a');
-      const row = (n: number) =>
-        page.getByRole('button', {
-          name: 'Watch Auto Kinu – Orbits ' + n + ' [Beyond]',
-          exact: true,
-        });
-      await row(0).click();
-      await expect(page.getByText(/This beatmap changed/)).toBeVisible();
-      await button(page, 'Dismiss').click();
-      await button(page, 'Refresh beatmaps').click();
-      await expect.poll(() => recordedCalls(page)).toContain('music_refresh');
-      await button(page, 'Next').click();
-      await expect(row(24)).toBeVisible();
-      const requests = (await recordedCalls(page)).filter((s) => s.startsWith('maps:'));
-      expect(JSON.parse(requests.at(-1)!.slice(5))).toMatchObject({
-        collection: 'list-a',
-        collection_revision: 'v1',
-        offset: 24,
-        search: 'Orbits',
-        mode: 0,
-        kind: 'stable',
-      });
-      await snapshot(page, host, 'beatmaps');
-      await row(24).click();
-      await expect(page.getByText(/Auto preview · Generated inputs/).first()).toBeVisible();
-      await expect(page.getByText('Auto inputs')).toBeVisible();
-      await seek(page).fill('84510');
-      await seek(page).fill('12400');
-      await expect(seek(page)).toHaveValue('12400');
-      await button(page, 'Next Auto frame').click();
-      await expect(seek(page)).not.toHaveValue('12400');
-      await snapshot(page, host, 'auto');
-      await button(page, 'Search replays').click();
-      await expect(search).toHaveValue('Orbits');
-      await expect(search).toBeFocused();
-      await expect(row(24)).toBeVisible();
-      await expect(show).toBeChecked();
-      await page.getByRole('button', { name: /Find recordings for Kinu – Orbits 24/ }).click();
-      await expect(page.getByRole('searchbox', { name: 'Search attempts' })).toBeFocused();
-      await expect(page.getByText('No matching local replays.')).toBeVisible();
-      await button(page, 'Back to beatmaps').click();
-      await expect(
-        page.getByRole('button', { name: /Find recordings for Kinu – Orbits 24/ }),
-      ).toBeFocused();
-      await show.click();
-      await expect.poll(() => recordedCalls(page)).toContain('scope:["list-a","v1"]');
-      await button(page, 'Reset filters').click();
-      await expect(page.getByRole('searchbox', { name: 'Search replays' })).toHaveValue('');
-      await expect(page.getByLabel('Collection', { exact: true })).toHaveValue('');
-    },
-  );
-
-  test(
-    host + ' · full-history search filters, pages, and retains the selected source',
-    async ({ page }) => {
-      await open(page, host);
-      await button(page, 'Search replays').click();
-      const search = page.getByRole('searchbox', { name: 'Search replays' });
-      await page.keyboard.press('/');
-      await expect(search).toBeFocused();
-      await search.fill('slow');
-      await expect
-        .poll(async () => (await recordedCalls(page)).filter((c) => c === 'viewer_search').length)
-        .toBeGreaterThanOrEqual(2);
-      await search.fill('past');
-      await page.getByLabel('Game client').selectOption('lazer');
-      await page.getByLabel('Mode', { exact: true }).selectOption('0');
-      await button(page, 'More filters').click();
-      await page.getByLabel('Recordings', { exact: true }).selectOption('history');
-      await expect(page.getByText('Kinu – Past A', { exact: true })).toBeVisible();
-      await expect(page.getByText(/Some recordings may be missing/)).toBeVisible();
-      await button(page, 'Next').click();
-      await expect(page.getByText('Kinu – Past B', { exact: true })).toBeVisible();
-      const sort = page.getByLabel('Sort by', { exact: true });
-      await expect(sort).toHaveValue('date');
-      await sort.selectOption('pp');
-      await expect
-        .poll(() => recordedCalls(page))
-        .toContain('sort:{"by":"pp","ascending":false}:0');
-      await expect(page.getByText('Kinu – Past A', { exact: true })).toBeVisible();
-      await sort.selectOption('misses');
-      await expect
-        .poll(() => recordedCalls(page))
-        .toContain('sort:{"by":"misses","ascending":true}:0');
-      await button(page, 'Sort descending').click();
-      await expect
-        .poll(() => recordedCalls(page))
-        .toContain('sort:{"by":"misses","ascending":false}:0');
-      await button(page, 'Next').click();
-      await expect
-        .poll(() => recordedCalls(page))
-        .toContain('sort:{"by":"misses","ascending":false}:287');
-      await button(page, 'Previous').click();
-      await page.getByRole('button', { name: /Watch Kinu – Past A/ }).click();
-      await expect(page.getByText(/Played by Kira/)).toBeVisible();
-      await button(page, 'Search replays').click();
-      await expect(search).toHaveValue('past');
-      await expect(sort).toHaveValue('misses');
-      await expect(button(page, 'Sort ascending')).toBeVisible();
-      await button(page, 'Clear search replays').click();
-      await expect(search).toHaveValue('');
-      await expect(search).toBeFocused();
-    },
-  );
-
-  test(
-    host + ' · native offers require consent and preserve playback on cancel or failure',
-    async ({ page }) => {
-      await open(page, host);
-      await seek(page).fill('14321');
-      await drop(page, 1);
-      await expect(page.getByRole('dialog')).toHaveAccessibleName('Load replay?');
-      expect(await recordedCalls(page)).not.toContain('viewer_drop');
-      await page.keyboard.press('Escape');
-      await expect.poll(() => recordedCalls(page)).toContain('discard:1');
-      await expect(seek(page)).toHaveValue('14321');
-      await drop(page, 2);
-      await drop(page, 3);
-      await button(page, 'Cancel').click();
-      await expect.poll(() => recordedCalls(page)).toContain('discard:3');
-      expect(await recordedCalls(page)).not.toContain('viewer_drop');
-      await drop(page, 99);
-      await button(page, 'Load replay').click();
-      await expect(page.getByText(/This drop expired/)).toBeVisible();
-      await expect(seek(page)).toHaveValue('14321');
-      await button(page, 'Dismiss').click();
-      await button(page, 'Compare').click();
-      await drop(page, 4);
-      await button(page, 'Load replay B').click();
-      await expect(page.getByLabel(/^B · Kira/)).toBeVisible();
-      await expect(seek(page)).toHaveValue('14321');
-      await drop(page, 5, 'skin');
-      expect(await recordedCalls(page)).not.toContain('viewer_skin_drop');
-      await button(page, 'Apply skin').click();
-      await expect(page.getByText(/Applied Summer/)).toBeVisible();
-      await drop(page, 6, 'folder');
-      await button(page, 'Apply skin').click();
-      await expect.poll(() => recordedCalls(page)).toContain('skin:6');
-      await expect(seek(page)).toHaveValue('14321');
-      await expect(page.getByRole('combobox', { name: 'Skin' })).toHaveCount(0);
-      await button(page, 'Change skins').click();
-      const search = page.getByRole('searchbox', { name: 'Search skins' });
-      await expect(search).toBeFocused();
-      await expect(page.getByRole('button', { name: /Cloud · Artist · osu!stable/ })).toBeVisible();
-      await page.getByLabel('Skins per page').selectOption('100');
-      await page.getByLabel('Game client').selectOption('lazer');
-      await search.fill('editor');
-      await expect(page.getByRole('button', { name: /Summer · osu/ })).toHaveCount(0);
-      await page.getByRole('button', { name: /Cloud · Map editor/ }).click();
-      await expect(page.getByText(/Applied Cloud/)).toBeVisible();
-      await expect(page.getByRole('heading', { name: 'Cloud · osu!lazer' })).toBeVisible();
-      await expect(page.getByRole('button', { name: /Cloud · Map editor/ })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      );
-      await button(page, 'Back to viewer').click();
-      await expect(seek(page)).toHaveValue('14321');
-      await button(page, 'Skins').click();
-      await expect(search).toHaveValue('editor');
-      await expect(page.getByLabel('Game client')).toHaveValue('lazer');
-      await expect(page.getByLabel('Skins per page')).toHaveValue('100');
-      await page.reload();
-      await expect(page.getByText('Cloud · osu!lazer', { exact: true })).toBeVisible();
-      await button(page, 'Open replay').click();
-      await expect(button(page, 'Change skins')).toHaveAttribute('title', /Cloud · osu!lazer/);
-    },
-  );
-  test(host + ' · study, theater and two attempts share one playhead', async ({ page }) => {
-    const errors: string[] = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    await open(page, host);
-    const position = seek(page);
-    const inspector = page.getByRole('complementary', { name: 'Replay inspector' });
-    const comparison = page.getByRole('complementary', { name: 'Replay comparison' });
-    await expect(page.getByRole('link', { name: 'Back to Toolbox' })).toHaveCount(
-      host === 'toolbox' ? 1 : 0,
-    );
-    await expect(inspector).toBeVisible();
-    await position.fill('1875');
-    await expect(inspector.getByText('≈1.0 pp · 0.0 UR', { exact: true })).toBeVisible();
-    await position.fill('1500');
-    await expect(inspector.getByText('≈0.5 pp · — UR', { exact: true })).toBeVisible();
-    await expect(inspector.getByText(/Simulated · .* points/)).toBeVisible();
-    await position.fill('84375');
-    await expect(inspector.getByText('Slider break', { exact: true })).toBeVisible();
-    await expect(inspector.getByText(/225 ms ahead/)).toBeVisible();
-    await expect(inspector.getByRole('button', { name: /Miss 2 ·/ })).toBeVisible();
-    await expect(inspector.getByRole('button', { name: 'All' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    await expect(inspector.getByRole('button', { name: 'K1' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    await expect(inspector.getByText('X 181 · Y 206', { exact: true })).toBeVisible();
-    await snapshot(page, host, 'A');
-    const issueMarker = page
-      .getByRole('region', { name: 'Replay timeline' })
-      .getByRole('button', { name: /^Estimated slider break/ });
-    await expect(issueMarker).toBeVisible();
-    await button(page, 'Collapse timeline').click();
-    await issueMarker.click();
-    await expect(position).toHaveValue('84600');
-    await button(page, 'Expand timeline').click();
-    await position.fill('84375');
-    await button(page, 'Breaks').click();
-    await expect(inspector.getByText(/Slider break · 01:24.600/)).toBeVisible();
-    await button(page, 'Misses').click();
-    await expect(inspector.getByText('Miss 2 of 3')).toBeVisible();
-    await button(page, 'Close inspector').click();
-    await expect(inspector).toHaveCount(0);
-    await expect(position).toHaveValue('84375');
-    await snapshot(page, host, 'B');
-    await position.press('ArrowRight');
-    await expect(position).toHaveValue('84385');
-    await button(page, 'Previous recorded frame').click();
-    await expect(position).toHaveValue('84375');
-    await button(page, 'Inspector').click();
-    await button(page, 'Jump to event').click();
-    await expect(position).toHaveValue('84600');
-    await button(page, 'Loop section').click();
-    await expect(position).toHaveValue('83100');
-    await expect(button(page, 'Loop on')).toHaveAttribute('aria-pressed', 'true');
-    await position.fill('84375');
-    await button(page, 'Compare').click();
-    // The quick picker can change the file button's position as matches arrive.
-    await expect(
-      comparison
-        .getByRole('combobox', { name: 'Compare with' })
-        .getByRole('option', { name: /^Kira/ }),
-    ).toHaveCount(1);
-    await button(page, 'Open second replay').click();
-    await expect(comparison.getByText('B · Recorded inputs')).toBeVisible();
-    await expect(page.getByRole('group', { name: 'B · K2', exact: true })).toBeVisible();
-    await expect(position).toHaveValue('84375');
-    await expect(button(page, 'Loop on')).toBeVisible();
-    await button(page, 'Clear loop').click();
-    await snapshot(page, host, 'C');
-
-    const a = comparison.getByLabel(/^A · Nori/),
-      b = comparison.getByLabel(/^B · Kira/);
-    const originalB = await b.inputValue();
-    await a.fill('#00ff00');
-    await expect(b).toHaveValue(originalB);
-    await b.fill('#ff00ff');
-    await expect.poll(() => paintColors(page)).toEqual({ green: true, violet: true });
-    await button(page, 'Compare').click();
-    await expect.poll(() => paintColors(page)).toEqual({ green: true, violet: false });
-    await button(page, 'Close inspector').click();
-    await expect.poll(() => paintColors(page)).toEqual({ green: true, violet: false });
-    await button(page, 'Compare').click();
-    await expect.poll(() => paintColors(page)).toEqual({ green: true, violet: true });
-    await expect(position).toHaveValue('84375');
-    await button(page, 'Hide B').click();
-    await expect.poll(() => paintColors(page)).toEqual({ green: true, violet: false });
-    await button(page, 'Show B').click();
-    await button(page, 'Replace replay B').click();
-    await expect(page.getByText(/same difficulty and map revision/)).toBeVisible();
-    await expect(position).toHaveValue('84375');
-    await expect(a).toHaveValue('#00ff00');
-    await expect(b).toHaveValue('#ff00ff');
-    await button(page, 'Dismiss').click();
-    await button(page, 'Swap A/B').click();
-    await expect(comparison.getByLabel(/^A · Kira/)).toHaveValue('#ff00ff');
-    await expect(position).toHaveValue('84375');
-    await button(page, 'Swap A/B').click();
-    await position.fill('120000');
-    await expect(comparison.getByText('Replay ended')).toBeVisible();
-    await button(page, 'Remove B').click();
-    await expect(page.getByRole('button', { name: /Sample .* from desktop/ })).toHaveCount(0);
-    await comparison.getByRole('combobox', { name: 'Compare with' }).selectOption('saved');
-    await expect(b).toBeVisible();
-    await expect(position).toHaveValue('120000');
-    await button(page, 'Remove B').click();
-    await comparison.getByRole('button', { name: 'Search replays' }).click();
-    await page.getByRole('button', { name: /Split with A · Beyond/ }).click();
-    await expect(b).toBeVisible();
-    await expect(position).toHaveValue('120000');
-    const calls = await page.evaluate(() => Reflect.get(window, 'replayCalls') as string[]);
-    expect(calls.filter((c) => c === 'viewer_media/audio')).toHaveLength(1);
-    expect(calls).not.toContain('viewer_online');
-    expect(errors).toEqual([]);
+test('toolbox · browse all difficulties, watch Auto, return to an exact page and filter recordings', async ({
+  page,
+}) => {
+  await open(page);
+  await page.goto(viewerUrl);
+  await page.reload();
+  await button(page, 'Search replays').click();
+  const show = page.getByRole('checkbox', { name: 'Auto only' });
+  await show.click();
+  await expect(page.getByLabel('Sort by', { exact: true })).toHaveCount(0);
+  const search = page.getByRole('searchbox', { name: 'Search beatmaps' });
+  await search.fill('Orbits');
+  await button(page, 'More filters').click();
+  await page.getByLabel('Game client').selectOption('stable');
+  await page.getByLabel('Mode', { exact: true }).selectOption('0');
+  await page.getByLabel('Collection', { exact: true }).selectOption('list-a');
+  const row = (n: number) =>
+    page.getByRole('button', {
+      name: 'Watch Auto Kinu – Orbits ' + n + ' [Beyond]',
+      exact: true,
+    });
+  await row(0).click();
+  await expect(page.getByText(/This beatmap changed/)).toBeVisible();
+  await button(page, 'Dismiss').click();
+  await button(page, 'Refresh beatmaps').click();
+  await expect.poll(() => recordedCalls(page)).toContain('music_refresh');
+  await button(page, 'Next').click();
+  await expect(row(24)).toBeVisible();
+  const requests = (await recordedCalls(page)).filter((s) => s.startsWith('maps:'));
+  expect(JSON.parse(requests.at(-1)!.slice(5))).toMatchObject({
+    collection: 'list-a',
+    collection_revision: 'v1',
+    offset: 24,
+    search: 'Orbits',
+    mode: 0,
+    kind: 'stable',
   });
-}
+  await snapshot(page, 'beatmaps');
+  await row(24).click();
+  await expect(page.getByText(/Auto preview · Generated inputs/).first()).toBeVisible();
+  await expect(page.getByText('Auto inputs')).toBeVisible();
+  await seek(page).fill('84510');
+  await seek(page).fill('12400');
+  await expect(seek(page)).toHaveValue('12400');
+  await button(page, 'Next Auto frame').click();
+  await expect(seek(page)).not.toHaveValue('12400');
+  await snapshot(page, 'auto');
+  await button(page, 'Search replays').click();
+  await expect(search).toHaveValue('Orbits');
+  await expect(search).toBeFocused();
+  await expect(row(24)).toBeVisible();
+  await expect(show).toBeChecked();
+  await page.getByRole('button', { name: /Find recordings for Kinu – Orbits 24/ }).click();
+  await expect(page.getByRole('searchbox', { name: 'Search attempts' })).toBeFocused();
+  await expect(page.getByText('No matching local replays.')).toBeVisible();
+  await button(page, 'Back to beatmaps').click();
+  await expect(
+    page.getByRole('button', { name: /Find recordings for Kinu – Orbits 24/ }),
+  ).toBeFocused();
+  await show.click();
+  await expect.poll(() => recordedCalls(page)).toContain('scope:["list-a","v1"]');
+  await button(page, 'Reset filters').click();
+  await expect(page.getByRole('searchbox', { name: 'Search replays' })).toHaveValue('');
+  await expect(page.getByLabel('Collection', { exact: true })).toHaveValue('');
+});
+
+test('toolbox · replay filters send played bounds separately and restore Auto after clearing', async ({
+  page,
+}) => {
+  await open(page);
+  await button(page, 'Search replays').click();
+  const search = page.getByRole('searchbox', { name: 'Search replays' });
+  const auto = page.getByLabel('Include Auto maps');
+  await auto.check();
+  await button(page, 'More filters').click();
+  const panel = page.getByRole('region', { name: 'More filters' });
+  const ar = panel.getByLabel('Approach rate (AR)');
+  await search.fill('past ar>10 sr>=5');
+  await expect(auto).toBeDisabled();
+  await expect(ar).toHaveValue('>10');
+  await expect(panel.getByLabel('Stars', { exact: true })).toHaveValue('>=5');
+  const lastRequest = async () => {
+    const raw = (await recordedCalls(page)).filter((c) => c.startsWith('recordings:')).at(-1);
+    return raw ? JSON.parse(raw.slice('recordings:'.length)) : undefined;
+  };
+  await expect.poll(lastRequest).toMatchObject({
+    query: 'past',
+    offset: 0,
+    comparisons: [
+      { field: 'ar', operator: '>', value: 10 },
+      { field: 'stars', operator: '>=', value: 5 },
+    ],
+  });
+  await ar.fill('>10.3');
+  await expect(search).toHaveValue('past sr>=5 ar>10.3');
+  await ar.press('Escape');
+  await expect(button(page, 'More filters')).toBeFocused();
+  await expect(search).toHaveValue('past sr>=5 ar>10.3');
+  await search.fill('past');
+  await expect(auto).toBeEnabled();
+  await expect(auto).toBeChecked();
+  await expect.poll(async () => (await lastRequest())?.comparisons).toBeUndefined();
+  await search.clear();
+  await button(page, 'More filters').click();
+  await button(page, 'DT / NC').click();
+  await expect(auto).toBeDisabled();
+  await expect.poll(lastRequest).toMatchObject({ mods: { values: ['DT'], strict: false } });
+  await button(page, 'Strict match').click();
+  await expect.poll(lastRequest).toMatchObject({ mods: { values: ['DT'], strict: true } });
+  await button(page, 'Clear mods').click();
+  await expect(auto).toBeChecked();
+  await expect(auto).toBeEnabled();
+  await ar.fill('>');
+  await button(page, 'Reset filters').click();
+  await expect(ar).toHaveValue('');
+});
+
+test('toolbox · full-history search filters, pages, and retains the selected source', async ({
+  page,
+}) => {
+  await open(page);
+  await button(page, 'Search replays').click();
+  const search = page.getByRole('searchbox', { name: 'Search replays' });
+  await page.keyboard.press('/');
+  await expect(search).toBeFocused();
+  await search.fill('slow');
+  await expect
+    .poll(async () => (await recordedCalls(page)).filter((c) => c === 'viewer_search').length)
+    .toBeGreaterThanOrEqual(2);
+  await search.fill('past');
+  await page.getByLabel('Game client').selectOption('lazer');
+  await page.getByLabel('Mode', { exact: true }).selectOption('0');
+  await button(page, 'More filters').click();
+  await page.getByLabel('Recordings', { exact: true }).selectOption('history');
+  await expect(page.getByText('Kinu – Past A', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Some recordings may be missing/)).toBeVisible();
+  await button(page, 'Next').click();
+  await expect(page.getByText('Kinu – Past B', { exact: true })).toBeVisible();
+  const sort = page.getByLabel('Sort by', { exact: true });
+  await expect(sort).toHaveValue('date');
+  await sort.selectOption('pp');
+  await expect.poll(() => recordedCalls(page)).toContain('sort:{"by":"pp","ascending":false}:0');
+  await expect(page.getByText('Kinu – Past A', { exact: true })).toBeVisible();
+  await sort.selectOption('misses');
+  await expect.poll(() => recordedCalls(page)).toContain('sort:{"by":"misses","ascending":true}:0');
+  await button(page, 'Sort descending').click();
+  await expect
+    .poll(() => recordedCalls(page))
+    .toContain('sort:{"by":"misses","ascending":false}:0');
+  await button(page, 'Next').click();
+  await expect
+    .poll(() => recordedCalls(page))
+    .toContain('sort:{"by":"misses","ascending":false}:287');
+  await button(page, 'Previous').click();
+  await page.getByRole('button', { name: /Watch Kinu – Past A/ }).click();
+  await expect(page.getByText(/Played by Kira/)).toBeVisible();
+  await button(page, 'Search replays').click();
+  await expect(search).toHaveValue('past');
+  await expect(sort).toHaveValue('misses');
+  await expect(button(page, 'Sort ascending')).toBeVisible();
+  await button(page, 'Clear search replays').click();
+  await expect(search).toHaveValue('');
+  await expect(search).toBeFocused();
+});
+
+test('toolbox · native offers require consent and preserve playback on cancel or failure', async ({
+  page,
+}) => {
+  await open(page);
+  await seek(page).fill('14321');
+  await drop(page, 1);
+  await expect(page.getByRole('dialog')).toHaveAccessibleName('Load replay?');
+  expect(await recordedCalls(page)).not.toContain('viewer_drop');
+  await page.keyboard.press('Escape');
+  await expect.poll(() => recordedCalls(page)).toContain('discard:1');
+  await expect(seek(page)).toHaveValue('14321');
+  await drop(page, 2);
+  await drop(page, 3);
+  await button(page, 'Cancel').click();
+  await expect.poll(() => recordedCalls(page)).toContain('discard:3');
+  expect(await recordedCalls(page)).not.toContain('viewer_drop');
+  await drop(page, 99);
+  await button(page, 'Load replay').click();
+  await expect(page.getByText(/This drop expired/)).toBeVisible();
+  await expect(seek(page)).toHaveValue('14321');
+  await button(page, 'Dismiss').click();
+  await button(page, 'Compare').click();
+  await drop(page, 4);
+  await button(page, 'Load replay B').click();
+  await expect(page.getByLabel(/^B · Kira/)).toBeVisible();
+  await expect(seek(page)).toHaveValue('14321');
+  await drop(page, 5, 'skin');
+  expect(await recordedCalls(page)).not.toContain('viewer_skin_drop');
+  await button(page, 'Apply skin').click();
+  await expect(page.getByText(/Applied Summer/)).toBeVisible();
+  await drop(page, 6, 'folder');
+  await button(page, 'Apply skin').click();
+  await expect.poll(() => recordedCalls(page)).toContain('skin:6');
+  await expect(seek(page)).toHaveValue('14321');
+  await expect(page.getByRole('combobox', { name: 'Skin' })).toHaveCount(0);
+  await button(page, 'Change skins').click();
+  const search = page.getByRole('searchbox', { name: 'Search skins' });
+  await expect(search).toBeFocused();
+  await expect(page.getByRole('button', { name: /Cloud · Artist · osu!stable/ })).toBeVisible();
+  await page.getByLabel('Skins per page').selectOption('100');
+  await page.getByLabel('Game client').selectOption('lazer');
+  await search.fill('editor');
+  await expect(page.getByRole('button', { name: /Summer · osu/ })).toHaveCount(0);
+  await page.getByRole('button', { name: /Cloud · Map editor/ }).click();
+  await expect(page.getByText(/Applied Cloud/)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Cloud · osu!lazer' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Cloud · Map editor/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await button(page, 'Back to viewer').click();
+  await expect(seek(page)).toHaveValue('14321');
+  await button(page, 'Skins').click();
+  await expect(search).toHaveValue('editor');
+  await expect(page.getByLabel('Game client')).toHaveValue('lazer');
+  await expect(page.getByLabel('Skins per page')).toHaveValue('100');
+  await page.reload();
+  await expect(page.getByText('Cloud · osu!lazer', { exact: true })).toBeVisible();
+  await button(page, 'Open replay').click();
+  await expect(button(page, 'Change skins')).toHaveAttribute('title', /Cloud · osu!lazer/);
+});
+test('toolbox · study, theater and two attempts share one playhead', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await open(page);
+  const position = seek(page);
+  const inspector = page.getByRole('complementary', { name: 'Replay inspector' });
+  const comparison = page.getByRole('complementary', { name: 'Replay comparison' });
+  await expect(page.getByRole('link', { name: 'Back to Toolbox' })).toHaveCount(1);
+  await expect(inspector).toBeVisible();
+  await position.fill('1875');
+  await expect(inspector.getByText('≈1.0 pp · 0.0 UR', { exact: true })).toBeVisible();
+  await position.fill('1500');
+  await expect(inspector.getByText('≈0.5 pp · — UR', { exact: true })).toBeVisible();
+  await expect(inspector.getByText(/Simulated · .* points/)).toBeVisible();
+  await position.fill('84375');
+  await expect(inspector.getByText('Slider break', { exact: true })).toBeVisible();
+  await expect(inspector.getByText(/225 ms ahead/)).toBeVisible();
+  await expect(inspector.getByRole('button', { name: /Miss 2 ·/ })).toBeVisible();
+  await expect(inspector.getByRole('button', { name: 'All' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(inspector.getByRole('button', { name: 'K1' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(inspector.getByText('X 181 · Y 206', { exact: true })).toBeVisible();
+  await snapshot(page, 'A');
+  const issueMarker = page
+    .getByRole('region', { name: 'Replay timeline' })
+    .getByRole('button', { name: /^Estimated slider break/ });
+  await expect(issueMarker).toBeVisible();
+  await button(page, 'Collapse timeline').click();
+  await issueMarker.click();
+  await expect(position).toHaveValue('84600');
+  await button(page, 'Expand timeline').click();
+  await position.fill('84375');
+  await button(page, 'Breaks').click();
+  await expect(inspector.getByText(/Slider break · 01:24.600/)).toBeVisible();
+  await button(page, 'Misses').click();
+  await expect(inspector.getByText('Miss 2 of 3')).toBeVisible();
+  await button(page, 'Close inspector').click();
+  await expect(inspector).toHaveCount(0);
+  await expect(position).toHaveValue('84375');
+  await snapshot(page, 'B');
+  await position.press('ArrowRight');
+  await expect(position).toHaveValue('84385');
+  await button(page, 'Previous recorded frame').click();
+  await expect(position).toHaveValue('84375');
+  await button(page, 'Inspector').click();
+  await button(page, 'Jump to event').click();
+  await expect(position).toHaveValue('84600');
+  await button(page, 'Loop section').click();
+  await expect(position).toHaveValue('83100');
+  await expect(button(page, 'Loop on')).toHaveAttribute('aria-pressed', 'true');
+  await position.fill('84375');
+  await button(page, 'Compare').click();
+  // The quick picker can change the file button's position as matches arrive.
+  await expect(
+    comparison
+      .getByRole('combobox', { name: 'Compare with' })
+      .getByRole('option', { name: /^Kira/ }),
+  ).toHaveCount(1);
+  await button(page, 'Open second replay').click();
+  await expect(comparison.getByText('B · Recorded inputs')).toBeVisible();
+  await expect(page.getByRole('group', { name: 'B · K2', exact: true })).toBeVisible();
+  await expect(position).toHaveValue('84375');
+  await expect(button(page, 'Loop on')).toBeVisible();
+  await button(page, 'Clear loop').click();
+  await snapshot(page, 'C');
+
+  const a = comparison.getByLabel(/^A · Nori/),
+    b = comparison.getByLabel(/^B · Kira/);
+  const originalB = await b.inputValue();
+  await a.fill('#00ff00');
+  await expect(b).toHaveValue(originalB);
+  await b.fill('#ff00ff');
+  await expect.poll(() => paintColors(page)).toEqual({ green: true, violet: true });
+  await button(page, 'Compare').click();
+  await expect.poll(() => paintColors(page)).toEqual({ green: true, violet: false });
+  await button(page, 'Close inspector').click();
+  await expect.poll(() => paintColors(page)).toEqual({ green: true, violet: false });
+  await button(page, 'Compare').click();
+  await expect.poll(() => paintColors(page)).toEqual({ green: true, violet: true });
+  await expect(position).toHaveValue('84375');
+  await button(page, 'Hide B').click();
+  await expect.poll(() => paintColors(page)).toEqual({ green: true, violet: false });
+  await button(page, 'Show B').click();
+  await button(page, 'Replace replay B').click();
+  await expect(page.getByText(/same difficulty and map revision/)).toBeVisible();
+  await expect(position).toHaveValue('84375');
+  await expect(a).toHaveValue('#00ff00');
+  await expect(b).toHaveValue('#ff00ff');
+  await button(page, 'Dismiss').click();
+  await button(page, 'Swap A/B').click();
+  await expect(comparison.getByLabel(/^A · Kira/)).toHaveValue('#ff00ff');
+  await expect(position).toHaveValue('84375');
+  await button(page, 'Swap A/B').click();
+  await position.fill('120000');
+  await expect(comparison.getByText('Replay ended')).toBeVisible();
+  await button(page, 'Remove B').click();
+  await expect(page.getByRole('button', { name: /Sample .* from desktop/ })).toHaveCount(0);
+  await comparison.getByRole('combobox', { name: 'Compare with' }).selectOption('saved');
+  await expect(b).toBeVisible();
+  await expect(position).toHaveValue('120000');
+  await button(page, 'Remove B').click();
+  await comparison.getByRole('button', { name: 'Search replays' }).click();
+  await page.getByRole('button', { name: /Split with A · Beyond/ }).click();
+  await expect(b).toBeVisible();
+  await expect(position).toHaveValue('120000');
+  const calls = await page.evaluate(() => Reflect.get(window, 'replayCalls') as string[]);
+  expect(calls.filter((c) => c === 'viewer_media/audio')).toHaveLength(1);
+  expect(calls).not.toContain('viewer_online');
+  expect(errors).toEqual([]);
+});
 
 test('View Replay opens the local score and Back restores its play details', async ({ page }) => {
-  await open(page, 'toolbox', false, {});
+  await open(page, false, {});
   const card = page.getByRole('button', { name: /Inspect Replay handoff/ }).first();
   await expect(card).toBeVisible();
   expect(await recordedCalls(page)).not.toContain('beatmap_details');
@@ -1309,7 +1398,7 @@ test('View Replay opens the local score and Back restores its play details', asy
 test('Score map keeps the selected play and camera when returning from Replay Viewer', async ({
   page,
 }) => {
-  await open(page, 'toolbox', false, {});
+  await open(page, false, {});
   await button(page, 'Score map').click();
   const search = page.getByRole('searchbox', { name: 'Search score map' });
   await search.fill('Replay handoff');
@@ -1336,7 +1425,7 @@ test('Score map keeps the selected play and camera when returning from Replay Vi
 test('View Replay uses the explicit online check when no local recording is available', async ({
   page,
 }) => {
-  await open(page, 'toolbox', false, { local: false });
+  await open(page, false, { local: false });
   const card = page.getByRole('button', { name: /Inspect Replay handoff/ }).first();
   await card.click();
   const modal = page.getByRole('dialog', { name: 'Play details' });
@@ -1356,7 +1445,7 @@ test('View Replay uses the explicit online check when no local recording is avai
 test('recorded visibility mods, numeric dim and the effects preview use live viewer state', async ({
   page,
 }) => {
-  await open(page, 'toolbox', false, false, false, 0, false, true);
+  await open(page, false, false, false, 0, false, true);
   await seek(page).fill('84375');
   const canvas = page.locator('canvas[aria-label="Replay playfield"]');
   const pixels = () => canvas.evaluate((el: HTMLCanvasElement) => el.toDataURL());
@@ -1428,11 +1517,11 @@ test('recorded visibility mods, numeric dim and the effects preview use live vie
   await expect(quality).toHaveValue('0.5');
   await page.setViewportSize({ width: 420, height: 710 });
   expect(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
-  await snapshot(page, 'toolbox', 'options-compact');
+  await snapshot(page, 'options-compact');
 });
 
 test('audio analysis is opt-in, cached, and shared with an online comparison', async ({ page }) => {
-  await open(page, 'standalone', false, false, true);
+  await open(page, false, false, true);
   const count = () =>
     page.evaluate(
       () =>
@@ -1458,7 +1547,7 @@ test('audio analysis is opt-in, cached, and shared with an online comparison', a
     return [field.left - body.left, body.right - field.right, body.bottom - submit.bottom];
   });
   expect(padding.every((n) => n >= 15 && n <= 19)).toBe(true);
-  await snapshot(page, 'standalone', 'score-link');
+  await snapshot(page, 'score-link');
   await button(page, 'Cancel').click();
   await button(page, 'Score link').click();
   await page.getByLabel('osu! score URL').fill('https://osu.ppy.sh/scores/1234');
@@ -1469,7 +1558,7 @@ test('audio analysis is opt-in, cached, and shared with an online comparison', a
 });
 
 test('a completed export index resets the page and manual refresh runs once', async ({ page }) => {
-  await open(page, 'standalone');
+  await open(page);
   await button(page, 'Search replays').click();
   await page.getByRole('searchbox', { name: 'Search replays' }).fill('inventory');
   await expect(page.getByText(/Finding exported files/)).toBeVisible();
@@ -1484,7 +1573,7 @@ test('a completed export index resets the page and manual refresh runs once', as
 });
 
 test('a confirmed skin before playback is applied and restored after restart', async ({ page }) => {
-  await open(page, 'standalone');
+  await open(page);
   await page.reload();
   await expect(button(page, 'Open replay')).toBeVisible();
   await drop(page, 22, 'skin');
@@ -1495,7 +1584,7 @@ test('a confirmed skin before playback is applied and restored after restart', a
   await expect(seek(page)).toBeVisible();
   await expect(active).toHaveAttribute('title', /Summer/);
   const mania = await page.context().newPage();
-  await open(mania, 'standalone', false, false, false, 3);
+  await open(mania, false, false, false, 3);
   await expect(seek(mania)).toBeVisible();
   await expect(button(mania, 'Change skins')).toHaveAttribute('title', /Toolbox Default/);
   await button(mania, 'Change skins').click();
@@ -1514,7 +1603,7 @@ test('a confirmed skin before playback is applied and restored after restart', a
 });
 
 test('missing revision recovery, playback scrubbing and local preferences', async ({ page }) => {
-  await open(page, 'standalone', true);
+  await open(page, true);
   const position = seek(page);
   await expect(page.getByText('a'.repeat(32))).toBeVisible();
   await button(page, 'Locate beatmap').click();
@@ -1568,41 +1657,37 @@ test('missing revision recovery, playback scrubbing and local preferences', asyn
     .toBeLessThanOrEqual(480);
 });
 
-for (const host of ['toolbox', 'standalone'] as const) {
-  test(
-    host + ' · live Auto is reversible, even across a failed recording end',
-    async ({ page }) => {
-      await open(page, host, false, false, true, 0, true);
-      const position = seek(page);
-      await position.fill('15000');
-      await button(page, 'Set A').click();
-      await position.fill('22000');
-      await button(page, 'Set B').click();
-      await button(page, 'Loop off').click();
-      await button(page, 'Watch Auto').click();
-      await expect(position).toHaveValue('15000');
-      await expect(button(page, 'Loop on')).toBeVisible();
-      await button(page, 'Return to replay').click();
-      await expect(position).toHaveValue('15000');
-      await button(page, 'Clear loop').click();
-      await button(page, 'Play').click();
-      await page.keyboard.press('v');
-      await expect(button(page, 'Return to replay')).toBeVisible();
-      await expect.poll(async () => Number(await position.inputValue())).toBeGreaterThan(15000);
-      await page.keyboard.press('v');
-      await expect(button(page, 'Watch Auto')).toBeVisible();
-      await button(page, 'Pause').click();
-      const end = await position.getAttribute('max');
-      await button(page, 'Watch Auto').click();
-      await position.fill('120000');
-      await button(page, 'Return to replay').click();
-      await expect(position).toHaveValue(end!);
-      await expect(button(page, 'Play')).toBeVisible();
-      await expect(page.getByText(/Playback paused at the last available frame/)).toBeVisible();
-      expect((await recordedCalls(page)).filter((x) => x === 'viewer_media/audio')).toHaveLength(1);
-    },
-  );
-}
+test('toolbox · live Auto is reversible, even across a failed recording end', async ({ page }) => {
+  await open(page, false, false, true, 0, true);
+  const position = seek(page);
+  await position.fill('15000');
+  await button(page, 'Set A').click();
+  await position.fill('22000');
+  await button(page, 'Set B').click();
+  await button(page, 'Loop off').click();
+  await button(page, 'Watch Auto').click();
+  await expect(position).toHaveValue('15000');
+  await expect(button(page, 'Loop on')).toBeVisible();
+  await button(page, 'Return to replay').click();
+  await expect(position).toHaveValue('15000');
+  await button(page, 'Clear loop').click();
+  await button(page, 'Play').click();
+  await page.keyboard.press('v');
+  await expect(button(page, 'Return to replay')).toBeVisible();
+  await expect.poll(async () => Number(await position.inputValue())).toBeGreaterThan(15000);
+  await page.keyboard.press('v');
+  await expect(button(page, 'Watch Auto')).toBeVisible();
+  await button(page, 'Pause').click();
+  const end = await position.getAttribute('max');
+  await button(page, 'Watch Auto').click();
+  await position.fill('120000');
+  await button(page, 'Return to replay').click();
+  await expect(position).toHaveValue(end!);
+  await expect(button(page, 'Play')).toBeVisible();
+  await expect(page.getByText(/Playback paused at the last available frame/)).toBeVisible();
+  expect((await recordedCalls(page)).filter((x) => x === 'viewer_media/audio')).toHaveLength(1);
+});
+
 for (const [mode, grades] of [
   ['351× 300', '17× 100', '0× 50'],
   ['351× 300', '17× 150'],
@@ -1612,7 +1697,7 @@ for (const [mode, grades] of [
   test(
     'replay search · saved mode ' + mode + ' grades, misses and achieved combo before loading',
     async ({ page }) => {
-      await open(page, 'toolbox', false, false, false, mode);
+      await open(page, false, false, false, mode);
       await button(page, 'Search replays').click();
       const row = page.getByRole('region', { name: 'Search results' }).getByRole('article');
       for (const grade of [...grades, '3× Miss', 'Highest combo 512×']) {
@@ -1642,141 +1727,160 @@ for (const [mode, grades] of [
   );
 }
 
-for (const host of ['toolbox', 'standalone'] as const) {
-  test(host + ' · comparison roster, markers and skin shortcuts', async ({ page }) => {
-    await open(page, host);
-    await button(page, 'Compare').click();
-    await button(page, 'Open second replay').click();
-    await seek(page).fill('25000');
-    await page.getByLabel('Comparison misses', { exact: true }).check();
-    await page.getByLabel('Tint misses', { exact: true }).check();
-    const rail = page.getByRole('region', { name: 'Replay timeline' });
-    await page.getByLabel('A misses', { exact: true }).uncheck();
-    await expect(rail.getByRole('button', { name: /miss .* · b · kira/i }).first()).toBeVisible();
-    await page.getByLabel('A misses', { exact: true }).check();
-    await snapshot(page, host, 'roster');
-    await button(page, 'Hide players · 2/10').click();
-    await button(page, 'Manage comparison skins').click();
-    await expect(button(page, 'Skin for A')).toBeFocused();
-    await expect(button(page, 'Skin for B')).toBeVisible();
-    await snapshot(page, host, 'skins');
-    await button(page, 'Back to viewer').click();
-    await expect(button(page, 'Show players · 2/10')).toBeVisible();
-    await button(page, 'Show players · 2/10').click();
-    await button(page, 'Remove B · Kira').click();
-    await expect(button(page, 'Hide players · 1/10')).toBeVisible();
-  });
-  test(host + ' · dense Auto input lanes repaint after seeking and resizing', async ({ page }) => {
-    await open(page, host);
-    await button(page, 'Search replays').click();
-    await page.getByRole('checkbox', { name: 'Auto only' }).check();
-    await page
-      .getByRole('button', { name: 'Watch Auto Kinu – Orbits 3 [Beyond]', exact: true })
-      .click();
-    await expect(page.getByText(/Auto preview · Generated inputs/).first()).toBeVisible();
-    const history = page.getByRole('group', { name: 'Inputs · 4 seconds' }).first();
-    const bars = history.locator('canvas');
-    await seek(page).fill('25000');
-    await expect(bars).toHaveCount(2);
-    const ink = () =>
-      bars.first().evaluate((node: HTMLCanvasElement) => {
-        const row = node
-          .getContext('2d')!
-          .getImageData(0, Math.floor(node.height / 2), node.width, 1).data;
-        return row.findIndex((v, i) => i % 4 === 3 && v > 0) / (4 * node.width);
-      });
-    await expect.poll(ink).toBeCloseTo(0.5, 1);
-    await seek(page).fill('26000');
-    await expect.poll(ink).toBeCloseTo(0.25, 1);
-    // Resize the track even when the host uses a fixed-width inspector.
-    const expected = await bars.first().evaluate((node: HTMLCanvasElement) => {
-      node.parentElement!.style.width = '75%';
-      return Math.round(node.getBoundingClientRect().width * devicePixelRatio);
+test('toolbox · comparison roster, markers and skin shortcuts', async ({ page }) => {
+  await open(page);
+  await button(page, 'Compare').click();
+  await button(page, 'Open second replay').click();
+  await seek(page).fill('25000');
+  await page.getByLabel('Comparison misses', { exact: true }).check();
+  await page.getByLabel('Tint misses', { exact: true }).check();
+  const rail = page.getByRole('region', { name: 'Replay timeline' });
+  await page.getByLabel('A misses', { exact: true }).uncheck();
+  await expect(rail.getByRole('button', { name: /miss .* · b · kira/i }).first()).toBeVisible();
+  await page.getByLabel('A misses', { exact: true }).check();
+  await snapshot(page, 'roster');
+  await button(page, 'Hide players · 2/10').click();
+  await button(page, 'Manage comparison skins').click();
+  await expect(button(page, 'Skin for A')).toBeFocused();
+  await expect(button(page, 'Skin for B')).toBeVisible();
+  await snapshot(page, 'skins');
+  await button(page, 'Back to viewer').click();
+  await expect(button(page, 'Show players · 2/10')).toBeVisible();
+  await button(page, 'Show players · 2/10').click();
+  await button(page, 'Remove B · Kira').click();
+  await expect(button(page, 'Hide players · 1/10')).toBeVisible();
+});
+test('toolbox · dense Auto input lanes repaint after seeking and resizing', async ({ page }) => {
+  await open(page);
+  await button(page, 'Search replays').click();
+  await page.getByRole('checkbox', { name: 'Auto only' }).check();
+  await page
+    .getByRole('button', { name: 'Watch Auto Kinu – Orbits 3 [Beyond]', exact: true })
+    .click();
+  await expect(page.getByText(/Auto preview · Generated inputs/).first()).toBeVisible();
+  const history = page.getByRole('group', { name: 'Inputs · 4 seconds' }).first();
+  const bars = history.locator('canvas');
+  await seek(page).fill('25000');
+  await expect(bars).toHaveCount(2);
+  const ink = () =>
+    bars.first().evaluate((node: HTMLCanvasElement) => {
+      const row = node
+        .getContext('2d')!
+        .getImageData(0, Math.floor(node.height / 2), node.width, 1).data;
+      return row.findIndex((v, i) => i % 4 === 3 && v > 0) / (4 * node.width);
     });
-    await expect(bars.first()).toHaveAttribute('width', String(expected));
-    await expect.poll(ink).toBeCloseTo(0.25, 1);
-    await seek(page).fill('10000');
-    await expect(bars).toHaveCount(0);
-    await seek(page).fill('25000');
-    await expect.poll(ink).toBeCloseTo(0.5, 1);
+  await expect.poll(ink).toBeCloseTo(0.5, 1);
+  await seek(page).fill('26000');
+  await expect.poll(ink).toBeCloseTo(0.25, 1);
+  // Resize the track even when the host uses a fixed-width inspector.
+  const expected = await bars.first().evaluate((node: HTMLCanvasElement) => {
+    node.parentElement!.style.width = '75%';
+    return Math.round(node.getBoundingClientRect().width * devicePixelRatio);
   });
-  test(host + ' · Flying notes remembers the taiko viewer preference', async ({ page }) => {
-    await open(page, host, false, false, false, 1);
-    await button(page, 'Viewer options').click();
-    const flight = page.getByRole('checkbox', { name: 'Flying notes' });
-    await expect(flight).toBeChecked();
-    await flight.press('Space');
-    await expect(flight).not.toBeChecked();
-    await page.reload();
-    await button(page, 'Open replay').click();
-    await button(page, 'Viewer options').click();
-    await expect(flight).not.toBeChecked();
-    await flight.check();
-  });
+  await expect(bars.first()).toHaveAttribute('width', String(expected));
+  await expect.poll(ink).toBeCloseTo(0.25, 1);
+  await seek(page).fill('10000');
+  await expect(bars).toHaveCount(0);
+  await seek(page).fill('25000');
+  await expect.poll(ink).toBeCloseTo(0.5, 1);
+});
+test('toolbox · Flying notes remembers the taiko viewer preference', async ({ page }) => {
+  await open(page, false, false, false, 1);
+  await button(page, 'Viewer options').click();
+  const flight = page.getByRole('checkbox', { name: 'Flying notes' });
+  await expect(flight).toBeChecked();
+  await flight.press('Space');
+  await expect(flight).not.toBeChecked();
+  await page.reload();
+  await button(page, 'Open replay').click();
+  await button(page, 'Viewer options').click();
+  await expect(flight).not.toBeChecked();
+  await flight.check();
+});
 
-  test(host + ' · single replay shows recorded taiko holds before Compare', async ({ page }) => {
-    await open(page, host, false, false, false, 1);
-    const history = page
-      .getByRole('complementary', { name: 'Replay inspector' })
-      .getByRole('group', { name: 'Inputs · 4 seconds' });
-    await expect(history).toBeVisible();
-    await seek(page).fill('25000');
-    for (const label of ['Don L', 'Don R', 'Rim L', 'Rim R'])
-      await expect(history.getByRole('group', { name: label, exact: true })).toBeInViewport({
-        ratio: 1,
-      });
-    await expect(history.locator('i[style*="width"]').first()).toBeVisible();
-    await snapshot(page, host, 'taiko-holds');
-    await button(page, 'Float recorded inputs').click();
-    const move = button(page, 'Move recorded inputs');
-    await expect(move).toBeFocused();
-    await expect(history).toHaveCount(0);
-    const start = await move.boundingBox();
-    await move.press('Shift+ArrowLeft');
-    await expect.poll(async () => (await move.boundingBox())!.x).toBeLessThan(start!.x);
-    await move.hover();
-    await page.mouse.down();
-    await page.mouse.move(12, 940, { steps: 8 });
-    await page.mouse.up();
-    await expect.poll(async () => (await move.boundingBox())!.x).toBeLessThan(20);
-    await move.hover();
-    await page.mouse.down();
-    await page.mouse.move(1330, 660, { steps: 8 });
-    await page.mouse.up();
-    const field = await page.getByLabel('Replay playfield').boundingBox();
-    await expect
-      .poll(async () => (await move.boundingBox())!.x)
-      .toBeGreaterThan(field!.x + field!.width);
-    await snapshot(page, host, 'floating');
-    await button(page, 'Full screen').click();
-    await expect(move).toBeVisible();
-    await button(page, 'Exit full screen').click();
-    await button(page, 'Dock recorded inputs').click();
-    await expect(history).toBeVisible();
-    const hold = history.locator('i[style*="width"]').first();
-    const before = await hold.getAttribute('style');
-    await seek(page).fill('25040');
-    await expect(hold).not.toHaveAttribute('style', before!);
-    await button(page, 'Viewer options').click();
-    await page
-      .getByRole('checkbox', { name: 'Show input hold history in the main viewer' })
-      .uncheck();
-    await page.keyboard.press('Escape');
-    await expect(history).toHaveCount(0);
-    expect(await page.evaluate(() => localStorage.getItem('replay.inputHistory'))).toBe('false');
-    await button(page, 'Compare').click();
-    await expect(
-      page
-        .getByRole('region', { name: 'Replay timeline' })
-        .getByRole('group', { name: 'Inputs · 4 seconds' }),
-    ).toBeVisible();
-  });
-}
+test('toolbox · single replay shows recorded taiko holds before Compare', async ({ page }) => {
+  await open(page, false, false, false, 1);
+  const history = page
+    .getByRole('complementary', { name: 'Replay inspector' })
+    .getByRole('group', { name: 'Inputs · 4 seconds' });
+  await expect(history).toBeVisible();
+  await seek(page).fill('25000');
+  for (const label of ['Don L', 'Don R', 'Rim L', 'Rim R'])
+    await expect(history.getByRole('group', { name: label, exact: true })).toBeInViewport({
+      ratio: 1,
+    });
+  await expect(history.locator('i[style*="width"]').first()).toBeVisible();
+  await snapshot(page, 'taiko-holds');
+  const bar = (label: string) =>
+    history
+      .getByRole('group', { name: 'A · ' + label, exact: true })
+      .locator('i')
+      .first();
+  const original = await bar('Don L').evaluate((el) => getComputedStyle(el).backgroundColor);
+  const colors = page.getByRole('checkbox', { name: /Flash blue rims/ });
+  await button(page, 'Viewer options').click();
+  await page.getByLabel('Timeline order').selectOption('kddk');
+  await colors.check();
+  await page.keyboard.press('Escape');
+  for (const side of ['L', 'R']) {
+    await expect(bar('Rim ' + side)).toHaveCSS('background-color', 'rgb(85, 186, 250)');
+    await expect(bar('Don ' + side)).toHaveCSS('background-color', 'rgb(255, 137, 69)');
+  }
+  await expect(history.locator('i').first()).toHaveCSS('background-color', original);
+  await button(page, 'Viewer options').click();
+  await colors.uncheck();
+  await page.keyboard.press('Escape');
+  await expect(bar('Rim L')).toHaveCSS('background-color', original);
+  await expect(bar('Don R')).toHaveCSS('background-color', original);
+  await button(page, 'Float recorded inputs').click();
+  const move = button(page, 'Move recorded inputs');
+  await expect(move).toBeFocused();
+  await expect(history).toHaveCount(0);
+  const start = await move.boundingBox();
+  await move.press('Shift+ArrowLeft');
+  await expect.poll(async () => (await move.boundingBox())!.x).toBeLessThan(start!.x);
+  await move.hover();
+  await page.mouse.down();
+  await page.mouse.move(12, 940, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await move.boundingBox())!.x).toBeLessThan(20);
+  await move.hover();
+  await page.mouse.down();
+  await page.mouse.move(1330, 660, { steps: 8 });
+  await page.mouse.up();
+  const field = await page.getByLabel('Replay playfield').boundingBox();
+  await expect
+    .poll(async () => (await move.boundingBox())!.x)
+    .toBeGreaterThan(field!.x + field!.width);
+  await snapshot(page, 'floating');
+  await button(page, 'Full screen').click();
+  await expect(move).toBeVisible();
+  await button(page, 'Exit full screen').click();
+  await button(page, 'Dock recorded inputs').click();
+  await expect(history).toBeVisible();
+  const hold = history.locator('i[style*="width"]').first();
+  const before = await hold.getAttribute('style');
+  await seek(page).fill('25040');
+  await expect(hold).not.toHaveAttribute('style', before!);
+  await button(page, 'Viewer options').click();
+  await page
+    .getByRole('checkbox', { name: 'Show input hold history in the main viewer' })
+    .uncheck();
+  await page.keyboard.press('Escape');
+  await expect(history).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('replay.inputHistory'))).toBe('false');
+  await button(page, 'Compare').click();
+  await expect(
+    page
+      .getByRole('region', { name: 'Replay timeline' })
+      .getByRole('group', { name: 'Inputs · 4 seconds' }),
+  ).toBeVisible();
+});
 
 test('taiko · four paired input rows fit without scrolling and the compact playhead retains misses', async ({
   page,
 }) => {
-  await open(page, 'toolbox', false, false, false, 1);
+  await open(page, false, false, false, 1);
   await button(page, 'Compare').click();
   await button(page, 'Open second replay').click();
   const timeline = page.getByRole('region', { name: 'Replay timeline' });
@@ -1823,7 +1927,7 @@ test('taiko · four paired input rows fit without scrolling and the compact play
   await page.mouse.move(rail.x + rail.width * 0.6, rail.y + 10, { steps: 4 });
   await page.mouse.up();
   expect(Number(await position.inputValue())).toBeGreaterThan(100000);
-  await snapshot(page, 'toolbox', 'taiko-compact');
+  await snapshot(page, 'taiko-compact');
   await button(page, 'Hide B').click();
   await expect(inputs.getByRole('group', { name: /^B ·/ })).toHaveCount(0);
   await button(page, 'Show B').click();
@@ -1843,7 +1947,7 @@ for (const [mode, name] of ['standard', 'taiko', 'catch', 'mania'].entries()) {
   test(
     name + ' · paired playfields, per-slot Auto and a longer second recording',
     async ({ page }) => {
-      await open(page, 'toolbox', false, false, false, mode, true);
+      await open(page, false, false, false, mode, true);
       await button(page, 'Compare').click();
       await button(page, 'Open second replay').click();
       const split = mode === 1 || mode === 3;
@@ -1886,7 +1990,7 @@ for (const [mode, name] of ['standard', 'taiko', 'catch', 'mania'].entries()) {
 test('performance overlay and profiler follow live previews and release them on close', async ({
   page,
 }) => {
-  await open(page, 'toolbox');
+  await open(page);
   const overlay = (win: Page) => win.getByRole('complementary', { name: 'Performance overlay' });
   const enabled = page.getByRole('checkbox', { name: 'Show performance overlay' });
   await expect(overlay(page)).toHaveCount(0);
@@ -1938,7 +2042,7 @@ test('performance overlay and profiler follow live previews and release them on 
 test('linked skins search names, authors and clients without committing until selected', async ({
   page,
 }) => {
-  await open(page, 'toolbox');
+  await open(page);
   await button(page, 'Linked windows (0)').click();
   const target = button(page, 'New window skin');
   await target.click();
@@ -1964,7 +2068,7 @@ test('linked skins search names, authors and clients without committing until se
 test('a popout recovers a lost opening message without repeatedly loading the map', async ({
   page,
 }) => {
-  await open(page, 'toolbox');
+  await open(page);
   // Drop the first message on the receiving side. A popup may initially
   // be about:blank before its #preview fragment becomes available.
   await page.evaluate(() => {
@@ -1997,7 +2101,7 @@ test('a popout recovers a lost opening message without repeatedly loading the ma
 test('three linked windows collapse without squashing the playfield or resetting their mix', async ({
   page,
 }) => {
-  await open(page, 'toolbox');
+  await open(page);
   await page.setViewportSize({ width: 1920, height: 1040 });
   const stage = page.getByLabel('Replay playfield', { exact: true });
   // Wait for the dynamic viewport units to reflect the resize from 1500 × 960.
@@ -2028,7 +2132,7 @@ test('three linked windows collapse without squashing the playfield or resetting
 });
 
 test('A linked replay can seek to the same slider break as the main timeline', async ({ page }) => {
-  await open(page, 'toolbox');
+  await open(page);
   await button(page, 'Linked windows (0)').click();
   const popup = page.waitForEvent('popup');
   await button(page, 'Pop out replay').click();
@@ -2086,7 +2190,7 @@ test('A linked replay can seek to the same slider break as the main timeline', a
 test('Two linked replay windows follow their own slots through swap, hide and removal', async ({
   page,
 }) => {
-  await open(page, 'toolbox', false, false, false, 1);
+  await open(page, false, false, false, 1);
   await button(page, 'Compare').click();
   await button(page, 'Open second replay').click();
   await button(page, 'Linked windows (0)').click();
@@ -2123,100 +2227,94 @@ test('Two linked replay windows follow their own slots through swap, hide and re
   }
 });
 
-for (const host of ['toolbox', 'standalone'] as const) {
-  for (const mode of [0, 2]) {
-    test(host + ' · selective overlay art for mode ' + mode, async ({ page }) => {
-      await open(page, host, false, false, false, mode);
-      await button(page, 'Compare').click();
-      await button(page, 'Open second replay').click();
-      await seek(page).fill('25000');
-      const toggle = page.getByLabel(
-        mode ? 'Generic colored catchers' : 'Use each skin’s cursor and trail',
-      );
-      await expect(toggle).not.toBeChecked();
-      if (!mode) await toggle.check();
-      await button(page, 'Skin for B').click();
-      const search = page.getByRole('searchbox', { name: 'Search skins' });
-      await search.fill('CLOUD editor lazer');
-      await search.press('Enter');
-      await expect
-        .poll(() => recordedCalls(page))
-        .toContain('installed:test:' + (mode ? 'catcher' : 'cursor'));
-      expect(await recordedCalls(page)).not.toContain('installed:test:full');
-      if (mode) {
-        await expect(button(page, 'Skin for B')).toContainText('Cloud');
-        await page.setViewportSize({ width: 1680, height: 1120 });
-        await button(page, 'Hide players · 2/10').click();
-        await toggle.evaluate((el) => el.scrollIntoView({ block: 'center' }));
-        const catcherPixels = () =>
-          page
-            .locator('canvas[aria-label="Replay playfield"]')
-            .evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
-        await page.evaluate(
-          () =>
-            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-        );
-        const custom = await catcherPixels();
-        await snapshot(page, host, 'catch-skin');
-        await toggle.check();
-        await expect.poll(catcherPixels).not.toBe(custom);
-        await snapshot(page, host, 'catch');
-      }
-      await button(page, 'Split view').click();
-      await expect.poll(() => recordedCalls(page)).toContain('installed:test:full');
-    });
-  }
-  test(
-    host + ' · migrate viewer values independently and remember options after restart',
-    async ({ page }) => {
-      await page.addInitScript(() => {
-        if (localStorage.getItem('replay.preferencesVersion')) return;
-        Object.assign(localStorage, {
-          'replay.colors': '["#ffee44","bad"]',
-          'replay.slotColor.B': '"#ff2233"',
-          'replay.music': '"0.42"',
-          'replay.studio.dim': '0.7',
-        });
-      });
-      await open(page, host);
-      await expect
-        .poll(() => page.evaluate(() => localStorage.getItem('replay.preferencesVersion')))
-        .toBe('1');
-      await button(page, 'Compare').click();
-      await button(page, 'Open second replay').click();
-      await page.getByLabel('Use each skin’s cursor and trail').check();
-      await page.reload();
-      await button(page, 'Open replay').click();
-      await button(page, 'Compare').click();
-      await button(page, 'Open second replay').click();
-      await expect(page.getByLabel('Use each skin’s cursor and trail')).toBeChecked();
-      expect(
-        await page.evaluate(() =>
-          ['slotColor.A', 'slotColor.B', 'music', 'studio.dim'].map((k) =>
-            JSON.parse(localStorage.getItem('replay.' + k)!),
-          ),
-        ),
-      ).toEqual(['#ffee44', '#ff2233', 0.42, 0.7]);
-    },
-  );
-}
-
-for (const host of ['standalone', 'toolbox'] as const) {
-  test(host + ' · shared Toolbox copies', async ({ page }) => {
-    const file = host + '-replay-viewer';
-    await copies(page);
-    await open(page, host);
-    await page.goto(routes[host]);
-    await button(page, 'Search replays').click();
-    await button(page, 'More filters').click();
-    await exerciseCopy(page, file);
-    await expect.poll(() => recordedCalls(page)).toContain('scope:' + JSON.stringify([key, '1']));
-    await page.getByRole('checkbox', { name: 'Auto only' }).click();
+for (const mode of [0, 2]) {
+  test('toolbox · selective overlay art for mode ' + mode, async ({ page }) => {
+    await open(page, false, false, false, mode);
+    await button(page, 'Compare').click();
+    await button(page, 'Open second replay').click();
+    await seek(page).fill('25000');
+    const toggle = page.getByLabel(
+      mode ? 'Generic colored catchers' : 'Use each skin’s cursor and trail',
+    );
+    await expect(toggle).not.toBeChecked();
+    if (!mode) await toggle.check();
+    await button(page, 'Skin for B').click();
+    const search = page.getByRole('searchbox', { name: 'Search skins' });
+    await search.fill('CLOUD editor lazer');
+    await search.press('Enter');
     await expect
-      .poll(async () =>
-        (await recordedCalls(page)).some((call) => call.startsWith('maps:') && call.includes(key)),
-      )
-      .toBe(true);
-    await append(page, file);
+      .poll(() => recordedCalls(page))
+      .toContain('installed:test:' + (mode ? 'catcher' : 'cursor'));
+    expect(await recordedCalls(page)).not.toContain('installed:test:full');
+    if (mode) {
+      await expect(button(page, 'Skin for B')).toContainText('Cloud');
+      await page.setViewportSize({ width: 1680, height: 1120 });
+      await button(page, 'Hide players · 2/10').click();
+      await toggle.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      const catcherPixels = () =>
+        page
+          .locator('canvas[aria-label="Replay playfield"]')
+          .evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      );
+      const custom = await catcherPixels();
+      await snapshot(page, 'catch-skin');
+      await toggle.check();
+      await expect.poll(catcherPixels).not.toBe(custom);
+      await snapshot(page, 'catch');
+    }
+    await button(page, 'Split view').click();
+    await expect.poll(() => recordedCalls(page)).toContain('installed:test:full');
   });
 }
+test('toolbox · migrate viewer values independently and remember options after restart', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    if (localStorage.getItem('replay.preferencesVersion')) return;
+    Object.assign(localStorage, {
+      'replay.colors': '["#ffee44","bad"]',
+      'replay.slotColor.B': '"#ff2233"',
+      'replay.music': '"0.42"',
+      'replay.studio.dim': '0.7',
+    });
+  });
+  await open(page);
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('replay.preferencesVersion')))
+    .toBe('1');
+  await button(page, 'Compare').click();
+  await button(page, 'Open second replay').click();
+  await page.getByLabel('Use each skin’s cursor and trail').check();
+  await page.reload();
+  await button(page, 'Open replay').click();
+  await button(page, 'Compare').click();
+  await button(page, 'Open second replay').click();
+  await expect(page.getByLabel('Use each skin’s cursor and trail')).toBeChecked();
+  expect(
+    await page.evaluate(() =>
+      ['slotColor.A', 'slotColor.B', 'music', 'studio.dim'].map((k) =>
+        JSON.parse(localStorage.getItem('replay.' + k)!),
+      ),
+    ),
+  ).toEqual(['#ffee44', '#ff2233', 0.42, 0.7]);
+});
+
+test('toolbox · shared Toolbox copies', async ({ page }) => {
+  const file = 'toolbox-replay-viewer';
+  await copies(page);
+  await open(page);
+  await page.goto(viewerUrl);
+  await button(page, 'Search replays').click();
+  await button(page, 'More filters').click();
+  await exerciseCopy(page, file);
+  await expect.poll(() => recordedCalls(page)).toContain('scope:' + JSON.stringify([key, '1']));
+  await page.getByRole('checkbox', { name: 'Auto only' }).click();
+  await expect
+    .poll(async () =>
+      (await recordedCalls(page)).some((call) => call.startsWith('maps:') && call.includes(key)),
+    )
+    .toBe(true);
+  await append(page, file);
+});

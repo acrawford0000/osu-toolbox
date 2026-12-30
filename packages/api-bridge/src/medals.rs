@@ -130,7 +130,7 @@ mod tests {
         let entries: Vec<_> = (1..=353).map(|id| {
             json!({
             "Medal_ID":id,"Name":format!("Entry {id}"),"Description":"Hint",
-            "Grouping":"Skill","Gamemode":"osu","Solution":"secret","First_Achieved_Username":"secret"
+            "Grouping":"Skill","Gamemode":"osu","Solution":"Pass <b>any</b> map","Is_Solution_Found":1,"First_Achieved_Username":"secret"
             })
         }).collect();
         let mut body = json!({"success":true,"content":entries});
@@ -141,6 +141,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(read(root)?)?["medals"][2]["mode"],
             "Any"
+        );
+        assert_eq!(
+            serde_json::to_value(read(root)?)?["medals"][2]["solution"],
+            "Pass any map"
         );
         assert!(!std::fs::read_to_string(root.join(FILE))?.contains("secret"));
         for broken in [json!(0), json!(1), json!(400)] {
@@ -165,6 +169,7 @@ mod tests {
         let cached = serde_json::to_value(read(root)?.ok_or("missing")?)?;
         assert_eq!(cached["updated"], 123);
         assert_eq!(cached["medals"][0]["description"], "Hint");
+        assert_eq!(cached["medals"][0]["solution"], "Pass any map");
         assert_eq!(cached["medals"][0]["mode"], "osu!");
         std::fs::write(root.join(FILE), b"{}")?;
         assert!(read(root).is_err());

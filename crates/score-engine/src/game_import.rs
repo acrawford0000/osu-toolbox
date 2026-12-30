@@ -391,7 +391,7 @@ impl Profile {
     }
 }
 mod automatic;
-pub use automatic::PreparedPlay;
+pub use automatic::{PreparedPlay, PublicRecording};
 
 #[cfg(all(test, windows))]
 mod tests {

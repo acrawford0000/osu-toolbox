@@ -11,11 +11,11 @@ const ui = ['pnpm format:check', 'pnpm check', 'pnpm build', 'pnpm test'];
 const rust = ['pnpm format:check', 'pnpm check:rust'];
 const agentCheck = 'python tooling/check-agents.py';
 
-test('shared UI, feature consumers and standalone hosts run against fresh builds', () => {
+test('shared UI, feature consumers and Toolbox run against fresh builds', () => {
   for (const file of [
     'modules/replay-viewer/src/Player.svelte',
     'packages/ui/src/index.ts',
-    'apps/desktop/skin-studio/src/main.ts',
+    'apps/desktop/toolbox/src/main.ts',
     'DESIGN_SYSTEM.md',
     'tests/skin-studio.spec.ts',
   ]) {
@@ -55,7 +55,11 @@ test('configuration is checked once even when integration is also required', () 
     assert.deepEqual(plan([file]), [agentCheck, 'pnpm format:check']);
     assert.deepEqual(plan([file, 'AGENTS.md', 'package.json']), [agentCheck, 'pnpm verify']);
   }
-  assert.deepEqual(plan(['docs/music.md']), ['pnpm format:check']);
+  assert.deepEqual(plan(['docs/music.md']), ['pnpm catalog', 'pnpm format:check']);
+  assert.deepEqual(plan(['docs/catalog.md', 'docs/osu-chart.md']), [
+    'pnpm catalog',
+    'pnpm format:check',
+  ]);
   assert.throws(() => plan([]), /--base/);
 });
 

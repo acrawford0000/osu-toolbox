@@ -92,7 +92,7 @@ struct Play {
     user_id: u32,
     ruleset_id: u8,
     legacy_score_id: Option<u64>,
-    beatmap: Difficulty,
+    beatmap: Option<Difficulty>,
     beatmapset: Option<Set>,
     mods: Vec<Mod>,
     accuracy: f64,
@@ -110,7 +110,7 @@ struct Statistics {
     miss: Option<u32>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Difficulty {
     id: NonZeroU32,
     beatmapset_id: Option<NonZeroU32>,
@@ -119,7 +119,7 @@ struct Difficulty {
     difficulty_rating: Option<f64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Set {
     id: NonZeroU32,
     artist: String,
@@ -139,7 +139,7 @@ fn label(value: &str) -> bool {
 
 impl Play {
     fn summary(self, player: u32, mode: Ruleset) -> Result<PublicScore, Error> {
-        let map = self.beatmap;
+        let map = self.beatmap.ok_or(Error::Response)?;
         if self.user_id != player
             || self.ruleset_id != u8::from(mode)
             || self.id.get() > i64::MAX as u64
@@ -275,5 +275,139 @@ impl OsuApi {
             scores,
             next_offset,
         })
+    }
+}
+
+/// One ranked play from a global difficulty leaderboard.
+#[derive(Debug, Serialize)]
+pub struct LeaderboardEntry {
+    /// Public account display name.
+    pub username: String,
+    /// Verified score and difficulty, in the same format as a player search.
+    #[serde(flatten)]
+    pub play: PublicScore,
+}
+
+#[derive(Deserialize)]
+struct MapInfo {
+    #[serde(flatten)]
+    map: Difficulty,
+    beatmapset: Set,
+}
+#[derive(Deserialize)]
+struct Board {
+    scores: Vec<Row>,
+}
+#[derive(Deserialize)]
+struct Row {
+    #[serde(flatten)]
+    play: Play,
+    beatmap_id: u32,
+    user: Identity,
+}
+#[derive(Deserialize)]
+struct Identity {
+    id: NonZeroU32,
+    username: String,
+}
+
+fn leaderboard(
+    id: u32,
+    mode: Ruleset,
+    map: MapInfo,
+    board: Board,
+) -> Result<Vec<LeaderboardEntry>, Error> {
+    if map.map.id.get() != id || board.scores.len() > LIMIT as usize {
+        return Err(Error::Response);
+    }
+    let mut seen = std::collections::HashSet::new();
+    board
+        .scores
+        .into_iter()
+        .map(|row| {
+            let mut play = row.play;
+            if row.beatmap_id != id
+                || !seen.insert(play.id)
+                || !super::user::is_valid_username(&row.user.username)
+                || play.beatmap.as_ref().is_some_and(|m| m.id.get() != id)
+                || play
+                    .beatmapset
+                    .as_ref()
+                    .is_some_and(|s| s.id != map.beatmapset.id)
+            {
+                return Err(Error::Response);
+            }
+            play.beatmap = Some(map.map.clone());
+            play.beatmapset = Some(map.beatmapset.clone());
+            Ok(LeaderboardEntry {
+                username: row.user.username,
+                play: play.summary(row.user.id.get(), mode)?,
+            })
+        })
+        .collect()
+}
+
+impl OsuApi {
+    /// Fetch up to 100 global scores in server order for one difficulty and mode.
+    ///
+    /// # Errors
+    /// Rejects invalid IDs, inconsistent scores, rate limits and inaccessible maps.
+    pub fn beatmap_scores(&self, id: u32, mode: u8) -> Result<Vec<LeaderboardEntry>, Error> {
+        let mode = Ruleset::try_from(mode).map_err(|_| Error::InvalidRequest)?;
+        if id == 0 {
+            return Err(Error::InvalidRequest);
+        }
+        let key = id.to_string();
+        let read = |response: super::ScoreResponse| match response.status {
+            200 => Ok(response.body),
+            429 => Err(Error::RateLimited(self.retry_after().unwrap_or(60))),
+            status => Err(Error::Http(status)),
+        };
+        let info = read(self.get(["beatmaps", &key], &[], false, || false)?)?;
+        let map: MapInfo = serde_json::from_slice(&info).map_err(|_| Error::Response)?;
+        if map.map.id.get() != id {
+            return Err(Error::Response);
+        }
+        let rows = read(self.get(
+            ["beatmaps", &key, "scores"],
+            &[
+                ("mode", mode_name(mode)),
+                ("type", "global"),
+                ("limit", "100"),
+            ],
+            false,
+            || false,
+        )?)?;
+        leaderboard(
+            id,
+            mode,
+            map,
+            serde_json::from_slice(&rows).map_err(|_| Error::Response)?,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn leaderboard_joins_only_consistent_scores() {
+        let row = json!({"id":9007199254740993_u64,"user_id":3,"user":{"id":3,"username":"Test"},"ruleset_id":0,"beatmap_id":2,
+            "mods":[],"accuracy":0.98,"max_combo":12,"total_score":42,"rank":"S","ended_at":"2026-01-01T00:00:00Z","statistics":{},"has_replay":true});
+        let read = |scores| {
+            leaderboard(2,Ruleset::try_from(0u8).unwrap(),serde_json::from_value(json!({"id":2,"version":"Hard","beatmapset":{"id":4,"artist":"Artist","title":"Map"}})).unwrap(),serde_json::from_value(json!({"scores":scores})).unwrap())
+        };
+        let page = read(vec![row.clone()]).unwrap();
+        assert_eq!(page[0].play.id, "9007199254740993");
+        assert_eq!(page[0].play.title, "Map");
+        assert_eq!(page[0].username, "Test");
+        assert!(read(vec![]).unwrap().is_empty());
+        for field in ["user_id", "beatmap_id", "ruleset_id"] {
+            let mut bad = row.clone();
+            bad[field] = json!(1);
+            assert!(read(vec![bad]).is_err());
+        }
+        assert!(read(vec![row; 101]).is_err());
     }
 }

@@ -11,7 +11,7 @@
   "app": {
     "windows": [
       {
-        "title": "osu! Chart",
+        "title": "osu! Player Progress",
         "width": 1280,
         "height": 800,
         "minWidth": 480,

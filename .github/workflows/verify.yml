@@ -65,7 +65,7 @@ jobs:
         with:
           prefix-key: toolbox-ci-small-v1
       - run: pnpm check:rust
-      - run: cargo build --locked --workspace
+      - run: cargo build --locked --workspace --exclude "osu-toolbox-*"
       - name: Compare native imports with generated Realm fixtures
         run: |
           node runtime/lazer/prepare.mjs

@@ -7,13 +7,13 @@ Open **Score Explorer** in Toolbox or start the independent executable. Both ren
 ## Choose your data
 
 - **Try sample** uses fictional scores. Browser previews use this path.
-- Choose **Import scores → Detect installations** or open **Library & settings**. Review the resolved paths and click **Add** for each installation you want. Use **Add installation** to choose another stable or lazer folder or a separate stable Songs directory. Multiple stable folders and lazer work together. Close osu! before **Scan scores**. Neither client needs a separate runtime or [API credentials](shared-api.md).
-- A **library** is the shared searchable index of imported plays. Original game files stay in place. Linked copies of the same stable and lazer play appear once. Removing a folder stops future reads and keeps the imported scores. Use **Open imported scores** to return to saved plays directly. **Close library** lives in **Library & settings** and leaves scores and configured folders intact.
+- Choose **Import scores → Detect installations** or open **Library & settings**. Review the resolved paths and click **Add** for each installation you want. Use **Add installation** to choose another stable or lazer folder or a separate stable Songs directory. Multiple stable folders and lazer work together. After you add a folder, Toolbox or standalone Score Explorer starts checking it automatically. Neither client needs a separate runtime or [API credentials](shared-api.md).
+- A **library** is the shared searchable index of imported plays. Original game files stay in place. Linked copies of the same stable and lazer play appear once. Removing a folder stops future reads and keeps the imported scores. Use **Open imported scores** to return to saved plays directly. **Close library** lives in **Library & settings** and keeps scores and folders intact. It closes the library for this session. The next launch reopens saved scores, even if you last viewed a sample.
 - [Shared score history](shared-score-storage.md) works in either installation order. On upgrade, choose the existing history to copy. Both apps can stay open during a scan. The music player can refresh from approved folders before any score import.
 
 ## Update saved scores
 
-Toolbox and standalone Score Explorer check the approved installations at startup and when their window regains focus. If osu! is still saving or an installation is offline, completed imports remain available. Close the game and use **Scan scores** to retry. A pending interrupted import waits for **Resume** or **Discard**. One writer can scan the shared history at a time.
+Toolbox and standalone Score Explorer check the approved installations at startup, when you enter Score Explorer, and when their window regains focus. Saved results open immediately while the incremental check runs. If osu! is still saving or an installation is offline, completed imports remain available. Close the game and use **Scan scores** to retry. A pending interrupted import waits for **Resume** or **Discard**. One writer can scan the shared history at a time.
 
 - **Scan scores** checks stable scores.db and the lazer Realm revision. The first import builds the shared media index. Later checks use the saved map revisions and load the maps required by new or changed plays. A background pass checks the remaining map files 15 seconds after a successful check, at most once every five minutes per window. Edits, removals and restored maps update matching plays.
 - **Force rescan** rechecks all configured installations, map revisions and score records. The stable calculator can still reuse results for identical plays. Check **Library & settings → Score library** for the last scan time, duration, checked and skipped folders, new scores, unchanged plays in updated folders, calculations and error count.
@@ -35,13 +35,21 @@ Manual links affect browsing, progression, comparisons, retry lists and replay s
 
 ## Nearby plays
 
-In Toolbox, open an earned medal in [Medal Browser](medal-browser.md#find-plays-near-an-award) and choose **View nearby plays**. Check the award time, player and numeric osu! ID. The list shows candidate plays from all modes in the shared local history, newest first. Both UTC endpoints are included. Change **Time before and after** from 5 minutes to 12 hours on each side. **Back to medal** returns to the selected medal.
+In Toolbox, open an earned medal in [Medal Browser](medal-browser.md#find-plays-near-an-award) and choose **View nearby plays**. Check the award time, player and numeric osu! ID. Score cards show local plays across all modes, closest to the award time first. Each card shows the time before or after the award. Equally close plays are marked **Tied closest**. Select a card to inspect the score, check online or export a replay. **View Replay** on a card opens an available local replay directly. Both UTC endpoints are included. Change **Time before and after** from 5 minutes to 12 hours on each side. **Back to medal** returns to the selected medal.
 
 This search uses the account ID assigned by the local score engine. That assignment may come from historical names. Display links under Player names do not expand the search. Unassigned plays, including some stable imports, and sample scores are excluded. A nearby play cannot prove what earned the medal.
 
 If no scores are open, choose **Open imported scores** or use **Library & settings** to add installations and scan. If several saved histories are available, choose which one to copy first. Return with browser Back. If the account has no local matches, check your installations. For an empty interval try a wider range.
 
 The [worker query](../packages/score-queries/src/scoreStore.ts) uses the existing snapshot and keeps regular Explore filters separate. Run `node --test packages/score-queries/tests/nearby.test.ts` and `pnpm test:affected --spec tests/nearby-plays.spec.ts` for synthetic account, time and navigation checks.
+
+## Search by difficulty
+
+Choose **Filters** to expand the controls across the page below the search bar. Results update while you edit. **Done** or Escape in the panel closes it and keeps the filters. **Reset filters** clears them.
+
+Choose a result preset under **Discover**. In the panel, switch between **Includes mod** and **Strict match** without losing the selected [mod boxes](search.md#mod-filters). The stars, PP and accuracy limits each have their own paired inputs. Remove an active filter with its chip, including limits restored from older saved searches.
+
+Try `ar>10 stars>5`. Approach rate uses the play’s mods and clock speed. AR9 with 1.5× Double Time plays at about AR10.33. Stars use the selected calculator’s result for that play. The AR, OD, CS and HP fields edit the search text. Min and max limits are inclusive and combine with any typed comparisons. See [played difficulty](search.md#search-played-difficulty-in-toolbox) for aliases and missing values.
 
 ## Compare attempts
 
@@ -103,7 +111,7 @@ This section records historical work. The read-only viewer and its picker have b
 | Product and project review | [Local Profiles](https://github.com/jonathant09/osu-local-profiles) supports offline exploration. [Players have asked for portable local history](https://github.com/ppy/osu/discussions/38973). The old library already contains linked attempts and calculator versions.                                                                                                                  | Make a closed cache the first native input. Keep attempts visible without PP. Distinguish native game ingestion and future export work on the [roadmap](../TODO.md).               |
 | Backend review             | Upstream reports a [61,206-play comparison](https://github.com/acrawford0000/osu-score-explorer/blob/d4c00c27cd1f25ef6381ce60372a4c1c0f4d4a8c/docs/desktop-comparison.md).                                                                                                                                                                                                                  | Test that record mix, check client identities before merging, bound reads and encode the response once in a background worker.                                                     |
 
-The table fits more comparable information in one view and works without local artwork. Each host supplies the same branded shell once. The standalone window identifies the program in the header and Toolbox identifies it in the page title. [Dark](../tests/score-explorer.spec.ts-snapshots/explorer-dark-win32.png) · [Light](../tests/score-explorer.spec.ts-snapshots/explorer-light-win32.png)
+The table fits more comparable information in one view and works without local artwork. The Toolbox sidebar identifies Score Explorer and provides **Back to Toolbox**. [Dark](../tests/score-explorer.spec.ts-snapshots/explorer-dark-win32.png) · [Light](../tests/score-explorer.spec.ts-snapshots/explorer-light-win32.png)
 
 ## Reuse, safety and performance
 
@@ -119,7 +127,7 @@ cargo run -p score-cache --example fixture -- target/sample-library.sqlite
 cargo test --release -p score-cache --test library -- --ignored --nocapture
 ```
 
-The fixture command requires a new file path. Open it from both windows. Expect four plays from five stored rows, including Skyline under either client. Search for Yoake, inspect mania judgments, press Escape, then cancel a replacement. Check the source hash and directory contents before and after.
+The fixture command requires a new file path. Open it from Score Explorer in Toolbox. Expect four plays from five stored rows, including Skyline under either client. Search for Yoake, inspect mania judgments, press Escape, then cancel a replacement. Check the source hash and directory contents before and after.
 
 The synthetic benchmark creates a 44,732,416-byte library with 52,113 stable and 20,384 lazer rows. It merges 11,291 aliases to 61,206 plays and separately tests oversize rejection. A Windows release run measured 265–277 ms for three reader passes. The test process peaked around 143.5 MiB of working set, including fixture generation and the rejection test. Input contents, cache state and hardware matter. These figures exclude IPC, WebView parsing, indexing and rendering. They do not measure parity against an installed release.
 
@@ -129,16 +137,4 @@ The shared beatmap panel keeps native details at full precision. On a score, it 
 
 ## Score Downloader
 
-Open Score Downloader in Toolbox or its standalone host. Configure the shared osu! connection in Settings. Look up a player, choose the ruleset and browse Best (up to 200), Pinned or #1s. Public score listings can include unavailable replays. The Details button and the selection checkbox are independent.
-
-**Save & watch** downloads a verified recording once and opens it in Replay Viewer when the exact chart is ready. With one registered score database, game imports go there directly. With several, choose stable, lazer or both. Stable targets the first registered stable score database, including when importing into both games. An offline first installation stays unavailable. Toolbox leaves later stable databases alone.
-
-**View replay** opens the recording without a game import. **Save .osr** and the batch export actions save separate files. Back to scores restores your selection.
-
-**Import into game**, **Download selected** and **Download all** check the replay revision separately in each chosen client. Missing mapsets are downloaded without video, checked for matching difficulty and set ID, and installed before the recording. If the online revision has changed, you may need the original map. A single recovered difficulty can be used in Viewer but never replaces a lazer set.
-
-- Close stable for Windows imports. Toolbox backs up scores.db, installs missing maps into Songs, then stores compatible scores and original replays in Data/r. Lazer-only scores require lazer.
-- Lazer manages its own Realm. Toolbox uses your configured launcher and may open the game. It checks that the exact map is active before sending the replay and refuses to replace a different local revision. If map confirmation times out, check the installation and retry. **Sent** means a replay is awaiting confirmation.
-- **Downloads** shows both outcomes. **Partial** means one destination succeeded or accepted a replay and another could not. **Retry failed** skips successful destinations and incompatible stable formats. Score Explorer refreshes after a batch. If the game still holds its database, close it and scan scores.
-
-Score Explorer checks registered installations after import, at startup and on return. Use Scan scores after the client has finished importing. Saving .osr files alone does not add scores to a game. Rate-limited requests wait and retry. Cancellation keeps completed items.
+See the [Score Downloader guide](score-downloader.md) for player scores, leaderboards, replay downloads and game imports.

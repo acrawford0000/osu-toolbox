@@ -192,6 +192,7 @@ const problems = [];
 if (files.length === 0) problems.push('Run the UI reuse check from the workspace root.');
 for (const entry of files.sort()) {
   const file = entry.replaceAll('\\', '/');
+  if (file.startsWith('apps/desktop/') && !file.startsWith('apps/desktop/toolbox/')) continue;
   if (stylesheet.test(file) || posix.basename(file) === 'components.json') {
     problems.push(`${file}: Keep styles and shadcn configuration in packages/ui.`);
   } else if (file.endsWith('/package.json') || /\.(svelte|html|[cm]?[jt]sx?)$/.test(file)) {

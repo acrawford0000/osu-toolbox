@@ -1,7 +1,8 @@
 import { recording } from './replay-recording';
 import { test, expect, type Page } from '@playwright/test';
-const embedded = 'http://127.0.0.1:4420/';
-const standalone = 'http://127.0.0.1:4426/';
+const toolbox = 'http://127.0.0.1:4420/';
+const studioUrl = toolbox + '#skin-studio';
+const groupUrl = (process.env.STUDIO_GROUP_TOOLBOX_URL ?? toolbox) + '#skin-studio';
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const picker = (page: Page, name: string) => page.getByRole('combobox', { name, exact: true });
 async function windowSkin(page: Page, name: string) {
@@ -14,8 +15,8 @@ async function capture(page: Page, view: string) {
   if (!process.env.STUDIO_CAPTURE) return;
   await page.screenshot({ path: process.env.STUDIO_CAPTURE + '/' + view + '.png' });
 }
-async function setup(page: Page) {
-  await page.emulateMedia({ colorScheme: 'dark' });
+async function setup(page: Page, colorScheme: 'light' | 'dark' = 'dark') {
+  await page.emulateMedia({ colorScheme });
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.addInitScript((play) => {
     const callbacks: ((e: unknown) => void)[] = [];
@@ -180,17 +181,13 @@ async function create(page: Page, client: string, name: string) {
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
   await expect(page.getByText(/Working copy saved/)).toBeVisible();
 }
-for (const [host, url] of Object.entries({ toolbox: embedded, standalone })) {
+
+for (const colorScheme of ['dark', 'light'] as const) {
   test(
-    host + ' fits transformed targets and keeps fullscreen edits reversible',
+    'toolbox-' + colorScheme + ' fits transformed targets and keeps fullscreen edits reversible',
     async ({ page }) => {
-      await setup(page);
-      if (host === 'standalone') await page.emulateMedia({ colorScheme: 'light' });
-      await page.goto(
-        host === 'toolbox'
-          ? (process.env.STUDIO_GROUP_TOOLBOX_URL ?? url) + '#skin-studio'
-          : (process.env.STUDIO_GROUP_URL ?? url),
-      );
+      await setup(page, colorScheme);
+      await page.goto(groupUrl);
       await page.evaluate(() =>
         localStorage.setItem(
           'geometry',
@@ -345,7 +342,7 @@ for (const [host, url] of Object.entries({ toolbox: embedded, standalone })) {
       await expect(box).toBeFocused();
       await expect(exit).toBeInViewport();
       await picker(page, 'Preview zoom').selectOption('1');
-      await capture(page, host + '-precision');
+      await capture(page, 'toolbox-' + colorScheme + '-precision');
       await picker(page, 'Preview zoom').selectOption('1.5');
       await page.setViewportSize({ width: 820, height: 670 });
       await page.mouse.wheel(0, 1200);
@@ -360,335 +357,318 @@ for (const [host, url] of Object.entries({ toolbox: embedded, standalone })) {
       await expect(picker(page, 'Preview zoom')).toHaveValue('1.5');
     },
   );
+}
 
-  test(host + ' restores browser fullscreen after external exit', async ({ page }) => {
-    await page.goto(
-      host === 'toolbox'
-        ? (process.env.STUDIO_GROUP_TOOLBOX_URL ?? url) + '#skin-studio'
-        : (process.env.STUDIO_GROUP_URL ?? url),
-    );
-    await create(page, 'lazer', 'Window');
-    await button(page, 'Fullscreen').click();
-    await expect(button(page, 'Exit fullscreen')).toBeInViewport();
-    await expect
-      .poll(() => page.evaluate(() => document.fullscreenElement === document.documentElement))
-      .toBe(true);
-    await page.evaluate(() => document.exitFullscreen());
-    await expect(button(page, 'Fullscreen')).toBeVisible();
-  });
-  test(host + ' keeps layer commands out of fixed stable layouts', async ({ page }) => {
-    await setup(page);
-    await page.goto(
-      host === 'toolbox'
-        ? (process.env.STUDIO_GROUP_TOOLBOX_URL ?? url) + '#skin-studio'
-        : (process.env.STUDIO_GROUP_URL ?? url),
-    );
-    await create(page, 'stable', 'Fixed');
-    await expect(button(page, 'Actions')).toHaveCount(0);
-    await button(page, 'Health bar').press('Shift+F10');
-    await expect(page.getByRole('dialog', { name: 'Layer actions' })).toHaveCount(0);
-    await button(page, 'Help').click();
-    await expect(page.getByText('Stable uses fixed positions')).toBeVisible();
-  });
-  test(host + ' opens layer commands and protects linked layers', async ({ page }) => {
-    await setup(page);
-    if (host === 'standalone') await page.emulateMedia({ colorScheme: 'light' });
-    await page.goto(
-      host === 'toolbox'
-        ? (process.env.STUDIO_GROUP_TOOLBOX_URL ?? url) + '#skin-studio'
-        : (process.env.STUDIO_GROUP_URL ?? url),
-    );
-    await create(page, 'lazer', 'Broadcast');
-    const player = button(page, 'Position Player Info');
-    const row = button(page, 'Player Info global');
-    const map = button(page, 'Current Map Info global');
-    const menu = page.getByRole('dialog', { name: 'Layer actions' });
-    const action = (name: string) => menu.getByRole('button', { name, exact: true });
-    await button(page, 'Add Player Info').click();
-    await button(page, 'Add Current Map Info').click();
-    await row.click({ button: 'right' });
-    await expect(menu).toBeVisible();
-    await expect(row).toHaveAttribute('aria-pressed', 'true');
-    await capture(page, host + '-actions');
-    await page.keyboard.press('Escape');
-    await expect(row).toBeFocused();
-    await player.press('Shift+F10');
-    await action('Center').press('Enter');
-    await expect(player).toBeFocused();
-    const x = page.getByLabel('X', { exact: true });
-    await expect(x).toHaveValue('0');
-    await page.keyboard.press('Control+z');
-    await expect(x).toHaveValue('24');
-    await page.keyboard.press('Control+y');
-    await expect(x).toHaveValue('0');
-    const nested = button(page, 'Player Name global · Nested');
-    await nested.press('Shift+F10');
-    await expect(menu.getByText('Align to parent')).toBeVisible();
-    await action('Lock layer').click();
-    await row.press('Shift+F10');
-    await expect(action('Remove')).toBeDisabled();
-    await expect(action('Edit properties')).toBeDisabled();
-    await page.keyboard.press('Escape');
-    await player.press('ArrowRight');
-    await button(page, 'Player Name · Locked global · Nested').press('Shift+F10');
-    await action('Unlock layer').click();
-    await row.click();
-    await expect(x).toHaveValue('0');
-    await map.press('ContextMenu');
-    await expect(action('Move down')).toBeDisabled();
-    await action('Lock layer').click();
-    const locked = button(page, 'Current Map Info · Locked global');
-    await expect(locked).toBeFocused();
-    await expect(button(page, 'delete layer')).toBeDisabled();
-    await row.press('Shift+F10');
-    await expect(action('Move down')).toBeDisabled();
-    await action('Duplicate').press('Enter');
-    await expect(row).toHaveCount(2);
-    await expect(row.nth(1)).toBeFocused();
-    await expect(locked).toBeVisible();
-    await button(page, 'Undo').click();
-    await expect(row).toHaveCount(1);
-    await expect(locked).toBeVisible();
-    await button(page, 'Redo').click();
-    await expect(locked).toBeVisible();
-    await row.nth(1).press('Shift+F10');
-    await action('Remove').click();
-    await expect(locked).toBeFocused();
-    await locked.press('Shift+F10');
-    await action('Unlock layer').click();
-    await button(page, 'Actions').click();
-    await action('Move up').click();
-    await expect(map).toBeFocused();
-    await button(page, 'Collapse properties').click();
-    await map.press('Shift+F10');
-    await action('Edit properties').press('Enter');
-    await expect(button(page, 'Collapse properties')).toBeFocused();
-    await page.setViewportSize({ width: 560, height: 640 });
-    await row.press('Shift+F10');
-    await action('Remove').focus();
-    await expect(action('Remove')).toBeInViewport();
-    await capture(page, host + '-narrow');
-    await page.keyboard.press('Escape');
-    await expect(row).toBeFocused();
-    await button(page, 'Help').press('Enter');
-    await expect(page.getByText(/With either focused/)).toBeVisible();
-    await capture(page, host + '-help');
-    await page.keyboard.press('Escape');
-    await expect(button(page, 'Help')).toBeFocused();
-  });
-
+test('toolbox restores browser fullscreen after external exit', async ({ page }) => {
+  await page.goto(groupUrl);
+  await create(page, 'lazer', 'Window');
+  await button(page, 'Fullscreen').click();
+  await expect(button(page, 'Exit fullscreen')).toBeInViewport();
+  await expect
+    .poll(() => page.evaluate(() => document.fullscreenElement === document.documentElement))
+    .toBe(true);
+  await page.evaluate(() => document.exitFullscreen());
+  await expect(button(page, 'Fullscreen')).toBeVisible();
+});
+test('toolbox keeps layer commands out of fixed stable layouts', async ({ page }) => {
+  await setup(page);
+  await page.goto(groupUrl);
+  await create(page, 'stable', 'Fixed');
+  await expect(button(page, 'Actions')).toHaveCount(0);
+  await button(page, 'Health bar').press('Shift+F10');
+  await expect(page.getByRole('dialog', { name: 'Layer actions' })).toHaveCount(0);
+  await button(page, 'Help').click();
+  await expect(page.getByText('Stable uses fixed positions')).toBeVisible();
+});
+for (const colorScheme of ['dark', 'light'] as const) {
   test(
-    host + ' adds linked HUD groups as single edits and restores saved groups',
+    'toolbox-' + colorScheme + ' opens layer commands and protects linked layers',
     async ({ page }) => {
-      await setup(page);
-      await page.addInitScript(() => {
-        localStorage.setItem('studioSearch', '1');
-        localStorage.setItem('groupFixture', 'first');
-        const paint = CanvasRenderingContext2D.prototype.fillText;
-        CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
-          if (this.canvas.getAttribute?.('aria-label') === 'Gameplay preview') {
-            const recent = JSON.parse(this.canvas.dataset.painted ?? '[]') as string[];
-            this.canvas.dataset.painted = JSON.stringify([...recent.slice(-40), text]);
-          }
-          paint.call(this, text, ...args);
-        };
-      });
-      await page.goto(
-        host === 'toolbox'
-          ? (process.env.STUDIO_GROUP_TOOLBOX_URL ?? url) + '#skin-studio'
-          : (process.env.STUDIO_GROUP_URL ?? url),
-      );
+      await setup(page, colorScheme);
+      await page.goto(groupUrl);
       await create(page, 'lazer', 'Broadcast');
       const player = button(page, 'Position Player Info');
-      const map = button(page, 'Position Current Map Info');
-      const x = page.getByLabel('X', { exact: true });
-      await button(page, 'Add Player Info').press('Enter');
-      await expect(player).toHaveAttribute('aria-pressed', 'true');
-      await expect(
-        page.getByRole('button', { name: 'Player Info global', exact: true }),
-      ).toBeFocused();
-      await player.press('Shift+ArrowRight');
-      await expect(x).toHaveValue('34');
-      await button(page, 'Undo').click();
-      await expect(x).toHaveValue('24');
-      await button(page, 'Redo').click();
-      await expect(x).toHaveValue('34');
+      const row = button(page, 'Player Info global');
+      const map = button(page, 'Current Map Info global');
+      const menu = page.getByRole('dialog', { name: 'Layer actions' });
+      const action = (name: string) => menu.getByRole('button', { name, exact: true });
+      await button(page, 'Add Player Info').click();
       await button(page, 'Add Current Map Info').click();
-      await expect(map).toHaveAttribute('aria-pressed', 'true');
+      await row.click({ button: 'right' });
+      await expect(menu).toBeVisible();
+      await expect(row).toHaveAttribute('aria-pressed', 'true');
+      await capture(page, 'toolbox-' + colorScheme + '-actions');
+      await page.keyboard.press('Escape');
+      await expect(row).toBeFocused();
+      await player.press('Shift+F10');
+      await action('Center').press('Enter');
+      await expect(player).toBeFocused();
+      const x = page.getByLabel('X', { exact: true });
+      await expect(x).toHaveValue('0');
+      await page.keyboard.press('Control+z');
+      await expect(x).toHaveValue('24');
+      await page.keyboard.press('Control+y');
+      await expect(x).toHaveValue('0');
+      const nested = button(page, 'Player Name global · Nested');
+      await nested.press('Shift+F10');
+      await expect(menu.getByText('Align to parent')).toBeVisible();
+      await action('Lock layer').click();
+      await row.press('Shift+F10');
+      await expect(action('Remove')).toBeDisabled();
+      await expect(action('Edit properties')).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await player.press('ArrowRight');
+      await button(page, 'Player Name · Locked global · Nested').press('Shift+F10');
+      await action('Unlock layer').click();
+      await row.click();
+      await expect(x).toHaveValue('0');
+      await map.press('ContextMenu');
+      await expect(action('Move down')).toBeDisabled();
+      await action('Lock layer').click();
+      const locked = button(page, 'Current Map Info · Locked global');
+      await expect(locked).toBeFocused();
+      await expect(button(page, 'delete layer')).toBeDisabled();
+      await row.press('Shift+F10');
+      await expect(action('Move down')).toBeDisabled();
+      await action('Duplicate').press('Enter');
+      await expect(row).toHaveCount(2);
+      await expect(row.nth(1)).toBeFocused();
+      await expect(locked).toBeVisible();
       await button(page, 'Undo').click();
-      await expect(map).toHaveCount(0);
-      await expect(player).toBeVisible();
+      await expect(row).toHaveCount(1);
+      await expect(locked).toBeVisible();
       await button(page, 'Redo').click();
-      await expect(map).toBeVisible();
-      await button(page, 'Save edits').click();
-      await button(page, 'Save in Studio').click();
-      await expect(page.getByText('Saved “Broadcast” in Skin Studio.')).toBeVisible();
-      await button(page, 'Undo').click();
-      await button(page, 'Switch skin').click();
-      await button(page, 'Restore saved edits').click();
-      await button(page, 'Restore saved version').click();
-      await expect(map).toBeVisible();
-      await player.click();
-      await expect(x).toHaveValue('34');
-      const watch = async () => {
-        await button(page, 'Change map or replay').click();
-        await page.getByRole('button', { name: /^Watch .*Afterglow/ }).click();
-      };
-      await watch();
-      const canvas = page.locator('canvas[aria-label="Gameplay preview"]');
-      const painted = () => canvas.getAttribute('data-painted').then((s) => JSON.parse(s ?? '[]'));
-      await expect
-        .poll(painted)
-        .toEqual(
-          expect.arrayContaining(['Nori', 'Afterglow', 'Beyond', '★ 5.60', '2:58', 'OD 7.0']),
-        );
-      await button(page, 'Player flag').click();
-      await expect(picker(page, 'Flag country').locator('option:checked')).toContainText('Japan');
+      await expect(locked).toBeVisible();
+      await row.nth(1).press('Shift+F10');
+      await action('Remove').click();
+      await expect(locked).toBeFocused();
+      await locked.press('Shift+F10');
+      await action('Unlock layer').click();
+      await button(page, 'Actions').click();
+      await action('Move up').click();
+      await expect(map).toBeFocused();
+      await button(page, 'Collapse properties').click();
+      await map.press('Shift+F10');
+      await action('Edit properties').press('Enter');
+      await expect(button(page, 'Collapse properties')).toBeFocused();
+      await page.setViewportSize({ width: 560, height: 640 });
+      await row.press('Shift+F10');
+      await action('Remove').focus();
+      await expect(action('Remove')).toBeInViewport();
+      await capture(page, 'toolbox-' + colorScheme + '-narrow');
       await page.keyboard.press('Escape');
-      await map.click();
-      await expect(
-        page.getByRole('button', { name: 'Current Map Info global', exact: true }),
-      ).toBeInViewport();
-      await page.mouse.move(0, 0);
-      await expect(page.getByRole('button', { name: 'Add Current Map Info' })).toBeVisible();
-      await capture(page, host + '-editor');
-      await button(page, 'Preview').click();
-      await capture(page, host + '-preview');
-      await page.evaluate(() => localStorage.setItem('groupFixture', 'second'));
-      await watch();
-      await expect
-        .poll(painted)
-        .toEqual(expect.arrayContaining(['Rin', 'Daybreak', 'Normal', '★ —', 'OD 5.0']));
-      await button(page, 'Player flag').click();
-      await expect(picker(page, 'Flag country').locator('option:checked')).toContainText(
-        'No saved country',
-      );
+      await expect(row).toBeFocused();
+      await button(page, 'Help').press('Enter');
+      await expect(page.getByText(/With either focused/)).toBeVisible();
+      await capture(page, 'toolbox-' + colorScheme + '-help');
       await page.keyboard.press('Escape');
-      await capture(page, host + '-unavailable');
-      await button(page, 'Export skin').click();
-      await button(page, 'Export .osk').click();
-      await expect(page.getByText('Skin archive exported.')).toBeVisible();
-      const raw = await page.evaluate(() =>
-        atob(JSON.parse(localStorage.getItem('exported')!)['MainHUDComponents.json']),
-      );
-      expect(raw).toContain('PlayerTeamFlag');
-      expect(raw).toContain('{DifficultyName}');
-      expect(raw).not.toMatch(/Studio[.]|Nori|Afterglow|Daybreak/);
+      await expect(button(page, 'Help')).toBeFocused();
     },
   );
-  test(
-    host + ' opens the full replay cards in Studio and watches without changing the draft',
-    async ({ page }) => {
-      await setup(page);
-      await page.addInitScript(() => localStorage.setItem('studioSearch', '1'));
-      await page.goto(host === 'toolbox' ? embedded + '#skin-studio' : standalone);
-      await create(page, 'lazer', 'My draft');
-      await button(page, 'Change map or replay').click();
-      const search = page.getByRole('searchbox', { name: 'Search replays', exact: true });
-      await expect(search).toBeFocused();
-      await search.fill('Afterglow');
-      await expect(page.getByText('256.5 pp', { exact: true })).toBeVisible();
-      await expect(page.getByText('98.42%', { exact: true })).toBeVisible();
-      await expect(picker(page, 'Sort by')).toBeVisible();
-      await button(page, 'Player').click();
-      await expect(page.getByRole('button', { name: /^nori$/i })).toHaveCount(1);
-      await button(page, 'NORI').click();
-      await expect(button(page, 'Player')).toHaveText('Nori');
-      await page.getByRole('button', { name: /^Watch .*Afterglow/ }).click();
-      await expect(page.getByRole('heading', { name: 'My draft', exact: true })).toBeVisible();
-      await button(page, 'Change map or replay').click();
-      await expect(search).toBeFocused();
-      await expect(search).toHaveValue('Afterglow');
-      await expect(button(page, 'Player')).toHaveText('Nori');
-      await expect(button(page, 'Back to workspace')).toBeVisible();
-    },
-  );
-  test(host + ' edits, recovers and compares skins at the same ratio', async ({ page }) => {
-    const errors: string[] = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    await setup(page);
-    await page.goto(url);
-    if (host === 'toolbox') await page.getByRole('link', { name: 'Open Skin Studio' }).click();
-    await create(page, 'lazer', 'Afterglow');
-    await expect(page.getByLabel('X', { exact: true })).toBeVisible();
-    const x = page.getByLabel('X', { exact: true });
-    await x.fill('64');
-    await x.press('Enter');
-    await x.blur();
-    await expect(x).toHaveValue('64');
-    await button(page, 'Save checkpoint').click();
-    await expect(page.getByText(/Preview checkpoint saved/)).toBeVisible();
-    await page.mouse.move(0, 0);
-    await capture(page, host + '-A');
-    await button(page, 'Preview').click();
-    await expect(x).toHaveCount(0);
-    await capture(page, host + '-B');
-    await picker(page, 'Aspect ratio').selectOption('4:3');
-    const canvas = page.locator('canvas[aria-label="Gameplay preview"]');
-    await expect
-      .poll(async () => {
-        const box = await canvas.boundingBox();
-        return box!.width / box!.height;
-      })
-      .toBeCloseTo(4 / 3, 2);
-    await button(page, 'Edit').click();
-    await page.evaluate(() => Reflect.get(window, 'emitDrop')());
-    await button(page, 'Add images to HUD').click();
-    await expect(page.getByText(/decor.png/).first()).toBeVisible();
-    await button(page, 'skin.ini').click();
-    await page.goBack();
-    await expect(canvas).toBeVisible();
-    await button(page, 'skin.ini').click();
-    const ini = page.getByLabel('skin.ini source');
-    await ini.fill('[General]\nName: Afterglow\nAuthor: Nori');
-    await expect(page.getByText(/Working copy saved/)).toBeVisible();
-    if (host === 'toolbox') {
-      await page.getByRole('link', { name: 'Back to Toolbox' }).click();
-      await page.getByRole('link', { name: 'Open Skin Studio' }).click();
-      await expect(ini).toHaveValue(/Nori/);
-    }
-    await page.reload();
-    await button(page, 'skin.ini').click();
-    await expect(ini).toHaveValue(/Nori/);
-    await button(page, 'Switch skin').click();
-    await create(page, 'stable', 'Sunset');
-    await picker(page, 'Scene').selectOption('song-select');
-    await button(page, 'Open song').click();
-    await button(page, 'Mods').click();
-    await button(page, 'Close menu').click();
-    await picker(page, 'Scene').selectOption('hud');
-    await expect(page.getByText(/Stable fixes/)).toBeVisible();
-    await button(page, 'Element library').click();
-    await button(page, 'Choose donor for bulk copy').click();
-    await page.getByRole('button', { name: /^Afterglow · Working copy/ }).click();
-    await expect(button(page, 'Copy 1 to draft')).toBeVisible();
-    await button(page, 'Copy 1 to draft').click();
-    await button(page, 'Workspace').click();
-    await button(page, 'Compare').click();
-    await expect(page.locator('canvas[aria-label="Comparison preview"]')).toBeVisible();
-    await capture(page, host + '-C');
-    await button(page, 'Split wipe').click();
-    const split = page.getByRole('slider', { name: 'Comparison split' });
-    await split.press('ArrowRight');
-    await expect(split).toHaveValue('0.505');
-    const amount = page.getByLabel('Comparison split percentage');
-    await expect(amount).toHaveValue('50.5');
-    await amount.fill('67.5');
-    await amount.press('Enter');
-    await expect(split).toHaveValue('0.675');
-    await button(page, 'Export skin').click();
-    await button(page, 'Export .osk').click();
-    await expect
-      .poll(() => page.evaluate(() => localStorage.getItem('exported')))
-      .toContain('decor.png');
-    expect(errors).toEqual([]);
-  });
 }
+
+test('toolbox adds linked HUD groups as single edits and restores saved groups', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.addInitScript(() => {
+    localStorage.setItem('studioSearch', '1');
+    localStorage.setItem('groupFixture', 'first');
+    const paint = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+      if (this.canvas.getAttribute?.('aria-label') === 'Gameplay preview') {
+        const recent = JSON.parse(this.canvas.dataset.painted ?? '[]') as string[];
+        this.canvas.dataset.painted = JSON.stringify([...recent.slice(-40), text]);
+      }
+      paint.call(this, text, ...args);
+    };
+  });
+  await page.goto(groupUrl);
+  await create(page, 'lazer', 'Broadcast');
+  const player = button(page, 'Position Player Info');
+  const map = button(page, 'Position Current Map Info');
+  const x = page.getByLabel('X', { exact: true });
+  await button(page, 'Add Player Info').press('Enter');
+  await expect(player).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Player Info global', exact: true })).toBeFocused();
+  await player.press('Shift+ArrowRight');
+  await expect(x).toHaveValue('34');
+  await button(page, 'Undo').click();
+  await expect(x).toHaveValue('24');
+  await button(page, 'Redo').click();
+  await expect(x).toHaveValue('34');
+  await button(page, 'Add Current Map Info').click();
+  await expect(map).toHaveAttribute('aria-pressed', 'true');
+  await button(page, 'Undo').click();
+  await expect(map).toHaveCount(0);
+  await expect(player).toBeVisible();
+  await button(page, 'Redo').click();
+  await expect(map).toBeVisible();
+  await button(page, 'Save edits').click();
+  await button(page, 'Save in Studio').click();
+  await expect(page.getByText('Saved “Broadcast” in Skin Studio.')).toBeVisible();
+  await button(page, 'Undo').click();
+  await button(page, 'Switch skin').click();
+  await button(page, 'Restore saved edits').click();
+  await button(page, 'Restore saved version').click();
+  await expect(map).toBeVisible();
+  await player.click();
+  await expect(x).toHaveValue('34');
+  const watch = async () => {
+    await button(page, 'Change map or replay').click();
+    await page.getByRole('button', { name: /^Watch .*Afterglow/ }).click();
+  };
+  await watch();
+  const canvas = page.locator('canvas[aria-label="Gameplay preview"]');
+  const painted = () => canvas.getAttribute('data-painted').then((s) => JSON.parse(s ?? '[]'));
+  await expect
+    .poll(painted)
+    .toEqual(expect.arrayContaining(['Nori', 'Afterglow', 'Beyond', '★ 5.60', '2:58', 'OD 7.0']));
+  await button(page, 'Player flag').click();
+  await expect(picker(page, 'Flag country').locator('option:checked')).toContainText('Japan');
+  await page.keyboard.press('Escape');
+  await map.click();
+  await expect(
+    page.getByRole('button', { name: 'Current Map Info global', exact: true }),
+  ).toBeInViewport();
+  await page.mouse.move(0, 0);
+  await expect(page.getByRole('button', { name: 'Add Current Map Info' })).toBeVisible();
+  await capture(page, 'toolbox-editor');
+  await button(page, 'Preview').click();
+  await capture(page, 'toolbox-preview');
+  await page.evaluate(() => localStorage.setItem('groupFixture', 'second'));
+  await watch();
+  await expect
+    .poll(painted)
+    .toEqual(expect.arrayContaining(['Rin', 'Daybreak', 'Normal', '★ —', 'OD 5.0']));
+  await button(page, 'Player flag').click();
+  await expect(picker(page, 'Flag country').locator('option:checked')).toContainText(
+    'No saved country',
+  );
+  await page.keyboard.press('Escape');
+  await capture(page, 'toolbox-unavailable');
+  await button(page, 'Export skin').click();
+  await button(page, 'Export .osk').click();
+  await expect(page.getByText('Skin archive exported.')).toBeVisible();
+  const raw = await page.evaluate(() =>
+    atob(JSON.parse(localStorage.getItem('exported')!)['MainHUDComponents.json']),
+  );
+  expect(raw).toContain('PlayerTeamFlag');
+  expect(raw).toContain('{DifficultyName}');
+  expect(raw).not.toMatch(/Studio[.]|Nori|Afterglow|Daybreak/);
+});
+test('toolbox opens the full replay cards in Studio and watches without changing the draft', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.addInitScript(() => localStorage.setItem('studioSearch', '1'));
+  await page.goto(studioUrl);
+  await create(page, 'lazer', 'My draft');
+  await button(page, 'Change map or replay').click();
+  const search = page.getByRole('searchbox', { name: 'Search replays', exact: true });
+  await expect(search).toBeFocused();
+  await search.fill('Afterglow');
+  await expect(page.getByText('256.5 pp', { exact: true })).toBeVisible();
+  await expect(page.getByText('98.42%', { exact: true })).toBeVisible();
+  await expect(picker(page, 'Sort by')).toBeVisible();
+  await button(page, 'Player').click();
+  await expect(page.getByRole('button', { name: /^nori$/i })).toHaveCount(1);
+  await button(page, 'NORI').click();
+  await expect(button(page, 'Player')).toHaveText('Nori');
+  await page.getByRole('button', { name: /^Watch .*Afterglow/ }).click();
+  await expect(page.getByRole('heading', { name: 'My draft', exact: true })).toBeVisible();
+  await button(page, 'Change map or replay').click();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('Afterglow');
+  await expect(button(page, 'Player')).toHaveText('Nori');
+  await expect(button(page, 'Back to workspace')).toBeVisible();
+});
+test('toolbox edits, recovers and compares skins at the same ratio', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await setup(page);
+  await page.goto(toolbox);
+  await page.getByRole('link', { name: 'Open Skin Studio' }).click();
+  await create(page, 'lazer', 'Afterglow');
+  await expect(page.getByLabel('X', { exact: true })).toBeVisible();
+  const x = page.getByLabel('X', { exact: true });
+  await x.fill('64');
+  await x.press('Enter');
+  await x.blur();
+  await expect(x).toHaveValue('64');
+  await button(page, 'Save checkpoint').click();
+  await expect(page.getByText(/Preview checkpoint saved/)).toBeVisible();
+  await page.mouse.move(0, 0);
+  await capture(page, 'toolbox-A');
+  await button(page, 'Preview').click();
+  await expect(x).toHaveCount(0);
+  await capture(page, 'toolbox-B');
+  await picker(page, 'Aspect ratio').selectOption('4:3');
+  const canvas = page.locator('canvas[aria-label="Gameplay preview"]');
+  await expect
+    .poll(async () => {
+      const box = await canvas.boundingBox();
+      return box!.width / box!.height;
+    })
+    .toBeCloseTo(4 / 3, 2);
+  await button(page, 'Edit').click();
+  await page.evaluate(() => Reflect.get(window, 'emitDrop')());
+  await button(page, 'Add images to HUD').click();
+  await expect(page.getByText(/decor.png/).first()).toBeVisible();
+  await button(page, 'skin.ini').click();
+  await page.goBack();
+  await expect(canvas).toBeVisible();
+  await button(page, 'skin.ini').click();
+  const ini = page.getByLabel('skin.ini source');
+  await ini.fill('[General]\nName: Afterglow\nAuthor: Nori');
+  await expect(page.getByText(/Working copy saved/)).toBeVisible();
+
+  await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+  await page.getByRole('link', { name: 'Open Skin Studio' }).click();
+  await expect(ini).toHaveValue(/Nori/);
+
+  await page.reload();
+  await button(page, 'skin.ini').click();
+  await expect(ini).toHaveValue(/Nori/);
+  await button(page, 'Switch skin').click();
+  await create(page, 'stable', 'Sunset');
+  await picker(page, 'Scene').selectOption('song-select');
+  await button(page, 'Open song').click();
+  await button(page, 'Mods').click();
+  await button(page, 'Close menu').click();
+  await picker(page, 'Scene').selectOption('hud');
+  await expect(page.getByText(/Stable fixes/)).toBeVisible();
+  await button(page, 'Element library').click();
+  await button(page, 'Choose donor for bulk copy').click();
+  await page.getByRole('button', { name: /^Afterglow · Working copy/ }).click();
+  await expect(button(page, 'Copy 1 to draft')).toBeVisible();
+  await button(page, 'Copy 1 to draft').click();
+  await button(page, 'Workspace').click();
+  await button(page, 'Compare').click();
+  await expect(page.locator('canvas[aria-label="Comparison preview"]')).toBeVisible();
+  await capture(page, 'toolbox-C');
+  await button(page, 'Split wipe').click();
+  const split = page.getByRole('slider', { name: 'Comparison split' });
+  await split.press('ArrowRight');
+  await expect(split).toHaveValue('0.505');
+  const amount = page.getByLabel('Comparison split percentage');
+  await expect(amount).toHaveValue('50.5');
+  await amount.fill('67.5');
+  await amount.press('Enter');
+  await expect(split).toHaveValue('0.675');
+  await button(page, 'Export skin').click();
+  await button(page, 'Export .osk').click();
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('exported')))
+    .toContain('decor.png');
+  expect(errors).toEqual([]);
+});
+
 test('Viewer edits the right client, and favorites survive removal, movement and a restart', async ({
   page,
 }) => {
   await setup(page);
-  await page.goto(embedded + '#replay-viewer');
+  await page.goto(toolbox + '#replay-viewer');
   await button(page, 'Skins').click();
   const row = page.getByRole('button', { name: /^Sky.*Nori.*osu!lazer/ });
   await row.click({ button: 'right' });
@@ -713,10 +693,10 @@ test('a stale library list resumes the newest revision, then protects both edito
   page,
   context,
 }) => {
-  await page.goto(standalone);
+  await page.goto(studioUrl);
   await create(page, 'lazer', 'Two windows');
   const second = await context.newPage();
-  await second.goto(standalone);
+  await second.goto(studioUrl);
   await button(second, 'Switch skin').click();
   await expect(second.getByRole('button', { name: /^Two windows · Working copy/ })).toBeVisible();
   async function coordinate(tab: Page, value: string) {
@@ -740,62 +720,56 @@ test('a stale library list resumes the newest revision, then protects both edito
   await button(page, 'Switch skin').click();
   await expect(page.getByRole('button', { name: /^Two windows.*Working copy/ })).toHaveCount(2);
 });
-for (const [host, url] of [
-  ['toolbox', embedded + '#skin-studio'],
-  ['standalone', standalone],
-] as const) {
-  test(
-    host + ' · HUD library renders the selection and thumbnails without changing the replay',
-    async ({ page }) => {
-      await page.emulateMedia({ colorScheme: 'dark' });
-      await page.setViewportSize({ width: 1640, height: 960 });
-      await page.goto(url);
-      await create(page, 'lazer', 'Element preview');
-      await picker(page, 'Preview mode').selectOption('1');
-      await expect(picker(page, 'Preview mode')).toHaveValue('1');
-      const playhead = page.getByRole('slider', { name: /^\d+:\d+/ });
-      const time = await playhead.inputValue();
-      await button(page, 'Element library').click();
-      const search = page.getByRole('searchbox', { name: 'Search elements' });
-      await search.fill('progr');
-      const choice = button(page, 'Default Song Progress Lazer component');
-      await choice.click();
-      await expect(choice.locator('canvas')).toBeVisible();
-      const preview = page.getByLabel('Default Song Progress preview', { exact: true });
-      await expect(preview).toBeVisible();
-      const pixels = () => preview.evaluate((n: HTMLCanvasElement) => n.toDataURL());
-      const before = await pixels();
-      await capture(page, 'hud-progress');
-      await page.getByRole('slider', { name: 'Sample position' }).press('Home');
-      await expect.poll(pixels).not.toEqual(before);
-      await page.getByRole('button', { name: /^Legacy Song Progress/ }).click();
-      await expect(page.getByLabel('Legacy Song Progress preview', { exact: true })).toBeVisible();
-      await page
-        .getByRole('button', { name: /^LegacyHealthDisplay/ })
-        .first()
-        .click();
-      await expect(page.getByLabel('LegacyHealthDisplay preview', { exact: true })).toBeVisible();
-      await expect(button(page, 'Edit on map')).toBeVisible();
-      await search.fill('BigBlackBox');
-      await expect(page.getByText(/Visual preview unavailable/)).toBeVisible();
-      await expect(button(page, 'Add to HUD')).toHaveCount(0);
-      await button(page, 'Workspace').click();
-      await expect(playhead).toHaveValue(time);
-      await button(page, 'Element library').click();
-      await search.fill('DefaultSongProgress');
-      await expect(preview).toBeVisible();
-      await button(page, 'Add to HUD').click();
-      await expect(
-        page.getByRole('button', { name: 'Position Song Progress' }).last(),
-      ).toBeVisible();
-      await button(page, 'Undo').click();
-    },
-  );
-}
+
+test('toolbox · HUD library renders the selection and thumbnails without changing the replay', async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.setViewportSize({ width: 1640, height: 960 });
+  await page.goto(studioUrl);
+  await create(page, 'lazer', 'Element preview');
+  await picker(page, 'Preview mode').selectOption('1');
+  await expect(picker(page, 'Preview mode')).toHaveValue('1');
+  const playhead = page.getByRole('slider', { name: /^\d+:\d+/ });
+  const time = await playhead.inputValue();
+  await button(page, 'Element library').click();
+  const search = page.getByRole('searchbox', { name: 'Search elements' });
+  await search.fill('progr');
+  const choice = button(page, 'Default Song Progress Lazer component');
+  await choice.click();
+  await expect(choice.locator('canvas')).toBeVisible();
+  const preview = page.getByLabel('Default Song Progress preview', { exact: true });
+  await expect(preview).toBeVisible();
+  const pixels = () => preview.evaluate((n: HTMLCanvasElement) => n.toDataURL());
+  const before = await pixels();
+  await capture(page, 'hud-progress');
+  await page.getByRole('slider', { name: 'Sample position' }).press('Home');
+  await expect.poll(pixels).not.toEqual(before);
+  await page.getByRole('button', { name: /^Legacy Song Progress/ }).click();
+  await expect(page.getByLabel('Legacy Song Progress preview', { exact: true })).toBeVisible();
+  await page
+    .getByRole('button', { name: /^LegacyHealthDisplay/ })
+    .first()
+    .click();
+  await expect(page.getByLabel('LegacyHealthDisplay preview', { exact: true })).toBeVisible();
+  await expect(button(page, 'Edit on map')).toBeVisible();
+  await search.fill('BigBlackBox');
+  await expect(page.getByText(/Visual preview unavailable/)).toBeVisible();
+  await expect(button(page, 'Add to HUD')).toHaveCount(0);
+  await button(page, 'Workspace').click();
+  await expect(playhead).toHaveValue(time);
+  await button(page, 'Element library').click();
+  await search.fill('DefaultSongProgress');
+  await expect(preview).toBeVisible();
+  await button(page, 'Add to HUD').click();
+  await expect(page.getByRole('button', { name: 'Position Song Progress' }).last()).toBeVisible();
+  await button(page, 'Undo').click();
+});
+
 test('lazer layer anchors support dragging, starring, and copying from a saved donor', async ({
   page,
 }) => {
-  await page.goto(standalone);
+  await page.goto(studioUrl);
   await create(page, 'lazer', 'North');
   const anchor = page.getByRole('button', { name: 'Position Score Counter' }).first();
   const box = await anchor.boundingBox();
@@ -826,7 +800,7 @@ test('lazer layer anchors support dragging, starring, and copying from a saved d
 test('manage, rename and deliberately replace a draft, restore prior version and preview each mode', async ({
   page,
 }) => {
-  await page.goto(standalone);
+  await page.goto(studioUrl);
   await create(page, 'stable', 'First');
   await picker(page, 'Manage skin').selectOption('rename');
   await page.getByLabel('Skin name', { exact: true }).fill('Renamed');
@@ -856,7 +830,7 @@ test('manage, rename and deliberately replace a draft, restore prior version and
 test('favorite follows the original widget, including after moving a duplicate above it', async ({
   page,
 }) => {
-  await page.goto(standalone);
+  await page.goto(studioUrl);
   await create(page, 'lazer', 'Layers');
   const x = page.getByRole('spinbutton', { name: 'X', exact: true });
   await x.fill('-123');
@@ -884,55 +858,53 @@ test('favorite follows the original widget, including after moving a duplicate a
   await expect(x).toHaveValue('-123');
 });
 
-for (const [host, url] of Object.entries({ toolbox: embedded + '#skin-studio', standalone })) {
-  test(
-    host + ' mixer groups variants, restores disabled originals and honors undo',
-    async ({ page }) => {
-      await setup(page);
-      await page.goto(url);
-      await create(page, 'stable', 'Afterglow');
-      await button(page, 'Element library').click();
-      const search = page.getByRole('searchbox').first();
-      await search.fill('menu-back');
-      await expect(button(page, 'Apply replacement')).toBeVisible();
-      await expect(page.getByText(/Replace 0 files in menu-back with 4/)).toBeVisible();
-      await capture(page, host + '-mixer');
-      await button(page, 'Apply replacement').click();
-      await expect(page.getByText(/Replace 4 files in menu-back with 4/)).toBeVisible();
-      await button(page, 'Resize & edit frames').click();
-      await picker(page, 'Frame').selectOption('1');
-      await button(page, 'Make static').click();
-      await expect(page.getByText(/Replace 2 files in menu-back with 4/)).toBeVisible();
-      await expect(page.getByText(/Working copy saved/)).toBeVisible();
-      await page.reload();
-      await button(page, 'Element library').click();
-      await button(page, 'Resize & edit frames').click();
-      await button(page, 'Restore animation').click();
-      await expect(page.getByText(/Replace 4 files in menu-back with 4/)).toBeVisible();
-      await button(page, 'Undo').click();
-      await expect(page.getByText(/Replace 2 files in menu-back with 4/)).toBeVisible();
-      await button(page, 'Redo').click();
-      await expect(page.getByText(/Replace 4 files in menu-back with 4/)).toBeVisible();
-      await expect(button(page, 'Close image tools')).toBeVisible();
-      await button(page, 'Preview animation').click();
-      await button(page, 'Apply animation').click();
-      await expect(page.getByText(/Replace 8 files in menu-back with 4/)).toBeVisible();
-      await button(page, 'Add to order').click();
-      await button(page, 'Save order (1)').click();
-      await page.evaluate(() => Reflect.get(window, 'emitDrop')());
-      await button(page, 'Save to Toolbox uploads').click();
-      await picker(page, 'Sources').selectOption('upload');
-      await expect(page.getByText('Toolbox upload', { exact: true })).toBeVisible();
-      await button(page, 'Apply replacement').click();
-      await expect(page.getByText(/Replace 1 files in menu-back with 1/)).toBeVisible();
-    },
-  );
-}
+test('toolbox mixer groups variants, restores disabled originals and honors undo', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(studioUrl);
+  await create(page, 'stable', 'Afterglow');
+  await button(page, 'Element library').click();
+  const search = page.getByRole('searchbox').first();
+  await search.fill('menu-back');
+  await expect(button(page, 'Apply replacement')).toBeVisible();
+  await expect(page.getByText(/Replace 0 files in menu-back with 4/)).toBeVisible();
+  await capture(page, 'toolbox-mixer');
+  await button(page, 'Apply replacement').click();
+  await expect(page.getByText(/Replace 4 files in menu-back with 4/)).toBeVisible();
+  await button(page, 'Resize & edit frames').click();
+  await picker(page, 'Frame').selectOption('1');
+  await button(page, 'Make static').click();
+  await expect(page.getByText(/Replace 2 files in menu-back with 4/)).toBeVisible();
+  await expect(page.getByText(/Working copy saved/)).toBeVisible();
+  await page.reload();
+  await button(page, 'Element library').click();
+  await button(page, 'Resize & edit frames').click();
+  await button(page, 'Restore animation').click();
+  await expect(page.getByText(/Replace 4 files in menu-back with 4/)).toBeVisible();
+  await button(page, 'Undo').click();
+  await expect(page.getByText(/Replace 2 files in menu-back with 4/)).toBeVisible();
+  await button(page, 'Redo').click();
+  await expect(page.getByText(/Replace 4 files in menu-back with 4/)).toBeVisible();
+  await expect(button(page, 'Close image tools')).toBeVisible();
+  await button(page, 'Preview animation').click();
+  await button(page, 'Apply animation').click();
+  await expect(page.getByText(/Replace 8 files in menu-back with 4/)).toBeVisible();
+  await button(page, 'Add to order').click();
+  await button(page, 'Save order (1)').click();
+  await page.evaluate(() => Reflect.get(window, 'emitDrop')());
+  await button(page, 'Save to Toolbox uploads').click();
+  await picker(page, 'Sources').selectOption('upload');
+  await expect(page.getByText('Toolbox upload', { exact: true })).toBeVisible();
+  await button(page, 'Apply replacement').click();
+  await expect(page.getByText(/Replace 1 files in menu-back with 1/)).toBeVisible();
+});
+
 test('structured skin controls synchronize to raw source, scroll direction and undo', async ({
   page,
 }) => {
   await setup(page);
-  await page.goto(standalone);
+  await page.goto(studioUrl);
   await create(page, 'lazer', 'Sync');
   await button(page, 'skin.ini').click();
   await button(page, 'Add combo color').click();
@@ -960,7 +932,7 @@ test('Studio retains separate skin, asset and replay searches and compares witho
 }) => {
   await setup(page);
   await page.addInitScript(() => localStorage.setItem('extraSkins', '105'));
-  await page.goto(embedded + '#skin-studio');
+  await page.goto(studioUrl);
   const search = page.getByRole('searchbox', { name: 'Search skins' });
   const client = picker(page, 'Game client');
   const size = picker(page, 'Skins per page');
@@ -1021,7 +993,7 @@ test('Studio retains separate skin, asset and replay searches and compares witho
 });
 test('cancel a pending comparison without redirecting to the element library', async ({ page }) => {
   await setup(page);
-  await page.goto(standalone);
+  await page.goto(studioUrl);
   await create(page, 'lazer', 'Original');
   await button(page, 'Compare').click();
   await button(page, 'Choose Skin 2').click();
@@ -1036,7 +1008,7 @@ test('cancel a pending comparison without redirecting to the element library', a
 test('annotated examples support pointer and keyboard selection, adding one real layer and undo', async ({
   page,
 }) => {
-  await page.goto(standalone);
+  await page.goto(studioUrl);
   await create(page, 'lazer', 'Recording');
   await button(page, 'Examples').click();
   const preview = button(page, 'Interact with preview');
@@ -1070,7 +1042,7 @@ test('annotated examples support pointer and keyboard selection, adding one real
 });
 test('linked preview has one transport across Toolbox navigation', async ({ page }) => {
   await setup(page);
-  await page.goto(embedded + '#skin-studio');
+  await page.goto(studioUrl);
   await create(page, 'lazer', 'Linked');
   await button(page, 'Linked windows (0)').click();
   const opened = page.waitForEvent('popup');
@@ -1103,7 +1075,7 @@ test('lazer saved layouts carry a custom position to another skin after restart 
   page,
 }) => {
   await setup(page);
-  await page.goto(embedded + '#skin-studio');
+  await page.goto(studioUrl);
   await create(page, 'lazer', 'Recording');
   const x = page.getByRole('spinbutton', { name: 'X', exact: true });
   const prior = await x.inputValue();
@@ -1150,7 +1122,7 @@ test('ten concurrent previews across Toolbox, mixed clients, and one capacity fr
 }) => {
   test.setTimeout(60000);
   await setup(page);
-  await page.goto(embedded + '#skin-studio');
+  await page.goto(studioUrl);
   await create(page, 'lazer', 'Separate');
   await button(page, 'Linked windows (0)').click();
   const children: Page[] = [];
@@ -1187,7 +1159,7 @@ test('a stable popout reflects proposals, applied art and undo without leaving t
   page,
 }) => {
   await setup(page);
-  await page.goto(embedded + '#skin-studio');
+  await page.goto(studioUrl);
   await create(page, 'stable', 'Live');
   await button(page, 'Linked windows (0)').click();
   const pending = page.waitForEvent('popup');
@@ -1251,7 +1223,7 @@ test('detached Studio and Replay Viewer play, seek, mix and close independently 
   page,
 }) => {
   await setup(page);
-  await page.goto(embedded + '#skin-studio');
+  await page.goto(studioUrl);
   await create(page, 'stable', 'Independent');
   await page.getByRole('slider', { name: /^Music/ }).press('Home');
   await button(page, 'Linked windows (0)').click();
@@ -1298,7 +1270,7 @@ test('fifth popout controls its own skin and gain with synchronized stages and p
   page,
 }) => {
   await setup(page);
-  await page.goto(embedded + '#skin-studio');
+  await page.goto(studioUrl);
   await create(page, 'stable', 'Five');
   await button(page, 'Linked windows (0)').click();
   const children: Page[] = [];
@@ -1339,7 +1311,7 @@ test('skin name edits directly and the middle Skin 2 action keeps the current dr
   page,
 }) => {
   await setup(page);
-  await page.goto(standalone);
+  await page.goto(studioUrl);
   await create(page, 'stable', 'Current draft');
   await button(page, 'Switch skin').click();
   const row = page.getByRole('group', { name: 'Sky · Nori · osu!lazer', exact: true });
@@ -1380,7 +1352,7 @@ test('Studio keeps its own display and audio choices and separate defaults for e
     localStorage.setItem('replay.music', '0.44');
     localStorage.setItem('replay.acceleration', '"auto"');
   });
-  await page.goto(embedded + '#skin-studio');
+  await page.goto(studioUrl);
   await create(page, 'lazer', 'Settings');
   await picker(page, 'Playback speed').selectOption('1.5');
   const mode = picker(page, 'Preview mode');
@@ -1463,7 +1435,7 @@ test('folder changes are constrained to the working copy and protect names', asy
 });
 test('working skin opens help and browses folders', async ({ page }) => {
   await setup(page);
-  await page.goto(standalone);
+  await page.goto(studioUrl);
   await create(page, 'lazer', 'Garden');
   await button(page, 'Help').click();
   await button(page, 'Close help').click();

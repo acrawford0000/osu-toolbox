@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, onMount, getContext } from 'svelte';
   import {
     Button,
     Collection,
@@ -20,21 +20,56 @@
     type Score,
   } from '@osu-toolbox/score-queries';
   import { acc, pp, sources, day, combo } from './play';
-  import { pageSizes, type Workspace } from './workspace.svelte';
-  let { view, reset }: { view: Workspace; reset: () => void } = $props();
+  import { pageSizes, type NearbyPage, type Workspace } from './workspace.svelte';
+  let {
+    view,
+    reset,
+    candidates,
+    go,
+  }: {
+    view: Workspace;
+    reset?: () => void;
+    candidates?: NearbyPage;
+    go?: (page: number, focus?: number) => Promise<void>;
+  } = $props();
+  const watch = getContext<() => ((id: string) => void) | undefined>('score-replay-viewer');
+  const result = $derived(candidates ?? view.result);
+  const paging = $derived(candidates ?? view);
+  const trigger = () => document.getElementById('play-' + view.cardId);
+  onMount(() => {
+    if (!candidates) return;
+    const current = view;
+    current.showNearby(candidates);
+    return () => current.showNearby();
+  });
 
-  let result = $derived(view.result);
-  const trigger = () => document.getElementById('play-' + view.selectedId);
+  function relative(ms: number) {
+    if (!ms) return 'Same timestamp';
+    const seconds = Math.abs(ms) / 1000;
+    const minutes = Math.floor(seconds / 60);
+    const remainder = Number((seconds % 60).toFixed(3));
+    return [
+      minutes >= 60 ? Math.floor(minutes / 60) + 'h' : '',
+      minutes % 60 ? (minutes % 60) + 'm' : '',
+      remainder ? remainder + 's' : '',
+      ms < 0 ? 'before' : 'after',
+    ]
+      .filter(Boolean)
+      .join(' ');
+  }
 
   async function move(id: string, delta: number) {
     if (!result || view.loading) return;
-    const rank = view.page * view.size + result.ids.indexOf(id) + delta;
+    const rank = paging.page * paging.size + result.rows.findIndex((s) => s.id === id) + delta;
     if (rank < 0 || rank >= result.total) return;
-    const page = Math.floor(rank / view.size);
-    if (page !== view.page) await view.refresh(page);
-    const next = view.result?.ids[rank % view.size];
-    if (!next || view.page !== page || view.details) return;
-    view.selectedId = next;
+    const page = Math.floor(rank / paging.size);
+    if (page !== paging.page) {
+      if (go) return go(page, rank % paging.size);
+      await view.refresh(page);
+    }
+    const next = (candidates ?? view.result)?.rows[rank % paging.size];
+    if (!next || paging.page !== page || view.details) return;
+    view.cardId = next.id;
     await tick();
     trigger()?.focus();
   }
@@ -58,7 +93,20 @@
 
 <svelte:window onkeydown={onkey} />
 {#snippet replay(s: Score)}
-  {#if view.local.includes(s.id)}
+  {#if candidates && view.local.includes(s.id) && watch?.()}
+    <Button
+      variant="secondary"
+      size="sm"
+      aria-label={'View replay for ' + s.title}
+      disabled={view.busy}
+      onclick={() => {
+        view.cardId = s.id;
+        watch()?.(s.id);
+      }}
+    >
+      <Icon name="CirclePlay" size={14} />View Replay
+    </Button>
+  {:else if view.local.includes(s.id)}
     <Button
       variant="secondary"
       size="sm"
@@ -70,21 +118,29 @@
     </Button>
   {:else}
     <Text size="tiny" tone="muted">
-      {view.checking ? 'Checking…' : view.replayWarning ? 'Unverified' : 'No replay'}
+      {view.checking
+        ? 'Checking…'
+        : view.replayWarning
+          ? 'Unverified'
+          : candidates
+            ? 'No local replay'
+            : 'No replay'}
     </Text>
   {/if}
 {/snippet}
 {#snippet page()}
   {#if result}<Pager
-      page={view.page}
-      size={view.size}
-      pageSize={{
-        choices: pageSizes,
-        label: 'Scores per page',
-        change: (size) => view.changeSize(size),
-      }}
+      page={paging.page}
+      size={paging.size}
+      pageSize={candidates
+        ? undefined
+        : {
+            choices: pageSizes,
+            label: 'Scores per page',
+            change: (size) => view.changeSize(size),
+          }}
       total={result.total}
-      change={(n) => view.refresh(n)}
+      change={go ?? ((n) => view.refresh(n))}
       noun="plays"
     />{/if}
 {/snippet}
@@ -118,10 +174,10 @@
     title={view.loading ? 'Searching…' : 'No matching plays'}
     description="Try another search or clear the current filters."
   >
-    {#snippet action()}<Button onclick={reset}>Reset filters</Button>{/snippet}
+    {#snippet action()}{#if reset}<Button onclick={reset}>Reset filters</Button>{/if}{/snippet}
   </StateView>
   {@render page()}
-{:else if view.table}
+{:else if !candidates && view.table}
   <Layout kind="frame">
     <Table.Root density="compact" aria-label="Matching scores">
       <Table.Header>
@@ -210,6 +266,13 @@
 {:else}
   <Collection pagination={page}>
     {#each result.rows as s (s.id)}
+      {@const delta = candidates ? Date.parse(s.date) - (candidates.from + candidates.to) / 2 : 0}
+      {@const badge =
+        candidates && Math.abs(delta) === candidates.closest
+          ? candidates.tied
+            ? 'Tied closest'
+            : 'Closest in time'
+          : ''}
       <MediaCard
         id={'play-' + s.id}
         label={'Inspect ' +
@@ -217,8 +280,9 @@
           ' · ' +
           s.difficulty +
           ' · ' +
-          (s.playerGroup?.label ?? s.player)}
-        selected={s.id === view.selectedId}
+          (s.playerGroup?.label ?? s.player) +
+          (candidates ? ' · ' + relative(delta) + (badge ? ' · ' + badge : '') : '')}
+        selected={s.id === view.cardId}
         compact
         onclick={() => view.inspect(s)}
       >
@@ -232,6 +296,14 @@
           size="compact"
         />
         <Layout kind="summary">
+          {#if candidates}
+            <Layout kind="split">
+              <Text size="small" tone={badge ? 'positive' : 'muted'}>{relative(delta)}</Text>
+              {#if badge}<Text tone="positive" size="small">
+                  {badge}
+                </Text>{/if}
+            </Layout>
+          {/if}
           <Layout kind="split">
             <Text size="headline">{pp(s.pp)} <Text size="small" tone="muted">pp</Text></Text><Text
               size="large"
@@ -258,12 +330,24 @@
                 </Text>{/if}
             </Layout>
           </Layout>
+          {#if candidates}
+            <Text size="tiny" tone="muted">
+              {new Date(s.date)
+                .toISOString()
+                .replace('T', ' ')
+                .replace(/(?:\.000)?Z$/, ' UTC')} · {comparisonModes[s.mode]}
+            </Text>
+          {/if}
         </Layout>
         {#snippet footer()}
           <Layout kind="tight">
-            <span>{day(s)}</span>
+            <span>{candidates ? s.player : day(s)}</span>
             <Text size="tiny" truncate tone="muted" title={s.player}>
-              {sources(s)}{view.filters.player ? '' : ' · ' + (s.playerGroup?.label ?? s.player)}
+              {sources(s)}{candidates
+                ? ''
+                : view.filters.player
+                  ? ''
+                  : ' · ' + (s.playerGroup?.label ?? s.player)}
             </Text>
           </Layout>
           {@render replay(s)}

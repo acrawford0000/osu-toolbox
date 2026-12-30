@@ -5,6 +5,7 @@ export type Medal = {
   mode: string;
   description: string;
   picture?: string;
+  solution?: string;
 };
 export type Progress = {
   id: number;

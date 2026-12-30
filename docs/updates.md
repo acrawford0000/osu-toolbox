@@ -27,6 +27,8 @@ All three hosts call [configure](../packages/api-bridge/src/updates.rs) and regi
 
 ## Preparing a Windows release
 
+For a unified Toolbox run, supply only the Toolbox inputs and append `--toolbox-only` to each `configure`, `prepare` and `verify` command below. This is the mode exercised by the automated signing test. The original multi-product procedure remains available for maintaining older installations. It requires all three inputs. Keep feed identities distinct and review existing users’ upgrade paths before changing any published feed.
+
 The checked-in configurations intentionally have empty public keys. [The release helper](../tooling/updates.mjs) works offline and never publishes, signs or reads a private key. Use a separate, securely backed-up Tauri signing key for each app. Keep signing secrets outside the checkout, logs and distribution directory. The helper rejects duplicate keys and the prior Score Explorer key. Preserve each release key across versions so existing installations can verify the next one.
 
 | Host           | Binary and file prefix       | Feed asset                        |
@@ -43,4 +45,4 @@ The checked-in configurations intentionally have empty public keys. [The release
 
 ## Checks before distribution
 
-Run `cargo test --locked -p api-bridge` for synthetic storage, lock, signed payload and tampering tests. Run `node --test tooling/updates.test.mjs` for a disposable, offline three-app signing round trip with the project Tauri CLI. Neither suite launches an installer. Before a public rollout, also test a genuine upgrade from the previous installed version, both restart choices, metered deferral, cancellation, installation during a shared job, and portable fallback on Windows. Confirm downloads from the final public feeds match the verified assets.
+Run `cargo test --locked -p api-bridge` for synthetic storage, lock, signed payload and tampering tests. Run `node --test tooling/updates.test.mjs` for a disposable, offline Toolbox signing round trip with the project Tauri CLI. Neither suite launches an installer. Before a public rollout, also test a genuine upgrade from the previous installed version, both restart choices, metered deferral, cancellation, installation during a shared job, and portable fallback on Windows. Confirm downloads from the final public feeds match the verified assets.

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { recording } from './replay-recording';
 import { sample } from '../modules/score-explorer/src/sample';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
@@ -11,7 +12,7 @@ const plays = [
   ['Wrong account', earned, 43],
   ['Name only', earned, null],
 ] as const;
-async function start(page: Page, scenario = 'ready', standalone = false, theme = 'dark') {
+async function start(page: Page, scenario = 'ready', theme = 'dark') {
   const scores = plays.map(([title, date, playerId], i) => ({
     ...sample()[i]!,
     title,
@@ -22,8 +23,18 @@ async function start(page: Page, scenario = 'ready', standalone = false, theme =
     status: 'Ready',
     hasArtwork: false,
   }));
+  if (scenario === 'paged') {
+    for (let i = 1; i <= 12; i++) {
+      scores.push({
+        ...scores[0]!,
+        id: 'extra-' + i,
+        title: 'Extra ' + i,
+        date: new Date(Date.parse(earned) - i * 1000).toISOString(),
+      } as (typeof scores)[number]);
+    }
+  }
   await page.addInitScript(
-    ({ scenario, scores, earned, theme }) => {
+    ({ scenario, scores, earned, theme, fixture }) => {
       localStorage.setItem('osu-toolbox.theme.v1', theme);
       localStorage.setItem(
         'osu-toolbox.explorer.v1.nameLinks',
@@ -35,7 +46,7 @@ async function start(page: Page, scenario = 'ready', standalone = false, theme =
         isTauri: true,
         __TAURI_INTERNALS__: {
           transformCallback: () => 1,
-          async invoke(cmd: string) {
+          async invoke(cmd: string, args?: { scoreId?: string; ids?: string[] }) {
             switch (cmd) {
               case 'update_startup':
               case 'update_preferences':
@@ -72,7 +83,19 @@ async function start(page: Page, scenario = 'ready', standalone = false, theme =
               case 'score_progress':
                 return { scan: { phase: 'idle' }, calculation: { running: false, updates: [] } };
               case 'score_replays':
-                return { available: [], warning: false };
+                return {
+                  available: args?.ids?.filter((id) => id === scores[0]!.id) ?? [],
+                  warning: false,
+                };
+              case 'viewer_installed_skins':
+                return [];
+              case 'viewer_open':
+                if (args?.scoreId !== scores[0]!.id) throw Error('Wrong play');
+                return fixture;
+              case 'viewer_online':
+              case 'score_online_replay':
+                Object.assign(window, { onlineRequested: true });
+                return null;
               case 'score_snapshot':
                 if (scenario === 'delay') await new Promise((resolve) => setTimeout(resolve, 1300));
                 return new TextEncoder().encode(
@@ -85,12 +108,10 @@ async function start(page: Page, scenario = 'ready', standalone = false, theme =
         },
       });
     },
-    { scenario, scores, earned, theme },
+    { scenario, scores, earned, theme, fixture: recording() },
   );
-  const port = standalone
-    ? (process.env.MEDAL_APP_PORT ?? '4429')
-    : (process.env.MEDAL_TOOLBOX_PORT ?? '4420');
-  await page.goto('http://127.0.0.1:' + port + '/' + (standalone ? '' : '#medal-browser'));
+  const port = process.env.MEDAL_TOOLBOX_PORT ?? '4420';
+  await page.goto('http://127.0.0.1:' + port + '/#medal-browser');
   await expect(
     page.getByText(scenario === 'unknown' ? 'Progress unknown' : '1 earned', { exact: true }),
   ).toBeVisible();
@@ -113,7 +134,7 @@ for (const gallery of [false, true]) {
     mode + ' uses account IDs across UTC midnight and returns to the selection',
     async ({ page }) => {
       if (gallery) await page.setViewportSize({ width: 420, height: 810 });
-      await start(page, 'ready', false, gallery ? 'light' : 'dark');
+      await start(page, 'ready', gallery ? 'light' : 'dark');
       if (gallery) await button(page, 'Gallery').click();
       await page.getByRole('searchbox').fill('Midnight');
       await button(page, 'Inspect Midnight Star').click();
@@ -129,6 +150,10 @@ for (const gallery of [false, true]) {
       expect(await page.evaluate(() => JSON.stringify(history.state) + location.href)).not.toMatch(
         /NightOwl|Midnight|2026-/,
       );
+      await expect(page.getByRole('article')).toHaveCount(2);
+      await expect(page.getByText('Tied closest')).toHaveCount(2);
+      await expect(page.getByText('15m before')).toBeVisible();
+      await expect(page.getByText('15m after')).toBeVisible();
       await capture(page, mode + '-plays');
       const interval = page.getByLabel('Time before and after');
       await interval.selectOption('5');
@@ -232,16 +257,15 @@ for (const scenario of ['empty', 'other', 'delay']) {
     await expect(button(page, 'Back to medal')).toHaveCount(0);
   });
 }
-for (const scenario of ['standalone', 'unknown', 'invalid', 'remaining']) {
+for (const scenario of ['unknown', 'invalid', 'remaining']) {
   test(scenario + ' offers no nearby shortcut', async ({ page }) => {
-    await start(page, scenario, scenario === 'standalone');
+    await start(page, scenario);
     await button(
       page,
       scenario === 'remaining' ? 'Inspect Hidden Star' : 'Inspect Midnight Star',
     ).click();
     await expect(button(page, 'Open Osekai Inex')).toBeVisible();
     await expect(button(page, 'View nearby plays')).toHaveCount(0);
-    if (scenario === 'standalone') await capture(page, 'standalone');
   });
 }
 
@@ -262,4 +286,68 @@ test('sample scores stay separate until the player explicitly opens local histor
   await expect(page.getByText(/2 candidate plays/)).toBeVisible();
   await button(page, 'Back to medal').click();
   await expect(button(page, 'Inspect Midnight Star')).toBeFocused();
+});
+
+test('Nearby cards open the exact local replay and return through details to the medal', async ({
+  page,
+}) => {
+  await start(page);
+  await button(page, 'Inspect Midnight Star').click();
+  await button(page, 'View nearby plays').click();
+  const interval = page.getByLabel('Time before and after');
+  await interval.selectOption('30');
+  const card = page.getByRole('button', { name: /^Inspect Nightfall/ });
+  await card.press('Enter');
+  const details = page.getByRole('dialog', { name: 'Play details' });
+  await expect(details).toBeVisible();
+  await details.getByRole('button', { name: 'Previous play' }).click();
+  await expect(details).toContainText('Daybreak');
+  await expect(button(page, 'View Replay')).toBeDisabled();
+  await details.getByRole('button', { name: 'Next play' }).click();
+  await expect(details).toContainText('Nightfall');
+  await button(page, 'View Replay').click();
+  const seek = page.getByRole('slider', { name: 'Replay position' });
+  await expect(seek).toBeVisible();
+  await button(page, 'Back to scores').click();
+  await expect(details).toContainText('Nightfall');
+  await page.keyboard.press('Escape');
+  await expect(card).toBeFocused();
+  await expect(interval).toHaveValue('30');
+  await button(page, 'View replay for Nightfall').click();
+  await expect(seek).toBeVisible();
+  await page.goBack();
+  await expect(interval).toHaveValue('30');
+  await expect(details).toHaveCount(0);
+  expect(await page.evaluate(() => Reflect.get(window, 'onlineRequested'))).toBeFalsy();
+  await button(page, 'Back to medal').click();
+  await expect(button(page, 'Inspect Midnight Star')).toBeFocused();
+});
+
+test('Nearby keyboard paging preserves the interval and replay page', async ({ page }) => {
+  await start(page, 'paged');
+  await button(page, 'Inspect Midnight Star').click();
+  await button(page, 'View nearby plays').click();
+  await expect(page.getByText('Closest in time')).toHaveCount(1);
+  await page.getByRole('button', { name: /^Inspect Extra 12/ }).press('ArrowRight');
+  await expect(page.getByRole('button', { name: /^Inspect Daybreak/ })).toBeFocused();
+  await button(page, 'View replay for Nightfall').click();
+  await expect(page.getByRole('slider', { name: 'Replay position' })).toBeVisible();
+  await page.goBack();
+  await expect(button(page, 'View replay for Nightfall')).toBeVisible();
+});
+test('Returning from playback after switching accounts drops the old play details', async ({
+  page,
+}) => {
+  await start(page);
+  await button(page, 'Inspect Midnight Star').click();
+  await button(page, 'View nearby plays').click();
+  await page.getByRole('button', { name: /^Inspect Nightfall/ }).click();
+  await button(page, 'View Replay').click();
+  await expect(page.getByRole('slider', { name: 'Replay position' })).toBeVisible();
+  await changePlayer(page, 'OtherPlayer');
+  await button(page, 'Back to scores').click();
+  await expect(page.getByText('Nearby plays unavailable')).toBeVisible();
+  await expect(page.getByText(/Nightfall|Daybreak/)).toHaveCount(0);
+  await button(page, 'Back to medal').click();
+  await expect(button(page, 'Inspect Midnight Star')).toBeVisible();
 });

@@ -101,6 +101,13 @@ fn wait_for_chart(timeout: Duration, mut confirmed: impl FnMut() -> bool) -> Res
         std::thread::sleep(Duration::from_millis(500));
     }
 }
+/// Verified replay bytes awaiting an exclusive installation slot.
+pub struct PublicRecording {
+    id: String,
+    bytes: Vec<u8>,
+    set: Option<u32>,
+}
+
 impl Profile {
     fn recheck(&self, grant: &ImportGrant) -> Result<(), String> {
         let mut current = self.import_destination(&grant.target)?;
@@ -122,26 +129,61 @@ impl Profile {
     /// # Errors
     /// Rejects invalid selections, unverified recordings and stale storage.
     pub fn import_public(&self, id: &str, grants: &[ImportGrant]) -> Result<PreparedPlay, String> {
-        if id.len() > 19
-            || id
-                .parse::<u64>()
-                .ok()
-                .is_none_or(|n| n == 0 || n.to_string() != id)
-            || grants.is_empty()
+        Self::check_destinations(grants)?;
+        self.install_public(self.download_public(id)?, grants, |_| {})
+    }
+
+    fn check_destinations(grants: &[ImportGrant]) -> Result<(), String> {
+        if grants.is_empty()
             || grants.len() > 2
             || (grants.len() == 2 && (!grants[0].is_stable() || grants[1].is_stable()))
         {
-            return Err("Invalid score or destinations.".into());
+            return Err("Invalid destinations.".into());
         }
+        Ok(())
+    }
+
+    /// Fetch and verify an online recording before reserving the game writer.
+    ///
+    /// # Errors
+    /// Rejects malformed IDs and unavailable or mismatched replays.
+    pub fn download_public(&self, id: &str) -> Result<PublicRecording, String> {
+        if id.len() > 19
+            || id
+                .parse::<i64>()
+                .ok()
+                .is_none_or(|n| n <= 0 || n.to_string() != id)
+        {
+            return Err("Invalid score ID.".into());
+        }
+        let (bytes, set) = self
+            .online
+            .public_recording(&format!("scores/{id}"), true)
+            .map_err(|e| e.to_string())?;
+        Ok(PublicRecording {
+            id: id.to_owned(),
+            bytes,
+            set,
+        })
+    }
+
+    /// Install one verified recording under the host's exclusive game writer.
+    ///
+    /// # Errors
+    /// Rejects stale registrations and unverified game storage.
+    pub fn install_public(
+        &self,
+        recording: PublicRecording,
+        grants: &[ImportGrant],
+        progress: impl Fn(&'static str),
+    ) -> Result<PreparedPlay, String> {
+        Self::check_destinations(grants)?;
+        let PublicRecording { id, bytes, set } = recording;
         let root = self
             .path
             .parent()
             .filter(|r| osu_media::pinned_directory(r))
             .ok_or(UNSAFE)?;
-        let (bytes, set) = self
-            .online
-            .public_recording(&format!("scores/{id}"), true)
-            .map_err(|e| e.to_string())?;
         let header = osu_stable::replay(&bytes).map_err(|_| UNSAFE)?;
         let hash = header.beatmap_hash.ok_or(UNSAFE)?.to_ascii_lowercase();
         let mut chart = self.beatmap_bytes(&hash).ok().flatten();
@@ -169,6 +211,11 @@ impl Profile {
                             .map(|l| (l, grant.game.as_path())),
                     )
                 };
+                progress(if stable {
+                    "Checking stable map"
+                } else {
+                    "Checking lazer map"
+                });
                 let installed = if stable {
                     #[cfg(windows)]
                     check_closed()?;
@@ -184,7 +231,10 @@ impl Profile {
                 if missing {
                     let id = set.ok_or("No online mapset ID. Locate the exact map and retry.")?;
                     let bundle = package
-                        .get_or_insert_with(|| downloads::Bundle::fetch(id, &hash))
+                        .get_or_insert_with(|| {
+                            progress("Downloading mapset");
+                            downloads::Bundle::fetch(id, &hash)
+                        })
                         .as_ref()
                         .map_err(Clone::clone)?;
                     chart = Some(bundle.chart.clone());
@@ -204,6 +254,7 @@ impl Profile {
                     check_closed()?;
                     let publish_map = || -> Result<(), String> {
                         if let Some(bundle) = archive {
+                            progress("Installing map in stable");
                             bundle.install(self.database(), &grant.media)?;
                             recovered = true;
                         } else if downloads::installed_chart(
@@ -215,6 +266,7 @@ impl Profile {
                         {
                             return Err("The stable map changed. Retry to check it again.".into());
                         }
+                        progress("Installing replay in stable");
                         Ok(())
                     };
                     #[cfg(windows)]
@@ -249,6 +301,7 @@ impl Profile {
                 if active_chart(&grant.game, &hash, set)?.is_none() {
                     let bundle =
                         archive.ok_or("The active map changed. Retry to verify it again.")?;
+                    progress("Installing map in lazer");
                     let file = bundle.stage(&inbox)?;
                     self.recheck(grant)?;
                     replay_actions::launch_explicit(
@@ -258,6 +311,7 @@ impl Profile {
                     )?;
                     recovered = true;
                     let digest = format!("{:x}", Sha256::digest(&bundle.chart));
+                    progress("Waiting for lazer to confirm map");
                     wait_for_chart(Duration::from_secs(45), || {
                         osu_lazer::store_file(&grant.game, &digest).is_some()
                             && matches!(active_chart(&grant.game, &hash, set), Ok(Some(_)))
@@ -265,6 +319,7 @@ impl Profile {
                     drop(file);
                 }
                 self.recheck(grant)?;
+                progress("Installing replay in lazer");
                 if linked_replay(&grant.game, &bytes, Duration::ZERO) {
                     return Ok("Already installed in lazer".into());
                 }

@@ -10,7 +10,7 @@ Before selection, inspect A, B and C together. Verify they show the same task wi
 
 Check what draws the eye first, action clarity, labels, numeric alignment, density and readability. Challenge generic card grids, invented statistics, decorative effects and excessive whitespace when they distract from the task. Check the shared palette and components, resizing, zoom, long names and missing values. Distinguish demonstrated problems from preference.
 
-After implementation compare rendered views in both hosts with the chosen mockup at matching sizes and states. Look for lost controls, drift, overflow and misleading feedback. Where observable, check keyboard reachability, visible focus, contrast, reduced motion and loading, empty, error and recovery behavior. Static images cannot verify interactions.
+After implementation compare rendered Toolbox views with the chosen mockup at matching sizes and states. Look for lost controls, drift, overflow and misleading feedback. Where observable, check keyboard reachability, visible focus, contrast, reduced motion and loading, empty, error and recovery behavior. Static images cannot verify interactions.
 
 Rank findings by user impact. Cite the option or host, screenshot region or component, consequence and smallest fix. Return a brief verdict, any unexplained deviations and unverified checks. Send material risks to the main agent promptly.
 """

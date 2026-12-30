@@ -8,7 +8,10 @@ pub use inventory::{
 };
 pub(crate) use loose::ReplayFolders;
 pub(crate) use search::{PlayerCache, RankCache, TextIndex};
-pub use search::{ReplayNameLink, ReplayOrder, ReplayScope, ReplaySearchPage, ReplaySort};
+pub use search::{
+    ReplayComparison, ReplayModFilter, ReplayNameLink, ReplayOrder, ReplayScope, ReplaySearchPage,
+    ReplaySort,
+};
 
 use crate::library::{self, Score};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
@@ -81,6 +84,9 @@ pub struct ReplayAttempt {
     pub pp: Option<f64>,
     /// Modded difficulty from the same calculation as the play PP.
     pub stars: Option<f64>,
+    /// Effective difficulty from the exact imported play, when available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub played: Option<crate::PlayedDifficulty>,
     /// Score as recorded in the history entry or replay header.
     pub raw_score: u32,
     /// Recorded highest combo.
@@ -114,6 +120,7 @@ impl ReplayAttempt {
         crate::calculators::project_play(db, &mut score, lazer)?;
         let (rate, difficulty_adjust) = score_settings(&score);
         Ok(Self {
+            played: score.played_difficulty(),
             rate,
             difficulty_adjust,
             id: score.id,

@@ -7,7 +7,7 @@ mod game_import;
 pub mod storyboard;
 pub mod tablet;
 pub mod tournament;
-pub use game_import::{ImportGrant, PreparedPlay, install_stable};
+pub use game_import::{ImportGrant, PreparedPlay, PublicRecording, install_stable};
 mod audio;
 pub use audio::{MAX_TRACK_BYTES, is_track};
 pub mod catalog;
@@ -18,6 +18,9 @@ pub use collections::CollectionInfo;
 pub use music::{MusicReport, Song, SongPage, SongQuery};
 mod calculators;
 pub use calculators::{PlayRating, play_rating};
+mod difficulty;
+pub use difficulty::PlayedDifficulty;
+pub use library::MapStats;
 mod downloads;
 pub use downloads::pool_chart;
 mod lazer;
@@ -54,7 +57,7 @@ pub use osu_scores::{Calculator, Client};
 pub use replay_actions::Destination;
 pub use replays::{
     LocalReplays, Recording, RecordingCopy, RecordingInventory, RecordingListEdit, RecordingLists,
-    RecordingScan, ReplayAttempt, ReplayNameLink, ReplayOrder, ReplayPlayer, ReplayScope,
-    ReplaySearchPage, ReplaySort,
+    RecordingScan, ReplayAttempt, ReplayComparison, ReplayModFilter, ReplayNameLink, ReplayOrder,
+    ReplayPlayer, ReplayScope, ReplaySearchPage, ReplaySort,
 };
 pub use services::{Recovery, Service};

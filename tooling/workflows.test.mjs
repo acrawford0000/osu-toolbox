@@ -4,7 +4,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, utimesSync } from 'node:
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { summarize } from './verify-summary.mjs';
-import { components } from './discovery.mjs';
+import { bestUse, components, describeApp, reviewGuides } from './discovery.mjs';
+import { launcherApps, validateApp, componentTags } from './catalog.mjs';
 import { expired } from './cleanup.mjs';
 import { inventory, checkArtifacts } from './release-prepare.mjs';
 import { median, compare, replayMetrics } from './benchmark.mjs';
@@ -32,6 +33,11 @@ test('a summary retains failure evidence even after noisy output', () => {
   );
 });
 test('discovery ranks existing controls and changed Svelte modules', () => {
+  assert.equal(components('skin search')[0].name, 'SearchPicker');
+  assert.equal(components('music search')[0].name, 'LibrarySearch');
+  assert.equal(components('stars>5')[0].name, 'RangeField');
+  assert.equal(components('mod filter')[0].name, 'Checkbox');
+  assert.equal(components('BeatmapStats')[0].name, 'BeatmapStats');
   assert.equal(components('searchable dropdown')[0].name, 'SearchPicker');
   assert.equal(components('clearable input')[0].name, 'Field');
   const paths = [
@@ -39,6 +45,59 @@ test('discovery ranks existing controls and changed Svelte modules', () => {
     'packages/ui/src/components/Field.svelte',
   ];
   assert.deepEqual(svelteFiles([...paths, 'AGENTS.md', 'missing.svelte']), paths);
+});
+
+test('handoffs resolve guide aliases, shared screens and Toolbox routes', () => {
+  assert.deepEqual(
+    reviewGuides([
+      'modules/chart/src/Program.svelte',
+      'modules/chart/src/model.ts',
+      'modules/score-downloader/src/model.ts',
+      'modules/replay-viewer/src/ReplaySearch.svelte',
+    ]),
+    ['Guide: docs/osu-chart.md', 'Guide: docs/replay-viewer.md', 'Guide: docs/score-downloader.md'],
+  );
+  assert.match(describeApp('chart'), /tests\/osu-chart.spec.ts/);
+  assert.match(describeApp('mapset-verifier'), /1420\/#mapset-verifier/);
+  assert.match(describeApp('music'), /MusicBrowser.svelte .*tests\/playback.spec.ts/);
+  assert.match(describeApp('global-settings'), /docs\/toolbox.md#global-settings/);
+  assert.deepEqual(reviewGuides(['tests/playback.spec.ts']), ['Guide: docs/music.md']);
+});
+
+test('component lookup ignores commented examples and finds the relevant picker', () => {
+  const source = [
+    '<script>const sample = "<Button />";</script>',
+    '<!-- <Button/> --><ButtonGroup/>',
+    '<Table.Root><SearchPicker label="Player"/><SearchPicker label="Skin"/></Table.Root>',
+  ].join('\n');
+  const tags = componentTags(source, 'Example.svelte');
+  assert.deepEqual(
+    tags.map((t) => t.name),
+    ['ButtonGroup', 'Table', 'SearchPicker', 'SearchPicker'],
+  );
+  const skin = bestUse('Example.svelte', tags, 'SearchPicker', 'skin search');
+  assert.equal(skin.index, source.lastIndexOf('<SearchPicker'));
+  assert.ok(
+    skin.score >
+      bestUse('ReplaySearch.svelte', tags.slice(0, 3), 'SearchPicker', 'skin search').score,
+  );
+});
+
+test('the app catalog rejects ambiguous routes and missing guides', () => {
+  const example = "{id:'chart',href:'#chart',title:'Progress'}";
+  assert.throws(
+    () => launcherApps('export const apps=[' + example + ',' + example + ']'),
+    /unique launcher IDs/,
+  );
+  assert.throws(
+    () => launcherApps('export const apps=[' + example.replace('#chart', '#wrong') + ']'),
+    /launcher route/,
+  );
+  const app = launcherApps().find((a) => a.id === 'score-downloader');
+  assert.throws(
+    () => validateApp({ ...app, guide: 'docs/missing-guide.md' }),
+    /Missing catalog target/,
+  );
 });
 test('cleanup targets only old managed outputs', (t) => {
   const dir = temp(t);
@@ -188,7 +247,7 @@ test('grid comparison distinguishes linked WebView2 from an isolated browser', (
     environment: { host: 'toolbox-linked-webview2' },
     samples: { fps: [90] },
   };
-  assert.throws(() => compare(run, { ...run, environment: { host: 'standalone-chromium' } }));
+  assert.throws(() => compare(run, { ...run, environment: { host: 'toolbox-chromium' } }));
 });
 
 test('benchmark units and environment matching', () => {

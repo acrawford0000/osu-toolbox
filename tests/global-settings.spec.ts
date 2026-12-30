@@ -1,8 +1,8 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { sample } from '../modules/score-explorer/src/sample';
 const toolbox = 'http://127.0.0.1:4420/';
-const explorer = 'http://127.0.0.1:4422/';
-const chart = 'http://127.0.0.1:4423/';
+const explorer = toolbox + '#score-explorer';
+const chart = toolbox + '#chart';
 const button = (p: Page, name: string) => p.getByRole('button', { name, exact: true });
 
 async function desktop(context: BrowserContext, installed = false) {
@@ -72,9 +72,10 @@ async function desktop(context: BrowserContext, installed = false) {
           model.choices = false;
           return;
         case 'score_update':
-          if (!model.ready || !model.saved || model.choices || model.interrupted || model.peerBusy)
-            return null;
+          if (!model.saved || model.choices || model.interrupted || model.peerBusy) return null;
+          if (!model.ready && !model.savedPlay) return null;
           if (!args.maintenance && model.savedPlay) {
+            model.ready = true;
             model.savedPlay = false;
             model.version++;
             return { skipped: false, newScores: 1, errors: [] };
@@ -278,7 +279,9 @@ for (const [host, url, entry] of [
         const overlay = page.getByRole('checkbox', { name: 'Show performance overlay' });
         await expect(
           page.getByRole('heading', { name: 'Performance', exact: true }),
-        ).toBeInViewport({ ratio: 1 });
+        ).toBeInViewport({
+          ratio: 1,
+        });
         await expect(overlay).toBeInViewport({ ratio: 1 });
         await expect(page.getByText('Show performance overlay', { exact: true })).toBeInViewport({
           ratio: 1,
@@ -327,19 +330,22 @@ test('one installation editor works from Global Settings, Chart and Explorer wit
   await button(page, 'Detect installations').click();
   await button(page, 'Add osu!stable installation 1').click();
   await expect(button(page, 'Remove installation 1')).toBeVisible();
-  const solo = await context.newPage();
-  await solo.goto(explorer);
-  await button(solo, 'Library & settings').click();
-  await expect(solo.getByText('T:/Games/osu!')).toBeVisible();
-  await expect(button(solo, 'Scan scores')).toBeVisible();
+  const explorerWindow = await context.newPage();
+  await explorerWindow.goto(explorer);
+  await button(explorerWindow, 'Library & settings').click();
+  await expect(explorerWindow.getByText('T:/Games/osu!')).toBeVisible();
+  await expect(button(explorerWindow, 'Scan scores')).toBeVisible();
   const other = await context.newPage();
   await other.goto(chart);
   await button(other, 'Settings').click();
   await expect(other.getByText('T:/Games/osu!')).toBeVisible();
   await expect(button(other, 'Scan scores')).toHaveCount(0);
-  await button(solo, 'Remove installation 1').click();
-  await solo.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
-  await expect(solo.getByText('No installations selected.')).toBeVisible();
+  await button(explorerWindow, 'Remove installation 1').click();
+  await explorerWindow
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Remove', exact: true })
+    .click();
+  await expect(explorerWindow.getByText('No installations selected.')).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(button(page, 'Remove installation 1')).toHaveCount(0);
   expect(
@@ -349,34 +355,32 @@ test('one installation editor works from Global Settings, Chart and Explorer wit
   ).toEqual([]);
 });
 
-for (const first of [toolbox + '#score-explorer', explorer]) {
-  test(
-    'copy by choice, second host auto-opens and follows a same-count change from ' + first,
-    async ({ context, page }) => {
-      const model = await desktop(context);
-      model.choices = true;
-      await page.goto(first);
-      await expect(page.getByText(/Standalone Score Explorer · 41\s+plays/)).toBeVisible();
-      expect(model.calls.some((c) => c.name === 'score_snapshot')).toBe(false);
-      await button(page, 'Copy Score Explorer history').click();
-      await expect(page.getByText('Imported play 1').first()).toBeVisible();
-      const second = await context.newPage();
-      await second.goto(first === explorer ? toolbox + '#score-explorer' : explorer);
-      await expect(second.getByText('Imported play 1').first()).toBeVisible();
-      await page.close();
-      model.version = 2;
-      model.changed = true;
-      await second.evaluate(() => window.dispatchEvent(new Event('focus')));
-      await expect(second.getByText('Imported play 2').first()).toBeVisible();
-      expect(model.calls.filter((c) => c.name === 'score_adopt').map((c) => c.args)).toEqual([
-        { token: 'second' },
-      ]);
-      expect(model.calls.some((c) => c.name === 'score_scan')).toBe(false);
-    },
-  );
-}
+test('a second Toolbox window opens copied scores and follows a same-count change', async ({
+  context,
+  page,
+}) => {
+  const model = await desktop(context);
+  model.choices = true;
+  await page.goto(explorer);
+  await expect(page.getByText(/Standalone Score Explorer · 41\s+plays/)).toBeVisible();
+  expect(model.calls.some((c) => c.name === 'score_snapshot')).toBe(false);
+  await button(page, 'Copy Score Explorer history').click();
+  await expect(page.getByText('Imported play 1').first()).toBeVisible();
+  const second = await context.newPage();
+  await second.goto(explorer);
+  await expect(second.getByText('Imported play 1').first()).toBeVisible();
+  await page.close();
+  model.version = 2;
+  model.changed = true;
+  await second.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(second.getByText('Imported play 2').first()).toBeVisible();
+  expect(model.calls.filter((c) => c.name === 'score_adopt').map((c) => c.args)).toEqual([
+    { token: 'second' },
+  ]);
+  expect(model.calls.some((c) => c.name === 'score_scan')).toBe(false);
+});
 
-test('portable defaults to manual and shares Notify with a newly opened second app', async ({
+test('portable defaults to manual and shares Notify with a newly opened second window', async ({
   context,
   page,
 }) => {
@@ -422,6 +426,63 @@ test('installed first-run, metered download, explicit close choice, blocked rest
   expect(
     model.calls.filter((c) => c.name === 'download_update').map((c) => c.args.automatic),
   ).toEqual([true, false]);
+});
+
+test('cold Score Explorer reopens cached scores and checks saved installs', async ({
+  context,
+  page,
+}) => {
+  const model = await desktop(context);
+  model.saved = model.ready = true;
+  await page.addInitScript(() => localStorage.setItem('osu-toolbox.explorer.v1.managed', 'no'));
+  await page.goto(explorer);
+  await expect(page.getByText('Imported play 1').first()).toBeVisible();
+  await button(page, 'Library & settings').click();
+  await button(page, 'Close library').click();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByText('Library closed')).toBeVisible();
+  model.savedPlay = true;
+  await page.reload();
+  await expect(page.getByText('Imported play 2').first()).toBeVisible();
+  await expect(button(page, 'Import scores')).toHaveCount(0);
+  expect(
+    model.calls.some((c) => c.name === 'score_scan' || c.name === 'score_detect_sources'),
+  ).toBe(false);
+});
+
+test('entering Score Explorer checks existing folders even when Toolbox started earlier', async ({
+  context,
+  page,
+}) => {
+  const model = await desktop(context);
+  model.saved = true;
+  await page.goto(toolbox);
+  await expect.poll(() => model.calls.some((c) => c.name === 'score_update')).toBe(true);
+  model.savedPlay = true;
+  await page.getByRole('link', { name: 'Open Score Explorer' }).click();
+  await expect(page.getByText('No saved scores')).toBeVisible();
+  await expect(page.getByText('Where is osu! installed?')).toHaveCount(0);
+  await expect(page.getByText('Imported play 2').first()).toBeVisible();
+  expect(model.calls.some((c) => c.name === 'score_scan')).toBe(false);
+});
+
+test('first launch asks for folders and imports after approval without a manual scan', async ({
+  context,
+  page,
+}) => {
+  const model = await desktop(context);
+  await page.goto(explorer);
+  await expect(page.getByText('Where is osu! installed?')).toBeVisible();
+  await button(page, 'Import scores').click();
+  await button(page, 'Detect installations').click();
+  await expect.poll(() => model.calls.some((c) => c.name === 'score_update')).toBe(true);
+  expect(model.ready).toBe(false);
+  model.savedPlay = true;
+  await button(page, 'Add osu!stable installation 1').click();
+  await expect.poll(() => model.ready).toBe(true);
+  await button(page, 'Back to scores').click();
+  await expect(page.getByText('Imported play 2').first()).toBeVisible();
+  expect(model.calls.some((c) => c.name === 'score_scan')).toBe(false);
 });
 
 test('Toolbox checks on startup and return, coalesces events and exposes repair', async ({
@@ -493,16 +554,16 @@ test('default username persists offline across Toolbox, Explorer and Chart witho
   await expect(page.getByText('Username saved.')).toBeVisible();
   await expect(field(page)).toHaveValue('[Test] Player');
   await page.screenshot({ path: info.outputPath('toolbox.png') });
-  const solo = await context.newPage();
-  await solo.emulateMedia({ colorScheme: 'dark' });
-  await solo.goto(explorer);
-  await button(solo, 'Library & settings').click();
-  await expect(field(solo)).toHaveValue('[Test] Player');
-  await field(solo).fill('Test_2');
-  await button(solo, 'Save username').click();
-  await expect(solo.getByText('Username saved.')).toBeVisible();
-  await field(solo).evaluate((el) => el.scrollIntoView({ block: 'center' }));
-  await solo.screenshot({ path: info.outputPath('explorer.png') });
+  const explorerWindow = await context.newPage();
+  await explorerWindow.emulateMedia({ colorScheme: 'dark' });
+  await explorerWindow.goto(explorer);
+  await button(explorerWindow, 'Library & settings').click();
+  await expect(field(explorerWindow)).toHaveValue('[Test] Player');
+  await field(explorerWindow).fill('Test_2');
+  await button(explorerWindow, 'Save username').click();
+  await expect(explorerWindow.getByText('Username saved.')).toBeVisible();
+  await field(explorerWindow).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await explorerWindow.screenshot({ path: info.outputPath('explorer.png') });
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(field(page)).toHaveValue('Test_2');
   await page.reload();
@@ -515,10 +576,10 @@ test('default username persists offline across Toolbox, Explorer and Chart witho
   await page.reload();
   await expect(field(page)).toBeEnabled();
   await expect(field(page)).toHaveValue('');
-  await solo.goto(chart);
-  await button(solo, 'Settings').click();
-  await expect(field(solo)).toBeEnabled();
-  await expect(field(solo)).toHaveValue('');
+  await explorerWindow.goto(chart);
+  await button(explorerWindow, 'Settings').click();
+  await expect(field(explorerWindow)).toBeEnabled();
+  await expect(field(explorerWindow)).toHaveValue('');
   expect(
     model.calls.filter((c) => /^(osu_api_(?!status)|score_link|chart_add|score_scan)/.test(c.name)),
   ).toEqual([]);

@@ -1,4 +1,6 @@
+# Local dependencies, builds and test output
 node_modules/
+.pnpm-store/
 .toolbox-work/
 runtime/lazer/.lazer-build-*/
 dist/
@@ -6,14 +8,47 @@ target/
 .svelte-kit/
 .turbo/
 .vite/
+*.tsbuildinfo
 **/src-tauri/gen/
 test-results/
 playwright-report/
+blob-report/
 coverage/
+*.cpuprofile
+*.heapsnapshot
+*.dmp
+*.etl
+
+# Local profiles, game data and SQLite sidecars. Keep source assets and
+# reviewed synthetic .osu and .osdb fixtures visible.
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite*-wal
+*.sqlite*-shm
+*.sqlite*-journal
+*.realm
+*.realm.lock
+*.realm.note
+*.realm.management/
+*.osr
+
+# Environment overrides, private signing material and browser sessions
 .env
 .env.*
 !.env.example
 *.local
+*.key
+*.p12
+*.pfx
+*.private.pem
+*.key.pem
+playwright/.auth/
+
+# Editor, operating system and Python scratch files
 *.log
 .DS_Store
 Thumbs.db

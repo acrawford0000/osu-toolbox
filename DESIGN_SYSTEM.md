@@ -6,6 +6,8 @@ Every desktop program, feature and internal preview uses [one public UI package]
 
 ## Before building a screen
 
+Use the [complete Tauri catalog](docs/catalog.md#tauri-components) for source and showcase links, [live development](docs/ui-development.md) for the shared preview, and the [Slint catalog](packages/ui/native/README.md) for native equivalents. `pnpm ui:find "music search"` shows a control, rendered example and consumers.
+
 For a new program, UI migration or major redesign, follow the [three-mockup process](AGENTS.md#get-the-users-design-choice-before-implementation). Use the workflow and reuse map from step 1 to prepare the options. Wait for the user's choice before implementing step 2.
 
 1. Map the task, keyboard path, recovery and reusable controls. Involve reviewers according to [risk](AGENTS.md#route-by-risk). Read the inventory and inspect the existing source and showcase.
@@ -16,6 +18,26 @@ For a new program, UI migration or major redesign, follow the [three-mockup proc
 For Score Explorer migrations, review and reuse suitable Rust logic. Rebuild the UI with the shared components and nine approved palettes. Leave the original stylesheets and component tree behind.
 
 Use `FileButton` for a single operator-selected local file. The button accepts the same file again after a failed read. Validate bytes and size in the feature before using the file. See History in the showcase.
+
+## Choosing a search control
+
+For shared score and replay filters, start with the public `Checkbox` for each mod and `Select` for an exclusive choice. Keep the mode and selected values in the query model. The [mod filter plan](docs/search.md#mod-filters) covers DT / NC equivalence, strict matching and the proposed Fun mods shortcut. A mixed group indicator would require a shared extension.
+
+| Task                         | Start with                                        | State owner                                                                                                                  |
+| ---------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Type free text               | `SearchField`, or `Field` for a specialized input | The screen owns the query. Keep clearing text distinct from resetting all filters.                                           |
+| Choose a client or mode      | `Select`                                          | Use stable values and labels that distinguish game client, installation and recording source.                                |
+| Find one item in a long list | `SearchPicker`                                    | The current picker resets its internal search when opened. Remembered searches across linked slots need session-owned state. |
+| Search a library             | `LibrarySearch` and its optional controls         | The caller owns the query, source scope, collection and paging.                                                              |
+| Choose a saved version       | `CollectionPicker` and `CopyAction`               | Retain the exact revision. Keep game collections and Toolbox copies distinct.                                                |
+| Apply numeric limits         | `RangeField` plus a feature query model           | The query model validates bounds and missing data. Sorting by a number is separate from filtering by it.                     |
+| Browse results               | `Pager`, `StateView` and `Note`                   | Keep selection and position on return. Distinguish unavailable, partial and empty results.                                   |
+
+Compare the nearest existing screen before adding a prop. Keep the control independent of game data. The [search behavior plan](docs/search.md) records intended improvements and test cases separately from current APIs.
+
+Use `FilterPanel` to show more filters directly below the entire toolbar. Render its toggle inside the `toolbar` snippet, then put live controls in `children`. Escape in this group collapses it and returns focus. Keep the query, session state and reset policy in the app. Use `ComparisonFields` with the shared `numericInput` model for fields that edit comparison tokens in a search box. See [search behavior](docs/search.md).
+
+Use `ToggleFilter` for a set of independently selectable boxes with two matching modes. Bind `selection` to the owning search session. Supply `modOptions()` from score-queries for the shared recording and score controls. Keep selected options visible when collapsing the list. Group related limits in `filter-pair` layouts inside `filter-limits` so a minimum and maximum always wrap together.
 
 ## Collection workspaces
 
@@ -49,6 +71,8 @@ For a split inspector between search controls and a selection bar, use `inset` t
 Use `SplitCollection` for related lists with their own headings and scroll areas, such as recommendations and pins. Pass a per-session plain `positions` object with numeric `main` and `side` offsets to preserve the two scroll areas across navigation. Pass `resetKey` to reset only the main list on a filter or page change. In a panel with its own height, use `compact`. Use `MediaRow` for horizontal artwork with a title, byline, optional metrics and separate actions. For a tall results footer that combines a pager and a selection, set `stickyPager` to false on `ComparisonPanel` so it cannot cover table rows. The optional `open` control covers only the media area. Keep secondary buttons outside it. `MediaCover` size `tile` fills an existing frame with artwork or its fallback.
 
 ## Public inventory
+
+These are selected usage notes. See [all exports and rendered examples](docs/catalog.md#tauri-components). Check the index with `pnpm catalog` and refresh it with `pnpm catalog --write`.
 
 Props below are the intended composition surface. Read the exported source for exact TypeScript types. Content and actions are Svelte snippets.
 

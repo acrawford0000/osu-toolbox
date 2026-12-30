@@ -15,8 +15,11 @@
     "verbatimModuleSyntax": true
   },
   "include": [
-    "apps/**/*.ts",
-    "apps/**/*.svelte",
+    "apps/desktop/toolbox/src/**/*.ts",
+    "apps/desktop/toolbox/src/**/*.svelte",
+    "apps/desktop/toolbox/vite.config.ts",
+    "apps/showcase/**/*.ts",
+    "apps/showcase/**/*.svelte",
     "packages/**/*.ts",
     "packages/**/*.svelte",
     "modules/**/*.ts",

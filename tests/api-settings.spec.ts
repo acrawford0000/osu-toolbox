@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 const toolbox = 'http://127.0.0.1:4420/';
-const explorer = 'http://127.0.0.1:4422/';
+const explorer = toolbox + '#score-explorer';
 const fixtureSecret = 'synthetic-client-secret';
 
 // Both windows see one fake credential. The native access token belongs to one host.
@@ -180,10 +180,7 @@ test('compact Toolbox keeps theme and settings accessible across resize', async 
   await expect(page.getByRole('link', { name: 'Global Settings' })).toBeVisible();
 });
 
-test('Toolbox and standalone share one connection, disconnect and forget', async ({
-  page,
-  context,
-}) => {
+test('Toolbox windows share one connection, disconnect and forget', async ({ page, context }) => {
   const bridge = await installBridge(context);
   await settings(page);
   const secret = page.getByLabel('Client secret');
@@ -196,29 +193,29 @@ test('Toolbox and standalone share one connection, disconnect and forget', async
     fixtureSecret,
   );
 
-  const standalone = await context.newPage();
-  await standalone.setViewportSize({ width: 480, height: 420 });
-  await standalone.goto(explorer);
-  const menu = button(standalone, 'Open navigation');
+  const second = await context.newPage();
+  await second.setViewportSize({ width: 480, height: 420 });
+  await second.goto(explorer);
+  const menu = button(second, 'Open navigation');
   await menu.press('Enter');
-  const drawer = standalone.getByRole('dialog', { name: 'Navigation' });
+  const drawer = second.getByRole('dialog', { name: 'Navigation' });
   await expect(drawer).toBeVisible();
-  await standalone.keyboard.press('Escape');
+  await second.keyboard.press('Escape');
   await expect(menu).toBeFocused();
   await menu.press('Enter');
   await drawer.getByRole('button', { name: 'Library & settings' }).click();
   await expect(drawer).toBeHidden();
-  const savedId = standalone.getByLabel('Client ID', { exact: true });
+  const savedId = second.getByLabel('Client ID', { exact: true });
   await expect(savedId).toHaveValue('724');
-  await expect(standalone.getByLabel('Client secret')).toHaveValue('');
-  await expect(button(standalone, 'Reconnect')).toBeVisible();
+  await expect(second.getByLabel('Client secret')).toHaveValue('');
+  await expect(button(second, 'Reconnect')).toBeVisible();
   expect(bridge.calls).not.toContain('osu_api_restore');
-  await button(standalone, 'Reconnect').click();
-  await expect(button(standalone, 'Check connection')).toBeVisible();
+  await button(second, 'Reconnect').click();
+  await expect(button(second, 'Check connection')).toBeVisible();
   expect(bridge.calls).toContain('osu_api_restore');
 
-  await button(standalone, 'Disconnect').click();
-  await expect(button(standalone, 'Disconnect')).toHaveCount(0);
+  await button(second, 'Disconnect').click();
+  await expect(button(second, 'Disconnect')).toHaveCount(0);
   await focus(page);
   await button(page, 'Reconnect').click();
   await expect(button(page, 'Check connection')).toBeVisible();
@@ -232,8 +229,8 @@ test('Toolbox and standalone share one connection, disconnect and forget', async
   await button(page, 'Forget connection').click();
   await dialog.getByRole('button', { name: 'Forget for all' }).click();
   await expect(page.getByLabel('Client ID', { exact: true })).toHaveValue('');
-  await focus(standalone);
+  await focus(second);
   await expect(savedId).toHaveValue('');
-  await expect(button(standalone, 'Connect')).toBeVisible();
-  await expect(button(standalone, 'Forget connection')).toHaveCount(0);
+  await expect(button(second, 'Connect')).toBeVisible();
+  await expect(button(second, 'Forget connection')).toHaveCount(0);
 });

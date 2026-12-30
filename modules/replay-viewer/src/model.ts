@@ -1,4 +1,4 @@
-import type { NameLink } from '@osu-toolbox/score-queries';
+import type { NameLink, PlayedComparison, ModSelection } from '@osu-toolbox/score-queries';
 export type Frame = [time: number, x: number, y: number, keys: number];
 export type Replay = {
   /** Rolling player input, without a complete judgement history. */
@@ -191,6 +191,8 @@ export type DropOffer =
 export type ReplaySort = 'date' | 'pp' | 'misses' | 'accuracy' | 'combo' | 'score' | 'stars';
 export type ReplayOrder = { by: ReplaySort; ascending: boolean };
 export type Search = {
+  comparisons?: PlayedComparison[];
+  mods?: ModSelection;
   nameLinks?: NameLink[];
   order?: ReplayOrder;
   player?: string | null;

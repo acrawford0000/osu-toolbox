@@ -38,6 +38,7 @@
     message,
   } from './model';
   import { folders, type Source } from '@osu-toolbox/api-bridge/folders';
+  import { difficulty } from './model';
   import { Downloads } from './queue.svelte';
 
   let {
@@ -60,7 +61,7 @@
     ['pinned', 'Pinned'],
     ['firsts', '#1s'],
   ] as const;
-  let screen = $state<'scores' | 'downloads' | 'settings'>('scores');
+  let screen = $state<'scores' | 'beatmaps' | 'downloads' | 'settings'>('scores');
   let input = $state('');
   let mode = $state('0');
   let category = $state<Category>('best');
@@ -80,10 +81,40 @@
   let focusId = '';
   let returnId = '';
   const positions = { main: 0, side: 0 };
+  let board = $state(false);
+  const browsing = $derived(screen === 'scores' || screen === 'beatmaps');
+  function snapshot() {
+    return {
+      input,
+      mode,
+      player,
+      searched,
+      scores,
+      selected,
+      current,
+      page,
+      error,
+      offset,
+      scroll: { ...positions },
+    };
+  }
+  let other = snapshot();
+  function switchPage(to: typeof screen) {
+    if ((to === 'scores' || to === 'beatmaps') && board !== (to === 'beatmaps')) {
+      stop();
+      const saved = snapshot();
+      ({ input, mode, player, searched, scores, selected, current, page, error, offset } = other);
+      Object.assign(positions, other.scroll);
+      other = saved;
+      board = to === 'beatmaps';
+      focusId = returnId = '';
+    }
+    screen = to;
+  }
   const pop = screenHistory({
     active: () => visible,
     read: () => ({ page: screen }),
-    restore: (entry) => (screen = entry.page),
+    restore: (entry) => switchPage(entry.page),
   });
   let queryInput = $state<HTMLInputElement | null>(null);
   const queue = new Downloads();
@@ -92,7 +123,15 @@
   const chosen = $derived(Object.values(selected));
   const busy = $derived(queue.running || queue.pending > 0);
   const shown = $derived(scores.slice(page * size, (page + 1) * size));
-  const range = $derived(category === 'best' ? 'Best' : category === 'pinned' ? 'Pinned' : '#1s');
+  const range = $derived(
+    board
+      ? 'Global leaderboard'
+      : category === 'best'
+        ? 'Best'
+        : category === 'pinned'
+          ? 'Pinned'
+          : '#1s',
+  );
   const summary = $derived(
     queue.items.filter((i) => i.status === 'Saved').length +
       ' saved · ' +
@@ -112,7 +151,7 @@
     selected = next;
   }
   async function navigate(to: typeof screen) {
-    screen = to;
+    switchPage(to);
     await tick();
     document.getElementById('main')?.focus();
     window.scrollTo(0, 0);
@@ -129,7 +168,7 @@
     if (!downloader || !name) return;
     const run = ++generation;
     if (!retry) {
-      if (name.toLowerCase() !== searched.toLowerCase()) selected = {};
+      if (board || name.toLowerCase() !== searched.toLowerCase()) selected = {};
       positions.main = positions.side = 0;
       searched = name;
       scores = [];
@@ -146,6 +185,20 @@
         const start: number = offset;
         await searchReady;
         if (run !== generation) return;
+        if (board) {
+          const { id } = difficulty(name);
+          const boardRequest = downloader.leaderboard(id, Number(mode));
+          searchReady = boardRequest.then(
+            () => {},
+            () => {},
+          );
+          const rows = await boardRequest;
+          if (run !== generation) return;
+          scores = rows;
+          current = rows[0];
+          offset = null;
+          break;
+        }
         const request = downloader.scores(name, Number(mode), category, start);
         searchReady = request.then(
           () => {},
@@ -173,6 +226,23 @@
       if (run === generation) loading = false;
     }
   }
+  function lookup() {
+    if (board) {
+      try {
+        const parsed = difficulty(input);
+        mode = parsed.mode ?? mode;
+        void load(String(parsed.id));
+      } catch (e) {
+        stop();
+        searched = '';
+        current = undefined;
+        selected = {};
+        scores = [];
+        error = message(e);
+        offset = null;
+      }
+    } else void load(input.trim());
+  }
   function changeMode(value: string) {
     if (value === mode) return;
     mode = value;
@@ -195,19 +265,22 @@
     watchReplay(score.id);
   }
   $effect(() => {
-    if (!visible || screen !== 'scores') return;
+    if (!visible || !browsing) return;
     if (returnId) {
       const id = returnId;
       returnId = '';
-      void tick().then(() => {
-        if (visible && screen === 'scores')
-          document.getElementById(id)?.focus({ preventScroll: true });
+      requestAnimationFrame(() => {
+        if (visible && browsing) document.getElementById(id)?.focus({ preventScroll: true });
       });
     } else if (!searched) void tick().then(() => queryInput?.focus());
   });
   $effect(() => {
     const selectedScore = current;
     const hash = selectedScore?.checksum;
+    if (queue.folder?.game && queue.running) {
+      mapStatus = 'Checking map after import';
+      return;
+    }
     rating = undefined;
     if (!visible || !hash || !downloader) {
       mapStatus = 'Replay Viewer will check the map';
@@ -260,7 +333,7 @@
       );
       if (
         !visible ||
-        screen !== 'scores' ||
+        !browsing ||
         busy ||
         generation !== request ||
         (autoplay && current?.id !== batch[0]?.id)
@@ -297,7 +370,7 @@
       },
       autoplay && score
         ? () => {
-            if (visible && screen === 'scores' && current?.id === score.id) watch(score);
+            if (visible && browsing && current?.id === score.id) watch(score);
           }
         : undefined,
     );
@@ -307,7 +380,7 @@
     await queue.start(downloader, batch);
   }
   function keys(event: KeyboardEvent) {
-    if (!visible || screen !== 'scores' || event.defaultPrevented) return;
+    if (!visible || !browsing || event.defaultPrevented) return;
     if (event.key === 'Escape' && focusId) document.getElementById(focusId)?.focus();
   }
 </script>
@@ -317,6 +390,9 @@
   <RailGroup label="Workspace">
     <RailItem icon="UserRound" current={screen === 'scores'} onclick={() => navigate('scores')}>
       Player scores
+    </RailItem>
+    <RailItem icon="Map" current={screen === 'beatmaps'} onclick={() => navigate('beatmaps')}>
+      Beatmaps
     </RailItem>
     <RailItem
       icon="Download"
@@ -340,10 +416,10 @@
     <Note live>
       {summary}{queue.running
         ? queue.stopping
-          ? ' · Stopping after this file'
+          ? ' · Finishing active transfers and imports'
           : queue.wait
             ? ' · Next request in ' + queue.wait + 's'
-            : ' · Saving…'
+            : ' · ' + queue.active.length + ' active'
         : ''}
     </Note>
     <Layout kind="actions">
@@ -388,10 +464,19 @@
     {:else if screen === 'downloads'}
       <PageHeader title="Downloads" />{#if queue.error}<Note live>{queue.error}</Note>{/if}
       {#if queue.items.length}
-        <Panel title={'Save to ' + queue.folder?.name}>{@render progress()}</Panel>
+        <Panel title={'Save to ' + queue.folder?.name}>
+          {@render progress()}
+          <Note>
+            Up to 3 downloads at once · 10 replay requests per minute. Game installs run one at a
+            time.
+          </Note>
+        </Panel>
         {#each queue.items as item (item.score.id)}
           <Layout kind="list-row">
-            <strong>{item.score.title} · {item.score.version}</strong><LabelValue
+            <strong>
+              {item.score.username ? item.score.username + ' · ' : ''}{item.score.title} · {item
+                .score.version}
+            </strong><LabelValue
               tone={item.status === 'Failed' || item.status === 'Partial' ? 'negative' : 'normal'}
             >
               {item.status}
@@ -401,7 +486,7 @@
         {/each}
       {:else}<StateView
           title="No downloads yet"
-          description="Choose a score or save a whole list from Player scores."
+          description="Choose scores from Player scores or Beatmaps."
         >
           {#snippet action()}<Button onclick={() => navigate('scores')}>
               Find a player
@@ -472,27 +557,34 @@
       <form
         onsubmit={(e) => {
           e.preventDefault();
-          void load(input.trim());
+          lookup();
         }}
       >
         <Layout kind="field-action">
           <Layout kind="search">
             <Field
-              label="Player name"
+              label={board ? 'Beatmap ID or link' : 'Player name'}
               compact
               type="search"
-              placeholder="Enter an osu! username"
+              placeholder={board ? 'Difficulty ID or osu! beatmap URL' : 'Enter an osu! username'}
               clearable
               bind:value={input}
               bind:ref={queryInput}
             />
             <Select label="Game mode" compact options={modes} bind:value={() => mode, changeMode} />
-          </Layout><Button type="submit" disabled={!input.trim() || !downloader}>Look up</Button>
+          </Layout><Button type="submit" disabled={!input.trim() || !downloader}>
+            {board ? 'Load leaderboard' : 'Look up'}
+          </Button>
         </Layout>
       </form>
       {#if queue.error}<Note live>{queue.error}</Note>{/if}
       {#if queue.items.length}
         {@render progress()}
+        {#each queue.active.filter((i) => i.score.id !== current?.id && i.detail
+              .toLowerCase()
+              .includes('map')) as item (item.score.id)}
+          <Note live>{item.score.title} · {item.detail}</Note>
+        {/each}
         {#if queue.items.length > 1 && queue.issue}
           <Note live>
             {queue.issue.score.title} · {queue.issue.detail} Open Downloads for individual results.
@@ -501,16 +593,22 @@
       {/if}
       <Layout kind="between">
         <Layout kind="row">
-          {#if player}<strong>{player.username}</strong>{/if}
-          {#each categories as [value, label] (value)}
-            <Button
-              variant={category === value ? 'secondary' : 'ghost'}
-              aria-pressed={category === value}
-              onclick={() => changeList(value)}
-            >
-              {label}
-            </Button>
-          {/each}
+          {#if board}
+            <strong>
+              Global leaderboard{scores.length ? ' · ' + scores.length + ' scores' : ''}
+            </strong>
+          {:else}
+            {#if player}<strong>{player.username}</strong>{/if}
+            {#each categories as [value, label] (value)}
+              <Button
+                variant={category === value ? 'secondary' : 'ghost'}
+                aria-pressed={category === value}
+                onclick={() => changeList(value)}
+              >
+                {label}
+              </Button>
+            {/each}
+          {/if}
         </Layout>
         {#if loading}<Button variant="outline" onclick={stop}>Stop lookup</Button>
         {:else if scores.length}
@@ -545,10 +643,9 @@
           description={error}
         >
           {#snippet action()}<Layout kind="row">
-              <Button onclick={() => load(searched, offset !== null)}>Retry</Button><Button
-                variant="outline"
-                onclick={() => navigate('settings')}
-              >
+              <Button onclick={() => (board ? lookup() : load(searched, offset !== null))}>
+                Retry
+              </Button><Button variant="outline" onclick={() => navigate('settings')}>
                 Settings
               </Button>
             </Layout>{/snippet}
@@ -558,8 +655,10 @@
       {:else if offset !== null}<Button onclick={() => load(searched, true)}>Resume lookup</Button>
       {:else if !searched}
         <StateView
-          title="Find a player"
-          description="Browse up to 200 best scores, pinned plays or first places in any mode. Connect osu! once in Settings."
+          title={board ? 'Find a beatmap' : 'Find a player'}
+          description={board
+            ? 'Enter a difficulty ID or paste its osu! link to browse up to 100 global scores. Choose a mode for converts.'
+            : 'Browse up to 200 best scores, pinned plays or first places in any mode. Connect osu! once in Settings.'}
         >
           {#snippet action()}<Button variant="outline" onclick={() => navigate('settings')}>
               Connection settings
@@ -572,7 +671,7 @@
         <SplitCollection
           inset
           {positions}
-          label="Player results"
+          label={board ? 'Leaderboard results' : 'Player results'}
           sideLabel="Score details"
           resetKey={String(page) + searched + mode + category}
         >
@@ -582,8 +681,10 @@
               compact
               selected={score.id === current?.id}
               src={cover(score)}
-              heading={score.title}
-              byline={score.artist + ' · ' + score.version}
+              heading={score.username ?? score.title}
+              byline={board
+                ? score.score.toLocaleString() + ' · ' + score.combo + '×'
+                : score.artist + ' · ' + score.version}
               tag={score.hasReplay ? undefined : 'No replay'}
             >
               {#snippet leading()}<Checkbox
@@ -600,7 +701,7 @@
                   variant="ghost"
                   size="sm"
                   id={'inspect-' + score.id}
-                  aria-label={'Details for ' + score.title}
+                  aria-label={'Details for ' + (score.username ?? score.title)}
                   aria-pressed={score.id === current?.id}
                   onclick={() => inspect(score)}
                 >
@@ -631,7 +732,7 @@
                 size="hero"
                 src={cover(score)}
                 heading={score.title}
-                byline={score.artist}
+                byline={score.username ? score.username + ' · ' + score.artist : score.artist}
                 detail={score.version}
                 rating={played?.stars.toFixed(2) ??
                   (score.stars != null ? 'Base ' + score.stars.toFixed(2) : undefined)}
@@ -665,14 +766,29 @@
                 <LabelValue tone={score.hasReplay ? 'positive' : 'muted'}>
                   {score.hasReplay ? 'Replay available' : 'No replay available'}
                 </LabelValue>
-                <Note live>{mapStatus}</Note>
+                {@const transfer = queue.active.find((item) => item.score.id === score.id)}
+                <Note live>{transfer?.detail || mapStatus}</Note>
+                {#if !board}
+                  <Button
+                    variant="outline"
+                    onclick={() => {
+                      const ruleset = mode;
+                      void navigate('beatmaps');
+                      mode = ruleset;
+                      input = String(score.beatmapId);
+                      lookup();
+                    }}
+                  >
+                    View leaderboard
+                  </Button>
+                {/if}
                 <Button
                   disabled={!score.hasReplay || busy || loadingGames}
                   onclick={() => choose([score], true)}
                 >
                   <Icon name="CirclePlay" />Save &amp; watch
                 </Button>
-                {#if queue.folder?.game && queue.items.length === 1 && queue.items[0]?.score.id === score.id && queue.items[0]?.detail}<Note
+                {#if queue.folder?.game && !transfer && queue.items.length === 1 && queue.items[0]?.score.id === score.id && queue.items[0]?.detail}<Note
                     live
                   >
                     {queue.items[0]?.detail}

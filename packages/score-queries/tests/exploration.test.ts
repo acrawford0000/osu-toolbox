@@ -52,9 +52,9 @@ describe('search completeness', () => {
       [],
     );
   });
-  it('keeps exact mod matching by default and combines required and excluded mods on each play', () => {
-    assert.equal(filterScores(demo, { ...base, mod: 'HD' }).length, 19);
-    assert.equal(filterScores(demo, { ...base, mod: 'HD', modMatch: 'contains' }).length, 38);
+  it('includes mods by default and combines required and excluded mods on each play', () => {
+    assert.equal(filterScores(demo, { ...base, mod: 'HD', modMatch: 'exact' }).length, 19);
+    assert.equal(filterScores(demo, { ...base, mod: 'HD' }).length, 38);
     assert.equal(
       filterScores(demo, { ...base, mod: 'HD', modMatch: 'contains', excludedMods: ['HR'] }).length,
       19,

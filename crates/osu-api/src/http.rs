@@ -5,7 +5,7 @@ mod user;
 
 use super::{Error, OsuApi, Saved};
 use reqwest::blocking::{Client, Response};
-pub use scores::{PublicScore, ScoreCategory, ScorePage};
+pub use scores::{LeaderboardEntry, PublicScore, ScoreCategory, ScorePage};
 use serde::Deserialize;
 use std::{
     io::Read,
@@ -53,6 +53,30 @@ impl Token {
 pub(super) struct Budget {
     next: Option<Instant>,
     cooldown: Option<Instant>,
+    downloads: std::collections::VecDeque<Instant>,
+}
+
+impl Budget {
+    // Both score namespaces share osu-web's scores_download bucket.
+    fn reserve(&mut self, now: Instant, replay: bool) -> Duration {
+        while self.downloads.front().is_some_and(|t| *t <= now) {
+            self.downloads.pop_front();
+        }
+        let mut wait = self
+            .next
+            .map_or(Duration::ZERO, |t| t.saturating_duration_since(now));
+        if replay && self.downloads.len() >= 10 {
+            wait = wait.max(self.downloads[0].saturating_duration_since(now));
+        }
+        if wait.is_zero() {
+            self.next = Some(now + INTERVAL);
+            if replay {
+                self.downloads
+                    .push_back(now + Duration::from_millis(60_100));
+            }
+        }
+        wait
+    }
 }
 
 pub(super) fn read_limited(response: Response, max: u64) -> Result<Vec<u8>, Error> {
@@ -123,7 +147,7 @@ impl OsuApi {
         Ok(())
     }
 
-    fn pace(&self, cancel: &impl Fn() -> bool) -> Result<(), Error> {
+    fn pace(&self, replay: bool, cancel: &impl Fn() -> bool) -> Result<(), Error> {
         loop {
             if cancel() {
                 return Err(Error::Paused);
@@ -137,15 +161,13 @@ impl OsuApi {
                 {
                     return Err(Error::RateLimited(delay.as_secs() + 1));
                 }
-                let Some(delay) = budget
-                    .next
-                    .and_then(|until| until.checked_duration_since(now))
-                else {
-                    if self.0.origin.starts_with("https://") {
-                        budget.next = Some(now + INTERVAL);
-                    }
+                if !self.0.origin.starts_with("https://") {
                     return Ok(());
-                };
+                }
+                let delay = budget.reserve(now, replay);
+                if delay.is_zero() {
+                    return Ok(());
+                }
                 delay
             };
             std::thread::sleep(wait.min(Duration::from_millis(100)));
@@ -179,7 +201,7 @@ impl OsuApi {
             access_token: String,
             expires_in: u64,
         }
-        self.pace(&cancel)?;
+        self.pace(false, &cancel)?;
         let mut builder = Client::builder()
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(25))
@@ -284,7 +306,7 @@ impl OsuApi {
             .extend(["api", "v2"])
             .extend(path);
         self.ensure_token(false, &cancel)?;
-        self.pace(&cancel)?;
+        self.pace(download, &cancel)?;
         // Check the current entry again after waiting. A different window may
         // have forgotten, rotated or disabled the key during the cooldown.
         let (request, fingerprint) = {
@@ -435,4 +457,24 @@ impl OsuApi {
                 )),
         )
     }
+}
+
+#[test]
+fn replay_window_is_shared_and_does_not_block_lookup_slots() {
+    let mut budget = Budget::default();
+    let start = Instant::now();
+    for n in 0..10 {
+        assert_eq!(budget.reserve(start + INTERVAL * n, true), Duration::ZERO);
+    }
+    assert_eq!(
+        budget.reserve(start + INTERVAL * 10, true),
+        Duration::from_millis(38_100)
+    );
+    assert!(budget.reserve(start + INTERVAL * 10, false).is_zero());
+    assert!(!budget.reserve(start + INTERVAL * 10, false).is_zero());
+    assert!(
+        budget
+            .reserve(start + Duration::from_millis(60_100), true)
+            .is_zero()
+    );
 }

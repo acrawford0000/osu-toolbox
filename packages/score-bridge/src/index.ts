@@ -272,11 +272,16 @@ export const studio: StudioBridge | undefined = isTauri()
 
 export const downloader: Downloader | undefined = isTauri()
   ? {
+      leaderboard: (id, mode) => invoke('downloader_leaderboard', { id, mode }),
       scores: (username, mode, category, offset) =>
         invoke('downloader_scores', { username, mode, category, offset }),
       authorize: (target, count, secondary) =>
         invoke('downloader_authorize', { target, count, secondary }),
-      install: (target, id) => invoke('downloader_import', { target, id }),
+      install: (target, id, update) => {
+        const progress = new Channel<string>();
+        progress.onmessage = update;
+        return invoke('downloader_import', { target, id, progress });
+      },
       refresh: async (recovered) => {
         const result = await invoke<ScanReport>('score_update', { maintenance: false });
         if (result?.errors.length) throw Error('Check scan errors in Score Explorer.');

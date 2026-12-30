@@ -11,6 +11,10 @@ use std::{
     path::Path,
 };
 
+mod comparison;
+pub use comparison::ReplayComparison;
+mod mods;
+pub use mods::ReplayModFilter;
 mod order;
 mod players;
 pub(crate) use order::RankCache;
@@ -67,6 +71,10 @@ pub struct ReplayNameLink {
 /// Optional revision constraints, intersected before page boundaries.
 #[derive(Default)]
 pub struct ReplayScope<'a> {
+    /// All of these comparisons must match before ranking across both sources.
+    pub comparisons: &'a [ReplayComparison],
+    /// Match the recorded mods before applying candidate limits.
+    pub mods: Option<&'a ReplayModFilter>,
     /// Optional check against verified play values before filling a page.
     /// Keep this pure and cheap. The scan budget and continuation cursor
     /// still count candidates, including rejected recordings.
@@ -92,6 +100,8 @@ fn contains(members: &[u8], hash: &str) -> bool {
 
 struct Filter<'a> {
     query: Vec<String>,
+    comparisons: &'a [ReplayComparison],
+    mods: Option<&'a ReplayModFilter>,
     player: Option<players::Selection>,
     kind: Option<&'a str>,
     mode: Option<u8>,
@@ -115,6 +125,8 @@ impl<'a> Filter<'a> {
             return Err(filter_error());
         }
         Ok(Self {
+            comparisons: &[],
+            mods: None,
             query: fold(query).split_whitespace().map(str::to_owned).collect(),
             player: None,
             kind,
@@ -226,6 +238,14 @@ impl Profile {
         offset: usize,
     ) -> Result<ReplaySearchPage, Error> {
         let mut filter = Filter::new(query, kind, mode, scope.hash, scope.player)?;
+        if scope.comparisons.len() > 64 || scope.comparisons.iter().any(|term| !term.valid()) {
+            return Err(filter_error());
+        }
+        filter.comparisons = scope.comparisons;
+        if scope.mods.is_some_and(|mods| !mods.valid()) {
+            return Err(filter_error());
+        }
+        filter.mods = scope.mods;
         if scope.name_links.len() > 8192
             || scope
                 .name_links
@@ -327,15 +347,27 @@ impl Profile {
                     continue;
                 }
                 let projected;
-                let row = if matches!(
-                    order.by,
-                    ReplaySort::Pp | ReplaySort::Stars | ReplaySort::Accuracy
-                ) {
+                let row = if !filter.comparisons.is_empty()
+                    || filter.mods.is_some()
+                    || matches!(
+                        order.by,
+                        ReplaySort::Pp | ReplaySort::Stars | ReplaySort::Accuracy
+                    ) {
                     projected = project_export(&db, &export.attempt, lazer)?;
                     &projected
                 } else {
                     &export.attempt
                 };
+                if filter
+                    .mods
+                    .is_some_and(|mods| !mods.matches(&row.mods_display))
+                    || !filter
+                        .comparisons
+                        .iter()
+                        .all(|term| term.matches(row.stars, row.played))
+                {
+                    continue;
+                }
                 candidates.push(Candidate::export(index, row, order.by));
             }
             if origin != Some("exports") {
@@ -470,6 +502,7 @@ pub(super) fn project_export(
         }
         row.pp = play.pp;
         row.stars = play.stars;
+        row.played = play.played_difficulty();
         row.accuracy = play.accuracy.or(row.accuracy);
         let (rate, adjust) = super::score_settings(&play);
         row.rate = row.rate.or(rate);
@@ -850,7 +883,16 @@ fn rank_history(
             json_extract(s.data,'$.playerAliases'),s.rowid))"
     };
 
-    let (projection, join) = order.by.projection(lazer);
+    let comparisons = filter.comparisons;
+    let rating = matches!(order.by, ReplaySort::Pp | ReplaySort::Stars)
+        || comparisons.iter().any(ReplayComparison::needs_rating);
+    let (projection, join) = if comparisons.is_empty() && filter.mods.is_none() {
+        order.by.projection(lazer)
+    } else if rating {
+        ReplaySort::Stars.projection(lazer)
+    } else {
+        ("s.data", "")
+    };
     let (player, spellings) = if let Some(selection) = filter.player {
         selection.history(db)?
     } else {
@@ -891,7 +933,11 @@ fn rank_history(
     let mut remaining = offset + CANDIDATES + 1;
     let mut last_second = None;
     while let Some(row) = ids.next().map_err(sql)? {
-        let candidate = Candidate::history(row, order.by, lazer)?;
+        let Some(candidate) =
+            Candidate::history(row, order.by, lazer, comparisons, filter.mods, rating)?
+        else {
+            continue;
+        };
         if order.by == ReplaySort::Date
             && let Some(date) = candidate.date
         {

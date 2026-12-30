@@ -98,102 +98,97 @@ async function importedNames(page: Page) {
   }, sample()[0]!);
 }
 
-for (const shell of ['standalone', 'toolbox'])
-  for (const state of ['sample', 'imported']) {
-    test(shell + ' ' + state, async ({ page }) => {
-      const errors: string[] = [];
-      page.on('pageerror', (error) => errors.push(error.message));
-      if (state === 'imported') await importedNames(page);
-      const button = (name: string) => page.getByRole('button', { name, exact: true });
-      await page.goto(
-        'http://127.0.0.1:' +
-          (shell === 'toolbox' ? 49432 : 49431) +
-          '/' +
-          (shell === 'toolbox' ? '#score-explorer' : ''),
-      );
-      const open = button(state === 'imported' ? 'Open imported scores' : 'Try sample');
-      async function capture(stage: string) {
-        for (const [width, height] of [
-          [1440, 900],
-          [480, 800],
-        ] as const) {
-          await page.setViewportSize({ width, height });
-          await page.evaluate(() => document.fonts.ready);
-          await page.evaluate(
-            () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
-          );
-          if (stage !== 'details') {
-            await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-            await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
-          }
-          const name = shell + '-' + stage + '-' + width + 'x' + height;
-          expect(
-            await page.evaluate(() => document.documentElement.scrollWidth),
-          ).toBeLessThanOrEqual(width);
-          await page.screenshot({
-            path: process.env.LIBRARY_EVIDENCE + '/tauri/' + name + '.png',
-            animations: 'disabled',
-          });
+const shell = 'toolbox';
+for (const state of ['sample', 'imported']) {
+  test(shell + ' ' + state, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    if (state === 'imported') await importedNames(page);
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await page.goto('http://127.0.0.1:49432/#score-explorer');
+    const open = button(state === 'imported' ? 'Open imported scores' : 'Try sample');
+    async function capture(stage: string) {
+      for (const [width, height] of [
+        [1440, 900],
+        [480, 800],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        await page.evaluate(() => document.fonts.ready);
+        await page.evaluate(
+          () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+        );
+        if (stage !== 'details') {
+          await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+          await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
         }
-        await page.setViewportSize({ width: 1440, height: 900 });
+        const name = shell + '-' + stage + '-' + width + 'x' + height;
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+          width,
+        );
+        await page.screenshot({
+          path: process.env.LIBRARY_EVIDENCE + '/tauri/' + name + '.png',
+          animations: 'disabled',
+        });
       }
-      await expect(open).toBeVisible();
-      if (state === 'sample') await capture('start');
-      await open.click();
-      await expect(page.getByRole('article').first()).toBeVisible();
-      await page.waitForLoadState('networkidle');
-      if (state === 'imported')
-        await expect(page.locator('article img[src^="blob:"]').first()).toBeVisible();
-      await capture(state);
-      if (state === 'imported') {
-        await page.getByLabel('Player', { exact: true }).selectOption('name:noa');
-        await expect(page.getByRole('article')).toHaveCount(1);
-        await expect(page.getByRole('article').first()).toContainText('26 Jun 2026');
-        await expect(page.locator('article img[src^="blob:"]').first()).toBeVisible();
-        await capture('filtered');
-      } else {
-        await page.getByLabel('Scores per page').selectOption('12');
-        const start = Date.now();
-        await button('Next page').click();
-        await expect(page.getByText(/13–24 of 73/)).toBeVisible();
-        console.log(shell, 'Tauri next click through visible range (ms)', Date.now() - start);
-        await capture('page2');
-        await page
-          .getByRole('button', { name: /^Inspect / })
-          .first()
-          .click();
-        await expect(page.getByRole('dialog').first()).toBeVisible();
-        await capture('details');
-        const details = page.getByRole('dialog').first();
-        await details.getByRole('button', { name: 'Previous play' }).click();
-        await expect(details).toContainText('12 / 73');
-        await details.getByRole('button', { name: 'Next play' }).click();
-        await expect(details).toContainText('13 / 73');
-        await page.goBack();
-        await expect(details).toBeHidden();
-        await page.goForward();
-        await expect(details).toContainText('13 / 73');
-        await page.keyboard.press('Escape');
-        await expect(page.getByText(/13–24 of 73/)).toBeVisible();
-        await button('Progression').click();
-        await expect(button('Back to scores')).toBeVisible();
-        await capture('progression');
-        await button('Back to scores').click();
-        await expect(page.getByText(/13–24 of 73/)).toBeVisible();
-        await button('Score map').click();
-        await expect(page.locator('canvas[aria-label="Score map"]')).toBeVisible();
-        await capture('score-map');
-        const plot = page.locator('canvas[aria-label="Score map"]');
-        // Browser history must preserve the existing score page, including after
-        // traversing forward again.
-        await page.goBack();
-        await expect(page.getByText(/13–24 of 73/)).toBeVisible();
-        await expect(page.getByLabel('Scores per page')).toHaveValue('12');
-        await page.goForward();
-        await expect(plot).toBeVisible();
-        await page.goBack();
-        await expect(page.getByText(/13–24 of 73/)).toBeVisible();
-      }
-      expect(errors).toEqual([]);
-    });
-  }
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+    await expect(open).toBeVisible();
+    if (state === 'sample') await capture('start');
+    await open.click();
+    await expect(page.getByRole('article').first()).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    if (state === 'imported')
+      await expect(page.locator('article img[src^="blob:"]').first()).toBeVisible();
+    await capture(state);
+    if (state === 'imported') {
+      await page.getByLabel('Player', { exact: true }).selectOption('name:noa');
+      await expect(page.getByRole('article')).toHaveCount(1);
+      await expect(page.getByRole('article').first()).toContainText('26 Jun 2026');
+      await expect(page.locator('article img[src^="blob:"]').first()).toBeVisible();
+      await capture('filtered');
+    } else {
+      await page.getByLabel('Scores per page').selectOption('12');
+      const start = Date.now();
+      await button('Next page').click();
+      await expect(page.getByText(/13–24 of 73/)).toBeVisible();
+      console.log(shell, 'Tauri next click through visible range (ms)', Date.now() - start);
+      await capture('page2');
+      await page
+        .getByRole('button', { name: /^Inspect / })
+        .first()
+        .click();
+      await expect(page.getByRole('dialog').first()).toBeVisible();
+      await capture('details');
+      const details = page.getByRole('dialog').first();
+      await details.getByRole('button', { name: 'Previous play' }).click();
+      await expect(details).toContainText('12 / 73');
+      await details.getByRole('button', { name: 'Next play' }).click();
+      await expect(details).toContainText('13 / 73');
+      await page.goBack();
+      await expect(details).toBeHidden();
+      await page.goForward();
+      await expect(details).toContainText('13 / 73');
+      await page.keyboard.press('Escape');
+      await expect(page.getByText(/13–24 of 73/)).toBeVisible();
+      await button('Progression').click();
+      await expect(button('Back to scores')).toBeVisible();
+      await capture('progression');
+      await button('Back to scores').click();
+      await expect(page.getByText(/13–24 of 73/)).toBeVisible();
+      await button('Score map').click();
+      await expect(page.locator('canvas[aria-label="Score map"]')).toBeVisible();
+      await capture('score-map');
+      const plot = page.locator('canvas[aria-label="Score map"]');
+      // Browser history must preserve the existing score page, including after
+      // traversing forward again.
+      await page.goBack();
+      await expect(page.getByText(/13–24 of 73/)).toBeVisible();
+      await expect(page.getByLabel('Scores per page')).toHaveValue('12');
+      await page.goForward();
+      await expect(plot).toBeVisible();
+      await page.goBack();
+      await expect(page.getByText(/13–24 of 73/)).toBeVisible();
+    }
+    expect(errors).toEqual([]);
+  });
+}

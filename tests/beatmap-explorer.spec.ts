@@ -3,9 +3,8 @@ import { copies, exerciseCopy, append } from './copy-fixture';
 import { expect, test, type Page } from '@playwright/test';
 
 const captures = process.env.BEATMAP_CAPTURE;
-const routes = { toolbox: 'http://127.0.0.1:4420/', standalone: 'http://127.0.0.1:4424/' };
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
-async function open(page: Page, host: keyof typeof routes, count = 64000) {
+async function open(page: Page, count = 64000) {
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.setViewportSize({ width: 1500, height: 960 });
   await page.addInitScript(
@@ -200,145 +199,136 @@ async function open(page: Page, host: keyof typeof routes, count = 64000) {
     },
     { count },
   );
-  await page.goto(routes[host]);
-  if (host === 'toolbox') await page.getByRole('link', { name: 'Open Beatmap Explorer' }).click();
+  await page.goto('http://127.0.0.1:4420/');
+  await page.getByRole('link', { name: 'Open Beatmap Explorer' }).click();
 }
-for (const host of ['toolbox', 'standalone'] as const) {
-  test(
-    host + ' · the beatmap canvas keeps its size throughout a delayed selection',
-    async ({ page }) => {
-      await open(page, host, 120);
-      const atlas = page.locator('canvas[aria-label="Beatmap atlas"]');
-      const audio = page.getByRole('article').getByRole('button', { name: 'Play audio' });
-      await expect(audio).toBeEnabled();
-      await page.evaluate(() => document.fonts.ready);
-      for (const width of [1500, 1042, 540]) {
-        const previous = (await atlas.boundingBox())!;
-        await page.setViewportSize({ width, height: 1040 });
-        await atlas.focus();
-        const dimensions = () =>
-          atlas.evaluate((canvas: HTMLCanvasElement) => {
-            const { x, y, width, height } = canvas.getBoundingClientRect();
-            return [x, y, width, height, canvas.width, canvas.height];
-          });
-        await expect
-          .poll(async () => {
-            const [, , w, h, bw, bh] = await dimensions();
-            // Layout and raster can still agree on the previous viewport.
-            return (
-              (w !== previous.width || h !== previous.height) &&
-              Math.round(w!) === bw &&
-              Math.round(h!) === bh
-            );
-          })
-          .toBe(true);
-        const before = await dimensions();
-        const prior = await page.getByRole('article').innerText();
-        await page.evaluate(() => (document.body.dataset.holdLookup = '1'));
-        await atlas.press('ArrowRight');
-        await expect(audio).toBeDisabled();
-        await expect(page.getByRole('article')).toHaveText(prior, { useInnerText: true });
-        await expect(page.getByRole('button', { name: /^Inspect / })).toHaveCount(0);
-        expect(await dimensions()).toEqual(before);
-        await page.evaluate(() => {
-          delete document.body.dataset.holdLookup;
-          window.dispatchEvent(new Event('resolve-lookup'));
-        });
-        await expect(audio).toBeEnabled();
-        await expect(page.getByRole('article')).not.toHaveText(prior, { useInnerText: true });
-        expect(await dimensions()).toEqual(before);
-      }
-    },
+test('the beatmap canvas keeps its size throughout a delayed selection', async ({ page }) => {
+  await open(page, 120);
+  const atlas = page.locator('canvas[aria-label="Beatmap atlas"]');
+  const audio = page.getByRole('article').getByRole('button', { name: 'Play audio' });
+  await expect(audio).toBeEnabled();
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [1500, 1042, 540]) {
+    const previous = (await atlas.boundingBox())!;
+    await page.setViewportSize({ width, height: 1040 });
+    await atlas.focus();
+    const dimensions = () =>
+      atlas.evaluate((canvas: HTMLCanvasElement) => {
+        const { x, y, width, height } = canvas.getBoundingClientRect();
+        return [x, y, width, height, canvas.width, canvas.height];
+      });
+    await expect
+      .poll(async () => {
+        const [, , w, h, bw, bh] = await dimensions();
+        // Layout and raster can still agree on the previous viewport.
+        return (
+          (w !== previous.width || h !== previous.height) &&
+          Math.round(w!) === bw &&
+          Math.round(h!) === bh
+        );
+      })
+      .toBe(true);
+    const before = await dimensions();
+    const prior = await page.getByRole('article').innerText();
+    await page.evaluate(() => (document.body.dataset.holdLookup = '1'));
+    await atlas.press('ArrowRight');
+    await expect(audio).toBeDisabled();
+    await expect(page.getByRole('article')).toHaveText(prior, { useInnerText: true });
+    await expect(page.getByRole('button', { name: /^Inspect / })).toHaveCount(0);
+    expect(await dimensions()).toEqual(before);
+    await page.evaluate(() => {
+      delete document.body.dataset.holdLookup;
+      window.dispatchEvent(new Event('resolve-lookup'));
+    });
+    await expect(audio).toBeEnabled();
+    await expect(page.getByRole('article')).not.toHaveText(prior, { useInnerText: true });
+    expect(await dimensions()).toEqual(before);
+  }
+});
+test('full installed atlas, inspector, linked list and keyboard navigation without score imports', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await open(page);
+  const atlas = page.locator('canvas[aria-label="Beatmap atlas"]');
+  const inspect = button(page, '5 difficulties');
+  const dialog = page.getByRole('dialog', { name: 'Difficulty inspector' });
+  const search = page.getByRole('searchbox', { name: 'Search beatmaps' });
+  await expect(atlas).toBeVisible();
+  await expect(page.getByText('64,000 installed difficulty revisions')).toBeVisible();
+  await expect(inspect).toBeVisible();
+  expect(await page.evaluate(() => Reflect.get(window, 'atlasCalls'))).not.toContain(
+    'beatmap_details',
   );
-  test(
-    host +
-      ' · full installed atlas, inspector, linked list and keyboard navigation without score imports',
-    async ({ page }) => {
-      const errors: string[] = [];
-      page.on('pageerror', (e) => errors.push(e.message));
-      await open(page, host);
-      const atlas = page.locator('canvas[aria-label="Beatmap atlas"]');
-      const inspect = button(page, '5 difficulties');
-      const dialog = page.getByRole('dialog', { name: 'Difficulty inspector' });
-      const search = page.getByRole('searchbox', { name: 'Search beatmaps' });
-      await expect(atlas).toBeVisible();
-      await expect(page.getByText('64,000 installed difficulty revisions')).toBeVisible();
-      await expect(inspect).toBeVisible();
-      expect(await page.evaluate(() => Reflect.get(window, 'atlasCalls'))).not.toContain(
-        'beatmap_details',
-      );
-      await expect(page.getByText('SS PP', { exact: true })).toHaveCount(0);
-      await expect(page.getByRole('link', { name: 'Back to Toolbox' })).toHaveCount(
-        host === 'toolbox' ? 1 : 0,
-      );
-      if (captures) {
-        await page.evaluate(() => document.fonts.ready);
-        await page.screenshot({ path: captures + '/' + host + '-A.png', animations: 'disabled' });
-      }
-      await inspect.click();
-      await expect(dialog).toBeVisible();
-      await expect(dialog.getByText('SS PP')).toBeVisible();
-      await expect(dialog.getByText('120–180')).toBeVisible();
-      await expect(dialog.getByText('No mods · lazer')).toBeVisible();
-      if (captures)
-        await page.screenshot({ path: captures + '/' + host + '-B.png', animations: 'disabled' });
-      await dialog.getByRole('button', { name: /Easy/ }).click();
-      await expect(dialog.getByText(/revision is unavailable/)).toBeVisible();
-      await dialog.getByRole('button', { name: /Hard/ }).click();
-      await dialog.getByRole('button', { name: /Normal/ }).click();
-      await expect(dialog.getByText('142.5')).toBeVisible();
-      await page.waitForTimeout(350);
-      await expect(dialog.getByText('142.5')).toBeVisible();
-      await page.keyboard.press('Escape');
-      await expect(dialog).toHaveCount(0);
-      await expect(page.getByText('SS PP', { exact: true })).toHaveCount(0);
-      await expect(inspect).toBeFocused();
-      await expect(page.getByRole('article').getByText('Normal')).toBeVisible();
-      await button(page, 'Zoom in').click();
-      await expect(page.getByText('150%', { exact: true })).toBeVisible();
-      await button(page, 'List').click();
-      await expect(page.getByRole('table').getByRole('row')).toHaveCount(21);
-      await search.fill('Afterglow');
-      await expect(page.getByRole('table').getByRole('row')).toHaveCount(6);
-      await page.goBack();
-      await expect(atlas).toBeVisible();
-      await expect(search).toHaveValue('Afterglow');
-      await expect(page.getByText('150%', { exact: true })).toBeVisible();
-      await search.fill('afterglow streams');
-      await expect(page.getByText('1 of 64,000 installed difficulty revisions')).toBeVisible();
-      await inspect.click();
-      await dialog.getByRole('button', { name: /Normal/ }).click();
-      await expect(search).toHaveValue('');
-      await expect(dialog).toHaveCount(0);
-      await button(page, 'Collections').click();
-      await page.getByLabel('Collection', { exact: true }).selectOption('short');
-      await page.keyboard.press('Escape');
-      await expect(page.getByText('5 of 64,000 installed difficulty revisions')).toBeVisible();
-      await search.fill('nothing-here');
-      await button(page, 'Reset filters').click();
-      await expect(page.getByText('64,000 installed difficulty revisions')).toBeVisible();
-      await page.setViewportSize({ width: 540, height: 800 });
-      await inspect.click();
-      await expect(dialog).toBeVisible();
-      await expect
-        .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
-        .toBeLessThanOrEqual(540);
-      await page.goBack();
-      await expect(dialog).toHaveCount(0);
-      const calls = await page.evaluate(
-        () => (window as Window & { atlasCalls?: string[] }).atlasCalls,
-      );
-      expect(calls).not.toContain('score_snapshot');
-      expect(calls).not.toContain('score_scan');
-      expect(calls).not.toContain('beatmap_refresh');
-      expect(errors).toEqual([]);
-    },
+  await expect(page.getByText('SS PP', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Back to Toolbox' })).toHaveCount(1);
+  if (captures) {
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: captures + '/toolbox-A.png', animations: 'disabled' });
+  }
+  await inspect.click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText('SS PP')).toBeVisible();
+  await expect(dialog.getByText('120–180')).toBeVisible();
+  await expect(dialog.getByText('No mods · lazer')).toBeVisible();
+  if (captures)
+    await page.screenshot({ path: captures + '/toolbox-B.png', animations: 'disabled' });
+  await dialog.getByRole('button', { name: /Easy/ }).click();
+  await expect(dialog.getByText(/revision is unavailable/)).toBeVisible();
+  await dialog.getByRole('button', { name: /Hard/ }).click();
+  await dialog.getByRole('button', { name: /Normal/ }).click();
+  await expect(dialog.getByText('142.5')).toBeVisible();
+  await page.waitForTimeout(350);
+  await expect(dialog.getByText('142.5')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('SS PP', { exact: true })).toHaveCount(0);
+  await expect(inspect).toBeFocused();
+  await expect(page.getByRole('article').getByText('Normal')).toBeVisible();
+  await button(page, 'Zoom in').click();
+  await expect(page.getByText('150%', { exact: true })).toBeVisible();
+  await button(page, 'List').click();
+  await expect(page.getByRole('table').getByRole('row')).toHaveCount(21);
+  await search.fill('Afterglow');
+  await expect(page.getByRole('table').getByRole('row')).toHaveCount(6);
+  await page.goBack();
+  await expect(atlas).toBeVisible();
+  await expect(search).toHaveValue('Afterglow');
+  await expect(page.getByText('150%', { exact: true })).toBeVisible();
+  await search.fill('afterglow streams');
+  await expect(page.getByText('1 of 64,000 installed difficulty revisions')).toBeVisible();
+  await inspect.click();
+  await dialog.getByRole('button', { name: /Normal/ }).click();
+  await expect(search).toHaveValue('');
+  await expect(dialog).toHaveCount(0);
+  await button(page, 'Collections').click();
+  await page.getByLabel('Collection', { exact: true }).selectOption('short');
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('5 of 64,000 installed difficulty revisions')).toBeVisible();
+  await search.fill('nothing-here');
+  await button(page, 'Reset filters').click();
+  await expect(page.getByText('64,000 installed difficulty revisions')).toBeVisible();
+  await page.setViewportSize({ width: 540, height: 800 });
+  await inspect.click();
+  await expect(dialog).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(540);
+  await page.goBack();
+  await expect(dialog).toHaveCount(0);
+  const calls = await page.evaluate(
+    () => (window as Window & { atlasCalls?: string[] }).atlasCalls,
   );
-}
+  expect(calls).not.toContain('score_snapshot');
+  expect(calls).not.toContain('score_scan');
+  expect(calls).not.toContain('beatmap_refresh');
+  expect(errors).toEqual([]);
+});
 test('All modes and provenance stay searchable, with recovery from an oversized search', async ({
   page,
 }) => {
-  await open(page, 'standalone', 120);
+  await open(page, 120);
   const search = page.getByRole('searchbox', { name: 'Search beatmaps' });
   const modes = page.getByLabel('Mode', { exact: true });
   await search.fill('afterglow jumps');
@@ -361,7 +351,7 @@ test('All modes and provenance stay searchable, with recovery from an oversized 
 test('Filtering keeps coordinates while changing the tag layout recenters the selected map', async ({
   page,
 }) => {
-  await open(page, 'toolbox');
+  await open(page);
   const marker = page.locator('[data-atlas-selection]');
   const search = page.getByRole('searchbox', { name: 'Search beatmaps' });
   await expect(marker).toBeVisible();
@@ -389,7 +379,7 @@ test('Filtering keeps coordinates while changing the tag layout recenters the se
 });
 
 test('Returning focus checks for a peer removing the game folders', async ({ page }) => {
-  await open(page, 'standalone', 120);
+  await open(page, 120);
   await expect(button(page, '5 difficulties')).toBeVisible();
   await page.evaluate(() => {
     document.body.dataset.revoked = 'true';
@@ -400,34 +390,32 @@ test('Returning focus checks for a peer removing the game folders', async ({ pag
   await expect(page.locator('canvas')).toHaveCount(0);
 });
 test('Explicit first refresh and empty installation recovery', async ({ page }) => {
-  await open(page, 'standalone', 0);
+  await open(page, 0);
   await expect(page.getByText('Index your beatmaps')).toBeVisible();
   await button(page, 'Refresh library').click();
   await expect(button(page, '5 difficulties')).toBeVisible();
 });
 test('Missing folders open Global Settings, with Back to the empty explorer', async ({ page }) => {
-  await open(page, 'standalone', -1);
+  await open(page, -1);
   await expect(page.getByText('Choose your game folders')).toBeVisible();
   await page.getByRole('main').getByRole('button', { name: 'Global Settings' }).click();
   await button(page, 'Back to beatmaps').click();
   await expect(page.getByText('Choose your game folders')).toBeVisible();
 });
 
-for (const host of ['standalone', 'toolbox'] as const) {
-  test(host + ' · shared Toolbox copies', async ({ page }) => {
-    const file = host + '-beatmap-explorer';
-    await copies(page);
-    await open(page, host, 120);
-    await button(page, 'Collections').click();
-    await exerciseCopy(page, file);
-    await page.keyboard.press('Escape');
-    await expect(page.getByText('1 of 120 installed difficulty revisions')).toBeVisible();
-    await button(page, '5 difficulties').click();
-    await append(page, file);
-  });
-}
+test('shared Toolbox copies', async ({ page }) => {
+  const file = 'toolbox-beatmap-explorer';
+  await copies(page);
+  await open(page, 120);
+  await button(page, 'Collections').click();
+  await exerciseCopy(page, file);
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('1 of 120 installed difficulty revisions')).toBeVisible();
+  await button(page, '5 difficulties').click();
+  await append(page, file);
+});
 
 atlasMetrics('Beatmap', async (page) => {
-  await open(page, 'standalone');
+  await open(page);
   return page.locator('canvas[aria-label="Beatmap atlas"]');
 });

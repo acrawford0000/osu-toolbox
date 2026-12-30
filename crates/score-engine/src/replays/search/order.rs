@@ -1,5 +1,5 @@
 //! Rank references to local recordings. Only page-sized batches reach file verification.
-use super::{Error, Filter, ReplayAttempt, sql};
+use super::{Error, Filter, ReplayAttempt, ReplayComparison, ReplayModFilter, sql};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::{cmp::Ordering, sync::Arc};
@@ -69,7 +69,15 @@ impl Candidate {
         Self::new(Item::Export(index), &attempt.date, value)
     }
 
-    pub fn history(row: &rusqlite::Row<'_>, by: ReplaySort, lazer: bool) -> Result<Self, Error> {
+    pub fn history(
+        row: &rusqlite::Row<'_>,
+        by: ReplaySort,
+        lazer: bool,
+        comparisons: &[ReplayComparison],
+        mods: Option<&ReplayModFilter>,
+        rating: bool,
+    ) -> Result<Option<Self>, Error> {
+        let unfiltered = comparisons.is_empty() && mods.is_none();
         let item = Item::History(row.get(0).map_err(sql)?);
         let date = row
             .get_ref(1)
@@ -77,34 +85,64 @@ impl Candidate {
             .as_str_or_null()
             .map_err(|_| Error::Unmanaged)?
             .unwrap_or_default();
-        let value = match by {
-            ReplaySort::Pp | ReplaySort::Stars => {
-                // Never rank an old engine result, even when the original PP is still in the JSON.
-                if lazer
-                    && matches!(
-                        row.get_ref("input_key").map_err(sql)?,
-                        rusqlite::types::ValueRef::Null
-                    )
-                {
-                    None
+        let value = if !rating && unfiltered {
+            row.get(2).map_err(sql)?
+        } else if unfiltered
+            && lazer
+            && matches!(
+                row.get_ref("input_key").map_err(sql)?,
+                rusqlite::types::ValueRef::Null
+            )
+        {
+            // Keep the fast path for uncalculated scores when only sorting.
+            None
+        } else {
+            let data = row
+                .get_ref(2)
+                .map_err(sql)?
+                .as_str()
+                .map_err(|_| Error::Unmanaged)?;
+            let mut score: crate::library::Score =
+                serde_json::from_str(data).map_err(|_| Error::Unmanaged)?;
+            if let Some(mods) = mods {
+                let legacy;
+                let display = if score.mods_display.trim().is_empty() {
+                    legacy = super::super::legacy_mod_text(score.mods);
+                    &legacy
                 } else {
-                    let data = row
-                        .get_ref(2)
-                        .map_err(sql)?
-                        .as_str()
-                        .map_err(|_| Error::Unmanaged)?;
-                    let mut score = serde_json::from_str(data).map_err(|_| Error::Unmanaged)?;
-                    crate::calculators::project_joined_play(&mut score, row, lazer);
-                    if by == ReplaySort::Pp {
-                        score.pp
-                    } else {
-                        score.stars
-                    }
+                    &score.mods_display
+                };
+                if !mods.matches(display) {
+                    return Ok(None);
                 }
             }
-            _ => row.get(2).map_err(sql)?,
+            if rating {
+                crate::calculators::project_joined_play(&mut score, row, lazer);
+            }
+            if !comparisons.is_empty() {
+                let stats = if comparisons.iter().any(|term| !term.needs_rating()) {
+                    score.played_difficulty()
+                } else {
+                    None
+                };
+                if !comparisons
+                    .iter()
+                    .all(|term| term.matches(score.stars, stats))
+                {
+                    return Ok(None);
+                }
+            }
+            match by {
+                ReplaySort::Date => None,
+                ReplaySort::Pp => score.pp,
+                ReplaySort::Stars => score.stars,
+                ReplaySort::Accuracy => score.accuracy,
+                ReplaySort::Combo => Some(score.combo.into()),
+                ReplaySort::Score => Some(score.raw_score.into()),
+                ReplaySort::Misses => Some(score.misses.into()),
+            }
         };
-        Ok(Self::new(item, date, value))
+        Ok(Some(Self::new(item, date, value)))
     }
 }
 
@@ -168,8 +206,10 @@ pub(crate) struct RankCache {
     pub(super) items: Arc<[Item]>,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq)]
 pub(super) struct RankKey {
+    comparisons: Vec<ReplayComparison>,
+    mods: Option<ReplayModFilter>,
     revision: String,
     order: ReplayOrder,
     terms: Vec<String>,
@@ -191,6 +231,8 @@ impl RankKey {
             revision: revision.to_owned(),
             order,
             terms: filter.query.clone(),
+            comparisons: filter.comparisons.to_vec(),
+            mods: filter.mods.cloned(),
             player: filter.player.as_ref().map(|player| player.label.clone()),
             mode: filter.mode,
             kind: filter.kind.map(str::to_owned),

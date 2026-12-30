@@ -1,6 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
 
-const standalone = process.env.STUDIO_SAVE_URL ?? 'http://127.0.0.1:4426/';
 const toolbox = process.env.STUDIO_SAVE_TOOLBOX_URL ?? 'http://127.0.0.1:4420/';
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const source = (page: Page) => page.getByLabel('skin.ini source');
@@ -58,56 +57,54 @@ async function mockDesktop(page: Page) {
   });
 }
 
-for (const [host, url] of Object.entries({ standalone, toolbox })) {
-  test(host + ' keeps saved edits independent of recovery and .osk export', async ({ page }) => {
-    await mockDesktop(page);
-    await page.goto(url);
-    if (host === 'toolbox') await page.getByRole('link', { name: 'Open Skin Studio' }).click();
-    await create(page, 'Skylight');
-    await button(page, 'skin.ini').click();
-    await edit(page, 'Original');
-    await source(page).press('Control+s');
-    await button(page, 'Save in Studio').click();
-    await expect(page.getByText('Saved “Skylight” in Skin Studio.')).toBeVisible();
-    expect(await page.evaluate(() => localStorage.getItem('exported'))).toBeNull();
+test('toolbox keeps saved edits independent of recovery and .osk export', async ({ page }) => {
+  await mockDesktop(page);
+  await page.goto(toolbox);
+  await page.getByRole('link', { name: 'Open Skin Studio' }).click();
+  await create(page, 'Skylight');
+  await button(page, 'skin.ini').click();
+  await edit(page, 'Original');
+  await source(page).press('Control+s');
+  await button(page, 'Save in Studio').click();
+  await expect(page.getByText('Saved “Skylight” in Skin Studio.')).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('exported'))).toBeNull();
 
-    await edit(page, 'Intermediate');
-    await expect(page.getByText('Saved “Skylight” in Skin Studio.')).toHaveCount(0);
-    await edit(page, 'Portable');
-    await button(page, 'Save edits').click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toHaveAccessibleName('Overwrite saved edits?');
-    await expect(dialog).toContainText('Overwrite “Skylight” saved on');
-    await button(page, 'Cancel').click();
-    await button(page, 'Export skin').click();
-    await button(page, 'Export .osk').click();
-    await expect(page.getByText('Skin archive exported.')).toBeVisible();
-    expect(await page.evaluate(() => localStorage.getItem('exported'))).toContain('Portable');
+  await edit(page, 'Intermediate');
+  await expect(page.getByText('Saved “Skylight” in Skin Studio.')).toHaveCount(0);
+  await edit(page, 'Portable');
+  await button(page, 'Save edits').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toHaveAccessibleName('Overwrite saved edits?');
+  await expect(dialog).toContainText('Overwrite “Skylight” saved on');
+  await button(page, 'Cancel').click();
+  await button(page, 'Export skin').click();
+  await button(page, 'Export .osk').click();
+  await expect(page.getByText('Skin archive exported.')).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('exported'))).toContain('Portable');
 
-    await page.reload();
-    await button(page, 'skin.ini').click();
-    await expect(source(page)).toHaveValue(/Portable/);
-    await restoreSkylight(page);
-    await expect(source(page)).toHaveValue(/Original/);
-    await edit(page, 'New save');
-    await button(page, 'Save edits').click();
-    await button(page, 'Confirm overwrite').click();
-    await expect(page.getByText('Saved “Skylight” in Skin Studio.')).toBeVisible();
-    await edit(page, 'Unfinished');
-    await restoreSkylight(page);
-    await expect(source(page)).toHaveValue(/New save/);
-    expect(await page.evaluate(() => localStorage.getItem('exported'))).toContain('Portable');
-  });
-}
+  await page.reload();
+  await button(page, 'skin.ini').click();
+  await expect(source(page)).toHaveValue(/Portable/);
+  await restoreSkylight(page);
+  await expect(source(page)).toHaveValue(/Original/);
+  await edit(page, 'New save');
+  await button(page, 'Save edits').click();
+  await button(page, 'Confirm overwrite').click();
+  await expect(page.getByText('Saved “Skylight” in Skin Studio.')).toBeVisible();
+  await edit(page, 'Unfinished');
+  await restoreSkylight(page);
+  await expect(source(page)).toHaveValue(/New save/);
+  expect(await page.evaluate(() => localStorage.getItem('exported'))).toContain('Portable');
+});
 
 test('a failed or stale working-copy overwrite preserves the source and undo history', async ({
   page,
   context,
 }) => {
-  await page.goto(standalone);
+  await page.goto(toolbox + '#skin-studio');
   await create(page, 'Destination');
   const other = await context.newPage();
-  await other.goto(standalone);
+  await other.goto(toolbox + '#skin-studio');
   await button(other, 'skin.ini').click();
   await button(page, 'Switch skin').click();
   await create(page, 'Skylight');

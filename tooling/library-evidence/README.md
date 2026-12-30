@@ -20,7 +20,7 @@ The browser runs the Tauri frontend from the checkout. Use a new run after chang
 
 ## Checks
 
-1. Compare Score Explorer startup, sample, second page, details, progression, score map, imported and filtered views in standalone and Toolbox at 1440 × 900 and 480 × 800. A missing pair, duplicate details capture, failing workflow or incorrect viewport fails the run.
+1. Compare Score Explorer startup, sample, second page, details, progression, score map, imported and filtered views in the unified Toolbox at 1440 × 900 and 480 × 800. A missing pair, duplicate details capture, failing workflow or incorrect viewport fails the run.
 2. Verify browser and Slint navigation from page two through Progression and Score Map. The native script checks zoom, pan, camera restoration and List paging. The visual checks reject disconnected chart lines and missing map terrain.
 3. Check the native importer reads four scores, attaches artwork and narrows the player list to Noa. Browser imports simulate the corresponding response.
 4. Add `-Artwork` for native Replay Manager, Collection Manager and Beatmap Explorer page sizes, boundary behavior and cover checks with synthetic beatmaps.

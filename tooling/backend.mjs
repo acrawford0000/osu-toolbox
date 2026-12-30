@@ -21,6 +21,10 @@ export function inspect(packages) {
   for (const pkg of packages) {
     const { layer, capabilities = {} } = pkg.metadata?.toolbox ?? {};
     const fail = (msg) => errors.push(pkg.name + ': ' + msg);
+    // CI excludes this prefix from Cargo builds and tests. Never let a
+    // shared crate fall outside verification by inheriting a shell name.
+    if (pkg.name.startsWith('osu-toolbox-') && layer !== 'desktop')
+      fail('reserve osu-toolbox-* for legacy desktop packages excluded from CI');
     if (!Object.hasOwn(layers, layer)) {
       fail('classify package.metadata.toolbox.layer');
       continue;

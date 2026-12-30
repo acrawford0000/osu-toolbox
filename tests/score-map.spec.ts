@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { sample } from '../modules/score-explorer/src/sample';
 import type { PatternEntry, Score } from '../packages/score-queries/src';
 
-const hosts = { toolbox: 'http://127.0.0.1:4420/', standalone: 'http://127.0.0.1:4422/' };
+const toolbox = 'http://127.0.0.1:4420/';
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const plot = (page: Page) => page.locator('canvas[aria-label="Score map"]');
 const search = (page: Page) => page.getByRole('searchbox', { name: 'Search score map' });
@@ -13,9 +13,9 @@ const details = (page: Page) => page.getByRole('dialog', { name: 'Play details' 
 const list = (page: Page) => page.getByRole('table', { name: 'Matching plays' });
 const captures = process.env.SCORE_MAP_CAPTURE;
 
-async function openScores(page: Page, host: keyof typeof hosts, dense = false) {
+async function openScores(page: Page, colorScheme: 'light' | 'dark', dense = false) {
   await page.setViewportSize({ width: 1500, height: 960 });
-  await page.emulateMedia({ colorScheme: dense || host === 'standalone' ? 'dark' : 'light' });
+  await page.emulateMedia({ colorScheme });
   await page.addInitScript(
     ({ base, dense }) => {
       // Keep revision order independent of import date, even for the large fixture.
@@ -214,17 +214,19 @@ async function openScores(page: Page, host: keyof typeof hosts, dense = false) {
     },
     { base: sample()[0]!, dense },
   );
-  await page.goto(hosts[host]);
-  if (host === 'toolbox') await page.getByRole('link', { name: 'Open Score Explorer' }).click();
+  await page.goto(toolbox);
+  await page.getByRole('link', { name: 'Open Score Explorer' }).click();
   await button(page, 'Open imported scores').click();
   await expect(button(page, 'Score map')).toBeVisible();
 }
 
-for (const host of ['toolbox', 'standalone'] as const) {
+for (const colorScheme of ['light', 'dark'] as const) {
   test(
-    host + ' · Score map keeps retries, selection and camera separate from Explore',
+    'toolbox ' +
+      colorScheme +
+      ' · Score map keeps retries, selection and camera separate from Explore',
     async ({ page }) => {
-      await openScores(page, host);
+      await openScores(page, colorScheme);
       const player = page.getByLabel('Player', { exact: true });
       const mode = page.getByLabel('Mode', { exact: true });
       const explore = page.getByRole('searchbox', { name: 'Search scores' });
@@ -232,7 +234,7 @@ for (const host of ['toolbox', 'standalone'] as const) {
       await mode.selectOption('0');
       await explore.fill('Afterglow');
       await button(page, 'Filters').click();
-      await page.getByLabel('Results per beatmap').selectOption('best');
+      await page.getByLabel('Max stars').fill('12');
       await page.keyboard.press('Escape');
       await expect(page.getByRole('article')).toHaveCount(1);
 
@@ -344,9 +346,11 @@ for (const host of ['toolbox', 'standalone'] as const) {
   );
 
   test(
-    host + ' · Score map handles conversions, estimates, linked clients and missing maps',
+    'toolbox ' +
+      colorScheme +
+      ' · Score map handles conversions, estimates, linked clients and missing maps',
     async ({ page }) => {
-      await openScores(page, host);
+      await openScores(page, colorScheme);
       await button(page, 'Score map').click();
       await button(page, 'List').click();
       const rows = list(page).getByRole('row');
@@ -417,206 +421,211 @@ for (const host of ['toolbox', 'standalone'] as const) {
     },
   );
 
-  test(host + ' · Score map selects individual dots by keyboard and pointer', async ({ page }) => {
-    await openScores(page, host);
-    await button(page, 'Score map').click();
-    const canvas = plot(page);
-    const zoom = page.getByRole('main').getByText(/^\d+%$/);
-    const marker = page.locator('[data-atlas-selection]');
-    await expect(marker).toBeVisible();
-    const help = button(page, 'About the score map');
-    await help.click();
-    await expect(page.getByRole('dialog', { name: 'About the score map' })).toContainText(
-      'Community tags',
-    );
-    await page.goBack();
-    await expect(help).toBeFocused();
-    const result = await new AxeBuilder({ page })
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
-      .analyze();
-    expect(
-      result.violations.map((v) => [v.id, v.nodes.map((n) => [n.target, n.failureSummary])]),
-    ).toEqual([]);
-    await canvas.press('+');
-    await expect(zoom).not.toHaveText('100%');
-    await canvas.press('Home');
-    await expect(zoom).toHaveText('100%');
-    await expect(page.getByRole('article')).toContainText('308.4');
-    await page.evaluate(() => document.fonts.ready.then(() => true));
-    // Let ResizeObserver settle the fitted view before recording a dot in a tight cluster.
-    await canvas.click({ trial: true });
-    const box = (await canvas.boundingBox())!;
-    const dot = (await marker.boundingBox())!;
-    await canvas.press('ArrowRight');
-    await canvas.press('Enter');
-    await expect(details(page)).toContainText('Hit judgments');
-    await expect(details(page)).not.toContainText('987,654 score');
-    await page.keyboard.press('Escape');
-    await expect(canvas).toBeFocused();
-    await button(page, 'Fit map').click();
-    // Pick the previous play at its rendered position without assuming a particular layout.
-    await canvas.click({
-      position: {
-        x: dot.x + dot.width / 2 - box.x,
-        y: dot.y + dot.height / 2 - box.y,
-      },
-    });
-    await expect(page.getByRole('article')).toContainText('308.4');
-    await canvas.press('Enter');
-    await expect(details(page)).toContainText('987,654 score');
-    await expect(details(page)).toContainText('stable + lazer');
-    await page.keyboard.press('Escape');
-    const jump = page.getByLabel('Jump to region');
-    const mania = jump.getByRole('option', { name: /osu!mania.*Chordjack/ });
-    await jump.selectOption((await mania.getAttribute('value'))!);
-    await expect(page.getByRole('article')).toContainText('Signal Path');
-    await expect(zoom).not.toHaveText('100%');
-    await page.setViewportSize({ width: 375, height: 740 });
-    await expect
-      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
-      .toBeLessThanOrEqual(375);
-    await button(page, 'Play details').scrollIntoViewIfNeeded();
-    await expect(button(page, 'Play details')).toBeInViewport({ ratio: 1 });
-  });
-
-  test(host + ' preserves Explore when Back leaves a scoped Retry list', async ({ page }) => {
-    await openScores(page, host);
-    const player = page.getByLabel('Player', { exact: true }),
-      mode = page.getByLabel('Mode', { exact: true });
-    const explore = page.getByRole('searchbox', { name: 'Search scores' });
-    const retry = page.getByRole('button', { name: /^Retry list/ });
-    const map = button(page, 'Score map');
-    await player.selectOption('name:aki');
-    await mode.selectOption('0');
-    await explore.fill('Afterglow');
-    await map.click();
-    await search(page).fill('Northbound');
-    await expect(page.getByRole('article')).toContainText('Northbound');
-    const zoom = page.getByRole('main').getByText(/^\d+%$/);
-    const chosenZoom = await zoom.innerText();
-    await button(page, 'Pin for retry').click();
-    await retry.click();
-    await expect(player).toHaveValue('name:noa');
-    await expect(mode).toHaveValue('1');
-    await expect(button(page, 'Open play')).toBeVisible();
-    await button(page, 'Back to scores').click();
-    await expect(player).toHaveValue('name:aki');
-    await expect(mode).toHaveValue('0');
-    await expect(explore).toHaveValue('Afterglow');
-    await page.goBack();
-    await expect(player).toHaveValue('name:noa');
-    await expect(mode).toHaveValue('1');
-    await button(page, 'Back to scores').click();
-    await expect(player).toHaveValue('name:aki');
-    await expect(mode).toHaveValue('0');
-    await expect(explore).toHaveValue('Afterglow');
-    await map.click();
-    await expect(search(page)).toHaveValue('Northbound');
-    await expect(zoom).toHaveText(chosenZoom);
-    await expect(button(page, 'Unpin from retry list')).toBeVisible();
-  });
-
-  // Opt into high-density review with SCORE_MAP_CAPTURE=../Score-map-actual.
-  // Keep timings diagnostic. Browser, graphics backend and hardware affect them.
-  if (captures)
-    test(host + ' · navigate and capture 61,206 plays', async ({ page }) => {
-      test.setTimeout(90_000);
-      await openScores(page, host, true);
-      const capture = async (name: string) => {
-        await page.mouse.move(0, 0);
-        await page.evaluate(() => document.fonts.ready);
-        await page.screenshot({ path: join(captures, host + '-' + name + '.png') });
-      };
-      const start = performance.now();
+  test(
+    'toolbox ' + colorScheme + ' · Score map selects individual dots by keyboard and pointer',
+    async ({ page }) => {
+      await openScores(page, colorScheme);
       await button(page, 'Score map').click();
-      await expect(plot(page)).toBeVisible({ timeout: 30_000 });
-      await expect(page.getByText('61,206 plays', { exact: true })).toBeVisible();
-      await expect(page.getByRole('article')).toContainText('308.4');
-      const openMs = Math.round(performance.now() - start);
-      await capture('A');
-      const cdp = await page.context().newCDPSession(page);
-      const heap = await cdp.send('Runtime.getHeapUsage');
-      await cdp.detach();
-      const box = (await plot(page).boundingBox())!;
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.down();
-      const recording = await page.evaluateHandle(() => {
-        const frames: number[] = [];
-        function frame(t: number) {
-          frames.push(t);
-          id = requestAnimationFrame(frame);
-        }
-        let id = requestAnimationFrame(frame);
-        return () => {
-          cancelAnimationFrame(id);
-          return frames
-            .slice(1)
-            .map((t, i) => t - frames[i]!)
-            .sort((a, b) => a - b);
-        };
-      });
-      await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.7, { steps: 45 });
-      await page.mouse.up();
-      const times = await recording.evaluate((stop) => stop());
-      await recording.dispose();
-      await button(page, 'Fit map').click();
+      const canvas = plot(page);
       const zoom = page.getByRole('main').getByText(/^\d+%$/);
-      for (let n = 0; n < 12 && parseInt(await zoom.innerText()) < 600; n++) {
-        await button(page, 'Zoom in').click();
-      }
-      expect(parseInt(await zoom.innerText())).toBeGreaterThanOrEqual(600);
-      await capture('Zoom');
-      await button(page, '3 attempts').click();
-      await expect(page.getByRole('table', { name: 'Attempts on this map' })).toBeVisible();
-      await capture('Attempts');
+      const marker = page.locator('[data-atlas-selection]');
+      await expect(marker).toBeVisible();
+      const help = button(page, 'About the score map');
+      await help.click();
+      await expect(page.getByRole('dialog', { name: 'About the score map' })).toContainText(
+        'Community tags',
+      );
+      await page.goBack();
+      await expect(help).toBeFocused();
+      const result = await new AxeBuilder({ page })
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
+        .analyze();
+      expect(
+        result.violations.map((v) => [v.id, v.nodes.map((n) => [n.target, n.failureSummary])]),
+      ).toEqual([]);
+      await canvas.press('+');
+      await expect(zoom).not.toHaveText('100%');
+      await canvas.press('Home');
+      await expect(zoom).toHaveText('100%');
+      await expect(page.getByRole('article')).toContainText('308.4');
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      // Let ResizeObserver settle the fitted view before recording a dot in a tight cluster.
+      await canvas.click({ trial: true });
+      const box = (await canvas.boundingBox())!;
+      const dot = (await marker.boundingBox())!;
+      await canvas.press('ArrowRight');
+      await canvas.press('Enter');
+      await expect(details(page)).toContainText('Hit judgments');
+      await expect(details(page)).not.toContainText('987,654 score');
       await page.keyboard.press('Escape');
-      await button(page, 'List').click();
-      const rows = list(page).getByRole('row');
-      await expect(rows).toHaveCount(21);
-      await capture('List');
-      await button(page, 'Next page').click();
-      await expect(page.getByText(/21–40 of 61,206/)).toBeVisible();
-      await rows
-        .nth(3)
-        .getByRole('button', { name: /^Select / })
-        .click();
-      await button(page, 'Map').click();
-      await plot(page).press('Enter');
-      // Row 3 on page 2 is the 23rd newest play, regardless of repeated title or mods.
-      await expect(details(page)).toContainText('987,632 score');
-      await page.keyboard.press('Escape');
+      await expect(canvas).toBeFocused();
       await button(page, 'Fit map').click();
+      // Pick the previous play at its rendered position without assuming a particular layout.
+      await canvas.click({
+        position: {
+          x: dot.x + dot.width / 2 - box.x,
+          y: dot.y + dot.height / 2 - box.y,
+        },
+      });
+      await expect(page.getByRole('article')).toContainText('308.4');
+      await canvas.press('Enter');
+      await expect(details(page)).toContainText('987,654 score');
+      await expect(details(page)).toContainText('stable + lazer');
+      await page.keyboard.press('Escape');
+      const jump = page.getByLabel('Jump to region');
+      const mania = jump.getByRole('option', { name: /osu!mania.*Chordjack/ });
+      await jump.selectOption((await mania.getAttribute('value'))!);
+      await expect(page.getByRole('article')).toContainText('Signal Path');
+      await expect(zoom).not.toHaveText('100%');
       await page.setViewportSize({ width: 375, height: 740 });
       await expect
         .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
         .toBeLessThanOrEqual(375);
-      await plot(page).scrollIntoViewIfNeeded();
-      await capture('Narrow');
       await button(page, 'Play details').scrollIntoViewIfNeeded();
-      await capture('NarrowSelection');
-      await page.setViewportSize({ width: 1500, height: 960 });
-      const region = page.getByLabel('Jump to region');
-      const precision = region.getByRole('option', { name: /osu!standard.*Precision/ });
-      await region.selectOption((await precision.getAttribute('value'))!);
-      for (let i = 0; i < 4; i++) await button(page, 'Zoom in').click();
-      const before = await zoom.innerText();
-      const estimates = page.getByLabel('Include estimates');
-      await estimates.uncheck();
-      await expect(button(page, 'Analyze local maps')).toBeEnabled();
-      await expect(page.locator('[data-atlas-selection]')).toBeInViewport();
-      await expect(zoom).toHaveText(before);
-      console.log(host, {
-        openMs,
-        pageHeapMiB: Math.round(heap.usedSize / 1_048_576),
-        panFrames: times.length,
-        medianMs: times[Math.floor(times.length / 2)]?.toFixed(1),
-        p95Ms: times[Math.floor(times.length * 0.95)]?.toFixed(1),
-      });
-    });
+      await expect(button(page, 'Play details')).toBeInViewport({ ratio: 1 });
+    },
+  );
+
+  test(
+    'toolbox ' + colorScheme + ' preserves Explore when Back leaves a scoped Retry list',
+    async ({ page }) => {
+      await openScores(page, colorScheme);
+      const player = page.getByLabel('Player', { exact: true }),
+        mode = page.getByLabel('Mode', { exact: true });
+      const explore = page.getByRole('searchbox', { name: 'Search scores' });
+      const retry = page.getByRole('button', { name: /^Retry list/ });
+      const map = button(page, 'Score map');
+      await player.selectOption('name:aki');
+      await mode.selectOption('0');
+      await explore.fill('Afterglow');
+      await map.click();
+      await search(page).fill('Northbound');
+      await expect(page.getByRole('article')).toContainText('Northbound');
+      const zoom = page.getByRole('main').getByText(/^\d+%$/);
+      const chosenZoom = await zoom.innerText();
+      await button(page, 'Pin for retry').click();
+      await retry.click();
+      await expect(player).toHaveValue('name:noa');
+      await expect(mode).toHaveValue('1');
+      await expect(button(page, 'Open play')).toBeVisible();
+      await button(page, 'Back to scores').click();
+      await expect(player).toHaveValue('name:aki');
+      await expect(mode).toHaveValue('0');
+      await expect(explore).toHaveValue('Afterglow');
+      await page.goBack();
+      await expect(player).toHaveValue('name:noa');
+      await expect(mode).toHaveValue('1');
+      await button(page, 'Back to scores').click();
+      await expect(player).toHaveValue('name:aki');
+      await expect(mode).toHaveValue('0');
+      await expect(explore).toHaveValue('Afterglow');
+      await map.click();
+      await expect(search(page)).toHaveValue('Northbound');
+      await expect(zoom).toHaveText(chosenZoom);
+      await expect(button(page, 'Unpin from retry list')).toBeVisible();
+    },
+  );
 }
+// Opt into high-density review with SCORE_MAP_CAPTURE=../Score-map-actual.
+// Keep timings diagnostic. Browser, graphics backend and hardware affect them.
+if (captures)
+  test('toolbox · navigate and capture 61,206 plays', async ({ page }) => {
+    test.setTimeout(90_000);
+    await openScores(page, 'dark', true);
+    const capture = async (name: string) => {
+      await page.mouse.move(0, 0);
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: join(captures, 'toolbox-' + name + '.png') });
+    };
+    const start = performance.now();
+    await button(page, 'Score map').click();
+    await expect(plot(page)).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('61,206 plays', { exact: true })).toBeVisible();
+    await expect(page.getByRole('article')).toContainText('308.4');
+    const openMs = Math.round(performance.now() - start);
+    await capture('A');
+    const cdp = await page.context().newCDPSession(page);
+    const heap = await cdp.send('Runtime.getHeapUsage');
+    await cdp.detach();
+    const box = (await plot(page).boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    const recording = await page.evaluateHandle(() => {
+      const frames: number[] = [];
+      function frame(t: number) {
+        frames.push(t);
+        id = requestAnimationFrame(frame);
+      }
+      let id = requestAnimationFrame(frame);
+      return () => {
+        cancelAnimationFrame(id);
+        return frames
+          .slice(1)
+          .map((t, i) => t - frames[i]!)
+          .sort((a, b) => a - b);
+      };
+    });
+    await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.7, { steps: 45 });
+    await page.mouse.up();
+    const times = await recording.evaluate((stop) => stop());
+    await recording.dispose();
+    await button(page, 'Fit map').click();
+    const zoom = page.getByRole('main').getByText(/^\d+%$/);
+    for (let n = 0; n < 12 && parseInt(await zoom.innerText()) < 600; n++) {
+      await button(page, 'Zoom in').click();
+    }
+    expect(parseInt(await zoom.innerText())).toBeGreaterThanOrEqual(600);
+    await capture('Zoom');
+    await button(page, '3 attempts').click();
+    await expect(page.getByRole('table', { name: 'Attempts on this map' })).toBeVisible();
+    await capture('Attempts');
+    await page.keyboard.press('Escape');
+    await button(page, 'List').click();
+    const rows = list(page).getByRole('row');
+    await expect(rows).toHaveCount(21);
+    await capture('List');
+    await button(page, 'Next page').click();
+    await expect(page.getByText(/21–40 of 61,206/)).toBeVisible();
+    await rows
+      .nth(3)
+      .getByRole('button', { name: /^Select / })
+      .click();
+    await button(page, 'Map').click();
+    await plot(page).press('Enter');
+    // Row 3 on page 2 is the 23rd newest play, regardless of repeated title or mods.
+    await expect(details(page)).toContainText('987,632 score');
+    await page.keyboard.press('Escape');
+    await button(page, 'Fit map').click();
+    await page.setViewportSize({ width: 375, height: 740 });
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBeLessThanOrEqual(375);
+    await plot(page).scrollIntoViewIfNeeded();
+    await capture('Narrow');
+    await button(page, 'Play details').scrollIntoViewIfNeeded();
+    await capture('NarrowSelection');
+    await page.setViewportSize({ width: 1500, height: 960 });
+    const region = page.getByLabel('Jump to region');
+    const precision = region.getByRole('option', { name: /osu!standard.*Precision/ });
+    await region.selectOption((await precision.getAttribute('value'))!);
+    for (let i = 0; i < 4; i++) await button(page, 'Zoom in').click();
+    const before = await zoom.innerText();
+    const estimates = page.getByLabel('Include estimates');
+    await estimates.uncheck();
+    await expect(button(page, 'Analyze local maps')).toBeEnabled();
+    await expect(page.locator('[data-atlas-selection]')).toBeInViewport();
+    await expect(zoom).toHaveText(before);
+    console.log('toolbox', {
+      openMs,
+      pageHeapMiB: Math.round(heap.usedSize / 1_048_576),
+      panFrames: times.length,
+      medianMs: times[Math.floor(times.length / 2)]?.toFixed(1),
+      p95Ms: times[Math.floor(times.length * 0.95)]?.toFixed(1),
+    });
+  });
 
 atlasMetrics('Score', async (page) => {
-  await openScores(page, 'standalone', true);
+  await openScores(page, 'dark', true);
   await button(page, 'Score map').click();
   return plot(page);
 });

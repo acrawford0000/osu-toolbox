@@ -159,7 +159,7 @@ fn asset_url(raw: String) -> Option<String> {
         .then(|| url.into())
 }
 
-fn is_valid_username(value: &str) -> bool {
+pub(super) fn is_valid_username(value: &str) -> bool {
     value.len() <= USERNAME_BYTES
         && !value.trim().is_empty()
         && !value.chars().any(char::is_control)

@@ -19,6 +19,7 @@
   import { onMount, untrack } from 'svelte';
   import type { PaintView } from './model';
   import { Unlimited, type Field } from './unlimited';
+  import { displayPacer } from './window-pacing';
   import { TileRenderer } from './tile-renderer';
   import { paint } from './paint';
   import { observeSurface } from './render-size';
@@ -155,15 +156,16 @@
   // Keep that callback and let it consume the most recent view and clock.
   let retry = $state(0);
   const unlimited = new Unlimited(() => retry++);
+  const due = displayPacer();
   let queued: number | undefined;
-  let nextFrame: (() => void) | undefined;
-  function schedule(draw: () => void) {
+  let nextFrame: ((at: number) => void) | undefined;
+  function schedule(draw: (at: number) => void) {
     nextFrame = draw;
-    queued ??= requestAnimationFrame(() => {
+    queued ??= requestAnimationFrame((at) => {
       queued = undefined;
       const next = nextFrame;
       nextFrame = undefined;
-      next?.();
+      next?.(at);
     });
   }
   function cancelFrame() {
@@ -213,7 +215,8 @@
       }
     }
     let previous = -1;
-    function render() {
+    function render(at = performance.now()) {
+      if (!due(at, !!c.rate && !uncapped, c.frameEpoch)) return schedule(render);
       const now = performance.timeOrigin + performance.now();
       const time = Math.min(c.end, c.time + (c.rate ? Math.max(0, now - c.at) * c.rate : 0));
       // Readouts and key lights share the same time, with less DOM churn.

@@ -119,7 +119,7 @@ async fn window_fullscreen<R: Runtime>(
     Ok(next)
 }
 
-/// Limit detached previews to controlling their own fullscreen state.
+/// Detached previews may only control their own fullscreen state or read their monitor rate.
 pub fn restrict_preview_commands<R: Runtime>(
     handler: impl Fn(Invoke<R>) -> bool + Send + Sync + 'static,
 ) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
@@ -127,7 +127,9 @@ pub fn restrict_preview_commands<R: Runtime>(
     move |invoke| {
         if invoke.message.command() == "window_fullscreen" {
             fullscreen(invoke)
-        } else if invoke.message.webview_ref().label().starts_with("preview-") {
+        } else if invoke.message.command() != "monitor_refresh"
+            && invoke.message.webview_ref().label().starts_with("preview-")
+        {
             invoke.resolver.reject(READ_ONLY);
             true
         } else {

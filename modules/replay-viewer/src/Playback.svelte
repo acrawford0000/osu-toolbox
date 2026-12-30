@@ -25,7 +25,8 @@
     finishDraw,
     LabelValue as Text,
   } from '@osu-toolbox/ui';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
+  import { displayPacer, watchMonitor } from './window-pacing';
   import type { Player } from './player.svelte';
   import type { Viewer, PaintView } from './model';
   import Detach from './Detach.svelte';
@@ -86,6 +87,8 @@
   }
   let size = $state(0);
   let retry = $state(0);
+  onMount(watchMonitor);
+  const due = displayPacer();
   const unlimited = new Unlimited(() => retry++);
   onDestroy(() => unlimited.stop());
 
@@ -127,6 +130,7 @@
     };
     const ctx = canvas.getContext('2d');
     if (!ctx) return unlimited.stop();
+    if (!due(p.frameAnchor, p.playing && !p.unlimited, p.frameEpoch)) return;
     if (
       !unlimited.update(
         p.unlimited,
