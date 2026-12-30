@@ -274,7 +274,11 @@ fn inspect(bytes: &[u8]) -> Option<BeatmapDetails> {
     if map.hit_objects.is_empty() {
         return Some(details);
     }
-    if let Ok(attrs) = Difficulty::new().lazer(true).checked_calculate(&map)
+    if let Some(attrs) = osu_scores::native::Chart::unmodified(bytes, &map) {
+        details.stars = Some(attrs.stars());
+        let pp = attrs.perfect_pp();
+        details.ss_pp = pp.is_finite().then_some(pp);
+    } else if let Ok(attrs) = Difficulty::new().lazer(true).checked_calculate(&map)
         && attrs.max_combo() > 0
     {
         let stars = attrs.stars();
@@ -416,32 +420,10 @@ mod tests {
 
     #[test]
     fn ss_pp_includes_every_standard_slider_tick_and_tail() {
-        use lazer_pp::osu::{OsuHitResults, OsuScoreState};
-
         let bytes = b"osu file format v14\n\n[Difficulty]\nSliderMultiplier:1\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,0,0,100,1,0\n\n[HitObjects]\n64,192,500,2,0,L|384:192,1,320\n320,96,2500,1,0\n";
-        let map = Beatmap::from_bytes(bytes).unwrap();
-        let attrs = Difficulty::new()
-            .lazer(true)
-            .checked_calculate_for_mode::<lazer_pp::osu::Osu>(&map)
-            .unwrap();
-        assert_eq!((attrs.n_sliders, attrs.n_large_ticks), (1, 3));
-        let state = OsuScoreState {
-            max_combo: attrs.max_combo,
-            hitresults: OsuHitResults {
-                n300: 2,
-                large_tick_hits: 3,
-                slider_end_hits: 1,
-                ..OsuHitResults::default()
-            },
-            legacy_total_score: None,
-        };
-        let expected = attrs
-            .performance()
-            .lazer(true)
-            .state(state)
-            .calculate()
-            .unwrap()
-            .pp;
-        assert_eq!(inspect(bytes).unwrap().ss_pp, Some(expected));
+        // Official 2026.1223.1-lazer, two great hits, three large ticks and one tail.
+        let result = inspect(bytes).unwrap();
+        assert!((result.stars.unwrap() - 0.08474428911926055).abs() < 1e-10);
+        assert!((result.ss_pp.unwrap() - 4.007582394482291).abs() < 1e-9);
     }
 }

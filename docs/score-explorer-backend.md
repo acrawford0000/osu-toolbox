@@ -66,6 +66,16 @@ Run `pnpm capability beatmap`, `pnpm capability replay` or `pnpm capability scor
 | Filtering and analysis                            | [score-queries](../packages/score-queries) owns one complete history per worker, account changes, advanced filters, pages, score and group comparisons, attempt history, retry suggestions, progression, CSV and clipboard data. Preserve the original 120 ms search delay in the host. Invalidate derived data after patches. |
 | Presentation                                      | The current small viewer remains a separate compatibility path. The full worker requires `Profile::snapshot()` as UTF-8 bytes. Its score IDs, map hashes, player identities, status and calculator fields matter. `compact()` omits repeated aliases and artwork flags for native catalog users.                               |
 
+## Lazer calculator
+
+The **Lazer 2026** setting uses [ParseCore 1.0.1](https://crates.io/crates/parsecore/1.0.1) for supported native charts in all four modes. The shared [chart adapter](../crates/osu-scores/src/native.rs) checks the decoded mode, timeline and object count. It accepts NM and default settings for HD, HR, DT, NC, NF, FL, SO and HT where supported. Stable gameplay uses Classic scoring. Converted charts, configured mods, other combinations and charts outside the adapter's limits retain the checked Gemini path. Automation stays unavailable. The separate rosu-pp option is unchanged.
+
+Use the recorded accuracy, combo and legacy points for an actual play. Lazer standard also needs slider judgements. Some older scores count slider ends as ticks. For the hypothetical **if FC** result, repair misses, restore combo and slider judgements and recalculate accuracy. Catch retains missed tiny droplets. Native mania counts hold releases. A play with missing required statistics or incompatible object counts has no result.
+
+Keep the score overlay, played star previews, catalog and verifier in sync. Change `osu_scores::LAZER_OVERLAY` when score inputs or results change. Change `ratings::CALCULATOR` when the shared difficulty calculation changes. The queue repopulates stale results from exact map revisions. The original scores stay intact.
+
+The synthetic DT tests in [calculators_tests.rs](../crates/score-engine/src/calculators_tests.rs) use the official [2026.1223.1-lazer](https://github.com/ppy/osu/tree/2026.1223.1-lazer) rulesets as a reference. When updating, pass the same chart bytes, mods, statistics, accuracy and combo to the game's difficulty and performance calculators. Check both perfect and imperfect plays. Use the same projected judgements for comparisons of hypothetical FC results.
+
 ## Review decisions and bounds
 
 - **Input validation** follows `api-parse-dont-validate`, `num-overflow-explicit` and `err-result-over-panic`. Stable files are capped at 256 MiB for scores, 512 MiB for the catalog and 64 MiB for replays. Map reads stop at 20,000,000 bytes. Display metadata is limited to 4,096 bytes per field. Managed score data has a 100,000-record limit before linking, 64 KiB per serialized row and a 128 MiB aggregate limit. The closed reader also limits the SQLite file to 512 MiB and the current bridge limits the response to 64 MiB. Other tables, aliases and serialized responses can grow independently.

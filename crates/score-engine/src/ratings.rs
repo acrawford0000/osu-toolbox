@@ -9,7 +9,8 @@ use std::time::Duration;
 
 // Keep the full revision pinned in the workspace. Bump the policy when the
 // calculation inputs change. Hosts on different versions can safely coexist.
-pub(crate) const CALCULATOR: &str = "rosu-pp-gemini@ba1741510d798c35f86b8aec6e026d5cb5399571";
+pub(crate) const CALCULATOR: &str =
+    "parsecore@1.0.1+rosu-pp-gemini@ba1741510d798c35f86b8aec6e026d5cb5399571";
 const POLICY: &str = "native-lazer-nomod-v1";
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS catalog_ratings (
@@ -183,7 +184,10 @@ mod tests {
 
     #[test]
     fn calculator_identity_tracks_the_workspace_pin() {
-        let (package, rev) = CALCULATOR.split_once('@').unwrap();
+        let (primary, fallback) = CALCULATOR.split_once('+').unwrap();
+        let (name, version) = primary.split_once('@').unwrap();
+        assert!(include_str!("../../../Cargo.toml").contains(&format!("{name} = \"={version}\"")));
+        let (package, rev) = fallback.split_once('@').unwrap();
         let dep = include_str!("../../../Cargo.toml")
             .lines()
             .find(|line| line.starts_with("lazer-pp ="))

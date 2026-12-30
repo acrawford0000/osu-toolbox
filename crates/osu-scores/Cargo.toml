@@ -9,14 +9,17 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "portable"
-capabilities = { calculator-key = "osu_scores::CalculationInput::key", score-record = "osu_scores::Score", stable-accuracy = "osu_scores::Hits::stable_accuracy" }
+capabilities = { calculator-key = "osu_scores::CalculationInput::key", score-record = "osu_scores::Score", stable-accuracy = "osu_scores::Hits::stable_accuracy", native-difficulty = "osu_scores::native::Chart::decode" }
 keywords = ["scores", "hits", "accuracy", "judgements", "taiko", "catch", "mania", "stable", "lazer"]
 
 [features]
+native = ["dep:parsecore", "dep:lazer-pp"]
 serde = ["dep:serde"]
 calculator = ["serde", "dep:serde_json", "dep:md5"]
 
 [dependencies]
+parsecore = { workspace = true, optional = true }
+lazer-pp = { workspace = true, optional = true }
 serde_json = { version = "1", optional = true }
 md5 = { version = "0.8", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }

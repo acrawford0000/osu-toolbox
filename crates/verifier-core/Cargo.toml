@@ -13,6 +13,7 @@ capabilities = { mapset-verification-cached = "verifier_core::verify_with_rating
 keywords = ["mapper", "timing", "verification", "beatmap", "diagnostics", "mapset", "osu","audio","skin","waveform","hitsound"]
 
 [dependencies]
+osu-scores = { path = "../osu-scores", features = ["native"] }
 serde = { version = "1", features = ["derive"] }
 regex = "1"
 imagesize = {version = "0.15", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"]}

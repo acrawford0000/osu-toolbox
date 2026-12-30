@@ -98,10 +98,10 @@ fn calculator_overlay_requires_exact_input_and_revision() -> Test {
     let db = create(&path)?;
     put(&db, &score("one"))?;
     put(&db, &score("two"))?;
-    // MD5 of ["abc",0,0,"",false,55,10,9,1,0,0,0,0,"[42]"] from the upstream array.
+    // MD5 of ["abc",0,0,"",false,55,10,9,1,0,0,0,0,93.33333333333333,"[42]"].
     db.execute_batch(r#"INSERT INTO metadata VALUES('calculator','lazer'),('lazer-input:one','[42]');
-        INSERT INTO calculator_results VALUES('one','lazer-2026-rust-ba174151-policy1',
-        'b3808ab938a4b8da66b4e0ca46a6ec89',
+        INSERT INTO calculator_results VALUES('one','lazer-2026-parsecore-1.0.1-ba174151-v2',
+        'fd9a63ad9486c48b8783d9215afb41f0',
         '{"result":{"pp":256,"fcPp":290,"stars":5,"maxCombo":25,"fc":true},"status":"Ready"}');
         INSERT INTO calculator_results SELECT 'two','stale',input_key,data FROM calculator_results;"#)?;
     drop(db);

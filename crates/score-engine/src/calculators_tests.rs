@@ -349,6 +349,112 @@ fn paused_and_cancelled_work_stay_held_after_reopen_and_resume_uses_committed_ca
     );
 }
 
+fn dt_fixture(mode: u8) -> String {
+    let mut chart = format!(
+        "osu file format v14\n[General]\nMode:{mode}\n[Difficulty]\nOverallDifficulty:8\nApproachRate:9\nCircleSize:4\nSliderMultiplier:1.4\nSliderTickRate:1\n[TimingPoints]\n0,500,4,2,1,100,1,0\n[HitObjects]\n"
+    );
+    for i in 0..100 {
+        chart.push_str(&format!(
+            "{},192,{},1,0\n",
+            64 + i % 2 * 384,
+            1000 + i * 200
+        ));
+    }
+    match mode {
+        0 | 2 => chart.push_str("64,192,21500,2,0,L|344:192,1,280\n"),
+        3 => chart.push_str("64,192,21500,128,0,22500:0:0:0:0:\n"),
+        _ => {}
+    }
+    chart
+}
+
+// Synthetic charts scored by osu! 2026.1223.1-lazer's C# difficulty and
+// performance calculators. Compare before display rounding.
+#[test]
+fn dt_matches_lazer_with_misses_lost_combo_and_an_uncollected_slider() {
+    let bytes = dt_fixture(0);
+    let mut map = Map::new(bytes.as_bytes()).unwrap();
+    let mut s = crate::replays::tests::score("lazer");
+    s.mode = 0;
+    s.gameplay_lazer = true;
+    s.mods = 64;
+    s.mods_json.clear();
+    s.combo = 64;
+    s.n300 = 95;
+    s.n100 = 3;
+    s.n50 = 1;
+    s.misses = 2;
+    s.accuracy = Some(94.75);
+    let stats = serde_json::json!({"LargeTickMiss":1});
+    let a = map.calculate(&s, Some(&stats), None).unwrap();
+    assert!(matches!(
+        map.diffs.values().next(),
+        Some(Attributes::Native(_))
+    ));
+    assert_eq!(a.max_combo, 103);
+    assert!(!a.fc);
+    assert!((a.stars - 7.312825423506978).abs() < 1e-10);
+    assert!((a.pp - 321.10083276648913).abs() < 1e-8);
+    assert!((a.fc_pp - 404.0875084560899).abs() < 1e-8);
+    assert!(map.calculate(&s, None, None).is_err());
+    let invalid = serde_json::json!({"LargeTickHit": 3, "SliderTailHit":1});
+    assert!(map.calculate(&s, Some(&invalid), None).is_err());
+    let historical = serde_json::json!({"LargeTickHit":2});
+    assert!(map.calculate(&s, Some(&historical), None).is_ok());
+
+    s.gameplay_lazer = false;
+    s.raw_score = 453921;
+    s.accuracy = Some(28850. / 30300. * 100.);
+    let classic = map.calculate(&s, None, None).unwrap();
+    assert!((classic.pp - 322.16089108199793).abs() < 1e-8);
+    s.n300 -= 1;
+    assert!(map.calculate(&s, None, None).is_err());
+}
+
+#[test]
+fn native_dt_counts_droplets_and_mania_releases_like_lazer() {
+    for (mode, counts, combo, expected) in [
+        (1, [97, 1, 0, 0, 0, 2], 100, 259.30030033830764),
+        (2, [99, 1, 12, 0, 2, 3], 103, 309.48912449807335),
+        (3, [0, 1, 0, 99, 0, 2], 111, 26.921074908773118),
+    ] {
+        let bytes = dt_fixture(mode);
+        let mut map = Map::new(bytes.as_bytes()).unwrap();
+        let mut s = crate::replays::tests::score("lazer");
+        s.mode = mode;
+        s.gameplay_lazer = true;
+        s.mods = 64;
+        s.mods_json.clear();
+        s.combo = 64;
+        s.accuracy = Some(97.3);
+        [s.n300, s.n100, s.n50, s.n_geki, s.n_katu, s.misses] = counts;
+        let result = map
+            .calculate(&s, Some(&serde_json::json!({})), None)
+            .unwrap();
+        assert!(matches!(
+            map.diffs.values().next(),
+            Some(Attributes::Native(_))
+        ));
+        assert_eq!(result.max_combo, combo);
+        assert!(
+            (result.pp - expected).abs() < 1e-8,
+            "mode {mode}: {}",
+            result.pp
+        );
+    }
+}
+
+#[test]
+fn configured_mods_and_converted_charts_keep_checked_calculator() {
+    let bytes = dt_fixture(0);
+    let mut map = Map::new(bytes.as_bytes()).unwrap();
+    let settings = r#"[{"acronym":"DT","settings":{"speed_change":1.2}}]"#;
+    for (mode, bits, json) in [(0, 64, settings), (1, 0, ""), (0, 2, "")] {
+        let (_, attr) = map.attributes(mode, bits, json, true).unwrap();
+        assert!(matches!(attr, Attributes::Gemini(_)));
+    }
+}
+
 #[test]
 fn local_star_preview_uses_exact_mod_settings() {
     let mut chart = String::from(
@@ -443,7 +549,7 @@ fn stopping_before_import_waits_for_pending_writes_and_clears_restart() {
 }
 
 #[test]
-fn native_and_legacy_cache_fingerprints_stay_compatible() {
+fn cache_fingerprints_include_recorded_accuracy_and_native_judgements() {
     let c = rusqlite::Connection::open_in_memory().unwrap();
     c.execute_batch(
         "CREATE TABLE metadata(key TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -454,7 +560,7 @@ fn native_and_legacy_cache_fingerprints_stay_compatible() {
     assert_eq!(stats["lazer:one"], "[1,2,3]");
     let s = crate::replays::tests::score("lazer");
     for extra in [None, Some(stats["lazer:one"].as_str())] {
-        let previous = serde_json::json!([
+        let serialized = serde_json::json!([
             s.map_hash,
             s.mode,
             s.mods,
@@ -468,13 +574,17 @@ fn native_and_legacy_cache_fingerprints_stay_compatible() {
             s.n_geki,
             s.n_katu,
             s.misses,
+            s.accuracy,
             extra
         ])
         .to_string();
         assert_eq!(
             input(&s, extra).unwrap(),
-            format!("{:x}", md5::compute(previous))
+            format!("{:x}", md5::compute(serialized))
         );
+        let mut changed = s.clone();
+        changed.accuracy = Some(73.125);
+        assert_ne!(input(&s, extra), input(&changed, extra));
     }
 }
 

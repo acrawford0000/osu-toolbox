@@ -21,7 +21,7 @@ osu-source = { path = "../osu-source" }
 osu-api = { path = "../osu-api" }
 osu-media = { path = "../osu-media" }
 osu-lazer = { path = "../osu-lazer" }
-osu-scores = { path = "../osu-scores", features = ["calculator"] }
+osu-scores = { path = "../osu-scores", features = ["calculator", "native"] }
 osu-stable = { path = "../osu-stable" }
 osu-replay = { path = "../osu-replay", default-features = false, features = ["playback"] }
 osu-db = { version = "=0.2.1", default-features = false }

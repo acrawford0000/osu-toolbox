@@ -414,7 +414,7 @@ pub(super) fn project_library<const BROWSER: bool>(c: &Connection) -> Result<Lib
             .unwrap_or_default(),
         calculator: crate::calculators::selected(c),
         engine: if crate::calculators::selected(c) == "lazer" {
-            "Lazer 2026 rules · Rust port ba174151".into()
+            "Lazer 2026 rules · ParseCore 1.0.1 / Gemini ba174151".into()
         } else if lazer_scores > 0 {
             "rosu-pp 4.0.1 · stable + lazer".into()
         } else {

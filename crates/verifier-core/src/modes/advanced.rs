@@ -89,6 +89,9 @@ pub(crate) fn rating(
     // Run the same guard as checked_calculate, including on a cache hit.
     map.check_suspicion().ok()?;
     let (stars, combo) = resolve(data, m.mode, &|| {
+        if let Some(attrs) = osu_scores::native::Chart::unmodified(data, &map) {
+            return (attrs.stars(), attrs.max_combo());
+        }
         let attrs = lazer_pp::Difficulty::new().calculate(&map);
         (attrs.stars(), attrs.max_combo())
     });

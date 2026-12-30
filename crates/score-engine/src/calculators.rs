@@ -1,4 +1,5 @@
-//! Versioned 2026 lazer rules, translated to Rust by rosu-pp-gemini.
+//! Versioned lazer rules. Native charts use ParseCore when the inputs are supported.
+//! Gemini handles converts, custom settings and charts outside the native bounds.
 //! Keep the original rosu-pp score fields and cache independently.
 use crate::library::Score;
 #[path = "calculators_queue.rs"]
@@ -43,6 +44,7 @@ fn input_for_revision(s: &Score, map_hash: &str, extra: Option<&str>) -> Result<
         mods: s.mods,
         mods_json: &s.mods_json,
         gameplay_lazer: s.gameplay_lazer,
+        accuracy: s.accuracy,
         raw_score: s.raw_score,
         combo: s.combo,
         hits: osu_scores::Hits {
@@ -613,14 +615,86 @@ pub fn play_rating(
     })
 }
 
-pub struct Map {
+#[derive(Clone)]
+enum Attributes {
+    Native(osu_scores::native::Difficulty),
+    Gemini(lazer_pp::any::DifficultyAttributes),
+}
+impl Attributes {
+    fn stars(&self) -> f64 {
+        match self {
+            Self::Native(d) => d.stars(),
+            Self::Gemini(d) => d.stars(),
+        }
+    }
+    fn max_combo(&self) -> u32 {
+        match self {
+            Self::Native(d) => d.max_combo(),
+            Self::Gemini(d) => d.max_combo(),
+        }
+    }
+}
+
+fn native_result(
+    d: osu_scores::native::Difficulty,
+    s: &Score,
+    stats: Option<&Value>,
+) -> Result<ResultData, String> {
+    use osu_scores::native::{Play, Sliders};
+    let sliders = if s.gameplay_lazer && s.mode == 0 {
+        let stats = stats
+            .and_then(Value::as_object)
+            .ok_or("Rescan lazer to recover complete slider statistics")?;
+        let count = |key: &str| {
+            stats.get(key).map_or(Ok(0), |v| {
+                v.as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or("Invalid slider statistics")
+            })
+        };
+        Some(Sliders {
+            hit: count("LargeTickHit")?,
+            missed: count("LargeTickMiss")?,
+            tails: count("SliderTailHit")?,
+        })
+    } else {
+        None
+    };
+    let (pp, fc_pp) = d.performance(&Play {
+        hits: osu_scores::Hits {
+            n300: s.n300,
+            n100: s.n100,
+            n50: s.n50,
+            n_geki: s.n_geki,
+            n_katu: s.n_katu,
+            misses: s.misses,
+        },
+        combo: s.combo,
+        accuracy: s.accuracy,
+        raw_score: s.raw_score,
+        sliders,
+    })?;
+    Ok(ResultData {
+        stars: d.stars(),
+        pp,
+        fc_pp,
+        max_combo: d.max_combo(),
+        fc: s.misses == 0 && s.combo == d.max_combo(),
+    })
+}
+
+pub struct Map<'a> {
+    bytes: &'a [u8],
     map: lazer_pp::Beatmap,
-    diffs: HashMap<String, lazer_pp::any::DifficultyAttributes>,
+    native: std::cell::OnceCell<Option<osu_scores::native::Chart>>,
+    diffs: HashMap<String, Attributes>,
     native_rating: Option<(f64, u32)>,
 }
-impl Map {
-    pub fn new(bytes: &[u8]) -> Result<Self, String> {
+impl<'a> Map<'a> {
+    pub fn new(bytes: &'a [u8]) -> Result<Self, String> {
         Ok(Self {
+            bytes,
+            native: std::cell::OnceCell::new(),
             map: lazer_pp::Beatmap::from_bytes(bytes).map_err(|e| e.to_string())?,
             diffs: HashMap::new(),
             native_rating: None,
@@ -632,7 +706,7 @@ impl Map {
         bits: u32,
         settings: &str,
         lazer: bool,
-    ) -> Result<(rosu_mods::GameMods, lazer_pp::any::DifficultyAttributes), String> {
+    ) -> Result<(rosu_mods::GameMods, Attributes), String> {
         let mode = match ruleset {
             0 => rosu_mods::GameMode::Osu,
             1 => rosu_mods::GameMode::Taiko,
@@ -654,33 +728,55 @@ impl Map {
                 mode,
             )
         };
-        let key = format!(
-            "{}:{}:{}",
-            ruleset,
-            lazer,
-            serde_json::to_string(&mods).map_err(|e| e.to_string())?
-        );
+        let canonical = serde_json::to_string(&mods).map_err(|e| e.to_string())?;
+        let key = format!("{ruleset}:{lazer}:{canonical}");
         use std::collections::hash_map::Entry;
         let attrs = match self.diffs.entry(key) {
             Entry::Occupied(entry) => entry.get().clone(),
             Entry::Vacant(entry) => {
-                let d = lazer_pp::Difficulty::new().mods(mods.clone()).lazer(lazer);
-                use lazer_pp::any::DifficultyAttributes as A;
-                let attrs = match ruleset {
-                    0 => d
-                        .checked_calculate_for_mode::<lazer_pp::osu::Osu>(&self.map)
-                        .map(A::Osu),
-                    1 => d
-                        .checked_calculate_for_mode::<lazer_pp::taiko::Taiko>(&self.map)
-                        .map(A::Taiko),
-                    2 => d
-                        .checked_calculate_for_mode::<lazer_pp::catch::Catch>(&self.map)
-                        .map(A::Catch),
-                    _ => d
-                        .checked_calculate_for_mode::<lazer_pp::mania::Mania>(&self.map)
-                        .map(A::Mania),
-                }
-                .map_err(|e| e.to_string())?;
+                // Only unconfigured, native mods are representable by their acronyms.
+                // Check the canonical settings after the existing typed decoder.
+                let native = if ruleset == self.map.mode as u8
+                    && mods
+                        .iter()
+                        .all(|m| *m == rosu_mods::GameMod::new(m.acronym().as_str(), mode))
+                {
+                    let names: Vec<_> = mods.iter().map(|m| m.acronym()).collect();
+                    self.native
+                        .get_or_init(|| osu_scores::native::Chart::decode(self.bytes, &self.map))
+                        .as_ref()
+                        .and_then(|chart| {
+                            chart.difficulty(
+                                ruleset,
+                                lazer,
+                                names.iter().map(rosu_mods::Acronym::as_str),
+                            )
+                        })
+                } else {
+                    None
+                };
+                let attrs = if let Some(attrs) = native {
+                    Attributes::Native(attrs)
+                } else {
+                    let d = lazer_pp::Difficulty::new().mods(mods.clone()).lazer(lazer);
+                    use lazer_pp::any::DifficultyAttributes as A;
+                    let attrs = match ruleset {
+                        0 => d
+                            .checked_calculate_for_mode::<lazer_pp::osu::Osu>(&self.map)
+                            .map(A::Osu),
+                        1 => d
+                            .checked_calculate_for_mode::<lazer_pp::taiko::Taiko>(&self.map)
+                            .map(A::Taiko),
+                        2 => d
+                            .checked_calculate_for_mode::<lazer_pp::catch::Catch>(&self.map)
+                            .map(A::Catch),
+                        _ => d
+                            .checked_calculate_for_mode::<lazer_pp::mania::Mania>(&self.map)
+                            .map(A::Mania),
+                    }
+                    .map_err(|e| e.to_string())?;
+                    Attributes::Gemini(attrs)
+                };
                 // This is the only score configuration equivalent to the
                 // verifier's default difficulty. No score inputs enter the row.
                 if lazer
@@ -707,6 +803,10 @@ impl Map {
             return Err("Automation or unsupported mods; PP unavailable".into());
         }
         let (mods, attrs) = self.attributes(s.mode, s.mods, &s.mods_json, s.gameplay_lazer)?;
+        let attrs = match attrs {
+            Attributes::Native(d) => return native_result(d, s, stats),
+            Attributes::Gemini(d) => d,
+        };
         use lazer_pp::any::DifficultyAttributes::*;
         let complete = match &attrs {
             Osu(a) => {

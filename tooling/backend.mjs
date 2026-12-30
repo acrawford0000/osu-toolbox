@@ -11,7 +11,8 @@ const layers = {
 };
 const hostOnly = /^(tauri(?:-|$)|wry$|egui$|slint$)/;
 const native = /^(rusqlite|windows(?:-.+)?|keyring|webview2-com|rodio|cpal|notify)$/;
-const shared = /^(osu-db|rosu-.+|lazer-pp|symphonia|rodio|cpal|rusqlite|realm|osu-downloader)$/;
+const shared =
+  /^(osu-db|rosu-.+|lazer-pp|parsecore|symphonia|rodio|cpal|rusqlite|realm|osu-downloader)$/;
 
 export function inspect(packages) {
   const byPath = new Map(packages.map((p) => [dirname(p.manifest_path), p]));

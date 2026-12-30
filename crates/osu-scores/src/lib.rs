@@ -5,6 +5,8 @@
 
 #[cfg(feature = "calculator")]
 mod calculation;
+#[cfg(feature = "native")]
+pub mod native;
 #[cfg(feature = "calculator")]
 pub use calculation::{CalculationInput, LAZER_OVERLAY, LAZER_ROSU, STABLE_ROSU};
 

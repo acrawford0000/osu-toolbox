@@ -1,7 +1,7 @@
 use crate::{Hits, Ruleset};
 
 /// Version of the Rust lazer performance overlay in Score Explorer's database.
-pub const LAZER_OVERLAY: &str = "lazer-2026-rust-ba174151-policy1";
+pub const LAZER_OVERLAY: &str = "lazer-2026-parsecore-1.0.1-ba174151-v2";
 /// Version of the base calculation for stable plays.
 pub const STABLE_ROSU: &str = "rosu-pp 4.0.1 / stable / policy-2";
 /// Version of the base calculation for lazer plays.
@@ -20,6 +20,8 @@ pub struct CalculationInput<'a> {
     pub mods_json: &'a str,
     /// Whether lazer gameplay rules were in effect.
     pub gameplay_lazer: bool,
+    /// Recorded accuracy in percent. Some historical plays use different slider weights.
+    pub accuracy: Option<f64>,
     /// Original score value.
     pub raw_score: u32,
     /// Maximum achieved combo.
@@ -51,6 +53,13 @@ impl CalculationInput<'_> {
             h.n_geki,
             h.n_katu,
             h.misses,
+            self.accuracy.or_else(|| {
+                if self.gameplay_lazer {
+                    None
+                } else {
+                    h.stable_accuracy(self.mode)
+                }
+            }),
             self.extra,
         ))?;
         Ok(format!("{:x}", md5::compute(bytes)))

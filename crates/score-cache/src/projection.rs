@@ -137,6 +137,7 @@ impl Record {
             mods: s.mods,
             mods_json: &s.mods_json,
             gameplay_lazer: s.gameplay_lazer,
+            accuracy: s.accuracy,
             raw_score: s.raw_score,
             combo: s.combo,
             hits: s.hits,

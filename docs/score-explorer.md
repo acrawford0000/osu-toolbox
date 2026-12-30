@@ -6,6 +6,8 @@ Open **Score Explorer** in Toolbox or start the independent executable. Both ren
 
 ## Choose your data
 
+With **Lazer 2026** selected, Toolbox recalculates PP and stars in the background after a calculator update. It needs the exact installed map revision. The **if FC** estimate repairs misses and restores combo while keeping lower judgements. See [how the calculator chooses a ruleset](score-explorer-backend.md#lazer-calculator).
+
 - **Try sample** uses fictional scores. Browser previews use this path.
 - Choose **Import scores → Detect installations** or open **Library & settings**. Review the resolved paths and click **Add** for each installation you want. Use **Add installation** to choose another stable or lazer folder or a separate stable Songs directory. Multiple stable folders and lazer work together. After you add a folder, Toolbox or standalone Score Explorer starts checking it automatically. Neither client needs a separate runtime or [API credentials](shared-api.md).
 - A **library** is the shared searchable index of imported plays. Original game files stay in place. Linked copies of the same stable and lazer play appear once. Removing a folder stops future reads and keeps the imported scores. Use **Open imported scores** to return to saved plays directly. **Close library** lives in **Library & settings** and keeps scores and folders intact. It closes the library for this session. The next launch reopens saved scores, even if you last viewed a sample.
