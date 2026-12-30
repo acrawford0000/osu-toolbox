@@ -154,3 +154,169 @@ test('playback keeps simulated score, PP and rate-adjusted UR across completion 
   expect(resultFrames.flashlight).toBe(255);
   expect(resultFrames.flashlightOff).toBe(0);
 });
+
+test('Taiko label templates resample BPM on a seek without freezing map and player data', async ({
+  page,
+}) => {
+  const out = await build({
+    configFile: false,
+    logLevel: 'error',
+    build: {
+      write: false,
+      lib: { entry: 'modules/replay-viewer/src/skin-labels.ts', name: 'Labels', formats: ['iife'] },
+    },
+  });
+  const bundle = Array.isArray(out) ? out[0] : out;
+  if (!bundle || !('output' in bundle)) throw Error('Missing labels bundle');
+  await page.addScriptTag({ content: bundle.output[0].code });
+  const result = await page.evaluate(async (snapshot) => {
+    const { beatmapLabel, paintText } = Reflect.get(
+      window,
+      'Labels',
+    ) as typeof import('../modules/replay-viewer/src/skin-labels.ts');
+    const s = JSON.parse(snapshot) as import('../modules/replay-viewer/src/brush.ts').Scene;
+    s.map.title = 'A {BPM} title';
+    s.map.mode = s.replay.mode = 1;
+    s.map.timing = [
+      { time: 0, beatLength: 500, velocity: 1 },
+      { time: 1200, beatLength: 400, velocity: 1 },
+    ];
+    const d: import('../modules/replay-viewer/src/skin-layout.ts').Drawable = {
+      name: 'BeatmapAttributeText',
+      anchor: [0, 0],
+      origin: [0.5, 0.5],
+      offset: [0, 0],
+      scale: [1, 1],
+      rotation: 0,
+      settings: {
+        attribute: 5,
+        template: '{Value} / {BPM} / {StarRating} / {RankedStatus} / {Length}',
+      },
+      children: [],
+    };
+    function label(t: number) {
+      s.time = t;
+      return beatmapLabel(s, d, 90000);
+    }
+    const values = [label(1199), label(1200), label(1199)];
+    s.replay.stars = 4.5;
+    s.replay.rankedStatus = 'Ranked';
+    values.push(label(1199));
+    d.settings.attribute = 11;
+    d.settings.template = '{Label} {Value}';
+    values.push(label(1200));
+    s.replay.rate = 1;
+    values.push(label(1200));
+    s.replay.lazer = { mods: [{ acronym: 'WU' }] };
+    values.push(label(1000), label(1150), label(1000));
+    s.map = { ...s.map, title: 'Another map' };
+    d.settings.attribute = 5;
+    values.push(label(0));
+
+    await document.fonts.ready;
+    const canvas = document.createElement('canvas');
+    canvas.width = 680;
+    canvas.height = 180;
+    s.ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+    const ctx = s.ctx;
+    let measured = 0;
+    const measure = ctx.measureText.bind(ctx);
+    ctx.measureText = (text) => {
+      measured++;
+      return measure(text);
+    };
+    function frame(
+      name: string,
+      text: string,
+      scale: number,
+      x: number,
+      width?: number,
+      angle = 0,
+    ) {
+      ctx.save();
+      ctx.resetTransform();
+      ctx.fillStyle = '#172438';
+      ctx.fillRect(0, 0, 680, 180);
+      ctx.translate(x, 90.5);
+      ctx.scale(scale, scale);
+      ctx.rotate(angle);
+      d.name = name;
+      paintText(s, d, text, 30, width);
+      ctx.restore();
+      return ctx.getImageData(0, 0, 680, 180).data;
+    }
+    const first = frame('PlayerName', 'Player one', 0.75, 340.25);
+    const cold = measured;
+    const warm = frame('PlayerName', 'Player one', 0.75, 340.25);
+    const hot = measured - cold;
+    document.fonts.dispatchEvent(new Event('loadingdone'));
+    frame('PlayerName', 'Player one', 0.75, 340.25);
+    const refreshed = measured - cold - hot;
+    const changes: number[] = [];
+    for (const [name, text, size, x, width, rotate] of [
+      ['PlayerName', 'Player one', 0.75, 344.25, undefined, 0],
+      ['PlayerName', 'Player two', 0.75, 340.25, undefined, 0],
+      ['BeatmapAttributeText', values[1]!, 1.125, 339.75, 320, 0],
+      ['TextElement', 'Taiko 取得 Ájf', 1, 340.5, undefined, 0],
+      ['TextElement', 'Inside a rotated group', 1, 340.5, undefined, 0.1],
+    ] as const) {
+      const a = frame(name, text, size, x, width, rotate);
+      const b = frame('reference', text, size, x, width, rotate);
+      let count = 0;
+      for (let i = 0; i < a.length; i++) if (Math.abs(a[i]! - b[i]!) > 2) count++;
+      changes.push(count);
+    }
+    // Narrow slots and long titles should not require repeated measurements.
+    const titles = Array.from({ length: 4 }, () => ({ ...d, name: 'BeatmapAttributeText' }));
+    const renderGrid = () =>
+      titles.forEach((item, i) => paintText(s, item, 'W'.repeat(248) + i, 30, 200));
+    renderGrid();
+    const warmGrid = measured;
+    renderGrid();
+    const remeasured = measured - warmGrid;
+    const { panelTitle } = Reflect.get(
+      window,
+      'Labels',
+    ) as typeof import('../modules/replay-viewer/src/skin-labels.ts');
+    function strip(status: string) {
+      panelTitle(ctx, s, 'A', false, status, 630, 1, 10, 20);
+    }
+    strip('95% HP');
+    const warmStrip = measured;
+    strip('95% HP');
+    const stripReuse = measured === warmStrip;
+    strip('10% HP');
+    const statusChanged = measured > warmStrip;
+    return {
+      values,
+      cold,
+      hot,
+      refreshed,
+      changes,
+      remeasured,
+      stripReuse,
+      statusChanged,
+      repeated: first.every((v, i) => v === warm[i]),
+    };
+  }, JSON.stringify(view));
+  expect(result.values).toEqual([
+    'A {BPM} title / 180 / — / Unknown / 1:00',
+    'A {BPM} title / 225 / — / Unknown / 1:00',
+    'A {BPM} title / 180 / — / Unknown / 1:00',
+    'A {BPM} title / 180 / 4.50 / Ranked / 1:00',
+    'BPM 225',
+    'BPM 150',
+    'BPM 120',
+    'BPM 180',
+    'BPM 120',
+    'Title Another map',
+  ]);
+  expect(result.cold).toBe(1);
+  expect(result.hot).toBe(0);
+  expect(result.refreshed).toBe(1);
+  expect(result.remeasured).toBe(0);
+  expect(result.stripReuse).toBeTruthy();
+  expect(result.statusChanged).toBeTruthy();
+  expect(result.repeated).toBeTruthy();
+  expect(result.changes).toEqual([0, 0, 0, 0, 0]);
+});

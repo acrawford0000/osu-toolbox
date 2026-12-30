@@ -353,3 +353,15 @@ comparisons, run `-Stream -StreamDepth 1` and `-Stream -StreamDepth 2`
 on the same executable. On WebView2 use `--current --unlimited` with
 `--beam=1` or `--beam=2`. Compare the age of committed frames, callback
 gaps and linked skew separately from completed sets per second.
+
+For imported HUDs, keep prepared text in `skin-labels.ts`. The owner is
+the recording and the drawable. Reuse line measurements, but draw glyphs
+at their original position in the skin's order. A template can reference
+`{BPM}` even if its selected attribute is the title. Preserve late status
+and star updates, speed ramps and backward seeks. `playback-hud.spec.ts`
+checks these boundaries, compressed text and split header reuse. With
+eight text elements across four Taiko panels the repeated frame needed
+zero measurements, then four at a BPM change. A separate surface per
+label was slower in a software Canvas trial and was discarded. Native
+custom layout support is narrower. The legacy artwork-only mode fixture
+does not exercise imported player or map text.

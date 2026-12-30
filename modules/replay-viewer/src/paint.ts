@@ -21,8 +21,7 @@ import { animated, skinImage } from './skin.ts';
 import { beginTrackFrame, importedSprite, isArgon } from './standard-art.ts';
 import { avoidsFruit, catchIndex, catchObjects, catchWidth, caught } from './catch.ts';
 import { before, timingAt } from './drum.ts';
-import { modText } from './review.ts';
-import { playbackLabel } from './performance.ts';
+import { panelTitle } from './skin-labels.ts';
 
 function flashlight(s: Scene, shift: number) {
   const { ctx, frames, replay, viewport } = s;
@@ -522,23 +521,7 @@ function panel(
   ctx.font = '600 ' + 13 * unit + 'px system-ui, sans-serif';
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
-  const name = slot + ' · ' + replay.player + ' · ' + playbackLabel(replay);
-  const details = [view.map.version, modText(replay)].filter(Boolean).join(' · ');
-  const available = Math.max(
-    0,
-    width -
-      24 * unit -
-      (status ? Math.min(width * 0.38, ctx.measureText(status).width) + 8 * unit : 0),
-  );
-  const full = compact
-    ? slot + ' · ' + replay.player + ' · ' + view.map.version
-    : name + ' · ' + details;
-  ctx.fillText(
-    ctx.measureText(full).width <= available ? full : name,
-    x + 11 * unit,
-    y + header / 2,
-    available,
-  );
+  panelTitle(ctx, view, slot, compact, status, width, unit, x + 11 * unit, y + header / 2);
   if (status) {
     ctx.textAlign = 'right';
     ctx.fillStyle = light;
