@@ -1,5 +1,7 @@
 # Third-party notices
 
+- Stats Signature implements the public URL and embed behavior of [osu! Stats Signature](https://github.com/solstice23/osu-stats-signature/tree/a8ae3fcadbe5f225c2ebf0d2cd2c43f1e7434292), © 2021 solstice23, [MIT](licenses/osu-stats-signature-MIT.txt). The local samples use original artwork. Upstream templates, fonts and images are excluded.
+
 - The native desktop preview is made with [Slint 1.19.1](https://slint.dev/). The locally modified [FemtoVG renderer](third-party/i-slint-renderer-femtovg/TOOLBOX.md) includes the [upstream licenses](third-party/i-slint-renderer-femtovg/LICENSES/). Its Inter typeface uses the [SIL Open Font License](packages/ui/native/Inter-LICENSE.txt).
 
 - Lyrics to Storyboard Generator bundles [fflate 0.8.2](https://github.com/101arrowz/fflate) under the [MIT license](licenses/fflate-0.8.2-MIT.txt). Native export validates images with [png 0.18.1](licenses/png-0.18.1-MIT.txt).
