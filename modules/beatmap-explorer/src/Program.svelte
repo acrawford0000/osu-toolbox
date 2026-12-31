@@ -29,27 +29,24 @@
     filters = $state(false),
     help = $state(false),
     inspecting = $state(false);
-  let search = $state<HTMLInputElement | null>(null);
+  let workspace = $state<Workspace>();
   const pop = screenHistory({
     active: () => visible,
     read: () => ({
       page: settings
         ? 'settings'
-        : filters
-          ? 'filters'
-          : help
-            ? 'help'
-            : inspecting
-              ? 'inspect'
-              : map?.list
-                ? 'list'
-                : 'map',
-      overlay: !settings && (filters || help || inspecting),
+        : help
+          ? 'help'
+          : inspecting
+            ? 'inspect'
+            : map?.list
+              ? 'list'
+              : 'map',
+      overlay: !settings && (help || inspecting),
       list: map?.list ?? false,
     }),
     restore: (entry) => {
       settings = entry.page === 'settings';
-      filters = entry.page === 'filters';
       help = entry.page === 'help';
       inspecting = entry.page === 'inspect';
       if (map && entry.list !== map.list) {
@@ -73,28 +70,9 @@
     document.getElementById('main')?.focus();
     window.scrollTo(0, 0);
   }
-  function shortcut(event: KeyboardEvent) {
-    if (
-      !visible ||
-      settings ||
-      filters ||
-      inspecting ||
-      help ||
-      event.defaultPrevented ||
-      event.ctrlKey ||
-      event.altKey ||
-      event.metaKey
-    )
-      return;
-    if (event.key === '/' && search && !(event.target instanceof HTMLInputElement)) {
-      event.preventDefault();
-      search.focus();
-      search.select();
-    }
-  }
 </script>
 
-<svelte:window onpopstate={pop} onkeydown={shortcut} onfocus={() => void map?.revalidate()} />
+<svelte:window onpopstate={pop} onfocus={() => void map?.revalidate()} />
 {#snippet rail()}
   <RailGroup label="Library">
     <RailItem
@@ -109,7 +87,11 @@
       All beatmaps
     </RailItem>
     {#if map?.snapshot?.count && (map.collections.length || playback.library?.copies) && !settings}
-      <RailItem icon="Layers" current={!!map.filters.collection} onclick={() => (filters = true)}>
+      <RailItem
+        icon="Layers"
+        current={!!map.filters.collection}
+        onclick={() => workspace?.openCollections()}
+      >
         Collections
       </RailItem>
     {/if}
@@ -218,7 +200,7 @@
               </Button>{/snippet}
           </StateView>
         {:else}
-          <Workspace {map} bind:filters bind:inspecting bind:help bind:search />
+          <Workspace {map} bind:filters bind:inspecting bind:help bind:this={workspace} />
         {/if}
       {:else}
         <StateView

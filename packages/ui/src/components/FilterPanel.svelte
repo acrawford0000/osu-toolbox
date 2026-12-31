@@ -49,6 +49,7 @@
     {size}
     variant={open ? 'secondary' : variant}
     aria-expanded={open}
+    aria-describedby={active ? id + '-status' : undefined}
     aria-controls={open ? id : undefined}
     onclick={() => {
       open = !open;
@@ -57,6 +58,7 @@
   >
     <Icon name="SlidersHorizontal" />{open ? expandedLabel : label}
     {#if active && !open}<Icon name="CircleDot" />{/if}
+    {#if active}<span hidden id={id + '-status'}>Filters applied</span>{/if}
   </Button>
 {/snippet}
 

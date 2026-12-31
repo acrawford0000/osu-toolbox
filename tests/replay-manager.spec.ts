@@ -800,7 +800,7 @@ test('toolbox exposes Toolbox copies in Viewer and rechecks the source on return
   await button(page, 'Open in Replay Viewer').click();
   await expect(page.getByRole('slider', { name: 'Replay position' })).toBeVisible();
   await button(page, 'Search replays').click();
-  await button(page, 'More filters').click();
+  await button(page, 'Filters').click();
   const collection = page.getByLabel('Collection', { exact: true });
   await expect(collection.locator('optgroup[label="Toolbox copies"]')).toHaveCount(1);
   await collection.selectOption(key);

@@ -33,6 +33,8 @@ Use Rust for stable and lazer gameplay across standard, taiko, catch and mania. 
 
 ## Comparison controls
 
+**[Tauri search](../search.md)** Replay search shares PlayedFilters with Score Explorer and Replay Manager. SkinPicker keeps search text and game client together for all slots in a comparison window. Each slot owns its chosen skin. Detached windows have separate search state.
+
 Keep the approved inspector and linked-window layouts. The comparison roster covers ten tracks including grid owners. Floating inputs use the whole app window at Dalton’s request. Verify via the synthetic session and viewer browser specs in both hosts. Check linked pairs, local timeline offsets, the independent Studio settings and the experimental standard overlay. Four-mode discovery requires verified audio alignment and uses Auto for missing recordings. Shared Standard and Catch fields request only the additional installed cursor or catcher assets. Full skins are restored for split views. Preferences migrate in place and Studio playback settings stay separate. Native desktop performance with ten independent recordings remains unverified. Screenshot review precedes any release decision.
 
 ## Dense standard Auto playback

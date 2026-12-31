@@ -5,9 +5,8 @@
     Badge,
     Button,
     ComparisonPanel,
-    ComparisonFields,
+    PlayedFilters,
     FilterPanel,
-    ToggleFilter,
     Icon,
     LabelValue,
     Layout,
@@ -18,6 +17,7 @@
     RailItem,
     screenHistory,
     SearchField,
+    ClientSelect,
     Select,
     Collection,
     Modal,
@@ -37,7 +37,6 @@
     appendBatch,
     matchingCopy,
     listSection,
-    clients,
     defaults,
     orders,
     results,
@@ -721,8 +720,13 @@
   <FilterPanel
     bind:open={more}
     size="sm"
-    variant="secondary"
-    active={!!(filters.client || filters.mode || filters.mod)}
+    variant="outline"
+    active={!!(
+      filters.client ||
+      filters.mode ||
+      filters.mod ||
+      recordingFields.some(([key]) => numericInput.read(filters.query, key))
+    )}
   >
     {#snippet toolbar(toggle)}
       <Layout kind="between">
@@ -740,34 +744,25 @@
         </Layout>
       </Layout>
     {/snippet}
-    {#snippet children()}
+    {#snippet children(close)}
       <Layout kind="filter-grid">
-        <Select
-          label="Client"
-          options={clients}
-          bind:value={() => filters.client, (client) => change({ client })}
-        />
+        <ClientSelect bind:value={() => filters.client, (client) => change({ client })} />
         <Select
           label="Mode"
           options={allModes}
           bind:value={() => filters.mode, (mode) => change({ mode })}
         />
       </Layout>
-      <Note>
-        Search by played difficulty, including mods. Try ar&gt;10 or stars&gt;5. Unknown values are
-        skipped.
-      </Note>
-      <ToggleFilter
-        {...modOptions()}
+
+      <PlayedFilters
+        mods={modOptions()}
         bind:selection={
           () => modSelection(filters.mod, filters.modMatch), (value) => change(modPatch(value))
         }
-      />
-      <ComparisonFields
         fields={recordingFields}
         model={numericInput}
         bind:query={() => filters.query, (query) => change({ query })}
-      />
+      /><Layout kind="actions"><Button variant="outline" onclick={close}>Done</Button></Layout>
     {/snippet}
   </FilterPanel>
   {#if inventory?.partial && inventory.unavailable}

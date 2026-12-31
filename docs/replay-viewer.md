@@ -6,7 +6,7 @@ In **Search replays**, choose **Open score link** to request a replay through th
 
 In the native viewer, choose **Search replays** in the sidebar. Filter by player, mode and game client, then choose a recording to watch. **Open replay** loads a local file. Select **Auto only** to browse installed maps or open a beatmap file. **Skins** and **Change skins** both open installed skins and the folder controls.
 
-Use **Include Auto maps** to mix recordings and installed beatmaps. Select all players and all recording sources to enable it. **More filters** includes collection, score history or exported files, [mod boxes](search.md#mod-filters) and played difficulty. Use the arrow next to **Sort by** to reverse the order. Map stats describe the base difficulty. A rating beside a recording uses its mods when a verified calculation is available.
+Use **Include Auto maps** to mix recordings and installed beatmaps. Select all players and all recording sources to enable it. **Filters** includes collection, score history or exported files, [mod boxes](search.md#mod-filters) and played difficulty. Use the arrow next to **Sort by** to reverse the order. Map stats describe the base difficulty. A rating beside a recording uses its mods when a verified calculation is available.
 
 **Add to copy** saves the difficulty to a new or existing Toolbox copy. Adding the same difficulty again preserves both entries. If another window has changed the copy, reopen the picker to choose the latest version. Native playback currently requires a recording with frames, no mods and normal speed.
 
@@ -22,7 +22,7 @@ If your taiko skin includes two note faces, the faces alternate every beat from 
 
 ## Toolbox copies
 
-Open **Search replays → More filters → Collection** and select a saved version under **Toolbox copies**. Use the list-plus button beside Collection to create an empty copy. Choose **Add to copy** on a recording or Auto result to append the exact revision, including a repeat, or start a copy with that difficulty.
+Open **Search replays → Filters → Collection** and select a saved version under **Toolbox copies**. Use the list-plus button beside Collection to create an empty copy. Choose **Add to copy** on a recording or Auto result to append the exact revision, including a repeat, or start a copy with that difficulty.
 
 The same exact revisions restrict recordings and Auto before paging. Mapset comparisons intersect the copy with the chosen set. Missing and duplicate entries stay in [Collection Manager](collection-manager.md). Returning to the window refreshes available versions. Choose a newer version explicitly to change the filter. A conflicting save requires reloading the choices and confirming the destination again. Game collections and playback stay separate.
 
@@ -44,10 +44,11 @@ The [design review and parser assessment](replay-viewer-design/Plan.md) records 
 - In either viewer, drop one `.osr`, use **Open replay**, choose a local play under **Search replays**, or paste an official osu! score link. Only the online option needs the shared osu! connection. Availability depends on the score and server access.
 - If the matching map is missing, choose its `.osu` or `.osz` using **Locate beatmap**. This reads the exact revision without installing or extracting the set. Missing music leaves visual playback available.
 - Use **Change skins** or open **Skins** to search by name or author. Four **Simplified** options are available here too. The viewer pauses at the current position while browsing. Choose an installed skin, import an `.osk` or choose a skin folder. You can also drop a skin file or folder in the viewer and confirm **Apply skin**. The viewer remembers the last selection per mode locally. A last-mode preference restores the initial label before a new recording loads. The basic viewer keeps the selected custom skin. Linked comparisons can retain additional decoded skins until the plays are removed. Installed selections retain the opaque skin ID and client in the same IndexedDB entry as the preview files. Older caches and loose archives have no known installation. Select an installed copy again to establish its origin. See the [Skin Studio handoff](skin-studio/README.md).
+- In a linked skin picker, search by name or author and choose a game client. Reopen another slot in the same window to reuse both filters. Escape cancels a choice.
 
 ## Filter recordings in Toolbox
 
-Open **Search replays → More filters**. The panel opens below the search controls. Edit Stars, AR, OD, CS or HP there or combine them with words, for example `glass ar>10 stars>=5`. The same [played difficulty rules](search.md#search-played-difficulty-in-toolbox) apply when comparing recordings and choosing one in Skin Studio. Auto maps drop out while a played comparison or mod selection is active. Clear these filters to restore the previous Auto choice. A replay with no verified star rating remains searchable by name.
+Open **Search replays → Filters**. The panel opens below the search controls. Edit Stars, AR, OD, CS or HP there or combine them with words, for example `glass ar>10 stars>=5`. The same [played difficulty rules](search.md#search-played-difficulty-in-toolbox) apply when comparing recordings and choosing one in Skin Studio. Auto maps drop out while a played comparison or mod selection is active. Clear these filters to restore the previous Auto choice. A replay with no verified star rating remains searchable by name.
 
 ## Previewing installed beatmaps
 
@@ -287,7 +288,7 @@ In Toolbox, right-click an installed skin, use its overflow action, or press Shi
 
 ### Choosing Auto and comparison sources
 
-Use **Include Auto maps** or **Auto only** in the shared picker. Comparison search suggests the current title. Adjust the text, mode and **Placement** before choosing an Auto result. Clear any player or recording-only source filter to make generated plays available. **More filters** exposes the difficulty scope. For a main split, **Auto for B** and **Restore B** switch inputs in place. Generated attempts stay out of score history.
+Use **Include Auto maps** or **Auto only** in the shared picker. Comparison search suggests the current title. Adjust the text, mode and **Placement** before choosing an Auto result. Clear any player or recording-only source filter to make generated plays available. **Filters** exposes the difficulty scope. For a main split, **Auto for B** and **Restore B** switch inputs in place. Generated attempts stay out of score history.
 
 Use **Linked windows → New window replay → B** for an independent skin or speed on the same clock. New windows start muted. The main track follows A and the mixer can enable hitsounds on any window. **Swap A/B** reverses the offset. A positive offset of 250 ms means B shows 1,250 ms when A shows 1,000 ms.
 

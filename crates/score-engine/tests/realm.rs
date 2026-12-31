@@ -287,6 +287,7 @@ fn collection_only_refresh_keeps_last_fully_verified_lazer_membership() -> Resul
     let lists = profile.collections()?;
     assert_eq!(lists.len(), 2);
     assert_ne!(lists[0].id, lists[1].id);
+    assert_eq!(serde_json::to_value(&lists[0])?["client"], "lazer");
     assert_eq!(lists[0].count, 10_001);
     assert_eq!(lists[1].count, 0);
     let members = profile.collection_members(&lists[0].id, &lists[0].revision)?;

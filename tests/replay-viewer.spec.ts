@@ -142,8 +142,22 @@ async function open(
                 return Reflect.get(window, 'copyFixture')?.(Reflect.get(args, 'request')) ?? [];
               case 'music_collections':
                 return [
-                  { id: 'list-a', revision: 'v1', name: 'Favourites', source: 'stable', count: 25 },
-                  { id: 'list-b', revision: 'v1', name: 'Favourites', source: 'lazer', count: 1 },
+                  {
+                    id: 'list-a',
+                    revision: 'v1',
+                    name: 'Favourites',
+                    client: 'stable',
+                    source: 'stable',
+                    count: 25,
+                  },
+                  {
+                    id: 'list-b',
+                    revision: 'v1',
+                    name: 'Favourites',
+                    client: 'lazer',
+                    source: 'lazer',
+                    count: 1,
+                  },
                 ];
               case 'music_refresh':
                 return { warnings: 0 };
@@ -864,7 +878,7 @@ test('toolbox · add replay B from search and compare a different difficulty on 
   await expect(match).toContainText('Highest combo 512×');
   await expect(match.getByRole('button', { name: /Use as B · Beyond/ })).toBeVisible();
   await snapshot(page, 'choose');
-  await button(page, 'More filters').click();
+  await button(page, 'Filters').click();
   const difficulty = page.getByLabel('Difficulty', { exact: true });
   await expect(difficulty).toHaveValue('song');
   await page.getByLabel('Game client').selectOption('lazer');
@@ -1036,7 +1050,7 @@ test('toolbox · browse all difficulties, watch Auto, return to an exact page an
   await expect(page.getByLabel('Sort by', { exact: true })).toHaveCount(0);
   const search = page.getByRole('searchbox', { name: 'Search beatmaps' });
   await search.fill('Orbits');
-  await button(page, 'More filters').click();
+  await button(page, 'Filters').click();
   await page.getByLabel('Game client').selectOption('stable');
   await page.getByLabel('Mode', { exact: true }).selectOption('0');
   await page.getByLabel('Collection', { exact: true }).selectOption('list-a');
@@ -1098,8 +1112,8 @@ test('toolbox · replay filters send played bounds separately and restore Auto a
   const search = page.getByRole('searchbox', { name: 'Search replays' });
   const auto = page.getByLabel('Include Auto maps');
   await auto.check();
-  await button(page, 'More filters').click();
-  const panel = page.getByRole('region', { name: 'More filters' });
+  await button(page, 'Filters').click();
+  const panel = page.getByRole('region', { name: 'Filters' });
   const ar = panel.getByLabel('Approach rate (AR)');
   await search.fill('past ar>10 sr>=5');
   await expect(auto).toBeDisabled();
@@ -1120,14 +1134,14 @@ test('toolbox · replay filters send played bounds separately and restore Auto a
   await ar.fill('>10.3');
   await expect(search).toHaveValue('past sr>=5 ar>10.3');
   await ar.press('Escape');
-  await expect(button(page, 'More filters')).toBeFocused();
+  await expect(button(page, 'Filters')).toBeFocused();
   await expect(search).toHaveValue('past sr>=5 ar>10.3');
   await search.fill('past');
   await expect(auto).toBeEnabled();
   await expect(auto).toBeChecked();
   await expect.poll(async () => (await lastRequest())?.comparisons).toBeUndefined();
   await search.clear();
-  await button(page, 'More filters').click();
+  await button(page, 'Filters').click();
   await button(page, 'DT / NC').click();
   await expect(auto).toBeDisabled();
   await expect.poll(lastRequest).toMatchObject({ mods: { values: ['DT'], strict: false } });
@@ -1156,7 +1170,7 @@ test('toolbox · full-history search filters, pages, and retains the selected so
   await search.fill('past');
   await page.getByLabel('Game client').selectOption('lazer');
   await page.getByLabel('Mode', { exact: true }).selectOption('0');
-  await button(page, 'More filters').click();
+  await button(page, 'Filters').click();
   await page.getByLabel('Recordings', { exact: true }).selectOption('history');
   await expect(page.getByText('Kinu – Past A', { exact: true })).toBeVisible();
   await expect(page.getByText(/Some recordings may be missing/)).toBeVisible();
@@ -1565,7 +1579,7 @@ test('a completed export index resets the page and manual refresh runs once', as
   await button(page, 'Next').click();
   await expect(page.getByText('Kinu – Signed export')).toBeVisible();
   await expect(page.getByText(/Finding exported files/)).toHaveCount(0);
-  await button(page, 'More filters').click();
+  await button(page, 'Filters').click();
   await button(page, 'Refresh').click();
   await expect
     .poll(async () => (await recordedCalls(page)).filter((c) => c === 'forced').length)
@@ -2053,6 +2067,17 @@ test('linked skins search names, authors and clients without committing until se
   await search.press('Escape');
   await expect(target).toContainText('Follow current skin');
   await target.click();
+  await expect(search).toHaveValue('no skin');
+  await search.fill('Cloud');
+  const client = page.getByLabel('Game client', { exact: true });
+  await client.selectOption('lazer');
+  await expect(page.getByRole('button', { name: /Cloud · osu!stable/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Cloud · osu!lazer/ })).toBeVisible();
+  await search.press('Escape');
+  await target.click();
+  await expect(search).toHaveValue('Cloud');
+  await expect(client).toHaveValue('lazer');
+  await client.selectOption('');
   await search.fill('CLOUD editor lazer');
   await expect(page.getByRole('button', { name: /Cloud · osu!stable/ })).toHaveCount(0);
   await search.press('Enter');
@@ -2062,6 +2087,19 @@ test('linked skins search names, authors and clients without committing until se
   await search.fill('artist stable');
   await search.press('ArrowDown');
   await page.keyboard.press('Enter');
+  await expect(target).toContainText('Cloud · osu!stable');
+  await button(page, 'Linked windows').click();
+  await button(page, 'Skin for A').click();
+  const slot = page.getByRole('searchbox', { name: 'Search skins for A' });
+  await expect(slot).toHaveValue('artist stable');
+  await client.selectOption('stable');
+  await slot.press('Escape');
+  await button(page, 'Back to viewer').click();
+  await button(page, 'Linked windows (0)').click();
+  await target.click();
+  await expect(client).toHaveValue('stable');
+  await expect(search).toHaveValue('artist stable');
+  await search.press('Escape');
   await expect(target).toContainText('Cloud · osu!stable');
 });
 
@@ -2307,7 +2345,7 @@ test('toolbox · shared Toolbox copies', async ({ page }) => {
   await open(page);
   await page.goto(viewerUrl);
   await button(page, 'Search replays').click();
-  await button(page, 'More filters').click();
+  await button(page, 'Filters').click();
   await exerciseCopy(page, file);
   await expect.poll(() => recordedCalls(page)).toContain('scope:' + JSON.stringify([key, '1']));
   await page.getByRole('checkbox', { name: 'Auto only' }).click();

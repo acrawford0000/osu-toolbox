@@ -108,6 +108,7 @@
       </Layout>
     {/if}
     <WindowMixer
+      skinSearch={links.session.skinSearch}
       links={controls}
       send={(a) => void run(() => mix(links, a))}
       {collapse}

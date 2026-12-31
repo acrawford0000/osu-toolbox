@@ -1,14 +1,17 @@
 <script lang="ts">
-  import { Layout, Button, MediaControl, Select, SearchPicker, Note, Icon } from '@osu-toolbox/ui';
+  import SkinPicker from './SkinPicker.svelte';
+  import { Layout, Button, MediaControl, Select, Note, Icon } from '@osu-toolbox/ui';
   import type { Snippet } from 'svelte';
   import type { MixerState, MixerAction } from './mixer';
   let {
     links,
+    skinSearch,
     send,
     collapse,
     actions,
   }: {
     links: MixerState;
+    skinSearch: { query: string; source: string };
     send: (action: MixerAction) => void;
     collapse?: () => void;
     actions?: Snippet;
@@ -26,10 +29,10 @@
     />
   {/if}
   <Layout kind="pair">
-    <SearchPicker
+    <SkinPicker
+      search={skinSearch}
       label="New window skin"
       searchLabel="Search skins"
-      placeholder="Skin name, author or client…"
       options={choices}
       bind:value={() => links.destination, (v) => send({ type: 'destination', value: v })}
     />
@@ -75,10 +78,10 @@
           }
         />
       {/if}
-      <SearchPicker
+      <SkinPicker
+        search={skinSearch}
         label={'Window ' + win.id + ' skin'}
         searchLabel="Search skins"
-        placeholder="Skin name, author or client…"
         options={choices}
         disabled={busy}
         bind:value={

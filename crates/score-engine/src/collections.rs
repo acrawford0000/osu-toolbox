@@ -10,6 +10,8 @@ pub struct CollectionInfo {
     pub id: String,
     /// Display name. Original full names remain on disk.
     pub name: String,
+    /// Game client that owns this collection, independent of the display label.
+    pub client: crate::Client,
     /// Client, installation position and collection position, without local paths.
     pub source: String,
     /// Number of distinct difficulty revisions, including missing files.
@@ -212,12 +214,18 @@ impl Profile {
             )
             .map_err(sql)?;
         for (i, src) in sources::list(&db)?.iter().enumerate() {
+            let client = match src.kind.as_str() {
+                "stable" => crate::Client::Stable,
+                "lazer" => crate::Client::Lazer,
+                _ => return Err("Unknown collection client".to_string().into()),
+            };
             let scope = src.id();
             let rows = stmt
                 .query_map([scope], |r| {
                     let ordinal: u32 = r.get(4)?;
                     let name: String = r.get(1)?;
                     Ok(CollectionInfo {
+                        client,
                         id: r.get(0)?,
                         name: if name.trim().is_empty() {
                             "Untitled".into()

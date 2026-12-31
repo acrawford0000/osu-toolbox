@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SkinPicker from './SkinPicker.svelte';
   import { stored, save } from './player.svelte';
   import { displayPacer, watchMonitor } from './window-pacing';
   import GridPreview from './GridPreview.svelte';
@@ -25,7 +26,6 @@
     PreviewFrame,
     Note,
     Select,
-    SearchPicker,
     Checkbox,
     Badge,
     Button,
@@ -63,6 +63,7 @@
   } = $props();
   let selected = $state('hud');
   let together = $state(true);
+  let skinSearch = $state({ query: '', source: '' });
   let choices = $state.raw<Extract<Payload, { type: 'choices' }>['choices']>([]);
   let roster = $state.raw<Extract<Payload, { type: 'roster' }>>();
   let selection = $state.raw<Extract<Payload, { type: 'selection' }>>();
@@ -471,10 +472,10 @@
 {/snippet}
 
 {#snippet skinPicker(label: string, source: string, secondary = false)}
-  <SearchPicker
+  <SkinPicker
+    search={skinSearch}
     {label}
     searchLabel="Search skins"
-    placeholder="Skin name, author or client…"
     compact
     options={choices}
     disabled={selection?.busy}
@@ -489,7 +490,7 @@
     send={(command) => channel.postMessage({ session, type: 'control', command })}
   />
 {:else if grid.clock && !problem}
-  <GridPreview {grid} {choices} send={gridAction} />
+  <GridPreview {skinSearch} {grid} {choices} send={gridAction} />
 {:else if map && tick}
   <PreviewWindow
     title={tracks?.own

@@ -42,7 +42,6 @@
       if (!report) return;
       result = report;
       error = report.errors.join(' ');
-      playback.invalidate();
       window.dispatchEvent(new Event('toolbox-scores-updated'));
     } catch (reason) {
       error =

@@ -343,6 +343,7 @@ fn offline_and_malformed_collection_sources_do_not_block_available_music() -> Te
     .to_file(active.join("collection.db"))?;
     assert_eq!(host.refresh_collections()?.warnings, 1);
     let saved = peer.collections()?.remove(0);
+    assert_eq!(serde_json::to_value(&saved)?["client"], "stable");
     fs::write(active.join("collection.db"), b"truncated")?;
     fs::rename(root.join("disconnected"), &away)?;
     assert_eq!(peer.refresh_music()?.warnings, 1);

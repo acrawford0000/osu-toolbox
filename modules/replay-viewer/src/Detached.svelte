@@ -1,4 +1,5 @@
 <script lang="ts">
+  let skinSearch = $state({ query: '', source: '' });
   import {
     Button,
     Layout,
@@ -32,7 +33,7 @@
     </Button>
   </Layout>
   {#if 'mix' in panel}
-    <WindowMixer links={panel.mix} send={(action) => send({ type: 'mix', action })} />
+    <WindowMixer {skinSearch} links={panel.mix} send={(action) => send({ type: 'mix', action })} />
     {#if panel.error}<Note live>{panel.error}</Note>{/if}
   {:else if 'transport' in panel && rail}
     {@const t = panel.transport}

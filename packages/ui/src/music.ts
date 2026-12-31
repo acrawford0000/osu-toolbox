@@ -3,6 +3,7 @@ export type CollectionInfo = {
   id: string;
   name: string;
   source: string;
+  client: 'stable' | 'lazer';
   count: number;
   revision: string;
 };

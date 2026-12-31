@@ -54,6 +54,7 @@ Import through `@osu-toolbox/ui`. Open `pnpm showcase` for live examples. The co
 | [Brand](../packages/ui/src/components/Brand.svelte) | [Public inventory](../DESIGN_SYSTEM.md#public-inventory) | [App.svelte](../apps/showcase/src/App.svelte) |
 | [Button](../packages/ui/src/components/ui/button/button.svelte) | [Public inventory](../DESIGN_SYSTEM.md#public-inventory) | [App.svelte](../apps/showcase/src/App.svelte) |
 | [Checkbox](../packages/ui/src/components/Checkbox.svelte) | [Choosing a search control](../DESIGN_SYSTEM.md#choosing-a-search-control) | [History.svelte](../apps/showcase/src/History.svelte) |
+| [ClientSelect](../packages/ui/src/components/ClientSelect.svelte) | [Choosing a search control](../DESIGN_SYSTEM.md#choosing-a-search-control) | [Controls.svelte](../apps/showcase/src/Controls.svelte) |
 | [Collection](../packages/ui/src/components/Collection.svelte) | [Collection workspaces](../DESIGN_SYSTEM.md#collection-workspaces) | [Workspace.svelte](../apps/showcase/src/Workspace.svelte) |
 | [CollectionPicker](../packages/ui/src/components/CollectionPicker.svelte) | [Choosing a search control](../DESIGN_SYSTEM.md#choosing-a-search-control) | [Controls.svelte](../apps/showcase/src/Controls.svelte) |
 | [ComparisonFields](../packages/ui/src/components/ComparisonFields.svelte) | [Choosing a search control](../DESIGN_SYSTEM.md#choosing-a-search-control) | [Controls.svelte](../apps/showcase/src/Controls.svelte) |
@@ -87,6 +88,7 @@ Import through `@osu-toolbox/ui`. Open `pnpm showcase` for live examples. The co
 | [PageHeader](../packages/ui/src/components/PageHeader.svelte) | [Public inventory](../DESIGN_SYSTEM.md#public-inventory) | [App.svelte](../apps/showcase/src/App.svelte) |
 | [Pager](../packages/ui/src/components/Pager.svelte) | [Choosing a search control](../DESIGN_SYSTEM.md#choosing-a-search-control) | [Workspace.svelte](../apps/showcase/src/Workspace.svelte) |
 | [Panel](../packages/ui/src/components/Panel.svelte) | [Public inventory](../DESIGN_SYSTEM.md#public-inventory) | [App.svelte](../apps/showcase/src/App.svelte) |
+| [PlayedFilters](../packages/ui/src/components/PlayedFilters.svelte) | [Choosing a search control](../DESIGN_SYSTEM.md#choosing-a-search-control) | [Controls.svelte](../apps/showcase/src/Controls.svelte) |
 | [PointAtlas](../packages/ui/src/components/PointAtlas.svelte) | [Playback and details](../DESIGN_SYSTEM.md#playback-and-details) | [History.svelte](../apps/showcase/src/History.svelte) |
 | [PreviewFrame](../packages/ui/src/components/PreviewFrame.svelte) | [Asset editing](../DESIGN_SYSTEM.md#asset-editing) | [History.svelte](../apps/showcase/src/History.svelte) |
 | [PreviewGrid](../packages/ui/src/components/PreviewGrid.svelte) | [Replay and media controls](../DESIGN_SYSTEM.md#replay-and-media-controls) | [App.svelte](../apps/showcase/src/App.svelte) |

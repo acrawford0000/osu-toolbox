@@ -135,6 +135,10 @@ test('toolbox · search comparisons and difficulty fields stay in sync', async (
   await start(page);
   await button(page, 'Try sample').click();
   const search = page.getByRole('searchbox', { name: 'Search scores' });
+  await search.fill('ar>10');
+  await expect(button(page, 'Filters')).toHaveAccessibleDescription('Filters applied');
+  await search.fill('glow');
+  await expect(button(page, 'Filters')).toHaveAccessibleDescription('');
   await search.fill('glow stars>5 od=9 ar=10');
   await expect(page.getByRole('article')).toHaveCount(1);
   await expect(page.getByRole('article')).toContainText('Afterglow');
@@ -313,7 +317,7 @@ test('toolbox · source aliases, filters, saved search and CSV', async ({ page }
   await expect(page.getByRole('searchbox')).toBeFocused();
   await page.getByRole('searchbox').fill('hoshi NAMI');
   await expect(page.getByRole('article')).toHaveCount(2);
-  await page.getByLabel('Source', { exact: true }).selectOption('lazer');
+  await page.getByLabel('Game client', { exact: true }).selectOption('lazer');
   await expect(page.getByRole('article')).toHaveCount(1);
   await expect(page.getByRole('article')).toContainText('stable + lazer');
   await page.getByLabel('Player', { exact: true }).selectOption('name:rin');
@@ -801,7 +805,7 @@ test('toolbox · score collections combine with source, paging, exclusions and s
   await expect(cards.nth(0)).toContainText('Afterglow');
   await expect(cards.nth(1)).toContainText('Sea of Glass');
   await expect(page.getByText(/1–2 of 2/)).toBeVisible();
-  await page.getByLabel('Source', { exact: true }).selectOption('stable');
+  await page.getByLabel('Game client', { exact: true }).selectOption('stable');
   await expect(cards).toHaveCount(1);
   await expect(cards.first()).toContainText('Afterglow');
   await button(page, 'Saved searches').click();
@@ -840,8 +844,10 @@ async function importedScores(page: Page) {
     }));
     let revision = 'v1';
     let refreshes = 0;
-    let added = false;
     let indexed = false;
+    window.addEventListener('toolbox-scores-updated', () => {
+      indexed = true;
+    });
     Object.assign(window, {
       isTauri: true,
       __TAURI_INTERNALS__: {
@@ -880,12 +886,6 @@ async function importedScores(page: Page) {
             case 'score_scan':
               revision = 'v2';
               return { completed: 1, errors: [], cancelled: false, newScores: 0 };
-            case 'score_add_source':
-              added = true;
-              return true;
-            case 'music_refresh':
-              indexed = added;
-              return { warnings: 0 };
             case 'music_songs':
               return { total: 0, tracks: [] };
             case 'music_refresh_collections':
@@ -899,10 +899,33 @@ async function importedScores(page: Page) {
               return Reflect.get(window, 'copyFixture')?.(Reflect.get(args!, 'request')) ?? [];
             case 'music_collections':
               return [
-                { id: 'a', name: 'Practice', source: 'osu!stable', revision, count: 1 },
-                { id: 'b', name: 'Practice', source: 'osu!lazer', revision, count: 1 },
+                {
+                  id: 'a',
+                  name: 'Practice',
+                  client: 'stable',
+                  source: 'osu!stable',
+                  revision,
+                  count: 1,
+                },
+                {
+                  id: 'b',
+                  name: 'Practice',
+                  client: 'lazer',
+                  source: 'osu!lazer',
+                  revision,
+                  count: 1,
+                },
                 ...(indexed
-                  ? [{ id: 'c', name: 'New maps', source: 'osu!stable', revision, count: 1 }]
+                  ? [
+                      {
+                        id: 'c',
+                        name: 'New maps',
+                        client: 'stable',
+                        source: 'osu!stable',
+                        revision,
+                        count: 1,
+                      },
+                    ]
                   : []),
               ];
             case 'music_members': {
@@ -989,19 +1012,21 @@ test('score collections use packed revisions once, reject stale saved filters an
   expect(await page.evaluate(() => sessionStorage.getItem('memberReads'))).toBe('4');
 
   await button(page, 'Browse music').click();
-  await button(page, 'Add installation').click();
-  await button(page, 'Choose folder').click();
-  await expect(page.getByRole('dialog').getByText('Music library refreshed.')).toBeVisible();
+  const browser = page.getByRole('dialog', { name: 'Music library' });
+  await page.evaluate(() => window.dispatchEvent(new Event('toolbox-scores-updated')));
+  await expect(browser.getByRole('option', { name: /New maps/ })).toHaveCount(1);
   await page.keyboard.press('Escape');
   await button(page, 'Filters').click();
   await expect(collection).toHaveValue('a');
   await expect(collection.getByRole('option', { name: /New maps/ })).toHaveCount(1);
-  expect(await page.evaluate(() => sessionStorage.getItem('memberReads'))).toBe('4');
+  // A published score snapshot reloads the active membership once. Opening Filters reuses it.
+  await expect(cards.first()).toContainText('Song 1');
+  expect(await page.evaluate(() => sessionStorage.getItem('memberReads'))).toBe('5');
   await collection.selectOption('c');
   await button(page, 'Done').click();
   await expect(cards).toHaveCount(1);
   await expect(cards.first()).toContainText('Song 3');
-  expect(await page.evaluate(() => sessionStorage.getItem('memberReads'))).toBe('5');
+  expect(await page.evaluate(() => sessionStorage.getItem('memberReads'))).toBe('6');
 });
 
 test('score collections leave the music queue intact and Play details pauses the current song', async ({
@@ -1145,10 +1170,12 @@ test('toolbox · installation detection is opt-in, displays native paths and onl
   selecting = true;
   await button(page, 'Browse music').click();
   const browser = page.getByRole('dialog', { name: 'Music library' });
-  await browser.getByRole('button', { name: 'Add installation' }).click();
-  await browser.getByRole('button', { name: 'Choose folder' }).click();
-  await expect(browser).toContainText('Installation saved. Music could not be indexed.');
+  await expect(browser.getByRole('button', { name: 'Add installation' })).toHaveCount(0);
+  await expect(
+    browser.getByRole('link', { name: 'Game installations in Global Settings' }),
+  ).toBeVisible();
   await page.keyboard.press('Escape');
+  await button(page, 'Add installation').click();
   await expect(page.getByText(music.path, { exact: true })).toHaveCount(2);
   await expect(page.getByText('Already added')).toHaveCount(2);
   await narrow(page, 320);

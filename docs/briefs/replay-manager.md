@@ -10,6 +10,8 @@ Find, organize and favorite local recordings across approved installations, iden
 
 ## Decisions
 
+**[Tauri search](../search.md)** Use PlayedFilters for recorded difficulty and mod matching. Preserve per-copy installation and source constraints. Check the same query in both the table and cards.
+
 - **Approved** Dalton chose [B expandable table](../replay-manager-design/B.png) by default with a top switch to [C cover grid](../replay-manager-design/C-grid.png) replacing A. Each host remembers its own preference. The full-width grid uses Score Explorer media cards. Enter opens details and Escape restores the selected card.
 - **Reuse** [Storage](../shared-score-storage.md), [Viewer](../replay-viewer.md), [shared UI](../../DESIGN_SYSTEM.md) and the [Collection Manager host pattern](../collection-manager.md). Use bounded native inventory before search suppression, revalidate the exact copy and verify full bytes before grouping.
 - **Research** [Unplayable imports](https://github.com/ppy/osu/issues/20932) informed playback validation. [Duplicate review](https://docs.digikam.org/en/left_sidebar/similarity_view.html) informed separate location choices. Favorites are local and reversible. [Hidden selections](https://github.com/immich-app/immich/pull/16880) informed clearing checks after successful adds.

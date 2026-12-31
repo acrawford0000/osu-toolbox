@@ -11,7 +11,7 @@ With **Lazer 2026** selected, Toolbox recalculates PP and stars in the backgroun
 - **Try sample** uses fictional scores. Browser previews use this path.
 - Choose **Import scores → Detect installations** or open **Library & settings**. Review the resolved paths and click **Add** for each installation you want. Use **Add installation** to choose another stable or lazer folder or a separate stable Songs directory. Multiple stable folders and lazer work together. After you add a folder, Toolbox or standalone Score Explorer starts checking it automatically. Neither client needs a separate runtime or [API credentials](shared-api.md).
 - A **library** is the shared searchable index of imported plays. Original game files stay in place. Linked copies of the same stable and lazer play appear once. Removing a folder stops future reads and keeps the imported scores. Use **Open imported scores** to return to saved plays directly. **Close library** lives in **Library & settings** and keeps scores and folders intact. It closes the library for this session. The next launch reopens saved scores, even if you last viewed a sample.
-- [Shared score history](shared-score-storage.md) works in either installation order. On upgrade, choose the existing history to copy. Both apps can stay open during a scan. The music player can refresh from approved folders before any score import.
+- [Shared score history](shared-score-storage.md) works in either installation order. On upgrade, choose the existing history to copy. Both apps can stay open during a scan. The music player uses the shared index. [Beatmap Explorer](beatmap-explorer.md) can populate it before any score import.
 
 ## Update saved scores
 

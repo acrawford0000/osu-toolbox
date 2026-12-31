@@ -9,7 +9,7 @@ Open work only. Start with the [app index](docs/README.md) and the current app b
 ### Automatic library updates
 
 - [ ] Verify and close gaps in background updates on every Tauri Toolbox launch, including opening Home without entering Score Explorer. Check approved stable and lazer installations asynchronously, skip unchanged data and publish changed scores, maps, songs and collections. Test changes to maps or collections with identical scores, missing roots, interrupted imports, recovery and concurrent windows. Compare with a forced scan using disposable profiles. Start from the [existing incremental path](docs/score-explorer.md#update-saved-scores).
-- [ ] Make [Music library](docs/music.md) follow the published database revision, including changes made while it is open or by another host. Do not require any music refresh button. Verify the first index without scores, current queue, offline data and replacement failures. Remove redundant manual music refresh actions and any instructions that rely on them.
+- [ ] Verify [Music library](docs/music.md) indexing without imported scores, publication by other windows, unchanged scores with changed songs, offline data and failed replacements. The active Toolbox window already listens for score updates.
 
 ### Tauri search and session state
 
@@ -17,10 +17,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 - [ ] Extend the [played comparison syntax](docs/search.md#search-played-difficulty-in-toolbox) to Beatmap Explorer, Auto maps and other eligible map pickers using clearly labeled base difficulty. Keep the list, map, counts and paging in sync.
 - [ ] Evaluate a [Fun mods shortcut](docs/search.md#mod-filters) for lazer alongside the individual boxes under **More mods**. Decide how subsets behave in strict mode.
-- [ ] Add **All clients**, **osu!stable** and **osu!lazer** to the Music collection picker. Filter the collection choices, keep the song query and distinguish identically named collections by installation. Use the chosen collection for results, Play all and Shuffle. Test a collection named Practice in both clients.
-- [ ] Put search first in [Music library](docs/music.md). Remove the entire row with the saved-folder count, Refresh library and Add installation. Link empty and offline states to **Global Settings → Game installations** for folder management. Index songs and collections automatically even without importing scores. Update the music guide and playback tests for Toolbox, including opening the player from Score Explorer and Home.
-- [ ] Make every installed-skin picker filterable by client. Retain the query and client across linked slots in one comparison. Search for `taiko` once, choose four different skins, cancel a change and reopen. Keep each slot’s selection independent.
-- [ ] Unify equivalent controls, terminology, active filters, clear/reset actions, keyboard focus and return navigation. Verify comparable views across Toolbox routes using shared fixtures. Preserve workflow-specific controls and document exceptions.
+- [ ] Check return navigation, reset and focus across routes with shared fixtures, including detached skin pickers when the primary replay changes. See [search behavior](docs/search.md).
 
 ### Global Settings
 

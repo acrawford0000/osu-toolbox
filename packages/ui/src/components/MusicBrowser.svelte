@@ -1,21 +1,22 @@
 <script lang="ts" module>
   // Remember the last view across shell changes, separately from the playing queue.
-  const filter = $state({ search: '', collection: '', page: 0 });
+  const filter = $state({ search: '', collection: '', client: '', page: 0 });
   const pageSize = 12;
-  // Closing the dialog does not cancel a native music refresh.
-  let updating = $state(false);
 </script>
 
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import type { CollectionInfo, MusicFolders, MusicLibrary, SongPage } from '../music';
+  import {
+    type CollectionInfo,
+    type MusicFolders,
+    type MusicLibrary,
+    type SongPage,
+  } from '../music';
   import { Button } from './ui/button';
-  import Checkbox from './Checkbox.svelte';
   import LibrarySearch from './LibrarySearch.svelte';
   import Icon from './Icon.svelte';
   import Note from './Note.svelte';
   import Pager from './Pager.svelte';
-  import Select from './Select.svelte';
   import StateView from './StateView.svelte';
   import { playback } from './playback.svelte';
 
@@ -26,14 +27,11 @@
   let loading = $state(true);
   let folders = $state.raw<MusicFolders>();
   let readingFolders = $state(false);
-  let busy = $derived(updating || playback.scanning);
+  let busy = $derived(playback.scanning);
   let filtered = $derived(!!(filter.search.trim() || filter.collection));
   let folderRequest = 0;
   let message = $state('');
   let failure = $state('');
-  let setup = $state(false);
-  let kind = $state('stable');
-  let custom = $state(false);
   let search = $state<HTMLInputElement | null>(null);
   let sequence = 0;
   let debounce: ReturnType<typeof setTimeout> | undefined;
@@ -80,7 +78,10 @@
         const next = await library.collections();
         if (token !== sequence) return;
         collections = next;
-        if (filter.collection && !selected) {
+        if (
+          filter.collection &&
+          (!selected || (filter.client && selected.client !== filter.client))
+        ) {
           filter.collection = '';
           filter.page = 0;
           message = 'This collection is no longer available. Showing all songs.';
@@ -121,42 +122,8 @@
     else void load();
   }
 
-  async function refresh(add: boolean) {
-    if (busy) return;
-    updating = true;
-    failure = message = '';
-    let saved = false;
-    try {
-      if (add) {
-        saved = await library.add(
-          kind === 'lazer' ? 'lazer' : 'stable',
-          kind === 'stable' && custom,
-        );
-        if (!saved) return;
-      }
-      const { warnings } = await library.refresh();
-      message = warnings
-        ? 'Some files could not be read. Check your game folders and refresh again.'
-        : 'Music library refreshed.';
-      setup = false;
-      playback.invalidate();
-    } catch {
-      if (saved) {
-        // The installation is shared even if indexing its music failed.
-        setup = false;
-        message = 'Installation saved. Music could not be indexed. Try Refresh library.';
-        playback.invalidate();
-      } else {
-        failure =
-          'Couldn’t update the library. Check that the game folder is available and try again.';
-      }
-    } finally {
-      updating = false;
-    }
-  }
-
   async function play(shuffle: boolean, row?: number) {
-    if (!results?.total || loading || updating) return;
+    if (!results?.total || loading) return;
     const { search, collection, page } = filter;
     const title = selected?.name || 'All songs';
     const label = search.trim() ? title + ' · ' + search.trim() : title;
@@ -182,81 +149,25 @@
 </script>
 
 <div class="grid min-w-0 grid-cols-1 gap-4 p-3 sm:p-5">
-  {#if library.demo}
-    <Note>Sample songs and collections. Open the desktop app to browse your own music.</Note>
-  {:else}
-    <div class="flex flex-wrap items-center gap-2">
-      {#if folders?.total}
-        <span class="mr-auto text-sm text-muted-foreground">
-          {folders.total.toLocaleString()} saved {folders.total === 1 ? 'folder' : 'folders'}
-          {#if folders.available < folders.total}
-            · {folders.total - folders.available} unavailable
-          {/if}
-        </span>
-      {/if}
-      <Button
-        variant={folders?.available && results?.total === 0 && !filtered
-          ? 'default'
-          : folders?.total
-            ? 'outline'
-            : 'ghost'}
-        size="sm"
-        disabled={busy}
-        onclick={() => refresh(false)}
-      >
-        <Icon name="RefreshCw" />Refresh library
-      </Button>
-      <Button
-        variant={folders?.total ? 'ghost' : 'outline'}
-        size="sm"
-        aria-expanded={setup}
-        disabled={busy}
-        onclick={() => (setup = !setup)}
-      >
-        <Icon name="FolderOpen" />Add installation
-      </Button>
-    </div>
-    {#if setup}
-      <div class="grid min-w-0 grid-cols-1 gap-3 rounded-lg border bg-card p-3">
-        <Select
-          label="Game"
-          options={[
-            { value: 'stable', label: 'osu!stable' },
-            { value: 'lazer', label: 'osu!lazer' },
-          ]}
-          bind:value={kind}
-          disabled={busy}
-        />
-        <Note>
-          {kind === 'stable'
-            ? 'Select your osu!stable installation folder.'
-            : 'Select the osu!lazer folder containing client.realm.'}
-          You can listen without importing scores.
-        </Note>
-        {#if kind === 'stable'}
-          <Checkbox label="Use a separate Songs folder" bind:checked={custom} disabled={busy} />
-        {/if}
-        <Button disabled={busy} onclick={() => refresh(true)}>Choose folder</Button>
-      </div>
-    {/if}
-  {/if}
   {#if busy && (filtered || results?.total)}
-    <Note live>
-      {updating ? 'Updating music library…' : 'Score Explorer is scanning your game folders…'}
-    </Note>
+    <Note live>Scanning game folders…</Note>
   {:else if message && !busy}
     <Note live>{message}</Note>
   {/if}
   <LibrarySearch
     label="Search songs"
-    placeholder="Title or artist"
+    quick
+    bind:client={filter.client}
+    placeholder="Search titles or artists…"
     bind:ref={search}
     bind:value={() => filter.search, (value) => update(value, filter.collection, true)}
     collections={collections ?? []}
     all="All songs"
     bind:collection={() => filter.collection, (value) => update(filter.search, value)}
-    disabled={updating}
   />
+  {#if library.demo}
+    <Note>Sample songs and collections. Open the desktop app to browse your own music.</Note>
+  {/if}
   {#if failure && (!busy || results?.total)}
     <div class="flex flex-wrap items-center gap-2">
       <span role="alert" class="text-destructive">{failure}</span>
@@ -268,17 +179,13 @@
   {#if results?.total}
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          disabled={loading || updating || playback.loading}
-          onclick={() => play(false)}
-        >
+        <Button size="sm" disabled={loading || playback.loading} onclick={() => play(false)}>
           <Icon name="Play" />Play all
         </Button>
         <Button
           variant="outline"
           size="sm"
-          disabled={loading || updating || playback.loading || results.total < 2}
+          disabled={loading || playback.loading || results.total < 2}
           onclick={() => play(true)}
         >
           <Icon name="Shuffle" />Shuffle
@@ -304,7 +211,7 @@
             variant="ghost"
             aria-current={current ? 'true' : undefined}
             aria-label={'Play ' + song.title + ' by ' + song.artist}
-            disabled={loading || updating || playback.loading}
+            disabled={loading || playback.loading}
             onclick={() => play(false, i)}
           >
             <Icon name={current && playback.playing ? 'Headphones' : 'Play'} />
@@ -321,7 +228,7 @@
   {:else if busy && !filtered}
     <StateView
       kind="loading"
-      title={updating ? 'Updating music library' : 'Scanning game folders'}
+      title="Scanning game folders"
       description="Songs will appear here when the scan finishes."
     />
   {:else if loading || (readingFolders && !filtered)}
@@ -332,6 +239,7 @@
         <Button
           variant="outline"
           onclick={() => {
+            filter.client = '';
             update('', '');
             search?.focus();
           }}
@@ -344,12 +252,12 @@
     {#if folders.available}
       <StateView
         title="No songs indexed in this app"
-        description="Use Refresh library to load songs from your saved folders. You can also choose Scan scores in Score Explorer."
+        description="Songs appear when Toolbox finishes checking your game installations."
       />
     {:else}
       <StateView
         title="Saved folders unavailable"
-        description="Check that your game folders are accessible, then choose Refresh library."
+        description="Reconnect the drive or check your game installations in Global Settings."
       />
     {/if}
   {:else if results && library.folders && !folders}
@@ -363,5 +271,10 @@
       title="No songs yet"
       description="Add an osu!stable or osu!lazer installation to listen. You don’t need any saved scores."
     />
+  {/if}
+  {#if !library.demo && !busy && !loading && !results?.total && !filtered}
+    <Button variant="outline" href="#api" onclick={done}>
+      Game installations in Global Settings
+    </Button>
   {/if}
 </div>

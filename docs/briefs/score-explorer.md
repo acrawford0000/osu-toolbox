@@ -2,6 +2,8 @@
 
 **Stage** Integration handoff · **Owner** Shared collections
 
+**[Tauri search](../search.md)** Use PlayedFilters with Replay Manager and Replay Viewer. Keep score ranges, date bounds and legacy exclusion handling here. A score publication also updates the shared music browser.
+
 ## Shared Toolbox copies
 
 The approved incremental collection filter uses the [shared picker](../../packages/ui/src/components/CollectionPicker.svelte) and existing version database. Filter by immutable ID and version, preserve all ordered entries when appending and require a deliberate retry on conflict. See the [app guide](../score-explorer.md) and both-host cases in [Playwright](../../tests/score-explorer.spec.ts). Integration should run the native collection_copies and beatmap_atlas tests with the exchange workstream's create-from-hashes API.

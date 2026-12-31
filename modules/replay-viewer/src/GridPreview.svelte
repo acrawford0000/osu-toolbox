@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SkinPicker from './SkinPicker.svelte';
   import {
     PreviewGrid,
     Modal,
@@ -7,7 +8,6 @@
     Icon,
     Checkbox,
     Select,
-    SearchPicker,
     ReplayTransport,
     InputTimeline,
     InputLights,
@@ -37,10 +37,12 @@
   let {
     grid,
     choices,
+    skinSearch,
     send,
   }: {
     grid: GridReceiver;
-    choices: { label: string; value: string; detail?: string }[];
+    choices: import('./linked.svelte').SkinChoice[];
+    skinSearch: { query: string; source: string };
     send: (type: string, value?: number, text?: string) => void;
   } = $props();
   const setup = $derived(grid.setup!);
@@ -493,11 +495,11 @@
                     (v) => (hidden = v ? hidden.filter((id) => id !== t.id) : [...hidden, t.id])
                   }
                 />
-                <SearchPicker
+                <SkinPicker
+                  search={skinSearch}
                   compact
                   label={'Skin for ' + t.id}
                   searchLabel={'Search skins for ' + t.id}
-                  placeholder="Skin, author or client…"
                   options={t.id === 'A' ? choices.filter((c) => c.value !== 'main') : choices}
                   bind:value={() => t.source, (v) => send('gridSkin', i, v)}
                 />

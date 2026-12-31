@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import ClientSelect from './ClientSelect.svelte';
   import { collectionChoices, type CollectionInfo } from '../music';
   import Layout from './Layout.svelte';
   import SearchField from './SearchField.svelte';
@@ -12,10 +13,12 @@
     value = $bindable(''),
     ref = $bindable(null),
     collections,
+    client = $bindable(),
     copies = false,
     collection = $bindable(''),
     all = 'All collections',
     quick = false,
+    compact = false,
     disabled = false,
     controls,
     additional,
@@ -26,9 +29,11 @@
     ref?: HTMLInputElement | null;
     collection?: string;
     collections?: CollectionInfo[];
+    client?: string;
     copies?: boolean;
     all?: string;
     quick?: boolean;
+    compact?: boolean;
     disabled?: boolean;
     controls?: Snippet;
     additional?: Snippet<[collection: Snippet]>;
@@ -43,15 +48,17 @@
           },
         ]
       : []),
-    ...collectionChoices(collections ?? []).map((c) => ({
-      value: c.id,
-      label: c.label + ' · ' + c.count.toLocaleString(),
-    })),
+    ...collectionChoices(collections ?? [])
+      .filter((c) => !client || c.client === client)
+      .map((c) => ({
+        value: c.id,
+        label: c.label + ' · ' + c.count.toLocaleString(),
+      })),
   ]);
 </script>
 
 {#snippet query()}
-  <SearchField {label} {placeholder} {disabled} {quick} bind:ref bind:value />
+  <SearchField {compact} {label} {placeholder} {disabled} {quick} bind:ref bind:value />
 {/snippet}
 {#snippet collectionPicker()}
   {#if copies}<CollectionPicker {options} {disabled} bind:value={collection} />
@@ -66,6 +73,31 @@
       {@render controls?.()}
     </div>
     {@render additional(collectionPicker)}
+  </div>
+{:else if client !== undefined}
+  <div class="@container grid min-w-0">
+    <div
+      class="grid min-w-0 items-end gap-3 @min-[23rem]:grid-cols-[minmax(9rem,0.7fr)_minmax(0,1fr)] @min-[39rem]:grid-cols-[minmax(0,1fr)_10rem_minmax(0,1fr)] @max-[39rem]:[&>:first-child]:col-span-full"
+    >
+      {@render query()}
+      <ClientSelect
+        label="Collection client"
+        {disabled}
+        bind:value={
+          () => client ?? '',
+          (next) => {
+            client = next;
+            if (
+              collection &&
+              next &&
+              !collections?.some((c) => c.id === collection && c.client === next)
+            )
+              collection = '';
+          }
+        }
+      />
+      {@render collectionPicker()}
+    </div>
   </div>
 {:else if collections || collection || controls}
   <Layout kind={controls ? 'atlas-controls' : 'search'}>

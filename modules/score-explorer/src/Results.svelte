@@ -78,25 +78,8 @@
       .slice(offset * 18, offset * 18 + 18),
   );
   let visiblePeriods = $derived(new Set(visiblePoints.map((p) => p.period)));
-  function shortcut(e: KeyboardEvent) {
-    if (
-      e.defaultPrevented ||
-      e.altKey ||
-      e.ctrlKey ||
-      e.metaKey ||
-      e.key !== '/' ||
-      document.querySelector('[role=dialog][data-state=open]')
-    )
-      return;
-    if (['INPUT', 'SELECT', 'TEXTAREA'].includes((e.target as HTMLElement).tagName)) return;
-    if (search) {
-      e.preventDefault();
-      search.focus();
-    }
-  }
 </script>
 
-<svelte:window onkeydown={shortcut} />
 <PageHeader title={titles[view.section]}>
   {#snippet actions()}
     {#if view.section === 'scores'}

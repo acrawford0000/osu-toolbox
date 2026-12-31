@@ -60,6 +60,11 @@
   import { version } from '../package.json';
 
   onMount(startScoreUpdates);
+  onMount(() => {
+    const syncMusic = () => playback.invalidate();
+    window.addEventListener('toolbox-scores-updated', syncMusic);
+    return () => window.removeEventListener('toolbox-scores-updated', syncMusic);
+  });
   playback.configure(music);
   const titles: Record<string, string> = {
     '#tools': 'osu! Toolbox',

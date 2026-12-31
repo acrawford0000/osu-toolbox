@@ -35,6 +35,10 @@ For shared score and replay filters, start with the public `Checkbox` for each m
 
 Compare the nearest existing screen before adding a prop. Keep the control independent of game data. The [search behavior plan](docs/search.md) records intended improvements and test cases separately from current APIs.
 
+Use `ClientSelect` for game clients. Its empty value means All clients. Keep installation and recording-origin selectors separate. In `LibrarySearch`, binding `client` narrows the collection choices. In a `SearchPicker`, pass each option's scope separately from the label, bind the query to the comparison session, and use the filters snippet to change scope. Keep selected IDs per slot. Omitting the query binding gives transient search on each open.
+
+Use `PlayedFilters` to compose mod buttons, optional ranges and played difficulty fields. Keep comparisons, score-only examples, saved exclusions and reset behavior in the calling feature. Use compact `SearchField` with `quick` in dense toolbars. Leave labels visible in dialogs.
+
 Use `FilterPanel` to show more filters directly below the entire toolbar. Render its toggle inside the `toolbar` snippet, then put live controls in `children`. Escape in this group collapses it and returns focus. Keep the query, session state and reset policy in the app. Use `ComparisonFields` with the shared `numericInput` model for fields that edit comparison tokens in a search box. See [search behavior](docs/search.md).
 
 Use `ToggleFilter` for a set of independently selectable boxes with two matching modes. Bind `selection` to the owning search session. Supply `modOptions()` from score-queries for the shared recording and score controls. Keep selected options visible when collapsing the list. Group related limits in `filter-pair` layouts inside `filter-limits` so a minimum and maximum always wrap together.

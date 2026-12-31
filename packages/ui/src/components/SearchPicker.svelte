@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import { Popover } from 'bits-ui';
   import { matchWords } from '../search';
   import { Button } from './ui/button';
@@ -7,6 +7,9 @@
   import Icon from './Icon.svelte';
 
   let {
+    query = $bindable(),
+    scope = '',
+    filters,
     label,
     searchLabel,
     placeholder,
@@ -15,10 +18,13 @@
     compact,
     disabled,
   }: {
+    query?: string;
+    scope?: string;
+    filters?: Snippet<[resetPage: () => void]>;
     label: string;
     searchLabel: string;
     placeholder?: string;
-    options: readonly { label: string; value: string; detail?: string }[];
+    options: readonly { label: string; value: string; detail?: string; scope?: string }[];
     value?: string;
     compact?: boolean;
     disabled?: boolean;
@@ -27,12 +33,17 @@
   const id = $props.id();
   let open = $state(false);
   let input = $state<HTMLInputElement | null>(null);
-  let query = $state('');
+  let local = $state('');
+  const text = $derived(query ?? local);
   let limit = $state(48);
   const current = $derived(options.find((o) => o.value === value));
   const results = $derived.by(() => {
-    const match = matchWords(query);
-    return query.trim() ? options.filter((o) => match(o.label + ' ' + (o.detail ?? ''))) : options;
+    const match = matchWords(text);
+    return !scope && !text.trim()
+      ? options
+      : options.filter(
+          (o) => (!scope || o.scope === scope) && match(o.label + ' ' + (o.detail ?? '')),
+        );
   });
 
   function choose(next: string) {
@@ -51,6 +62,7 @@
 
   function keys(event: KeyboardEvent & { currentTarget: HTMLElement }) {
     if (event.isComposing || event.defaultPrevented) return;
+    if (event.target instanceof Element && event.target.closest('select')) return;
     if (event.target === input && event.key === 'Enter') {
       event.preventDefault();
       if (results[0]) choose(results[0].value);
@@ -74,7 +86,7 @@
     bind:open
     onOpenChange={(visible) => {
       if (visible) {
-        query = '';
+        local = '';
         limit = 48;
       }
     }}
@@ -107,25 +119,30 @@
           if (input) {
             e.preventDefault();
             input.focus();
+            input.select();
           }
         }}
         onkeydown={keys}
         class="search-picker z-50 grid min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-2 overflow-hidden rounded-xl border bg-card p-3 text-card-foreground shadow-xl"
       >
-        <SearchField
-          label={searchLabel}
-          {placeholder}
-          compact
-          bind:ref={input}
-          bind:value={
-            () => query,
-            (v) => {
-              query = v;
-              limit = 48;
+        <div class="grid gap-2">
+          <SearchField
+            label={searchLabel}
+            {placeholder}
+            compact={!filters}
+            bind:ref={input}
+            bind:value={
+              () => text,
+              (v) => {
+                if (query === undefined) local = v;
+                else query = v;
+                limit = 48;
+              }
             }
-          }
-        />
-        {#key query}
+          />
+          {@render filters?.(() => (limit = 48))}
+        </div>
+        {#key [text, scope].join('\0')}
           <div class="grid min-h-0 gap-1 overflow-y-auto overscroll-contain p-1">
             {#each results.slice(0, limit) as option (option.value)}
               <Button

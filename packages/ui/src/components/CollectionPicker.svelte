@@ -12,12 +12,14 @@
     options,
     value = $bindable(''),
     disabled,
+    ref = $bindable(null),
     enabled = true,
     onpick,
   }: {
     options: { value: string; label: string }[];
     value?: string;
     disabled?: boolean;
+    ref?: HTMLSelectElement | null;
     enabled?: boolean;
     onpick?: (key: string, label: string) => void;
   } = $props();
@@ -71,7 +73,7 @@
 {#if api}
   <div class="grid min-w-0 gap-2">
     <Layout kind="field-action">
-      <Select label="Collection" {groups} {disabled} bind:value={() => value, choose} />
+      <Select bind:ref label="Collection" {groups} {disabled} bind:value={() => value, choose} />
       <CopyAction />
     </Layout>
     {#if failed}
@@ -82,5 +84,5 @@
     {/if}
   </div>
 {:else}
-  <Select label="Collection" {options} {disabled} bind:value />
+  <Select bind:ref label="Collection" {options} {disabled} bind:value />
 {/if}

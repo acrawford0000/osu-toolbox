@@ -16,6 +16,8 @@ Verify the transformed target and external fullscreen exit cases in `tests/skin-
 
 Further checks cover external image opening, reverse copies, live detached editing, persistent empty folders and results-screen parity.
 
+**[Tauri search](../search.md)** Keep SkinSearch shared with Replay Viewer. Use ClientSelect for installed skin origins and retain the Studio favorite filter. A skin name is plain text even if it contains a score comparison.
+
 ## Slint migration
 
 User approved the released Toolbox layout for Toolbox and standalone and waived the A/B/C pause. Preserve newer behavior, accessibility and offline use. The skin-studio workstream owns the module. Parent owns the host, verification and sign-off.

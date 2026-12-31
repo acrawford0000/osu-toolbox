@@ -5,6 +5,7 @@
     options,
     value = $bindable(''),
     disabled,
+    ref = $bindable(null),
     compact = false,
     icon,
     groups,
@@ -17,6 +18,7 @@
     }>;
     value?: string;
     disabled?: boolean;
+    ref?: HTMLSelectElement | null;
     compact?: boolean;
     icon?: IconName;
   } = $props();
@@ -34,6 +36,7 @@
       </span>
     {/if}
     <select
+      bind:this={ref}
       {id}
       {disabled}
       bind:value

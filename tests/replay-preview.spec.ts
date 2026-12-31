@@ -17,6 +17,8 @@ function preview(): Payload[] {
       choices: [
         { label: 'Harbor', value: 'main' },
         { label: 'Sunset', value: 'sun' },
+        { label: 'Taiko · osu!stable', value: 'one', scope: 'stable' },
+        { label: 'Taiko · osu!lazer', value: 'two', scope: 'lazer' },
       ],
     },
     { type: 'selection', source: 'main', busy: false },
@@ -126,6 +128,21 @@ test('Toolbox · paired preview uses chart offsets and selected remote inputs', 
   await expect(button('Skin for B')).toContainText('Harbor');
   await button('Skin for E').click();
   const search = page.getByRole('searchbox', { name: 'Search skins' });
+  await search.fill('taiko');
+  const client = page.getByLabel('Game client');
+  await client.selectOption('lazer');
+  await expect(button('Taiko · osu!stable')).toHaveCount(0);
+  await expect(button('Taiko · osu!lazer')).toBeVisible();
+  await search.press('Escape');
+  await expect(button('Skin for E')).toContainText('Sunset');
+  await button('Skin for B').click();
+  await expect(search).toHaveValue('taiko');
+  await expect(client).toHaveValue('lazer');
+  await search.press('Enter');
+  await action('choose two');
+  await button('Skin for E').click();
+  await expect(search).toHaveValue('taiko');
+  await client.selectOption('');
   await search.fill('harbor');
   await search.press('Enter');
   await action('chooseSecond main');

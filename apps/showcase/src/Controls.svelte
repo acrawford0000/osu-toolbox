@@ -6,6 +6,8 @@
     Field,
     LibrarySearch,
     FilterPanel,
+    PlayedFilters,
+    ClientSelect,
     ToggleFilter,
     ComparisonFields,
     CollectionPicker,
@@ -22,6 +24,10 @@
   } from '@osu-toolbox/ui';
 
   import { numericInput, recordingFields, modOptions } from '@osu-toolbox/score-queries';
+  let collectionClient = $state('');
+  let skinQuery = $state('');
+  let skinClient = $state('');
+  let comparison = $state('stars>5');
   let recordingQuery = $state('ar>10');
 
   const buttons = [
@@ -164,10 +170,22 @@
       </Layout>
     {/snippet}
     {#snippet children()}
-      <ToggleFilter {...modOptions()} />
-      <ComparisonFields fields={recordingFields} model={numericInput} bind:query={recordingQuery} />
+      <PlayedFilters
+        mods={modOptions()}
+        fields={recordingFields}
+        model={numericInput}
+        bind:query={recordingQuery}
+      />
     {/snippet}
   </FilterPanel>
+  <Dialog
+    title="Individual controls"
+    trigger="Try individual controls"
+    description="Test mod selection and difficulty comparisons separately."
+  >
+    <ToggleFilter {...modOptions()} />
+    <ComparisonFields fields={recordingFields} model={numericInput} bind:query={comparison} />
+  </Dialog>
 </Panel>
 
 <Panel title="Library search" icon="Search">
@@ -178,14 +196,38 @@
     options={rows.map(([label, detail]) => ({ label, value: label, detail }))}
     bind:value={choice}
   />
+  <SearchPicker
+    label="Skin"
+    searchLabel="Search skins"
+    placeholder="Skin name or author…"
+    scope={skinClient}
+    bind:query={skinQuery}
+    options={[
+      { label: 'Cloud · osu!stable', value: 'one', scope: 'stable' },
+      { label: 'Cloud · osu!lazer', value: 'two', scope: 'lazer' },
+    ]}
+  >
+    {#snippet filters(resetPage)}
+      <ClientSelect
+        bind:value={
+          () => skinClient,
+          (value) => {
+            skinClient = value;
+            resetPage();
+          }
+        }
+      />
+    {/snippet}
+  </SearchPicker>
   <CollectionPicker options={[{ label: 'All collections', value: '' }]} />
   <CopyAction label="Afterglow [Hard]" hash={'a'.repeat(32)} />
   <LibrarySearch
     label="Search beatmaps"
+    bind:client={collectionClient}
     placeholder="Title, artist or difficulty"
     collections={[
-      { id: 'one', name: 'Practice', source: 'stable', revision: 'a', count: 12 },
-      { id: 'two', name: 'Practice', source: 'lazer', revision: 'b', count: 8 },
+      { id: 'one', name: 'Practice', source: 'stable', client: 'stable', revision: 'a', count: 12 },
+      { id: 'two', name: 'Practice', source: 'lazer', client: 'lazer', revision: 'b', count: 8 },
     ]}
   />
   <Note>

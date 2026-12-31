@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Layout, LabelValue, SearchPicker } from '@osu-toolbox/ui';
+  import SkinPicker from './SkinPicker.svelte';
+  import { Layout, LabelValue } from '@osu-toolbox/ui';
   import type { Session, Track } from './session.svelte';
   let {
     session: s,
@@ -13,11 +14,11 @@
 
 <Layout kind="line">
   <LabelValue size="small">{t.id}</LabelValue>
-  <SearchPicker
+  <SkinPicker
+    search={s.skinSearch}
     compact
     label={'Skin for ' + t.id}
     searchLabel={'Search skins for ' + t.id}
-    placeholder="Skin, author or client…"
     options={choices}
     disabled={s.p.skinBusy}
     bind:value={() => t.source, (source) => void s.choose(t, source, grid)}

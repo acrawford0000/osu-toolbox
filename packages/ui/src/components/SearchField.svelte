@@ -36,7 +36,11 @@
       e.target.closest('input,select,textarea,[contenteditable],[role="textbox"]')
     )
       return;
-    const dialog = document.querySelector('[role="dialog"][data-state="open"]');
+    const dialog = Array.from(
+      document.querySelectorAll(
+        '[role="dialog"][data-state="open"],[role="alertdialog"][data-state="open"],[data-popover-content][data-state="open"]',
+      ),
+    ).at(-1);
     if (dialog && !dialog.contains(ref)) return;
     e.preventDefault();
     ref.focus();

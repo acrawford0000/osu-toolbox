@@ -26,11 +26,6 @@ export const orders = [
   { value: 'combo', label: 'Highest combo' },
 ];
 export const modes = ['osu!', 'osu!taiko', 'osu!catch', 'osu!mania'];
-export const clients = [
-  { value: '', label: 'Both clients' },
-  { value: 'stable', label: 'stable' },
-  { value: 'lazer', label: 'lazer' },
-];
 export const allModes = [
   { value: '', label: 'All modes' },
   ...modes.map((label, i) => ({ label, value: String(i) })),

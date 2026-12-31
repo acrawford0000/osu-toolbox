@@ -28,6 +28,7 @@ async function open(page: Page, hashes = saved) {
       }));
       const source = {
         id: 'stable-3',
+        client: 'stable',
         source: 'osu!stable 1 · collection 3',
         revision: 'r1',
         name: 'Night drive',

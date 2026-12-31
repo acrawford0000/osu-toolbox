@@ -5,7 +5,7 @@
     Checkbox,
     ComparisonPanel,
     Dialog,
-    Field,
+    SearchField,
     Icon,
     LabelValue,
     Layout,
@@ -82,11 +82,10 @@
 
 {#snippet toolbar()}
   <Layout kind="atlas-controls">
-    <Field
-      type="search"
+    <SearchField
+      quick
       compact
       label="Search score map"
-      shortcut="/"
       placeholder="Search songs, artists, difficulties, mappers, tags…"
       bind:ref={search}
       bind:value={() => filters.search, (search) => map.patch({ search }, true)}

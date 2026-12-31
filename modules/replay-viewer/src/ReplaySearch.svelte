@@ -4,8 +4,7 @@
     BeatmapStats,
     type BeatmapDetails,
     Button,
-    ComparisonFields,
-    ToggleFilter,
+    PlayedFilters,
     FilterPanel,
     CopyAction,
     copyPin,
@@ -16,6 +15,7 @@
     LabelValue as Text,
     Note,
     LibrarySearch,
+    ClientSelect,
     SearchPicker,
     profileTask,
     Select,
@@ -403,10 +403,9 @@
     </Layout>
   {/if}
   <LibrarySearch
+    compact
     label={detail ? 'Search attempts' : auto === 'only' ? 'Search beatmaps' : 'Search replays'}
-    placeholder={auto === 'only'
-      ? 'Song, artist, difficulty, mapper or checksum…'
-      : 'Song, artist, difficulty, mapper, player, mods or file name…'}
+    placeholder={auto === 'only' ? 'Song, artist or mapper…' : 'Song, player or mod…'}
     quick
     bind:ref={input}
     bind:value={() => filters.query, (value) => filters.update('query', value)}
@@ -416,6 +415,7 @@
   >
     {#snippet controls()}
       <SearchPicker
+        compact
         label="Player"
         searchLabel="Search players"
         placeholder="Player name…"
@@ -424,6 +424,7 @@
         bind:value={() => filters.player, (v) => filters.update('player', v)}
       />
       <Select
+        compact
         label="Mode"
         options={[
           { label: 'All modes', value: '' },
@@ -431,18 +432,11 @@
         ]}
         bind:value={() => filters.mode, (v) => filters.update('mode', v)}
       />
-      <Select
-        label="Game client"
-        options={[
-          { label: 'All installations', value: '' },
-          { label: 'osu!stable', value: 'stable' },
-          { label: 'osu!lazer', value: 'lazer' },
-        ]}
-        bind:value={() => filters.source, (v) => filters.update('source', v)}
-      />
+      <ClientSelect compact bind:value={() => filters.source, (v) => filters.update('source', v)} />
       {#if auto !== 'only'}
         <Layout kind="field-action">
           <Select
+            compact
             label="Sort by"
             options={Object.entries(replaySortLabels).map(([value, labels]) => ({
               value,
@@ -456,8 +450,7 @@
             bind:value={() => filters.order.by, (by) => filters.sort(by)}
           />
           <Button
-            variant="ghost"
-            size="icon-sm"
+            variant="outline"
             aria-label={filters.order.ascending ? 'Sort descending' : 'Sort ascending'}
             onclick={() => filters.sort(filters.order.by, !filters.order.ascending)}
           >
@@ -470,9 +463,7 @@
     {/snippet}
     {#snippet additional(collectionPicker)}
       <FilterPanel
-        label="More filters"
-        expandedLabel="Fewer filters"
-        variant="ghost"
+        variant="outline"
         size="sm"
         bind:open={filters.more}
         active={!!(
@@ -511,7 +502,7 @@
             </Button>
           </Layout>
         {/snippet}
-        {#snippet children()}
+        {#snippet children(close)}
           <Layout kind="row">
             {@render collectionPicker()}
             {#if compare && !detail}
@@ -569,8 +560,8 @@
               <Checkbox label="Keep map time when switching A" bind:checked={keep} />
             {/if}
           {/if}
-          <ToggleFilter
-            {...modOptions()}
+          <PlayedFilters
+            mods={modOptions()}
             bind:selection={
               () => filters.mods,
               (value) => {
@@ -578,16 +569,10 @@
                 filters.first();
               }
             }
-          />
-          <Note>
-            Search by played difficulty, including mods. Try ar&gt;10 or stars&gt;5. Unknown values
-            are skipped.
-          </Note>
-          <ComparisonFields
             fields={recordingFields}
             model={numericInput}
             bind:query={() => filters.query, (value) => filters.update('query', value)}
-          />
+          /><Layout kind="actions"><Button variant="outline" onclick={close}>Done</Button></Layout>
         {/snippet}
       </FilterPanel>
     {/snippet}

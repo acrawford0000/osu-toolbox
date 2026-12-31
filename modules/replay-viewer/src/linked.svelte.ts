@@ -14,7 +14,13 @@ export type Visual = Omit<Skin, 'images' | 'sounds' | 'animations'> & {
   animations: Record<string, string[]>;
 };
 type Attempt = 'follow' | 'a' | 'b';
-type Choice = { label: string; value: string; detail?: string };
+export type SkinChoice = {
+  label: string;
+  value: string;
+  detail?: string;
+  scope?: InstalledSkin['source'];
+};
+type Choice = SkinChoice;
 const noChoices: Choice[] = [];
 export type Payload =
   | GridUpdate
@@ -238,12 +244,19 @@ export class Linked {
         all.findIndex((x) => x.source === t.source) !== index
       )
         return [];
-      return [{ label: t.skin.installed?.name ?? t.skin.name, value: t.source }];
+      return [
+        {
+          label: t.skin.installed?.name ?? t.skin.name,
+          value: t.source,
+          scope: t.skin.installed?.source,
+        },
+      ];
     }),
     ...this.installed.map((s) => ({
       label: s.name + ' · osu!' + s.source,
       value: s.id,
       detail: s.author || undefined,
+      scope: s.source,
     })),
   ]);
   private skinReads: Promise<unknown> = Promise.resolve();

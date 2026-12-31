@@ -154,9 +154,10 @@ test('a bounded library survives stale pages, failed replacements and a stopped 
   page,
 }) => {
   await page.addInitScript(() => {
-    let added = false;
-    let refreshes = 0;
-    let scanned = false;
+    let revision = 'catalog-one';
+    window.addEventListener('change-revision', () => {
+      revision = 'catalog-two';
+    });
     // Ten seconds of silent 8 kHz PCM for the local webview fixture.
     const wave = new ArrayBuffer(160044);
     const out = new DataView(wave);
@@ -206,23 +207,15 @@ test('a bounded library survives stale pages, failed replacements and a stopped 
             case 'music_collections':
               return [];
             case 'score_sources':
-              return added ? [{ available: true }] : [];
-            case 'score_add_source':
-              added = args.kind === 'stable' && args.customSongs;
-              return added;
-            case 'music_refresh':
-              scanned = added;
-              refreshes++;
-              return { warnings: 0 };
+              return [{ available: true }];
             case 'music_songs': {
               const { offset, limit, search } = args.query;
-              if (!scanned) return { total: 0, tracks: [] };
               if (limit > 100) throw Error('Oversized page');
               if (search === 'slow') await wait('finish-query');
               const total = 1000000;
               return {
                 total,
-                revision: refreshes < 3 ? 'catalog-one' : 'catalog-two',
+                revision,
                 tracks: Array.from({ length: Math.min(limit, total - offset) }, (_, i) => ({
                   id: String(offset + i),
                   title: (search || 'Track') + ' ' + (offset + i),
@@ -245,11 +238,6 @@ test('a bounded library survives stale pages, failed replacements and a stopped 
   await page.goto(toolbox);
   const browse = button(page, 'Browse music');
   await browse.click();
-  await expect(browser(page)).toContainText('No songs yet');
-  await expect(browser(page)).toContainText('Add an osu!stable or osu!lazer installation');
-  await button(page, 'Add installation').click();
-  await page.getByRole('checkbox', { name: 'Use a separate Songs folder' }).check();
-  await button(page, 'Choose folder').click();
   const rows = browser(page).getByRole('listitem');
   await expect(rows).toHaveCount(12);
   await button(page, 'Next page').click();
@@ -272,15 +260,12 @@ test('a bounded library survives stale pages, failed replacements and a stopped 
   await position.press('End');
   await expect(player(page)).toContainText('Track 2');
   await expect(player(page)).toContainText('Skipped one unavailable song.');
-  await browse.click();
-  await button(page, 'Refresh library').click();
-  await expect(browser(page)).toContainText('Music library refreshed.');
-  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.dispatchEvent(new Event('toolbox-scores-updated')));
   await expect(button(page, 'Next song')).toBeEnabled();
-  await browse.click();
-  await button(page, 'Refresh library').click();
-  await expect(browser(page)).toContainText('Music library refreshed.');
-  await page.keyboard.press('Escape');
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('change-revision'));
+    window.dispatchEvent(new Event('toolbox-scores-updated'));
+  });
   await expect(player(page)).toContainText('The library changed.');
   await expect(button(page, 'Next song')).toHaveCount(0);
   await expect(button(page, 'Pause audio')).toBeVisible();
@@ -394,20 +379,22 @@ async function musicIndexFixture(page: Page) {
 
 for (const duringScan of ['stay in Score Explorer', 'return to Toolbox'] as const) {
   test(
-    'saved folders appear before a score scan and music follows its completion · ' + duringScan,
+    'music follows the shared scan without local installation controls · ' + duringScan,
     async ({ page }) => {
       const state = await musicIndexFixture(page);
       await page.goto(toolbox);
       const open = button(page, 'Browse music');
       const dialog = browser(page);
       await open.click();
-      await expect(dialog).toContainText('4 saved folders');
+      await expect(dialog).not.toContainText('saved folders');
       await expect(dialog).toContainText('No songs indexed in this app');
-      await expect(dialog).toContainText('Scan scores');
+      await expect(
+        dialog.getByRole('link', { name: 'Game installations in Global Settings' }),
+      ).toHaveAttribute('href', '#api');
       await expect(dialog).not.toContainText('Add an osu!');
       await expect(dialog).not.toContainText('/private/');
-      await expect(button(page, 'Add installation')).toBeEnabled();
-      await expect(button(page, 'Refresh library')).toBeEnabled();
+      await expect(button(page, 'Add installation')).toHaveCount(0);
+      await expect(button(page, 'Refresh library')).toHaveCount(0);
       await dialog.getByRole('searchbox').fill('missing');
       await expect(dialog).toContainText('No matching songs');
       await button(page, 'Clear filters').click();
@@ -429,9 +416,9 @@ for (const duringScan of ['stay in Score Explorer', 'return to Toolbox'] as cons
         await page.getByRole('link', { name: 'Back to Toolbox' }).click();
       await open.click();
       await expect(dialog).toContainText('Scanning game folders');
-      await expect(dialog).toContainText('4 saved folders');
-      await expect(button(page, 'Refresh library')).toBeDisabled();
-      await expect(dialog.getByRole('button', { name: 'Add installation' })).toBeDisabled();
+      await expect(dialog).not.toContainText('saved folders');
+      await expect(button(page, 'Refresh library')).toHaveCount(0);
+      await expect(dialog.getByRole('button', { name: 'Add installation' })).toHaveCount(0);
       if (duringScan === 'stay in Score Explorer') {
         await page.keyboard.press('Escape');
         state.finish();
@@ -440,7 +427,7 @@ for (const duringScan of ['stay in Score Explorer', 'return to Toolbox'] as cons
       } else state.finish();
       await expect(button(page, 'Play Afterglow by Mori')).toBeVisible();
       await expect(dialog).not.toContainText('Scanning game folders');
-      await expect(button(page, 'Refresh library')).toBeEnabled();
+      await expect(button(page, 'Refresh library')).toHaveCount(0);
       expect(state.calls('score_scan')).toBe(1);
       expect(state.calls('music_refresh')).toBe(0);
       expect(state.calls('score_add_source')).toBe(0);
@@ -448,9 +435,7 @@ for (const duringScan of ['stay in Score Explorer', 'return to Toolbox'] as cons
   );
 }
 
-test('saved folders distinguish read failures and offline drives, and a refresh survives reopening', async ({
-  page,
-}) => {
+test('music distinguishes read failures, offline drives and no installations', async ({ page }) => {
   const state = await musicIndexFixture(page);
   state.offline = true;
   state.saved = 1;
@@ -463,26 +448,19 @@ test('saved folders distinguish read failures and offline drives, and a refresh 
   await expect(dialog).not.toContainText('Private folder information');
   state.offline = false;
   await button(page, 'Try again').click();
-  await expect(dialog).toContainText('1 saved folder · 1 unavailable');
   await expect(dialog).toContainText('Saved folders unavailable');
   await page.keyboard.press('Escape');
-
-  state.available = 1;
+  state.saved = 0;
   await open.click();
-  await expect(dialog).toContainText('No songs indexed in this app');
-  await button(page, 'Refresh library').click();
-  await expect.poll(() => state.calls('music_refresh')).toBe(1);
-  await page.keyboard.press('Escape');
-  await open.click();
-  await expect(dialog).toContainText('Updating music library');
-  await expect(button(page, 'Refresh library')).toBeDisabled();
-  state.finish();
-  await expect(button(page, 'Play Afterglow by Mori')).toBeVisible();
-  expect(state.calls('music_refresh')).toBe(1);
+  await expect(dialog).toContainText('No songs yet');
+  await dialog.getByRole('link', { name: 'Game installations in Global Settings' }).click();
+  await expect(page).toHaveURL(/#api$/);
+  await expect(dialog).toHaveCount(0);
+  expect(state.calls('music_refresh')).toBe(0);
   expect(state.calls('score_scan')).toBe(0);
 });
 
-test('a cancelled score scan leaves saved folders ready for manual refresh', async ({ page }) => {
+test('cancelling a score scan does not launch another scan from music', async ({ page }) => {
   const state = await musicIndexFixture(page);
   state.cancel = true;
   await page.goto(toolbox + '#score-explorer');
@@ -493,6 +471,45 @@ test('a cancelled score scan leaves saved folders ready for manual refresh', asy
   await expect(browser(page)).toContainText('Scanning game folders');
   state.finish();
   await expect(browser(page)).toContainText('No songs indexed in this app');
-  await expect(button(page, 'Refresh library')).toBeEnabled();
+  await expect(button(page, 'Refresh library')).toHaveCount(0);
   expect(state.calls('music_refresh')).toBe(0);
+});
+
+test('music scopes same-name collections by client and keeps search independent of the app', async ({
+  page,
+}) => {
+  await page.goto(toolbox + '#score-explorer');
+  await button(page, 'Try sample').click();
+  const scores = page.getByRole('searchbox', { name: 'Search scores' });
+  await scores.fill('Afterglow');
+  await button(page, 'Browse music').click();
+  const dialog = browser(page);
+  const search = dialog.getByRole('searchbox', { name: 'Search songs' });
+  const client = dialog.getByLabel('Collection client');
+  const collection = dialog.getByLabel('Collection', { exact: true });
+  await dialog.getByRole('button', { name: 'Play all' }).focus();
+  await page.keyboard.press('/');
+  await expect(search).toBeFocused();
+  await expect(collection.locator('option').filter({ hasText: 'Practice' })).toHaveCount(2);
+  await search.fill('Kinu');
+  await client.selectOption('stable');
+  await expect(collection.locator('option').filter({ hasText: 'Practice' })).toHaveCount(1);
+  await collection.selectOption('sample-practice');
+  await client.selectOption('lazer');
+  await expect(collection).toHaveValue('');
+  await expect(search).toHaveValue('Kinu');
+  await collection.selectOption('sample-practice-lazer');
+  await expect(dialog.getByRole('listitem')).toHaveCount(1);
+  await expect(button(page, 'Play Nightfall by Kinu')).toBeVisible();
+  await button(page, 'Play all').click();
+  await expect(player(page)).toContainText('Nightfall');
+  await expect(scores).toHaveValue('Afterglow');
+  await button(page, 'Browse music').click();
+  await expect(client).toHaveValue('lazer');
+  await expect(collection).toHaveValue('sample-practice-lazer');
+  await expect(search).toHaveValue('Kinu');
+  await button(page, 'Clear search songs').click();
+  await expect(search).toBeFocused();
+  await dialog.getByRole('button', { name: 'Shuffle', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
 });

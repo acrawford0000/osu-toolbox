@@ -10,8 +10,27 @@ const songs: Song[] = [
   { id: key(9), title: 'Nightfall', artist: 'Kinu' },
 ];
 const lists = [
-  { id: 'sample-practice', name: 'Practice', source: 'osu!stable · Sample', members: [1, 2] },
-  { id: 'sample-night', name: 'Night drives', source: 'osu!lazer · Sample', members: [3, 9] },
+  {
+    id: 'sample-practice',
+    name: 'Practice',
+    source: 'osu!stable · Sample',
+    client: 'stable' as const,
+    members: [1, 2],
+  },
+  {
+    id: 'sample-practice-lazer',
+    name: 'Practice',
+    source: 'osu!lazer · Sample',
+    client: 'lazer' as const,
+    members: [3, 9],
+  },
+  {
+    id: 'sample-night',
+    name: 'Night drives',
+    source: 'osu!lazer · Sample',
+    client: 'lazer' as const,
+    members: [3, 9],
+  },
 ];
 export const sampleMusic: MusicLibrary = {
   demo: true,

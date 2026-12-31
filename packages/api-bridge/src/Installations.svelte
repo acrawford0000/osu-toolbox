@@ -26,7 +26,7 @@
   let client = $state('stable');
   let songs = $state('default');
   let disabled = $derived(busy || !!session.busy);
-  // The music browser can add a game folder without leaving this screen.
+  // A background library check can finish while this screen is open.
   function syncSources() {
     if (session.desktop && session.sourceRevision !== playback.revision)
       untrack(() => void session.refreshSources());

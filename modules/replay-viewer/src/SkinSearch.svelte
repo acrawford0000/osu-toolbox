@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Button, Icon, Layout, SearchField, Select } from '@osu-toolbox/ui';
+  import { Button, Icon, Layout, SearchField, ClientSelect } from '@osu-toolbox/ui';
   import type { SkinFilters } from './library.svelte';
   let {
     filters,
@@ -34,13 +34,7 @@
     }
   />
   <Layout kind="field-action">
-    <Select
-      label="Game client"
-      options={[
-        { label: 'Both clients', value: '' },
-        { label: 'osu!stable', value: 'stable' },
-        { label: 'osu!lazer', value: 'lazer' },
-      ]}
+    <ClientSelect
       bind:value={
         () => filters.source,
         (v) => {

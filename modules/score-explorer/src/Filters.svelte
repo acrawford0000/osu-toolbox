@@ -4,10 +4,11 @@
     Button,
     CollectionPicker,
     copyPin,
-    ComparisonFields,
-    ToggleFilter,
+    PlayedFilters,
     FilterPanel,
     Field,
+    SearchField,
+    ClientSelect,
     Icon,
     LabelValue,
     Layout,
@@ -21,6 +22,7 @@
     defaultFilters,
     difficultyFields,
     numericInput,
+    parsePlayedSearch,
     modOptions,
     modPatch,
     modSelection,
@@ -70,7 +72,7 @@
   let active = $derived(
     criteria(f, presets.find((p) => p.value === f.preset)?.label ?? 'All plays'),
   );
-  let source = $derived(f.includeLazer ? (f.includeStable ? 'all' : 'lazer') : 'stable');
+  let source = $derived(f.includeLazer ? (f.includeStable ? '' : 'lazer') : 'stable');
   const mods = $derived(modOptions(view.summary.allMods));
   const limits = [
     [
@@ -91,11 +93,6 @@
     ],
   ] as const;
   const showAll = { value: '', label: 'All players' };
-  const both = [
-    { value: 'all', label: 'stable + lazer' },
-    { value: 'stable', label: 'stable' },
-    { value: 'lazer', label: 'lazer' },
-  ];
   export async function reset() {
     view.patch({ ...defaultFilters, mode: '' });
     await tick();
@@ -106,16 +103,24 @@
   }
 </script>
 
-<FilterPanel bind:open onopen={() => void collections.list()}>
+<FilterPanel
+  active={parsePlayedSearch(f.search).comparisons.length > 0 ||
+    active.some((chip) =>
+      Object.keys(chip.patch).some(
+        (key) => !['search', 'preset', 'includeStable', 'includeLazer', 'pattern'].includes(key),
+      ),
+    )}
+  bind:open
+  onopen={() => void collections.list()}
+>
   {#snippet toolbar(toggle)}
     <Layout kind="toolbar">
-      <Field
-        type="search"
+      <SearchField
+        quick
         compact
-        shortcut="/"
         label="Search scores"
         bind:ref={search}
-        placeholder="Search songs, artists, difficulties, mappers…"
+        placeholder="Song, artist or mapper…"
         bind:value={() => f.search, (search) => view.patch({ search }, true)}
       />
       <Select
@@ -131,11 +136,8 @@
         options={modes}
         bind:value={() => f.mode, (v) => setValue('mode', v)}
       />
-      <Select
+      <ClientSelect
         compact
-        icon="HardDrive"
-        label="Source"
-        options={both}
         bind:value={
           () => source,
           (v) => view.patch({ includeStable: v !== 'lazer', includeLazer: v !== 'stable' })
@@ -247,7 +249,7 @@
     {#if collections.refreshMessage && !collections.loading}<Note live>
         {collections.refreshMessage}
       </Note>{/if}
-    {#if f.modMatch === 'exclude' && f.mod}
+    {#snippet excluded()}
       <Layout kind="row">
         <Note>Saved exclusion · {f.mod}</Note>
         <Button
@@ -258,39 +260,36 @@
           Clear excluded mods
         </Button>
       </Layout>
-    {:else}
-      <ToggleFilter
-        {...mods}
-        bind:selection={
-          () => modSelection(f.mod, f.modMatch), (value) => view.patch(modPatch(value))
-        }
-      />
-    {/if}
-    <Layout kind="filter-limits">
-      {#each limits as pair (pair[0][0])}
-        <Layout kind="filter-pair">
-          {#each pair as [key, label] (key)}
-            <RangeField
-              {label}
-              value={f[key]}
-              max={key.endsWith('Accuracy') ? 100 : undefined}
-              step={key === 'maxMisses' || key === 'maxNon300' ? '1' : 'any'}
-              min={key === 'maxMisses' || key === 'maxNon300' ? 1 : 0}
-              change={(value) => view.patch({ [key]: key === 'minStars' ? (value ?? 0) : value })}
-            />
-          {/each}
-        </Layout>
-      {/each}
-    </Layout>
-    <Note>
-      Search by played difficulty, including mods. Try ar&gt;10, stars&gt;5 od=9 ar=10 or pp&gt;=200
-      acc&gt;=98 misses=0. Unknown values are skipped. Dates use UTC.
-    </Note>
-    <ComparisonFields
+    {/snippet}
+    <PlayedFilters
+      {mods}
+      exclusion={f.modMatch === 'exclude' && f.mod ? excluded : undefined}
+      bind:selection={() => modSelection(f.mod, f.modMatch), (value) => view.patch(modPatch(value))}
       fields={difficultyFields}
       model={numericInput}
       bind:query={() => f.search, (search) => view.patch({ search }, true)}
-    />
+      examples="Combine stars>5 od=9 ar=10 or pp>=200 acc>=98 misses=0. Dates use UTC."
+    >
+      {#snippet ranges()}
+        <Layout kind="filter-limits">
+          {#each limits as pair (pair[0][0])}
+            <Layout kind="filter-pair">
+              {#each pair as [key, label] (key)}
+                <RangeField
+                  {label}
+                  value={f[key]}
+                  max={key.endsWith('Accuracy') ? 100 : undefined}
+                  step={key === 'maxMisses' || key === 'maxNon300' ? '1' : 'any'}
+                  min={key === 'maxMisses' || key === 'maxNon300' ? 1 : 0}
+                  change={(value) =>
+                    view.patch({ [key]: key === 'minStars' ? (value ?? 0) : value })}
+                />
+              {/each}
+            </Layout>
+          {/each}
+        </Layout>
+      {/snippet}
+    </PlayedFilters>
     <Layout kind="between">
       <Note>
         {view.loading

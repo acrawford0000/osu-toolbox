@@ -323,7 +323,9 @@ export class Session {
       this.busy = false;
     }
   }
+  skinSearch = $state({ query: '', source: '' });
   reset() {
+    this.skinSearch = { query: '', source: '' };
     this.p.colors[1] = this.p.slotColor('B', '#63e8fc');
     this.epoch++;
     this.grids.reset();

@@ -122,7 +122,14 @@ async function open(page: Page, count = 64000) {
                 return Reflect.get(window, 'copyFixture')?.(Reflect.get(args, 'request')) ?? [];
               case 'music_collections':
                 return [
-                  { id: 'short', name: 'Favorites', source: 'stable', count: 5, revision: 'v1' },
+                  {
+                    id: 'short',
+                    name: 'Favorites',
+                    client: 'stable',
+                    source: 'stable',
+                    count: 5,
+                    revision: 'v1',
+                  },
                 ];
               case 'beatmap_atlas':
                 return snapshot();
@@ -303,9 +310,21 @@ test('full installed atlas, inspector, linked list and keyboard navigation witho
   await expect(search).toHaveValue('');
   await expect(dialog).toHaveCount(0);
   await button(page, 'Collections').click();
-  await page.getByLabel('Collection', { exact: true }).selectOption('short');
+  const panel = page.getByRole('region', { name: 'Filters', exact: true });
+  const collection = panel.getByLabel('Collection', { exact: true });
+  await expect(collection).toBeFocused();
+  await expect(dialog).toHaveCount(0);
+  await collection.selectOption('short');
   await page.keyboard.press('Escape');
+  await expect(button(page, 'Filters')).toBeFocused();
+  await expect(panel).toHaveCount(0);
   await expect(page.getByText('5 of 64,000 installed difficulty revisions')).toBeVisible();
+  await button(page, 'Filters').click();
+  await expect(collection).toHaveValue('short');
+  await panel.getByRole('button', { name: 'Done' }).click();
+  await expect(button(page, 'Filters')).toBeFocused();
+  await page.keyboard.press('/');
+  await expect(search).toBeFocused();
   await search.fill('nothing-here');
   await button(page, 'Reset filters').click();
   await expect(page.getByText('64,000 installed difficulty revisions')).toBeVisible();
@@ -335,6 +354,9 @@ test('All modes and provenance stay searchable, with recovery from an oversized 
   await expect(page.getByText('1 of 120 installed difficulty revisions')).toBeVisible();
   await page.getByRole('checkbox', { name: 'Include estimates' }).click();
   await expect(page.getByText('No matching beatmaps')).toBeVisible();
+  await button(page, 'Filters').click();
+  await expect(button(page, 'Reset filters')).toHaveCount(1);
+  await button(page, 'Done').click();
   await search.fill('afterglow untagged');
   await expect(page.getByText('2 of 120 installed difficulty revisions')).toBeVisible();
   await search.fill('map '.repeat(35));

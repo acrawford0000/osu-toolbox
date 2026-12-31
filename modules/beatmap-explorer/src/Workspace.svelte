@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import {
     AtlasWorkspace,
     Button,
@@ -7,7 +8,8 @@
     Checkbox,
     ComparisonPanel,
     Dialog,
-    Field,
+    SearchField,
+    FilterPanel,
     Icon,
     LabelValue,
     Layout,
@@ -27,14 +29,20 @@
     filters = $bindable(false),
     help = $bindable(false),
     inspecting = $bindable(false),
-    search = $bindable(null),
   }: {
     map: Catalog;
     filters: boolean;
     help: boolean;
     inspecting: boolean;
-    search: HTMLInputElement | null;
   } = $props();
+  let search = $state<HTMLInputElement | null>(null);
+  let collection = $state<HTMLSelectElement | null>(null);
+
+  export async function openCollections() {
+    filters = true;
+    await tick();
+    collection?.focus();
+  }
   const modeOptions = [
     { value: '', label: 'All modes' },
     ...modes.map((label, i) => ({ value: String(i), label })),
@@ -67,54 +75,65 @@
 </script>
 
 {#snippet controls()}
-  <Layout kind="atlas-controls">
-    <Field
-      type="search"
-      label="Search beatmaps"
-      placeholder="Search songs, artists, difficulties, mappers, tags…"
-      shortcut="/"
-      compact
-      bind:ref={search}
-      bind:value={() => map.filters.search, (search) => map.patch({ search }, true)}
-    />
-    <Select
-      label="Installation"
-      compact
-      icon="FolderOpen"
-      options={sources}
-      bind:value={() => map.filters.installation, (installation) => map.patch({ installation })}
-    />
-    <Select
-      label="Mode"
-      compact
-      options={modeOptions}
-      bind:value={() => map.filters.mode, (mode) => map.patch({ mode })}
-    />
-    <Dialog
-      title="Beatmap filters"
-      trigger="Filters"
-      variant="outline"
-      icon="SlidersHorizontal"
-      bind:open={filters}
-      description="Filters apply to the map and the list."
-    >
-      <CollectionPicker
-        options={collections}
-        bind:value={() => map.filters.collection, (collection) => map.patch({ collection })}
-      />
-      <Select
-        label="Gameplay tag"
-        options={tags}
-        bind:value={() => map.filters.tag, (tag) => map.patch({ tag })}
-      />
+  <FilterPanel bind:open={filters} active={!!(map.filters.collection || map.filters.tag)}>
+    {#snippet toolbar(toggle)}
+      <Layout kind="atlas-controls">
+        <SearchField
+          quick
+          label="Search beatmaps"
+          placeholder="Song, artist or mapper…"
+          compact
+          bind:ref={search}
+          bind:value={() => map.filters.search, (search) => map.patch({ search }, true)}
+        />
+        <Select
+          label="Installation"
+          compact
+          icon="FolderOpen"
+          options={sources}
+          bind:value={() => map.filters.installation, (installation) => map.patch({ installation })}
+        />
+        <Select
+          label="Mode"
+          compact
+          options={modeOptions}
+          bind:value={() => map.filters.mode, (mode) => map.patch({ mode })}
+        />
+        {@render toggle()}
+      </Layout>
+    {/snippet}
+    {#snippet children(close)}
+      <Layout kind="duo">
+        <CollectionPicker
+          bind:ref={collection}
+          options={collections}
+          bind:value={() => map.filters.collection, (collection) => map.patch({ collection })}
+        />
+        <Select
+          label="Gameplay tag"
+          options={tags}
+          bind:value={() => map.filters.tag, (tag) => map.patch({ tag })}
+        />
+      </Layout>
       <Layout kind="between">
         <LabelValue size="small" tone="muted">
           {count.toLocaleString()} matching revisions
         </LabelValue>
-        <Button variant="outline" onclick={() => map.reset()}>Reset filters</Button>
+        <Layout kind="row">
+          <Button
+            variant="ghost"
+            onclick={() => {
+              map.reset();
+              search?.focus();
+            }}
+          >
+            Reset filters
+          </Button>
+          <Button variant="outline" onclick={close}>Done</Button>
+        </Layout>
       </Layout>
-    </Dialog>
-  </Layout>
+    {/snippet}
+  </FilterPanel>
   {#if map.filters.collection || map.filters.tag}
     <Layout kind="row">
       {#if map.filters.collection}<Button
@@ -198,15 +217,15 @@
     title={map.invalidSearch || 'No matching beatmaps'}
     description="Try another search or clear the filters."
   >
-    {#snippet action()}<Button
-        variant="outline"
-        onclick={() => {
-          map.reset();
-          search?.focus();
-        }}
-      >
-        Reset filters
-      </Button>{/snippet}
+    {#snippet action()}{#if !filters}<Button
+          variant="outline"
+          onclick={() => {
+            map.reset();
+            search?.focus();
+          }}
+        >
+          Reset filters
+        </Button>{/if}{/snippet}
   </StateView>
 {/snippet}
 {#snippet strip()}
@@ -239,7 +258,7 @@
           {#each map.rows as item, i (item.revision)}
             {@const index = map.matches[map.page * map.size + i]!}
             <Table.Row data-state={item.revision === map.revision ? 'selected' : undefined}>
-              <Table.Cell>
+              <Table.Cell wrap>
                 <Layout kind="tight">
                   <Button
                     variant="link"

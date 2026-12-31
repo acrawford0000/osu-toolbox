@@ -3,7 +3,7 @@
     Button,
     ComparisonPanel,
     ComparisonRow,
-    Field,
+    SearchField,
     Icon,
     LabelValue,
     Layout,
@@ -116,12 +116,11 @@
     pageKey={result?.rows[0]?.key}
   >
     {#snippet controls()}
-      <Field
+      <SearchField
         compact
         label="Search comparisons"
-        type="search"
+        quick
         placeholder="Search songs, artists, difficulties, mappers…"
-        shortcut="/"
         bind:ref={search}
         bind:value={() => view.filters.search, (search) => view.patch({ search }, true)}
       />

@@ -8,6 +8,7 @@ import {
 } from '@osu-toolbox/ui';
 import { sampleMusic } from './music';
 
+type Membership = Pick<CollectionInfo, 'id' | 'revision' | 'count'>;
 type Choice = CollectionInfo & { label: string };
 
 // The score filter owns only the catalogue and one pending or installed
@@ -24,7 +25,7 @@ export class ScoreCollections {
   private listing = 0;
   private installing = 0;
   private catalogue?: { source?: MusicLibrary; version: number; ready: Promise<void> };
-  private selected?: { source: MusicLibrary; item: Choice; ready: Promise<void> };
+  private selected?: { source: MusicLibrary; item: Membership; ready: Promise<void> };
 
   constructor(client: ScoreClient, sample: boolean) {
     this.client = client;
@@ -126,7 +127,7 @@ export class ScoreCollections {
     const pin = copyPin(filter.id);
     const item =
       pin && source?.copies && pin.version === filter.revision
-        ? { ...filter, name: filter.label, source: 'Toolbox', count: 0 }
+        ? { id: filter.id, revision: filter.revision, count: 0 }
         : this.items.find((row) => row.id === filter.id && row.revision === filter.revision);
     if (!source || !item || this.outdated || typeof filter.exclude !== 'boolean') {
       throw new Error(
@@ -153,7 +154,12 @@ export class ScoreCollections {
     return ready;
   }
 
-  private async install(job: number, source: MusicLibrary, item: Choice, previous?: Promise<void>) {
+  private async install(
+    job: number,
+    source: MusicLibrary,
+    item: Membership,
+    previous?: Promise<void>,
+  ) {
     await previous?.catch(() => {});
     if (job !== this.installing) return;
     const bytes = await source.members(item.id, item.revision);
