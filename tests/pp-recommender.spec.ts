@@ -4,6 +4,8 @@ import { combine, readPool, poolVersion, rank } from '../modules/pp-recommender/
 const url = (process.env.PP_PREVIEW_URL ?? 'http://127.0.0.1:4420/') + '#pp-recommender';
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const scenario = (page: Page) => page.getByLabel('Scenario for all maps', { exact: true });
+const installation = (page: Page) => page.getByLabel('Installation', { exact: true });
+const cards = (page: Page) => page.locator('main article:has(> div > button[id^="pick-"])');
 const details = (page: Page) => page.locator('#pp-details');
 
 test('PP Recommender · compare tags and retain the difficulty and assumptions across views and Home', async ({
@@ -12,12 +14,18 @@ test('PP Recommender · compare tags and retain the difficulty and assumptions a
   await page.setViewportSize({ width: 1304, height: 950 });
   await page.goto(url);
   await expect(button(page, 'Ranked list')).toHaveAttribute('aria-pressed', 'true');
-  const articles = page.locator('main article');
+  const articles = cards(page);
   await expect(articles).toHaveCount(6);
   await expect(articles.first()).toContainText('Jumps (est.)');
   await expect(articles.filter({ hasText: 'Midnight Circuit' })).toContainText('Tech · Reading');
   await expect(articles.filter({ hasText: 'In the Canopy' })).toContainText('Untagged');
-  const pick = button(page, 'Inspect Midnight Circuit · Overdrive');
+  await expect(page.getByRole('button', { name: /Inspect/ })).toHaveCount(0);
+  const pick = button(page, 'Select Midnight Circuit · Overdrive');
+  await pick.click({ position: { x: 20, y: 20 } });
+  await expect(details(page)).toContainText('Midnight Circuit');
+  const first = button(page, 'Select Sea of Glass · Tidal Shift');
+  await first.click({ position: { x: (await first.boundingBox())!.width - 12, y: 20 } });
+  await expect(details(page)).toContainText('Sea of Glass');
   await pick.press('Enter');
   await expect(details(page)).toHaveText(/Midnight Circuit/);
   await page.keyboard.press('Escape');
@@ -34,6 +42,10 @@ test('PP Recommender · compare tags and retain the difficulty and assumptions a
   await expect(details(page)).toContainText('321 pp');
   await expect(details(page)).toContainText('Overdrive');
   await expect(scenario(page)).toHaveValue('3');
+  await page.getByRole('cell', { name: '334 pp' }).click();
+  await expect(details(page)).toContainText('Sea of Glass');
+  await pick.press('Space');
+  await expect(details(page)).toContainText('Midnight Circuit');
   await page.getByRole('link', { name: 'Back to Toolbox' }).click();
   await expect(page.locator('[data-home-app="pp-recommender"]')).toBeVisible();
   await page.goBack();
@@ -41,7 +53,13 @@ test('PP Recommender · compare tags and retain the difficulty and assumptions a
   await button(page, 'Ranked list').click();
   await expect(pick).toHaveAttribute('aria-pressed', 'true');
   await expect(details(page)).toContainText('321 pp');
-  await page.getByLabel('Installed in', { exact: true }).selectOption('stable');
+  await installation(page).selectOption('missing');
+  await expect(articles).toHaveCount(2);
+  await expect(articles.first()).toContainText('Not indexed');
+  await button(page, 'Table').click();
+  await expect(page.getByRole('table').getByRole('row')).toHaveCount(3);
+  await button(page, 'Ranked list').click();
+  await installation(page).selectOption('stable');
   await expect(pick).toHaveCount(0);
   await expect(details(page)).not.toContainText('Overdrive');
   await button(page, 'Reset filters').click();
@@ -114,7 +132,9 @@ test('PP Recommender · import is atomic and untrusted client labels never count
   await expect(details(page)).toContainText('7 of 10');
   await scenario(page).selectOption('1');
   await expect(details(page)).toContainText('PP unavailable');
-  await page.getByRole('checkbox', { name: 'Installed only' }).click();
+  await installation(page).selectOption('missing');
+  await expect(page.getByText('Library not checked', { exact: true })).toBeVisible();
+  await installation(page).selectOption('both');
   await expect(details(page)).toHaveCount(0);
   await button(page, 'Show all maps').click();
   await expect(details(page)).toContainText('Low tide');
@@ -154,6 +174,7 @@ test('PP Recommender · desktop startup, cancellation, retry and exact handoff v
   page,
 }) => {
   const requests: { command: string; args: Record<string, unknown> }[] = [];
+  let failCheck = false;
   let release: (() => void) | undefined;
   await page.exposeFunction('testPP', async (command: string, args: Record<string, unknown>) => {
     requests.push({ command, args });
@@ -164,7 +185,10 @@ test('PP Recommender · desktop startup, cancellation, retry and exact handoff v
         });
       return { name: args.username, plays: [{ id: 11, pp: 144, stars: 4.2, mods: [] }] };
     }
-    if (command === 'pp_pool') return [{ ...sample, support: undefined }];
+    if (command === 'pp_pool') {
+      if (failCheck) return { error: 'Library unavailable.' };
+      return [{ ...sample, support: undefined }];
+    }
     if (command === 'pp_open_beatmap')
       return { error: 'No osu! handler responded. Copy the difficulty link instead.' };
     return null;
@@ -212,13 +236,37 @@ test('PP Recommender · desktop startup, cancellation, retry and exact handoff v
   await expect(details(page)).toContainText('Synthetic');
   release?.();
   await expect(field).toHaveValue('Nova');
-  await expect(page.locator('main article')).toContainText('Jumps / small');
-  await page.getByRole('checkbox', { name: 'Installed only' }).check();
-  await page.getByLabel('Installed in', { exact: true }).selectOption('stable');
+  await expect(cards(page)).toContainText('Jumps / small');
+  await installation(page).selectOption('missing');
+  await expect(page.getByText('No community pool for this mode')).toBeVisible();
+  await installation(page).selectOption('stable');
   expect(requests.some((r) => r.command === 'pp_open_beatmap')).toBe(false);
   await button(page, 'Open in osu!').click();
   await expect(page.locator('#pp-actions')).toContainText('No osu! handler');
   expect(requests.filter((r) => r.command === 'pp_open_beatmap').map((r) => r.args)).toEqual([
     { id: 100, set: 1, revision: sample.revision, client: 'stable' },
   ]);
+  await installation(page).selectOption('missing');
+  const upload = (revision: string) =>
+    page
+      .locator('input[type=file]')
+      .first()
+      .setInputFiles({
+        name: 'pool.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify({ ...pool, maps: [{ ...sample, revision }] })),
+      });
+  await upload(sample.revision);
+  await expect(page.getByText('No missing maps', { exact: true })).toBeVisible();
+  await button(page, 'Map pool').click();
+  failCheck = true;
+  await upload('b'.repeat(32));
+  await expect(page.getByText('Library unavailable.', { exact: true })).toBeVisible();
+  await button(page, 'View recommendations').click();
+  await expect(page.getByText('Library not checked', { exact: true })).toBeVisible();
+  failCheck = false;
+  await button(page, 'Retry library check').click();
+  await expect(cards(page)).toHaveCount(1);
+  await expect(details(page)).toContainText('Not indexed');
+  await expect(details(page)).toContainText('7 of 10');
 });

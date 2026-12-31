@@ -9,6 +9,7 @@
     Layout,
     LabelValue,
     MediaCover,
+    MediaCard,
     MediaRow,
     Note,
     Pager,
@@ -179,19 +180,7 @@
     </LabelValue>
   </h2>
 {/snippet}
-{#snippet inspect(m: Candidate)}
-  {@const picked = m.revision === map.revision}
-  <Button
-    id={'pick-' + m.revision}
-    variant={picked ? 'link' : 'outline'}
-    size="sm"
-    aria-pressed={picked}
-    aria-label={'Inspect ' + m.title + ' · ' + m.difficulty}
-    onclick={() => choose(m)}
-  >
-    {picked ? 'Selected' : 'Inspect'}
-  </Button>
-{/snippet}
+
 {#snippet estimate(m: Candidate, big = false)}
   <LabelValue
     size={big ? 'headline' : 'large'}
@@ -301,7 +290,7 @@
     <Table.Root aria-label="Ranked difficulties">
       <Table.Header>
         <Table.Row>
-          {#each ['#', 'Song / Difficulty', 'Stars', 'Max combo', 'Patterns', 'Installed in', 'Est. play PP', 'Details'] as heading (heading)}
+          {#each ['#', 'Song / Difficulty', 'Stars', 'Max combo', 'Patterns', 'Installed in', 'Est. play PP'] as heading (heading)}
             <Table.Head>{heading}</Table.Head>
           {/each}
         </Table.Row>
@@ -309,7 +298,12 @@
       <Table.Body>
         {#each slice as row, i (row.map.revision)}
           {@const m = row.map}
-          <Table.Row data-state={map.revision === m.revision ? 'selected' : undefined}>
+          <Table.Row
+            data-state={map.revision === m.revision ? 'selected' : undefined}
+            onclick={(event) => {
+              if (!(event.target as Element).closest('button')) void choose(m);
+            }}
+          >
             <Table.Cell>{page * count + i + 1}</Table.Cell>
             <Table.Cell wrap>
               <Layout kind="line">
@@ -319,7 +313,16 @@
                   heading={m.title}
                   byline={m.artist}
                 /><Layout kind="tight">
-                  <strong>{m.title}</strong><LabelValue tone="muted" size="tiny">
+                  <Button
+                    variant="link"
+                    size="auto"
+                    id={'pick-' + m.revision}
+                    aria-pressed={m.revision === map.revision}
+                    aria-label={'Select ' + m.title + ' · ' + m.difficulty}
+                    onclick={() => choose(m)}
+                  >
+                    {m.title}
+                  </Button><LabelValue tone="muted" size="tiny">
                     {m.artist} · {m.difficulty}
                   </LabelValue>
                 </Layout>
@@ -331,7 +334,6 @@
             <Table.Cell wrap>{@render tags(m)}</Table.Cell><Table.Cell>
               {installed(m)}
             </Table.Cell><Table.Cell numeric>{@render estimate(m)}</Table.Cell>
-            <Table.Cell>{@render inspect(m)}</Table.Cell>
           </Table.Row>
         {/each}
       </Table.Body>
@@ -368,7 +370,7 @@
     sideLabel="Difficulty inspector"
     {positions}
     inset
-    resetKey={map.revision}
+    resetKey={slice[0]?.map.revision}
   >
     {#snippet heading()}{@render countLabel()}{@render switcher()}{/snippet}
     {#snippet sideHeading()}<h2>
@@ -376,26 +378,32 @@
       </h2>{/snippet}
     {#each slice as row, i (row.map.revision)}
       {@const m = row.map}
-      <MediaRow
-        compact={small.current}
+      <MediaCard
+        id={'pick-' + m.revision}
+        label={'Select ' + m.title + ' · ' + m.difficulty}
         selected={m.revision === map.revision}
-        src={cover(m)}
-        heading={page * count + i + 1 + '. ' + m.title}
-        byline={m.artist + ' · ' + m.difficulty}
+        onclick={() => choose(m)}
       >
-        <Layout kind="row">
-          {@render tags(m)}<LabelValue size="tiny" tone="muted">
-            {installed(m)} · {m.maxCombo}× max
-          </LabelValue>
-        </Layout>
-        {#snippet actions()}
+        <MediaRow
+          compact={small.current}
+          selected={m.revision === map.revision}
+          src={cover(m)}
+          heading={page * count + i + 1 + '. ' + m.title}
+          byline={m.artist + ' · ' + m.difficulty}
+        >
           <Layout kind="row">
-            <LabelValue size="small">★ {m.stars.toFixed(2)}</LabelValue>
-            {@render estimate(m)}
-            {@render inspect(m)}
+            {@render tags(m)}<LabelValue size="tiny" tone="muted">
+              {installed(m)} · {m.maxCombo}× max
+            </LabelValue>
           </Layout>
-        {/snippet}
-      </MediaRow>
+          {#snippet actions()}
+            <Layout kind="row">
+              <LabelValue size="small">★ {m.stars.toFixed(2)}</LabelValue>
+              {@render estimate(m)}
+            </Layout>
+          {/snippet}
+        </MediaRow>
+      </MediaCard>
     {/each}
     {#snippet side()}{@render detail()}{/snippet}
     {#snippet sideFooter()}<div id="pp-actions">{@render actions()}</div>{/snippet}

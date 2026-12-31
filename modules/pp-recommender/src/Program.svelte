@@ -3,7 +3,6 @@
   import {
     AppShell,
     Button,
-    Checkbox,
     Field,
     FileButton,
     Icon,
@@ -48,8 +47,7 @@
   let local = $state.raw<Candidate[]>(browser ? sampleMaps() : []);
   let pool = $state.raw<Pool>();
   let libraryDate = $state(browser ? 'Dec 28' : '');
-  let installedOnly = $state(browser);
-  let client = $state('both');
+  let scope = $state(browser ? 'both' : 'all');
   let selected = $state('');
   let table = $state(false);
   let scenario = $state('0');
@@ -63,27 +61,32 @@
   const positions = { main: 0, side: 0 };
   const day = () => new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   const modeOptions = modes.map((label, i) => ({ label, value: String(i) }));
-  const clients = [
-    { label: 'stable + lazer', value: 'both' },
-    { label: 'stable', value: 'stable' },
-    { label: 'lazer', value: 'lazer' },
+  const scopes = [
+    { label: 'All maps', value: 'all' },
+    { label: 'Installed only', value: 'both' },
+    { label: 'Installed in stable', value: 'stable' },
+    { label: 'Installed in lazer', value: 'lazer' },
+    { label: 'Not installed', value: 'missing' },
   ];
   const activePool = $derived(!demo && pool?.mode === loadedMode ? pool : undefined);
   const ranked = $derived(rank(combine(local, activePool), player, activePool?.players ?? 0));
   const rows = $derived(
-    ranked.filter(
-      ({ map }) =>
-        !installedOnly ||
-        (client === 'both' ? map.clients.length > 0 : map.clients.some((c) => c === client)),
-    ),
+    ranked.filter(({ map }) => {
+      if (scope === 'all') return true;
+      if (scope === 'missing') return !!libraryDate && !map.clients.length;
+      return scope === 'both' ? map.clients.length > 0 : map.clients.some((c) => c === scope);
+    }),
   );
   const current = $derived(rows.find((row) => row.map.revision === selected) ?? rows[0]);
-  // Only a visible selection survives changes to installation scope.
-  function changeScope(only: boolean, kind: string) {
-    installedOnly = only;
-    client = kind;
-    selected = current?.map.revision ?? '';
+  function changeScope(next: string) {
+    const previous = current?.map.revision;
+    scope = next;
+    selected =
+      rows.find((row) => row.map.revision === previous)?.map.revision ??
+      rows[0]?.map.revision ??
+      '';
     positions.main = 0;
+    positions.side = 0;
   }
   const historyChange = screenHistory({
     active: () => visible,
@@ -112,7 +115,7 @@
     window.scrollTo(0, 0);
   }
   function resetFilters() {
-    changeScope(false, 'both');
+    changeScope('all');
   }
   function clearResults() {
     local = [];
@@ -138,7 +141,7 @@
     playerDate = 'Dec 30';
     local = sampleMaps();
     libraryDate = 'Dec 28';
-    installedOnly = true;
+    scope = 'both';
     void navigate('recommend');
   }
   function leaveExample() {
@@ -257,6 +260,8 @@
       mode = String(next.mode);
       selected = '';
       positions.main = 0;
+      // A prior check covered the old pool's hashes, not this replacement.
+      libraryDate = '';
       pool = next;
       status =
         'Imported ' +
@@ -292,7 +297,7 @@
           map.id,
           map.set,
           map.clients.length ? map.revision : null,
-          installedOnly ? client : 'both',
+          scope === 'stable' || scope === 'lazer' ? scope : 'both',
         );
         message = 'Request sent to your default osu! client.';
       }
@@ -448,16 +453,7 @@
           </Layout>
         </form>
         <Layout kind="row">
-          <Checkbox
-            label="Installed only"
-            bind:checked={() => installedOnly, (v) => changeScope(v, client)}
-          />
-          <Select
-            label="Installed in"
-            options={clients}
-            bind:value={() => client, (v) => changeScope(installedOnly, v)}
-            disabled={!installedOnly}
-          />
+          <Select label="Installation" options={scopes} bind:value={() => scope, changeScope} />
           <Button size="sm" variant="secondary" onclick={resetFilters}>Reset filters</Button>
         </Layout>
       </Layout>
@@ -495,7 +491,34 @@
           feedback={feedback?.target === current?.map.revision ? (feedback?.message ?? '') : ''}
           {busy}
         />
-      {:else if installedOnly && ranked.length}
+      {:else if scope === 'missing' && !busy}
+        <StateView
+          title={!activePool && !demo
+            ? 'No community pool for this mode'
+            : !libraryDate
+              ? 'Library not checked'
+              : 'No missing maps'}
+          description={!activePool && !demo
+            ? 'Import a community pool to find maps outside your library.'
+            : !libraryDate
+              ? 'Refresh the pool in Toolbox desktop to check these difficulties against your library.'
+              : 'Every difficulty in this pool has an exact match in the checked library.'}
+        >
+          {#snippet action()}<Layout kind="row">
+              {#if !activePool && !demo}
+                <FileButton
+                  label="Import pool"
+                  accept=".json"
+                  select={importFile}
+                  disabled={busy}
+                />
+              {:else if !libraryDate && recommender}
+                <Button onclick={() => refresh(loadedMode)}>Retry library check</Button>
+              {/if}
+              <Button variant="outline" onclick={resetFilters}>Show all maps</Button>
+            </Layout>{/snippet}
+        </StateView>
+      {:else if scope !== 'all' && ranked.length && !busy}
         <StateView
           title={libraryDate ? 'No installed matches' : 'Library not checked'}
           description="Change the installation or show the full pool."
