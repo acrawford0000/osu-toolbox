@@ -1,0 +1,25 @@
+[package]
+name = "pp-companion"
+description = "Local companion detection, trusted launches, tosu release checks and counter publishing"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license = "GPL-3.0-only"
+
+[package.metadata.toolbox]
+layer = "adapter"
+capabilities = { companion-session = "pp_companion::Session", tosu-release = "pp_companion::latest", counter-export = "pp_companion::publish" }
+keywords = ["tosu", "JKPS", "process", "overlay", "dashboard"]
+
+[dependencies]
+osu-media = { path = "../osu-media" }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "system-proxy"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+semver = "1"
+sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }
+tempfile = "3"
+
+[lints]
+workspace = true

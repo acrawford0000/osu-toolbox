@@ -392,6 +392,9 @@ importers:
       '@osu-toolbox/module-playstyle-analyzer':
         specifier: workspace:*
         version: link:../../../modules/playstyle-analyzer
+      '@osu-toolbox/module-pp-counter':
+        specifier: workspace:*
+        version: link:../../../modules/pp-counter
       '@osu-toolbox/module-replay-manager':
         specifier: workspace:*
         version: link:../../../modules/replay-manager
@@ -416,6 +419,9 @@ importers:
       '@osu-toolbox/ui':
         specifier: workspace:*
         version: link:../../../packages/ui
+      '@tauri-apps/api':
+        specifier: 2.13.0
+        version: 2.13.0
       svelte:
         specifier: 'catalog:'
         version: 5.61.0
@@ -569,6 +575,18 @@ importers:
       '@osu-toolbox/score-queries':
         specifier: workspace:*
         version: link:../../packages/score-queries
+      '@osu-toolbox/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      svelte:
+        specifier: 'catalog:'
+        version: 5.61.0
+
+  modules/pp-counter:
+    dependencies:
+      '@osu-toolbox/api-bridge':
+        specifier: workspace:*
+        version: link:../../packages/api-bridge
       '@osu-toolbox/ui':
         specifier: workspace:*
         version: link:../../packages/ui

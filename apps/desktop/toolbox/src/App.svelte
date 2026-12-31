@@ -4,6 +4,8 @@
   import LyricStoryboard from '@osu-toolbox/module-lyric-storyboard';
   import BeatmapAuditor from '@osu-toolbox/module-beatmap-auditor';
   import { auditor } from '@osu-toolbox/score-bridge';
+  import PPCounter from '@osu-toolbox/module-pp-counter';
+  import { ppHost } from './pp-counter';
   import TournamentClient from '@osu-toolbox/module-tournament-client';
   import MedalBrowser from '@osu-toolbox/module-medal-browser';
   import ScoreDownloader from '@osu-toolbox/module-score-downloader';
@@ -274,6 +276,7 @@
   {/if}
   <LyricStoryboard {saveStoryboard} visible={hash === '#lyric-storyboard'} backToToolbox="#tools" />
   <BeatmapAuditor {auditor} visible={hash === '#beatmap-auditor'} backToToolbox="#tools" />
+  <PPCounter host={ppHost} visible={hash === '#pp-counter'} backToToolbox="#tools" />
   <TournamentClient
     {viewer}
     popout={viewer.popout}

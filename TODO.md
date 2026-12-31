@@ -164,11 +164,8 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### PP Counter
 
-- [ ] Run [tosu](https://github.com/tosuapp/tosu) as an independently maintained companion. Detect existing installs and running instances, check upstream releases and offer updates without vendoring the codebase. Show status and open the running companion’s dashboard in the system browser or a separate isolated Tauri window.
-- [ ] Research tosu and StreamCompanion overlay galleries, compatibility, redistribution terms and attribution. Ship a varied starter selection where permitted. Include previews, browsing, installation and a link to discover more overlays.
-- [ ] Offer a movable borderless native overlay window. Include an optional right-click Always on top toggle.
-- [ ] Give [JKPS](https://github.com/Tonetfal/JKPS) a sidebar page with launch, close, theme selection and previews. Verify licensing and retain notices for any adapted code or assets.
-- [ ] Explore converting the look of a tosu overlay into osu!lazer skin elements. Preserve layout, colors and typography where supported. Preview what can be converted and flag unsupported visuals or live behavior so players can use a partial result.
+- [ ] Verify [PP Counter](docs/pp-counter.md) with upstream companion releases, customized static folders and live stable/lazer feeds on supported systems. Check multi-monitor movement and platform window behavior.
+- [ ] Extend the [lazer conversion study](docs/pp-counter.md#lazer-conversion-study) beyond Needle, Orbit and Mono. Verify element sizing and layering in lazer. Preview losses and merge into a new skin copy without replacing unrelated HUD elements. Explore more tosu layouts, colors and typography while keeping unsupported effects explicit.
 
 ### PP Recommender
 

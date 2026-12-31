@@ -1,0 +1,16 @@
+{
+  "name": "@osu-toolbox/module-pp-counter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/Program.svelte",
+    "./host": "./src/host.ts",
+    "./output": "./src/output.ts"
+  },
+  "dependencies": {
+    "@osu-toolbox/ui": "workspace:*",
+    "svelte": "catalog:",
+    "@osu-toolbox/api-bridge": "workspace:*"
+  }
+}

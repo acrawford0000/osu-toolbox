@@ -1,6 +1,9 @@
 //! Desktop entry point for the Toolbox shell.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod counter;
+mod output;
+
 fn main() -> tauri::Result<()> {
     let context = tauri::generate_context!();
     // The benchmark must never mount the launcher, even if debugging fails
@@ -22,14 +25,24 @@ fn main() -> tauri::Result<()> {
         .manage(score_bridge::managed::Managed::default())
         .manage(score_bridge::managed::verifier::Session::default())
         .manage(chart_bridge::Session::default())
+        .manage(std::sync::Mutex::new(pp_companion::Session::default()))
+        .manage(output::Output::default())
         .on_window_event(|window, event| {
+            output::cleanup(window, event);
             score_bridge::managed::copies::guard_close(window, event);
             score_bridge::managed::viewer::on_window_event(window, event);
             score_bridge::managed::preview::on_window_event(window, event);
             score_bridge::managed::obs::on_window_event(window, event);
         })
-        .invoke_handler(score_bridge::managed::preview::restrict_preview_commands(
+        .invoke_handler(output::restrict_counter_and_preview_commands(
             api_bridge::with_connection![
+                counter::pp_status,
+                counter::pp_latest,
+                counter::pp_open,
+                counter::pp_companion_action,
+                output::pp_window,
+                output::pp_gesture,
+                output::pp_ready,
                 score_bridge::managed::pool::tournament_details,
                 score_bridge::managed::pool::tournament_check,
                 score_bridge::managed::pool::tournament_export,

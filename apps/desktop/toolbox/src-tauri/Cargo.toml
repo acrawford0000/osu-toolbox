@@ -13,6 +13,10 @@ tauri-build.workspace = true
 
 [dependencies]
 serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+opener = "0.9"
+tokio = { version = "1", features = ["sync", "time"] }
+pp-companion = { path = "../../../../crates/pp-companion" }
 api-bridge.workspace = true
 chart-bridge.workspace = true
 tauri.workspace = true
