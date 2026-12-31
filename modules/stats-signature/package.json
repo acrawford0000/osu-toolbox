@@ -1,0 +1,11 @@
+{
+  "name": "@osu-toolbox/module-stats-signature",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/Program.svelte",
+  "dependencies": {
+    "@osu-toolbox/ui": "workspace:*",
+    "svelte": "catalog:"
+  }
+}

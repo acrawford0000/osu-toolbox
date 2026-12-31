@@ -12,6 +12,7 @@ layer = "desktop"
 tauri-build.workspace = true
 
 [dependencies]
+opener = "0.9"
 serde_json = "1"
 api-bridge.workspace = true
 chart-bridge.workspace = true

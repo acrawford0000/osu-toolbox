@@ -36,6 +36,7 @@ const toolbox = new Set([
   'skin-studio',
   'skin-studio-save',
   'skin-studio-workspace',
+  'stats-signature',
   'tournament-client',
   'tournament-lobby',
   'tournament-pool',

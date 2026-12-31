@@ -24,6 +24,9 @@
     RailGroup,
     RailItem,
   } from '@osu-toolbox/ui';
+  import { invoke, isTauri } from '@tauri-apps/api/core';
+  import StatsSignature from '@osu-toolbox/module-stats-signature';
+
   import { chart } from '@osu-toolbox/chart-bridge';
   import ReplayManager from '@osu-toolbox/module-replay-manager';
   import { replayManager, selectedRecording } from '@osu-toolbox/score-bridge';
@@ -66,6 +69,14 @@
     '#api': 'Global Settings · osu! Toolbox',
     ...Object.fromEntries(apps.map((app) => [app.href, app.title + ' · osu! Toolbox'])),
   };
+  async function openSignature(url: string) {
+    if (isTauri()) return invoke<void>('open_stats_signature', { url });
+    const tab = window.open('about:blank', '_blank');
+    if (!tab) throw new Error('Popup blocked');
+    tab.opener = null;
+    tab.location.replace(url);
+  }
+
   function currentRoute() {
     return Object.hasOwn(titles, location.hash) ? location.hash : '#tools';
   }
@@ -346,6 +357,11 @@
     }}
     visible={hash === '#playstyle-analyzer'}
     backToToolbox="#tools"
+  />
+  <StatsSignature
+    visible={hash === '#stats-signature'}
+    backToToolbox="#tools"
+    openSvg={openSignature}
   />
   <Chart {chart} visible={hash === '#chart'} backToToolbox="#tools" />
   <MapsetVerifier {verifier} visible={hash === '#mapset-verifier'} backToToolbox="#tools" />

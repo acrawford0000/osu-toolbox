@@ -28,6 +28,18 @@ export const apps: (HomeApp & { summary: string; carouselOrder: number })[] = [
     group: 'Track progress',
   },
   {
+    summary: 'Create a profile card and copy its embed code.',
+    title: 'Stats Signature',
+    icon: 'UserRound',
+    illustration: 'chart',
+    description: 'Customize a dynamic osu! signature and share a link, Markdown, BBCode or HTML.',
+    href: '#stats-signature',
+    id: 'stats-signature',
+    carouselOrder: 105,
+    caption: 'Share your player stats',
+    group: 'Track progress',
+  },
+  {
     summary: 'Check timing and compare map difficulties.',
     title: 'Mapset Verifier',
     icon: 'Layers',
