@@ -21,6 +21,7 @@ Open a route in the [Toolbox dev server](http://127.0.0.1:1420) after starting `
 | [Collection Manager](collection-manager.md) | [`#collection-manager`](http://127.0.0.1:1420/#collection-manager) | [Module](../modules/collection-manager/src) | [collection-manager.spec.ts](../tests/collection-manager.spec.ts) |
 | [Medal Browser](medal-browser.md) | [`#medal-browser`](http://127.0.0.1:1420/#medal-browser) | [Module](../modules/medal-browser/src) | [medal-browser.spec.ts](../tests/medal-browser.spec.ts) |
 | [Replay Manager](replay-manager.md) | [`#replay-manager`](http://127.0.0.1:1420/#replay-manager) | [Module](../modules/replay-manager/src) | [replay-manager.spec.ts](../tests/replay-manager.spec.ts) |
+| [Beatmap Sync](beatmap-sync.md) | [`#beatmap-sync`](http://127.0.0.1:1420/#beatmap-sync) | [Module](../modules/beatmap-sync/src) | [beatmap-sync.spec.ts](../tests/beatmap-sync.spec.ts) |
 | [Beatmap Auditor](beatmap-auditor.md) | [`#beatmap-auditor`](http://127.0.0.1:1420/#beatmap-auditor) | [Module](../modules/beatmap-auditor/src) | [beatmap-auditor.spec.ts](../tests/beatmap-auditor.spec.ts) |
 | [Lyrics to Storyboard Generator](lyric-storyboard.md) | [`#lyric-storyboard`](http://127.0.0.1:1420/#lyric-storyboard) | [Module](../modules/lyric-storyboard/src) | [lyric-storyboard.spec.ts](../tests/lyric-storyboard.spec.ts) |
 | [Playstyle Analyzer](playstyle-analyzer.md) | [`#playstyle-analyzer`](http://127.0.0.1:1420/#playstyle-analyzer) | [Module](../modules/playstyle-analyzer/src) | [playstyle-analyzer.spec.ts](../tests/playstyle-analyzer.spec.ts) |

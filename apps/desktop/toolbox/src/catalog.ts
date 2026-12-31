@@ -131,6 +131,19 @@ export const apps: (HomeApp & { summary: string; carouselOrder: number })[] = [
     group: 'Review plays',
   },
   {
+    illustration: 'collections',
+    title: 'Beatmap Sync',
+    summary: 'Compare stable and lazer libraries before copying.',
+    description:
+      'Preview missing beatmaps, duplicate copies and conflicting revisions in both directions. Check estimated file sizes without changing game files.',
+    icon: 'Repeat2',
+    href: '#beatmap-sync',
+    id: 'beatmap-sync',
+    carouselOrder: 15,
+    caption: 'Compare libraries',
+    group: 'Explore maps',
+  },
+  {
     illustration: 'audit',
     summary: 'Check for missing files and changed maps.',
     title: 'Beatmap Auditor',

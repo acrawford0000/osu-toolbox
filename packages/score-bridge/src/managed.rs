@@ -4,6 +4,7 @@ mod archive;
 /// Shared score-independent atlas commands.
 pub mod atlas;
 pub mod auditor;
+pub mod beatmap_sync;
 pub mod copies;
 mod discovery;
 /// Public player scores and native replay exports.
@@ -56,6 +57,7 @@ pub struct Managed {
     copies: copies::Guard,
     recordings: recordings::Scans,
     auditor: auditor::Session,
+    beatmap_sync: beatmap_sync::Session,
     profile: Mutex<Option<Arc<Profile>>>,
     pattern_cancel: AtomicUsize,
     aim_cancel: AtomicUsize,

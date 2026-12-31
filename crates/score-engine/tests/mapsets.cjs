@@ -3,6 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const Realm = require(path.resolve(process.argv[2], 'node_modules/realm'));
+const sync = process.argv[3] === 'sync';
 const tournament = process.argv[3] === 'tournament';
 if (fs.readdirSync('.').length) throw Error('Use an empty test directory');
 const schema = [
@@ -52,24 +53,33 @@ function usage(Filename, data, stored = data) {
   return { Filename, File: { Hash } };
 }
 realm.write(() => {
-  const raw = 'osu file format v14\n[Metadata]\nTitle:Song\nArtist:Artist\nBeatmapSetID:-1\n';
+  const raw =
+    'osu file format v14\n' +
+    (sync ? '[General]\nAudioFilename:a.wav\n' : '') +
+    '[Metadata]\nTitle:Song\nArtist:Artist\nBeatmapSetID:-1\n';
   const map = usage(
     'Normal.osu',
-    tournament ? raw + 'BeatmapID:123\n[General]\nAudioFilename:a.wav\n' : raw,
+    sync
+      ? raw + 'BeatmapID:8401\nVersion:Normal\n'
+      : tournament
+        ? raw + 'BeatmapID:123\n[General]\nAudioFilename:a.wav\n'
+        : raw,
   );
-  const hard = usage('Taiko.osu', raw + 'Version:Taiko\n');
+  const hard = usage('Taiko.osu', raw + 'Version:Taiko\n' + (sync ? 'BeatmapID:8402\n' : ''));
   for (const DeletePending of [true, false]) {
     const BeatmapSet = realm.create('BeatmapSet', {
       ID: new Realm.BSON.UUID(),
       DeletePending,
-      Files: [
-        map,
-        hard,
-        usage('a.wav', tournament ? 'RIFF0000WAVEfixture' : 'sound'),
-        usage('sub\\B.WAV', 'sound'),
-        usage('missing.png', 'image', null),
-        usage('bad.png', 'art', 'changed'),
-      ],
+      Files: sync
+        ? [map, hard, usage('a.wav', 'sound')]
+        : [
+            map,
+            hard,
+            usage('a.wav', tournament ? 'RIFF0000WAVEfixture' : 'sound'),
+            usage('sub\\B.WAV', 'sound'),
+            usage('missing.png', 'image', null),
+            usage('bad.png', 'art', 'changed'),
+          ],
     });
     for (const file of [map, hard]) {
       realm.create('Beatmap', {

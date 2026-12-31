@@ -9,6 +9,7 @@ import { changedFiles } from './verify-changed.mjs';
 const toolbox = new Set([
   'api-settings',
   'beatmap-auditor',
+  'beatmap-sync',
   'beatmap-explorer',
   'collection-manager',
   'file-drops',

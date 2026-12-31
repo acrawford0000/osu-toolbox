@@ -374,6 +374,9 @@ importers:
       '@osu-toolbox/module-beatmap-explorer':
         specifier: workspace:*
         version: link:../../../modules/beatmap-explorer
+      '@osu-toolbox/module-beatmap-sync':
+        specifier: workspace:*
+        version: link:../../../modules/beatmap-sync
       '@osu-toolbox/module-chart':
         specifier: workspace:*
         version: link:../../../modules/chart
@@ -488,6 +491,18 @@ importers:
       '@osu-toolbox/score-queries':
         specifier: workspace:*
         version: link:../../packages/score-queries
+      '@osu-toolbox/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      svelte:
+        specifier: 'catalog:'
+        version: 5.61.0
+
+  modules/beatmap-sync:
+    dependencies:
+      '@osu-toolbox/api-bridge':
+        specifier: workspace:*
+        version: link:../../packages/api-bridge
       '@osu-toolbox/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -704,6 +719,9 @@ importers:
       '@osu-toolbox/module-beatmap-explorer':
         specifier: workspace:*
         version: link:../../modules/beatmap-explorer
+      '@osu-toolbox/module-beatmap-sync':
+        specifier: workspace:*
+        version: link:../../modules/beatmap-sync
       '@osu-toolbox/module-collection-manager':
         specifier: workspace:*
         version: link:../../modules/collection-manager
