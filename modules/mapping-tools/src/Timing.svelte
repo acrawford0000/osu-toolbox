@@ -99,7 +99,7 @@
       ctx.lineTo(right + 18, y);
       ctx.stroke();
 
-      // Dense or simultaneous hits share a position. Draw the inspected circle on top.
+      // Dense or simultaneous hits share a position. Draw the inspected marker on top.
       const ordered = times.map((time, index) => ({ x: position(time), id: start + index }));
       ordered.sort((a, b) => Number(a.id === selected) - Number(b.id === selected));
       for (const { x, id } of ordered) {
@@ -157,7 +157,7 @@
 </script>
 
 <PreviewFrame
-  label={`Hit circle times in milliseconds, circles ${start + 1}–${start + current.length}. Use the hit circles table for exact times and selection.`}
+  label={`Start times in milliseconds for hit objects ${start + 1}–${start + current.length}. Use the hit objects table for exact times and selection.`}
   ratio={width / height}
   bind:canvas
   hit={inspect}

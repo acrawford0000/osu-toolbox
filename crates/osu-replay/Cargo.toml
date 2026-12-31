@@ -9,7 +9,7 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "portable"
-capabilities = { circle-offset = "osu_replay::mapping::shift", replay-health = "osu_replay::health_curve", replay-scoring = "osu_replay::score_curve", replay-decode = "osu_replay::decode", replay-beatmap = "osu_replay::beatmap", replay-envelope = "osu_replay::sections", replay-rate = "osu_replay::fixed_rate", viewer-performance = "osu_replay::live_performance" }
+capabilities = { hit-object-offset = "osu_replay::mapping::shift", replay-health = "osu_replay::health_curve", replay-scoring = "osu_replay::score_curve", replay-decode = "osu_replay::decode", replay-beatmap = "osu_replay::beatmap", replay-envelope = "osu_replay::sections", replay-rate = "osu_replay::fixed_rate", viewer-performance = "osu_replay::live_performance" }
 keywords = ["osr", "lzma", "frames", "stable", "lazer", "osu", "timing", "slider", "replays"]
 
 [features]

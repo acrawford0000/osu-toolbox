@@ -146,7 +146,11 @@ pub enum Response {
         /// Version under inspection.
         shown: u32,
         /// Source-order times in milliseconds.
-        times: Vec<i32>,
+        times: Vec<f64>,
+        /// Source-order ends in milliseconds.
+        ends: Vec<f64>,
+        /// Native object names in source order.
+        kinds: Vec<&'static str>,
         /// Newest first.
         history: Vec<Version>,
     },
@@ -155,7 +159,9 @@ pub enum Response {
         /// Signed shift.
         offset: i32,
         /// Proposed milliseconds by source index.
-        times: Vec<i32>,
+        times: Vec<f64>,
+        /// Source-order ends in milliseconds.
+        ends: Vec<f64>,
         /// Identifies this exact proposal.
         token: String,
     },
@@ -280,12 +286,7 @@ fn read(db: &Connection, copy: &CopyInfo, n: u32) -> Result<Vec<u8>, Failure> {
     Ok(bytes)
 }
 
-fn snapshot(
-    db: &Connection,
-    copy: CopyInfo,
-    shown: u32,
-    times: Vec<i32>,
-) -> Result<Response, Failure> {
+fn snapshot(db: &Connection, copy: CopyInfo, shown: u32, edit: Shift) -> Result<Response, Failure> {
     let mut query = db.prepare(
         "SELECT version,created,label,content_hash,digest FROM versions
          WHERE id=?1 AND length(CAST(label AS BLOB))<=80 AND length(content_hash)=32
@@ -318,7 +319,9 @@ fn snapshot(
     Ok(Response::Snapshot {
         copy,
         shown,
-        times,
+        times: edit.times,
+        ends: edit.ends,
+        kinds: edit.kinds,
         history,
     })
 }
@@ -424,7 +427,7 @@ fn create(
         append(db, &mut copy, "Imported".into(), bytes)?;
     }
     let shown = copy.version;
-    snapshot(db, copy, shown, current.times)
+    snapshot(db, copy, shown, current)
 }
 
 /// Manage verified Toolbox copies without accessing installed libraries.
@@ -471,7 +474,7 @@ pub fn execute(
             let copy = head(&tx, id, None)?;
             let shown = version.unwrap_or(copy.version);
             let file = read(&tx, &copy, shown)?;
-            snapshot(&tx, copy, shown, shift(&file, 0, &stop)?.times)?
+            snapshot(&tx, copy, shown, shift(&file, 0, &stop)?)?
         }
         Request::Remove { id, expected } => {
             head(&tx, id, Some(expected))?;
@@ -498,6 +501,7 @@ pub fn execute(
             Response::Preview {
                 offset,
                 times: edit.times,
+                ends: edit.ends,
                 token,
             }
         }
@@ -515,7 +519,7 @@ pub fn execute(
             }
             let label = format!("Shift {offset:+} ms").replace('-', "−");
             append(&tx, &mut copy, label, &edit.bytes)?;
-            snapshot(&tx, copy, expected + 1, edit.times)?
+            snapshot(&tx, copy, expected + 1, edit)?
         }
         Request::Restore {
             id,
@@ -530,7 +534,7 @@ pub fn execute(
             let file = read(&tx, &copy, version)?;
             let edit = shift(&file, 0, &stop)?;
             append(&tx, &mut copy, format!("Restored v{version}"), &file)?;
-            snapshot(&tx, copy, expected + 1, edit.times)?
+            snapshot(&tx, copy, expected + 1, edit)?
         }
         Request::Validate { .. } => return Err(Failure::File),
     };

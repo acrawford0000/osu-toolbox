@@ -171,7 +171,8 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### Mapping tools
 
-- [ ] Extend [Mapping tools](docs/mapping-tools.md) beyond v14 standard circle offsets using the [pinned inventory](docs/mapping-tools-comparison.md). Compare each new operation on synthetic fixtures, including slider timing and spinner or hold endpoints, before enabling it. Keep unsupported edits blocked. Check release-scale performance and native recovery on macOS and Linux.
+- [ ] Repeat the [Open .osu regression check](docs/mapping-tools.md#ownership-and-checks) on macOS and Linux with mixed lazer v128 exports and stable files in all four modes. Verify preview and recovery after restart.
+- [ ] Extend [Mapping tools](docs/mapping-tools.md) beyond whole-difficulty time offsets using the [pinned inventory](docs/mapping-tools-comparison.md). Compare each new operation on synthetic fixtures before enabling it. Check release-scale performance.
 
 ## Delivery
 

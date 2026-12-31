@@ -104,16 +104,16 @@ export const apps: (HomeApp & { summary: string; carouselOrder: number })[] = [
     group: 'Review plays',
   },
   {
-    summary: 'Preview hit circle timing and undo edits.',
+    summary: 'Preview timing offsets and undo edits.',
     title: 'Mapping tools',
     icon: 'SlidersHorizontal',
     illustration: 'timing',
     description:
-      'Shift hit circles in a saved difficulty. Compare times, apply to a Toolbox copy and restore backups.',
+      'Shift hit objects in any game mode. Compare times, apply to a Toolbox copy and restore backups.',
     href: '#mapping-tools',
     id: 'mapping-tools',
     carouselOrder: 89,
-    caption: 'Adjust hit circle timing',
+    caption: 'Adjust hit object timing',
     group: 'Create',
   },
   {

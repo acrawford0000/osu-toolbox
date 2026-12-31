@@ -5,12 +5,16 @@ import type { Snapshot } from '../modules/mapping-tools/src/desktop';
 const url = 'http://127.0.0.1:' + (process.env.MAPPING_TOOLBOX_PORT || 4420) + '/';
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const apply = 'Apply all 6 to copy';
+type Timing = Pick<Snapshot, 'times' | 'ends'>;
 
 // Simulate only native replies here. Rust tests exercise the actual file and transaction layers.
 async function start(page: Page) {
   await page.addInitScript(() => {
     const base = [42000, 42250, 42500, 42750, 43250, 43500];
-    const shift = (values: number[], n: number) => values.map((time) => time + n);
+    const shift = (data: Timing, n: number) => ({
+      times: data.times.map((time) => time + n),
+      ends: data.ends.map((time) => time + n),
+    });
     let release: (() => void) | undefined;
     Object.assign(window, {
       isTauri: true,
@@ -38,12 +42,12 @@ async function start(page: Page) {
           }
           if (command !== 'mapping_tools') return null;
           const r = args.request;
-          const state: { head: Snapshot; backups: number[][] } | null = JSON.parse(
+          const state: { head: Snapshot; backups: Timing[] } | null = JSON.parse(
             sessionStorage.mapping || 'null',
           );
           if (r.op === 'list') return state ? [state.head.copy] : [];
           if (r.op === 'validate') {
-            if (!r.text.startsWith('\ufeffosu file format v14\r\n'))
+            if (!/^\ufeffosu file format v(14|128)\r\n/.test(r.text))
               throw Error('Invalid synthetic source.');
             sessionStorage.validated = r.text;
             return;
@@ -51,7 +55,12 @@ async function start(page: Page) {
           if (r.op === 'example' || r.op === 'open') {
             const file = r.op === 'open';
             if (file && sessionStorage.validated !== r.text) throw Error('Unvalidated');
-            const times = file ? [...base, 44000] : base;
+            const mixed = file && r.text.startsWith('\ufeffosu file format v128');
+            const times = mixed ? [3.1, 1002.4, 2007.125, 4300.25] : file ? [...base, 44000] : base;
+            const ends = mixed ? [3.1, 1502.4, 3009.125, 5900.25] : times;
+            const kinds: Snapshot['kinds'] = mixed
+              ? ['circle', 'slider', 'spinner', 'hold']
+              : times.map(() => 'circle');
             const copy = {
               id: 1,
               name: 'Glass Harbor [Hard].osu',
@@ -62,8 +71,11 @@ async function start(page: Page) {
               { version: 2, label: 'Shift −4 ms', created: 2000 },
               { version: 1, label: 'Imported', created: 1000 },
             ];
-            const head = { copy, times, shown: 2, history };
-            sessionStorage.mapping = JSON.stringify({ head, backups: [shift(times, 4), times] });
+            const head = { copy, times, ends, kinds, shown: 2, history };
+            sessionStorage.mapping = JSON.stringify({
+              head,
+              backups: [shift(head, 4), { times, ends }],
+            });
             return head;
           }
           if (!state || r.id !== 1) throw Error('No copy');
@@ -71,19 +83,21 @@ async function start(page: Page) {
           if (r.op === 'read' && r.version === 2 && sessionStorage.damaged)
             throw Error('Damaged backup.');
           if (r.op === 'read')
-            return r.version ? { ...head, shown: r.version, times: backups[r.version - 1] } : head;
+            return r.version ? { ...head, shown: r.version, ...backups[r.version - 1] } : head;
           if (r.expected !== head.copy.version) throw Error('Stale copy');
           if (r.op === 'remove') {
             delete sessionStorage.mapping;
             return;
           }
           if (r.op === 'preview') {
+            if (head.kinds.includes('slider') && r.offset > 100)
+              throw Error("This offset changes a slider's duration. Try a smaller offset.");
             if (sessionStorage.delay)
               await new Promise<void>((done) => {
                 release = done;
               });
             return {
-              times: shift(head.times, r.offset),
+              ...shift(head, r.offset),
               offset: r.offset,
               token: 'verified-' + r.offset,
             };
@@ -93,14 +107,14 @@ async function start(page: Page) {
           if (sessionStorage.failSave) throw Error('Backup failed. Check free space.');
           const restore = r.op === 'restore';
           if (!restore && r.op !== 'apply') throw Error('Unexpected command');
-          head.times = restore ? backups[r.version - 1]! : shift(head.times, r.offset);
+          Object.assign(head, restore ? backups[r.version - 1]! : shift(head, r.offset));
           head.shown = ++head.copy.version;
           head.history.unshift({
             version: head.shown,
             created: 3000,
             label: restore ? 'Restored v' + r.version : 'Shift +' + r.offset + ' ms',
           });
-          backups.push(head.times);
+          backups.push({ times: head.times, ends: head.ends });
           sessionStorage.mapping = JSON.stringify(state);
           return head;
         },
@@ -192,7 +206,7 @@ test('Mapping tools · narrow import, retry, pagination and cancellation', async
     await page.screenshot({ path: process.env.MAPPING_CAPTURE + '/narrow.png', fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(480);
   await button(page, 'Circle 6').click();
-  await button(page, 'Next circle').click();
+  await button(page, 'Next hit object').click();
   await expect(button(page, 'Circle 7')).toHaveAttribute('aria-pressed', 'true');
   await button(page, 'Discard preview').click();
   await page.evaluate(() => (sessionStorage.delay = 'yes'));
@@ -202,6 +216,40 @@ test('Mapping tools · narrow import, retry, pagination and cancellation', async
   await expect(page.getByLabel('Time offset (ms)')).toBeFocused();
   await expect(button(page, 'Apply all 7 to copy')).toHaveCount(0);
 });
+test('Mapping tools · mixed v128 objects retain fractional starts and ends', async ({ page }) => {
+  await start(page);
+  await page.locator('input[type=file][accept=".osu"]').setInputFiles({
+    name: 'Mixed.osu',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('\ufeffosu file format v128\r\n'),
+  });
+  await expect(button(page, 'Spinner 3')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('00:03:009.125', { exact: true })).toBeVisible();
+  const offset = page.getByLabel('Time offset (ms)');
+  await offset.fill('+101');
+  await button(page, 'Preview changes').click();
+  await expect(page.getByText(/changes a slider's duration/)).toBeFocused();
+  await expect(button(page, 'Apply all 4 to copy')).toHaveCount(0);
+  await offset.fill('+12');
+  await button(page, 'Preview changes').click();
+  const table = page.getByRole('table', { name: 'Hit objects' });
+  await expect(table.getByText('00:00:003.1')).toBeVisible();
+  await expect(table.getByText('00:01:014.4')).toBeVisible();
+  await expect(page.getByText('00:03:021.125', { exact: true })).toBeVisible();
+  await button(page, 'Previous hit object').click();
+  await expect(button(page, 'Slider 2')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('00:01:502.4', { exact: true })).toBeVisible();
+  await expect(page.getByText('00:01:514.4', { exact: true })).toBeVisible();
+  await button(page, 'Hold 4').click();
+  await expect(page.getByText('00:05:912.25', { exact: true })).toBeVisible();
+  await button(page, 'Apply all 4 to copy').click();
+  await expect(page.getByText('Toolbox copy v3')).toBeVisible();
+  await expect(page.getByText('00:05:912.25', { exact: true })).toBeVisible();
+  await button(page, 'Backups & restore').click();
+  await button(page, 'Inspect v2').click();
+  await expect(table.getByText('End 00:05:900.25')).toBeVisible();
+});
+
 test('Mapping tools · zoomed keyboard review and named palette', async ({ page }) => {
   await page.setViewportSize({ width: 760, height: 780 });
   await page.addInitScript(() => localStorage.setItem('osu-toolbox.theme.v1', 'nord'));

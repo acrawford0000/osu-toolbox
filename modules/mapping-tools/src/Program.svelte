@@ -67,7 +67,12 @@
   const previous = $derived(snapshot?.history[1]);
   const last = $derived(snapshot?.history[0]?.label ?? '');
 
-  // Home remounts this screen. Restore the last field or circle after the launcher focuses main.
+  function objectName(source: Snapshot, index: number) {
+    const kind = source.kinds[index] ?? 'object';
+    return kind.charAt(0).toUpperCase() + kind.slice(1) + ' ' + (index + 1);
+  }
+
+  // Home remounts this screen. Restore the last field or hit object after the launcher focuses main.
   let returnTo = '';
   let caret: [number, number] | undefined;
   function remember(event: FocusEvent) {
@@ -75,7 +80,7 @@
     const control = event.target;
     if (control === field) returnTo = 'offset';
     else if (control instanceof HTMLElement) {
-      if (control.dataset.circle) returnTo = 'circle';
+      if (control.dataset.hitObject) returnTo = 'object';
       else if (control.dataset.mappingAction) returnTo = control.dataset.mappingAction;
     }
   }
@@ -95,7 +100,7 @@
         const action = document.querySelector<HTMLElement>(
           `[data-mapping-action="${returnTo}"]:enabled`,
         );
-        const row = document.querySelector<HTMLElement>(`[data-circle="${selected + 1}"]`);
+        const row = document.querySelector<HTMLElement>(`[data-hit-object="${selected + 1}"]`);
         const target = action ?? row;
         target?.focus({ preventScroll: true });
         target?.scrollIntoView({ block: 'nearest' });
@@ -136,7 +141,7 @@
         ) {
           if (view === 'transform') field?.focus();
           else if (view === 'history')
-            document.querySelector<HTMLElement>('[data-circle]')?.focus();
+            document.querySelector<HTMLElement>('[data-hit-object]')?.focus();
           else document.getElementById('main')?.focus();
         }
       }
@@ -258,7 +263,7 @@
     await run('Previewing changes', (api) => compare(api, source));
     await tick();
     if (!visible || view !== 'transform' || cancelled || failure) return;
-    document.querySelector<HTMLElement>(`[data-circle="${selected + 1}"]`)?.focus();
+    document.querySelector<HTMLElement>(`[data-hit-object="${selected + 1}"]`)?.focus();
   }
 
   async function apply(source: Snapshot, draft: Preview) {
@@ -374,8 +379,8 @@
     </Panel>
     <Panel title={'Inspecting v' + source.shown} icon="Eye" compact>
       {#if inspecting}
-        <Note>Read-only backup · {total} hit circles</Note>
-        {@render circles(source)}
+        <Note>Read-only backup · {source.times.length} hit objects</Note>
+        {@render objects(source)}
         {@render restoreButton(source, source.shown)}
       {:else}
         <Note>Inspect an earlier version to check its timing before restoring it.</Note>
@@ -384,8 +389,8 @@
   </Layout>
 {/snippet}
 
-{#snippet circles(source: Snapshot)}
-  <Table.Root aria-label="Hit circles" density="compact">
+{#snippet objects(source: Snapshot)}
+  <Table.Root aria-label="Hit objects" density="compact">
     <Table.Header>
       <Table.Row>
         <Table.Head>Object</Table.Head>
@@ -402,14 +407,19 @@
             <Button
               size="auto"
               variant="ghost"
-              data-circle={id + 1}
+              data-hit-object={id + 1}
               aria-pressed={active}
               onclick={() => (selected = id)}
             >
-              <Icon name={active ? 'CircleDot' : 'CircleDashed'} />Circle {id + 1}
+              <Icon name={active ? 'CircleDot' : 'CircleDashed'} />{objectName(source, id)}
             </Button>
           </Table.Cell>
-          <Table.Cell numeric>{stamp(time)}</Table.Cell>
+          <Table.Cell numeric>
+            {stamp(time)}
+            {#if inspecting && source.kinds[id] !== 'circle'}
+              <Note>End {stamp(source.ends[id])}</Note>
+            {/if}
+          </Table.Cell>
           {#if preview && !inspecting}
             <Table.Cell numeric>
               <LabelValue tone="accent">{stamp(preview.times[id])}</LabelValue>
@@ -419,12 +429,12 @@
       {/each}
     </Table.Body>
   </Table.Root>
-  {#if total > pageSize}
+  {#if source.times.length > pageSize}
     <Pager
       page={start / pageSize}
       size={pageSize}
-      {total}
-      noun="circles"
+      total={source.times.length}
+      noun="objects"
       change={async (page) => {
         selected = page * pageSize;
       }}
@@ -484,12 +494,12 @@
       {#if view === 'open' || !snapshot}
         <PageHeader
           title={view === 'history' ? 'Backups & restore' : 'Mapping tools'}
-          description="Shift hit circle times on a Toolbox copy. The source stays read-only."
+          description="Shift hit object times on a Toolbox copy. The source stays read-only."
         />
         <Panel title="Property Transformer" icon="SlidersHorizontal">
           <Note>
-            Try a +12 ms preview, or open an osu!standard v14 difficulty with only hit circles.
-            Maximum 8 MiB.
+            Try a +12 ms preview or open a saved difficulty from any mode. Choose a stable v1–14 or
+            lazer v128 file up to 8 MiB.
           </Note>
           <Layout kind="row">
             <Button disabled={!!busy || !!preview} onclick={() => open()}>Try example</Button>
@@ -546,6 +556,20 @@
       {:else}
         {@const source = snapshot}
         {@const current = 'Current (v' + source.shown + ')'}
+        {#snippet timing(label: string, data: Snapshot | Preview, accent = false)}
+          {@const hasEnd = source.kinds[selected] !== 'circle'}
+          {@const tone = accent ? 'accent' : 'normal'}
+          <Layout kind="tight">
+            <Note>{label}{hasEnd ? ' · Start' : ''}</Note>
+            <LabelValue size={hasEnd ? 'large' : 'headline'} {tone}>
+              {stamp(data.times[selected])}
+            </LabelValue>
+            {#if hasEnd}
+              <Note>End</Note>
+              <LabelValue size="large" {tone}>{stamp(data.ends[selected])}</LabelValue>
+            {/if}
+          </Layout>
+        {/snippet}
         <PageHeader
           title={source.copy.title}
           description={`Source · ${source.copy.name} · Read-only${preview ? ' · Discard preview to open another file.' : ''}`}
@@ -572,7 +596,7 @@
               <Select
                 label="Scope"
                 value="all"
-                options={[{ value: 'all', label: `All ${total} hit circles` }]}
+                options={[{ value: 'all', label: `All ${total} hit objects` }]}
                 disabled
               />
             </Layout>
@@ -600,7 +624,7 @@
         <Panel
           compact
           title={(preview ? 'Timing comparison' : 'Current timing') +
-            (total > pageSize ? ` · Circles ${start + 1}–${start + rows.length}` : '')}
+            (total > pageSize ? ` · Objects ${start + 1}–${start + rows.length}` : '')}
           icon="ChartLine"
         >
           {#snippet action()}
@@ -608,7 +632,7 @@
               {#if preview}
                 <Badge>{total} changes</Badge><Badge variant="secondary">0 skipped</Badge>
               {:else}
-                <Badge variant="secondary">{total} hit circles</Badge>
+                <Badge variant="secondary">{total} hit objects</Badge>
               {/if}
             </Layout>
           {/snippet}
@@ -622,17 +646,17 @@
           />
         </Panel>
         <Layout kind="inspector">
-          <Panel compact title="Hit circles" icon="List">
+          <Panel compact title="Hit objects" icon="List">
             {#snippet action()}<Note>{start + 1}–{start + rows.length} of {total}</Note>{/snippet}
-            {@render circles(source)}
+            {@render objects(source)}
           </Panel>
-          <Panel compact title={'Circle ' + (selected + 1)} icon="CircleDot">
+          <Panel compact title={objectName(source, selected)} icon="CircleDot">
             {#snippet action()}
               <Layout kind="row">
                 <Button
                   variant="outline"
                   size="icon-sm"
-                  aria-label="Previous circle"
+                  aria-label="Previous hit object"
                   disabled={selected <= 0}
                   onclick={() => selected--}
                 >
@@ -641,7 +665,7 @@
                 <Button
                   variant="outline"
                   size="icon-sm"
-                  aria-label="Next circle"
+                  aria-label="Next hit object"
                   disabled={selected + 1 >= total}
                   onclick={() => selected++}
                 >
@@ -650,25 +674,17 @@
               </Layout>
             {/snippet}
             <Layout kind="between">
-              <Layout kind="tight">
-                <Note>{current}</Note>
-                <LabelValue size="headline">{stamp(source.times[selected])}</LabelValue>
-              </Layout>
+              {@render timing(current, source)}
               {#if preview}
                 <Icon name="ArrowRight" />
-                <Layout kind="tight">
-                  <Note>Preview</Note>
-                  <LabelValue size="headline" tone="accent">
-                    {stamp(preview.times[selected])}
-                  </LabelValue>
-                </Layout>
+                {@render timing('Preview', preview, true)}
               {/if}
             </Layout>
             {#if preview}
               {@const draft = preview}
               <Layout kind="tight">
                 <strong>
-                  All {total} hit circles move {Math.abs(draft.offset)} ms {draft.offset > 0
+                  All {total} hit objects move {Math.abs(draft.offset)} ms {draft.offset > 0
                     ? 'later'
                     : 'earlier'}.
                 </strong>
@@ -698,7 +714,7 @@
               </Layout>
             {:else}
               <Note>
-                Preview changes to compare all {total} hit circles before applying a shift.
+                Preview changes to compare all {total} hit objects before applying a shift.
               </Note>
             {/if}
           </Panel>

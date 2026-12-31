@@ -26,7 +26,7 @@ Press **/** on the home screen to search by name or task. Select an app to previ
 | [Beatmap Explorer](docs/beatmap-explorer.md)               | Browse maps by mode or gameplay tag, including ones you haven’t played.                                |
 | [Collection Manager](docs/collection-manager.md)           | Organize local copies of your collections, preview maps and restore earlier versions.                  |
 | [Lyrics to Storyboard Generator](docs/lyric-storyboard.md) | Turn timed lyrics into an osu! storyboard and preview each line before exporting.                      |
-| [Mapping tools](docs/mapping-tools.md)                     | Preview hit circle offsets, edit a Toolbox copy and restore backups.                                   |
+| [Mapping tools](docs/mapping-tools.md)                     | Preview timing offsets in all four modes, edit a Toolbox copy and restore backups.                     |
 | [Mapset Verifier](docs/mapset-verifier.md)                 | Spot timing conflicts and compare difficulties. [See what’s checked](docs/mapset-verifier-parity.csv). |
 | [Medal Browser](docs/medal-browser.md)                     | Look up hints, see when you earned each medal and pick your next challenge.                            |
 | [Music player](docs/music.md) (shared)                     | Use **Browse music** to shuffle a collection while you work in any app.                                |

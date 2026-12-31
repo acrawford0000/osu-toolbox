@@ -9,7 +9,7 @@ const EXAMPLE: &str = include_str!("../src/glass-harbor.osu");
 fn run(dir: &Path, request: Request) -> Response {
     execute(dir, request, || false).unwrap()
 }
-fn preview(dir: &Path, offset: i32) -> (Vec<i32>, String) {
+fn preview(dir: &Path, offset: i32) -> (Vec<f64>, String) {
     let Response::Preview { times, token, .. } = run(
         dir,
         Request::Preview {
@@ -56,17 +56,23 @@ fn reference_and_immutable_backups() {
     assert_eq!(copy.title, "Glass Harbor [Hard]");
     assert_eq!(shown, 2);
     // Mapping Tools v2.0.9 core, see docs/mapping-tools-comparison.md.
-    assert_eq!(times, [42000, 42250, 42500, 42750, 43250, 43500]);
+    assert_eq!(
+        times,
+        [42000.0, 42250.0, 42500.0, 42750.0, 43250.0, 43500.0]
+    );
     assert_eq!(
         preview(dir, -4).0,
-        [41996, 42246, 42496, 42746, 43246, 43496]
+        [41996.0, 42246.0, 42496.0, 42746.0, 43246.0, 43496.0]
     );
     assert_eq!(
         preview(dir, 250).0,
-        [42250, 42500, 42750, 43000, 43500, 43750]
+        [42250.0, 42500.0, 42750.0, 43000.0, 43500.0, 43750.0]
     );
     let (after, token) = preview(dir, 12);
-    assert_eq!(after, [42012, 42262, 42512, 42762, 43262, 43512]);
+    assert_eq!(
+        after,
+        [42012.0, 42262.0, 42512.0, 42762.0, 43262.0, 43512.0]
+    );
     let Response::Snapshot { shown, times, .. } = run(dir, apply(&token)) else {
         panic!("apply")
     };
@@ -217,4 +223,97 @@ fn import_cancel_and_identity() {
     };
     assert_eq!(copies.iter().map(|c| c.id).collect::<Vec<_>>(), [3, 2]);
     assert!(execute(dir, Request::Remove { id: 1, expected: 1 }, || false).is_err());
+}
+
+#[test]
+fn mixed_lazer_import_preview_apply_and_restore() {
+    let root = tempdir().unwrap();
+    let dir = root.path();
+    // Synthetic file with the reported shape. No user map or media is bundled.
+    let chart = |delta: i32| {
+        use std::fmt::Write;
+        let mut text = String::from(
+            "\u{feff}osu file format v128\r\n[General]\r\nMode: 0\r\n[Metadata]\r\nTitle:Mixed\r\nVersion:Test\r\n[Difficulty]\r\nSliderMultiplier:1\r\n[TimingPoints]\r\n0,500,4,2,0,70,1,0\r\n[HitObjects]\r\n",
+        );
+        for i in 0..441 {
+            let fields = if i < 171 {
+                "6,0,L|100:0,1,100"
+            } else {
+                "1,0,0:0:0:0:"
+            };
+            write!(text, "0,0,{},{}\r\n", 205 + i * 600 + delta, fields).unwrap();
+        }
+        text
+    };
+    let name = "Synthetic [Mixed].osu".to_owned();
+    let text = chart(0);
+    assert!(matches!(
+        run(
+            dir,
+            Request::Validate {
+                name: name.clone(),
+                text: text.clone()
+            }
+        ),
+        Response::Valid
+    ));
+    let Response::Snapshot {
+        times, kinds, ends, ..
+    } = run(dir, Request::Open { name, text })
+    else {
+        panic!("open")
+    };
+    assert_eq!(times.len(), 441);
+    assert_eq!(kinds.iter().filter(|&&k| k == "slider").count(), 171);
+    assert_eq!(kinds.iter().filter(|&&k| k == "circle").count(), 270);
+    assert_eq!((times[0], ends[0]), (205., 705.));
+    let Response::Preview {
+        times, ends, token, ..
+    } = run(
+        dir,
+        Request::Preview {
+            id: 1,
+            expected: 1,
+            offset: 12,
+        },
+    )
+    else {
+        panic!("preview")
+    };
+    assert_eq!((times[0], ends[0]), (217., 717.));
+    run(
+        dir,
+        Request::Apply {
+            id: 1,
+            expected: 1,
+            offset: 12,
+            token,
+        },
+    );
+    assert_eq!(bytes(dir, 2), chart(12).as_bytes());
+    run(
+        dir,
+        Request::Restore {
+            id: 1,
+            expected: 2,
+            version: 1,
+        },
+    );
+    let Response::Snapshot {
+        shown,
+        kinds: restored,
+        ..
+    } = run(
+        dir,
+        Request::Read {
+            id: 1,
+            version: None,
+        },
+    )
+    else {
+        panic!("reopen")
+    };
+    assert_eq!(shown, 3);
+    assert_eq!(restored, kinds);
+    assert_eq!(bytes(dir, 3), chart(0).as_bytes());
 }

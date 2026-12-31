@@ -12,10 +12,12 @@ export type Copy = {
 export type Snapshot = {
   copy: Copy; // current head
   shown: number; // version being inspected
-  times: number[]; // whole ms in original file order
+  times: number[]; // start times in ms, in original file order
+  ends: number[]; // circles end at their start
+  kinds: ('circle' | 'slider' | 'spinner' | 'hold')[];
   history: Version[]; // newest first
 };
-export type Preview = { offset: number; times: number[]; token: string };
+export type Preview = { offset: number; times: number[]; ends: number[]; token: string };
 export interface Mapping {
   list(): Promise<Copy[]>;
   validate(file: File): Promise<void>;
