@@ -4,9 +4,11 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./mapping": "./src/mapping.ts",
     "./storyboard": "./src/storyboard.ts"
   },
   "dependencies": {
+    "@osu-toolbox/module-mapping-tools": "workspace:*",
     "@osu-toolbox/module-skin-studio": "workspace:*",
     "@osu-toolbox/module-replay-viewer": "workspace:*",
     "@osu-toolbox/module-mapset-verifier": "workspace:*",

@@ -10,6 +10,7 @@ mod discovery;
 /// Public player scores and native replay exports.
 pub mod downloader;
 mod export;
+pub mod mapping;
 /// Local, read-only tournament browser source.
 pub mod obs;
 pub mod playstyle;

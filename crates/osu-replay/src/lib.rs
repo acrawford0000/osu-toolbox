@@ -12,6 +12,8 @@ pub use health::{HealthCurve, HealthInput, Kind as HealthKind, health_curve};
 #[cfg(feature = "playback")]
 mod map;
 #[cfg(feature = "playback")]
+pub mod mapping;
+#[cfg(feature = "playback")]
 mod performance;
 #[cfg(feature = "playback")]
 mod scoring;

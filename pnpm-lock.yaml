@@ -386,6 +386,9 @@ importers:
       '@osu-toolbox/module-lyric-storyboard':
         specifier: workspace:*
         version: link:../../../modules/lyric-storyboard
+      '@osu-toolbox/module-mapping-tools':
+        specifier: workspace:*
+        version: link:../../../modules/mapping-tools
       '@osu-toolbox/module-mapset-verifier':
         specifier: workspace:*
         version: link:../../../modules/mapset-verifier
@@ -545,6 +548,18 @@ importers:
       fflate:
         specifier: 0.8.2
         version: 0.8.2
+      svelte:
+        specifier: 'catalog:'
+        version: 5.61.0
+
+  modules/mapping-tools:
+    dependencies:
+      '@osu-toolbox/api-bridge':
+        specifier: workspace:*
+        version: link:../../packages/api-bridge
+      '@osu-toolbox/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       svelte:
         specifier: 'catalog:'
         version: 5.61.0
@@ -725,6 +740,9 @@ importers:
       '@osu-toolbox/module-collection-manager':
         specifier: workspace:*
         version: link:../../modules/collection-manager
+      '@osu-toolbox/module-mapping-tools':
+        specifier: workspace:*
+        version: link:../../modules/mapping-tools
       '@osu-toolbox/module-mapset-verifier':
         specifier: workspace:*
         version: link:../../modules/mapset-verifier

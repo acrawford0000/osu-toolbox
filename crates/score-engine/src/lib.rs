@@ -28,6 +28,7 @@ pub use downloads::pool_chart;
 mod lazer;
 mod library;
 mod links;
+pub mod mapping;
 mod maps;
 pub mod mapsets;
 mod online_replays;

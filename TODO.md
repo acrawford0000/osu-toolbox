@@ -177,7 +177,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### Mapping tools
 
-- [ ] Inventory [Mapping Tools](https://github.com/OliBomby/Mapping_Tools), verify licensing and scope a Rust equivalent. Reuse existing beatmap parsing and editing capabilities, compare results on fixtures and support preview, backups and undo.
+- [ ] Extend [Mapping tools](docs/mapping-tools.md) beyond v14 standard circle offsets using the [pinned inventory](docs/mapping-tools-comparison.md). Compare each new operation on synthetic fixtures, including slider timing and spinner or hold endpoints, before enabling it. Keep unsupported edits blocked. Check release-scale performance and native recovery on macOS and Linux.
 
 ## Delivery
 
