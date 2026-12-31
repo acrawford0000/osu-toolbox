@@ -1,4 +1,6 @@
 <script lang="ts">
+  import MappingTools from '@osu-toolbox/module-mapping-tools';
+  import { mapping } from '@osu-toolbox/score-bridge/mapping';
   import { saveStoryboard } from '@osu-toolbox/score-bridge/storyboard';
   import UpdateHost from '@osu-toolbox/api-bridge/update-host';
   import LyricStoryboard from '@osu-toolbox/module-lyric-storyboard';
@@ -272,6 +274,7 @@
         </AppShell>{/if}
     {/await}
   {/if}
+  <MappingTools {mapping} visible={hash === '#mapping-tools'} backToToolbox="#tools" />
   <LyricStoryboard {saveStoryboard} visible={hash === '#lyric-storyboard'} backToToolbox="#tools" />
   <BeatmapAuditor {auditor} visible={hash === '#beatmap-auditor'} backToToolbox="#tools" />
   <TournamentClient

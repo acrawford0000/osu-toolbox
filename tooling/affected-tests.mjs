@@ -16,6 +16,7 @@ const toolbox = new Set([
   'global-settings',
   'home',
   'lyric-storyboard',
+  'mapping-tools',
   'mapset-verifier',
   'mapset-verifier-history',
   'medal-browser',

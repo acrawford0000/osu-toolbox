@@ -17,6 +17,7 @@ Open a route in the [Toolbox dev server](http://127.0.0.1:1420) after starting `
 | [Beatmap Explorer](beatmap-explorer.md) | [`#beatmap-explorer`](http://127.0.0.1:1420/#beatmap-explorer) | [Module](../modules/beatmap-explorer/src) | [beatmap-explorer.spec.ts](../tests/beatmap-explorer.spec.ts) |
 | [Replay Viewer](replay-viewer.md) | [`#replay-viewer`](http://127.0.0.1:1420/#replay-viewer) | [Module](../modules/replay-viewer/src) | [replay-viewer.spec.ts](../tests/replay-viewer.spec.ts) |
 | [Score Downloader](score-downloader.md) | [`#score-downloader`](http://127.0.0.1:1420/#score-downloader) | [Module](../modules/score-downloader/src) | [score-downloader.spec.ts](../tests/score-downloader.spec.ts) |
+| [Mapping tools](mapping-tools.md) | [`#mapping-tools`](http://127.0.0.1:1420/#mapping-tools) | [Module](../modules/mapping-tools/src) | [mapping-tools.spec.ts](../tests/mapping-tools.spec.ts) |
 | [Skin Studio](skin-studio.md) | [`#skin-studio`](http://127.0.0.1:1420/#skin-studio) | [Module](../modules/skin-studio/src) | [skin-studio.spec.ts](../tests/skin-studio.spec.ts) |
 | [Collection Manager](collection-manager.md) | [`#collection-manager`](http://127.0.0.1:1420/#collection-manager) | [Module](../modules/collection-manager/src) | [collection-manager.spec.ts](../tests/collection-manager.spec.ts) |
 | [Medal Browser](medal-browser.md) | [`#medal-browser`](http://127.0.0.1:1420/#medal-browser) | [Module](../modules/medal-browser/src) | [medal-browser.spec.ts](../tests/medal-browser.spec.ts) |
