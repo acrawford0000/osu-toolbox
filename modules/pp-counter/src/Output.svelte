@@ -2,7 +2,7 @@
   import { PreviewFrame } from '@osu-toolbox/ui';
   import type { Host } from './host';
   import type { Counter } from './counters';
-  import { draw, play, sample } from './counter.js';
+  import { animate, animated, draw, play, sample } from './counter.js';
   let { host, counter }: { host: Host; counter: Counter } = $props();
   let canvas = $state<HTMLCanvasElement>();
   $effect(() => {
@@ -11,8 +11,17 @@
     canvas.height = counter.height;
     if (host.native) return play(canvas, counter.id, undefined, host.ready);
     const ctx = canvas.getContext('2d');
-    if (ctx) draw(ctx, counter.id, sample);
+    const node = canvas,
+      id = counter.id;
+    const render = () => {
+      if (ctx) {
+        ctx.clearRect(0, 0, node.width, node.height);
+        draw(ctx, id, sample);
+      }
+    };
+    render();
     document.title = 'Sample · ' + counter.name;
+    if (animated(id)) return animate(render);
   });
   function act(command: string) {
     if (host.native)

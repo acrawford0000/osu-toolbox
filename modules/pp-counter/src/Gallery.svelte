@@ -17,10 +17,11 @@
     StateView,
     matchWords,
   } from '@osu-toolbox/ui';
-  import { counters, type Counter } from './counters';
+  import type { Counter } from './counters';
   import Sample from './Sample.svelte';
 
   let {
+    counters,
     query = $bindable(''),
     status = $bindable(''),
     layout = $bindable(''),
@@ -34,6 +35,7 @@
     publish,
     editCounter,
   }: {
+    counters: readonly Counter[];
     query?: string;
     status?: string;
     layout?: string;
@@ -135,7 +137,9 @@
       <Layout kind="line">
         <Dialog
           title="{counter.name} credits and license"
-          description="osu! Toolbox contributors created {counter.name} and distribute it under the project's terms. It reads the tosu v2 feed."
+          description={counter.id.startsWith('custom-')
+            ? 'Local color design using the Toolbox renderer and tosu v2. Check its creator’s terms.'
+            : 'Toolbox design using the tosu v2 feed. Distributed under the project’s terms.'}
           trigger="Credits and license"
           variant="link"
           icon="Info"

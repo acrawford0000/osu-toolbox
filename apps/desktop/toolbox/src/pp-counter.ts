@@ -43,6 +43,7 @@ const external = {
 };
 export const ppHost: Host = {
   native: isTauri(),
+  catalog: (action) => invoke('counter_catalog', { action }),
   library: (provider, action, id) =>
     invoke<LibraryState | null>('pp_library', { provider, action, id }),
   preview: (provider, id) => invoke<string>('pp_preview', { provider, id }),

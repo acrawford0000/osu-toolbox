@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "retro",
+      "name": "Windows Classic",
+      "style": "classic",
+      "color": "#000080",
+      "text": "#ffffff"
+    },
+    {
+      "id": "sakura",
+      "name": "Sakura",
+      "style": "sakura",
+      "color": "#682846",
+      "text": "#ffb4ce"
+    },
+    {
+      "id": "prism",
+      "name": "Lazer Prism",
+      "style": "triangles",
+      "color": "#292044",
+      "text": "#ff78b5"
+    },
+    {
+      "id": "tidal",
+      "name": "Tidal glass",
+      "style": "jkps",
+      "color": "#174567",
+      "text": "#80ffda"
+    },
+    {
+      "id": "petal",
+      "name": "Petal",
+      "style": "jkps",
+      "color": "#662643",
+      "text": "#ffe1ec"
+    },
+    {
+      "id": "violet",
+      "name": "Ultraviolet",
+      "style": "jkps",
+      "color": "#302357",
+      "text": "#ff97d2"
+    }
+  ]
+}

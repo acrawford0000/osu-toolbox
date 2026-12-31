@@ -106,6 +106,7 @@ async function mockDesktop(page: Page) {
     Object.assign(window, {
       isTauri: true,
       ppCalls: calls,
+      catalogCalls: [] as string[],
       __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
       __TAURI_INTERNALS__: {
         transformCallback: () => 1,
@@ -125,6 +126,20 @@ async function mockDesktop(page: Page) {
           } = {},
         ) {
           if (cmd.startsWith('pp_')) calls.push(cmd + ':' + (action?.kind ?? link ?? ''));
+          if (cmd === 'counter_catalog') {
+            Reflect.get(window, 'catalogCalls').push(action);
+            const style = { color: '#124567', text: '#abcdef' };
+            return {
+              status: 'Library up to date.',
+              items:
+                String(action) === 'local'
+                  ? [{ ...style, id: 'custom-tosu-lake', name: 'Lake', style: 'sakura' }]
+                  : [
+                      { ...style, id: 'aurora', name: 'Aurora', style: 'triangles' },
+                      { ...style, id: 'sea', name: 'Sea', style: 'jkps' },
+                    ],
+            };
+          }
           if (cmd === 'pp_preview') throw 'Offline';
           if (cmd === 'pp_library') {
             switch (String(action)) {
@@ -346,4 +361,58 @@ test('Provider folders, cancellation, retry, archive, conflicts and bundled copi
   ).toBeVisible();
   await source.selectOption('starters');
   await expect(button(page, 'Install Orbit')).toBeVisible();
+});
+
+test('startup merges local counters and remote designs once, before opening the gallery', async ({
+  page,
+}) => {
+  await mockDesktop(page);
+  await page.routeWebSocket('ws://127.0.0.1:24050/websocket/v2', () => {});
+  await page.goto(root);
+  const calls = () => page.evaluate(() => Reflect.get(window, 'catalogCalls'));
+  await expect.poll(calls).toEqual(['local', 'update']);
+  await page.locator('[data-home-app="pp-counter"]').click();
+  await expect(button(page, 'Preview Lake, not installed')).toBeVisible();
+  await button(page, 'Preview Aurora, not installed').click();
+  await button(page, 'Install Aurora').click();
+  await button(page, 'Show Aurora').click();
+  await expect(button(page, 'Reset position')).toBeVisible();
+  await button(page, 'Close').click();
+  await button(page, 'JKPS').click();
+  const pick = page.getByLabel('Theme for next launch');
+  await pick.selectOption('sea');
+  await expect(button(page, 'Launch JKPS')).toBeDisabled();
+  await expect(button(page, 'Save and select preset')).toBeVisible();
+  await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+  await page.locator('[data-home-app="pp-counter"]').click();
+  expect(await calls()).toEqual(['local', 'update']);
+  await page.reload();
+  await button(page, 'Preview Aurora, installed').click();
+  await expect(button(page, 'Show Aurora')).toBeVisible();
+  await button(page, 'Save to Studio Favorites').click();
+  await expect(button(page, 'Add Aurora to skin')).toBeVisible();
+});
+
+test('bundled theme palettes agree with their repository folders', async () => {
+  const { execFileSync } = await import('node:child_process');
+  expect(
+    execFileSync(process.execPath, ['assets/counters/reindex.mjs', '--check'], {
+      encoding: 'utf8',
+    }),
+  ).toContain('counter and theme files');
+});
+test('Lazer Prism animates and freezes on reduced motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(root + '#pp-output-prism');
+  const frame = () => page.locator('canvas').evaluate((el) => el.toDataURL());
+  const before = await frame();
+  await expect.poll(async () => (await frame()) !== before).toBe(true);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  );
+  const still = await frame();
+  await page.evaluate(() => new Promise<void>((done) => setTimeout(done, 120)));
+  expect((await frame()) === still).toBe(true);
 });

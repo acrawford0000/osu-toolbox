@@ -1,4 +1,5 @@
 // @ts-check
+import bundled from '../../../assets/counters/index.json' with { type: 'json' };
 // Standalone ES module. The same file is copied to the operator's tosu static folder.
 // No Toolbox imports, external resources, account access or stored gameplay packets.
 export const designs = [
@@ -45,6 +46,56 @@ export const designs = [
     description: 'Large, high-contrast PP only.',
   },
 ];
+export const recipes = [...bundled.items];
+/** @param {typeof recipes} items */
+export function register(items) {
+  for (const item of items) {
+    if (!recipes.some((r) => r.id === item.id)) recipes.push(item);
+    if (item.style === 'jkps' || designs.some((d) => d.id === item.id)) continue;
+    designs.push({
+      id: item.id,
+      name: item.name,
+      width: 360,
+      height: 108,
+      description:
+        item.style === 'classic'
+          ? 'A retro desktop monitor with recessed readouts.'
+          : item.style === 'sakura'
+            ? 'Cherry blossoms on a plum backdrop.'
+            : 'Falling triangles and a luminous accent strip.',
+    });
+  }
+}
+register(bundled.items);
+/** @param {string} id */
+export function animated(id) {
+  return recipes.some((r) => r.id === id && r.style === 'triangles');
+}
+/** @param {()=>void} render */
+export function animate(render) {
+  let frame = 0,
+    last = 0;
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  /** @param {number} time */
+  function update(time) {
+    if (time - last >= 32) {
+      render();
+      last = time;
+    }
+    frame = requestAnimationFrame(update);
+  }
+  function reset() {
+    cancelAnimationFrame(frame);
+    render();
+    if (!motion.matches) frame = requestAnimationFrame(update);
+  }
+  reset();
+  motion.addEventListener('change', reset);
+  return () => {
+    cancelAnimationFrame(frame);
+    motion.removeEventListener('change', reset);
+  };
+}
 export const sample = { pp: 248, accuracy: 98.62, combo: 742 };
 
 /** @param {unknown} value @param {number} max */
@@ -183,6 +234,127 @@ export function draw(ctx, id, values) {
     ctx.fillStyle = color;
     ctx.fill();
   }
+  const recipe = recipes.find((r) => r.id === id && r.style !== 'jkps');
+  if (recipe) {
+    ctx.save();
+    const { color, text } = recipe;
+    const now =
+      typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+        ? 0
+        : performance.now() / 1000;
+    if (recipe.style === 'classic') {
+      box(0, 0, 360, 108, 0, '#0a0a0a');
+      box(0, 0, 358, 106, 0, '#ffffff');
+      box(2, 2, 356, 104, 0, '#c0c0c0');
+      box(5, 5, 350, 23, 0, color);
+      for (let i = 0; i < 3; i++)
+        box(11 + i * 4, 20 - i * 4, 3, 5 + i * 4, 0, ['#71f197', '#ffff79', '#ff897a'][i] ?? text);
+      ctx.fillStyle = text;
+      ctx.font = 'bold 14px Tahoma, Arial';
+      ctx.textAlign = 'left';
+      ctx.fillText('Performance Monitor', 30, 22);
+      for (let i = 0; i < 3; i++) {
+        const x = 292 + 20 * i;
+        box(x, 9, 18, 16, 0, '#121212');
+        box(x, 9, 17, 15, 0, 'white');
+        box(x + 1, 10, 15, 13, 0, '#c0c0c0');
+        label(x + 9, 21, 12, ['_', '□', '×'][i] ?? '', 14, 'black');
+      }
+      for (const [i, value] of [pp, acc, combo].entries()) {
+        const x = 8 + 116 * i;
+        box(x, 34, 112, 64, 0, 'white');
+        box(x, 34, 111, 63, 0, '#787878');
+        box(x + 2, 36, 109, 61, 0, '#e7e7e7');
+        label(x + 56, 54, 12, ['PP', 'ACCURACY', 'COMBO'][i] ?? '', 103, color);
+        label(x + 56, 85, i === 0 ? 30 : 23, value, 101, '#131313');
+      }
+    } else {
+      box(0, 0, 360, 108, 15, color);
+      ctx.clip();
+      if (recipe.style === 'sakura') {
+        const wash = ctx.createLinearGradient(0, 0, 350, 110);
+        wash.addColorStop(0, text + '56');
+        wash.addColorStop(0.6, '#240d2220');
+        wash.addColorStop(1, text + '32');
+        ctx.fillStyle = wash;
+        ctx.fillRect(0, 0, 360, 108);
+        ctx.strokeStyle = '#381928';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(0, 68);
+        ctx.quadraticCurveTo(13, 18, 114, 0);
+        ctx.moveTo(302, 108);
+        ctx.quadraticCurveTo(338, 78, 360, 21);
+        ctx.stroke();
+        for (const [x, y, r] of /** @type {[number,number,number][]} */ ([
+          [8, 45, 10],
+          [23, 26, 15],
+          [51, 14, 10],
+          [83, 4, 6],
+          [351, 50, 12],
+          [341, 75, 15],
+          [321, 98, 11],
+          [351, 103, 8],
+        ])) {
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(x);
+          for (let i = 0; i < 5; i++) {
+            ctx.rotate((2 * Math.PI) / 5);
+            ctx.fillStyle = i % 2 ? '#fff0eb' : text;
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.bezierCurveTo(-r, -r * 0.42, -r * 0.34, -r * 1.22, 0, -r * 0.8);
+            ctx.bezierCurveTo(r * 0.34, -r * 1.22, r, -r * 0.42, 0, 0);
+            ctx.fill();
+          }
+          box(-r * 0.18, -r * 0.18, r * 0.36, r * 0.36, 3, '#ffb55e');
+          ctx.restore();
+        }
+        for (let i = 0; i < 19; i++) {
+          ctx.save();
+          ctx.translate(32 + ((i * 73) % 295), (i * 67) % 106);
+          ctx.rotate(i * 1.5);
+          ctx.fillStyle = text + '65';
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 3.8, 1.6, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      } else {
+        const g = ctx.createLinearGradient(0, 0, 340, 105);
+        g.addColorStop(0, text + '80');
+        g.addColorStop(0.6, '#00000012');
+        g.addColorStop(1, '#683cbe87');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 360, 108);
+        for (let i = 0; i < 36; i++) {
+          const size = 5 + ((i * 17) % 23);
+          ctx.save();
+          ctx.translate((i * 139) % 373, ((i * 47 + now * (12 + (i % 6) * 3)) % 170) - 30);
+          ctx.rotate(i * 3.4 + now * (i % 2 ? 0.24 : -0.17));
+          ctx.globalAlpha = 0.1 + (i % 5) * 0.065;
+          shape(
+            [0, -size, size * 0.866, size * 0.5, -size * 0.866, size * 0.5],
+            i % 3 ? text : '#f2deff',
+          );
+          ctx.restore();
+        }
+        box(0, 0, 360, 108, 0, '#130d202e');
+        box(0, 103, 360, 5, 0, text);
+      }
+      for (const [i, value] of [pp, acc, combo].entries()) {
+        const x = [80, 191, 284][i] ?? 0;
+        ctx.shadowColor = '#16071d';
+        ctx.shadowBlur = 4;
+        label(x, 43, 12, ['LIVE PP', 'ACCURACY', 'COMBO'][i] ?? '', 81, text);
+        label(x, 76, i === 0 ? 34 : 21, value, i === 0 ? 91 : 84);
+        ctx.shadowBlur = 0;
+      }
+    }
+    ctx.restore();
+    return;
+  }
   switch (id) {
     case 'orbit':
       box(51, 15, 273, 104, 21, ink);
@@ -261,5 +433,19 @@ export function play(canvas, id, endpoint, ready) {
     );
   }
   paint(null);
-  return follow(paint, endpoint, ready);
+  /** @type {ReturnType<typeof project>} */
+  let latest = null;
+  const stop = follow(
+    (data) => {
+      latest = data;
+      paint(data);
+    },
+    endpoint,
+    ready,
+  );
+  const end = animated(id) ? animate(() => paint(latest)) : undefined;
+  return () => {
+    stop();
+    end?.();
+  };
 }

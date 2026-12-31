@@ -328,7 +328,7 @@ test('all PP groups flatten to native counters without replacing other scopes or
     },
   };
   const files = { [hudFile]: encodeSkinText(JSON.stringify(data)) };
-  expect(counterGroups).toHaveLength(6);
+  expect(counterGroups).toHaveLength(9);
   for (const group of counterGroups) {
     const added = addCounterGroup(files, group);
     expect(layers(added.files, 0).find((l) => l.id === added.id)).toMatchObject({

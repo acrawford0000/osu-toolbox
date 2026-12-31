@@ -194,7 +194,7 @@ fn manifest(entry: &Entry, bytes: &[u8]) -> Result<Vec<Node>> {
     }
     Ok(files)
 }
-fn client() -> Result<Client> {
+pub(crate) fn client() -> Result<Client> {
     Client::builder()
         .user_agent("osu-toolbox-pp-counter")
         .redirect(Policy::none())
@@ -202,7 +202,7 @@ fn client() -> Result<Client> {
         .build()
         .map_err(|_| NETWORK)
 }
-async fn fetch(http: &Client, url: Url, max: usize) -> Result<Vec<u8>> {
+pub(crate) async fn fetch(http: &Client, url: Url, max: usize) -> Result<Vec<u8>> {
     let mut response = http.get(url).send().await.map_err(|_| NETWORK)?;
     match response.status().as_u16() {
         200 => {}

@@ -168,7 +168,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 - [ ] Let users browse, preview and download JKPS skins and themes directly in Toolbox.
 - [ ] Add **Stop tosu** and **Stop JKPS** buttons.
 - [ ] Create original JKPS themes and download them automatically once the user selects the JKPS installation folder. Save all theme downloads directly to the correct theme directory without asking where to save them.
-- [ ] Verify [PP Counter](docs/pp-counter.md) with upstream companion releases, customized static folders and live stable/lazer feeds on supported systems. Check multi-monitor movement and platform window behavior.
+- [ ] Verify [PP Counter](docs/pp-counter.md) with upstream companion releases, customized static folders and live stable/lazer feeds on supported systems. Check multi-monitor movement, platform window behavior, JKPS palette creation and offline catalog recovery.
 - [ ] Check [native counter groups](docs/pp-counter.md#add-a-counter-to-skin-studio) in lazer for sizing, overlap and typography. Investigate explicit mappings for additional creator-approved community layouts, documenting unsupported effects and avoiding script execution.
 
 ### PP Recommender

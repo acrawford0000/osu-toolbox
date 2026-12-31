@@ -28,6 +28,7 @@ fn main() -> tauri::Result<()> {
         .manage(chart_bridge::Session::default())
         .manage(std::sync::Mutex::new(pp_companion::Session::default()))
         .manage(counter::library::Library::default())
+        .manage(counter::catalog::Catalog::default())
         .manage(output::Output::default())
         .on_window_event(|window, event| {
             output::cleanup(window, event);
@@ -38,6 +39,7 @@ fn main() -> tauri::Result<()> {
         })
         .invoke_handler(output::restrict_counter_and_preview_commands(
             api_bridge::with_connection![
+                counter::catalog::counter_catalog,
                 counter::library::pp_library,
                 counter::library::pp_preview,
                 counter::pp_status,

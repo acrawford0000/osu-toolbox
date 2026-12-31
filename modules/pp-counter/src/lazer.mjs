@@ -1,6 +1,6 @@
 // First-party mappings for Studio. Keep measurements in sync with counter.js.
 // No filesystem access, imported overlay code, game data or sample scores.
-import { designs } from './counter.js';
+import { designs, recipes } from './counter.js';
 
 const hud = 'osu.Game.Screens.Play.HUD.';
 const boxType = 'osu.Game.Skinning.Components.BoxElement, osu.Game';
@@ -10,12 +10,13 @@ const native = {
   combo: hud + 'ArgonComboCounter, osu.Game',
 };
 
-export const candidates = ['needle', 'orbit', 'mono', 'delta', 'ribbon', 'split'];
+export const candidates = designs.map((d) => d.id);
 
 // Coordinates are measured from the original canvas in counter.js. Convert
 // left/top box positions and text centres to the same top-left HUD anchor.
 export function study(id, left = 40, top = 100) {
-  if (!candidates.includes(id)) throw new RangeError('No reviewed mapping for this design.');
+  if (!designs.some((d) => d.id === id))
+    throw new RangeError('No reviewed mapping for this design.');
   if (![left, top].every((n) => Number.isFinite(n) && Math.abs(n) <= 4096))
     throw new RangeError('Expected finite HUD offsets within ±4096.');
   const design = designs.find((d) => d.id === id);
@@ -54,6 +55,19 @@ export function study(id, left = 40, top = 100) {
     target.push(part(native[field], x, y, 18, scale, { show_label, wireframe_opacity: 0 }));
   }
   switch (id) {
+    default: {
+      const r = recipes.find((item) => item.id === id);
+      if (!r) throw Error('Unknown palette.');
+      box(0, 0, 360, 108, 10, r.color);
+      box(0, 0, 360, 4, 1, r.text);
+      metric('pp', 72, 54, 0.72, true);
+      metric('accuracy', 186, 54, 0.47, true);
+      metric('combo', 294, 54, 0.47, true);
+      losses.push(
+        'Native counters keep the three values and palette. Window borders, blossoms and animated triangles are omitted.',
+      );
+      break;
+    }
     case 'needle':
       box(0, 0, 347, 70, 14, '#10111b', 0.96);
       box(13, 14, 4, 42, 2, '#80f1d7');
@@ -112,16 +126,19 @@ export function study(id, left = 40, top = 100) {
   return { design, losses, fragment: { Version: 1, DrawableInfo } };
 }
 
-export const counterGroups = candidates.map((id) => {
-  const { design, losses, fragment } = study(id, 0, 0);
-  if (!design) throw Error('Missing counter definition.');
-  const { global, osu = [] } = fragment.DrawableInfo;
-  return {
-    id,
-    name: design.name,
-    width: design.width,
-    height: design.height,
-    losses,
-    children: [...global, ...osu],
-  };
-});
+export function groups() {
+  return designs.map(({ id }) => {
+    const { design, losses, fragment } = study(id, 0, 0);
+    if (!design) throw Error('Missing counter definition.');
+    const { global, osu = [] } = fragment.DrawableInfo;
+    return {
+      id,
+      name: design.name,
+      width: design.width,
+      height: design.height,
+      losses,
+      children: [...global, ...osu],
+    };
+  });
+}
+export const counterGroups = groups();

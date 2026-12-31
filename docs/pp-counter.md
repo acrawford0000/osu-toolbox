@@ -5,7 +5,7 @@ Open **Toolbox → Tools → PP Counter** (`#pp-counter`). Dalton approved [A, g
 ## Using the app
 
 1. Choose **tosu**. Toolbox looks for a local installation in common folders and checks for an existing process and dashboard. For a portable copy use **Locate tosu** and select the trusted executable. **Start tosu** shows its path and working folder for confirmation. An existing instance can serve the overlay even if Toolbox did not launch it.
-2. Choose **Overlays**. Preview the six original designs offline, from Mono’s single value to Orbit’s PP, accuracy gauge and combo. Samples are illustrative. **Install** saves a choice in this Toolbox profile. **Show** opens the borderless desktop window. Confirm to replace the active design. The browser preview uses sample values.
+2. Choose **Overlays**. Preview the nine bundled designs offline, from Mono’s single value to Orbit’s PP, accuracy gauge and combo. Samples are illustrative. **Install** saves a choice in this Toolbox profile. **Show** opens the borderless desktop window. Confirm to replace the active design. The browser preview uses sample values.
 3. Drag the counter or choose **Move** and use the arrow keys. Right-click or press **Shift+F10** for **Always on top**, **Reset position** and **Close overlay**. Escape closes the focused output. Reset after changing monitors. The window stays open through Home and closes with Toolbox.
 4. For a browser source, use **Copy to tosu**, select the companion’s `static` directory and confirm the destination. Refresh the dashboard to find the new counter. This creates `Toolbox-<Name>` with an HTML page, local script and metadata. An existing directory blocks copying. Removing a starter from Toolbox leaves exported copies alone.
 
@@ -20,7 +20,17 @@ Open **Toolbox → Tools → PP Counter** (`#pp-counter`). Dalton approved [A, g
 
 If GitHub is offline or rate-limited, retry later. Release checks and dashboard connectivity are independent. A failed check says nothing about whether your installation is current.
 
+## Automatic design discovery
+
+When the desktop launcher opens, PP Counter loads bundled presets, local additions and the last valid catalog. It checks the [published index](https://raw.githubusercontent.com/acrawford0000/osu-toolbox/main/assets/counters/index.json) once per session with a six-second network deadline. No account or game data is sent. New IDs become available in the gallery and JKPS selector without another build. The current session keeps loaded designs stable. Revisions to cached IDs take effect after a subsequent restart. Bundled IDs retain their built-in rendering. A failed check keeps the saved collection usable.
+
+Use **Discover more → Open custom folder** to open `counters` under Toolbox app data. Add `tosu/<id>/design.json` or `jkps/<id>/design.json` and restart. Keep the managed `catalog.json` cache separate. See [folder examples, limits and publishing instructions](../assets/counters/README.md). The catalog contains data for fixed renderers. Arbitrary third-party overlay scripts remain in the separate community libraries.
+
+Windows Classic has raised panels and a title bar. Sakura uses cherry blossoms. Lazer Prism animates falling triangles on the selected preview, desktop window and tosu copy, respecting reduced motion. Cards show still frames.
+
 ## JKPS on Windows
+
+Choose a color preset and use **Save and select preset** to create its own new folder. Confirm the location, then launch when ready. Existing folders are protected. To reuse a previously saved preset select its configuration with **Add local theme**. Presets set button and text colors and use JKPS defaults for the rest. They do not launch JKPS automatically.
 
 Choose **JKPS**, locate a trusted `JKPS.exe` and preview the installation folder or choose a trusted theme’s `JKPS.cfg`. Key lights use synthetic input and approximate colors. No key capture occurs in Toolbox. **Launch JKPS** starts the external key monitor in the selected working folder after confirmation. Back up settings first. JKPS may write its configuration, statistics and logs there. Close the owned instance and relaunch to apply a different theme. Close external instances in JKPS itself. A denied or slow close never triggers a forced shutdown.
 
@@ -40,16 +50,19 @@ Choose **JKPS**, locate a trusted `JKPS.exe` and preview the installation folder
 
 **Save to Studio Favorites** works without an open skin. Go to **Skin Studio → Favorites → PP counters → Add to skin** to reuse the original design. Each insertion is independent. Edits stay in that working copy. **Unfavorite** leaves existing layers in place.
 
-| Design | Native elements                                      | Visible differences                                            |
-| ------ | ---------------------------------------------------- | -------------------------------------------------------------- |
-| Needle | Panel, accent, dividers, PP, accuracy and combo      | Native PP label replaces the mint suffix.                      |
-| Orbit  | Round and rectangular panels, PP, accuracy and combo | Accuracy stays numeric without the animated arc.               |
-| Mono   | Large standalone PP                                  | Native label and digits without the shadow.                    |
-| Delta  | Panel, top accent, PP, accuracy and combo            | A lavender edge replaces the peak.                             |
-| Ribbon | Panel, gold accent, PP, accuracy and combo           | Straight edges replace the slant. The changing bar is omitted. |
-| Split  | Two panels, PP, accuracy and combo                   | A darker PP panel keeps the light digits legible.              |
+| Design          | Native elements                                      | Visible differences                                            |
+| --------------- | ---------------------------------------------------- | -------------------------------------------------------------- |
+| Needle          | Panel, accent, dividers, PP, accuracy and combo      | Native PP label replaces the mint suffix.                      |
+| Orbit           | Round and rectangular panels, PP, accuracy and combo | Accuracy stays numeric without the animated arc.               |
+| Mono            | Large standalone PP                                  | Native label and digits without the shadow.                    |
+| Delta           | Panel, top accent, PP, accuracy and combo            | A lavender edge replaces the peak.                             |
+| Ribbon          | Panel, gold accent, PP, accuracy and combo           | Straight edges replace the slant. The changing bar is omitted. |
+| Split           | Two panels, PP, accuracy and combo                   | A darker PP panel keeps the light digits legible.              |
+| Windows Classic | Panel, accent, PP, accuracy and combo                | Native counters omit desktop borders.                          |
+| Sakura          | Panel, accent, PP, accuracy and combo                | Blossoms are omitted.                                          |
+| Lazer Prism     | Panel, accent, PP, accuracy and combo                | Animated triangles are omitted.                                |
 
-The [2026.1231.0-lazer layout format](https://github.com/ppy/osu/blob/fbbb469a0f91864804a1bd2b1f39a03b020a8add/osu.Game/Skinning/SkinLayoutInfo.cs) uses version 1. PP and accuracy are global. [Combo is scoped per ruleset](https://github.com/ppy/osu/blob/fbbb469a0f91864804a1bd2b1f39a03b020a8add/osu.Game/Skinning/Skin.cs#L333-L365). The [native counter](https://github.com/ppy/osu/blob/fbbb469a0f91864804a1bd2b1f39a03b020a8add/osu.Game/Screens/Play/HUD/PerformancePointsCounter.cs) uses lazer’s own performance calculations. Values and typography may differ from tosu. Studio flattens the [six supported groups](../modules/pp-counter/src/lazer.mjs) into native elements on export, keeping legacy migration behavior for version zero. A damaged, unsupported or oversized layout can block insertion. Correct the working copy or choose a new skin. Third-party HTML, scripts and animations have no automatic conversion.
+The [2026.1231.0-lazer layout format](https://github.com/ppy/osu/blob/fbbb469a0f91864804a1bd2b1f39a03b020a8add/osu.Game/Skinning/SkinLayoutInfo.cs) uses version 1. PP and accuracy are global. [Combo is scoped per ruleset](https://github.com/ppy/osu/blob/fbbb469a0f91864804a1bd2b1f39a03b020a8add/osu.Game/Skinning/Skin.cs#L333-L365). The [native counter](https://github.com/ppy/osu/blob/fbbb469a0f91864804a1bd2b1f39a03b020a8add/osu.Game/Screens/Play/HUD/PerformancePointsCounter.cs) uses lazer’s own performance calculations. Values and typography may differ from tosu. Studio flattens the [supported groups](../modules/pp-counter/src/lazer.mjs) into native elements on export, keeping legacy migration behavior for version zero. A damaged, unsupported or oversized layout can block insertion. Correct the working copy or choose a new skin. Third-party HTML, scripts and animations have no automatic conversion.
 
 ## Community libraries
 
@@ -61,7 +74,7 @@ Choose **Overlays → Source** or **Discover more**. The included catalog lists 
 - Refresh the tosu dashboard or open the downloaded layout in StreamCompanion’s web server. The latter supplies shared libraries. **Bundled** means an original `SC_` copy was found. Download creates a separate `Toolbox-` copy and includes the upstream license. Some overlays require external sites or services. Only run code you trust. Toolbox displays package details and still images and never loads the community page into its desktop overlay window.
 - **Open folder** shows the files. To remove a Toolbox download from the library, close it in the companion and use **Archive**. Choose a directory outside the library on the same drive. Confirm the move to a fresh folder with your edits intact. A missing or mismatched receipt blocks archiving. Existing, bundled and conflicting folders stay put.
 
-The catalog is a snapshot. **Refresh** rescans disk. **Check releases** concerns the tosu application. To refresh the shipped list, maintainers update both [repository revisions](../crates/pp-companion/src/community.rs) and the [index](../modules/pp-counter/src/community.json) together. Match each folder with an entry point to its Git tree ID, file count, total bytes and provider metadata. Check preview paths, notice hashes and creator terms. Run the package tests and the opt-in `cargo test --locked -p osu-toolbox public_overlay_sources -- --ignored` network check before shipping. Review existing receipts when moving to new revisions. A changed package is protected as a conflict.
+The third-party community catalog is a snapshot. **Refresh** rescans disk. **Check releases** concerns the tosu application. To refresh the shipped list, maintainers update both [repository revisions](../crates/pp-companion/src/community.rs) and the [index](../modules/pp-counter/src/community.json) together. Match each folder with an entry point to its Git tree ID, file count, total bytes and provider metadata. Check preview paths, notice hashes and creator terms. Run the package tests and the opt-in `cargo test --locked -p osu-toolbox public_overlay_sources -- --ignored` network check before shipping. Review existing receipts when moving to new revisions. A changed package is protected as a conflict.
 
 ## Ownership and checks
 

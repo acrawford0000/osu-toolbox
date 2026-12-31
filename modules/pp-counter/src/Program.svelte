@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, untrack } from 'svelte';
+  import { tick, untrack, onMount } from 'svelte';
   import {
     AppShell,
     Badge,
@@ -23,21 +23,56 @@
   import Community from './Community.svelte';
   import { Library } from './library.svelte';
   import Gallery from './Gallery.svelte';
-  import { counters, thumbnail } from './counters';
-  import { follow } from './counter.js';
+  import { counters as initial, thumbnail } from './counters';
+  import { follow, recipes, register } from './counter.js';
   import type { Host, Snapshot, Output, Action, Operation, Link, Report } from './host';
 
   let {
     host,
     editCounter,
+    catalogChanged,
     visible = true,
     backToToolbox,
   }: {
     host: Host;
+    catalogChanged?: () => void;
     editCounter?: (id: string, favorite: boolean) => void;
     visible?: boolean;
     backToToolbox?: string;
   } = $props();
+  let counters = $state.raw([...initial]);
+  let presets = $state.raw(recipes.filter((item) => item.style === 'jkps'));
+  let catalogStatus = $state('');
+  onMount(() => {
+    if (!host.native) return;
+    let disposed = false;
+    async function discover() {
+      for (const action of ['local', 'update'] as const) {
+        try {
+          const next = await host.catalog(action);
+          if (disposed) return;
+          register(next.items);
+          counters = [...initial];
+          presets = recipes.filter((item) => item.style === 'jkps');
+          catalogStatus = next.status;
+          catalogChanged?.();
+        } catch {
+          catalogStatus = 'Using bundled designs. Library check unavailable.';
+        }
+      }
+    }
+    void discover();
+    return () => {
+      disposed = true;
+    };
+  });
+  async function openCustom() {
+    try {
+      await host.catalog('open');
+    } catch {
+      error = 'Could not open the custom counters folder.';
+    }
+  }
   type Page = 'overlays' | 'tosu' | 'jkps' | 'settings';
   const libraries = untrack(() => ({
     tosu: new Library(host, 'tosu'),
@@ -49,11 +84,11 @@
   let collection = $derived(
     source === 'tosu' ? libraries.tosu : source === 'stream' ? libraries.stream : undefined,
   );
-  const sources = [
+  const sources = $derived([
     { value: 'starters', label: 'Toolbox · ' + counters.length },
     { value: 'tosu', label: 'tosu · ' + libraries.tosu.items.length },
     { value: 'stream', label: 'StreamCompanion · ' + libraries.stream.items.length },
-  ];
+  ]);
   $effect(() => {
     if (!visible || page !== 'overlays' || !collection) return;
     const current = collection;
@@ -66,7 +101,10 @@
   function load(): string[] {
     try {
       const data: unknown = JSON.parse(localStorage.getItem(storage) ?? '[]');
-      if (Array.isArray(data)) return counters.filter((c) => data.includes(c.id)).map((c) => c.id);
+      if (Array.isArray(data))
+        return data.filter(
+          (id): id is string => typeof id === 'string' && /^[a-z][a-z0-9-]{0,35}$/.test(id),
+        );
     } catch {
       /* An invalid catalog never starts a window or a companion. */
     }
@@ -93,7 +131,8 @@
     { name: 'Installation folder', color: '#1e1e1e', text: '#ffffff' },
     ...(report?.themes ?? []),
   ]);
-  let theme = $derived(themes[Number(selection)] ?? themes[0]!);
+  const preset = $derived(presets.find((item) => item.id === selection));
+  let theme = $derived(preset ?? themes[Number(selection)] ?? themes[0]!);
   let moving = $state(false);
   let pageTop = 0;
   let query = $state(''),
@@ -250,7 +289,7 @@
     try {
       const result = await host.action(action);
       if (result !== null) {
-        if (action.kind === 'theme') selection = String(result);
+        if (action.kind === 'theme' || action.kind === 'preset') selection = String(result);
         notice = message;
       }
     } catch (reason) {
@@ -316,6 +355,12 @@
       <Button disabled={managing} onclick={() => browse('stream')}>
         Browse StreamCompanion overlays
       </Button>
+      {#if host.native}
+        <Button variant="outline" onclick={openCustom}>
+          <Icon name="FolderOpen" />Open custom folder
+        </Button>
+        <Note>{catalogStatus} Add designs under tosu or jkps, then restart Toolbox.</Note>
+      {/if}
       <Note>Visit the providers for their latest additions and creator terms.</Note>
       <Button variant="outline" onclick={() => open('tosuGallery')}>
         tosu gallery<Icon name="ExternalLink" />
@@ -323,7 +368,7 @@
       <Button variant="outline" onclick={() => open('streamGallery')}>
         StreamCompanion gallery<Icon name="ExternalLink" />
       </Button>
-      <Note>Toolbox desktop windows and Skin Studio groups use the built-in designs.</Note>
+      <Note>Choose Toolbox under Source to show a counter or add it to Skin Studio.</Note>
     </Layout>
   </Dialog>
 {/snippet}
@@ -529,6 +574,7 @@
           {#key collection.provider}<Community library={collection} />{/key}
         {:else}
           <Gallery
+            {counters}
             {editCounter}
             bind:query
             bind:status={statusFilter}
@@ -657,7 +703,7 @@
                 </Button>
               {:else}
                 <Button
-                  disabled={busy || report.jkps.external || !report.jkps.installed}
+                  disabled={busy || !!preset || report.jkps.external || !report.jkps.installed}
                   onclick={() =>
                     run(
                       { kind: 'launch', program: 'jkps', theme: Number(selection) },
@@ -679,10 +725,22 @@
             <Layout kind="stack">
               <Select
                 label="Theme for next launch"
-                options={themes.map((t, i) => ({ value: String(i), label: t.name }))}
+                options={[
+                  ...themes.map((t, i) => ({ value: String(i), label: t.name })),
+                  ...presets.map((t) => ({ value: t.id, label: t.name + ' · Color preset' })),
+                ]}
                 bind:value={selection}
               />
               <Layout kind="row">
+                {#if preset && report?.windows}
+                  <Button
+                    disabled={busy}
+                    onclick={() =>
+                      run({ kind: 'preset', id: selection }, 'Saved and selected for next launch.')}
+                  >
+                    Save and select preset
+                  </Button>
+                {/if}
                 {#if report?.windows}
                   <Button
                     variant="outline"
@@ -711,9 +769,10 @@
             </Layout>
           </Layout>
           <Note>
-            Choose JKPS.cfg in a trusted theme folder to sample its colors. The installation folder
-            uses an illustrative default. Fonts, textures and individual key overrides may differ.
-            JKPS saves settings in the selected working folder.
+            Color presets save a new JKPS.cfg with button and text colors. Other settings use JKPS
+            defaults. Choose JKPS.cfg in a trusted theme folder to sample its colors. The
+            installation folder uses an illustrative default. Fonts, textures and individual key
+            overrides may differ. JKPS saves settings in the selected working folder.
           </Note>
           {#if report?.jkps.owned && String(report.activeTheme) !== selection}<Note live>
               Close JKPS, then launch it again to use this theme.

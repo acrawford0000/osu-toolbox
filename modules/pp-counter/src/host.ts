@@ -14,6 +14,7 @@ export type Action =
   | { kind: 'locate'; program: Program }
   | { kind: 'launch'; program: Program; theme: number }
   | { kind: 'theme' | 'closeJkps' }
+  | { kind: 'preset'; id: string }
   | { kind: 'publish'; id: string };
 export type Output = { id: string; pinned: boolean };
 export type Operation =
@@ -25,7 +26,9 @@ export type Provider = 'tosu' | 'stream';
 export type LibraryAction = 'choose' | 'download' | 'reveal' | 'archive' | 'refresh' | 'cancel';
 export type InstallState = 'available' | 'downloaded' | 'conflict' | 'bundled';
 export type LibraryState = { chosen: boolean; statuses: Record<string, InstallState> };
+export type Recipe = { id: string; name: string; style: string; color: string; text: string };
 export type Host = {
+  catalog: (action: 'local' | 'update' | 'open') => Promise<{ items: Recipe[]; status: string }>;
   library: (provider: Provider, action: LibraryAction, id: string) => Promise<LibraryState | null>;
   preview: (provider: Provider, id: string) => Promise<string>;
   native: boolean;

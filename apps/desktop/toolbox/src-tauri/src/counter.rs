@@ -1,4 +1,5 @@
 //! Toolbox-only companion commands. All paths come from native pickers.
+pub(super) mod catalog;
 pub(super) mod library;
 use pp_companion::{Program, Session};
 use serde::{Deserialize, Serialize};
@@ -86,6 +87,7 @@ pub(super) enum Action {
     Locate { program: Program },
     Launch { program: Program, theme: usize },
     Theme,
+    Preset { id: String },
     CloseJkps,
     Publish { id: String },
 }
@@ -142,6 +144,38 @@ fn perform(window: Window, action: Action) -> Reply<Option<usize>> {
             };
             session.locate(program, local(file)?)?;
         }
+        Action::Preset { id } => {
+            if session.themes().len() >= 16 {
+                return Err("Local theme limit reached. Restart Toolbox to choose more themes.");
+            }
+            let recipe = window
+                .state::<catalog::Catalog>()
+                .find(&id)
+                .filter(|r| r.theme())
+                .ok_or(FAILED)?;
+            let Some(folder) = picker()
+                .set_title("Choose a parent folder for the new JKPS color preset")
+                .blocking_pick_folder()
+            else {
+                return Ok(None);
+            };
+            let chosen = pp_companion::community::Destination::new(local(folder)?)?;
+            let root = chosen.path()?;
+            if !confirm(
+                &window,
+                format!(
+                    "Save a new JKPS color preset in {}? Existing folders will stay unchanged.",
+                    root.join(format!("Toolbox-{id}")).display()
+                ),
+            ) {
+                return Ok(None);
+            }
+            score_bridge::managed::check_companion_folder(&window, chosen.path()?)?;
+            return session
+                .select_theme(recipe.save_theme(chosen.path()?)?)
+                .map(Some)
+                .map_err(|_| "Preset saved. Choose Add local theme to select the saved JKPS.cfg.");
+        }
         Action::Theme => {
             let Some(file) = picker()
                 .set_title("Choose a trusted theme’s JKPS.cfg")
@@ -178,7 +212,8 @@ fn perform(window: Window, action: Action) -> Reply<Option<usize>> {
         }
         Action::CloseJkps => session.close_jkps()?,
         Action::Publish { id } => {
-            if pp_companion::dimensions(&id).is_none() {
+            let recipe = window.state::<catalog::Catalog>().find(&id);
+            if pp_companion::catalog::size(&id, recipe.as_ref()).is_none() {
                 return Err("Unknown overlay.");
             }
             let Some(folder) = picker()
@@ -198,7 +233,7 @@ fn perform(window: Window, action: Action) -> Reply<Option<usize>> {
                 return Ok(None);
             }
             score_bridge::managed::check_companion_folder(&window, &root)?;
-            pp_companion::publish(&root, &id)?;
+            pp_companion::publish_recipe(&root, &id, recipe.as_ref())?;
         }
     }
     Ok(Some(0))

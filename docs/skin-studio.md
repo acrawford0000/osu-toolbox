@@ -39,7 +39,7 @@ Drag the group, focus its outline and use the arrow keys (Shift for larger steps
 
 In [PP Counter](pp-counter.md#add-a-counter-to-skin-studio), choose **Source → Toolbox** and select a design. **Add to Skin Studio** opens a picker for a specific lazer working copy or a new skin. **Save to Studio Favorites** keeps the design under **Favorites → PP counters**. Choose **Add to skin** there to insert a fresh copy. Removing the favorite leaves inserted groups intact.
 
-Studio selects the whole group for moving and Undo. Existing counters stay in place, so check for duplicates before exporting. Studio exports native HUD elements, including mode-specific combo layers on version 1 layouts. The six built-in designs have explicit mappings. Community stars and downloaded web overlays stay in PP Counter.
+Studio selects the whole group for moving and Undo. Existing counters stay in place, so check for duplicates before exporting. Studio exports native HUD elements, including mode-specific combo layers on version 1 layouts. The nine bundled counters and additional supported palette designs have native mappings. Community stars and downloaded web overlays stay in PP Counter.
 
 ## Inspect HUD elements
 

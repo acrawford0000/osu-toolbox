@@ -8,7 +8,7 @@
   import BeatmapSync from '@osu-toolbox/module-beatmap-sync';
   import { auditor, beatmapSync } from '@osu-toolbox/score-bridge';
   import PPCounter from '@osu-toolbox/module-pp-counter';
-  import { counterGroups } from '@osu-toolbox/module-pp-counter/groups';
+  import { groups } from '@osu-toolbox/module-pp-counter/groups';
   import { ppHost } from './pp-counter';
   import TournamentClient from '@osu-toolbox/module-tournament-client';
   import MedalBrowser from '@osu-toolbox/module-medal-browser';
@@ -100,6 +100,7 @@
   let hash = $state(initial);
   let studioModule = $state.raw(initial === '#skin-studio' ? loadStudio() : undefined);
   let edit = $state.raw<InstalledSkin>();
+  let counterGroups = $state.raw(groups());
   let counterRequest = $state.raw<{ id: string; favorite: boolean }>();
   function editCounter(id: string, favorite: boolean) {
     edit = undefined;
@@ -310,7 +311,13 @@
   <LyricStoryboard {saveStoryboard} visible={hash === '#lyric-storyboard'} backToToolbox="#tools" />
   <BeatmapSync sync={beatmapSync} visible={hash === '#beatmap-sync'} backToToolbox="#tools" />
   <BeatmapAuditor {auditor} visible={hash === '#beatmap-auditor'} backToToolbox="#tools" />
-  <PPCounter {editCounter} host={ppHost} visible={hash === '#pp-counter'} backToToolbox="#tools" />
+  <PPCounter
+    catalogChanged={() => (counterGroups = groups())}
+    {editCounter}
+    host={ppHost}
+    visible={hash === '#pp-counter'}
+    backToToolbox="#tools"
+  />
   <TournamentClient
     {viewer}
     popout={viewer.popout}

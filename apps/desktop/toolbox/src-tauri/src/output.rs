@@ -112,13 +112,16 @@ pub(super) async fn pp_gesture(window: WebviewWindow, gesture: Gesture) -> Reply
     .map_err(|_| ERROR)
 }
 fn create(owner: &WebviewWindow, id: &str, old: Option<&WebviewWindow>) -> Reply<WebviewWindow> {
-    let (width, height) = pp_companion::dimensions(id).ok_or(ERROR)?;
+    let recipe = owner.state::<crate::counter::catalog::Catalog>().find(id);
+    let (width, height) = pp_companion::catalog::size(id, recipe.as_ref()).ok_or(ERROR)?;
+    let snapshot = serde_json::to_string(&recipe).map_err(|_| ERROR)?;
     let base = owner.url().map_err(|_| ERROR)?;
     let label = format!("{PREFIX}{id}");
     let expected = label.clone();
     let route = WebviewUrl::App(format!("index.html#{label}").into());
     let pinned = old.is_some_and(|w| w.is_always_on_top().unwrap_or(false));
     let child = WebviewWindowBuilder::new(owner.app_handle(), label, route)
+        .initialization_script(format!("window.__counterRecipe={snapshot};"))
         .title(format!("PP Counter · {id}"))
         .decorations(false)
         .shadow(false)
@@ -218,7 +221,7 @@ pub(super) async fn pp_window(
         child
     };
     Ok(Some(Status {
-        id: child.label().trim_start_matches(PREFIX).to_owned(),
+        id: child.label().strip_prefix(PREFIX).ok_or(ERROR)?.to_owned(),
         pinned: child.is_always_on_top().map_err(|_| ERROR)?,
     }))
 }

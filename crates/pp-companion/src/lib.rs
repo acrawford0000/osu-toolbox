@@ -5,6 +5,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::Duration;
+pub mod catalog;
 pub mod community;
 mod session;
 pub use session::{Program, Report, Session, Theme};
@@ -165,7 +166,11 @@ pub fn dimensions(id: &str) -> Option<(u32, u32)> {
         "delta" => (340, 105),
         "split" => (341, 92),
         "mono" => (340, 100),
-        _ => return None,
+        _ => {
+            return catalog::bundled(id)
+                .filter(|r| !r.theme())
+                .map(|_| (360, 108));
+        }
     })
 }
 
@@ -174,8 +179,24 @@ pub fn dimensions(id: &str) -> Option<(u32, u32)> {
 /// # Errors
 /// Refuses existing destinations, linked folders and malformed IDs.
 pub fn publish(root: &Path, id: &str) -> Result<()> {
+    publish_recipe(root, id, None)
+}
+
+/// Export the built-in renderer and at most one validated design.
+/// # Errors
+/// Rejects unknown or mismatched designs and occupied destinations.
+pub fn publish_recipe(root: &Path, id: &str, recipe: Option<&catalog::Recipe>) -> Result<()> {
     use std::{fs, io::Write};
-    let (width, height) = dimensions(id).ok_or("Unknown overlay.")?;
+    let bundled = catalog::bundled(id);
+    let recipe = recipe.or(bundled.as_ref());
+    let (width, height) = catalog::size(id, recipe).ok_or("Unknown overlay.")?;
+    let items = recipe.into_iter().collect::<Vec<_>>();
+    let data = serde_json::json!({"version":1,"items":items});
+    let renderer = include_str!("../../../modules/pp-counter/src/counter.js");
+    let (_, body) = renderer
+        .split_once("// Standalone ES module.")
+        .ok_or("Renderer unavailable.")?;
+    let script = format!("const bundled = {data};\n// Standalone ES module.{body}");
     let mut name = id.to_owned();
     name[..1].make_ascii_uppercase();
     let dir = root.join(format!("Toolbox-{name}"));
@@ -193,10 +214,7 @@ pub fn publish(root: &Path, id: &str) -> Result<()> {
     })?;
     let error = "Incomplete copy. Inspect the new Toolbox overlay folder before retrying.";
     for (file, body) in [
-        (
-            "counter.js",
-            include_str!("../../../modules/pp-counter/src/counter.js"),
-        ),
+        ("counter.js", script.as_str()),
         ("index.html", html.as_str()),
         ("metadata.txt", metadata.as_str()),
     ] {
