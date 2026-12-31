@@ -64,6 +64,8 @@ test('Stats Signature · offline keyboard workflow, seven exports, clipboard and
   await expect(button(page, 'Copy')).toBeFocused();
   await field(page, 'Mode').focus();
   await page.getByRole('link', { name: 'Global Settings' }).click();
+  // Let the settings route mount before going back so the editor actually remounts.
+  await expect(page.getByRole('heading', { name: 'Global Settings', exact: true })).toBeVisible();
   await page.goBack();
   await expect(field(page, 'Mode')).toBeFocused();
   await player(page).fill('Next');
