@@ -8,6 +8,16 @@ import { watchScores } from './updates';
 
 export type { PatternTag, PatternTags } from '@osu-toolbox/module-score-explorer/desktop';
 export { beatmapSync } from './beatmap-sync';
+import type { Recommender } from '@osu-toolbox/module-pp-recommender/desktop';
+export const recommender: Recommender | undefined = isTauri()
+  ? {
+      player: (username, mode) => invoke('pp_player', { username, mode }),
+      pool: (mode, revisions) => invoke('pp_pool', { mode, revisions }),
+      cancel: () => invoke('pp_cancel'),
+      open: (id, set, revision, client) => invoke('pp_open', { id, set, revision, client }),
+      cover: (id) => bytes('beatmap_cover', { id }),
+    }
+  : undefined;
 export { auditor } from './auditor';
 export { installWindowFullscreen } from './fullscreen';
 

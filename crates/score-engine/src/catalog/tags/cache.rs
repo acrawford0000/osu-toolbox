@@ -32,6 +32,10 @@ pub(super) fn load(db: Option<&Connection>, revisions: &mut Revisions) -> Result
         return Ok(());
     };
     let tx = db.unchecked_transaction().map_err(sql)?;
+    load_snapshot(&tx, revisions)
+}
+
+pub(super) fn load_snapshot(tx: &Connection, revisions: &mut Revisions) -> Result<(), Error> {
     let ready: bool = tx
         .query_row(
             "SELECT count(*)=2 FROM sqlite_master WHERE type='table'

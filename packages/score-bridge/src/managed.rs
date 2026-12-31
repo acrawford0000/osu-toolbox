@@ -18,6 +18,7 @@ pub mod playstyle;
 pub mod pool;
 /// Native presentation windows and user-initiated color sampling.
 pub mod preview;
+pub mod recommendations;
 pub mod recordings;
 /// User-selected skin assets for replay playback.
 pub mod skins;
@@ -60,6 +61,8 @@ pub struct Managed {
     auditor: auditor::Session,
     beatmap_sync: beatmap_sync::Session,
     profile: Mutex<Option<Arc<Profile>>>,
+    pp_cancel: AtomicUsize,
+    pp_reader: Mutex<()>,
     pattern_cancel: AtomicUsize,
     aim_cancel: AtomicUsize,
     aim_reader: Mutex<()>,

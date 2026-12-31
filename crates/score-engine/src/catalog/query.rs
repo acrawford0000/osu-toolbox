@@ -434,7 +434,11 @@ pub(crate) fn read_md5(
 
 // Keep the matched grant for the whole read. Current indexes have canonical
 // paths. Older entries may need the platform adapter to normalize an alias.
-fn indexed_bytes(roots: &HashSet<PathBuf>, recorded: &Path, path: &Path) -> Option<Vec<u8>> {
+pub(super) fn indexed_bytes(
+    roots: &HashSet<PathBuf>,
+    recorded: &Path,
+    path: &Path,
+) -> Option<Vec<u8>> {
     let root = roots.get(recorded).or_else(|| {
         roots
             .iter()

@@ -9,6 +9,8 @@
   import { auditor, beatmapSync } from '@osu-toolbox/score-bridge';
   import TournamentClient from '@osu-toolbox/module-tournament-client';
   import MedalBrowser from '@osu-toolbox/module-medal-browser';
+  import PPRecommender from '@osu-toolbox/module-pp-recommender';
+  import { recommender } from '@osu-toolbox/score-bridge';
   import ScoreDownloader from '@osu-toolbox/module-score-downloader';
   import { downloader, startScoreUpdates } from '@osu-toolbox/score-bridge';
   import { onMount, tick } from 'svelte';
@@ -291,6 +293,7 @@
     backToToolbox="#tools"
   />
   <MedalBrowser {openNearby} visible={hash === '#medal-browser'} backToToolbox="#tools" />
+  <PPRecommender {recommender} visible={hash === '#pp-recommender'} backToToolbox="#tools" />
   <ScoreDownloader
     {downloader}
     visible={hash === '#score-downloader'}

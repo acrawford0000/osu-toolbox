@@ -54,6 +54,19 @@ export const apps: (HomeApp & { summary: string; carouselOrder: number })[] = [
     group: 'Explore maps',
   },
   {
+    summary: 'Find maps that fit your top plays and estimate PP.',
+    title: 'PP Recommender',
+    icon: 'Sparkles',
+    illustration: 'scores',
+    description:
+      'Compare recommended difficulties, gameplay patterns and estimated PP for a specific play.',
+    href: '#pp-recommender',
+    id: 'pp-recommender',
+    carouselOrder: 35,
+    caption: 'Find your next difficulty',
+    group: 'Explore maps',
+  },
+  {
     summary: 'Watch, loop or compare two attempts.',
     title: 'Replay Viewer',
     icon: 'CirclePlay',

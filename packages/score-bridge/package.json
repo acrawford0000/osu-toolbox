@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@osu-toolbox/module-mapping-tools": "workspace:*",
+    "@osu-toolbox/module-pp-recommender": "workspace:*",
     "@osu-toolbox/module-skin-studio": "workspace:*",
     "@osu-toolbox/module-replay-viewer": "workspace:*",
     "@osu-toolbox/module-mapset-verifier": "workspace:*",
