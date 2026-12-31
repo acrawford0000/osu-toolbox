@@ -12,13 +12,13 @@
     model,
     ranges,
     exclusion,
-    examples,
+    hint = 'Search by played difficulty, including mods. Try ar>10 or stars>5. Unknown values are skipped.',
   }: ComponentProps<typeof ComparisonFields> & {
     mods: Omit<ComponentProps<typeof ToggleFilter>, 'selection'>;
     selection?: ComponentProps<typeof ToggleFilter>['selection'];
     ranges?: Snippet;
     exclusion?: Snippet;
-    examples?: string;
+    hint?: string;
   } = $props();
 </script>
 
@@ -28,9 +28,5 @@
   <ToggleFilter {...mods} bind:selection />
 {/if}
 {@render ranges?.()}
-<Note>
-  Search by played difficulty, including mods. Try ar&gt;10 or stars&gt;5. Unknown values are
-  skipped.
-  {examples ?? ''}
-</Note>
+<Note>{hint}</Note>
 <ComparisonFields {fields} {model} bind:query />

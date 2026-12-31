@@ -268,7 +268,7 @@
       fields={difficultyFields}
       model={numericInput}
       bind:query={() => f.search, (search) => view.patch({ search }, true)}
-      examples="Combine stars>5 od=9 ar=10 or pp>=200 acc>=98 misses=0. Dates use UTC."
+      hint="Search by played difficulty, including mods. Try ar>10, stars>5 od=9 ar=10 or pp>=200 acc>=98 misses=0. Unknown values are skipped. Dates use UTC."
     >
       {#snippet ranges()}
         <Layout kind="filter-limits">

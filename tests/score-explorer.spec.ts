@@ -144,7 +144,12 @@ test('toolbox · search comparisons and difficulty fields stay in sync', async (
   await expect(page.getByRole('article')).toContainText('Afterglow');
   await button(page, 'Filters').click();
   const filters = page.getByRole('region', { name: 'Filters' });
-  await expect(filters).toContainText('stars>5 od=9 ar=10');
+  await expect(
+    filters.getByText(
+      'Search by played difficulty, including mods. Try ar>10, stars>5 od=9 ar=10 or pp>=200 acc>=98 misses=0. Unknown values are skipped. Dates use UTC.',
+      { exact: true },
+    ),
+  ).toBeVisible();
   const od = filters.getByLabel('Overall difficulty (OD)');
   await expect(od).toHaveValue('=9');
   await expect(filters.getByLabel('Approach rate (AR)')).toHaveValue('=10');
