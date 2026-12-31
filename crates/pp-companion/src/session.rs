@@ -137,6 +137,21 @@ fn executable(program: Program, path: &Path) -> Result<File> {
     }
     Ok(file)
 }
+// Keep the approved file open across the native dialog. A path can point to
+// a different executable by the time the user confirms.
+fn launch_identity(
+    program: Program,
+    path: &Path,
+) -> Result<(same_file::Handle, u64, std::time::SystemTime)> {
+    let file = executable(program, path)?;
+    let metadata = file.metadata().map_err(|_| INVALID)?;
+    Ok((
+        same_file::Handle::from_file(file).map_err(|_| INVALID)?,
+        metadata.len(),
+        metadata.modified().map_err(|_| INVALID)?,
+    ))
+}
+
 fn discover(program: Program) -> Option<PathBuf> {
     let dir = match program {
         Program::Tosu => "tosu",
@@ -306,9 +321,12 @@ impl Session {
         } else {
             path.parent().ok_or(INVALID)?
         };
-        let _guard = executable(program, &path)?;
+        let approved = launch_identity(program, &path)?;
         if !confirm(&path, folder)? {
             return Ok(false);
+        }
+        if launch_identity(program, &path)? != approved {
+            return Err("The companion changed during confirmation. Locate it again.");
         }
         let found = instances()?;
         if program == Program::Jkps && choice != 0 {
@@ -327,10 +345,19 @@ impl Session {
                 }
             }
         }
-        let _verified = executable(program, &path)?;
         if program == Program::Tosu && !port_available(([127, 0, 0, 1], 24050).into()) {
             return Err("Cannot confirm that port 24050 is available.");
         }
+        #[cfg(target_os = "linux")]
+        let mut command = {
+            use std::os::{fd::AsRawFd, unix::process::CommandExt};
+            // Execute the verified descriptor even if a rename races the final spawn.
+            let fd = approved.0.as_file().as_raw_fd();
+            let mut command = Command::new(format!("/proc/self/fd/{fd}"));
+            command.arg0(&path);
+            command
+        };
+        #[cfg(not(target_os = "linux"))]
         let mut command = Command::new(&path);
         command
             .current_dir(folder)
@@ -404,6 +431,27 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn replacement_during_confirmation_invalidates_the_launch() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join(Program::Tosu.executable());
+        let replacement = dir.path().join("replacement");
+        std::fs::write(&path, b"\x7fELF")?;
+        std::fs::write(&replacement, b"\x7fELF")?;
+        let mut state = Session::default();
+        assert_eq!(state.locate(Program::Tosu, path.clone()), Ok(()));
+        let result = state.launch(Program::Tosu, 0, |selected, _| {
+            std::fs::rename(&replacement, selected).map_err(|_| INVALID)?;
+            Ok(true)
+        });
+        assert_eq!(
+            result,
+            Err("The companion changed during confirmation. Locate it again.")
+        );
+        Ok(())
+    }
+
     #[test]
     fn a_silent_listener_is_a_conflict() -> std::io::Result<()> {
         let socket = std::net::TcpListener::bind(("127.0.0.1", 0))?;
