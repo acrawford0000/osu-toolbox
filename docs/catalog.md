@@ -13,6 +13,7 @@ Open a route in the [Toolbox dev server](http://127.0.0.1:1420) after starting `
 | --- | --- | --- | --- |
 | [Score Explorer](score-explorer.md) | [`#score-explorer`](http://127.0.0.1:1420/#score-explorer) | [Module](../modules/score-explorer/src) | [score-explorer.spec.ts](../tests/score-explorer.spec.ts) |
 | [Player Progress](osu-chart.md) | [`#chart`](http://127.0.0.1:1420/#chart) | [Module](../modules/chart/src) | [osu-chart.spec.ts](../tests/osu-chart.spec.ts) |
+| [Stats Signature](stats-signature.md) | [`#stats-signature`](http://127.0.0.1:1420/#stats-signature) | [Module](../modules/stats-signature/src) | [stats-signature.spec.ts](../tests/stats-signature.spec.ts) |
 | [Mapset Verifier](mapset-verifier.md) | [`#mapset-verifier`](http://127.0.0.1:1420/#mapset-verifier) | [Module](../modules/mapset-verifier/src) | [mapset-verifier.spec.ts](../tests/mapset-verifier.spec.ts) |
 | [Beatmap Explorer](beatmap-explorer.md) | [`#beatmap-explorer`](http://127.0.0.1:1420/#beatmap-explorer) | [Module](../modules/beatmap-explorer/src) | [beatmap-explorer.spec.ts](../tests/beatmap-explorer.spec.ts) |
 | [PP Recommender](pp-recommender.md) | [`#pp-recommender`](http://127.0.0.1:1420/#pp-recommender) | [Module](../modules/pp-recommender/src) | [pp-recommender.spec.ts](../tests/pp-recommender.spec.ts) |

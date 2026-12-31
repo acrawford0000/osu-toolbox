@@ -416,6 +416,9 @@ importers:
       '@osu-toolbox/module-skin-studio':
         specifier: workspace:*
         version: link:../../../modules/skin-studio
+      '@osu-toolbox/module-stats-signature':
+        specifier: workspace:*
+        version: link:../../../modules/stats-signature
       '@osu-toolbox/module-tournament-client':
         specifier: workspace:*
         version: link:../../../modules/tournament-client
@@ -425,6 +428,9 @@ importers:
       '@osu-toolbox/ui':
         specifier: workspace:*
         version: link:../../../packages/ui
+      '@tauri-apps/api':
+        specifier: 2.13.0
+        version: 2.13.0
       svelte:
         specifier: 'catalog:'
         version: 5.61.0
@@ -695,6 +701,15 @@ importers:
       '@osu-toolbox/module-replay-viewer':
         specifier: workspace:*
         version: link:../replay-viewer
+      '@osu-toolbox/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      svelte:
+        specifier: 'catalog:'
+        version: 5.61.0
+
+  modules/stats-signature:
+    dependencies:
       '@osu-toolbox/ui':
         specifier: workspace:*
         version: link:../../packages/ui

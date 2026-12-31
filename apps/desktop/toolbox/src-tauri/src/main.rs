@@ -1,6 +1,8 @@
 //! Desktop entry point for the Toolbox shell.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod signature;
+
 fn main() -> tauri::Result<()> {
     let context = tauri::generate_context!();
     // The benchmark must never mount the launcher, even if debugging fails
@@ -30,6 +32,7 @@ fn main() -> tauri::Result<()> {
         })
         .invoke_handler(score_bridge::managed::preview::restrict_preview_commands(
             api_bridge::with_connection![
+                signature::open_stats_signature,
                 score_bridge::managed::pool::tournament_details,
                 score_bridge::managed::pool::tournament_check,
                 score_bridge::managed::pool::tournament_export,

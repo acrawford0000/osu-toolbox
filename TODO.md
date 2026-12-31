@@ -171,10 +171,6 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 - [ ] Confirm source rights and revision coverage before publishing a recurring [community pool](docs/pp-recommender.md#making-a-community-pool). Check results across skill ranges.
 - [ ] Verify the registered difficulty handler on each desktop platform with stable, lazer and both installed.
 
-### Stats Signature
-
-- [ ] Match the options, preview and export behavior of [osu! stats signature](https://osu-sig.s23.moe/) using the [upstream project](https://github.com/solstice23/osu-stats-signature). Verify the license and asset terms, retain notices, record the upstream revision and provide a repeatable update check for future agents.
-
 ### Mapping tools
 
 - [ ] Extend [Mapping tools](docs/mapping-tools.md) beyond v14 standard circle offsets using the [pinned inventory](docs/mapping-tools-comparison.md). Compare each new operation on synthetic fixtures, including slider timing and spinner or hold endpoints, before enabling it. Keep unsupported edits blocked. Check release-scale performance and native recovery on macOS and Linux.

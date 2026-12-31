@@ -5276,6 +5276,7 @@ version = "0.13.0"
 dependencies = [
  "api-bridge",
  "chart-bridge",
+ "opener",
  "score-bridge",
  "serde_json",
  "tauri",
