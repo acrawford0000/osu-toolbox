@@ -41,7 +41,7 @@ fn save(root: &Path, bytes: &[u8], updated: u64) -> Reply<Catalog> {
     Ok(catalog)
 }
 
-/// Read locally unless the user explicitly requests an anonymous refresh.
+/// Read locally or refresh anonymously for a scheduled check or a manual retry.
 ///
 /// # Errors
 /// Reports bounded download, validation, lock and storage failures without payloads.
@@ -112,12 +112,13 @@ mod tests {
         let original = serde_json::to_value(save(dir.path(), &bytes, now)?)?;
         let restored = serde_json::to_value(read(dir.path())?)?;
         assert!(original == restored);
+        let medals = restored["medals"].as_array().ok_or("missing entries")?;
+        let solutions = medals.iter().filter(|m| m["solution"].is_string()).count();
+        let pictures = medals.iter().filter(|m| m["picture"].is_string()).count();
+        assert!(solutions > 0 && pictures > 0);
         println!(
-            "{} public medals validated and reopened",
-            restored["medals"]
-                .as_array()
-                .ok_or("missing entries")?
-                .len()
+            "{} public medals validated and reopened with {solutions} solutions and {pictures} picture names",
+            medals.len()
         );
         Ok(())
     }

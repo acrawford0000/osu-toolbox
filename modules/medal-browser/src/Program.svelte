@@ -3,6 +3,7 @@
   import { tick, untrack } from 'svelte';
   import {
     AppShell,
+    Checkbox,
     Button,
     Icon,
     LabelValue,
@@ -30,6 +31,7 @@
     backToToolbox,
     openNearby,
   }: { visible?: boolean; backToToolbox?: string; openNearby?: OpenNearby } = $props();
+  const solutionKey = 'medal-browser.always-show-solution.v1';
   const key = 'medal-browser.view.v1';
   let settings = $state(false);
   const pop = screenHistory({
@@ -40,6 +42,17 @@
       settings = entry.page === 'settings';
     },
   });
+  let alwaysShowSolution = $state(false);
+  let solutionPreferenceError = $state(false);
+  function saveSolutionPreference(enabled: boolean) {
+    alwaysShowSolution = enabled;
+    try {
+      localStorage.setItem(solutionKey, String(enabled));
+      solutionPreferenceError = false;
+    } catch {
+      solutionPreferenceError = true;
+    }
+  }
   let gallery = $state(false);
   let preferenceError = $state(false);
   let selected = $state<number | null>(null);
@@ -73,6 +86,7 @@
   let mode = $state('');
   let order = $state('');
   let medals = $derived(catalog?.medals ?? []);
+  let solutions = $derived(medals.filter((m) => m.solution).length);
   let newCount = $derived(medals.filter((m) => added?.has(m.id)).length);
   let statuses = $derived([
     { value: '', label: 'All statuses' },
@@ -158,15 +172,29 @@
   function errorText(error: unknown, fallback: string) {
     return typeof error === 'string' ? error : fallback;
   }
+  const day = 24 * 60 * 60 * 1000;
+  let nextAttempt = 0;
+  function checkCatalog() {
+    if (!visible || settings || document.hidden || loading || downloading) return;
+    const now = Date.now();
+    if (now < nextAttempt) return;
+    const age = catalog ? now - catalog.updated * 1000 : Infinity;
+    if (age < 0 || age >= day || !solutions || !medals.some((m) => m.picture))
+      void loadCatalog(true);
+  }
   async function loadCatalog(refresh = false) {
     if (downloading) return;
     const request = ++catalogRequest;
     downloading = refresh;
-    if (refresh) catalogError = '';
+    if (refresh) {
+      catalogError = '';
+      nextAttempt = Date.now() + 15 * 60 * 1000;
+    }
     try {
       const value = await invoke<Catalog | null>('medal_catalog', { refresh });
       if (request !== catalogRequest) return;
       if (value) {
+        if (refresh) nextAttempt = Date.now() + day;
         if (refresh || catalog?.updated !== value.updated) catalog = value;
         if (!categories.some((option) => option.value === category)) category = '';
         if (selected !== null && !checking) resize(size);
@@ -178,6 +206,7 @@
       if (request === catalogRequest) {
         loading = false;
         downloading = false;
+        if (!refresh || nextAttempt === 0) checkCatalog();
       }
     }
   }
@@ -251,6 +280,8 @@
   }
   async function activate(restoreFocus = false) {
     try {
+      if (!solutionPreferenceError)
+        alwaysShowSolution = localStorage.getItem(solutionKey) === 'true';
       const saved = localStorage.getItem(key) === 'gallery';
       if (saved !== gallery) {
         gallery = saved;
@@ -271,9 +302,11 @@
   $effect(() => {
     if (!visible || settings) return;
     void untrack(() => activate(true));
+    const daily = setInterval(checkCatalog, 60_000);
     const timer = setInterval(() => void syncPlayer(true), 3000);
     return () => {
       clearInterval(timer);
+      clearInterval(daily);
       ++nameRequest;
       ++playerRequest;
       refreshing = false;
@@ -311,6 +344,12 @@
 
 <svelte:window
   onpopstate={pop}
+  ononline={() => {
+    // A reconnect can arrive before the old request rejects. Retry once it settles.
+    if (catalogError || downloading) nextAttempt = 0;
+    checkCatalog();
+    if (pictureMisses) pictureRetry++;
+  }}
   onfocus={() => {
     if (visible && !settings) void activate();
   }}
@@ -389,26 +428,35 @@
       <Layout>
         <PageHeader title="Medals">
           {#snippet actions()}
-            <Layout kind="group">
-              <Button
-                size="sm"
-                variant={!gallery ? 'default' : 'ghost'}
-                aria-pressed={!gallery}
-                onclick={() => view(false)}
-              >
-                <Icon name="List" />List
-              </Button>
-              <Button
-                size="sm"
-                variant={gallery ? 'default' : 'ghost'}
-                aria-pressed={gallery}
-                onclick={() => view(true)}
-              >
-                <Icon name="LayoutGrid" />Gallery
-              </Button>
+            <Layout kind="row">
+              <Checkbox
+                label="Always show solution"
+                bind:checked={() => alwaysShowSolution, saveSolutionPreference}
+              />
+              <Layout kind="group">
+                <Button
+                  size="sm"
+                  variant={!gallery ? 'default' : 'ghost'}
+                  aria-pressed={!gallery}
+                  onclick={() => view(false)}
+                >
+                  <Icon name="List" />List
+                </Button>
+                <Button
+                  size="sm"
+                  variant={gallery ? 'default' : 'ghost'}
+                  aria-pressed={gallery}
+                  onclick={() => view(true)}
+                >
+                  <Icon name="LayoutGrid" />Gallery
+                </Button>
+              </Layout>
             </Layout>
           {/snippet}
         </PageHeader>
+        {#if solutionPreferenceError}<Note live>
+            Could not save the solution preference. It applies to this session only.
+          </Note>{/if}
         {#if preferenceError}<Note live>
             View preference unavailable. This change may only last until exit.
           </Note>{/if}
@@ -476,7 +524,7 @@
                 {earned.size - count === 1 ? 'award is' : 'awards are'} outside this catalog{added &&
                 added.size > newCount
                   ? ', including ' + (added.size - newCount) + ' new'
-                  : ''}. Refresh the catalog to check for additions.
+                  : ''}. New medals are checked daily.
               {/if}
             </Note>
           {/if}
@@ -556,7 +604,8 @@
             </Note>
             <Layout kind="row">
               <LabelValue tone="muted" size="small">
-                Osekai Inex · Saved {time(catalog.updated)}
+                Osekai Inex · Saved {time(catalog.updated)} · {solutions}
+                {solutions === 1 ? 'solution' : 'solutions'} · Checks daily
               </LabelValue>
               <Button
                 variant="outline"
@@ -568,18 +617,7 @@
               </Button>
             </Layout>
           </Layout>
-          {#if !medals.some((m) => m.solution)}
-            <Note>
-              Refresh the catalog to save available medal solutions for offline viewing. Solutions
-              stay hidden until you reveal them.
-            </Note>
-          {/if}
-          {#if !medals.some((m) => m.picture)}
-            <Note>
-              Refresh the catalog once to enable official medal pictures. Saved hints remain
-              available offline.
-            </Note>
-          {:else if pictureMisses}
+          {#if pictureMisses}
             <Layout kind="row">
               <Note live>Some medal pictures are unavailable. Showing category icons.</Note>
               <Button variant="outline" size="sm" onclick={() => pictureRetry++}>
@@ -594,29 +632,30 @@
             </Note>
           {/if}
           {#if linkError}<Note live>{linkError}</Note>{/if}
-          {#if rows.length}
-            <Results
-              {rows}
-              {pictures}
-              {gallery}
-              {selected}
-              select={(id) => {
-                selected = id;
-                linkError = '';
-              }}
-              {progress}
-              {openReference}
-              {openNearby}
-              {pagination}
-            />
-          {:else}
-            <StateView
-              title="No matching medals"
-              description="Try a different search or reset your filters."
-            >
-              {#snippet action()}<Button onclick={reset}>Clear filters</Button>{/snippet}
-            </StateView>
-          {/if}
+          <Results
+            {rows}
+            {pictures}
+            {gallery}
+            {alwaysShowSolution}
+            {selected}
+            select={(id) => {
+              selected = id;
+              linkError = '';
+            }}
+            {progress}
+            {openReference}
+            {openNearby}
+            {pagination}
+          >
+            {#snippet empty()}
+              <StateView
+                title="No matching medals"
+                description="Try a different search or reset your filters."
+              >
+                {#snippet action()}<Button onclick={reset}>Clear filters</Button>{/snippet}
+              </StateView>
+            {/snippet}
+          </Results>
         {:else if loading || downloading}
           <StateView
             kind="loading"

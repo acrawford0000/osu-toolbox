@@ -165,9 +165,16 @@ impl Catalog {
             .collect::<Reply<Vec<_>>>()?;
         let mut catalog = Catalog { updated, medals };
         if let Some(old) = previous {
+            let saved: std::collections::HashMap<_, _> =
+                old.medals.iter().map(|m| (m.id, m)).collect();
             for entry in &mut catalog.medals {
-                if entry.picture.is_none() {
-                    entry.picture = old.picture(entry.id).map(|p| p.name().to_owned());
+                if let Some(prior) = saved.get(&entry.id) {
+                    if entry.picture.is_none() {
+                        entry.picture.clone_from(&prior.picture);
+                    }
+                    if entry.solution.is_none() {
+                        entry.solution.clone_from(&prior.solution);
+                    }
                 }
             }
         }
@@ -210,4 +217,41 @@ pub async fn download() -> Reply<Vec<u8>> {
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
+}
+
+#[test]
+fn refresh_merges_optional_fields_by_id_and_admits_new_medals()
+-> Result<(), Box<dyn std::error::Error>> {
+    use serde_json::json;
+    let feed = |count: u32| {
+        (1..=count)
+            .map(|id| {
+                json!({
+                    "Medal_ID": id, "Name": format!("Medal {id}"), "Grouping": "Skill",
+                    "Description": "Hint", "Gamemode": "osu", "Link": format!("art-{id}.png"),
+                    "Solution": format!("Solve {id}"), "Is_Solution_Found": 1
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let encode = |content| serde_json::to_vec(&json!({"success":true, "content":content}));
+    let old = Catalog::replacement(&encode(feed(353))?, 1, None)?;
+    let mut rows = feed(354);
+    rows[0]["Link"] = json!("replacement.png");
+    rows[0]["Solution"] = json!(false);
+    rows[1]["Link"] = json!(null);
+    rows[1]["Solution"] = json!("Updated");
+    rows.reverse();
+    let updated = Catalog::replacement(&encode(rows)?, 2, Some(&old))?;
+    let saved = Catalog::decode(&serde_json::to_vec(&updated)?)?;
+    for (id, picture, solution) in [
+        (1, "replacement.png", "Solve 1"),
+        (2, "art-2.png", "Updated"),
+        (354, "art-354.png", "Solve 354"),
+    ] {
+        let medal = saved.medals.iter().find(|m| m.id == id).ok_or("missing")?;
+        assert_eq!(medal.picture.as_deref(), Some(picture));
+        assert_eq!(medal.solution.as_deref(), Some(solution));
+    }
+    Ok(())
 }

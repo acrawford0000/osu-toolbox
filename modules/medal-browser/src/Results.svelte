@@ -20,22 +20,26 @@
     rows,
     pictures,
     gallery,
+    alwaysShowSolution,
     selected,
     select,
     progress,
     openReference,
     openNearby,
     pagination,
+    empty,
   }: {
     rows: Medal[];
     pictures: Pictures;
     gallery: boolean;
+    alwaysShowSolution: boolean;
     selected: number | null;
     select: (id: number | null) => void;
     progress: Progress | null;
     openReference: () => void;
     openNearby?: OpenNearby;
     pagination?: Snippet;
+    empty: Snippet;
   } = $props();
 
   let failed = $state<Record<number, string>>({});
@@ -140,8 +144,8 @@
   <Layout kind="tight">
     <strong>Medal hint</strong>
     <LabelValue>{medal.description || 'No public hint available.'}</LabelValue>
-    {#key medal.id}
-      <Solution text={medal.solution} />
+    {#key medal.id + ':' + alwaysShowSolution}
+      <Solution text={medal.solution} always={alwaysShowSolution} />
     {/key}
   </Layout>
 {/snippet}
@@ -197,12 +201,21 @@
       {@render requirement(current)}
       {@render reference(current)}
     </Layout>
+  {:else}
+    <Layout kind="inset">
+      <LabelValue size="small" tone="muted">Medal details</LabelValue>
+      <LabelValue>Select a medal to see its hint and solution.</LabelValue>
+    </Layout>
   {/if}
 {/snippet}
 
 <div data-medal-results>
   {#if gallery}
-    <Collection label="Medal details" detail={current ? inspector : undefined} {pagination}>
+    <Collection
+      label="Medal details"
+      detail={inspector}
+      pagination={rows.length ? pagination : empty}
+    >
       {#each rows as medal (medal.id)}
         <MediaCard
           id={'medal-' + medal.id}
@@ -223,6 +236,8 @@
         </MediaCard>
       {/each}
     </Collection>
+  {:else if !rows.length}
+    {@render empty()}
   {:else}
     <Layout>
       <Layout kind="frame">

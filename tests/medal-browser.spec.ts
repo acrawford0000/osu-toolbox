@@ -40,14 +40,17 @@ const progress = {
   })),
 };
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
-async function fixture(page: Page, empty = false) {
+async function fixture(page: Page, empty = false, legacy = false) {
   const state = {
     user: empty ? '' : progress.username,
-    offline: false,
+    offline: empty,
     next: progress,
     saved: new Map([[progress.username, progress]]),
     hasCatalog: !empty,
-    solutions: false,
+    solutions: !legacy,
+    updated: Math.floor(Date.now() / 1000),
+    newMedal: false,
+    downloads: [] as number[],
     calls: [] as string[],
     delay: false,
   };
@@ -65,19 +68,44 @@ async function fixture(page: Page, empty = false) {
     if (cmd === 'medal_catalog') {
       expect(Object.keys(args)).toEqual(['refresh']);
       if (args.refresh && state.offline) throw Error('offline');
-      if (args.refresh) state.hasCatalog = state.solutions = true;
+      if (args.refresh) {
+        state.hasCatalog = state.solutions = true;
+        state.updated = Math.floor(Date.now() / 1000);
+      }
       const rows = state.solutions
         ? medals.map((medal) =>
             medal.id === 2
               ? {
                   ...medal,
+                  picture: 'star.png',
                   solution:
                     'Pass a 5★ map.\nosu!stable: Use HD.\n<img src="https://invalid.example/">',
                 }
               : medal,
           )
         : medals;
-      return state.hasCatalog ? { medals: rows, updated: 1798200000 } : null;
+      const extra = {
+        ...medals[0]!,
+        id: 354,
+        name: 'New discovery',
+        picture: 'new.png',
+        solution: 'Solve the new challenge.',
+      };
+      return state.hasCatalog
+        ? {
+            medals: state.newMedal && args.refresh ? [...rows, extra] : rows,
+            updated: state.updated,
+          }
+        : null;
+    }
+    if (cmd === 'medal_picture') {
+      if (args.download) state.downloads.push(Number(args.id));
+      if (args.id === 354 && !args.download) return null;
+      return {
+        name: args.id === 354 ? 'new.png' : 'star.png',
+        saved: true,
+        src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      };
     }
     if (cmd === 'medal_progress') {
       if (args.refresh && state.offline) throw Error('offline');
@@ -129,10 +157,9 @@ async function capture(page: Page, name: string) {
 }
 
 test('upgrades a saved catalog and reveals solutions offline in both views', async ({ page }) => {
-  const { state } = await fixture(page);
-  await expect(page.getByText(/Refresh the catalog to save available/)).toBeVisible();
-  await button(page, 'Refresh catalog').click();
-  await expect(page.getByText(/Refresh the catalog to save available/)).toHaveCount(0);
+  const { state } = await fixture(page, false, true);
+  await expect(page.getByText('1 solution · Checks daily')).toBeVisible();
+  expect(state.calls.filter((c) => c.endsWith(':refresh'))).toEqual(['medal_catalog:refresh']);
   state.offline = true;
   await page.reload();
   await button(page, 'Inspect Star Circuit').click();
@@ -242,8 +269,7 @@ test('no catalog, offline retry, shared setting, late player response and unknow
 }) => {
   const { state, release } = await fixture(page, true);
   await expect(page.getByText('No saved medal catalog')).toBeVisible();
-  state.offline = true;
-  await button(page, 'Download catalog').click();
+  expect(state.calls).toContain('medal_catalog:refresh');
   await expect(button(page, 'Retry download')).toBeVisible();
   state.offline = false;
   await button(page, 'Retry download').click();
@@ -284,6 +310,7 @@ type ArtFixture = {
       category: string;
       mode: string;
       picture: string;
+      solution?: string;
     }[];
   };
   pictures: Record<number, string>;
@@ -404,7 +431,12 @@ test('automatically fills missing pictures and reopens offline without player re
     await expect(page.locator('[data-medal-results] img').filter({ visible: true })).toHaveCount(
       count,
     );
+    if (first?.solution) {
+      await button(page, 'Show solution').click();
+      await expect(page.getByText(first.solution.split('\n')[0]!, { exact: true })).toBeVisible();
+    }
     if (sample) await capture(page, 'toolbox-official-' + view + (offline ? '-offline' : ''));
+    if (first?.solution) await button(page, 'Hide solution').click();
   }
   await verify('list', 13);
   await button(page, 'Gallery').click();
@@ -516,4 +548,93 @@ test('a partial snapshot under a new name cannot reannounce known awards', () =>
   const renamed = { ...progress, username: 'Renamed', updated: progress.updated + 1 };
   expect(compare({ ...renamed, awards: progress.awards.slice(1) }, true)).toBeNull();
   expect(compare(renamed, true)).toEqual(new Set());
+});
+
+test('keeps Gallery geometry through selection, paging and empty results', async ({ page }) => {
+  await page.setViewportSize({ width: 1520, height: 960 });
+  await fixture(page);
+  await button(page, 'Gallery').click();
+  const details = page.getByText('Medal details', { exact: true });
+  const first = page.locator('[data-medal-results] [id^="medal-"]:not(#medal-close)').first();
+  await expect(details).toBeVisible();
+  const width = await first.evaluate((el) => el.clientWidth);
+  expect(width).toBeGreaterThan(0);
+  await button(page, 'Inspect Star Circuit').click();
+  await expect(button(page, 'Close medal details')).toBeVisible();
+  for (const action of ['Close medal details', 'Next page', 'Previous page']) {
+    expect(await first.evaluate((el) => el.clientWidth)).toBe(width);
+    await button(page, action).click();
+    await expect(details).toBeVisible();
+    expect(await first.evaluate((el) => el.clientWidth)).toBe(width);
+  }
+  await page.getByRole('searchbox', { name: 'Search medals' }).fill('no results at all');
+  await expect(button(page, 'Clear filters')).toBeVisible();
+  await expect(details).toBeVisible();
+});
+
+test('stale offline cache retries on reconnect and loads new artwork and solution', async ({
+  page,
+}) => {
+  const { state } = await fixture(page);
+  await button(page, 'Inspect Star Circuit').click();
+  state.updated -= 86401;
+  state.offline = true;
+  await page.reload();
+  await expect(page.getByText(/Showing the saved catalog/)).toBeVisible();
+  await button(page, 'Inspect Star Circuit').click();
+  await expect(button(page, 'Show solution')).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(button(page, 'Refresh progress')).toBeEnabled();
+  expect(state.calls.filter((c) => c.endsWith(':refresh'))).toEqual(['medal_catalog:refresh']);
+  state.offline = false;
+  state.newMedal = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect.poll(() => state.downloads).toEqual([354]);
+  await page.getByRole('searchbox', { name: 'Search medals' }).fill('New discovery');
+  await button(page, 'Inspect New discovery').click();
+  await button(page, 'Show solution').click();
+  await expect(page.getByText('Solve the new challenge.')).toBeVisible();
+});
+
+test('checks daily without interrupting an open medal', async ({ page }) => {
+  await page.clock.install();
+  const { state } = await fixture(page);
+  await button(page, 'Inspect Star Circuit').click();
+  state.newMedal = true;
+  const refreshes = () => state.calls.filter((c) => c === 'medal_catalog:refresh').length;
+  await page.clock.fastForward('23:00:00');
+  expect(refreshes()).toBe(0);
+  await page.clock.fastForward('01:01:00');
+  await expect.poll(refreshes).toBe(1);
+  await expect.poll(() => state.downloads).toContain(354);
+  await expect(button(page, 'Show solution')).toBeVisible();
+});
+
+test('remembers Always show solution across views and reopened windows', async ({
+  page,
+  context,
+}) => {
+  await fixture(page);
+  const toggle = (p: Page) => p.getByRole('checkbox', { name: 'Always show solution' });
+  await button(page, 'Inspect Star Circuit').click();
+  await expect(toggle(page)).not.toBeChecked();
+  await button(page, 'Show solution').click();
+  await toggle(page).press('Space');
+  await expect(button(page, 'Hide solution')).toHaveCount(0);
+  await expect(page.getByText('Pass a 5★ map.')).toBeVisible();
+  await page.close();
+  const reopened = await context.newPage();
+  await fixture(reopened);
+  await expect(toggle(reopened)).toBeChecked();
+  await button(reopened, 'Gallery').click();
+  await button(reopened, 'Inspect Star Circuit').click();
+  await expect(reopened.getByText('Pass a 5★ map.')).toBeVisible();
+  await button(reopened, 'Inspect Star Trail').click();
+  await expect(reopened.getByText('No solution in this catalog.')).toBeVisible();
+  await button(reopened, 'Inspect Star Circuit').click();
+  await toggle(reopened).click();
+  await expect(button(reopened, 'Show solution')).toBeVisible();
+  await expect(reopened.getByText('Pass a 5★ map.')).toHaveCount(0);
+  await reopened.reload();
+  await expect(toggle(reopened)).not.toBeChecked();
 });
