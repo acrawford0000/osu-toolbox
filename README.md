@@ -21,6 +21,7 @@ Press **/** on the home screen to search by name or task. Select an app to previ
 
 | App                                                        | What you can do                                                                                        |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| [Beatmap Sync](docs/beatmap-sync.md)                       | Compare stable and lazer beatmaps offline and check source sizes before a transfer.                    |
 | [Beatmap Auditor](docs/beatmap-auditor.md)                 | Find missing files, changed beatmaps and duplicates across game folders.                               |
 | [Beatmap Explorer](docs/beatmap-explorer.md)               | Browse maps by mode or gameplay tag, including ones you haven’t played.                                |
 | [Collection Manager](docs/collection-manager.md)           | Organize local copies of your collections, preview maps and restore earlier versions.                  |

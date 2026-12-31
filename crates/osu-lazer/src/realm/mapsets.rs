@@ -364,55 +364,71 @@ impl<F: FnMut() -> bool> Tables<F> {
         })
     }
 
-    fn selected(mut self, id: &str) -> Result<Option<Manifest>, Error> {
-        let mut selected = None;
+    fn selected(mut self, wanted: &HashSet<&str>) -> Result<HashMap<String, Manifest>, Error> {
+        let mut selected = HashMap::new();
+        let mut keys = Vec::new();
+        let mut result = HashMap::new();
         self.sets.scan(&mut self.reader, MAX_MAPS, |p| {
             let ids = p.ids()?;
             let deleted = p.flag("DeletePending")?;
+            let lists = p.lists("Files")?;
             for (i, &key) in p.leaf.keys.iter().enumerate() {
-                if !deleted.flag(i)? && uuid(&ids.data, i)? == id {
-                    if selected.is_some() {
-                        return Err(Error::Invalid);
-                    }
-                    let lists = p.lists("Files")?;
-                    let usages = p.file_keys(&lists, i)?;
-                    if usages.len() > 16_384 {
-                        return Err(Error::Limit);
-                    }
-                    selected = Some((key, usages));
+                if deleted.flag(i)? {
+                    continue;
+                }
+                let id = uuid(&ids.data, i)?;
+                if !wanted.contains(id.as_str()) {
+                    continue;
+                }
+                let usages = p.file_keys(&lists, i)?;
+                if usages.len() > 16_384 || keys.len() + usages.len() > 262_144 {
+                    return Err(Error::Limit);
+                }
+                let offset = keys.len();
+                keys.extend(usages);
+                selected.insert(key, (id.clone(), offset..keys.len()));
+                let manifest = Manifest {
+                    id: id.clone(),
+                    files: Vec::new(),
+                    difficulties: Vec::new(),
+                };
+                if result.insert(id, manifest).is_some() {
+                    return Err(Error::Invalid);
                 }
             }
             Ok(())
         })?;
-        let Some((set, keys)) = selected else {
-            return Ok(None);
-        };
-        let mut difficulties = Vec::new();
+        if selected.is_empty() {
+            return Ok(result);
+        }
         let mut seen = HashSet::new();
+        let mut budget = 32usize << 20;
         self.maps.scan(&mut self.reader, MAX_MAPS, |p| {
             let sets = p.link("BeatmapSet")?;
-            let mut selected = Vec::new();
+            let mut members = Vec::new();
             for i in 0..p.leaf.len() {
-                if sets.link(i)? == Some(set) {
-                    selected.push(i);
+                if let Some((set, _)) = sets.link(i)?.and_then(|k| selected.get(&k)) {
+                    members.push((i, set));
                 }
             }
-            if selected.is_empty() {
+            if members.is_empty() {
                 return Ok(());
             }
             let ids = p.ids()?;
             let names = p.text("DifficultyName")?;
             let hashes = p.text("Hash")?;
-            for i in selected {
+            for (i, set) in members {
                 let id = uuid(&ids.data, i)?;
                 if !seen.insert(id.clone()) {
                     return Err(Error::Invalid);
                 }
                 let name = names.optional(i)?.unwrap_or_default();
-                if name.len() > 4096 || difficulties.len() >= 1024 {
+                let manifest = result.get_mut(set).ok_or(Error::Invalid)?;
+                if name.len() > 4096 || manifest.difficulties.len() >= 1024 {
                     return Err(Error::Limit);
                 }
-                difficulties.push(Difficulty {
+                budget = budget.checked_sub(name.len() + 256).ok_or(Error::Limit)?;
+                manifest.difficulties.push(Difficulty {
                     id,
                     name: name.to_owned(),
                     hash: hashes
@@ -423,12 +439,15 @@ impl<F: FnMut() -> bool> Tables<F> {
             }
             Ok(())
         })?;
-        let files = self.files(&keys)?;
-        Ok(Some(Manifest {
-            id: id.to_owned(),
-            files,
-            difficulties,
-        }))
+        // Resolve all embedded usages in a single pass, preserving per-set order.
+        let mut files = self.files(&keys)?.into_iter().map(Some).collect::<Vec<_>>();
+        for (id, range) in selected.into_values() {
+            let manifest = result.get_mut(&id).ok_or(Error::Invalid)?;
+            for slot in &mut files[range] {
+                manifest.files.push(slot.take().ok_or(Error::Invalid)?);
+            }
+        }
+        Ok(result)
     }
 
     fn files(&mut self, keys: &[u64]) -> Result<Vec<NamedFile>, Error> {
@@ -616,8 +635,31 @@ pub fn manifest(
     id: &str,
     cancelled: impl FnMut() -> bool,
 ) -> Result<Option<Manifest>, Error> {
+    Ok(manifests(root, &HashSet::from([id]), cancelled)?.remove(id))
+}
+
+/// Read selected active set manifests from one private snapshot. Missing IDs
+/// are absent from the result. No media file is opened.
+///
+/// # Errors
+/// Rejects ambiguous membership, malformed data, more than 262144 usages,
+/// aggregate metadata budget exhaustion or cancellation.
+///
+/// # Examples
+/// ```no_run
+/// let wanted = std::collections::HashSet::from(["01234567-89ab-4def-89ab-000000000001"]);
+/// let manifests = osu_lazer::manifests(std::path::Path::new("fixture"), &wanted, || false);
+/// ```
+pub fn manifests(
+    root: &Path,
+    ids: &HashSet<&str>,
+    cancelled: impl FnMut() -> bool,
+) -> Result<HashMap<String, Manifest>, Error> {
+    if ids.len() > MAX_MAPS || ids.iter().any(|id| id.len() > 36) {
+        return Err(Error::Limit);
+    }
     reader::snapshot(root, cancelled, |scratch, cancel| {
-        Tables::open(reader::file(scratch)?, cancel)?.selected(id)
+        Tables::open(reader::file(scratch)?, cancel)?.selected(ids)
     })
 }
 

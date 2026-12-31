@@ -1,6 +1,6 @@
 # Beatmap Sync performance comparison
 
-[Beatmap Sync](../TODO.md#beatmap-sync) is a proposed Toolbox view for comparing stable and lazer libraries. [osu-sync at 9828262](https://github.com/Finesssee/osu-sync/tree/98282627d8495d4703c6fefcf26b9b34dd732cf6) provides the reference workflow. Reuse [the Toolbox catalog](beatmap-catalog.md) to plan transfers from already indexed revisions. Open archives only for sets that need transferring.
+[Beatmap Sync](beatmap-sync.md) is a read-only Toolbox view for comparing stable and lazer libraries. [osu-sync at 9828262](https://github.com/Finesssee/osu-sync/tree/98282627d8495d4703c6fefcf26b9b34dd732cf6) provides the reference workflow. Reuse [the Toolbox catalog](beatmap-catalog.md) to plan transfers from already indexed revisions. Open archives only for sets that need transferring.
 
 ## Shipped writer and tournament export path
 

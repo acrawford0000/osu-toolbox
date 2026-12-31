@@ -7,6 +7,7 @@ pub mod audit;
 mod details;
 mod identity;
 pub(crate) mod overlay;
+pub mod sync;
 pub use atlas::{AtlasFilter, DifficultySet};
 pub use details::BeatmapDetails;
 pub(super) mod query;
@@ -296,11 +297,19 @@ impl Profile {
                     .map_err(collections::sql)?
                 || sources::checked_value(&tx, "catalog_online_commit")? != commit
                 || sources::checked_value(&tx, "catalog_order_commit")? != commit;
-            if !same || upgrade || overlay::detached(&local)? || commit.as_ref() != Some(&identity)
+            // A reconnected empty installation changes coverage even when
+            // every indexed file and its generation are unchanged.
+            let roots = published_roots(&folders)?;
+            let changed_roots = !same_roots(&tx, &roots)?;
+            if changed_roots
+                || !same
+                || upgrade
+                || overlay::detached(&local)?
+                || commit.as_ref() != Some(&identity)
             {
                 let private = has_private_roots(&local)?;
-                if !same || upgrade || private || !same_inventory(&tx)? {
-                    publish_maps(&tx, &folders)?;
+                if changed_roots || !same || upgrade || private || !same_inventory(&tx)? {
+                    publish_maps(&tx, &folders, &roots)?;
                     published_maps = true;
                 }
                 if private {
@@ -386,10 +395,10 @@ fn same_inventory(tx: &Connection) -> Result<bool, Error> {
     .map_err(collections::sql)
 }
 
-fn publish_maps(tx: &Connection, folders: &[crate::GameSource]) -> Result<(), Error> {
-    sources::save(tx, folders.to_vec())?;
-    tx.execute_batch("DELETE FROM catalog_roots")
-        .map_err(collections::sql)?;
+type PublishedRoots = std::collections::BTreeSet<(String, String)>;
+
+fn published_roots(folders: &[crate::GameSource]) -> Result<PublishedRoots, Error> {
+    let mut result = PublishedRoots::new();
     for folder in folders.iter().filter(|s| s.available()) {
         let roots = if folder.kind == "lazer" {
             vec![Path::new(&folder.root).join("files")]
@@ -409,13 +418,49 @@ fn publish_maps(tx: &Connection, folders: &[crate::GameSource]) -> Result<(), Er
                 } else {
                     canonical
                 };
-                tx.execute(
-                    "INSERT OR IGNORE INTO catalog_roots VALUES(?1,?2)",
-                    params![folder.id(), root.to_str().ok_or(Error::Unmanaged)?],
-                )
-                .map_err(collections::sql)?;
+                result.insert((
+                    folder.id(),
+                    root.to_str().ok_or(Error::Unmanaged)?.to_owned(),
+                ));
             }
         }
+    }
+    Ok(result)
+}
+
+fn same_roots(tx: &Connection, roots: &PublishedRoots) -> Result<bool, Error> {
+    let mut stmt = tx
+        .prepare("SELECT installation,root FROM catalog_roots")
+        .map_err(collections::sql)?;
+    let mut items = stmt.query([]).map_err(collections::sql)?;
+    let mut count = 0;
+    while let Some(row) = items.next().map_err(collections::sql)? {
+        let pair = (
+            row.get(0).map_err(collections::sql)?,
+            row.get(1).map_err(collections::sql)?,
+        );
+        if !roots.contains(&pair) {
+            return Ok(false);
+        }
+        count += 1;
+    }
+    Ok(count == roots.len())
+}
+
+fn publish_maps(
+    tx: &Connection,
+    folders: &[crate::GameSource],
+    roots: &PublishedRoots,
+) -> Result<(), Error> {
+    sources::save(tx, folders.to_vec())?;
+    tx.execute_batch("DELETE FROM catalog_roots")
+        .map_err(collections::sql)?;
+    for (installation, root) in roots {
+        tx.execute(
+            "INSERT INTO catalog_roots VALUES(?1,?2)",
+            params![installation, root],
+        )
+        .map_err(collections::sql)?;
     }
     tx.execute_batch(
         "

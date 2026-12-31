@@ -7,6 +7,7 @@ import type { Desktop, ScanReport } from '@osu-toolbox/module-score-explorer/des
 import { watchScores } from './updates';
 
 export type { PatternTag, PatternTags } from '@osu-toolbox/module-score-explorer/desktop';
+export { beatmapSync } from './beatmap-sync';
 export { auditor } from './auditor';
 export { installWindowFullscreen } from './fullscreen';
 

@@ -3,7 +3,8 @@
   import UpdateHost from '@osu-toolbox/api-bridge/update-host';
   import LyricStoryboard from '@osu-toolbox/module-lyric-storyboard';
   import BeatmapAuditor from '@osu-toolbox/module-beatmap-auditor';
-  import { auditor } from '@osu-toolbox/score-bridge';
+  import BeatmapSync from '@osu-toolbox/module-beatmap-sync';
+  import { auditor, beatmapSync } from '@osu-toolbox/score-bridge';
   import TournamentClient from '@osu-toolbox/module-tournament-client';
   import MedalBrowser from '@osu-toolbox/module-medal-browser';
   import ScoreDownloader from '@osu-toolbox/module-score-downloader';
@@ -273,6 +274,7 @@
     {/await}
   {/if}
   <LyricStoryboard {saveStoryboard} visible={hash === '#lyric-storyboard'} backToToolbox="#tools" />
+  <BeatmapSync sync={beatmapSync} visible={hash === '#beatmap-sync'} backToToolbox="#tools" />
   <BeatmapAuditor {auditor} visible={hash === '#beatmap-auditor'} backToToolbox="#tools" />
   <TournamentClient
     {viewer}

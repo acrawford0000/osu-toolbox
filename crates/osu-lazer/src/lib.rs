@@ -26,7 +26,7 @@ pub use collection::Collection;
 pub use export::{Audio, Map, Media, Replay, Score, Scores, store_file};
 pub use realm::mapsets::{
     Difficulty, ImportMap, Manifest, Mapset, MapsetPreview, NamedFile, import_map, manifest,
-    mapset_catalog, mapset_page, mapsets,
+    manifests, mapset_catalog, mapset_page, mapsets,
 };
 pub use realm::skins::{SkinInfo, skin_manifest, skin_manifests, skins};
 pub use snapshot::revision;

@@ -493,7 +493,38 @@ fn warn(warnings: &mut Vec<String>, message: &str) {
 /// # Errors
 /// Returns [Error] when the directory is missing, redirected, empty, changed,
 /// over the supported limits or the caller cancels the scan.
-pub fn folder(path: &Path, mut cancelled: impl FnMut() -> bool) -> Result<Mapset, Error> {
+pub fn folder(path: &Path, cancelled: impl FnMut() -> bool) -> Result<Mapset, Error> {
+    folder_impl(path, None, cancelled)
+}
+
+// A plan needs verified chart revisions and logical member sizes, not decoded media.
+// Bound aggregate work across sets, in addition to per-mapset resource limits.
+pub(crate) struct EstimateBudget {
+    files: usize,
+    charts: u64,
+}
+impl Default for EstimateBudget {
+    fn default() -> Self {
+        Self {
+            files: 1_000_000,
+            charts: 4u64 << 30,
+        }
+    }
+}
+
+pub(crate) fn estimate_folder(
+    path: &Path,
+    budget: &mut EstimateBudget,
+    cancel: impl FnMut() -> bool,
+) -> Result<Mapset, Error> {
+    folder_impl(path, Some(budget), cancel)
+}
+
+fn folder_impl(
+    path: &Path,
+    estimate: Option<&mut EstimateBudget>,
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<Mapset, Error> {
     checkpoint(&mut cancelled)?;
     if !osu_media::pinned_directory(path) {
         return Err(Error::Missing);
@@ -569,7 +600,7 @@ pub fn folder(path: &Path, mut cancelled: impl FnMut() -> bool) -> Result<Mapset
             return Err(Error::Empty);
         }
     }
-    let result = read_assets(&root, summary, pending, warnings, &mut cancelled)?;
+    let result = read_assets(&root, summary, pending, warnings, estimate, &mut cancelled)?;
     for (dir, before) in directories {
         checkpoint(&mut cancelled)?;
         if !osu_media::pinned_directory(&dir) || stamp(&dir)? != before {
@@ -584,6 +615,23 @@ fn lazer(root: &Path, id: &str, cancel: &mut impl FnMut() -> bool) -> Result<Map
     let realm = root.join("client.realm");
     let before = stamp(&realm)?;
     let manifest = osu_lazer::manifest(&root, id, &mut *cancel)?.ok_or(Error::Missing)?;
+    let result = lazer_assets(&root, manifest, None, cancel)?;
+    if before != stamp(&realm)? {
+        return Err(Error::Changed);
+    }
+    Ok(result)
+}
+
+pub(crate) fn lazer_assets(
+    root: &Path,
+    manifest: osu_lazer::Manifest,
+    estimate: Option<&mut EstimateBudget>,
+    cancel: &mut impl FnMut() -> bool,
+) -> Result<Mapset, Error> {
+    if !osu_media::pinned_directory(root) {
+        return Err(Error::Installation);
+    }
+    let root = osu_media::directory(root).ok_or(Error::Installation)?;
     let summary = Summary {
         id: manifest.id,
         title: "Saved mapset".into(),
@@ -635,10 +683,8 @@ fn lazer(root: &Path, id: &str, cancel: &mut impl FnMut() -> bool) -> Result<Map
             "An .osu file has no matching saved lazer difficulty.",
         );
     }
-    let mut result = read_assets(&root, summary, pending, warnings, cancel)?;
-    if before != stamp(&realm)? {
-        return Err(Error::Changed);
-    }
+    let mut result = read_assets(&root, summary, pending, warnings, estimate, cancel)?;
+
     if let Some(meta) = result
         .files
         .iter()
@@ -655,8 +701,15 @@ fn read_assets(
     summary: Summary,
     mut pending: Vec<Pending>,
     mut warnings: Vec<String>,
+    mut estimate: Option<&mut EstimateBudget>,
     cancel: &mut impl FnMut() -> bool,
 ) -> Result<Mapset, Error> {
+    if let Some(budget) = estimate.as_deref_mut() {
+        budget.files = budget
+            .files
+            .checked_sub(pending.len())
+            .ok_or(Error::Limit)?;
+    }
     if pending.len() > MAX_FILES {
         return Err(Error::Limit);
     }
@@ -698,6 +751,14 @@ fn read_assets(
         };
         let (size, time) = stamp(&path)?;
         asset.size = size;
+        if let Some(budget) = estimate.as_deref_mut() {
+            if kind != 0 {
+                stamps.push((path, (size, time)));
+                files.push(asset);
+                continue;
+            }
+            budget.charts = budget.charts.checked_sub(size).ok_or(Error::Limit)?;
+        }
         let budget = &mut budgets[usize::from(kind.min(2))];
         let max = if kind < 2 { MAX_MAP } else { MAX_MEDIA };
         if size > max.min(*budget) as u64 {

@@ -159,8 +159,8 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### Beatmap Sync
 
-- [ ] Build a unified Tauri app inspired by [osu-sync](https://github.com/Finesssee/osu-sync). Compare stable and lazer from the [shared catalog](docs/beatmap-catalog.md), choose either direction or both, and preview missing, duplicate and conflicting revisions before copying. Show file counts, space needed, progress and retryable failures. Keep collection transfer optional and reuse Collection Manager.
-- [ ] Start with a read-only plan. Validate supported import paths, cancellation, backups and recovery before enabling writes. Use the [shared .osz writer](BACKEND.md#building-osz-archives) and measure transfer time and memory on representative mapsets against the [synthetic comparison](docs/osu-sync-comparison.md).
+- [ ] Extend the [read-only comparison](docs/beatmap-sync.md) with transfers to stable, to lazer or both. Validate each supported import path, explicit confirmation, space requirements, cancellation, backups, cleanup and recovery before enabling writes. Show progress and retryable failures. Keep collection transfer optional and reuse Collection Manager.
+- [ ] Use the [shared .osz writer](BACKEND.md#building-osz-archives) and measure end-to-end transfer time and peak memory on representative mapsets against the [synthetic comparison](docs/osu-sync-comparison.md).
 
 ### PP Counter
 

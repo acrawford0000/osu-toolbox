@@ -4,7 +4,7 @@ use crate::{Error, collections::sql, maps::LocalMap, mapsets};
 use rusqlite::{Connection, Row, params};
 use std::{collections::HashMap, path::Path};
 
-fn set_key(installation: &str, map: &mut LocalMap) -> Option<String> {
+pub(super) fn set_key(installation: &str, map: &mut LocalMap) -> Option<String> {
     if installation.starts_with("stable-") {
         let parent = Path::new(&map.path).parent()?;
         // A loose map directly in Songs, and files under arbitrary nested
