@@ -108,6 +108,8 @@ test('toolbox spectator-only setup needs no credentials and rejects a different 
   await field(page, 'Game client').selectOption('lazer');
   await field(page, 'Lobby ID or URL').fill('81421');
   await page.setViewportSize({ width: 390, height: 844 });
+  // The media query updates the shell after Chromium reports the new viewport size.
+  await expect(button(page, 'Open navigation')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await button(page, 'Start without roster').click();
   await expect(field(page, 'Source')).toHaveValue('observer');
