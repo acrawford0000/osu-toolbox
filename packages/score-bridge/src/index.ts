@@ -14,7 +14,7 @@ export const recommender: Recommender | undefined = isTauri()
       player: (username, mode) => invoke('pp_player', { username, mode }),
       pool: (mode, revisions) => invoke('pp_pool', { mode, revisions }),
       cancel: () => invoke('pp_cancel'),
-      open: (id, set, revision, client) => invoke('pp_open', { id, set, revision, client }),
+      open: (id, set, revision, client) => invoke('pp_open_beatmap', { id, set, revision, client }),
       cover: (id) => bytes('beatmap_cover', { id }),
     }
   : undefined;

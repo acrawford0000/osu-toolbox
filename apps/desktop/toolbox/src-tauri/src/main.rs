@@ -1,6 +1,8 @@
 //! Desktop entry point for the Toolbox shell.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod counter;
+mod output;
 mod signature;
 
 fn main() -> tauri::Result<()> {
@@ -24,14 +26,27 @@ fn main() -> tauri::Result<()> {
         .manage(score_bridge::managed::Managed::default())
         .manage(score_bridge::managed::verifier::Session::default())
         .manage(chart_bridge::Session::default())
+        .manage(std::sync::Mutex::new(pp_companion::Session::default()))
+        .manage(counter::library::Library::default())
+        .manage(output::Output::default())
         .on_window_event(|window, event| {
+            output::cleanup(window, event);
             score_bridge::managed::copies::guard_close(window, event);
             score_bridge::managed::viewer::on_window_event(window, event);
             score_bridge::managed::preview::on_window_event(window, event);
             score_bridge::managed::obs::on_window_event(window, event);
         })
-        .invoke_handler(score_bridge::managed::preview::restrict_preview_commands(
+        .invoke_handler(output::restrict_counter_and_preview_commands(
             api_bridge::with_connection![
+                counter::library::pp_library,
+                counter::library::pp_preview,
+                counter::pp_status,
+                counter::pp_latest,
+                counter::pp_open,
+                counter::pp_companion_action,
+                output::pp_window,
+                output::pp_gesture,
+                output::pp_ready,
                 signature::open_stats_signature,
                 score_bridge::managed::pool::tournament_details,
                 score_bridge::managed::pool::tournament_check,
@@ -112,7 +127,7 @@ fn main() -> tauri::Result<()> {
                 score_bridge::managed::recommendations::pp_player,
                 score_bridge::managed::recommendations::pp_pool,
                 score_bridge::managed::recommendations::pp_cancel,
-                score_bridge::managed::recommendations::pp_open,
+                score_bridge::managed::recommendations::pp_open_beatmap,
                 score_bridge::managed::atlas::beatmap_atlas,
                 score_bridge::managed::atlas::beatmap_matches,
                 score_bridge::managed::atlas::beatmap_rows,

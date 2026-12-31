@@ -257,6 +257,21 @@ pub async fn score_adopt(window: Window, token: String) -> Reply<()> {
     .await
 }
 
+/// Check a natively chosen companion working or output folder before writing.
+/// Call on a blocking thread, after user confirmation and before each operation.
+///
+/// # Errors
+/// Rejects game installations, registered song libraries and Toolbox data folders.
+pub fn check_companion_folder(window: &Window, path: &Path) -> Reply<()> {
+    let home = window.path().app_local_data_dir().map_err(|_| STORAGE)?;
+    let registry = FolderRegistry::open(&shared_home(&home)).map_err(safe_error(STORAGE))?;
+    let protected = export::protected(&registry, window)?;
+    if !osu_media::pinned_directory(path) || export::restricted(path, &protected) {
+        return Err("Choose a separate, regular folder outside game libraries and Toolbox data.");
+    }
+    Ok(())
+}
+
 async fn folders<T: Send + 'static>(
     window: Window,
     task: impl FnOnce(&FolderRegistry, &Managed, &Window) -> Reply<T> + Send + 'static,

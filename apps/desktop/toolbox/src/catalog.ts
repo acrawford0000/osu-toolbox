@@ -233,6 +233,18 @@ export const apps: (HomeApp & { summary: string; carouselOrder: number })[] = [
     caption: 'Run a live match',
     group: 'Create',
   },
+  {
+    summary: 'Show live PP, accuracy and combo.',
+    title: 'PP Counter',
+    icon: 'Monitor',
+    illustration: 'timing',
+    description: 'Choose a live desktop overlay, connect to tosu and manage JKPS themes.',
+    href: '#pp-counter',
+    id: 'pp-counter',
+    carouselOrder: 89,
+    caption: 'Show live performance',
+    group: 'Create',
+  },
 ];
 export const homeLayouts = [
   { value: 'carousel', label: 'Carousel with app previews' },

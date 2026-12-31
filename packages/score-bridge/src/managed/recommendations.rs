@@ -130,7 +130,7 @@ fn link(id: u32) -> Reply<String> {
 /// # Errors
 /// Rejects stale installed revisions and missing system handlers.
 #[tauri::command]
-pub async fn pp_open(
+pub async fn pp_open_beatmap(
     window: Window,
     client: String,
     id: u32,

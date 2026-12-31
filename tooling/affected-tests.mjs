@@ -26,6 +26,8 @@ const toolbox = new Set([
   'patterns',
   'playback',
   'playstyle-analyzer',
+  'pp-counter',
+  'pp-studio',
   'pp-recommender',
   'replay-manager',
   'replay-preview',

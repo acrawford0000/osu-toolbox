@@ -161,10 +161,8 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### PP Counter
 
-- [ ] Run [tosu](https://github.com/tosuapp/tosu) as an independently maintained companion. Detect existing installs and running instances, check upstream releases and offer updates without vendoring the codebase. Show status, open its dashboard and investigate displaying it inside Toolbox once running.
-- [ ] Research tosu and StreamCompanion overlay galleries, compatibility, redistribution terms and attribution. Ship a varied starter selection where permitted. Include previews, browsing, installation and a link to discover more overlays.
-- [ ] Offer a movable borderless native overlay window. Include an optional right-click Always on top toggle.
-- [ ] Give [JKPS](https://github.com/Tonetfal/JKPS) a sidebar page with launch, close, theme selection and previews. Verify licensing and retain notices for any adapted code or assets.
+- [ ] Verify [PP Counter](docs/pp-counter.md) with upstream companion releases, customized static folders and live stable/lazer feeds on supported systems. Check multi-monitor movement and platform window behavior.
+- [ ] Check [native counter groups](docs/pp-counter.md#add-a-counter-to-skin-studio) in lazer for sizing, overlap and typography. Investigate explicit mappings for additional creator-approved community layouts, documenting unsupported effects and avoiding script execution.
 
 ### PP Recommender
 

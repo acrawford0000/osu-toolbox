@@ -165,7 +165,7 @@ test('PP Recommender · desktop startup, cancellation, retry and exact handoff v
       return { name: args.username, plays: [{ id: 11, pp: 144, stars: 4.2, mods: [] }] };
     }
     if (command === 'pp_pool') return [{ ...sample, support: undefined }];
-    if (command === 'pp_open')
+    if (command === 'pp_open_beatmap')
       return { error: 'No osu! handler responded. Copy the difficulty link instead.' };
     return null;
   });
@@ -215,10 +215,10 @@ test('PP Recommender · desktop startup, cancellation, retry and exact handoff v
   await expect(page.locator('main article')).toContainText('Jumps / small');
   await page.getByRole('checkbox', { name: 'Installed only' }).check();
   await page.getByLabel('Installed in', { exact: true }).selectOption('stable');
-  expect(requests.some((r) => r.command === 'pp_open')).toBe(false);
+  expect(requests.some((r) => r.command === 'pp_open_beatmap')).toBe(false);
   await button(page, 'Open in osu!').click();
   await expect(page.locator('#pp-actions')).toContainText('No osu! handler');
-  expect(requests.filter((r) => r.command === 'pp_open').map((r) => r.args)).toEqual([
+  expect(requests.filter((r) => r.command === 'pp_open_beatmap').map((r) => r.args)).toEqual([
     { id: 100, set: 1, revision: sample.revision, client: 'stable' },
   ]);
 });

@@ -1,6 +1,8 @@
+import { counterGroups } from '../modules/pp-counter/src/lazer.mjs';
 import { test, expect } from '@playwright/test';
 import {
   addGroup,
+  addCounterGroup,
   exportHud,
   addLayer,
   anchorPoint,
@@ -309,4 +311,93 @@ test('repeat HUD groups are independent and invalid HUD data cannot be overwritt
   expect(() =>
     addGroup({ [hudFile]: encodeSkinText('{"DrawableInfo":{"global":{}}}') }, 'Player Info'),
   ).toThrow(/Repair/);
+});
+
+test('all PP groups flatten to native counters without replacing other scopes or siblings', () => {
+  const sibling = { Type: 'Future.Widget', Extra: true };
+  const data = {
+    Version: 1,
+    Custom: 12,
+    DrawableInfo: {
+      global: [sibling],
+      osu: [],
+      taiko: [sibling],
+      catch: [],
+      mania: [],
+      other: [sibling],
+    },
+  };
+  const files = { [hudFile]: encodeSkinText(JSON.stringify(data)) };
+  expect(counterGroups).toHaveLength(6);
+  for (const group of counterGroups) {
+    const added = addCounterGroup(files, group);
+    expect(layers(added.files, 0).find((l) => l.id === added.id)).toMatchObject({
+      group: true,
+      name: group.name + ' PP',
+    });
+    const moved = changeLayer(added.files, 0, added.id, { x: 200, y: 300 });
+    const output = nativeLayout(exportHud(moved));
+    expect(output.Custom).toBe(12);
+    expect(JSON.stringify(output)).not.toContain('Studio.');
+    const hud = output.DrawableInfo;
+    expect(hud.global[0]).toEqual(sibling);
+    expect(hud.other).toEqual([sibling]);
+    expect(hud.fruits).toBeUndefined();
+    expect(hud.taiko[0]).toEqual(sibling);
+    const pp = hud.global.find((item: { Type: string }) =>
+      item.Type.includes('PerformancePointsCounter'),
+    );
+    expect(pp).toBeTruthy();
+    if (group.id === 'needle') expect(pp.Position).toEqual({ X: 278, Y: 335 });
+    for (const mode of ['osu', 'taiko', 'catch', 'mania']) {
+      const combos = hud[mode].filter((item: { Type: string }) =>
+        item.Type.includes('ComboCounter'),
+      );
+      expect(combos).toHaveLength(group.id === 'mono' ? 0 : 1);
+      if (group.id === 'needle') expect(combos[0].Position).toEqual({ X: 502, Y: 335 });
+    }
+  }
+  expect(nativeLayout(files)).toEqual(data);
+});
+
+test('PP exports retain legacy migration, inherited defaults and independent transforms', () => {
+  const needle = counterGroups.find((g) => g.id === 'needle')!;
+  const old = addCounterGroup({ [hudFile]: encodeSkinText('[]') }, needle);
+  const legacy = nativeLayout(exportHud(old.files));
+  expect(legacy.Version).toBe(0);
+  expect(legacy.DrawableInfo.global.at(-1).Type).toContain('ComboCounter');
+  expect(legacy.DrawableInfo.osu).toBeUndefined();
+  const first = addCounterGroup(newLazer('Counters'), needle);
+  const second = addCounterGroup(first.files, needle);
+  const moved = changeLayer(second.files, 0, second.id, { x: 400 });
+  const native = nativeLayout(exportHud(moved)).DrawableInfo;
+  expect(native.global.length).toBeGreaterThan(12);
+  expect(native.fruits.slice(-2).map((l: { Position: { X: number } }) => l.Position.X)).toEqual([
+    342, 702,
+  ]);
+});
+
+test('PP groups refuse malformed or over-budget layouts before changing a skin', () => {
+  const orbit = counterGroups.find((g) => g.id === 'orbit')!;
+  const insert = (DrawableInfo: unknown, Version: unknown = 1) =>
+    addCounterGroup(
+      {
+        [hudFile]: encodeSkinText(JSON.stringify({ Version, DrawableInfo })),
+      },
+      orbit,
+    );
+  expect(() => insert({ global: [], mania: {} })).toThrow(/Repair/);
+  expect(() => insert({ global: [] }, true)).toThrow(/version/);
+  const item = { Type: 'BoxElement' };
+  expect(() => insert({ global: Array(2047).fill(item) })).toThrow(/too many/);
+  // Studio can hold the group, but export must expand its combo into all four modes.
+  expect(() =>
+    insert({
+      global: [],
+      osu: [{ Children: Array(2040).fill(item) }],
+      taiko: [],
+      mania: [],
+      fruits: [],
+    }),
+  ).toThrow(/too many/);
 });

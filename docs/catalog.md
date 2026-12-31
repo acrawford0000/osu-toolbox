@@ -29,6 +29,7 @@ Open a route in the [Toolbox dev server](http://127.0.0.1:1420) after starting `
 | [Lyrics to Storyboard Generator](lyric-storyboard.md) | [`#lyric-storyboard`](http://127.0.0.1:1420/#lyric-storyboard) | [Module](../modules/lyric-storyboard/src) | [lyric-storyboard.spec.ts](../tests/lyric-storyboard.spec.ts) |
 | [Playstyle Analyzer](playstyle-analyzer.md) | [`#playstyle-analyzer`](http://127.0.0.1:1420/#playstyle-analyzer) | [Module](../modules/playstyle-analyzer/src) | [playstyle-analyzer.spec.ts](../tests/playstyle-analyzer.spec.ts) |
 | [Tournament Client](tournament-client.md) | [`#tournament-client`](http://127.0.0.1:1420/#tournament-client) | [Module](../modules/tournament-client/src) | [tournament-client.spec.ts](../tests/tournament-client.spec.ts) |
+| [PP Counter](pp-counter.md) | [`#pp-counter`](http://127.0.0.1:1420/#pp-counter) | [Module](../modules/pp-counter/src) | [pp-counter.spec.ts](../tests/pp-counter.spec.ts) |
 
 ## Shared screens
 
