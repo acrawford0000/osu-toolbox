@@ -1,6 +1,6 @@
-// Feasibility study only. Map known first-party designs to a fresh HUD fragment.
+// First-party mappings for Studio. Keep measurements in sync with counter.js.
 // No filesystem access, imported overlay code, game data or sample scores.
-import { designs } from '../src/counter.js';
+import { designs } from './counter.js';
 
 const hud = 'osu.Game.Screens.Play.HUD.';
 const boxType = 'osu.Game.Skinning.Components.BoxElement, osu.Game';
@@ -10,7 +10,7 @@ const native = {
   combo: hud + 'ArgonComboCounter, osu.Game',
 };
 
-export const candidates = ['needle', 'orbit', 'mono'];
+export const candidates = ['needle', 'orbit', 'mono', 'delta', 'ribbon', 'split'];
 
 // Coordinates are measured from the original canvas in counter.js. Convert
 // left/top box positions and text centres to the same top-left HUD anchor.
@@ -71,6 +71,32 @@ export function study(id, left = 40, top = 100) {
       metric('combo', 226, 86, 0.54, true);
       losses.push('The changing accuracy arc is omitted. The numeric accuracy stays live.');
       break;
+    case 'delta':
+      box(0, 12, 340, 87, 12, '#151728');
+      box(0, 12, 340, 5, 2, '#b9b2ff');
+      metric('pp', 170, 40, 0.79, true);
+      metric('accuracy', 116, 78, 0.46);
+      metric('combo', 230, 78, 0.46);
+      losses.push('A lavender edge replaces the peaked top.');
+      break;
+    case 'ribbon':
+      box(0, 0, 340, 62, 4, '#10111b', 0.96);
+      box(4, 6, 5, 50, 2, '#f7d481');
+      metric('pp', 76, 31, 0.68, true);
+      metric('accuracy', 202, 31, 0.48);
+      metric('combo', 295, 31, 0.44);
+      losses.push(
+        'A gold accent replaces the slanted ribbon. The changing accuracy bar is omitted.',
+      );
+      break;
+    case 'split':
+      box(0, 0, 127, 92, 16, '#394967');
+      box(136, 0, 205, 92, 16, '#10111b', 0.96);
+      metric('pp', 64, 46, 0.8, true);
+      metric('accuracy', 191, 46, 0.45, true);
+      metric('combo', 289, 46, 0.44, true);
+      losses.push('The PP panel is darker so the native light digits stay visible.');
+      break;
     case 'mono':
       metric('pp', 170, 50, 1.5, true);
       losses.push('The text shadow and inline suffix are omitted.');
@@ -85,3 +111,17 @@ export function study(id, left = 40, top = 100) {
   }
   return { design, losses, fragment: { Version: 1, DrawableInfo } };
 }
+
+export const counterGroups = candidates.map((id) => {
+  const { design, losses, fragment } = study(id, 0, 0);
+  if (!design) throw Error('Missing counter definition.');
+  const { global, osu = [] } = fragment.DrawableInfo;
+  return {
+    id,
+    name: design.name,
+    width: design.width,
+    height: design.height,
+    losses,
+    children: [...global, ...osu],
+  };
+});

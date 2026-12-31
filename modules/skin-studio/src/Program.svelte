@@ -31,7 +31,8 @@
   import type { Summary } from './storage';
   import { Studio, type Page } from './studio.svelte';
   import { readText, rename, setText, matches, isImage } from './draft';
-  import { previewLayout } from './layout';
+  import { previewLayout, type CounterGroup } from './layout';
+  import AddCounter from './AddCounter.svelte';
   import Folders from './Folders.svelte';
   import Library from './Library.svelte';
   import AssetLibrary from './AssetLibrary.svelte';
@@ -43,12 +44,18 @@
     viewer,
     studio,
     edit,
+    counterGroups = [],
+    counterRequest,
+    onCounterHandled,
     backToToolbox,
   }: {
     visible?: boolean;
     viewer: Viewer;
     studio?: StudioBridge;
     edit?: InstalledSkin;
+    counterGroups?: readonly CounterGroup[];
+    counterRequest?: { id: string; favorite: boolean };
+    onCounterHandled?: () => void;
     backToToolbox?: string;
   } = $props();
   const s = untrack(() => new Studio(viewer, studio));
@@ -108,6 +115,7 @@
       s.choosingComparison = picking;
       s.choosingParts = copying;
       linkOpen = false;
+      counter = undefined;
       task = undefined;
       reviewed = undefined;
       s.issueList = undefined;
@@ -143,6 +151,67 @@
         reviewed = undefined;
         p.page = 'viewer';
         void s.run(() => s.open(skin));
+      }
+    });
+  });
+  const counterKey = 'counterFavorites.v1';
+  function readCounters(): string[] {
+    try {
+      const ids: unknown = JSON.parse(localStorage.getItem('studio.' + counterKey) ?? '[]');
+      if (Array.isArray(ids)) return ids.filter((id) => typeof id === 'string');
+    } catch {
+      // A malformed preference cannot supply a layer definition.
+    }
+    return [];
+  }
+  let counterIds = $state.raw(readCounters());
+  let counter = $state.raw<CounterGroup>();
+  const favorites = $derived(
+    counterGroups.filter(
+      (group) =>
+        counterIds.includes(group.id) &&
+        s.favoriteSearch.matches(group.name + ' PP counter HUD', 'lazer'),
+    ),
+  );
+  function favoriteCounter(group: CounterGroup, save: boolean) {
+    const ids = readCounters().filter((id) => id !== group.id);
+    if (save) ids.push(group.id);
+    try {
+      s.write(counterKey, ids);
+      counterIds = ids;
+      s.notice = save
+        ? group.name + ' saved to Studio Favorites.'
+        : group.name + ' removed from Favorites. Existing layers stay in the skin.';
+    } catch (error) {
+      s.problem = message(error);
+    }
+  }
+  // Consume the host handoff once, after Studio has restored its session and pending edits.
+  let handled: typeof counterRequest;
+  $effect(() => {
+    if (!visible || !s.ready || s.busy || !counterRequest || handled === counterRequest) return;
+    const request = counterRequest;
+    untrack(() => {
+      handled = request;
+      onCounterHandled?.();
+      const group = counterGroups.find((item) => item.id === request.id);
+      if (!group) {
+        s.problem = 'This counter is unavailable. Choose a supported design in PP Counter.';
+        return;
+      }
+      task = undefined;
+      reviewed = undefined;
+      linkOpen = false;
+      counter = undefined;
+      s.issueList = undefined;
+      p.page = 'viewer';
+      if (request.favorite) {
+        s.favoriteSearch.query = '';
+        s.favoriteSearch.source = '';
+        go('favorites');
+        favoriteCounter(group, true);
+      } else {
+        counter = group;
       }
     });
   });
@@ -316,6 +385,7 @@
     if (save) e.preventDefault();
     if (s.layoutReview && save) return;
     if (
+      counter ||
       task ||
       reviewed ||
       s.issueList ||
@@ -365,6 +435,7 @@
 <svelte:window
   onstorage={(e) => {
     if (e.key === 'studio.favorites') s.refreshFavorites();
+    if (e.key === 'studio.' + counterKey) counterIds = readCounters();
   }}
   onpopstate={restoreHistory}
   onkeydown={shortcut}
@@ -515,7 +586,40 @@
         </PageHeader>
         {#if s.page === 'settings'}<GlobalSettings />
         {:else if s.page === 'examples'}<Examples {s} />
-        {:else if library}<Library {s} {manage} />
+        {:else if library}
+          <Library {s} {manage}>
+            {#snippet counters()}
+              {#if favorites.length}
+                <Panel title="PP counters" icon="Layers">
+                  {#each favorites as group (group.id)}
+                    <Layout kind="list-row">
+                      <strong>{group.name}</strong>
+                      <Layout kind="row">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={s.busy}
+                          aria-label={'Add ' + group.name + ' to skin'}
+                          onclick={() => (counter = group)}
+                        >
+                          Add to skin
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={s.busy}
+                          aria-label={'Unfavorite ' + group.name}
+                          onclick={() => favoriteCounter(group, false)}
+                        >
+                          Unfavorite
+                        </Button>
+                      </Layout>
+                    </Layout>
+                  {/each}
+                </Panel>
+              {/if}
+            {/snippet}
+          </Library>
         {:else if d}
           {#if s.page === 'workspace'}<Workspace {s} />
           {:else if s.page === 'folders'}{#key d.id}<Folders {s} />{/key}{:else if s.page === 'ini'}
@@ -697,12 +801,16 @@
       </Button>
     </Layout>
   </Modal>
+  {#if counter}
+    <AddCounter {s} group={counter} close={() => (counter = undefined)} />
+  {/if}
   <DropPrompt
     {viewer}
     {p}
     studio={{
       busy: !s.ready || s.busy,
-      dialogOpen: linkOpen || !!task || !!s.issueList || !!reviewed || s.layoutDialogOpen,
+      dialogOpen:
+        !!counter || linkOpen || !!task || !!s.issueList || !!reviewed || s.layoutDialogOpen,
       draft: s.draft?.name,
       replay: dropReplay,
       skin: dropSkin,

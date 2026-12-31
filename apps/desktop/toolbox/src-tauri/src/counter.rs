@@ -1,4 +1,5 @@
 //! Toolbox-only companion commands. All paths come from native pickers.
+pub(super) mod library;
 use pp_companion::{Program, Session};
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, sync::Mutex};

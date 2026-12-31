@@ -5,6 +5,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::Duration;
+pub mod community;
 mod session;
 pub use session::{Program, Report, Session, Theme};
 

@@ -92,6 +92,12 @@ test('Narrow navigation, filter recovery and discovery', async ({ page }) => {
 
 async function mockDesktop(page: Page) {
   await page.addInitScript(() => {
+    const installs: Record<string, string> = {
+      'stream-pp-counter': 'bundled',
+      'stream-template': 'conflict',
+    };
+    let pending: (() => void) | undefined;
+    let retry = false;
     let owned = false;
     let theme = false;
     let checked = false;
@@ -109,9 +115,42 @@ async function mockDesktop(page: Page) {
           {
             action,
             link,
-          }: { action?: { kind: string; id?: string; value?: boolean }; link?: string } = {},
+            provider,
+            id = '',
+          }: {
+            provider?: string;
+            id?: string;
+            action?: { kind: string; id?: string; value?: boolean };
+            link?: string;
+          } = {},
         ) {
           if (cmd.startsWith('pp_')) calls.push(cmd + ':' + (action?.kind ?? link ?? ''));
+          if (cmd === 'pp_preview') throw 'Offline';
+          if (cmd === 'pp_library') {
+            switch (String(action)) {
+              case 'download':
+                if (!retry) {
+                  retry = true;
+                  return new Promise<null>((resolve) => {
+                    pending = () => resolve(null);
+                  });
+                }
+                installs[id] = 'downloaded';
+                break;
+              case 'cancel':
+                pending?.();
+                return null;
+              case 'archive':
+                delete installs[id];
+                break;
+            }
+            return {
+              chosen: true,
+              statuses: Object.fromEntries(
+                Object.entries(installs).filter(([k]) => k.startsWith(provider + '-')),
+              ),
+            };
+          }
           if (cmd === 'pp_ready') return !Reflect.get(window, 'ppConflict');
           if (cmd === 'pp_status')
             return {
@@ -229,4 +268,82 @@ test('An unrelated listener cannot feed the native overlay', async ({ page }) =>
   expect(connections).toBe(0);
   await page.evaluate(() => Reflect.set(window, 'ppConflict', false));
   await expect(page.locator('canvas')).toHaveAttribute('aria-label', '248 pp', { timeout: 8000 });
+});
+
+test('Discover, filter and keep community stars across sources and sessions', async ({ page }) => {
+  await page.setViewportSize({ width: 480, height: 800 });
+  await page.goto(route);
+  await button(page, 'Discover more').click();
+  await button(page, 'Browse tosu overlays').click();
+  const source = page.getByLabel('Source', { exact: true });
+  await expect(source).toHaveValue('tosu');
+  const cards = page.getByRole('button', { name: /^Inspect / });
+  await expect(cards).toHaveCount(12);
+  await page.keyboard.press('/');
+  const query = page.getByRole('searchbox', { name: 'Search overlays' });
+  await expect(query).toBeFocused();
+  await query.fill('jassper0 simplistic');
+  await expect(cards).toHaveCount(1);
+  await cards.click();
+  await expect(page.locator('#community-inspector')).toBeFocused();
+  await button(page, 'Star').click();
+  await expect(button(page, 'Download')).toHaveCount(0);
+  await source.selectOption('stream');
+  await expect(cards).toHaveCount(10);
+  await page.getByRole('button', { name: /^Inspect PP Counter,/ }).click();
+  await button(page, 'Star').click();
+  await source.selectOption('tosu');
+  await expect(query).toHaveValue('jassper0 simplistic');
+  await page.reload();
+  for (const provider of ['tosu', 'stream']) {
+    await source.selectOption(provider);
+    await page.getByLabel('Status', { exact: true }).selectOption('starred');
+    await expect(cards).toHaveCount(1);
+    await button(page, 'Unstar').click();
+    await expect(page.getByText('No matching overlays')).toBeVisible();
+    await button(page, 'Reset filters').click();
+    await expect(query).toBeFocused();
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(480);
+});
+
+test('Provider folders, cancellation, retry, archive, conflicts and bundled copies', async ({
+  page,
+}) => {
+  await mockDesktop(page);
+  await page.routeWebSocket('ws://127.0.0.1:24050/websocket/v2', () => {});
+  await page.goto(route);
+  const source = page.getByLabel('Source', { exact: true });
+  const filter = page.getByLabel('Status', { exact: true });
+  await source.selectOption('tosu');
+  await page.getByRole('searchbox', { name: 'Search overlays' }).fill('Simplistic');
+  await expect(page.getByText(/Preview unavailable/)).toBeVisible();
+  await button(page, 'Choose folder').click();
+  await filter.selectOption('available');
+  await button(page, 'Download').click();
+  await expect(source).toBeDisabled();
+  await button(page, 'Cancel download').click();
+  await expect(page.getByText(/Cancelled. No overlay/)).toBeVisible();
+  await button(page, 'Download').click();
+  await expect(filter).toHaveValue('downloaded');
+  await button(page, 'Open folder').click();
+  await button(page, 'Archive').click();
+  await expect(page.getByText(/Archived with your edits/)).toBeVisible();
+  await expect(page.getByText('No matching overlays')).toBeVisible();
+  await source.selectOption('stream');
+  await button(page, 'Choose folder').click();
+  await filter.selectOption('conflict');
+  await expect(page.getByText(/A folder with this name/)).toBeVisible();
+  await expect(button(page, 'Download')).toHaveCount(0);
+  await filter.selectOption('bundled');
+  await expect(page.getByText(/Download adds a separate copy/)).toBeVisible();
+  await button(page, 'Download').click();
+  await expect(page.getByText(/Downloaded. Open the overlay in StreamCompanion/)).toBeVisible();
+  await expect(button(page, 'Archive')).toBeVisible();
+  await button(page, 'Refresh').click();
+  await expect(
+    page.getByRole('button', { name: /^Inspect PP Counter, .*Downloaded/ }),
+  ).toBeVisible();
+  await source.selectOption('starters');
+  await expect(button(page, 'Install Orbit')).toBeVisible();
 });

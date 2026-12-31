@@ -21,7 +21,13 @@ export type Operation =
   | { kind: 'pin'; value: boolean }
   | { kind: 'step'; x: number; y: number }
   | { kind: 'move' | 'reset' | 'close' | 'status' };
+export type Provider = 'tosu' | 'stream';
+export type LibraryAction = 'choose' | 'download' | 'reveal' | 'archive' | 'refresh' | 'cancel';
+export type InstallState = 'available' | 'downloaded' | 'conflict' | 'bundled';
+export type LibraryState = { chosen: boolean; statuses: Record<string, InstallState> };
 export type Host = {
+  library: (provider: Provider, action: LibraryAction, id: string) => Promise<LibraryState | null>;
+  preview: (provider: Provider, id: string) => Promise<string>;
   native: boolean;
   ready: () => Promise<boolean>;
   status: () => Promise<Snapshot>;

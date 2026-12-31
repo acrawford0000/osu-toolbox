@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readLazer } from '../../replay-viewer/src/skin-layout.ts';
-import { study, candidates } from './lazer.mjs';
+import { study, candidates } from '../src/lazer.mjs';
 
 for (const id of candidates) {
   test(id + ' resolves in the existing Toolbox lazer reader for all modes', () => {

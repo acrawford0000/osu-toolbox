@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/Program.svelte",
+    "./groups": "./src/lazer.mjs",
     "./host": "./src/host.ts",
     "./output": "./src/output.ts"
   },

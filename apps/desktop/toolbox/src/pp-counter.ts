@@ -1,5 +1,11 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import type { Host, Output, Operation, Snapshot } from '@osu-toolbox/module-pp-counter/host';
+import type {
+  Host,
+  Output,
+  Operation,
+  Snapshot,
+  LibraryState,
+} from '@osu-toolbox/module-pp-counter/host';
 
 let popup: Window | null = null;
 let selected: Output | null = null;
@@ -37,6 +43,9 @@ const external = {
 };
 export const ppHost: Host = {
   native: isTauri(),
+  library: (provider, action, id) =>
+    invoke<LibraryState | null>('pp_library', { provider, action, id }),
+  preview: (provider, id) => invoke<string>('pp_preview', { provider, id }),
   ready: () => invoke<boolean>('pp_ready'),
   status: () => invoke<Snapshot>('pp_status'),
   latest: () => invoke<string>('pp_latest'),

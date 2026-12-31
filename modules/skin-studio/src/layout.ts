@@ -236,7 +236,8 @@ export function layers(files: SkinAssets, mode: number, scene: LayoutScene = 'hu
     for (const [i, value] of draws.entries()) {
       if (result.length >= 4096) return;
       if (!object(value)) continue;
-      const name = drawableName(value);
+      const name =
+        value.Type === counterType ? string(value.CounterName) + ' PP' : drawableName(value);
       const id = prefix + i;
       const settings = object(value.Settings) ? value.Settings : {};
       const [x, y] = vector(value.Position, 0);
@@ -517,8 +518,78 @@ function drawable(type: string): Json {
 export const hudGroups = ['Player Info', 'Current Map Info'] as const;
 type Group = (typeof hudGroups)[number];
 
+export type CounterGroup = {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  children: Record<string, unknown>[];
+  losses: string[];
+};
+
+// The reader already understands the SkinnableContainer suffix. Keep the
+// Studio-specific namespace until export so users can reposition one unit.
+const counterType = 'Studio.PPCounter.SkinnableContainer';
+const comboType = 'osu.Game.Screens.Play.HUD.ArgonComboCounter, osu.Game';
+function validateCounterScopes(data: ReturnType<typeof readLayout>) {
+  if (data.root.Version !== undefined && data.root.Version !== 0 && data.root.Version !== 1)
+    throw Error('Unsupported HUD version.');
+  for (const key of ['global', ...modes, 'catch']) {
+    if (Object.hasOwn(data.entries, key) && !Array.isArray(data.entries[key]))
+      throw Error('Repair the ' + key + ' HUD before adding a counter.');
+  }
+}
+
+// readLazer shares a single component budget across HUD, rulesets and playfield.
+// Check both representations because export expands each combo into four layers.
+function checkCounterBudget(files: SkinAssets) {
+  let remaining = 2048;
+  function count(values: unknown, depth = 0) {
+    if (!Array.isArray(values)) return;
+    for (const item of values) {
+      if (--remaining < 0 || depth > 12)
+        throw Error('This layout contains too many elements to add a counter.');
+      if (object(item)) count(item.Children, depth + 1);
+    }
+  }
+  for (const scene of ['hud', 'playfield'] as const) {
+    const { entries } = readLayout(files, scene);
+    count(entries.global);
+    for (const mode of modes) count(entries[source(entries, mode)]);
+  }
+}
+
+export function addCounterGroup(files: SkinAssets, group: CounterGroup) {
+  const data = readLayout(files, 'hud');
+  validateCounterScopes(data);
+  const { draws } = sequence(files, 'hud', data.entries, 'global');
+  const count = draws.filter((d) => object(d) && d.Type === counterType).length;
+  const parent = {
+    ...drawable(counterType),
+    CounterName: group.name,
+    CounterId: group.id,
+    Anchor: 9,
+    Origin: 9,
+    Position: { X: 40 + (count % 5) * 28, Y: 100 + (count % 5) * 36 },
+    Width: group.width,
+    Height: group.height,
+    Children: group.children,
+  };
+  const next = saveLayout(files, data, 'global', [...draws, parent]);
+  checkCounterBudget(next);
+  checkCounterBudget(exportHud(next));
+  return {
+    files: next,
+    id: 'global:' + draws.length,
+  };
+}
+
 function isGroup(value: Json) {
-  return value.Type === 'Studio.PlayerInfo' || value.Type === 'Studio.CurrentMapInfo';
+  return (
+    value.Type === counterType ||
+    value.Type === 'Studio.PlayerInfo' ||
+    value.Type === 'Studio.CurrentMapInfo'
+  );
 }
 
 /** A Studio-only transform keeps the native children editable as a unit. */
@@ -605,6 +676,7 @@ export function exportHud(files: SkinAssets) {
   }
   const draws = data.entries.global;
   if (!Array.isArray(draws) || !draws.some((d) => object(d) && isGroup(d))) return files;
+  const scoped: Json[] = [];
   const result = draws.flatMap((group) => {
     if (!object(group) || !isGroup(group)) return [group];
     if (!Array.isArray(group.Children)) throw Error('Repair the HUD group before exporting.');
@@ -613,7 +685,7 @@ export function exportHud(files: SkinAssets) {
     const [ox, oy] = anchorPoint(anchorKey(group.Origin));
     const rotation = finite(group.Rotation, 0);
     const radians = (rotation * Math.PI) / 180;
-    return group.Children.map((child: Json) => {
+    return group.Children.flatMap((child: Json) => {
       const [ax, ay] = anchorPoint(anchorKey(child.Anchor));
       const [cx, cy] = vector(child.Position, 0);
       const [scaleX, scaleY] = vector(child.Scale, 1);
@@ -623,7 +695,7 @@ export function exportHud(files: SkinAssets) {
       // preview text in Studio, and is not a native resize setting.
       const native = { ...child };
       if (['PlayerName', 'BeatmapAttributeText'].includes(drawableName(child))) delete native.Width;
-      return {
+      const layer = {
         ...native,
         Anchor: group.Anchor,
         UsesFixedAnchor: group.UsesFixedAnchor,
@@ -634,9 +706,24 @@ export function exportHud(files: SkinAssets) {
         Scale: { X: scaleX * sx, Y: scaleY * sy },
         Rotation: rotation + finite(child.Rotation, 0),
       };
+      // In v0 lazer migrates global combo counters itself. In v1 they
+      // belong to each mode, even though Studio edits just one child.
+      if (group.Type === counterType && child.Type === comboType && data.root.Version === 1) {
+        scoped.push(layer);
+        return [];
+      }
+      return [layer];
     });
   });
-  return saveLayout(files, data, 'global', result);
+  if (!scoped.length) return saveLayout(files, data, 'global', result);
+  validateCounterScopes(data);
+  const entries: Json = { ...data.entries, global: result };
+  for (const mode of modes) {
+    const key = source(data.entries, mode);
+    const { draws: existing } = sequence(files, 'hud', data.entries, mode);
+    entries[key] = [...existing, ...scoped];
+  }
+  return writeLayout(files, data, entries);
 }
 
 function layerBranch(draws: unknown[], indices: number[], depth = 0): Json | undefined {

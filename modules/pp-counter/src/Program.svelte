@@ -20,6 +20,8 @@
     StateView,
   } from '@osu-toolbox/ui';
   import GlobalSettings from '@osu-toolbox/api-bridge/global';
+  import Community from './Community.svelte';
+  import { Library } from './library.svelte';
   import Gallery from './Gallery.svelte';
   import { counters, thumbnail } from './counters';
   import { follow } from './counter.js';
@@ -27,10 +29,39 @@
 
   let {
     host,
+    editCounter,
     visible = true,
     backToToolbox,
-  }: { host: Host; visible?: boolean; backToToolbox?: string } = $props();
+  }: {
+    host: Host;
+    editCounter?: (id: string, favorite: boolean) => void;
+    visible?: boolean;
+    backToToolbox?: string;
+  } = $props();
   type Page = 'overlays' | 'tosu' | 'jkps' | 'settings';
+  const libraries = untrack(() => ({
+    tosu: new Library(host, 'tosu'),
+    stream: new Library(host, 'stream'),
+  }));
+  let source = $state('starters');
+  let discovering = $state(false);
+  const managing = $derived(libraries.tosu.busy || libraries.stream.busy);
+  let collection = $derived(
+    source === 'tosu' ? libraries.tosu : source === 'stream' ? libraries.stream : undefined,
+  );
+  const sources = [
+    { value: 'starters', label: 'Toolbox · ' + counters.length },
+    { value: 'tosu', label: 'tosu · ' + libraries.tosu.items.length },
+    { value: 'stream', label: 'StreamCompanion · ' + libraries.stream.items.length },
+  ];
+  $effect(() => {
+    if (!visible || page !== 'overlays' || !collection) return;
+    const current = collection;
+    untrack(() => {
+      current.syncStars();
+      if (current.chosen) void current.manage('refresh');
+    });
+  });
   const storage = 'osu-toolbox.pp-counter.starters.v1';
   function load(): string[] {
     try {
@@ -153,6 +184,12 @@
     document.getElementById('main')?.focus({ preventScroll: true });
     window.scrollTo(0, next === 'overlays' ? pageTop : 0);
   }
+  async function browse(provider: 'tosu' | 'stream') {
+    discovering = false;
+    source = provider;
+    await navigate('overlays');
+    document.querySelector<HTMLInputElement>('#main input[type="search"]')?.focus();
+  }
   function install(id: string, add: boolean) {
     const counter = counters.find((c) => c.id === id);
     if (!counter || output?.id === id || busy) return;
@@ -268,29 +305,36 @@
 {#snippet links()}
   <Dialog
     trigger="Discover more"
-    icon="ExternalLink"
+    bind:open={discovering}
+    icon="LayoutGrid"
     variant="link"
     title="Discover overlays"
-    description="Browse community galleries in your browser. Check each creator’s terms and supported data source before installing third-party files."
+    description="Browse and star layouts here. Use desktop Toolbox to download them into your companion."
   >
     <Layout kind="stack">
+      <Button disabled={managing} onclick={() => browse('tosu')}>Browse tosu overlays</Button>
+      <Button disabled={managing} onclick={() => browse('stream')}>
+        Browse StreamCompanion overlays
+      </Button>
+      <Note>Visit the providers for their latest additions and creator terms.</Note>
       <Button variant="outline" onclick={() => open('tosuGallery')}>
         tosu gallery<Icon name="ExternalLink" />
       </Button>
       <Button variant="outline" onclick={() => open('streamGallery')}>
         StreamCompanion gallery<Icon name="ExternalLink" />
       </Button>
-      <Note>
-        Install community overlays through their provider. Toolbox desktop windows use the built-in
-        designs only.
-      </Note>
+      <Note>Toolbox desktop windows and Skin Studio groups use the built-in designs.</Note>
     </Layout>
   </Dialog>
 {/snippet}
 {#snippet service()}
   <Layout kind="review">
     <Layout kind="row">
-      <strong>tosu{report?.dashboard.version ? ' ' + report.dashboard.version : ''}</strong>
+      <strong>
+        Desktop overlay service · tosu{report?.dashboard.version
+          ? ' ' + report.dashboard.version
+          : ''}
+      </strong>
       {#if !host.native}
         <Badge variant="secondary">Browser preview</Badge><Note>
           Desktop Toolbox connects to live play.
@@ -464,23 +508,45 @@
       {:else if notice || busy}<Note live>{busy ? 'Working…' : notice}</Note>{/if}
       {#if page === 'overlays'}
         {@render activeWindow()}
-        <Gallery
-          bind:query
-          bind:status={statusFilter}
-          bind:layout
-          bind:selected
-          active={active?.id ?? null}
-          {installed}
-          {busy}
-          native={host.native}
-          {install}
-          show={(id) => manage({ kind: 'show', id })}
-          publish={(id) =>
-            run(
-              { kind: 'publish', id },
-              'Copied to the selected folder. Refresh the tosu dashboard to find your overlay.',
-            )}
-        />
+        <Layout kind="between">
+          <Layout kind="row">
+            <LabelValue tone="muted" size="small">Source</LabelValue>
+            <Select
+              label="Source"
+              options={sources}
+              bind:value={source}
+              disabled={managing}
+              compact
+            />
+          </Layout>
+          <Note>
+            {collection
+              ? 'Community overlays run in the companion.'
+              : 'Toolbox overlays also work as Skin Studio groups.'}
+          </Note>
+        </Layout>
+        {#if collection}
+          {#key collection.provider}<Community library={collection} />{/key}
+        {:else}
+          <Gallery
+            {editCounter}
+            bind:query
+            bind:status={statusFilter}
+            bind:layout
+            bind:selected
+            active={active?.id ?? null}
+            {installed}
+            {busy}
+            native={host.native}
+            {install}
+            show={(id) => manage({ kind: 'show', id })}
+            publish={(id) =>
+              run(
+                { kind: 'publish', id },
+                'Copied to the selected folder. Refresh the tosu dashboard to find your overlay.',
+              )}
+          />
+        {/if}
       {:else if page === 'tosu'}
         <Panel title="Local companion" icon="Monitor">
           {#if host.native}

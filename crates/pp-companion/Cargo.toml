@@ -9,10 +9,14 @@ license = "GPL-3.0-only"
 
 [package.metadata.toolbox]
 layer = "adapter"
-capabilities = { companion-session = "pp_companion::Session", tosu-release = "pp_companion::latest", counter-export = "pp_companion::publish" }
+capabilities = { companion-session = "pp_companion::Session", tosu-release = "pp_companion::latest", counter-export = "pp_companion::publish", community-overlays = "pp_companion::community::lookup" }
 keywords = ["tosu", "JKPS", "process", "overlay", "dashboard"]
 
 [dependencies]
+same-file = "1"
+sha1 = "0.10"
+base64 = "0.22"
+futures-util = "0.3"
 osu-media = { path = "../osu-media" }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "system-proxy"] }
 serde = { version = "1", features = ["derive"] }

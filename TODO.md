@@ -165,7 +165,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 ### PP Counter
 
 - [ ] Verify [PP Counter](docs/pp-counter.md) with upstream companion releases, customized static folders and live stable/lazer feeds on supported systems. Check multi-monitor movement and platform window behavior.
-- [ ] Extend the [lazer conversion study](docs/pp-counter.md#lazer-conversion-study) beyond Needle, Orbit and Mono. Verify element sizing and layering in lazer. Preview losses and merge into a new skin copy without replacing unrelated HUD elements. Explore more tosu layouts, colors and typography while keeping unsupported effects explicit.
+- [ ] Check [native counter groups](docs/pp-counter.md#add-a-counter-to-skin-studio) in lazer for sizing, overlap and typography. Investigate explicit mappings for additional creator-approved community layouts, documenting unsupported effects and avoiding script execution.
 
 ### PP Recommender
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import {
     Button,
     Dialog,
@@ -18,7 +19,12 @@
   let {
     s,
     manage,
-  }: { s: Studio; manage: (type: 'new' | 'rename' | 'copy' | 'overwrite') => void } = $props();
+    counters,
+  }: {
+    s: Studio;
+    counters?: Snippet;
+    manage: (type: 'new' | 'rename' | 'copy' | 'overwrite') => void;
+  } = $props();
   let filters = $derived(s.page === 'favorites' ? s.favoriteSearch : s.skinSearch);
   let size = $derived(filters.size);
   let rows = $derived(
@@ -129,6 +135,7 @@
     })}
 />
 {#if s.page === 'favorites'}
+  {@render counters?.()}
   <Panel title="Saved skins & elements" icon="Star">
     {#snippet action()}<Button
         size="sm"

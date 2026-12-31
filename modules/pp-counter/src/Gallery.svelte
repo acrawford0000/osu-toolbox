@@ -32,6 +32,7 @@
     install,
     show,
     publish,
+    editCounter,
   }: {
     query?: string;
     status?: string;
@@ -44,6 +45,7 @@
     install: (id: string, add: boolean) => void;
     show: (id: string) => void;
     publish: (id: string) => void;
+    editCounter?: (id: string, favorite: boolean) => void;
   } = $props();
 
   const statuses = [
@@ -181,6 +183,21 @@
             {/if}
           </Layout>
         {/if}
+      {/if}
+      {#if editCounter}
+        <Layout kind="stack">
+          <LabelValue tone="muted" size="small">osu!lazer · Reusable HUD group</LabelValue>
+          <Button
+            variant="outline"
+            disabled={busy}
+            onclick={() => editCounter?.(counter.id, false)}
+          >
+            Add to Skin Studio
+          </Button>
+          <Button variant="ghost" disabled={busy} onclick={() => editCounter?.(counter.id, true)}>
+            <Icon name="Star" />Save to Studio Favorites
+          </Button>
+        </Layout>
       {/if}
       {#if onScreen}
         <Note>Close {counter.name} before removing it from Toolbox.</Note>

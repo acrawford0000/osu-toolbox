@@ -35,6 +35,12 @@ Drag the group, focus its outline and use the arrow keys (Shift for larger steps
 
 **Save edits** keeps the group together in Studio. To reuse the HUD on another skin, use **Saved layouts**. Exporting an .osk converts each group into positioned lazer elements with live bindings. Reimporting that archive gives you individual layers.
 
+### Reuse a PP Counter design
+
+In [PP Counter](pp-counter.md#add-a-counter-to-skin-studio), choose **Source → Toolbox** and select a design. **Add to Skin Studio** opens a picker for a specific lazer working copy or a new skin. **Save to Studio Favorites** keeps the design under **Favorites → PP counters**. Choose **Add to skin** there to insert a fresh copy. Removing the favorite leaves inserted groups intact.
+
+Studio selects the whole group for moving and Undo. Existing counters stay in place, so check for duplicates before exporting. Studio exports native HUD elements, including mode-specific combo layers on version 1 layouts. The six built-in designs have explicit mappings. Community stars and downloaded web overlays stay in PP Counter.
+
 ## Inspect HUD elements
 
 In **Element library**, select **Lazer layers** or search for a name such as **Song Progress**. Thumbnails and the selected preview use the gameplay renderer with a small, independent Auto map. Click the preview to change the backdrop or move **Sample position** to see the indicator change. The sampler never seeks the workspace replay. Example health is limited to Auto. Recordings use the same simulated health as Replay Viewer. An unavailable simulation leaves the track empty.
