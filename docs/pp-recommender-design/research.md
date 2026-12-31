@@ -1,6 +1,6 @@
 # PP Recommender · Evidence and proposed checks
 
-Design research only · 2026-12-31 · [Working brief](../briefs/pp-recommender.md)
+Design research only · 2026-12-31 · [Implementation and verification](../pp-recommender.md)
 
 ## Why a dated pool
 

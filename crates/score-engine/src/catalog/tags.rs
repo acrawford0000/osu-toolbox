@@ -107,6 +107,33 @@ impl Revision {
     }
 }
 
+/// Look up only the requested hashes in the caller's already open transaction.
+pub(super) fn labels(
+    db: Option<&Connection>,
+    hashes: &[String],
+) -> Result<BTreeMap<String, (PatternSource, Vec<String>)>, Error> {
+    let mut rows: Revisions = hashes
+        .iter()
+        .map(|hash| (hash.clone(), Revision::default()))
+        .collect();
+    cache::load(None, &mut rows)?;
+    if let Some(db) = db {
+        cache::load_snapshot(db, &mut rows)?;
+    }
+    Ok(rows
+        .into_iter()
+        .filter_map(|(hash, row)| {
+            if let Some((_, values)) = row.community
+                && !values.is_empty()
+            {
+                return Some((hash, (PatternSource::Community, values)));
+            }
+            row.estimate
+                .map(|values| (hash, (PatternSource::Estimated, values)))
+        })
+        .collect())
+}
+
 /// Visit every installed revision in title and hash order on the caller's snapshot.
 pub(super) fn visit_installed(
     db: &Connection,

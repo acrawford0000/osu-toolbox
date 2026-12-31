@@ -7,6 +7,7 @@
     "./storyboard": "./src/storyboard.ts"
   },
   "dependencies": {
+    "@osu-toolbox/module-pp-recommender": "workspace:*",
     "@osu-toolbox/module-skin-studio": "workspace:*",
     "@osu-toolbox/module-replay-viewer": "workspace:*",
     "@osu-toolbox/module-mapset-verifier": "workspace:*",

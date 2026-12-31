@@ -171,8 +171,8 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### PP Recommender
 
-- [ ] Research a Tillerino-style pool of PP maps and a repeatable way to populate and refresh it. Recommend difficulties using the player's public top plays. Show expected PP under explicit accuracy, combo, miss and mod assumptions.
-- [ ] Use the installed library and classifier when available. Offer an installed-only filter and **Open in osu!** for the recommended difficulty.
+- [ ] Confirm source rights and revision coverage before publishing a recurring [community pool](docs/pp-recommender.md#making-a-community-pool). Check results across skill ranges.
+- [ ] Verify the registered difficulty handler on each desktop platform with stable, lazer and both installed.
 
 ### Stats Signature
 

@@ -7,6 +7,7 @@ pub mod audit;
 mod details;
 mod identity;
 pub(crate) mod overlay;
+pub mod recommendations;
 pub use atlas::{AtlasFilter, DifficultySet};
 pub use details::BeatmapDetails;
 pub(super) mod query;
