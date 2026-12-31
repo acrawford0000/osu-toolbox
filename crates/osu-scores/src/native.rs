@@ -1,8 +1,9 @@
-//! Native chart calculation shared by the 2026 score overlay, catalog and verifier.
+//! Chart calculation shared by the 2026 score overlay, catalog and verifier.
 //! A declined chart or mod combination leaves the caller's checked Gemini path available.
 
 use crate::Hits;
-use parsecore::{Beatmap, Mod, Mods};
+use parsecore::{Beatmap, Mod, Mode, Mods};
+use rosu_mods::{GameMod, GameMods};
 
 /// An unmodified chart, decoded once for all attempts on this revision.
 pub struct Chart(Beatmap);
@@ -20,6 +21,8 @@ pub struct Sliders {
     pub missed: u32,
     /// Successful slider ends.
     pub tails: u32,
+    /// Recorded maximum ticks on scores from before separate slider end judgements.
+    pub combined_maximum: Option<u32>,
 }
 
 /// A completed play. Accuracy is the recorded percentage, not a value reconstructed
@@ -57,12 +60,106 @@ fn within_budget(bytes: &[u8]) -> bool {
             continue;
         }
         let separators = line.iter().filter(|&&b| b == b'|').count();
-        if separators > 128 || separators > path_budget {
+        // Path anchors and the two repeat sound lists occupy separate CSV fields.
+        // Bound each independently while retaining the cumulative allocation cap.
+        if separators > path_budget
+            || (separators > 128
+                && line
+                    .split(|&b| b == b',')
+                    .any(|field| field.iter().filter(|&&b| b == b'|').count() > 128))
+        {
             return false;
         }
         path_budget -= separators;
     }
     true
+}
+
+// Only translate settings whose effect on difficulty and PP has been checked.
+// ParseCore silently ignores unknown settings and clamps out-of-range rates.
+fn configured_mod(mods: &mut Mods, m: &GameMod) -> Option<()> {
+    let (kind, rate) = match m {
+        GameMod::DoubleTimeOsu(v) if v.adjust_pitch.is_none() => (Mod::DoubleTime, v.speed_change?),
+        GameMod::DoubleTimeTaiko(v) if v.adjust_pitch.is_none() => {
+            (Mod::DoubleTime, v.speed_change?)
+        }
+        GameMod::NightcoreOsu(v) => (Mod::Nightcore, v.speed_change?),
+        GameMod::NightcoreTaiko(v) => (Mod::Nightcore, v.speed_change?),
+        // Pitch adjustment affects audio only. Still require a fixed clock rate.
+        GameMod::HalfTimeTaiko(v) => (Mod::HalfTime, v.speed_change?),
+        GameMod::DifficultyAdjustOsu(v)
+            if v.extended_limits.is_none()
+                && v.overall_difficulty.is_none()
+                && v.drain_rate.is_none() =>
+        {
+            let (name, value) = match (v.approach_rate, v.circle_size) {
+                (Some(ar), None) => ("approach_rate", ar),
+                (None, Some(cs)) => ("circle_size", cs),
+                _ => return None,
+            };
+            if !(0.0..=11.0).contains(&value) {
+                return None;
+            }
+            return mods.set(Mod::Adjust, name, value).ok();
+        }
+        // The official calculator is invariant to spin speed. Keep the mod
+        // itself and retain its full settings in the caller's cache key.
+        GameMod::BarrelRollOsu(v)
+            if v.direction.is_none() && (1.0..=10.0).contains(&v.spin_speed?) =>
+        {
+            mods.add(Mod::BarrelRoll);
+            return Some(());
+        }
+        _ => return None,
+    };
+    mods.set(kind, "speed_change", rate).ok()?;
+    (mods.rate() == rate).then_some(())
+}
+
+fn checked_mods(source: Mode, target: Mode, lazer: bool, recorded: &GameMods) -> Option<Mods> {
+    let convert = source != target;
+    if target == Mode::Catch || (convert && source != Mode::Osu) {
+        return None;
+    }
+    let mut mods = Mods::none();
+    let mut configured = false;
+    for m in recorded.iter() {
+        if m.mode() as u8 != target as u8 {
+            return None;
+        }
+        let name = m.acronym();
+        let ac = name.as_str();
+        if *m != GameMod::new(ac, m.mode()) {
+            if convert || !lazer || configured {
+                return None;
+            }
+            configured_mod(&mut mods, m)?;
+            configured = true;
+            continue;
+        }
+        match ac {
+            "NM" => continue,
+            "CL" if !lazer => continue,
+            "DT" | "NF" => {}
+            "HD" | "HR" | "NC" if !convert || target == Mode::Mania => {}
+            "FL" | "SO" | "HT" if !convert => {}
+            "WG" | "AD"
+                if target == Mode::Osu
+                    && recorded.iter().any(
+                        |m| matches!(m,GameMod::BarrelRollOsu(br) if br.spin_speed.is_some()),
+                    ) => {}
+            "1K" | "2K" | "4K" | "5K" | "6K" | "DS" | "FI" if convert && target == Mode::Mania => {}
+            _ => return None,
+        }
+        mods.add(Mod::find(ac, target)?);
+    }
+    if !lazer {
+        mods.add(Mod::Classic);
+    }
+    if mods.clash().is_some() {
+        return None;
+    }
+    Some(mods)
 }
 
 impl Chart {
@@ -108,42 +205,20 @@ impl Chart {
         Some(Self(map))
     }
 
-    /// Rate this chart in its own mode. Accept only default settings on the named mods.
-    /// The caller handles configured mods and conversions separately.
-    pub fn difficulty<'a>(
-        &self,
-        mode: u8,
-        lazer: bool,
-        acronyms: impl IntoIterator<Item = &'a str>,
-    ) -> Option<Difficulty> {
-        if self.0.mode as u8 != mode {
-            return None;
-        }
-        let mut mods = Mods::none();
-        for acronym in acronyms {
-            match acronym {
-                "NM" => continue,
-                "CL" if !lazer => continue,
-                "HD" | "HR" | "DT" | "NC" | "NF" | "FL" | "SO" | "HT" => {
-                    mods.add(Mod::find(acronym, self.0.mode)?)
-                }
-                _ => return None,
-            }
-        }
-        if !lazer {
-            mods.add(Mod::Classic);
-        }
-        if mods.clash().is_some() {
-            return None;
-        }
-        let d = self.0.difficulty(self.0.mode, &mods).ok()?;
+    /// Rate an original chart for the played ruleset. Only standard charts can
+    /// convert. Always supply the unconverted bytes and the target ruleset's mods.
+    #[must_use]
+    pub fn difficulty(&self, mode: u8, lazer: bool, recorded: &GameMods) -> Option<Difficulty> {
+        let target = Mode::from_number(mode)?;
+        let mods = checked_mods(self.0.mode, target, lazer, recorded)?;
+        let d = self.0.difficulty(target, &mods).ok()?;
         (d.stars().is_finite() && d.max_combo() > 0).then_some(Difficulty(d))
     }
 
     /// Same native no-mod result as the score queue, including the same eligibility checks.
     #[must_use]
     pub fn unmodified(bytes: &[u8], reference: &lazer_pp::Beatmap) -> Option<Difficulty> {
-        Self::decode(bytes, reference)?.difficulty(reference.mode as u8, true, [])
+        Self::decode(bytes, reference)?.difficulty(reference.mode as u8, true, &GameMods::new())
     }
 }
 
@@ -200,7 +275,15 @@ impl Difficulty {
                 // Some historical lazer scores counted ends as large ticks.
                 let ticks = u64::from(s.hit) + u64::from(s.missed);
                 let expected = u64::from(max.large_tick_hit);
-                let old_layout = s.tails == 0 && ticks == expected + u64::from(max.slider_tail_hit);
+                // Older scores may omit missed ticks. Require the original maximum
+                // and recorded accuracy before accepting a short combined count.
+                let combined = expected + u64::from(max.slider_tail_hit);
+                let old_layout = s.tails == 0
+                    && (ticks == combined
+                        || (max.slider_tail_hit > 0
+                            && ticks < combined
+                            && s.combined_maximum.map(u64::from) == Some(combined)
+                            && play.accuracy.is_some_and(|a| (0.0..=100.0).contains(&a))));
                 if s.tails > max.slider_tail_hit || (ticks != expected && !old_layout) {
                     return Err("Incomplete slider statistics or judgments do not match this map");
                 }
@@ -272,6 +355,9 @@ mod tests {
         assert!(!within_budget(b"chart\0"));
         assert!(!within_budget(&vec![b'a'; (4 << 20) + 1]));
         assert!(!within_budget(&[b'|'; 129]));
+        assert!(within_budget(
+            &[&[b'|'; 128][..], b",", &[b'|'; 128][..]].concat()
+        ));
         assert!(within_budget(&[b'|'; 128]));
         assert!(within_budget(&[b'a'; 16_384]));
         assert!(!within_budget(&[b'a'; 16_385]));

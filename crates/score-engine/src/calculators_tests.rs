@@ -401,6 +401,17 @@ fn dt_matches_lazer_with_misses_lost_combo_and_an_uncollected_slider() {
     assert!(map.calculate(&s, Some(&invalid), None).is_err());
     let historical = serde_json::json!({"LargeTickHit":2});
     assert!(map.calculate(&s, Some(&historical), None).is_ok());
+    let short = serde_json::json!({"Great":101,"LargeTickHit":1});
+    let maximum = serde_json::json!({"Great":101,"LargeTickHit":2});
+    // A score from before slider ends had separate judgements can omit tick
+    // misses. The recorded maximum disambiguates that case from incomplete input.
+    let omitted = serde_json::json!({"LargeTickHit":0});
+    assert!(map.calculate(&s, Some(&omitted), Some(&maximum)).is_ok());
+    assert!(map.calculate(&s, Some(&omitted), Some(&short)).is_err());
+    let modern = serde_json::json!({"LargeTickHit":0,"SliderTailHit":0});
+    assert!(map.calculate(&s, Some(&modern), Some(&maximum)).is_err());
+    s.accuracy = None;
+    assert!(map.calculate(&s, Some(&omitted), Some(&maximum)).is_err());
 
     s.gameplay_lazer = false;
     s.raw_score = 453921;
@@ -443,14 +454,121 @@ fn dt_matches_lazer_for_taiko_catch_and_mania() {
 }
 
 #[test]
-fn configured_mods_and_converted_charts_keep_checked_calculator() {
+fn custom_rates_and_difficulty_settings_match_lazer_and_keep_separate_keys() {
+    let bytes = dt_fixture(0);
+    let mut map = Map::new(bytes.as_bytes()).unwrap();
+    let slow = r#"[{"acronym":"DT","settings":{"speed_change":1.2}}]"#;
+    let fast = r#"[{"acronym":"DT","settings":{"speed_change":1.3}}]"#;
+    let cs = r#"[{"acronym":"DA","settings":{"circle_size":5.4}}]"#;
+    let ar =
+        r#"[{"acronym":"NC"},{"acronym":"HD"},{"acronym":"DA","settings":{"approach_rate":8.5}}]"#;
+    let spin = r#"[{"acronym":"BR","settings":{"spin_speed":2.71}},{"acronym":"AD"}]"#;
+    for (settings, stars, pp) in [
+        (slow, 6.008730080135926, 263.1080794018582),
+        (fast, 6.444437515835922, 319.9204030330949),
+        (slow, 6.008730080135926, 263.1080794018582),
+        (cs, 5.661731782524694, 211.7645123965112),
+        (ar, 7.386526418052892, 465.78115053916633),
+        (spin, 5.121047585936886, 167.07420439222875),
+    ] {
+        let (_, attr) = map.attributes(0, 0, settings, true).unwrap();
+        let Attributes::Native(d) = attr else {
+            panic!("expected ParseCore for {settings}")
+        };
+        assert!((d.stars() - stars).abs() < 1e-9);
+        assert!((d.perfect_pp() - pp).abs() < 1e-8);
+        let preview = play_rating(bytes.as_bytes(), 0, 0, settings, true).unwrap();
+        assert!((preview.stars - stars).abs() < 1e-9);
+    }
+    assert_eq!(map.diffs.len(), 5);
+    assert!(map.native_rating.is_none());
+    let drums = dt_fixture(1);
+    let mut taiko = Map::new(drums.as_bytes()).unwrap();
+    let half = r#"[{"acronym":"HT","settings":{"adjust_pitch":true,"speed_change":0.85}}]"#;
+    let (_, attr) = taiko.attributes(1, 256, half, true).unwrap();
+    assert!(matches!(attr, Attributes::Native(_)));
+    assert!((attr.stars() - 2.7058102776613318).abs() < 1e-9);
+}
+
+#[test]
+fn converted_plays_use_target_judgements_and_never_publish_as_original_chart() {
+    let bytes = dt_fixture(0);
+    let mut map = Map::new(bytes.as_bytes()).unwrap();
+    let (_, drums) = map.attributes(1, 0, "", true).unwrap();
+    assert!(matches!(drums, Attributes::Native(_)));
+    assert_eq!(drums.max_combo(), 100);
+    assert!((drums.stars() - 1.4969967781542837).abs() < 1e-9);
+    // Lazer counts hold releases. Classic uses only the converted heads.
+    for (bits, lazer, total, combo, pp) in [
+        (32768, true, 134, 143, 36.21868930644209),
+        (65536, false, 173, 183, 50.80068783912791),
+        (131072 | 33554432, false, 175, 195, 45.211272075683006),
+    ] {
+        let mut s = crate::replays::tests::score("lazer");
+        s.mode = 3;
+        s.mods = bits;
+        s.mods_json.clear();
+        s.gameplay_lazer = lazer;
+        s.combo = 54;
+        s.raw_score = 123456;
+        s.accuracy = Some(95.2);
+        [s.n300, s.n100, s.n50, s.n_geki, s.n_katu, s.misses] = [2, 1, 0, total - 5, 0, 2];
+        let a = map
+            .calculate(&s, Some(&serde_json::json!({})), None)
+            .unwrap();
+        assert_eq!(a.max_combo, combo);
+        assert!((a.pp - pp).abs() < 1e-8);
+        s.n_geki -= 1;
+        assert!(
+            map.calculate(&s, Some(&serde_json::json!({})), None)
+                .is_err()
+        );
+    }
+    assert!(
+        map.diffs
+            .values()
+            .all(|a| matches!(a, Attributes::Native(_)))
+    );
+    assert!(map.native_rating.is_none());
+    let (_, original) = map.attributes(0, 0, "", true).unwrap();
+    assert_eq!(map.native_rating, Some((original.stars(), 103)));
+}
+
+#[test]
+fn unsupported_settings_and_conversions_keep_checked_calculator() {
     let bytes = dt_fixture(0);
     let mut map = Map::new(bytes.as_bytes()).unwrap();
     let settings = r#"[{"acronym":"DT","settings":{"speed_change":1.2}}]"#;
-    for (mode, bits, json) in [(0, 64, settings), (1, 0, ""), (0, 2, "")] {
+    for (mode, bits, json) in [
+        (1, 64, settings),
+        (2, 0, ""),
+        (0, 2, ""),
+        (
+            0,
+            64,
+            r#"[{"acronym":"DT","settings":{"speed_change":1.234}}]"#,
+        ),
+        (
+            0,
+            0,
+            r#"[{"acronym":"DA","settings":{"overall_difficulty":8.0}}]"#,
+        ),
+        (
+            0,
+            0,
+            r#"[{"acronym":"CL","settings":{"no_slider_head_accuracy":true}}]"#,
+        ),
+        (0, 0, r#"[{"acronym":"RD","settings":{"seed":123}}]"#),
+    ] {
         let (_, attr) = map.attributes(mode, bits, json, true).unwrap();
         assert!(matches!(attr, Attributes::Gemini(_)));
     }
+    let (_, legacy) = map.attributes(0, 64, settings, false).unwrap();
+    assert!(matches!(legacy, Attributes::Gemini(_)));
+    assert!(
+        map.attributes(0, 64, r#"[{"acronym":"DT","settings":{"typo":1.5}}]"#, true)
+            .is_err()
+    );
 }
 
 #[test]

@@ -1,7 +1,7 @@
 use crate::{Hits, Ruleset};
 
 /// Version of the Rust lazer performance overlay in Score Explorer's database.
-pub const LAZER_OVERLAY: &str = "lazer-2026-parsecore-1.0.1-ba174151-v2";
+pub const LAZER_OVERLAY: &str = "lazer-2026-parsecore-1.0.1-ba174151-v3";
 /// Version of the base calculation for stable plays.
 pub const STABLE_ROSU: &str = "rosu-pp 4.0.1 / stable / policy-2";
 /// Version of the base calculation for lazer plays.

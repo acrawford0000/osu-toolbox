@@ -5248,6 +5248,7 @@ version = "0.1.0"
 dependencies = [
  "md5",
  "parsecore",
+ "rosu-mods",
  "rosu-pp-gemini",
  "serde",
  "serde_json",

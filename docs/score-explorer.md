@@ -6,7 +6,7 @@ Open **Score Explorer** in Toolbox or start the independent executable. Both ren
 
 ## Choose your data
 
-With **Lazer 2026** selected, Toolbox recalculates PP and stars in the background after a calculator update. It needs the exact installed map revision. The **if FC** estimate repairs misses and restores combo while keeping lower judgements. See [how the calculator chooses a ruleset](score-explorer-backend.md#lazer-calculator).
+With **Lazer 2026** selected, Toolbox recalculates PP and stars in the background after a calculator update. It needs the exact installed map revision. The calculator supports fixed custom speed changes and standard maps played as taiko or mania. The **if FC** estimate repairs misses and restores combo while keeping lower judgements. See [how the calculator chooses a ruleset](score-explorer-backend.md#lazer-calculator).
 
 - **Try sample** uses fictional scores. Browser previews use this path.
 - Choose **Import scores → Detect installations** or open **Library & settings**. Review the resolved paths and click **Add** for each installation you want. Use **Add installation** to choose another stable or lazer folder or a separate stable Songs directory. Multiple stable folders and lazer work together. After you add a folder, Toolbox or standalone Score Explorer starts checking it automatically. Neither client needs a separate runtime or [API credentials](shared-api.md).

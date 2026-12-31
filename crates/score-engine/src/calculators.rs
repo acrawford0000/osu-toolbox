@@ -1,5 +1,5 @@
-//! Versioned lazer rules. Native charts use ParseCore when the inputs are supported.
-//! Gemini handles converts, custom settings and charts outside the native bounds.
+//! Versioned lazer rules. ParseCore handles checked settings and conversions.
+//! Gemini handles catch, unsupported combinations and charts outside the bounds.
 //! Keep the original rosu-pp score fields and cache independently.
 use crate::library::Score;
 #[path = "calculators_queue.rs"]
@@ -639,6 +639,7 @@ fn native_result(
     d: osu_scores::native::Difficulty,
     s: &Score,
     stats: Option<&Value>,
+    maximum: Option<&Value>,
 ) -> Result<ResultData, String> {
     use osu_scores::native::{Play, Sliders};
     let sliders = if s.gameplay_lazer && s.mode == 0 {
@@ -656,6 +657,20 @@ fn native_result(
             hit: count("LargeTickHit")?,
             missed: count("LargeTickMiss")?,
             tails: count("SliderTailHit")?,
+            combined_maximum: maximum
+                .filter(|v| {
+                    stats.contains_key("LargeTickHit")
+                        && !stats.contains_key("SliderTailHit")
+                        && v.get("SliderTailHit").is_none()
+                        && v.get("Great").and_then(Value::as_u64)
+                            == Some(
+                                [s.n300, s.n100, s.n50, s.misses]
+                                    .map(u64::from)
+                                    .into_iter()
+                                    .sum(),
+                            )
+                })
+                .and_then(|v| v.get("LargeTickHit")?.as_u64()?.try_into().ok()),
         })
     } else {
         None
@@ -734,24 +749,15 @@ impl<'a> Map<'a> {
         let attrs = match self.diffs.entry(key) {
             Entry::Occupied(entry) => entry.get().clone(),
             Entry::Vacant(entry) => {
-                // Only unconfigured, native mods are representable by their acronyms.
-                // Check the canonical settings after the existing typed decoder.
+                // Cache the original chart even for converts. Each target ruleset
+                // and exact set of custom settings already has a distinct key.
                 let native = if ruleset == self.map.mode as u8
-                    && mods
-                        .iter()
-                        .all(|m| *m == rosu_mods::GameMod::new(m.acronym().as_str(), mode))
+                    || (self.map.mode as u8 == 0 && matches!(ruleset, 1 | 3))
                 {
-                    let names: Vec<_> = mods.iter().map(|m| m.acronym()).collect();
                     self.native
                         .get_or_init(|| osu_scores::native::Chart::decode(self.bytes, &self.map))
                         .as_ref()
-                        .and_then(|chart| {
-                            chart.difficulty(
-                                ruleset,
-                                lazer,
-                                names.iter().map(rosu_mods::Acronym::as_str),
-                            )
-                        })
+                        .and_then(|chart| chart.difficulty(ruleset, lazer, &mods))
                 } else {
                     None
                 };
@@ -804,7 +810,7 @@ impl<'a> Map<'a> {
         }
         let (mods, attrs) = self.attributes(s.mode, s.mods, &s.mods_json, s.gameplay_lazer)?;
         let attrs = match attrs {
-            Attributes::Native(d) => return native_result(d, s, stats),
+            Attributes::Native(d) => return native_result(d, s, stats, maximum),
             Attributes::Gemini(d) => d,
         };
         use lazer_pp::any::DifficultyAttributes::*;

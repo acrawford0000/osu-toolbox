@@ -906,6 +906,7 @@ name = "osu-scores"
 version = "0.1.0"
 dependencies = [
  "parsecore",
+ "rosu-mods",
  "rosu-pp-gemini",
  "serde",
 ]

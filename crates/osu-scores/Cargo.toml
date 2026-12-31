@@ -13,12 +13,13 @@ capabilities = { calculator-key = "osu_scores::CalculationInput::key", score-rec
 keywords = ["scores", "hits", "accuracy", "judgements", "taiko", "catch", "mania", "stable", "lazer"]
 
 [features]
-native = ["dep:parsecore", "dep:lazer-pp"]
+native = ["dep:parsecore", "dep:lazer-pp", "dep:rosu-mods"]
 serde = ["dep:serde"]
 calculator = ["serde", "dep:serde_json", "dep:md5"]
 
 [dependencies]
 parsecore = { workspace = true, optional = true }
+rosu-mods = { version = "=0.4.1", optional = true }
 lazer-pp = { workspace = true, optional = true }
 serde_json = { version = "1", optional = true }
 md5 = { version = "0.8", optional = true }
