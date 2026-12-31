@@ -443,13 +443,71 @@ fn dt_matches_lazer_for_taiko_catch_and_mania() {
             .calculate(&s, Some(&serde_json::json!({})), None)
             .unwrap();
         let cached = map.diffs.values().next().unwrap();
-        assert_eq!(matches!(cached, Attributes::Gemini(_)), mode == 2);
+        assert!(matches!(cached, Attributes::Native(_)));
         assert_eq!(result.max_combo, combo);
         assert!(
             (result.pp - expected).abs() < 1e-8,
             "mode {mode}: {}",
             result.pp
         );
+    }
+}
+
+#[test]
+fn catch_keeps_the_pre_v5_timing_offset_for_native_maps_and_converts() {
+    // Official lazer applies the 24 ms offset before grouping strain into sections.
+    // The same objects without that offset produce 4.866825295472952 stars.
+    for (source, version) in [(0, "v3"), (0, "v4"), (2, "v3"), (2, "v4")] {
+        let chart = dt_fixture(source).replacen("v14", version, 1);
+        let mut map = Map::new(chart.as_bytes()).unwrap();
+        let (_, attrs) = map.attributes(2, 0, "", false).unwrap();
+        let Attributes::Native(d) = attrs else {
+            panic!("expected ParseCore for catch on source {source}")
+        };
+        assert!((d.stars() - 4.871063152320535).abs() < 1e-10);
+        assert!((d.perfect_pp() - 237.37427531436146).abs() < 1e-8);
+        let preview = play_rating(chart.as_bytes(), 2, 0, "", false).unwrap();
+        assert_eq!(preview.stars, d.stars());
+    }
+}
+
+#[test]
+fn catch_converts_repair_fruit_and_droplet_misses_but_keep_tiny_misses() {
+    let bytes = dt_fixture(0);
+    let mut map = Map::new(bytes.as_bytes()).unwrap();
+    let mut s = crate::replays::tests::score("lazer");
+    s.mode = 2;
+    s.mods = 0;
+    s.mods_json.clear();
+    s.combo = 64;
+    s.accuracy = Some(112. / 117. * 100.);
+    // Two missed fruit and one missed droplet are already combined on import.
+    [s.n300, s.n100, s.n50, s.n_geki, s.n_katu, s.misses] = [100, 0, 12, 0, 2, 3];
+    let stats = serde_json::json!({
+        "Great":100, "Miss":2, "LargeTickMiss":1, "SmallTickHit":12, "SmallTickMiss":2
+    });
+    for lazer in [false, true] {
+        s.gameplay_lazer = lazer;
+        let a = map.calculate(&s, lazer.then_some(&stats), None).unwrap();
+        assert_eq!(a.max_combo, 103);
+        assert!(!a.fc);
+        assert!((a.pp - 143.99223934855436).abs() < 1e-8);
+        assert!((a.fc_pp - 215.52264985242638).abs() < 1e-8);
+    }
+    assert!(map.native_rating.is_none());
+    s.combo = 103;
+    assert!(map.calculate(&s, None, None).is_err());
+    s.accuracy = Some(115. / 117. * 100.);
+    [s.n300, s.n100, s.misses] = [102, 1, 0];
+    let fc = map.calculate(&s, None, None).unwrap();
+    assert!(fc.fc);
+    assert_eq!(fc.pp, fc.fc_pp);
+    assert!((fc.pp - 215.52264985242638).abs() < 1e-8);
+
+    // The correct total cannot make an impossible split valid.
+    for counts in [[103, 0, 12], [101, 2, 12], [102, 1, 11], [102, 1, u32::MAX]] {
+        [s.n300, s.n100, s.n50] = counts;
+        assert!(map.calculate(&s, None, None).is_err());
     }
 }
 
@@ -541,7 +599,7 @@ fn unsupported_settings_and_conversions_keep_checked_calculator() {
     let settings = r#"[{"acronym":"DT","settings":{"speed_change":1.2}}]"#;
     for (mode, bits, json) in [
         (1, 64, settings),
-        (2, 0, ""),
+        (2, 64, settings),
         (0, 2, ""),
         (
             0,

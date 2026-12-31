@@ -11,7 +11,7 @@ use std::time::Duration;
 // calculation inputs change. Hosts on different versions can safely coexist.
 pub(crate) const CALCULATOR: &str =
     "parsecore@1.0.1+rosu-pp-gemini@ba1741510d798c35f86b8aec6e026d5cb5399571";
-const POLICY: &str = "native-lazer-nomod-v2";
+const POLICY: &str = "native-lazer-nomod-v3";
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS catalog_ratings (
         sha256 TEXT NOT NULL CHECK(length(sha256) = 64),

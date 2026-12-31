@@ -1,5 +1,5 @@
 //! Versioned lazer rules. ParseCore handles checked settings and conversions.
-//! Gemini handles catch, unsupported combinations and charts outside the bounds.
+//! Gemini handles unsupported combinations and charts outside the bounds.
 //! Keep the original rosu-pp score fields and cache independently.
 use crate::library::Score;
 #[path = "calculators_queue.rs"]
@@ -751,9 +751,7 @@ impl<'a> Map<'a> {
             Entry::Vacant(entry) => {
                 // Cache the original chart even for converts. Each target ruleset
                 // and exact set of custom settings already has a distinct key.
-                let native = if ruleset == self.map.mode as u8
-                    || (self.map.mode as u8 == 0 && matches!(ruleset, 1 | 3))
-                {
+                let native = if ruleset == self.map.mode as u8 || self.map.mode as u8 == 0 {
                     self.native
                         .get_or_init(|| osu_scores::native::Chart::decode(self.bytes, &self.map))
                         .as_ref()

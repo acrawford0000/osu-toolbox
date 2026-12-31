@@ -143,7 +143,7 @@ impl Profile {
     }
 }
 
-const POLICY: &str = "native-nomod-details-v2";
+const POLICY: &str = "native-nomod-details-v3";
 
 fn cached(
     db: &Connection,

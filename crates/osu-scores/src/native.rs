@@ -118,7 +118,7 @@ fn configured_mod(mods: &mut Mods, m: &GameMod) -> Option<()> {
 
 fn checked_mods(source: Mode, target: Mode, lazer: bool, recorded: &GameMods) -> Option<Mods> {
     let convert = source != target;
-    if target == Mode::Catch || (convert && source != Mode::Osu) {
+    if convert && source != Mode::Osu {
         return None;
     }
     let mut mods = Mods::none();
@@ -141,6 +141,7 @@ fn checked_mods(source: Mode, target: Mode, lazer: bool, recorded: &GameMods) ->
             "NM" => continue,
             "CL" if !lazer => continue,
             "DT" | "NF" => {}
+            "EZ" | "HD" | "HR" | "NC" | "HT" | "FL" if target == Mode::Catch => {}
             "HD" | "HR" | "NC" if !convert || target == Mode::Mania => {}
             "FL" | "SO" | "HT" if !convert => {}
             "WG" | "AD"
@@ -167,10 +168,7 @@ impl Chart {
     /// The legacy offset is stored separately by rosu and applied on read by ParseCore.
     #[must_use]
     pub fn decode(bytes: &[u8], reference: &lazer_pp::Beatmap) -> Option<Self> {
-        // For native catch the checked Gemini path matched lazer and beat the
-        // two-decoder path in every paired timing round. Skip the second decode.
-        if reference.mode as u8 == crate::Ruleset::Catch as u8
-            || reference.is_convert
+        if reference.is_convert
             || reference.hit_objects.is_empty()
             || reference.hit_objects.len() > 100_000
             || !within_budget(bytes)
@@ -254,7 +252,13 @@ impl Difficulty {
         let complete = match self.0 {
             Osu(_) => great + ok + meh + miss == u64::from(max.great),
             Taiko(_) => great + ok + miss == u64::from(max.great),
-            Catch(_) => return Err("Use the checked catch calculator"),
+            Catch(_) => {
+                great <= u64::from(max.great)
+                    && ok <= u64::from(max.large_tick_hit)
+                    && great + ok + miss == u64::from(max.great) + u64::from(max.large_tick_hit)
+                    && meh + good == u64::from(max.small_tick_hit)
+                    && u64::from(play.combo) <= great + ok
+            }
             Mania(_) => great + ok + meh + perfect + good + miss == u64::from(max.perfect),
         };
         if !complete {
@@ -296,7 +300,15 @@ impl Difficulty {
                 hits.good = h.n_katu;
             }
             Taiko(_) => hits.meh = 0,
-            Osu(_) | Catch(_) => {}
+            Catch(_) => {
+                // Both importers already include missed droplets in the miss count.
+                hits.ok = 0;
+                hits.meh = 0;
+                hits.large_tick_hit = h.n100;
+                hits.small_tick_hit = h.n50;
+                hits.small_tick_miss = h.n_katu;
+            }
+            Osu(_) => {}
         }
         let accuracy = |h: &parsecore::Hits| {
             // Only osu!standard uses Score.accuracy. Other modes evaluate the judgements directly.
@@ -320,7 +332,11 @@ impl Difficulty {
                 .map_or_else(|| accuracy(&hits), |v| v / 100.),
             classic_points: legacy.then_some(u64::from(play.raw_score)),
         };
-        if matches!(self.0, Mania(_)) {
+        if matches!(self.0, Catch(_)) {
+            // Tiny droplets affect accuracy but never break combo.
+            hits.great = max.great;
+            hits.large_tick_hit = max.large_tick_hit;
+        } else if matches!(self.0, Mania(_)) {
             hits.perfect += hits.miss;
         } else {
             hits.great += hits.miss;
