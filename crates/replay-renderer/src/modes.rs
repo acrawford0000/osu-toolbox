@@ -85,7 +85,9 @@ impl ModeArt {
         }
         for (name, mut frames) in animations {
             frames.sort_unstable_by_key(|f| f.0);
-            if RESULTS.contains(&name) {
+            if RESULTS.contains(&name)
+                || matches!(name, "taikohitcircleoverlay" | "taikobigcircleoverlay")
+            {
                 frames.dedup_by_key(|f| f.0);
                 let count = frames
                     .iter()
@@ -444,11 +446,10 @@ pub(super) struct Modes {
     pub(super) hidden: bool,
     pub(super) standard: Option<(f32, f64)>,
     pub(super) viewer_scroll: Option<(f64, bool)>,
-    pub(super) drum_pulse: bool,
+    pub(super) viewer_drum_combo: u32,
     pub(super) timings: Vec<super::ViewerTiming>,
     ends: Vec<f64>,
-    drum_rates: Vec<f64>,
-    slowest: f64,
+    drum: drum::Timeline,
     scroll: Vec<(f64, f64)>,
     dominant: f64,
     drops: Vec<Drop>,
@@ -482,7 +483,7 @@ impl Modes {
         if map.mode == 2 {
             data.drops = catch_objects(map);
         }
-        if matches!(map.mode, 1 | 3) {
+        if map.mode == 3 {
             let mut end = f64::NEG_INFINITY;
             data.ends = map
                 .objects
@@ -494,22 +495,7 @@ impl Modes {
                 .collect();
         }
         if map.mode == 1 {
-            data.drum_rates = map
-                .objects
-                .iter()
-                .map(|o| {
-                    let j = map.timing.partition_point(|p| p.time <= o.time);
-                    map.timing
-                        .get(j.saturating_sub(1))
-                        .filter(|p| p.beat_length > 0. && p.velocity > 0.)
-                        .map_or(1., |p| 1000. * p.velocity / p.beat_length)
-                })
-                .collect();
-            data.slowest = data
-                .drum_rates
-                .iter()
-                .copied()
-                .fold(f64::INFINITY, f64::min);
+            data.drum = drum::Timeline::new(map);
         }
         if map.mode == 3 {
             let mut durations = BTreeMap::new();
@@ -615,145 +601,6 @@ impl Modes {
             |p| p.raster(canvas),
         )
         .is_some()
-    }
-
-    fn taiko(&self, s: &mut Scene<'_>) -> Option<()> {
-        let map = s.map;
-        let aspect = s.w / s.h;
-        let unit = (s.h / 768. * aspect / aspect.clamp(1.25, 16. / 9.)).min(s.h / 600.);
-        let height = 200. * unit;
-        let y = s.h * 135. / 480. + height * 0.5;
-        let target = 256. * unit;
-        let span = (s.w / s.h).clamp(1.25, 16. / 9.) * 480. - 160.;
-        let speed = f64::from((s.w - target) * 0.14 / span) * map.slider_multiplier;
-        // The viewer paints its skinned lane and grade behind this transparent note layer.
-        if self.timings.is_empty() {
-            s.drum_lane(unit, y, target, speed)?;
-            let grades = &s.reactions.grades;
-            let count = grades.partition_point(|e| e.0 <= s.time);
-            if let Some(&(at, _, grade)) = grades[..count].last()
-                && s.time - at < 250.
-            {
-                let key = match grade {
-                    3 => "taiko-hit300",
-                    2 => "taiko-hit100",
-                    _ => "taiko-hit0",
-                };
-                if let Some(clip) = s.art.clips.get(key) {
-                    let age = s.time - at;
-                    let index =
-                        (age * if clip.fps > 0. {
-                            f64::from(clip.fps)
-                        } else {
-                            20.
-                        } / 1000.) as usize;
-                    if let Some(&img) = clip.frames.get(index).or_else(|| clip.frames.last()) {
-                        s.sprite(
-                            img,
-                            (target, y),
-                            (150. * unit, 150. * unit * img.h / img.w),
-                            PLAIN,
-                            (255. * (1. - age / 250.)).round() as u8,
-                        )?;
-                    }
-                }
-            }
-        }
-        let mut keys = s.input().map_or(0, |f| f.3);
-        let mut notes = [drum::Note::default(); VISIBLE];
-        let mut count = 0;
-        let first = self.ends.partition_point(|&end| end + 90. < s.time);
-        // A slow object can enter before an earlier, faster one.
-        let last = s.time + f64::from(s.w - target + height * 0.5) / (speed * self.slowest);
-        for (i, o) in map.objects.iter().enumerate().skip(first) {
-            if o.time > last {
-                break;
-            }
-            if o.end + 90. < s.time
-                || self
-                    .outcomes(s.options.recording)
-                    .get(i)
-                    .and_then(|t| t.head)
-                    .is_some_and(|j| j.time <= s.time)
-            {
-                continue;
-            }
-            let long = matches!(o.kind.as_str(), "slider" | "spinner");
-            if self.timings.is_empty() && s.frames.is_empty() && o.time <= s.time {
-                let beat = ((s.time - o.time) / 70.) as usize;
-                let hand = if o.sound & 4 != 0 {
-                    5
-                } else if (i + beat).is_multiple_of(2) {
-                    1
-                } else {
-                    4
-                };
-                if (!long && beat == 0) || (long && s.time <= o.end) {
-                    keys |= if o.sound & 10 != 0 || (long && beat % 2 == 1) {
-                        hand << 1
-                    } else {
-                        hand
-                    };
-                }
-                if !long {
-                    continue;
-                }
-            }
-            let v = self.drum_rates[i];
-            let r = height * 0.2375 / if o.sound & 4 != 0 { 0.65 } else { 1. };
-            let mut x = target + ((o.time - s.time) * speed * v) as f32;
-            if long {
-                x = x.max(target);
-            }
-            if x > s.w + r || x < target - r {
-                continue;
-            }
-            let tail = (target + ((o.end - s.time) * speed * v) as f32).min(s.w + r);
-            let mut opacity = (1. + (o.end - s.time) / 90.).clamp(0., 1.);
-            if self.hidden {
-                opacity *= f64::from(((x - target - 30. * unit) / (125. * unit)).clamp(0., 1.));
-            }
-            notes[count] = drum::Note {
-                x,
-                tail,
-                r,
-                sound: o.sound,
-                long,
-                spin: o.kind == "spinner",
-                alpha: (opacity * 255.).round() as u8,
-            };
-            count += 1;
-            if count == VISIBLE {
-                break;
-            }
-        }
-        for &note in notes[..count].iter().rev() {
-            s.drum_note(note, y, self.drum_pulse)?;
-        }
-        // The viewer draws the drum with its legacy skin offsets and strike history.
-        if !self.timings.is_empty() {
-            return Some(());
-        }
-        s.drum_reactions(target, y, height)?;
-        if let Some(bar) = s.art.get("taiko-bar-left", s.time) {
-            s.sprite(bar, (90. * unit, y), (180. * unit, height), PLAIN, 255)?;
-            return s.strikes(keys, unit, y);
-        }
-        let center = 80. * unit;
-        s.disc((center, y), 70. * unit, WHITE)?;
-        s.disc((center, y), 65. * unit, EDGE)?;
-        for (sign, don, rim) in [(-1., 1, 2), (1., 4, 8)] {
-            let x = center + sign * 26. * unit;
-            s.disc((x, y), 28. * unit, if keys & don != 0 { RED } else { DARK })?;
-            for side in [-1., 1.] {
-                s.disc(
-                    (x, y + side * 43. * unit),
-                    11. * unit,
-                    if keys & rim != 0 { BLUE } else { DARK },
-                )?;
-            }
-        }
-        Some(())
     }
 
     fn scroll_at(&self, map: &Beatmap, t: f64) -> f64 {
@@ -1357,9 +1204,10 @@ mod tests {
     fn taiko_keeps_head_tempo_and_separates_rim_and_centre() {
         let map = chart(1, "256,192,1000,1,6\n256,192,1800,1,0");
         let data = Modes::new(&map);
-        assert_eq!(data.drum_rates, [2., 4.]);
+        assert_eq!(data.drum.rate(0), 2.);
+        assert_eq!(data.drum.rate(1), 4.);
         let auto = scene(&data, &map, 1000., &[]);
-        assert_eq!(auto.iter().filter(|p| p.tint == BLUE).count(), 4);
+        assert_eq!(auto.iter().filter(|p| p.tint == BLUE).count(), 5);
         let recorded = scene(&data, &map, 1000., &[(999., 0., 0., 1)]);
         assert!(recorded.iter().any(|p| p.tint == RED && p.a.0 < 100.));
         assert!(

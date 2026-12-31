@@ -15,7 +15,15 @@ import {
 import { analysisFor } from './review.ts';
 import { clamp } from './playfield.ts';
 import { animated, skinImage } from './skin.ts';
-import { before, constantVelocity, drumPresses, taikoVelocity, timingAt } from './drum.ts';
+import {
+  before,
+  constantVelocity,
+  drumBars,
+  drumFaceFrame,
+  drumPresses,
+  taikoVelocity,
+  timingAt,
+} from './drum.ts';
 import { skinJudgements, type SkinArea } from './skin-hud.ts';
 import { catchIndex, catchObjects, caught, type CatchObject } from './catch.ts';
 
@@ -213,14 +221,21 @@ export function taikoMotion(
   const speed = ((right - target) / timeRange) * taikoMultiplier(map, field, replay, aspect);
   const constant = field.constantDrums ? constantVelocity(map) : undefined;
   const range = (right - target + lane.height / 2) / speed;
-  const visible =
-    constant === undefined
-      ? s.data.visible(time - 120, range, time)
-      : s.data.visible(time - 120, time + range / constant);
   function distance(t: number, origin = t) {
     return (t - time) * speed * (constant ?? taikoVelocity(map, origin));
   }
-  return { lane, target, right, visible, distance };
+  return {
+    lane,
+    target,
+    right,
+    distance,
+    // Only the Canvas fallback needs this list. WASM indexes its own notes.
+    get visible() {
+      return constant === undefined
+        ? s.data.visible(time - 120, range, time)
+        : s.data.visible(time - 120, time + range / constant);
+    },
+  };
 }
 
 export function taikoBackdrop(s: Scene, motion = taikoMotion(s)) {
@@ -248,11 +263,8 @@ export function taikoBackdrop(s: Scene, motion = taikoMotion(s)) {
   if (timing?.kiai)
     sprite(ctx, animated(skin, 'taiko-bar-right-glow', time), barCenter, y, barWidth, lane.height);
   if (timing) {
-    const period = timing.beatLength * (timing.meter ?? 4);
-    const anchor = timing.tempoStart ?? timing.time;
-    const next = Math.max(timing.omitFirstBarLine ? 1 : 0, Math.ceil((time - anchor) / period));
-    for (let i = 0; i < 32; i++) {
-      const x = target + distance(anchor + (next + i) * period);
+    for (const bar of drumBars(map, time)) {
+      const x = target + distance(bar);
       if (x > right) continue;
       if (!sprite(ctx, skin.images['taiko-barline'], x, y, 2 * unit, lane.height))
         rect(
@@ -269,20 +281,12 @@ export function taikoBackdrop(s: Scene, motion = taikoMotion(s)) {
   targetRing(s, lane, target, y);
   const current = taikoGrade(s, lane);
   ctx.restore();
-  const beat = timing?.beatLength ?? 1000;
-  const frame =
-    current &&
-    current.combo >= 50 &&
-    Math.abs(time - (timing?.tempoStart ?? 0)) % (beat * (current.combo >= 150 ? 1 : 2)) <
-      (current.combo >= 150 ? beat / 2 : beat)
-      ? 1
-      : 0;
-  return frame;
+  return current?.combo ?? 0;
 }
 
 export function taiko(s: Scene) {
   const motion = taikoMotion(s);
-  const frame = taikoBackdrop(s, motion);
+  const combo = taikoBackdrop(s, motion);
   const { ctx, skin, map, time } = s;
   const { lane, target, visible, distance } = motion;
   const { unit } = lane;
@@ -310,7 +314,7 @@ export function taiko(s: Scene) {
       if (!sprite(ctx, roll, (end + x) / 2, y, end - x, 0.67 * diameter))
         rect(ctx, x, y - 0.32 * diameter, end - x, 0.64 * diameter, 4 * unit, '#d5af43');
     }
-    drumFace(s, object, x, y, diameter, unit, frame);
+    drumFace(s, object, x, y, diameter, unit, drumFaceFrame(map, object.time, time, combo));
   }
   ctx.restore();
   drumControls(s, lane);
@@ -349,6 +353,7 @@ function drumFace(
   const overlay =
     skin.animations?.[overlayName]?.[frame] ??
     animated(skin, overlayName) ??
+    skin.animations?.taikohitcircleoverlay?.[frame] ??
     animated(skin, 'taikohitcircleoverlay');
   if (!sprite(ctx, overlay, x, y, diameter) && !skin.lazer && !skin.legacy) {
     if (long) text(ctx, object.kind === 'spinner' ? 'Spin' : 'Roll', x, y, 18 * unit, ink);

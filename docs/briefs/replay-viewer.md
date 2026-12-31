@@ -327,3 +327,75 @@ live results. The mode fixture runner's `-CheckHud` option checks both
 sides of judgement boundaries against the Canvas prefixes, including 7K
 holds and catch direction changes. Recheck the strip and three counters
 in both native windows when changing Viewer options or HUD visibility.
+
+## Taiko tempo and layout reuse experiment
+
+Keep timing and scroll separate. The Rust taiko timeline indexes heads,
+overlapping rolls, Auto circles and measure sections once per chart. The
+web adapter passes each recording's combo and preserves tempo anchors
+under constant scroll. Cover 49/50 and 149/150 combo, an approaching tempo
+change, dense inherited points, a fractional beat and a backward seek.
+For a visible check, use two different face colors, 150 prior successful
+hits, 500 ms beats from zero and 200 ms beats from 16350. At 16251 ms
+the 16300 and 16400 heads should show frame zero and frame one respectively.
+
+The standard distance shader can merge collinear runs in projected space.
+Preserve corners, reversals and the raw path for timing. Check skinned
+slider crossings in both the linked main and four-view grid. The DX12
+Mayday grid and main captures at 228500 ms matched the v0.12.0 images
+byte for byte on the test machine. One matching seek does not prove
+equivalence across the chart.
+
+Use `-CheckHudLayout` with the live GPU HUD and linked grid before timing.
+It requires actual layout reuse and compares against fresh geometry in
+all five views. Keep this flag out of performance runs. For queue depth
+comparisons, run `-Stream -StreamDepth 1` and `-Stream -StreamDepth 2`
+on the same executable. On WebView2 use `--current --unlimited` with
+`--beam=1` or `--beam=2`. Compare the age of committed frames, callback
+gaps and linked skew separately from completed sets per second.
+
+For imported HUDs, keep prepared text in `skin-labels.ts`. The owner is
+the recording and the drawable. Reuse line measurements, but draw glyphs
+at their original position in the skin's order. A template can reference
+`{BPM}` even if its selected attribute is the title. Preserve late status
+and star updates, speed ramps and backward seeks. `playback-hud.spec.ts`
+checks these boundaries, compressed text and split header reuse. With
+eight text elements across four Taiko panels the repeated frame needed
+zero measurements, then four at a BPM change. A separate surface per
+label was slower in a software Canvas trial and was discarded. Native
+custom layout support is narrower. The legacy artwork-only mode fixture
+does not exercise imported player or map text.
+
+### Mayday frame preparation and compositing
+
+On the tempo test branch each chart shares cumulative lengths for
+standard slider motion. Use the original path for ball direction,
+reversals and Auto. Clip each projected draw cell to its padded segment
+bounds, retaining a 32-pixel aligned origin for compute jobs. The shader
+can skip the segment loop for a straight tile or a closest-segment hit.
+Run the ignored GPU tests after changes. The cropped cache test abandons
+a cold encoder, retries and compares with uncropped, unindexed geometry.
+
+In Slint, prepare the five GPU HUD ranges before encoding. Upload the
+pooled buffer once and draw each range at the end of that playfield's
+pass in both the worker and the synchronous path. Keep the Slint widget
+fallback and the worker's independent resources. A stalled playback
+producer must leave both window callbacks running.
+
+On the RTX 3070, two alternating headless Vulkan Mayday pairs measured
+3,285–3,435 sets/s against 2,719–2,731 before. The last eight seconds
+cost 203–221 µs median CPU encoding and 342 µs GPU time for five fields.
+This probe excludes presentation and HUD. Separately, ten DX12 captures
+after reverse seeks differed by at most one channel level. All 18 native
+Mania and Taiko images matched the earlier branch. These controls measure
+changes against the prior renderer. Absolute gameplay fidelity is a
+separate check.
+
+The follow-up keeps the cumulative distance samples within 2 MiB per
+chart, plus the per-object offsets. Oversized charts use a wider stride
+and scan the original segments between checkpoints. A 300,300-segment
+test checks the last path against a dense table in reverse time.
+Sharing immutable atlas data between main and linked A saved 11,427,840
+logical bytes in Mayday. Both atlas trials, both pipeline-only trials
+and both separate trials matched the same paused DX12 captures. The
+first-frame times overlapped, so treat this as a memory saving.

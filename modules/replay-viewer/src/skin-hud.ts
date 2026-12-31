@@ -1,7 +1,7 @@
 import { simulatedHealth } from './health.ts';
-import { playedDifficulty } from '@osu-toolbox/score-queries';
+import { beatmapLabel, bpmAt, clock, paintText } from './skin-labels.ts';
 import { arc, fill, light, rect, sprite, stroke, type Context, type Scene } from './brush.ts';
-import { before, timingAt } from './drum.ts';
+import { before } from './drum.ts';
 import { clamp } from './playfield.ts';
 import { analysisFor } from './review.ts';
 import { estimateText, livePp, playbackLabel } from './performance.ts';
@@ -9,16 +9,7 @@ import { points, windows } from './windows.ts';
 import { rateAt } from './clock.ts';
 import { animated, skinImage } from './skin.ts';
 import { drawFlag } from './flags.ts';
-import {
-  beatmapText,
-  assetName,
-  cssColor,
-  finite,
-  progressSize,
-  skinFont,
-  string,
-  type Drawable,
-} from './skin-layout.ts';
+import { assetName, cssColor, finite, progressSize, string, type Drawable } from './skin-layout.ts';
 import type { Beatmap, Skin, Replay } from './model.ts';
 import { pressesPerSecond, skinInput } from './skin-input.ts';
 
@@ -137,24 +128,6 @@ export function skinJudgements(s: Scene) {
   );
   cache.set(s.replay, results);
   return results;
-}
-
-function paintText(s: Scene, d: Drawable, input: string, size: number, width?: number) {
-  const { ctx } = s;
-  const text = input.slice(0, 256);
-  const weight = Math.max(300, finite(d.settings.text_weight, 400, 900));
-  ctx.font = skinFont(finite(d.settings.font, 1), weight, size);
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left';
-  ctx.fillStyle = cssColor(d.settings.text_colour) ?? light;
-  const measured = ctx.measureText(text).width;
-  const w = width === undefined ? measured : Math.min(measured, width);
-  if (d.name.startsWith('Toolbox') || d.name.startsWith('Legacy')) {
-    ctx.lineWidth = Math.max(1.5, size / 10);
-    ctx.strokeStyle = '#061022e0';
-    ctx.strokeText(text, -d.origin[0] * w, (0.5 - d.origin[1]) * size, w || undefined);
-  }
-  ctx.fillText(text, -d.origin[0] * w, (0.5 - d.origin[1]) * size, w || undefined);
 }
 
 function digits(
@@ -340,11 +313,6 @@ function argonNumber(s: Scene, d: Drawable, value: string, label: string, size: 
   }
   paintText(s, align, value, size);
   ctx.restore();
-}
-
-function clock(ms: number) {
-  const whole = Math.max(0, Math.floor(ms / 1000));
-  return Math.floor(whole / 60) + ':' + String(whole % 60).padStart(2, '0');
 }
 
 // Original 14-unit silhouettes for the fast and slow ends of a lazer meter.
@@ -645,12 +613,6 @@ function judgementCounter(s: Scene, d: Drawable, current?: Judgement) {
   });
 }
 
-function bpmAt(s: Scene) {
-  return Math.round(
-    (60_000 * rateAt(s.map, s.replay, s.time)) / (timingAt(s.map, s.time)?.beatLength ?? 1000),
-  );
-}
-
 function local(
   s: Scene,
   d: Drawable,
@@ -784,30 +746,7 @@ function local(
         marker.height * scaleY,
       );
   } else if (name === 'BeatmapAttributeText') {
-    const stats = playedDifficulty(map, replay);
-    const label = beatmapText(
-      finite(d.settings.attribute, 4),
-      string(d.settings.template) || '{Label}: {Value}',
-      [
-        stats?.cs.toFixed(1) ?? '—',
-        stats?.hp?.toFixed(1) ?? '—',
-        Number.isFinite(stats?.od) ? stats!.od.toFixed(1) : '—',
-        stats?.ar.toFixed(1) ?? '—',
-        Number.isFinite(replay.stars) ? replay.stars!.toFixed(2) : '—',
-        map.title?.trim() || '—',
-        map.artist,
-        map.version?.trim() || '—',
-        map.creator,
-        end > 0 && replay.rate > 0 && Number.isFinite(end / replay.rate)
-          ? clock(end / replay.rate)
-          : '—',
-        replay.rankedStatus ?? 'Unknown',
-        String(bpmAt(s)),
-        map.source ?? '—',
-        '—',
-      ],
-    );
-    paintText(s, d, label, 32, d.width);
+    paintText(s, d, beatmapLabel(s, d, end), 32, d.width);
   } else if (name.endsWith('AccuracyCounter')) {
     // Lazer uses this setting for accuracy projections, not for the suffix.
     // Achievable min/max require the full scoring state during playback.

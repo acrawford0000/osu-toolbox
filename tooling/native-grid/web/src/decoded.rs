@@ -85,7 +85,10 @@ fn project(map: &mut osu_replay::Beatmap, values: &[f64]) -> Result<(), JsValue>
             if *constant > 0. {
                 // A single effective velocity for every head, including the first section.
                 map.slider_multiplier *= constant;
-                map.timing.clear();
+                // Only flatten scroll. Keep the tempo anchors for Legacy faces.
+                for point in &mut map.timing {
+                    point.velocity = point.beat_length / 1000.;
+                }
             }
         }
         (2, []) => {}
@@ -255,13 +258,13 @@ impl Player {
         cursor: f32,
         trails: bool,
         speed: i32,
-        drum_pulse: bool,
+        drum_combo: u32,
         viewer_hidden: bool,
         flying_notes: bool,
     ) {
         self.chart.set_viewer_hidden(viewer_hidden);
         self.chart.set_flying_notes(flying_notes);
-        self.chart.set_drum_pulse(drum_pulse);
+        self.chart.set_viewer_drum_combo(drum_combo);
         if let Some(g) = &mut self.gpu {
             g.renderer.set_options(cursor, trails, speed);
             g.renderer.set_flying_notes(flying_notes);

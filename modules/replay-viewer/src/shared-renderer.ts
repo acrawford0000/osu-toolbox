@@ -19,7 +19,7 @@ type Engine = {
     cursor: number,
     trails: boolean,
     speed: number,
-    drumPulse: boolean,
+    drumCombo: number,
     hidden: boolean,
     flyingNotes: boolean,
   ): void;
@@ -397,7 +397,7 @@ export function sharedField(
       v.cursorSize,
       v.trails,
       v.maniaSpeed ?? 0,
-      drumBackdrop?.() === 1,
+      drumBackdrop?.() ?? 0,
       hidden,
       v.flyingNotes !== false,
     );

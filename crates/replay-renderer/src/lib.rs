@@ -428,9 +428,10 @@ impl ReplayRenderer {
         self.modes.hidden = hidden;
     }
 
-    /// Select the second taiko face frame on combo-dependent beats.
-    pub fn set_drum_pulse(&mut self, active: bool) {
-        self.modes.drum_pulse = active;
+    /// Supply the current viewer combo. Each visible taiko note samples its
+    /// own tempo section, including notes beyond an upcoming tempo change.
+    pub fn set_viewer_drum_combo(&mut self, combo: u32) {
+        self.modes.viewer_drum_combo = combo;
     }
 
     /// Bind this instance to one viewer attempt. The host composites grades,
@@ -784,7 +785,7 @@ impl ReplayRenderer {
                 art.tail(&mut self.sprites, &mut canvas, tail, r / 64., tint, opacity);
             }
             if time_ms >= o.time && time_ms <= o.end && !o.path.is_empty() {
-                let ball = field.screen(position(o, time_ms));
+                let ball = field.screen(self.auto.position(index, o, time_ms));
                 if let Some(radius) = field.follow_radius(held_cursor, ball) {
                     if let Some(image) = art.as_ref().and_then(|a| a.follow) {
                         self.sprites.follow(&mut canvas, image, ball, r / 64.);

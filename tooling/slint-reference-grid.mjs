@@ -7,8 +7,28 @@ import { execFileSync } from 'node:child_process';
 import { gridMetrics } from './grid-metrics.mjs';
 import { autoReplay } from '../modules/replay-viewer/src/auto.ts';
 
-const [directory, manifest, media, output, ...flags] = process.argv.slice(2);
+const [directory, manifest, media, output, ...args] = process.argv.slice(2);
 const current = directory === '--current';
+// Re-run a saved build under the current workload without replacing target/
+// or weakening the historic reference pin. linkedWebViews verifies both
+// the digest and the preview-only startup marker before spawning it.
+const paths = args.filter((arg) => arg.startsWith('--binary='));
+const hashes = args.filter((arg) => arg.startsWith('--sha256='));
+const flags = args.filter((arg) => !paths.includes(arg) && !hashes.includes(arg));
+let saved;
+if (paths.length || hashes.length) {
+  const path = paths[0]?.slice('--binary='.length);
+  const sha256 = hashes[0]?.slice('--sha256='.length).toLowerCase();
+  if (
+    !current ||
+    !path ||
+    paths.length !== 1 ||
+    hashes.length !== 1 ||
+    !/^[a-f0-9]{64}$/.test(sha256)
+  )
+    throw Error('A saved build requires --current, --binary=<path> and --sha256=<digest>.');
+  saved = { path, sha256 };
+}
 const solo = flags.includes('--solo');
 const unlimited = flags.includes('--unlimited');
 const recovery = flags.includes('--recovery-control');
@@ -65,7 +85,7 @@ if (
   );
 const read = (p) => JSON.parse(readFileSync(p, 'utf8').replace(/^\uFEFF/, ''));
 const pin = current
-  ? undefined
+  ? saved
   : {
       path: join(directory, 'portable', 'osu-toolbox.exe'),
       sha256: '9c9eca8e4d336b129ae2d247d614a65b92b64c5e3975ea9769dc60345914893d',

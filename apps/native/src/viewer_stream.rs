@@ -51,7 +51,7 @@ struct Frame {
     request: Clock,
     chart: f32,
     sampled: Instant,
-    images: Vec<wgpu::Texture>,
+    images: [Option<wgpu::Texture>; 5],
 }
 
 #[derive(Default)]
@@ -180,7 +180,6 @@ impl Producer {
         trace: bool,
     ) -> Option<Self> {
         let selected = clock.cfg.views(grid);
-        let count = selected.len();
         if batch.views.len() < selected.end || Self::retiring() {
             return None;
         }
@@ -267,26 +266,32 @@ impl Producer {
                             device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                                 label: Some("Linked replay stream"),
                             });
-                        let mut images = Vec::with_capacity(count);
+                        let mut images: [Option<wgpu::Texture>; 5] = Default::default();
+                        let mut hud = overlay.as_mut().filter(|_| anchor.cfg.gpu_hud);
+                        if let Some(hud) = hud.as_deref_mut()
+                            && hud.prepare(&queue, s, t, anchor.cfg).is_none()
+                        {
+                            return;
+                        }
                         // Encoding a cold slider can submit its own cache fill.
                         // Exclude surface changes from the first such submission
                         // through the final one, never during a completion wait.
                         let batch_guard = i_slint_renderer_femtovg::wgpu::offscreen_batch();
                         for (i, view) in selected.clone().zip(&mut views) {
                             view.swap_slot(&mut slots[slot][i]);
-                            let Some(image) =
-                                Batch::encode_view(view, &mut encoder, s, t, i, anchor.cfg)
-                            else {
+                            let Some(image) = Batch::encode_view(
+                                view,
+                                &mut encoder,
+                                s,
+                                t,
+                                i,
+                                anchor.cfg,
+                                hud.as_deref(),
+                            ) else {
                                 return;
                             };
                             view.swap_slot(&mut slots[slot][i]);
-                            images.push(image);
-                        }
-                        if anchor.cfg.gpu_hud
-                            && let Some(hud) = &mut overlay
-                            && hud.encode(&queue, &mut encoder, s, t, &images).is_none()
-                        {
-                            return;
+                            images[i] = Some(image);
                         }
                         drop(current);
                         let id = queue.submit([encoder.finish()]);
@@ -327,7 +332,9 @@ impl Producer {
                         };
                         if exchange.clock.matches(frame.request) && !exchange.stop {
                             exchange.stats.complete(&frame, completed, trace);
-                            exchange.ready = Some(frame);
+                            let old = exchange.ready.replace(frame);
+                            drop(exchange);
+                            drop(old);
                         }
                     } else {
                         // Producer::take and shutdown wake the worker. No
@@ -374,12 +381,10 @@ impl Producer {
         if !clock.accepts(&ready, minimum) {
             return None;
         }
-        let images = ready
-            .images
-            .into_iter()
-            .map(slint::Image::try_from)
-            .collect::<Result<Vec<_>, _>>()
-            .ok()?;
+        let mut images = Vec::with_capacity(clock.cfg.views(self.grid).len());
+        for image in ready.images.into_iter().flatten() {
+            images.push(slint::Image::try_from(image).ok()?);
+        }
         exchange.visible = Some(ready.slot);
         exchange.stats.taken += 1;
         exchange.stats.held -= 1;
@@ -431,7 +436,7 @@ mod tests {
             request: clock,
             chart: 108.,
             sampled: clock.at,
-            images: vec![],
+            images: Default::default(),
         };
         assert_eq!(clock.sample(clock.at + Duration::from_millis(2)), 114.);
         assert_eq!(clock.sample(clock.at + Duration::from_millis(8)), 120.);

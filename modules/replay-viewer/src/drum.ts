@@ -54,6 +54,58 @@ export function timingAt(map: Beatmap, time: number) {
   return timing[Math.max(0, before(timing, time) - 1)];
 }
 
+function beatIndex(elapsed: number, step: number) {
+  const n = elapsed / step;
+  const nearest = Math.round(n);
+  return Math.abs(n - nearest) <= 4 * Number.EPSILON * Math.abs(n) ? nearest : n;
+}
+
+// Legacy faces use the tempo at the note head. The next section may
+// already be visible, and inherited scroll changes do not reset the beat.
+export function drumFaceFrame(map: Beatmap, head: number, time: number, combo: number) {
+  if (combo < 50) return 0;
+  const point = timingAt(map, head);
+  const step = (point?.beatLength ?? 1000) / (combo >= 150 ? 2 : 1);
+  const anchor = point?.tempoStart ?? point?.time ?? 0;
+  return step > 0 && Math.floor(beatIndex(Math.abs(time - anchor), step)) % 2 === 0 ? 1 : 0;
+}
+
+type BarSection = { time: number; anchor: number; period: number; first: number; stop: number };
+const barSections = new WeakMap<NonNullable<Beatmap['timing']>, BarSection[]>();
+
+// Index only intervals containing a measure. Dense inherited changes keep
+// the old tempo phase and never exhaust the visible bar budget.
+export function* drumBars(map: Beatmap, time: number) {
+  const points = map.timing;
+  if (!points?.length) return;
+  let sections = barSections.get(points);
+  if (!sections) {
+    sections = [];
+    for (const [i, point] of points.entries()) {
+      const period = point.beatLength * (point.meter ?? 4);
+      if (!(period > 0)) continue;
+      const anchor = point.tempoStart ?? point.time;
+      const first = Math.max(
+        point.omitFirstBarLine ? 1 : 0,
+        Math.ceil(beatIndex(point.time - anchor, period)),
+      );
+      const stop = beatIndex((points[i + 1]?.time ?? Infinity) - anchor, period);
+      if (first < stop) sections.push({ time: point.time, anchor, period, first, stop });
+    }
+    barSections.set(points, sections);
+  }
+  let remaining = 32;
+  for (let i = Math.max(0, before(sections, time) - 1); i < sections.length && remaining; i++) {
+    const { anchor, period, first, stop } = sections[i]!;
+    const next = Math.max(first, Math.ceil(beatIndex(time - anchor, period)));
+    for (let j = 0; remaining; j++) {
+      if (!(next + j < stop)) break;
+      remaining--;
+      yield anchor + (next + j) * period;
+    }
+  }
+}
+
 // MultiplierControlPoint uses a one-second reference beat in taiko. Unlike
 // mania, each object keeps the control point at its head while it scrolls.
 export function taikoVelocity(map: Beatmap, time: number) {

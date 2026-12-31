@@ -1,6 +1,6 @@
 //! One ordered instance stream per replay tile, on the host's device and queue.
 use super::skin::{Palette, Skin, Sprite};
-use super::{Field, Frame, Point, RenderOptions, ReplayRenderer, position};
+use super::{Field, Frame, Point, RenderOptions, ReplayRenderer};
 use crate::wgpu;
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
@@ -377,6 +377,7 @@ fn upload_atlas(
 // RGBA32F texel, fetched at integer coordinates without filtering.
 #[cfg(target_arch = "wasm32")]
 type SegmentStore = wgpu::TextureView;
+mod slider;
 mod tile_cache;
 mod tile_slots;
 #[cfg(not(target_arch = "wasm32"))]
@@ -438,7 +439,6 @@ struct Tracks {
     transform: (u32, u32, bool),
     ranges: HashMap<usize, Range<usize>>,
     templates: Vec<Instance>,
-    distances: HashMap<usize, Vec<f64>>,
 }
 
 impl Tracks {
@@ -448,7 +448,6 @@ impl Tracks {
         self.segments.clear();
         self.uploaded = 0;
         self.templates.clear();
-        self.distances.clear();
         self.ranges.clear();
     }
 }
@@ -603,164 +602,11 @@ impl Batch {
         )
     }
 
-    fn track(&mut self, field: &Field, path: &[Point], tint: Tint, size: [u32; 2]) -> Option<()> {
-        if self.art.head.is_none() {
-            return self.flat_track(field, path, tint);
-        }
-        let pad = field.radius + 0.5;
-        let tiles = |a: f32, b: f32, limit: u32| {
-            let lo = ((a.min(b) - pad).max(0.) as u32 / TILE).min(limit.div_ceil(TILE));
-            let hi = ((a.max(b) + pad).ceil() as u32).min(limit).div_ceil(TILE);
-            lo as u16..hi as u16
-        };
-        self.tracks.bins.clear();
-        self.tracks.touched.clear();
-        let columns = size[0].div_ceil(TILE);
-        self.tracks
-            .heads
-            .resize((columns * size[1].div_ceil(TILE)) as usize, 0);
-        self.tracks.heads.fill(0);
-        // Project each segment once. A tile can usually address a contiguous
-        // slice of this path, even when dozens of other tiles see the same line.
-        let base = self.tracks.segments.len();
-        if path.len().saturating_sub(1) > MAX_INSTANCES - base {
-            return None;
-        }
-        for (i, pair) in path.windows(2).enumerate() {
-            let a = field.screen(pair[0]);
-            let b = field.screen(pair[1]);
-            self.tracks
-                .segments
-                .push([a.0, a.1, b.0 - a.0, b.1 - a.1].map(f32::to_le_bytes));
-            let xs = tiles(a.0, b.0, size[0]);
-            // Reject corner tiles outside the padded segment rectangle.
-            // Distances to the rectangle are lower bounds on line distance.
-            let gap = |i: u16, a: f32, b: f32| {
-                let start = f32::from(i) * TILE as f32;
-                (start - a.max(b))
-                    .max(a.min(b) - (start + TILE as f32))
-                    .max(0.)
-            };
-            for y in tiles(a.1, b.1, size[1]) {
-                let dy = gap(y, a.1, b.1);
-                for x in xs.clone() {
-                    let dx = gap(x, a.0, b.0);
-                    if dx * dx + dy * dy > pad * pad {
-                        continue;
-                    }
-                    if self.tracks.bins.len() >= MAX_INSTANCES {
-                        return None;
-                    }
-                    let tile = u32::from(y) * columns + u32::from(x);
-                    let head = &mut self.tracks.heads[tile as usize];
-                    if *head == 0 {
-                        self.tracks.touched.push(tile);
-                    }
-                    self.tracks.bins.push((i as u32, *head));
-                    *head = self.tracks.bins.len() as u32;
-                }
-            }
-        }
-        let [red, green, blue] = self.art.border.unwrap_or([255; 3]);
-        for n in 0..self.tracks.touched.len() {
-            let tile = self.tracks.touched[n];
-            let head = self.tracks.heads[tile as usize];
-            let mut link = head;
-            let hi = self.tracks.bins[head as usize - 1].0;
-            let mut lo = hi;
-            let mut count = 0;
-            while link != 0 {
-                (lo, link) = self.tracks.bins[link as usize - 1];
-                count += 1;
-                if count > 256 {
-                    return None;
-                }
-            }
-            let span = hi - lo + 1;
-            // A skipped segment outside the padded tile cannot change the
-            // minimum distance. Allow short gaps but cap shader work per pixel.
-            let first = if span <= 256 && span <= count + 16 {
-                count = span;
-                base + lo as usize
-            } else {
-                let start = self.tracks.segments.len();
-                if count as usize > MAX_INSTANCES - start {
-                    return None;
-                }
-                link = head;
-                while link != 0 {
-                    let (index, previous) = self.tracks.bins[link as usize - 1];
-                    self.tracks
-                        .segments
-                        .push(self.tracks.segments[base + index as usize]);
-                    link = previous;
-                }
-                start
-            };
-            let x = ((tile % columns) * TILE) as f32;
-            let y = ((tile / columns) * TILE) as f32;
-            let count = count as u16;
-            self.capsule(
-                (x, y),
-                (TILE as f32, TILE as f32),
-                field.radius,
-                first as f32,
-                self.art.track.unwrap_or(tint),
-            )?;
-            let instance = self.instances.last_mut()?;
-            // Zero atlas width and positive height tag a track tile.
-            instance[9] = [red, green, blue, 0];
-            let [lo, hi] = count.to_le_bytes();
-            instance[10] = [0, 0, lo, hi];
-        }
-        Some(())
-    }
-
     fn opacity(&mut self, from: usize, alpha: f64) {
         let alpha = (alpha.clamp(0., 1.) * 255.).round() as u8;
         for instance in &mut self.instances[from..] {
             instance[8][3] = alpha;
         }
-    }
-
-    fn flat_track(&mut self, field: &Field, path: &[Point], tint: Tint) -> Option<()> {
-        let mut layers = [
-            (field.radius, self.art.border.unwrap_or([210, 222, 246])),
-            (field.radius * 0.9, self.art.track.unwrap_or([43, 50, 67])),
-            (0., [0; 3]),
-        ];
-        let count = if let Some(flat) = self.art.viewer_flat {
-            let ink = [12, 22, 42];
-            let accent = self.art.track.unwrap_or(tint);
-            let weight = if flat { 0.42 } else { 0.23 };
-            let fill = std::array::from_fn(|i| {
-                (f32::from(ink[i]) * (1. - weight) + f32::from(accent[i]) * weight).round() as u8
-            });
-            layers = [
-                (field.radius, self.art.border.unwrap_or([242, 248, 255])),
-                (field.radius * 0.91, ink),
-                (field.radius * 0.78, fill),
-            ];
-            3
-        } else {
-            2
-        };
-        let strokes = &layers[..count];
-        let count = path.len().saturating_sub(1) * count;
-        if count > MAX_INSTANCES - self.instances.len() {
-            return None;
-        }
-        self.instances.reserve(count);
-        // Stroke the whole outline before the inset, including self-crossings.
-        for &(radius, color) in strokes {
-            let mut points = path.iter().map(|&p| field.screen(p));
-            let mut start = points.next()?;
-            for end in points {
-                self.capsule(start, end, radius, -1., color)?;
-                start = end;
-            }
-        }
-        Some(())
     }
 
     fn sprite_trail(
@@ -885,32 +731,27 @@ impl Batch {
     // Viewer animation follows chart time, including seeks and reverse spans.
     fn animated_ball(
         &mut self,
-        index: usize,
+        distances: super::auto::Distances<'_>,
         o: &super::HitObject,
         time: f64,
         field: &Field,
         tint: Tint,
         held: Option<Point>,
     ) -> Option<()> {
-        let distances = self
-            .tracks
-            .distances
-            .entry(index)
-            .or_insert_with(|| super::auto::path_distance(o));
         let elapsed = time - o.time;
         let duration = (o.end - o.time).max(1.);
         let spans = f64::from(o.spans.max(1));
         let phase = spans * (elapsed / duration).clamp(0., 1.);
         let reverse = (phase.floor().min(spans - 1.) as u32) % 2 == 1;
         let t = 1. - (phase % 2. - 1.).abs();
-        let at = |u| super::auto::path_at(o, distances, u);
+        let at = |u| distances.at(o, u);
         let (x, y) = at(t);
         let (a, b) = at(if t > 0.999 { t - 0.001 } else { t + 0.001 });
         let mut angle = (b - y).atan2(a - x);
         if reverse != (t > 0.999) {
             angle += std::f64::consts::PI;
         }
-        let speed = distances.last().copied().unwrap_or(0.) * spans / duration;
+        let speed = distances.length(o) * spans / duration;
         let delay = (0.15 / speed.max(1e-6)).max(1.) * 1000. / 60.;
         let frames = &self.art.ball_frames;
         let image = frames
@@ -1070,10 +911,17 @@ impl Batch {
                 && time >= o.time
                 && time <= o.end
             {
-                self.animated_ball(index, o, time, &field, tint, held_cursor)?;
+                self.animated_ball(
+                    renderer.auto.distances(index),
+                    o,
+                    time,
+                    &field,
+                    tint,
+                    held_cursor,
+                )?;
             }
             if !viewer && !o.path.is_empty() && time >= o.time && time <= o.end {
-                let ball = field.screen(position(o, time));
+                let ball = field.screen(renderer.auto.position(index, o, time));
                 if let Some(radius) = field.follow_radius(held_cursor, ball) {
                     if let Some(image) = self.art.follow {
                         self.sprite(image, ball, r / 64., [255; 3], 0., false)?;
@@ -1646,6 +1494,21 @@ impl GpuRenderer {
         width: u32,
         height: u32,
     ) -> Option<wgpu::Texture> {
+        self.encode_with_overlay(encoder, renderer, time_ms, frames, (width, height), |_| {})
+    }
+
+    /// Like [Self::encode], with a final host draw in the same render pass.
+    /// The overlay runs once even on an empty field. It must bind its own
+    /// pipeline, resources and buffers and use the viewport's color format.
+    pub fn encode_with_overlay(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        renderer: &ReplayRenderer,
+        time_ms: f64,
+        frames: &[Frame],
+        (width, height): (u32, u32),
+        overlay: impl FnOnce(&mut wgpu::RenderPass<'_>),
+    ) -> Option<wgpu::Texture> {
         self.prepare(renderer, time_ms, frames, width, height)?;
         let size = wgpu::Extent3d {
             width,
@@ -1693,7 +1556,7 @@ impl GpuRenderer {
                 &mut self.batch.instances,
             );
         }
-        self.record(encoder, &view);
+        self.record(encoder, &view, overlay);
         Some(image)
     }
 
@@ -1730,7 +1593,11 @@ impl GpuRenderer {
                 &mut self.batch.instances,
             );
         }
-        self.record(&mut encoder, &target.create_view(&Default::default()));
+        self.record(
+            &mut encoder,
+            &target.create_view(&Default::default()),
+            |_| {},
+        );
         self.queue.submit([encoder.finish()]);
         Some(())
     }
@@ -1764,7 +1631,12 @@ impl GpuRenderer {
         Some(())
     }
 
-    fn record(&mut self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
+    fn record(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        overlay: impl FnOnce(&mut wgpu::RenderPass<'_>),
+    ) {
         upload_tracks(&self.queue, &self.segments, &mut self.batch.tracks);
         #[cfg(not(target_arch = "wasm32"))]
         if self.batch.glow.is_some() && self.glow.is_none() {
@@ -1853,6 +1725,7 @@ impl GpuRenderer {
                     pass.draw(0..4, 0..end);
                 }
             }
+            overlay(&mut pass);
         }
     }
 }
@@ -1957,7 +1830,14 @@ mod tests {
             .collect();
         let mut sample = |time| {
             batch
-                .animated_ball(0, &slider, time, &field, [255; 3], None)
+                .animated_ball(
+                    demo.auto.distances(2),
+                    &slider,
+                    time,
+                    &field,
+                    [255; 3],
+                    None,
+                )
                 .expect("ball");
             batch.instances.pop().expect("sprite")
         };
@@ -2177,66 +2057,6 @@ mod tests {
             limits.max_texture_dimension_2d = 256;
             assert!(GpuRenderer::supports(&limits));
         }
-    }
-
-    #[test]
-    fn stacked_tracks_share_contiguous_segments_across_tiles() {
-        let mut batch = Batch::default();
-        batch.art.head = Some(Region {
-            origin: [0, 0],
-            size: [128; 2],
-            density: 1.,
-        });
-        let field = Field {
-            dx: 0.,
-            dy: 0.,
-            scale: 1.,
-            radius: 44.,
-        };
-        let path: Vec<_> = (0..=200).map(|x| (100. + f64::from(x), 128.)).collect();
-        // The old per-tile duplication exhausted the entire frame budget.
-        for _ in 0..32 {
-            batch
-                .track(&field, &path, [50; 3], [960, 540])
-                .expect("stacked track");
-        }
-        assert_eq!(batch.tracks.segments.len(), 32 * 200);
-        for quad in &batch.instances {
-            let first = f32::from_le_bytes(quad[5]) as usize;
-            let count = u16::from_le_bytes([quad[10][2], quad[10][3]]) as usize;
-            assert!(count > 0 && first % 200 + count <= 200);
-        }
-    }
-
-    #[test]
-    fn crossing_segments_share_one_tile_per_slider_and_respect_work_limit() {
-        let mut batch = Batch::default();
-        batch.art.head = Some(Region {
-            origin: [0, 0],
-            size: [128; 2],
-            density: 1.,
-        });
-        let field = Field {
-            dx: 0.,
-            dy: 0.,
-            scale: 1.,
-            radius: 4.,
-        };
-        let path = [(6., 6.), (26., 26.), (26., 6.), (6., 26.)];
-        for _ in 0..2 {
-            batch
-                .track(&field, &path, [50; 3], [64; 2])
-                .expect("crossing");
-        }
-        assert_eq!(batch.instances.len(), 2);
-        assert_eq!(batch.instances[0][10], [0, 0, 3, 0]);
-        assert_eq!(f32::from_le_bytes(batch.instances[1][5]), 3.);
-        assert_eq!(batch.tracks.segments.len(), 6);
-        assert!(
-            batch
-                .track(&field, &[(10., 10.); 258], [50; 3], [64; 2])
-                .is_none()
-        );
     }
 
     #[test]
@@ -2467,10 +2287,24 @@ mod tests {
 
         let mut gpu = GpuRenderer::new(&device, &queue);
         let mut demo = ReplayRenderer::demo()?;
+        // A HUD is independent of playfield content. Abandon this encoder
+        // as a host would when a later view in a group is rejected.
+        let mut abandoned = device.create_command_encoder(&Default::default());
+        let mut calls = 0;
+        demo.set_viewer_standard(24., 620.)?;
+        gpu.encode_with_overlay(&mut abandoned, &demo, -2000., &[], (320, 240), |_| {
+            calls += 1
+        })
+        .ok_or("empty overlay")?;
+        assert_eq!(calls, 1);
+        assert!(gpu.batch.instances.is_empty());
+        drop(abandoned);
+        let mut demo = ReplayRenderer::demo()?;
         // At 2050 ms use 1450 ms preempt so the next head has faded in fully.
         demo.map.ar = 5. - 250. / 120.;
         // Sample right at a segment join to catch accumulated opacity.
         demo.map.objects[2].path = vec![(256., 192.), (271., 192.), (396., 192.)];
+        demo.auto = crate::auto::Motion::new(&demo.map);
         assert!(gpu.draw(&demo, 0., &[], 0, 480).is_none());
         let first = gpu.draw(&demo, 5400., &[], 320, 240).ok_or("first frame")?;
         let frames = [(2000., 10., 10., 0), (2100., 30., 50., 0)];

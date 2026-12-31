@@ -49,7 +49,7 @@ export async function profileGrid(page, plays, height, packed) {
           const canvas = new OffscreenCanvas(960, height);
           await p.connect(canvas, false);
           p.viewer_style(...styles[i]);
-          p.options(1, true, 0, false, false, true);
+          p.options(1, true, 0, 0, false, true);
           window.players.push({
             draw(ms) {
               p.draw(ms);
