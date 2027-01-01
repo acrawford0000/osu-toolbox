@@ -166,6 +166,13 @@ test('toolbox resolves confirmed lobby media privately and drops stale map resul
         if (args.hash !== hash) throw Error('Unexpected chart revision');
         if (args.kind === 'background') {
           const canvas = document.createElement('canvas');
+          const art = canvas.getContext('2d')!;
+          art.fillStyle = 'midnightblue';
+          art.fillRect(0, 0, canvas.width, canvas.height);
+          art.fillStyle = 'gold';
+          art.beginPath();
+          art.arc(150, 75, 46, 0, 2 * Math.PI);
+          art.fill();
           return Uint8Array.from(atob(canvas.toDataURL().split(',')[1]!), (c) => c.charCodeAt(0))
             .buffer;
         }
@@ -233,6 +240,75 @@ test('toolbox resolves confirmed lobby media privately and drops stale map resul
   await button(page, 'Disconnect referee').click();
   await button(page, 'Disconnect').click();
   await expect(page.getByText(/Lobby map missing/)).toHaveCount(0);
+});
+
+test('toolbox drops superseded stable map snapshots when the score feed disconnects', async ({
+  page,
+}) => {
+  await start(page);
+  await page.routeWebSocket('ws://127.0.0.1:24050/websocket/v2', (ws) =>
+    ws.send(
+      JSON.stringify({
+        room: { roomID: 81421 },
+        beatmap: { checksum: 'b'.repeat(32) },
+        tourney: { clients: [] },
+      }),
+    ),
+  );
+  await page.evaluate(() => {
+    const bridge = Reflect.get(window, '__TAURI_INTERNALS__');
+    const previous = bridge.invoke;
+    bridge.invoke = async (command: string, args: unknown) => {
+      if (command === 'score_sources') return [{ id: 's', kind: 'stable', available: true }];
+      if (command === 'tournament_check')
+        return [
+          {
+            beatmapId: 341,
+            status: 'ready',
+            revision: 'a'.repeat(32),
+            title: 'Snapshot',
+            artist: 'Fixture',
+            difficulty: 'Hard',
+          },
+        ];
+      if (command === 'viewer_media') return new ArrayBuffer(0);
+      return previous(command, args);
+    };
+  });
+  await field(page, 'Left team').fill('Blue');
+  await field(page, 'Right team').fill('Red');
+  await button(page, 'Start match').click();
+  await button(page, 'Set up capture').click();
+  await field(page, 'Lobby ID or URL').fill('81421');
+  await field(page, 'Slots per side').selectOption('1');
+  const paste = () =>
+    field(page, 'Paste BanchoBot reply').evaluate((node) => {
+      const data = new DataTransfer();
+      data.setData(
+        'text/plain',
+        [
+          'BanchoBot: Room name: Winter, History: https://osu.ppy.sh/mp/81421',
+          'Players: 1',
+          'Slot 1 Ready https://osu.ppy.sh/u/110 North',
+          'BanchoBot: Beatmap: https://osu.ppy.sh/b/341 Synthetic [Hard]',
+        ].join('\n'),
+      );
+      node.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    });
+  await paste();
+  const old = page.getByText(/Lobby map · Fixture – Snapshot/);
+  await expect(old).toBeVisible();
+  await field(page, 'Controls').selectOption('Scores');
+  await button(page, 'Connect tosu').click();
+  await expect(page.getByText(/Lobby map missing/)).toBeVisible();
+  await expect(old).toHaveCount(0);
+  await button(page, 'Disconnect tosu').click();
+  await expect(page.getByText(/Lobby map missing/)).toHaveCount(0);
+  await expect(button(page, 'Use in preview')).toHaveCount(0);
+  await paste();
+  await expect(old).toBeVisible();
 });
 
 test('toolbox stable room safely separates past and current players', async ({ page }) => {

@@ -42,9 +42,16 @@
   const id = $derived(roomId(value, lazer));
   let referee = $state<LazerDesk>();
   let snapshot = $state<number | string>();
+  const feed = $derived(id ? feedMap(id) : undefined);
+  function rememberMap(map?: number | string) {
+    if (feed === undefined) snapshot = map;
+  }
+  $effect(() => {
+    // Once the score feed takes over, require a fresh snapshot after it stops.
+    if (feed !== undefined) snapshot = undefined;
+  });
   const current = $derived.by(() => {
     if (!id) return;
-    const feed = feedMap(id);
     if (lazer && locked) return referee?.currentMap();
     return feed !== undefined ? feed : !lazer ? snapshot : undefined;
   });
@@ -222,13 +229,8 @@
               onroster={apply}
             />
           {:else}
-            <StableLookup onmap={(value) => (snapshot = value)} roomId={id} onroster={apply} />
-            <StableDesk
-              onmap={(value) => (snapshot = value)}
-              {pool}
-              room={String(id)}
-              onroster={apply}
-            />
+            <StableLookup onmap={rememberMap} roomId={id} onroster={apply} />
+            <StableDesk onmap={rememberMap} {pool} room={String(id)} onroster={apply} />
           {/if}
         {/key}
       {:else}

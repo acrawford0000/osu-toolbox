@@ -39,7 +39,7 @@ async function installed(
     for (const source of sources) {
       if (stale()) return;
       if (!source.available || (source.kind === client) !== preferred) continue;
-      const [row] = await invoke<ResultMap[]>('tournament_check', {
+      const [row]: ResultMap[] = await invoke('tournament_check', {
         source: source.id,
         ids: [map],
       });
