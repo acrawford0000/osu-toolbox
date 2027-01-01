@@ -90,6 +90,7 @@ test('local links combine player filters, attempts, progression, search and comp
     playerId: undefined,
     sources: undefined,
     artistRomanized: undefined,
+    titleReading: undefined,
     titleRomanized: undefined,
   });
   assert.equal(store.query(query).total, 2);
