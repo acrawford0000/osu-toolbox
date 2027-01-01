@@ -26,7 +26,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 - [ ] Enable automatic Toolbox updates through the shared updater. Verify signed releases, update prompts and portable fallback.
 - [ ] Before publishing, provision the Toolbox signing key and feed, then verify installed upgrades on Windows, both restart choices, a metered connection and preservation of shared data on uninstall.
-- [ ] Measure whether additional independent publishers justify [per-snapshot staging references](docs/shared-score-storage.md#history-schema-3). Test two different prior values for one path, offline history, private recovery, interrupted cleanup and separate restores before expanding the single-suite overlay.
+- [ ] Measure net disk savings from [per-snapshot staging references](docs/shared-score-storage.md#history-schema-3) on representative independent publishers. Include reference overhead and retained versions. Verify private recovery, interrupted cleanup and separate restores across publishers before expanding the single-suite overlay.
 - [ ] **Global Japanese romanization.** Generate real Japanese readings and romaji for titles, including kanji and kana, when the supplied Latin metadata is missing, unchanged or incorrect. Research an offline tokenizer and dictionary, licensing, names and ambiguous readings. Add a reversible Toolbox-wide setting that updates every app immediately without a rescan, keeps the original metadata intact and lets users search both forms. Verify with real titles where the old switch had no effect.
 - [ ] Verify native webviews on Linux X11, Wayland and macOS, including high DPI and assistive technology.
 
