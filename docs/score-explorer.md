@@ -81,6 +81,8 @@ The map groups by mode and the first available gameplay tag. Secondary tags rema
 
 Open **Gameplay tags** above the imported score results. Select a player and mode. **Analyze local maps** checks all four modes and saves results for every player. Turn off **Include estimates** to see only community labels. Select a circle to explore related tags, then **Filter scores** to browse the plays with the center tag. [How counts, sources and estimates work](gameplay-tags.md).
 
+The [untagged map breakdown](gameplay-tags.md#check-which-maps-lack-labels) shows played star ranges and reasons for missing labels in the selected mode. Choose **Analyze local maps** to distinguish unavailable files from maps the model checked but could not label.
+
 ## Filter by collection
 
 In **Filters → Collection**, choose **Toolbox copies** to include or exclude a saved version. The list-plus button beside Collection creates an empty copy. In **Play details**, choose **Add to copy** to append this difficulty or create a copy with it. Copies are shared with [Replay Viewer](replay-viewer.md) and [Beatmap Explorer](beatmap-explorer.md).

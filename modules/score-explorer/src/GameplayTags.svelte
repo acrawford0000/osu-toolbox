@@ -12,6 +12,7 @@
     Note,
     Select,
     StateView,
+    Table,
   } from '@osu-toolbox/ui';
   import { tagLabel, type PatternCount } from '@osu-toolbox/score-queries';
   import { modes } from './play';
@@ -25,6 +26,15 @@
   let selected = $state('');
   let estimated = $state(true);
   let summary = $derived(tags.summary);
+  const reasons = [
+    ['lowConfidence', 'Low confidence'],
+    ['pending', 'Unprocessed'],
+    ['unavailable', 'File unavailable'],
+    ['unsupported', 'Unsupported'],
+    ['converted', 'Conversion'],
+    ['unresolved', 'Unresolved hash'],
+  ] as const;
+  let visibleReasons = $derived(reasons.filter(([key]) => summary?.total[key]));
 
   function rank(entries: ReadonlyMap<string, PatternCount> | undefined) {
     return Array.from(entries ?? [], ([id, counts]) => ({
@@ -134,7 +144,7 @@
           { label: 'Estimated', value: summary.estimated.toLocaleString() },
           {
             label: 'Untagged',
-            value: (summary.maps - summary.community - summary.estimated).toLocaleString(),
+            value: summary.total.untagged.toLocaleString(),
           },
         ]}
       />
@@ -239,6 +249,45 @@
       {#if tags.stopped}<Note live>
           Analysis stopped. Run it again to reuse completed batches.
         </Note>{/if}
+      {#if summary.total.untagged}
+        <Layout kind="tight">
+          <strong>Untagged maps by star rating</strong>
+          <LabelValue size="small" tone="muted">
+            For this player and mode, each map uses its latest rated no-mod play when available,
+            otherwise its latest rated play. Unknown means no rating is available.
+          </LabelValue>
+          <Table.Root density="compact" aria-label="Untagged maps by star rating">
+            <Table.Header>
+              <Table.Row>
+                <Table.Head scope="col">Stars</Table.Head>
+                <Table.Head scope="col">Played</Table.Head>
+                <Table.Head scope="col">Untagged</Table.Head>
+                {#each visibleReasons as [key, label] (key)}
+                  <Table.Head scope="col">{label}</Table.Head>
+                {/each}
+              </Table.Row>
+            </Table.Header>
+            <Table.Body>
+              {#each [...summary.bands, summary.total] as row (row.label)}
+                <Table.Row>
+                  <Table.Head scope="row">{row.label}</Table.Head>
+                  <Table.Cell numeric>{row.played.toLocaleString()}</Table.Cell>
+                  <Table.Cell numeric>{row.untagged.toLocaleString()}</Table.Cell>
+                  {#each visibleReasons as [key] (key)}
+                    <Table.Cell numeric>{row[key].toLocaleString()}</Table.Cell>
+                  {/each}
+                </Table.Row>
+              {/each}
+            </Table.Body>
+          </Table.Root>
+          {#if summary.total.pending}
+            <LabelValue size="small" tone="muted">
+              Unprocessed maps have no current result. Analyze local maps to check which files are
+              available.
+            </LabelValue>
+          {/if}
+        </Layout>
+      {/if}
       <Layout kind="tight">
         <LabelValue size="tiny" tone="muted">
           Counts include each played revision once, before other filters. Only native maps receive
@@ -247,7 +296,7 @@
         </LabelValue>
         <LabelValue size="tiny" tone="muted">
           Whole library · {report.reused.toLocaleString()} cached · {report.missing.toLocaleString()}
-          unresolved · {report.abstained.toLocaleString()} low confidence · {(
+          unchecked or unresolved · {report.abstained.toLocaleString()} low confidence · {(
             report.converted ?? 0
           ).toLocaleString()} conversions only
         </LabelValue>

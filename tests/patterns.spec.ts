@@ -53,7 +53,7 @@ async function openScores(page: Page, colorScheme: 'light' | 'dark', failFirst =
         { ...scores[0]!, id: 'aki-conversion', mode: 1, title: 'Converted Orbit' },
         { ...scores[0]!, id: 'noa', player: 'Noa' },
         { ...scores[0]!, id: 'aki-retry', source: 'lazer', pp: 7.5 },
-        { ...scores[0]!, id: 'aki-new', mapHash: hash(8), title: 'New map', pp: 11 },
+        { ...scores[0]!, id: 'aki-new', mapHash: hash(8), title: 'New map', pp: 11, stars: 2.3 },
       );
       let analyzeCount = 0;
       let cancel: (() => void) | undefined;
@@ -120,6 +120,9 @@ async function openScores(page: Page, colorScheme: 'light' | 'dark', failFirst =
                   version: 'fixture-v1',
                   communityVersion: '2026-12-13',
                   items,
+                  gaps: items.some((item) => item.revision === hash(8))
+                    ? []
+                    : [[hash(8), 0, 'pending']],
                   missing: 1,
                   reused: 4,
                   abstained: 0,
@@ -140,7 +143,7 @@ async function openScores(page: Page, colorScheme: 'light' | 'dark', failFirst =
                   mode: 0,
                   tags: ['skillset/jumps', 'skillset/alt'],
                 });
-                return { ...report, missing: 0 };
+                return { ...report, gaps: [], missing: 0 };
               }
               default:
                 throw Error('Unexpected command ' + command);
@@ -174,6 +177,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
         dialog.getByRole('option', { name: 'Jumps · 4 maps · 3 community · 1 estimated' }),
       ).toHaveCount(1);
       const graph = dialog.getByRole('group', { name: 'Gameplay tag connections' });
+      const coverage = dialog.getByRole('table', { name: 'Untagged maps by star rating' });
+      await expect(coverage.getByRole('columnheader', { name: 'Unprocessed' })).toBeVisible();
+      await expect(coverage.getByRole('row', { name: /2–<3 .* 1 1/ })).toHaveCount(1);
+      await expect(coverage.getByRole('row', { name: 'Total 5 1 1' })).toHaveCount(1);
       await expect(graph.getByRole('button')).toHaveCount(8);
       const capture = async (name: string) => {
         await page.mouse.move(0, 0);
@@ -194,6 +201,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await expect(choice).toHaveValue('skillset/streams');
       await graph.getByRole('button', { name: /Focus on Jumps/ }).click();
       await dialog.getByLabel('Tag player').selectOption('name:noa');
+      await expect(coverage).toHaveCount(0);
       await expect(dialog.getByRole('option', { name: /Jumps · 1 map · 1 community/ })).toHaveCount(
         1,
       );
@@ -206,12 +214,23 @@ for (const colorScheme of ['light', 'dark'] as const) {
       ] as const) {
         await mode.selectOption(index);
         await expect(choice).toHaveValue(tag);
+        if (index === '1') {
+          await expect(coverage.getByRole('columnheader', { name: 'Conversion' })).toBeVisible();
+          await expect(coverage.getByRole('row', { name: 'Total 3 1 1' })).toHaveCount(1);
+        } else await expect(coverage).toHaveCount(0);
         await expect(graph.getByRole('button')).toHaveCount(2);
         await capture(name);
       }
       await page.setViewportSize({ width: 375, height: 740 });
       await mode.selectOption('0');
       await expect(graph.getByRole('button')).toHaveCount(4);
+      const region = dialog.getByRole('region', { name: 'Untagged maps by star rating' });
+      await page.setViewportSize({ width: 300, height: 740 });
+      await expect(region).toHaveAttribute('tabindex', '0');
+      await region.focus();
+      await region.press('ArrowRight');
+      await expect.poll(() => region.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+      await page.setViewportSize({ width: 375, height: 740 });
       expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
       await graph.scrollIntoViewIfNeeded();
       await capture('narrow');
@@ -282,6 +301,7 @@ test('failed lookup, progress, cancellation and successful retry', async ({ page
   await expect(dialog).toContainText('5 / 11 maps');
   await page.evaluate(() => window.dispatchEvent(new Event('finish-analysis')));
   await expect(dialog.getByRole('option', { name: /Jumps · 5 maps/ })).toHaveCount(1);
+  await expect(dialog.getByRole('table', { name: 'Untagged maps by star rating' })).toHaveCount(0);
   await button(page, 'Filter scores').click();
   await expect(page.getByRole('article')).toHaveCount(6);
   await page.evaluate(() => window.dispatchEvent(new Event('peer-community-update')));

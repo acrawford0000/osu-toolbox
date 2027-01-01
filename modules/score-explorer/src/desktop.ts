@@ -1,4 +1,8 @@
-import type { Score as Play, PatternEntry as PatternTag } from '@osu-toolbox/score-queries';
+import type {
+  Score as Play,
+  PatternEntry as PatternTag,
+  PatternGap,
+} from '@osu-toolbox/score-queries';
 
 import type { Source } from '@osu-toolbox/api-bridge/folders';
 import type { ReadBeatmapDetails } from '@osu-toolbox/ui';
@@ -57,6 +61,7 @@ export interface PatternTags {
   version: string;
   communityVersion: string;
   items: PatternTag[];
+  gaps?: PatternGap[];
   total: number;
   missing: number;
   abstained: number;

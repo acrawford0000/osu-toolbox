@@ -11,6 +11,17 @@ Choose **Score Explorer → Explore scores → Gameplay tags** with an imported 
 
 The **Untagged** count includes maps with missing bytes or an unresolved checksum, conversions and maps without enough evidence. The whole-library line counts unique revisions across players and modes. A revision played in multiple modes can contribute to several mode totals. Converted plays never inherit a native map's tags.
 
+### Check which maps lack labels
+
+Select a player and **Tag mode**, then look below **Analyze local maps**. When any revisions lack tags, the table shows total played and untagged counts for each star range. Compare the share of untagged maps below your chosen cutoff with their share of all played maps. Check the **Low confidence** column separately. A large number of easy maps in the library can make that group look large even if the classifier labels most of them.
+
+Each revision uses the latest rated no-mod play in the selected scope, falling back to its latest rated play with mods. These are played ratings. A revision with no rated play goes under **Unknown**. The table includes both sources of labels even when estimates are hidden in the graph.
+
+- **Unprocessed** means the cache has no current result. Choose **Analyze local maps** to check file availability.
+- **File unavailable** means no approved installation supplied the exact bytes. **Unsupported** means the analyzer could read the revision but could not process it. These checks apply to this run only. Reopening the graph loads saved results and lets you check files again.
+- **Low confidence** means the model returned no labels, including when a map has fewer than 32 objects. This result is cached.
+- **Conversion** means the native mode differs from the selected ruleset. **Unresolved hash** means the play lacks a usable revision identifier.
+
 ## Where labels come from
 
 Community labels take precedence for the whole revision. Estimates apply only when a revision lacks community gameplay tags. The combined display keeps their origins separate. The [benchmark](gameplay-benchmark.md) compares the model's raw guesses with published tags **before** this preference is applied.

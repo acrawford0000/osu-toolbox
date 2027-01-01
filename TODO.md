@@ -53,7 +53,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### [Score Explorer](docs/score-explorer.md) · [Migration](https://github.com/acrawford0000/osu-toolbox/issues/1)
 
-- [ ] Improve map classifier coverage. Break down untagged maps by star rating and ruleset to test whether low-star maps dominate. Separate unprocessed maps and missing files from low-confidence classifications.
+- [ ] Use the [untagged map breakdown](docs/gameplay-tags.md#check-which-maps-lack-labels) with an authorized representative library to measure low-star prevalence by ruleset. Check independent labels before adjusting classifier thresholds.
 - [ ] Validate compatibility with installed release fixtures across schema versions, profile aliases and unsupported calculator revisions. Compare a complete 61,206-play native launch with the original. Profile worker-based search indexing and paged IPC before increasing bounds.
 - [ ] Expand [gameplay validation](docs/gameplay-benchmark.md) with independent, tagged catch and taiko sets and a fresh mania holdout. Evaluate mode conversions separately before labeling them.
 - [ ] Complete remaining account linking, missing-map recovery and direct score and replay actions. Keep the local workflow available offline.

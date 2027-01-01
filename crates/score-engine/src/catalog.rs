@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-pub use tags::{PatternSource, PatternTag, PatternTags};
+pub use tags::{PatternGap, PatternSource, PatternTag, PatternTags};
 
 const FILE: &str = "beatmaps-v1.sqlite";
 const PROJECTION: &str = "identity-1:";
