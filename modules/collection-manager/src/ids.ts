@@ -29,15 +29,23 @@ export async function checkList(
   source: string,
   text: string,
   advance: (progress: string) => boolean,
-): Promise<Checked[]> {
+): Promise<Checked[] | undefined> {
   const entries = parse(text);
   const ids = Array.from(new Set(entries.map((e) => e.id)));
   const matches = new Map<number, IdMatch>();
+  const active = (done: number) => advance(done + ' / ' + ids.length + ' IDs');
+  if (!active(0)) return;
   for (let offset = 0; offset < ids.length; offset += 32) {
-    if (!advance(offset + ' / ' + ids.length + ' IDs'))
-      throw Error('Check cancelled. The list is unchanged.');
     const batch = ids.slice(offset, offset + 32);
-    const results = await api.checkIds(source, batch);
+    let results: IdMatch[];
+    try {
+      results = await api.checkIds(source, batch);
+    } catch (error) {
+      if (!active(offset)) return;
+      throw error;
+    }
+    // A native batch may still finish after Cancel, including the last batch before save.
+    if (!active(offset + batch.length)) return;
     if (results.length !== batch.length) throw Error('Incomplete ID check. Retry the list.');
     for (const [index, result] of results.entries()) {
       const matched = result.status === 'ready' || result.status === 'missingAudio';

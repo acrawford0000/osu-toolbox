@@ -42,7 +42,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### High priority — [Collection Manager](docs/collection-manager.md)
 
-- [ ] Verify ID lists against disposable native stable and lazer catalogs, including cancellation across batches. Exercise the text list, .osdb v8 and stable collection.db pickers in the native Toolbox.
+- [ ] Exercise the text list, .osdb v8 and stable collection.db pickers in the native Toolbox. Check WebView cancellation on a multi-batch import.
 - [ ] Offer **Download missing maps** through the shared downloader and alternate mirrors. Deduplicate mapsets, show per-map progress and retries, verify each exact difficulty, then refresh the catalog and recheck the collection.
 - [ ] Let users manage the selected game collection directly. Support creating, renaming and deleting collections, adding and removing difficulties, and saving changes back to osu!stable and osu!lazer without first creating a Toolbox copy. Verify that changes appear in the game after reopening it. Keep local copies available as an option.
 - [ ] Verify a safe save path for each client using disposable fixtures. Show the destination and proposed changes, detect concurrent edits, back up before writing and test recovery. Explain any read-only state and how to resolve it.

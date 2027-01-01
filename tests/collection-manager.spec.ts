@@ -178,6 +178,14 @@ async function open(page: Page, hashes = saved) {
                 const { source, ids } = args;
                 if (ids.length > 32 || new Set(ids).size !== ids.length)
                   throw Error('Invalid batch');
+                if (sessionStorage.pauseAt) {
+                  sessionStorage.batches = String(Number(sessionStorage.batches || 0) + 1);
+                  if (sessionStorage.batches === sessionStorage.pauseAt) {
+                    while (!sessionStorage.resume)
+                      await new Promise((resolve) => setTimeout(resolve, 10));
+                    if (sessionStorage.resume === 'error') throw Error('Late lookup error');
+                  }
+                }
                 if (ids.includes(33) && sessionStorage.failBatch)
                   throw Error('Installation offline');
                 return ids.map((beatmapId) => {
@@ -315,6 +323,8 @@ async function open(page: Page, hashes = saved) {
                       hashes: r.hashes,
                     };
                   case 'maps':
+                    while (sessionStorage.delayDetails && sessionStorage.imported)
+                      await new Promise((resolve) => setTimeout(resolve, 10));
                     if (sessionStorage.reappeared && r.hashes.includes(sessionStorage.reappeared)) {
                       maps.push({
                         ...maps[0]!,
@@ -608,6 +618,66 @@ test('ID list keeps pinned revisions, repeats and missing rows through a recheck
   expect(await page.evaluate(() => JSON.parse(sessionStorage.imported))).toMatchObject({
     name: 'Pinned',
     hashes: [kite, paper, missing, west, missing, kite],
+  });
+});
+
+test('ID list cancels pending batches and the final recheck before saving', async ({ page }) => {
+  await open(page);
+  await button(page, 'Backups & restore').click();
+  await button(page, 'Import ID list').click();
+  const editor = page.getByLabel('Difficulty IDs', { exact: true });
+  const check = button(page, 'Check installation');
+  const create = button(page, 'Create new Toolbox copy');
+  const cancel = button(page, 'Cancel');
+  const hashes = Array.from({ length: 101 }, (_, i) => (i + 1).toString(16).padStart(32, '0'));
+  const text = hashes.map((hash, i) => i + 10 + ' ' + hash).join('\n');
+  await editor.fill(text);
+
+  const stop = async (batch: number, response: string) => {
+    await page.evaluate((n) => {
+      sessionStorage.pauseAt = String(n);
+      sessionStorage.batches = '0';
+      delete sessionStorage.resume;
+    }, batch);
+    await (batch === 2 ? check : create).click();
+    const calls = () => page.evaluate(() => Number(sessionStorage.batches));
+    await expect.poll(calls).toBe(batch);
+    await cancel.press('Enter');
+    await page.evaluate((value) => {
+      sessionStorage.resume = value;
+    }, response);
+    await expect(page.getByText(/ID check cancelled/)).toBeVisible();
+    expect(await calls()).toBe(batch);
+    expect(await page.evaluate(() => sessionStorage.imported)).toBeUndefined();
+    await page.evaluate(() => {
+      delete sessionStorage.pauseAt;
+    });
+  };
+  await stop(2, 'error');
+  await expect(editor).toHaveValue(text);
+  await expect(editor).toBeFocused();
+  await check.click();
+  const field = page.getByLabel('New copy name');
+  await field.fill('After retry');
+  await button(page, 'Next page').click();
+  await stop(4, 'success');
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('After retry');
+  await expect(page.getByText(/Line 21 · ID 30 ·/)).toBeVisible();
+
+  await page.evaluate(() => {
+    sessionStorage.delayDetails = 'yes';
+  });
+  await create.click();
+  await expect(page.getByText(/Copy saved. Loading map details/)).toBeVisible();
+  await cancel.click();
+  await page.evaluate(() => {
+    delete sessionStorage.delayDetails;
+  });
+  await expect(page.getByText(/New Toolbox copy created. Map details stopped/)).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.imported))).toMatchObject({
+    name: 'After retry',
+    hashes,
   });
 });
 
