@@ -531,7 +531,7 @@
     </MediaRow>
     {#if moving}
       <Layout kind="row">
-        <Note>Drag the title bar or use the direction buttons.</Note>
+        <Note>Drag the counter on Windows or use the direction buttons.</Note>
         {#each [['Left', -1, 0], ['Right', 1, 0], ['Up', 0, -1], ['Down', 0, 1]] as direction (direction[0])}
           <Button
             size="sm"

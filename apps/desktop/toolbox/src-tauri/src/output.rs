@@ -74,7 +74,13 @@ fn create(
     let pinned = old.is_some_and(|w| w.is_always_on_top().unwrap_or(false));
     let child = WebviewWindowBuilder::new(owner.app_handle(), label, route)
         .title(format!("tosu · {id}"))
+        .decorations(false)
+        .shadow(false)
         .incognito(true)
+        // WebView2 handles dragging locally. The served page needs no Toolbox permissions.
+        .initialization_script(
+            "document.addEventListener('DOMContentLoaded', () => { document.querySelector('canvas')?.style.setProperty('app-region', 'drag'); }, { once: true });",
+        )
         .maximizable(false)
         .resizable(false)
         .inner_size(width.into(), height.into())
