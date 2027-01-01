@@ -294,10 +294,13 @@ impl Profile {
             request,
             api: self.online.api.clone(),
         };
+        let mirrors = self
+            .download_mirrors()
+            .map_err(|e| Error::Operation(e.into()))?;
         self.calculations.stop_and_wait();
         self.downloads.running.store(true, Ordering::Release);
         self.downloads.pause.store(false, Ordering::Release);
-        let outcome = downloads::run(&self.path, options, self.downloads.clone());
+        let outcome = downloads::run(&self.path, options, self.downloads.clone(), mirrors);
         downloads::finish(&self.downloads, outcome.clone());
         self.restart_calculator()?;
         Ok(outcome?)

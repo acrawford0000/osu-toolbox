@@ -232,7 +232,7 @@ impl Profile {
                     let bundle = package
                         .get_or_insert_with(|| {
                             progress("Downloading mapset");
-                            downloads::Bundle::fetch(id, &hash)
+                            downloads::Bundle::fetch(id, &hash, self.download_mirrors()?)
                         })
                         .as_ref()
                         .map_err(Clone::clone)?;

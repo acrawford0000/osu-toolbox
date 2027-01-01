@@ -80,6 +80,7 @@ fn main() -> tauri::Result<()> {
                 score_bridge::managed::recordings::replay_manager_open,
                 score_bridge::managed::viewer::viewer_search,
                 score_bridge::managed::viewer_player_flag,
+                score_bridge::managed::beatmap_mirrors,
                 score_bridge::managed::viewer::viewer_beatmap,
                 score_bridge::managed::viewer::viewer_drop_active,
                 score_bridge::managed::viewer::viewer_discard,

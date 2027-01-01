@@ -1,31 +1,10 @@
 //! Concurrent mirror scheduling from osu-shelf's osu-downloader; one installation/DB writer.
 use super::*;
 use futures_util::StreamExt;
-use osu_downloader::{
-    ArchiveValidation, Downloader, Event, Mirror, MirrorKind, OnExists, SchedulerHandle,
-};
+use osu_downloader::{ArchiveValidation, Downloader, Event, Mirror, OnExists, SchedulerHandle};
 use std::{collections::BTreeMap, sync::mpsc};
 
 const POLICY: &str = "osu-downloader-0.22-mirrors-1";
-pub(super) fn sources() -> Vec<Mirror> {
-    // Keep the previously used provider first; adding fallbacks should not force
-    // every map through slower providers before it can use the existing one.
-    let mut sources = vec![
-        Mirror::custom("https://mirror.nekoha.moe/api/download/{id}?noVideo=1")
-            .expect("static mirror template includes the required set ID"),
-    ];
-    sources.extend(
-        Mirror::builtins()
-            .into_iter()
-            .filter(|m| {
-                !m.kind().requires_auth()
-                    && m.kind() != MirrorKind::Nzbasic
-                    && m.kind() != MirrorKind::Nekoha
-            })
-            .map(Mirror::no_video),
-    );
-    sources
-}
 fn downloader(mirrors: Vec<Mirror>, scheduler: SchedulerHandle) -> Result<Arc<Downloader>, String> {
     downloader_with_timeout(mirrors, scheduler, Duration::from_secs(8))
 }
@@ -63,31 +42,57 @@ pub(super) enum Finished {
     Complete(u32, String),
     Failed(u32, String),
 }
-struct Routes {
-    primary: Arc<Downloader>,
-    fallback: Option<Arc<Downloader>>,
+// One downloader per provider keeps priority strict even when a higher
+// priority source is spacing requests. All routes share the same scheduler.
+type Routes = Arc<[Arc<Downloader>]>;
+
+fn routes(mirrors: Vec<Mirror>) -> Result<Routes, String> {
+    let scheduler = SchedulerHandle::new();
+    mirrors
+        .into_iter()
+        .map(|mirror| downloader(vec![mirror], scheduler.clone()))
+        .collect()
 }
-fn routes(mut mirrors: Vec<Mirror>, scheduler: SchedulerHandle) -> Result<Arc<Routes>, String> {
-    if mirrors.is_empty() {
-        return Err("No beatmap mirrors configured".into());
+
+#[derive(Clone, Copy)]
+enum Job {
+    Batch,
+    Import,
+}
+
+async fn transfer_ordered(
+    routes: &Routes,
+    job: Job,
+    id: u32,
+    dir: &Path,
+    ctl: &Controller,
+    out: &tokio::sync::mpsc::UnboundedSender<Event>,
+) {
+    for (index, route) in routes.iter().enumerate() {
+        if ctl.pause.load(Ordering::Acquire) {
+            return;
+        }
+        let more = index + 1 < routes.len();
+        // A batch can be paused while waiting on its last provider. A game
+        // import holds a destination grant and must return for explicit retry.
+        let skip_cooldown = more || matches!(job, Job::Import);
+        match transfer(route.clone(), id, dir, ctl, out, skip_cooldown).await {
+            Ok(()) => return,
+            Err(last) if !more && !ctl.pause.load(Ordering::Acquire) => {
+                let _ = out.send(last);
+            }
+            Err(_) => {}
+        }
     }
-    let fallback = mirrors.split_off(1);
-    Ok(Arc::new(Routes {
-        primary: downloader(mirrors, scheduler.clone())?,
-        fallback: if fallback.is_empty() {
-            None
-        } else {
-            Some(downloader(fallback, scheduler)?)
-        },
-    }))
 }
+
 async fn transfer(
     downloader: Arc<Downloader>,
     id: u32,
     dir: &Path,
     ctl: &Controller,
     out: &tokio::sync::mpsc::UnboundedSender<Event>,
-    fallback_available: bool,
+    skip_cooldown: bool,
 ) -> Result<(), Event> {
     let failure = |error| Event::BeatmapsetFailed {
         beatmapset_id: id,
@@ -118,8 +123,8 @@ async fn transfer(
                 match &event {
                     Event::BeatmapsetFailed{..}|Event::BeatmapsetSkipped{..}=>{terminal=Some(event);continue;},
                     Event::BeatmapsetCompleted{..}=>completed=true,
-                    Event::BeatmapsetStatus{status:osu_downloader::Status::RateLimited{..},..} if fallback_available=>cooling=true,
-                    Event::BeatmapsetDeferred{reason,..} if fallback_available && *reason!=osu_downloader::DeferReason::Spacing=>{cooling=true;session.skip_rate_limited();},
+                    Event::BeatmapsetStatus{status:osu_downloader::Status::RateLimited{..},..} if skip_cooldown=>cooling=true,
+                    Event::BeatmapsetDeferred{reason,..} if skip_cooldown && *reason!=osu_downloader::DeferReason::Spacing=>{cooling=true;session.skip_rate_limited();},
                     Event::Progress{downloaded_bytes,total_bytes,..} => {
                         if *downloaded_bytes > MAX_ARCHIVE || total_bytes.is_some_and(|n| n > MAX_ARCHIVE) {
                             ctl.pause.store(true, Ordering::Release);
@@ -171,7 +176,7 @@ fn batch(
     scratch: &Path,
     sets: &BTreeMap<u32, Vec<String>>,
     ctl: &Arc<Controller>,
-    downloader: Arc<Routes>,
+    downloader: Routes,
 ) -> Result<(), String> {
     if sets.is_empty() {
         return Ok(());
@@ -196,13 +201,7 @@ fn batch(
                 futures_util::stream::iter(ids).map(|id|{
                     let downloader=downloader.clone();let signal=worker_signal.clone();let out=out.clone();let dir=dir.clone();
                     async move{
-                        if signal.pause.load(Ordering::Acquire){return;}
-                        if let Err(primary)=transfer(downloader.primary.clone(),id,&dir,&signal,&out,downloader.fallback.is_some()).await {
-                            if signal.pause.load(Ordering::Acquire){return;}
-                            if let Some(fallback)=&downloader.fallback {
-                                if let Err(last)=transfer(fallback.clone(),id,&dir,&signal,&out,false).await {let _=out.send(last);}
-                            }else{let _=out.send(primary);}
-                        }
+                        transfer_ordered(&downloader, Job::Batch, id, &dir, &signal, &out).await;
                     }
                 }).buffer_unordered(3).collect::<Vec<_>>().await;
             };
@@ -297,9 +296,6 @@ fn batch(
         },
     )
 }
-pub(super) fn run(path: &Path, options: Options, ctl: Arc<Controller>) -> Result<(), String> {
-    run_with(path, options, ctl, sources())
-}
 pub(super) fn run_with(
     path: &Path,
     options: Options,
@@ -357,8 +353,11 @@ pub(super) fn run_with(
             unknown.push(hash);
         }
     }
-    let scheduler = SchedulerHandle::new();
-    let downloader = routes(mirrors, scheduler)?;
+    if mirrors.is_empty() && (!known.is_empty() || !unknown.is_empty()) {
+        totals(&c, &root, &ctl)?;
+        return Err(super::mirrors::NONE.into());
+    }
+    let downloader = routes(mirrors)?;
     let parent = path.parent().ok_or("Invalid profile location")?;
     let scratch_dir = tempfile::Builder::new()
         .prefix("beatmap-download-")
@@ -465,10 +464,10 @@ pub(super) fn run_with(
 
 // Reuse the same mirror fallback, size watchdog and spacing as map recovery.
 // Run on a separate thread even when the bridge is inside a Tokio runtime.
-pub(super) fn one_set(id: u32, dir: &Path) -> Result<PathBuf, String> {
-    one_set_with(id, dir, sources())
-}
 pub(super) fn one_set_with(id: u32, dir: &Path, mirrors: Vec<Mirror>) -> Result<PathBuf, String> {
+    if mirrors.is_empty() {
+        return Err(super::mirrors::NONE.into());
+    }
     const ERROR: &str = "Could not download this mapset. Check your connection and retry.";
     std::thread::scope(|scope| {
         scope
@@ -478,25 +477,11 @@ pub(super) fn one_set_with(id: u32, dir: &Path, mirrors: Vec<Mirror>) -> Result<
                     .build()
                     .map_err(|_| ERROR)?;
                 runtime.block_on(async {
-                    let routes = routes(mirrors, SchedulerHandle::new()).map_err(|_| ERROR)?;
+                    let routes = routes(mirrors).map_err(|_| ERROR)?;
                     let ctl = Controller::default();
                     let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
                     let run = async {
-                        if transfer(
-                            routes.primary.clone(),
-                            id,
-                            dir,
-                            &ctl,
-                            &sender,
-                            routes.fallback.is_some(),
-                        )
-                        .await
-                        .is_err()
-                            && !ctl.pause.load(Ordering::Acquire)
-                            && let Some(other) = &routes.fallback
-                        {
-                            let _ = transfer(other.clone(), id, dir, &ctl, &sender, false).await;
-                        }
+                        transfer_ordered(&routes, Job::Import, id, dir, &ctl, &sender).await;
                         drop(sender);
                     };
                     let receive = async {

@@ -36,9 +36,13 @@ pub(crate) struct Bundle {
 }
 
 impl Bundle {
-    pub(crate) fn fetch(set: u32, hash: &str) -> Result<Self, String> {
+    pub(crate) fn fetch(
+        set: u32,
+        hash: &str,
+        mirrors: Vec<osu_downloader::Mirror>,
+    ) -> Result<Self, String> {
         let temp = tempfile::tempdir().map_err(|_| STORAGE)?;
-        let path = queue::one_set(set, temp.path())?;
+        let path = queue::one_set_with(set, temp.path(), mirrors)?;
         Self::validate(&path, set, hash)
     }
 

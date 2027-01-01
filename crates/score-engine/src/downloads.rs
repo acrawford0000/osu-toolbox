@@ -7,6 +7,7 @@ pub(crate) use chart::pack_chart;
 pub use chart::pool_chart;
 pub(crate) use chart::{asset, visit_references};
 mod bundle;
+pub(crate) mod mirrors;
 pub(crate) use bundle::{Bundle, installed_chart};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -579,8 +580,13 @@ fn extract(archive: File, stage: &Path, ctl: &Controller) -> Result<Vec<PathBuf>
     }
     Ok(maps)
 }
-pub fn run(path: &Path, options: Options, ctl: Arc<Controller>) -> Result<(), String> {
-    queue::run(path, options, ctl)
+pub fn run(
+    path: &Path,
+    options: Options,
+    ctl: Arc<Controller>,
+    mirrors: Vec<osu_downloader::Mirror>,
+) -> Result<(), String> {
+    queue::run_with(path, options, ctl, mirrors)
 }
 #[cfg(test)]
 fn run_http(path: &Path, options: Options, ctl: Arc<Controller>, http: Http) -> Result<(), String> {

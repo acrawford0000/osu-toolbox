@@ -79,6 +79,25 @@ pub struct Managed {
 
 use toolbox_storage::{prior_homes, shared_home};
 
+/// Read or save the shared anonymous beatmap download order without opening a history.
+///
+/// # Errors
+/// Rejects preview windows, malformed preferences, stale edits and unavailable storage.
+#[tauri::command]
+pub async fn beatmap_mirrors(
+    window: Window,
+    change: Option<score_engine::MirrorChange>,
+) -> Reply<score_engine::MirrorState> {
+    if window.label() != "main" {
+        return Err("Change beatmap mirrors from the main window.");
+    }
+    blocking(window, move |_, window| {
+        let home = shared_home(&window.path().app_local_data_dir().map_err(|_| STORAGE)?);
+        score_engine::beatmap_mirrors(&home, change)
+    })
+    .await
+}
+
 /// Read a saved flag, edit its display choice or explicitly refresh by account ID.
 ///
 /// # Errors

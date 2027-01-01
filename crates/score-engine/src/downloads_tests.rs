@@ -313,7 +313,7 @@ fn missing_credentials_and_pause_preserve_pending_jobs_for_resume() {
     score(&c, "missing", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "Friend");
     let o = options(&songs);
     let ctl = Arc::new(Controller::default());
-    run(&cache, o.clone(), ctl.clone()).unwrap();
+    run(&cache, o.clone(), ctl.clone(), mirrors::defaults()).unwrap();
     assert_eq!(ctl.status().unavailable, 1);
     let state: String = c
         .query_row("SELECT state FROM download_jobs", [], |r| r.get(0))
@@ -327,6 +327,7 @@ fn missing_credentials_and_pause_preserve_pending_jobs_for_resume() {
             ..o
         },
         ctl.clone(),
+        mirrors::defaults(),
     )
     .unwrap();
     assert_eq!(ctl.status().phase, "paused");
@@ -374,7 +375,7 @@ fn paused_batch_resumes_original_revisions_and_destination_after_restart() {
         "playerLabel": "Friend",
     }))
     .unwrap();
-    run(&path, start, initial.clone()).unwrap();
+    run(&path, start, initial.clone(), mirrors::defaults()).unwrap();
     assert_eq!(initial.status().pending, 1);
     drop(initial);
     c.execute("DELETE FROM scores WHERE id='original'", [])
@@ -399,7 +400,7 @@ fn paused_batch_resumes_original_revisions_and_destination_after_restart() {
         }),
         api: default_api(),
     };
-    run(&path, automatic, resumed.clone()).unwrap();
+    run(&path, automatic, resumed.clone(), mirrors::defaults()).unwrap();
     assert_eq!(
         resumed.status().batch.unwrap().player.as_deref(),
         Some("Friend")
@@ -967,7 +968,7 @@ fn live_production_download_uses_bounded_concurrent_pipeline() {
     drop(c);
     let ctl = Arc::new(Controller::default());
     let started = Instant::now();
-    super::queue::run_with(&path, options(&songs), ctl.clone(), super::queue::sources()).unwrap();
+    super::queue::run_with(&path, options(&songs), ctl.clone(), mirrors::defaults()).unwrap();
     let status = ctl.status();
     assert_eq!(status.downloaded_sets, 1, "{:?}", status.issues);
     assert_eq!(
@@ -981,6 +982,88 @@ fn live_production_download_uses_bounded_concurrent_pipeline() {
         started.elapsed().as_secs_f64()
     );
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn disabled_mirrors_preserve_the_batch_for_explicit_resume() {
+    let root = tempfile::tempdir().unwrap();
+    let songs = root.path().join("Songs");
+    fs::create_dir(&songs).unwrap();
+    let path = root.path().join("history.sqlite");
+    let c = library::db(&path).unwrap();
+    let bytes = map("Resumed");
+    let hash = format!("{:x}", md5::compute(&bytes));
+    score(&c, "retry", &hash, "Friend");
+    c.execute("INSERT INTO map_ids VALUES(?1,10,5,'catalog')", [hash])
+        .unwrap();
+    let ctl = Arc::new(Controller::default());
+    assert_eq!(
+        run(&path, options(&songs), ctl.clone(), vec![]).unwrap_err(),
+        mirrors::NONE
+    );
+    assert_eq!(ctl.status().pending, 1);
+    assert_eq!(
+        queue::one_set_with(5, root.path(), vec![]).unwrap_err(),
+        mirrors::NONE
+    );
+    assert_eq!(fs::read_dir(&songs).unwrap().count(), 0);
+    let (base, requests, worker) = server(vec![(200, "", archive(&[("map.osu", &bytes)]))]);
+    let resume = Options {
+        request: Request::Resume,
+        ..options(&songs)
+    };
+    let source = osu_downloader::Mirror::custom(format!("{base}/{{id}}")).unwrap();
+    run(&path, resume.clone(), ctl.clone(), vec![source]).unwrap();
+    worker.join().unwrap();
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    assert_eq!(ctl.status().completed, 1);
+    run(&path, resume, ctl.clone(), vec![]).unwrap();
+    assert_eq!(ctl.status().completed, 1);
+}
+
+#[test]
+fn single_set_tries_mirrors_in_order_and_stops_on_success() {
+    let bytes = map("Ordered mirrors");
+    let (base, requests, worker) = server(vec![
+        (404, "", vec![]),
+        (404, "", vec![]),
+        (200, "", archive(&[("map.osu", &bytes)])),
+    ]);
+    let unused = TcpListener::bind("127.0.0.1:0").unwrap();
+    unused.set_nonblocking(true).unwrap();
+    let mut mirrors = ["third", "first", "second"]
+        .into_iter()
+        .map(|source| osu_downloader::Mirror::custom(format!("{base}/{source}/{{id}}")).unwrap())
+        .collect::<Vec<_>>();
+    mirrors.push(
+        osu_downloader::Mirror::custom(format!("http://{}/{{id}}", unused.local_addr().unwrap()))
+            .unwrap(),
+    );
+    let scratch = tempfile::tempdir().unwrap();
+    let file = queue::one_set_with(5, scratch.path(), mirrors).unwrap();
+    worker.join().unwrap();
+    assert!(file.is_file());
+    assert_eq!(
+        unused.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    for (request, expected) in requests.iter().zip(["third", "first", "second"]) {
+        assert!(request.starts_with(&format!("GET /{expected}/5 ")));
+    }
+}
+
+#[test]
+fn game_import_returns_for_retry_when_its_only_mirror_is_rate_limited() {
+    let (base, requests, worker) = server(vec![(429, "Retry-After: 60\r\n", vec![])]);
+    let scratch = tempfile::tempdir().unwrap();
+    let source = osu_downloader::Mirror::custom(format!("{base}/{{id}}")).unwrap();
+    let started = Instant::now();
+    assert!(queue::one_set_with(5, scratch.path(), vec![source]).is_err());
+    worker.join().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(requests.lock().unwrap().len(), 1);
 }
 
 #[test]
