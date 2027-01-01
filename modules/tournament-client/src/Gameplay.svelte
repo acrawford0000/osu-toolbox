@@ -50,6 +50,7 @@
   import { saveProfile, loadProfile, type Profile } from './profiles';
   import { listen, type Telemetry } from './telemetry';
   import { draw, palette, playerKey, localBox, tileBoxes, type Slot } from './stage';
+  import { beginFade, paintFade, type Fade } from './scenery';
   import type { Board, Pair, Side } from './match';
   import type { connect } from './link';
 
@@ -92,6 +93,8 @@
   let players = $state(untrack(() => slots(session?.roster ?? [[''], ['']])));
   let mode = $state('observer');
   let resolution = $state('1080');
+  let transitionMs = $state('0');
+  let previewFade = $state.raw<Fade>();
   let rate = $state(0);
   let size = $state(untrack(() => session?.count ?? '1'));
   let audio = $state('');
@@ -259,6 +262,7 @@
   let air = $state.raw<{
     view: Studio;
     confirmed?: Board;
+    fade?: Fade;
     id: string;
     name: string;
     roster?: Pair<Slot[]>;
@@ -509,7 +513,10 @@
     if (b && !b.locked) setBox(id, shift(b, dx, dy, snap && !keyboard, sizing));
   }
   function changeScene(value: string) {
-    if (book.selected !== value) publishChat = false;
+    if (book.selected !== value) {
+      publishChat = false;
+      previewFade = beginFade(Number(transitionMs));
+    }
     book.selected = value;
     studio.scene = screen.kind;
     initialLayer();
@@ -572,6 +579,7 @@
       roster,
       view: copyStudio(postGame ? preview : draft),
       confirmed: postGame ? board : undefined,
+      fade: air?.id === screen.id ? undefined : beginFade(Number(transitionMs)),
       room: postGame ? undefined : frame?.room,
       autoSong: !postGame && autoSong,
       publishChat: !postGame && publishChat && visible(boxes, 'chat') && !hiddenLive.chat,
@@ -790,16 +798,21 @@
           },
           colors,
         );
+        if (shot.fade) paintFade(program!, colors.base, shot.fade);
         if (browserActive) void obs?.picture(output);
         if (connected) void link?.picture(output, view.scene, studio.boxes.chat);
       }
-      if (expanded) draw(ctx!, composition, colors);
+      if (expanded) {
+        draw(ctx!, composition, colors);
+        if (previewFade && !paintFade(ctx!, colors.base, previewFade)) previewFade = undefined;
+      }
     }
     if (!expanded && !live && !(watching && assigned)) return;
     untrack(paint);
     const timer = setInterval(
       paint,
       live ||
+        (expanded && previewFade) ||
         assigned ||
         brand.motion !== 'Still' ||
         draft.gradients.some((g) => g.enabled && g.animate)
@@ -1059,15 +1072,26 @@
                   </Button>
                 {/if}
               </Layout>
-              <Select
-                label="Output resolution"
-                options={[
-                  { value: '1080', label: '1080p · Full HD' },
-                  { value: '720', label: '720p · Lower load' },
-                ]}
-                disabled={browserActive}
-                bind:value={() => (browserActive ? '1080' : resolution), (v) => (resolution = v)}
-              />
+              <Layout kind="grid">
+                <Select
+                  label="Output resolution"
+                  options={[
+                    { value: '1080', label: '1080p · Full HD' },
+                    { value: '720', label: '720p · Lower load' },
+                  ]}
+                  disabled={browserActive}
+                  bind:value={() => (browserActive ? '1080' : resolution), (v) => (resolution = v)}
+                />
+                <Select
+                  label="Scene transition"
+                  options={[
+                    { value: '0', label: 'Cut' },
+                    { value: '250', label: 'Fade in · 250 ms' },
+                    { value: '500', label: 'Fade in · 500 ms' },
+                  ]}
+                  bind:value={transitionMs}
+                />
+              </Layout>
               {#if !supported && !watching}
                 <p role="alert">
                   Window capture is unavailable. Open the desktop app on a supported system.

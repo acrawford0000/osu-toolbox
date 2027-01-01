@@ -252,6 +252,47 @@ test('Toolbox previews only confirmed post-game results and upgrades older scene
   await expect.poll(frame).toContain('Waiting for a recorded result');
 });
 
+test('Toolbox previews optional scene fades and respects reduced motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(url);
+  await input(page, 'Left team').fill('North');
+  await input(page, 'Right team').fill('South');
+  await button(page, 'Start match').click();
+  await button(page, 'Set up capture').click();
+  const transition = page.getByLabel('Scene transition', { exact: true });
+  const scene = page.getByLabel('Scene', { exact: true });
+  const preview = page.getByLabel('Gameplay preview', { exact: true });
+  await expect(transition).toHaveValue('0');
+  type Samples = { frames: number; overlays: number };
+  await preview.evaluate((node) => {
+    const canvas = node as HTMLCanvasElement;
+    const ctx = canvas.getContext('2d')!;
+    const samples: Samples = { frames: 0, overlays: 0 };
+    const fill = ctx.fillRect.bind(ctx);
+    ctx.fillRect = (x, y, w, h) => {
+      if (x === 0 && y === 0 && w === canvas.width && h === canvas.height && ctx.globalAlpha < 1)
+        samples.overlays++;
+      if (x === 0 && y === 0 && w === 1280 && h === 720 && ctx.globalAlpha === 1) samples.frames++;
+      fill(x, y, w, h);
+    };
+    Object.assign(node, { samples });
+  });
+  const samples = () =>
+    preview.evaluate((node) => (node as HTMLCanvasElement & { samples: Samples }).samples);
+  const change = async (to: string) => {
+    const before = await samples();
+    await scene.selectOption(to);
+    await expect.poll(async () => (await samples()).frames).toBeGreaterThan(before.frames + 1);
+    return (await samples()).overlays - before.overlays;
+  };
+  expect(await change('Mappool')).toBe(0);
+  await transition.selectOption('500');
+  expect(await change('Post-game')).toBeGreaterThan(0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await change('Gameplay')).toBe(0);
+  await expect(page.getByText('Scoreboard closed', { exact: true })).toBeVisible();
+});
+
 test('Toolbox recovers unreadable storage and fits a narrow window', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 780 });
   await page.goto(url);

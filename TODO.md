@@ -122,7 +122,6 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 - [ ] Rehearse live referee permissions, disconnection and recovery on lazer. Stable commands currently require sending the prepared text in osu! or IRC.
 - [ ] Create password-protected multiplayer lobbies for both osu!stable and osu!lazer.
-- [x] Resolve [installed lobby audio and artwork](docs/tournament-client.md#connect-an-existing-lobby) from a confirmed difficulty or matching room checksum. Keep playback and staging explicit.
 - [ ] Provide dashboard controls for common lobby commands, including invitations, team and slot assignments, ready checks and starting the match.
 - [ ] Rehearse lobby map changes with referee access. Keep the operator’s explicit **Set beatmap** or stable command review step.
 - [ ] Save, export and import named tournament configurations with all maps, best-of rules, skin and broadcast layouts. Keep match results and draft progress separate so the setup can be reused for a new series.
@@ -136,8 +135,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### Broadcast and stream controls
 
-- [ ] Add post-game scenes to the same output. Keep the private preview and explicit take-live step.
-- [ ] Add configurable visual transitions between gameplay, mappool and post-game screens.
+- [ ] Rehearse [Post-game and scene transitions](docs/tournament-client.md#prepare-a-broadcast) on the linked window and OBS browser source, including corrected scores, undo, swaps and reduced motion.
 - [ ] Explore an original post-game stats screen with the map result, player performance and updated series score.
 - [ ] Add font controls and import/export for custom stream layout files.
 
