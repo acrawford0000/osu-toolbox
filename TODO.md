@@ -128,8 +128,9 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 - [ ] Create password-protected multiplayer lobbies for both osu!stable and osu!lazer.
 - [ ] Resolve the lobby beatmap automatically to installed audio and artwork.
 - [ ] Provide dashboard controls for common lobby commands, including invitations, team and slot assignments, ready checks and starting the match.
-- [ ] Add one-click buttons for common tournament timer presets and a **Custom timer** control to enter a duration and start the countdown in the lobby.
-- [ ] Show the same groups on the lobby dashboard. Click a beatmap to set it as the active lobby map without typing a command or copying an ID.
+- [x] Add [timer presets and a custom timer](docs/tournament-client.md#connect-an-existing-lobby) with an independent match start delay. Lazer uses the connected referee session. Stable prepares commands.
+- [x] Show the same mappool groups in the lobby and stage a beatmap without typing a command or copying an ID.
+- [ ] Rehearse lobby map changes with referee access. Keep the operator’s explicit **Set beatmap** or stable command review step.
 - [ ] Save, export and import named tournament configurations with all maps, best-of rules, skin and broadcast layouts. Keep match results and draft progress separate so the setup can be reused for a new series.
 - [ ] Let operators reopen a saved configuration or automatically load the last one when Tournament Client opens after a Toolbox restart.
 

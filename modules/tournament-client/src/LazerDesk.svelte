@@ -29,6 +29,7 @@
   let polling: Promise<void> | undefined;
   let generation = 0;
   let duration = $state('60');
+  let startDelay = $state('60');
   let beatmap = $state('');
   let ruleset = $state('0');
   let user = $state('');
@@ -36,6 +37,9 @@
   const roster = $derived(room && lineup(room, names));
   const id = $derived(numericId(user.trim()));
   const seconds = $derived(numericId(duration));
+  const validTimer = $derived(seconds > 0 && seconds <= 600);
+  const delay = $derived(numericId(startDelay));
+  const validDelay = $derived(startDelay === '0' || (delay > 0 && delay <= 600));
   const rulesets = ['osu!', 'osu!taiko', 'osu!catch', 'osu!mania'].map((label, i) => ({
     label,
     value: String(i),
@@ -77,6 +81,7 @@
     names = {};
     lookupError = false;
     joining = sending = false;
+    duration = startDelay = '60';
     notice = '';
     try {
       if (old) await disconnect(old);
@@ -120,7 +125,11 @@
         return;
       }
       room = result;
-      if (action) notice = 'Command accepted.';
+      if (action)
+        notice =
+          action.type === 'timer'
+            ? 'Command accepted. Timer set for ' + action.seconds + ' seconds.'
+            : 'Command accepted.';
       void resolvePlayers(result, key);
       schedule(key);
     } catch (error) {
@@ -261,22 +270,35 @@
               Stop timer
             </Button>
           </Layout>
-          <Layout kind="row">
-            <Field label="Custom seconds" bind:value={duration} />
+          <Layout kind="field-action">
+            <Field
+              label="Custom timer (seconds)"
+              bind:value={duration}
+              error={!validTimer ? 'Use whole seconds from 1 to 600.' : undefined}
+            />
             <Button
-              disabled={sending || !seconds || seconds > 600}
+              disabled={sending || !validTimer}
               onclick={() => send({ type: 'timer', seconds })}
             >
               Start timer
             </Button>
+          </Layout>
+          <Layout kind="field-action">
+            <Field
+              label="Start delay in seconds"
+              bind:value={startDelay}
+              error={!validDelay ? 'Use whole seconds from 0 to 600.' : undefined}
+            />
             <Dialog
               trigger="Start game"
-              disabled={sending || (duration !== '0' && !seconds) || seconds > 600}
-              title={'Start game in ' + seconds + ' seconds?'}
+              disabled={sending || !validDelay}
+              title={delay ? 'Start game in ' + delay + ' seconds?' : 'Start game immediately?'}
               description={'Start the selected map in room ' + roomId + '.'}
-              confirm="Start countdown"
-              onconfirm={() => send({ type: 'start', seconds })}
+              confirm={delay ? 'Start countdown' : 'Start immediately'}
+              onconfirm={() => send({ type: 'start', seconds: delay })}
             />
+          </Layout>
+          <Layout kind="row">
             <Button
               variant="outline"
               disabled={sending}

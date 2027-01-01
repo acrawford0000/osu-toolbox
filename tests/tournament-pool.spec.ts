@@ -225,7 +225,13 @@ test('toolbox preflights a pasted pool, exports, restores and stages a lobby com
   await btn(page, 'Open lobby').click();
   await field(page, 'Lobby ID or URL').fill('1234');
   await field(page, 'Room command').selectOption('map');
-  await field(page, 'Choose from mappool').selectOption({ index: 3 });
+  const picker = field(page, 'Choose from mappool');
+  await expect(picker.locator('optgroup')).toHaveCount(4);
+  await expect(picker.locator('optgroup[label="NM"]')).toContainText('NM1');
+  await expect(picker.locator('optgroup[label="HD"]')).toContainText('HD2');
+  await expect(picker.locator('optgroup[label="TB"]')).toContainText('TB1');
+  await picker.selectOption({ index: 3 });
+  await shot('lobby');
   await expect(field(page, 'Beatmap ID or URL')).toHaveValue('734');
   await expect(page.getByText('!mp map 734', { exact: true })).toBeVisible();
   expect(
