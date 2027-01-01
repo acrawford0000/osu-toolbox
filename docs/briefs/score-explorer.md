@@ -6,6 +6,8 @@
 
 ## Tauri background checks
 
+The performance settings retain a one-way switch for legacy rosu-pp histories. The keyboard fixture switches a managed history to Lazer 2026 and checks player retention. Shared imports, caches and CLI comparison paths keep both engines.
+
 Home owns the launch and return checks. Music also watches the shared publication token, independently of score decoding and calculator progress. The delayed inventory can run in disposable media storage while a history choice is pending. An interrupted import still requires explicit recovery. See [the update guide](../score-explorer.md#update-saved-scores) for the small stable and lazer comparison and [Music](../music.md#when-the-library-changes) for the listening workflow.
 
 Synthetic Rust and browser checks cover publication rollback, a competing writer and process interruption, startup on Home and changes to songs or collections without a new play. The remaining desktop check needs two actual Tauri windows and disposable installations.

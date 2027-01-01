@@ -69,18 +69,17 @@
     {/if}
     {#if session.current?.kind === 'managed'}
       <strong>Performance calculator</strong>
-      <Layout kind="row">
-        {#each ['lazer', 'rosu'] as engine (engine)}
-          <Button
-            {disabled}
-            aria-pressed={session.current.calculator === engine}
-            variant={session.current.calculator === engine ? 'default' : 'outline'}
-            onclick={() => session.calculator(engine === 'lazer' ? 'lazer' : 'rosu')}
-          >
-            {engine === 'lazer' ? 'Lazer 2026' : 'rosu-pp'}
-          </Button>
-        {/each}
-      </Layout>
+      {#if session.current.calculator === 'rosu'}
+        <Note>
+          This shared library still uses rosu-pp. Switching to Lazer 2026 recalculates PP and stars
+          in the background for installed maps. You can’t switch back here.
+        </Note>
+        <Layout kind="row">
+          <Button {disabled} onclick={() => session.useLazer()}>Use Lazer 2026</Button>
+        </Layout>
+      {:else}
+        <Note>Lazer 2026 calculates PP and stars for installed maps.</Note>
+      {/if}
     {/if}
   </Panel>
   {#if session.current?.kind === 'managed'}

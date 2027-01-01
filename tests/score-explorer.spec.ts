@@ -523,9 +523,10 @@ for (const colorScheme of ['dark', 'light'] as const) {
   );
 }
 
-async function importedNames(page: Page, empty = false) {
+async function importedNames(page: Page, empty = false, legacyCalculator = false) {
   await page.addInitScript(
-    ({ base, empty }) => {
+    ({ base, empty, legacyCalculator }) => {
+      let calculator = legacyCalculator ? 'rosu' : 'lazer';
       const scores = empty
         ? []
         : ['Rin', 'Noa', 'NOA', 'Aki', 'Mika'].map((player, i) => ({
@@ -543,7 +544,7 @@ async function importedNames(page: Page, empty = false) {
       Object.assign(window, {
         isTauri: true,
         __TAURI_INTERNALS__: {
-          async invoke(command: string) {
+          async invoke(command: string, args?: { calculator?: string }) {
             if (command === 'update_startup')
               return Promise.resolve({
                 enabled: true,
@@ -569,7 +570,11 @@ async function importedNames(page: Page, empty = false) {
               case 'score_progress':
                 return { scan: { phase: 'idle' }, calculation: { running: false, updates: [] } };
               case 'score_snapshot':
-                return new TextEncoder().encode(JSON.stringify({ scores })).buffer;
+                return new TextEncoder().encode(JSON.stringify({ scores, calculator })).buffer;
+              case 'score_calculator':
+                if (args?.calculator !== 'lazer') throw Error('Unexpected calculator');
+                calculator = args.calculator;
+                return;
               case 'score_prioritize':
                 return;
               case 'score_replays':
@@ -587,9 +592,31 @@ async function importedNames(page: Page, empty = false) {
         },
       });
     },
-    { base: sample()[0]!, empty },
+    { base: sample()[0]!, empty, legacyCalculator },
   );
 }
+
+test('legacy calculator switch preserves the player and leaves only Lazer in settings', async ({
+  page,
+}) => {
+  await importedNames(page, false, true);
+  await start(page);
+  await button(page, 'Open imported scores').click();
+  const player = page.getByLabel('Player', { exact: true });
+  await player.selectOption('id:42');
+  const settings = button(page, 'Library & settings');
+  await settings.click();
+  await expect(page.getByText(/still uses rosu-pp/)).toBeVisible();
+  await expect(button(page, 'rosu-pp')).toHaveCount(0);
+  await button(page, 'Use Lazer 2026').press('Enter');
+  await expect(player).toHaveValue('id:42');
+  await expect(page.getByRole('article')).toHaveCount(1);
+  await settings.click();
+  await expect(page.getByText('Performance calculator')).toBeVisible();
+  await expect(page.getByText(/Lazer 2026 calculates/)).toBeVisible();
+  await expect(button(page, 'Use Lazer 2026')).toHaveCount(0);
+  await expect(button(page, 'rosu-pp')).toHaveCount(0);
+});
 
 test('toolbox · player names link offline, survive reload and rescan, and split without losing pins or searches', async ({
   page,

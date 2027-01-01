@@ -6,6 +6,8 @@ Open **Score Explorer** in Toolbox or start the independent executable. Both ren
 
 ## Choose your data
 
+**Library & settings → Performance calculator** shows Lazer 2026 for new libraries. If your shared history still uses rosu-pp, choose **Use Lazer 2026** to switch. Opening the library leaves that choice alone. Score Explorer no longer offers a switch back. Play details still identify the calculator that supplied a saved result.
+
 With **Lazer 2026** selected, Toolbox recalculates PP and stars in the background after a calculator update. It needs the exact installed map revision. The calculator supports fixed custom speed changes and standard maps played as taiko, catch or mania. The **if FC** estimate repairs misses and restores combo while keeping lower judgements. In catch it restores missed fruit and droplets but keeps missed tiny droplets, which affect accuracy without breaking combo. See [how the calculator chooses a ruleset](score-explorer-backend.md#lazer-calculator).
 
 - **Try sample** uses fictional scores. Browser previews use this path.

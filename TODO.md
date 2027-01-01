@@ -53,7 +53,6 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### [Score Explorer](docs/score-explorer.md) · [Migration](https://github.com/acrawford0000/osu-toolbox/issues/1)
 
-- [ ] Retire the rosu-pp calculator option while retaining the performance calculator settings section for future alternatives. Audit shared calculation dependencies before removing code.
 - [ ] Improve map classifier coverage. Break down untagged maps by star rating and ruleset to test whether low-star maps dominate. Separate unprocessed maps and missing files from low-confidence classifications.
 - [ ] Validate compatibility with installed release fixtures across schema versions, profile aliases and unsupported calculator revisions. Compare a complete 61,206-play native launch with the original. Profile worker-based search indexing and paged IPC before increasing bounds.
 - [ ] Expand [gameplay validation](docs/gameplay-benchmark.md) with independent, tagged catch and taiko sets and a fresh mania holdout. Evaluate mode conversions separately before labeling them.

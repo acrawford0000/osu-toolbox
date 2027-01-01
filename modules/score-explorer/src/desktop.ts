@@ -80,7 +80,7 @@ export interface Desktop {
   importFile?(): Promise<ScanReport | null>;
   control(action: Control | 'discard'): Promise<void>;
   progress(): Promise<Progress>;
-  calculator(value: 'rosu' | 'lazer'): Promise<void>;
+  calculator(value: 'lazer'): Promise<void>;
   controlCalculator(action: Control): Promise<void>;
   prioritize(ids: string[]): Promise<void>;
   artwork(id: string): Promise<ArrayBuffer>;

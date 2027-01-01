@@ -298,9 +298,9 @@ export class LibrarySession {
       this.error = reason(e);
     }
   }
-  calculator(value: 'lazer' | 'rosu') {
+  useLazer() {
     return this.run('Changing calculator', async () => {
-      await this.desktop?.calculator(value);
+      await this.desktop?.calculator('lazer');
       await this.replace('managed', true);
     });
   }
