@@ -25,6 +25,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### Foundation and consistency
 
+- [ ] Keep the shared [Pager](packages/ui/src/components/Pager.svelte) the same width as users change pages. Reserve space for page numbers and ellipses so the page-size selector, arrows and surrounding controls stay put. Verify pages 1, 3, 4 and 40 with 9 items per page, including at narrow widths.
 - [ ] Enable automatic Toolbox updates through the shared updater. Verify signed releases, update prompts and portable fallback.
 - [ ] Before publishing, provision the Toolbox signing key and feed, then verify installed upgrades on Windows, both restart choices, a metered connection and preservation of shared data on uninstall.
 - [ ] Investigate sharing entire staging rows across independently published snapshots while retaining offline history, private recovery and interrupted scans.
