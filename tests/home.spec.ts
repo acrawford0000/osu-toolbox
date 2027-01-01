@@ -305,29 +305,30 @@ test('Home · expand the preview to launch and shrink back, with immediate rever
   await page.goBack();
   await expect(layer).toHaveCount(0);
   await expect(launch).toBeVisible();
-  await launch.click();
-  await link(page, 'Back to Toolbox').click();
-  await expect(layer).toHaveAttribute('data-launch-motion', 'return');
-  await expect(layer).toHaveCount(0);
-  await expect(launch).toBeVisible();
-  await expect(page.getByRole('main')).toBeFocused();
-  await page.emulateMedia({ reducedMotion: 'reduce' });
+  // The return animation can finish before Playwright resumes after the click.
   await page.evaluate(() => {
     new MutationObserver((entries) => {
-      if (
-        entries.some((e) =>
-          [...e.addedNodes].some(
-            (n) => n instanceof HTMLElement && n.hasAttribute('data-launch-motion'),
-          ),
-        )
-      )
-        document.body.dataset.animated = 'yes';
+      for (const entry of entries) {
+        for (const node of entry.addedNodes) {
+          if (node instanceof HTMLElement && node.dataset.launchMotion)
+            document.body.dataset.animated = node.dataset.launchMotion;
+        }
+      }
     }).observe(document.body, { childList: true });
   });
   await launch.click();
   await link(page, 'Back to Toolbox').click();
+  const body = page.locator('body');
+  await expect(body).toHaveAttribute('data-animated', 'return');
+  await expect(layer).toHaveCount(0);
   await expect(launch).toBeVisible();
-  await expect(page.locator('body')).not.toHaveAttribute('data-animated', 'yes');
+  await expect(page.getByRole('main')).toBeFocused();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await body.evaluate((element) => element.removeAttribute('data-animated'));
+  await launch.click();
+  await link(page, 'Back to Toolbox').click();
+  await expect(launch).toBeVisible();
+  await expect(body).not.toHaveAttribute('data-animated');
 });
 
 test('Home · all four layouts persist, shortcut edits swap cleanly and launch by number', async ({
