@@ -154,13 +154,15 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### PP Counter
 
+- [ ] Create **50 more original PP counters**. First study online examples from the [tosu gallery](https://github.com/tosuapp/counters) and other overlay communities. Vary which stats each counter emphasizes, from PP alone to FC potential, accuracy and combo, judgement counts or timing. Explore minimalist layouts, original anime-inspired art and animated counters that react to gameplay. Palette swaps and repeated stat layouts do not count as new designs.
+- [ ] Create **about 20 original JKPS themes**. Vary the key styling, pressed states, typography and contrast within JKPS’s supported options. Check readability during fast play.
 - [ ] Install counters directly into tosu’s `static` folder without a separate destination prompt.
 - [ ] Add **Installed** to the **Source** dropdown and list every installed counter.
 - [ ] Make **Pop-out** and **Show** load the selected counter’s actual local page at `http://127.0.0.1:<port>/<path>`. Let users resize the pop-out.
 - [ ] Apply a selected JKPS theme immediately. Reload it if supported, otherwise restart JKPS automatically.
 - [ ] Let users browse, preview and download JKPS skins and themes directly in Toolbox.
 - [ ] Add **Stop tosu** and **Stop JKPS** buttons.
-- [ ] Create original JKPS themes and download them automatically once the user selects the JKPS installation folder. Save all theme downloads directly to the correct theme directory without asking where to save them.
+- [ ] Download the original JKPS themes automatically once the user selects the JKPS installation folder. Save all theme downloads directly to the correct theme directory without asking where to save them.
 - [ ] Verify [PP Counter](docs/pp-counter.md) with upstream companion releases, customized static folders and live stable/lazer feeds on supported systems. Check multi-monitor movement, platform window behavior, JKPS palette creation and offline catalog recovery.
 - [ ] Check [native counter groups](docs/pp-counter.md#add-a-counter-to-skin-studio) in lazer for sizing, overlap and typography. Investigate explicit mappings for additional creator-approved community layouts, documenting unsupported effects and avoiding script execution.
 
