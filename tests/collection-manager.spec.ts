@@ -302,6 +302,38 @@ async function open(page: Page, hashes = saved) {
                     }
                     sessionStorage.dirty = String(r.dirty);
                     return;
+                  case 'downloadMaps': {
+                    const hashes = r.hashes;
+                    if (hashes.length > 32 || new Set(hashes).size !== hashes.length)
+                      throw Error('Expected distinct revisions in a bounded batch.');
+                    sessionStorage.requestedMaps = JSON.stringify(hashes);
+                    if (sessionStorage.noMirrors) throw Error('No beatmap mirrors enabled.');
+                    if (sessionStorage.dismissFolder) return null;
+                    while (sessionStorage.delayDownload && !sessionStorage.stopDownload)
+                      await new Promise((resolve) => setTimeout(resolve, 10));
+                    return hashes.map((hash) => ({
+                      hash,
+                      set: 55,
+                      phase: hash.startsWith('7f2a91')
+                        ? 'saved'
+                        : sessionStorage.stopDownload
+                          ? 'stopped'
+                          : 'failed',
+                      detail: hash.startsWith('7f2a91')
+                        ? 'mapset-55-test.osz'
+                        : 'Exact revision unavailable.',
+                    }));
+                  }
+                  case 'downloadProgress':
+                    return (JSON.parse(sessionStorage.requestedMaps) as string[]).map((hash) => ({
+                      hash,
+                      set: 55,
+                      phase: 'verifying',
+                      detail: '',
+                    }));
+                  case 'cancelDownload':
+                    sessionStorage.stopDownload = 'yes';
+                    return;
                   case 'exportOsdb':
                     sessionStorage.exported = JSON.stringify([r.id, r.version]);
                     return 'collection-test.osdb';
@@ -718,6 +750,89 @@ test('ID list rejects invalid and incomplete batches without saving partial copi
   await expect(page.getByText('34 entries · 1 repeated ID · 2 unresolved')).toBeVisible();
   await button(page, 'Cancel import').click();
   await expect(trigger).toBeFocused();
+});
+
+test('missing downloads preserve filtered dirty copies and require an installed exact match', async ({
+  page,
+}) => {
+  const old = 'f'.repeat(32);
+  await open(page, [...saved, missing, old]);
+  await page.getByLabel('Sort collection', { exact: true }).selectOption('order');
+  await button(page, 'Select 1 · Blue Hour').click();
+  await button(page, 'Down').click();
+  const filter = button(page, 'Missing only · 3');
+  await filter.click();
+  const search = page.getByLabel('Find an entry', { exact: true });
+  await search.fill('7f2a91');
+  const trigger = button(page, 'Download missing maps');
+  const start = button(page, 'Choose folder & download · 2');
+  await trigger.press('Enter');
+  await expect(page.getByText('3 missing entries · 2 distinct revisions')).toBeVisible();
+  await expect(page.getByText(/Unknown MD5s go to the shared osu!/)).toBeVisible();
+  await capture(page, 'download');
+  await page.evaluate(() => {
+    sessionStorage.noMirrors = '1';
+  });
+  await start.click();
+  await expect(page.getByText(/No beatmap mirrors enabled/)).toBeVisible();
+  await expect(button(page, 'Undo')).toBeEnabled();
+  await button(page, 'Dismiss').click();
+  await page.evaluate(() => {
+    delete sessionStorage.noMirrors;
+    sessionStorage.dismissFolder = 'yes';
+  });
+  await trigger.click();
+  await start.click();
+  await expect(page.getByText(/Download cancelled/)).toBeVisible();
+  await expect(trigger).toBeFocused();
+  await page.evaluate(() => {
+    delete sessionStorage.dismissFolder;
+    sessionStorage.delayDownload = 'yes';
+  });
+  await trigger.click();
+  await start.click();
+  await expect(page.getByText('Checking exact revision · Set 55')).toHaveCount(2);
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.requestedMaps))).toEqual([
+    missing,
+    old,
+  ]);
+  await button(page, 'Cancel').press('Enter');
+  await expect(page.getByText(/Download stopped/)).toBeVisible();
+  await expect(page.getByText(/Saved · Awaiting import/)).toHaveCount(2);
+  await expect(filter).toBeVisible();
+  await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+  await page.getByRole('link', { name: 'Open Collection Manager' }).click();
+  await expect(search).toHaveValue('7f2a91');
+  await page.evaluate(() => {
+    delete sessionStorage.stopDownload;
+    delete sessionStorage.delayDownload;
+  });
+  await trigger.click();
+  await button(page, 'Retry failed or stopped · 1').click();
+  await expect(page.getByText(/Inspect a missing entry for details/)).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.requestedMaps))).toEqual([old]);
+  await expect(button(page, 'Undo')).toBeEnabled();
+  await button(page, 'Save local copy').click();
+  await expect(page.getByText(/Saved local copy/)).toBeVisible();
+  await expect(page.getByText(/Saved · Awaiting import/)).toHaveCount(2);
+  await button(page, 'Refresh & recheck').click();
+  await expect(page.getByText(/0 recovered · 3 missing/)).toBeVisible();
+  await button(page, 'Inspect entry 3').click();
+  await expect(page.getByText('mapset-55-test.osz')).toBeVisible();
+  await expect(button(page, 'Choose folder & retry this map')).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await page.evaluate((hash) => {
+    sessionStorage.installed = hash;
+  }, missing);
+  await button(page, 'Refresh & recheck').click();
+  await expect(page.getByText(/2 recovered · 1 missing in this copy/)).toBeVisible();
+  await search.fill('');
+  await button(page, 'Inspect entry 8').click();
+  await expect(page.getByText('Exact revision unavailable.')).toBeVisible();
+  await button(page, 'Choose folder & retry this map').click();
+  await expect(page.getByText(/Inspect a missing entry for details/)).toBeVisible();
+  await expect(button(page, 'Missing only · 1')).toBeVisible();
+  expect(await guard(page)).toBe('false');
 });
 
 test('Refresh & recheck counts each recovered occurrence in a filtered draft and keeps Undo', async ({

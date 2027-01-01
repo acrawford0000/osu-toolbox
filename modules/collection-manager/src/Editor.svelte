@@ -19,6 +19,7 @@
   } from '@osu-toolbox/ui';
   import Track from './Track.svelte';
   import { sorts, stamp, sourceName, type Row, type Draft } from './draft.svelte';
+  import { downloadLabel, retryable } from './download';
   import type { Session } from './session.svelte';
   import Browser from './Browser.svelte';
   import GroupToggle from './GroupToggle.svelte';
@@ -73,6 +74,22 @@
     discard = $state(false),
     notice = $state('');
   let trigger = $state<HTMLButtonElement | null>(null);
+  let recovering = $state(false);
+  const pending = $derived(d.unresolved.filter((hash) => !d.downloads[hash]));
+  const retry = $derived.by(() => {
+    const after = d.unresolved.indexOf(d.retryAfter) + 1;
+    return [...d.unresolved.slice(after), ...d.unresolved.slice(0, after)].filter((hash) =>
+      retryable(d.downloads[hash]),
+    );
+  });
+  const staged = $derived(
+    d.unresolved.filter((hash) => d.downloads[hash]?.phase === 'saved').length,
+  );
+  function download(hashes: string[]) {
+    recovering = false;
+    details = false;
+    void s.download(d, hashes.slice(0, 32));
+  }
   const selected = $derived(d.rows[d.current]);
   const info = $derived(selected && d.maps[selected.hash]);
   const start = $derived(d.page * d.size);
@@ -226,6 +243,17 @@
           Refresh & recheck
         </Button>
       {/if}
+      {#if d.missingOnly && d.ready && d.missingCount}
+        <Button
+          id="download-missing"
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onclick={() => (recovering = true)}
+        >
+          Download missing maps
+        </Button>
+      {/if}
       {#if d.view.hidden}<Button
           variant="ghost"
           size="sm"
@@ -256,7 +284,9 @@
     >
       {#snippet actions()}
         <GroupToggle entries={d} {row} />
-        {#if !map && d.ready}<Badge variant="warning">Missing · Kept</Badge>
+        {#if !map && d.ready}
+          {@const progress = d.downloads[row.hash]}
+          <Badge variant="warning">{progress ? downloadLabel(progress) : 'Missing · Kept'}</Badge>
         {:else if !row.original}<Badge variant="success">Added</Badge>
         {:else if row.moved && row.original !== pos}<Badge>Moved {row.original} → {pos}</Badge>{/if}
         <Button
@@ -481,6 +511,60 @@
         {sourceName(info, s.sources)}
       </Note>{/if}
     <LabelValue>MD5 {selected?.hash}</LabelValue>
+    {#if selected && d.ready && !info && d.downloads[selected.hash]}
+      {@const result = d.downloads[selected.hash]!}
+      <LabelValue>{downloadLabel(result)}</LabelValue>
+      {#if result.detail}<Note>{result.detail}</Note>{/if}
+      {#if d.missingOnly && (retryable(result) || result.phase === 'saved' || result.phase === 'installed')}
+        <Note>Retry uses the shared osu! lookup and enabled mirrors. Save outside the game.</Note>
+        <Button disabled={busy} onclick={() => selected && download([selected.hash])}>
+          Choose folder & retry this map
+        </Button>
+      {/if}
+    {/if}
+  </Layout>
+</Modal>
+<Modal
+  bind:open={recovering}
+  title="Download missing maps"
+  description="Save .osz packages outside the game"
+  returnFocus={() => document.getElementById('download-missing')}
+>
+  <Layout kind="inset">
+    <LabelValue>
+      {d.missingCount} missing entries · {d.unresolved.length} distinct revisions
+    </LabelValue>
+    <Note>
+      Includes hidden rows in the whole copy. Each batch checks up to 32 distinct MD5s, groups them
+      by mapset and saves up to 1 GiB of .osz files outside the game. Existing files are never
+      overwritten.
+    </Note>
+    <Note>
+      Unknown MD5s go to the shared osu! API. Enabled mirrors receive mapset IDs in your Global
+      Settings order. A package may include other difficulties.
+    </Note>
+    {#if staged}<Note>
+        {staged} saved revisions still await import or recheck. Inspect an entry to see its filename or
+        download it again.
+      </Note>{/if}
+    <Note>
+      Import the packages in osu!, then choose Refresh & recheck. Only installed exact revisions
+      leave Missing.
+    </Note>
+    {#if pending.length}
+      <Button disabled={busy} onclick={() => download(pending)}>
+        Choose folder & download · {Math.min(32, pending.length)}
+      </Button>
+    {/if}
+    {#if retry.length}
+      {#if retry.length > 32}<Note>
+          {retry.length} need retry. Each attempt moves to the next batch.
+        </Note>{/if}
+      <Button variant="outline" disabled={busy} onclick={() => download(retry)}>
+        Retry failed or stopped · {Math.min(32, retry.length)}
+      </Button>
+    {/if}
+    <Button variant="ghost" onclick={() => (recovering = false)}>Back to copy</Button>
   </Layout>
 </Modal>
 <Modal
