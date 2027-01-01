@@ -110,16 +110,20 @@
 {#if s.choosingComparison}
   <Layout kind="between">
     <strong>
-      {s.choosingParts ? 'Choose a source for bulk copy' : 'Choose Skin 2'} · {s.draft?.name}
+      {s.comparisonTarget === 'elements' || s.comparisonTarget === 'sounds'
+        ? 'Choose a source for bulk copy'
+        : s.comparisonTarget === 'folders'
+          ? 'Choose Skin 2 for Folders'
+          : 'Choose Skin 2'} · {s.draft?.name}
     </strong>
     <Button
       variant="outline"
       onclick={() => {
-        s.page = s.choosingParts ? 'elements' : 'workspace';
+        s.page = s.comparisonTarget;
         s.choosingComparison = false;
       }}
     >
-      {s.choosingParts ? 'Cancel selection' : 'Cancel comparison selection'}
+      {s.comparisonTarget === 'workspace' ? 'Cancel comparison selection' : 'Cancel selection'}
     </Button>
   </Layout>
 {/if}

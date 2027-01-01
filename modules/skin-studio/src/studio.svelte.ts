@@ -48,6 +48,7 @@ import {
 import { mark, restore, defaultMark, type Bookmark } from './preview';
 import { inspect, type Entry, type Issue } from './catalog';
 import { audition } from './audio';
+import { folderView, reconcileFolders } from './files';
 export type Page =
   | 'library'
   | 'workspace'
@@ -283,13 +284,14 @@ export class Studio {
   previewCache?: { files: Files; skin: import('@osu-toolbox/module-replay-viewer/studio').Skin };
   // A late picker result must not turn into a transfer after Cancel or Back.
   comparisonRequest = $state<symbol>();
-  choosingParts = $state(false);
+  comparisonTarget = $state<'workspace' | 'elements' | 'sounds' | 'folders'>('workspace');
+  folders = $state(folderView());
   get choosingComparison() {
     return !!this.comparisonRequest;
   }
   set choosingComparison(active: boolean) {
     this.comparisonRequest = active ? Symbol() : undefined;
-    this.choosingParts = false;
+    this.comparisonTarget = 'workspace';
   }
   private prior?: { files: Files; index: Files };
   private queue = Promise.resolve();
@@ -428,6 +430,7 @@ export class Studio {
     this.proposal = undefined;
     this.layoutProposal = undefined;
     this.draft = draft;
+    this.folders = folderView();
     this.past = [];
     this.future = [];
     this.revision = version;
@@ -583,18 +586,33 @@ export class Studio {
   }
   setDonor(draft: Draft) {
     this.donor = draft;
-    if (this.draft && !this.choosingParts && this.page !== 'favorites') {
+    this.folders.paths[1] = '';
+    this.folders.pages[1] = 0;
+    if (this.draft && this.comparisonTarget === 'folders') {
+      this.choosingComparison = false;
+      this.page = 'folders';
+      this.notice = 'Skin 2 loaded. Choose files or folders to copy into ' + this.draft.name + '.';
+      return;
+    }
+    if (this.draft && this.comparisonTarget === 'workspace' && this.page !== 'favorites') {
       if (this.view !== 'wipe') this.view = 'compare';
       this.page = 'workspace';
       this.choosingComparison = false;
       return;
     }
+    const target = this.comparisonTarget === 'sounds' ? 'sounds' : 'elements';
+    const filters = target === 'sounds' ? this.soundFilters : this.elementFilters;
+    if (!this.choosingComparison) filters.focus('');
+    else {
+      // Donors contain actual files. Fallback-only rows and lazer HUD groups may disappear.
+      if (filters.status === 'missing') filters.status = '';
+      if (filters.group === 'layout' && draft.client !== 'lazer') filters.group = '';
+    }
     this.choosingComparison = false;
     this.source = 'donor';
     this.selected = '';
-    this.query = '';
     if (this.draft) {
-      this.page = 'elements';
+      this.page = target;
       this.notice = 'Preview files from Skin 2 and choose what to copy.';
     } else this.notice = 'Reference loaded. Create or open the destination skin.';
   }
@@ -652,6 +670,7 @@ export class Studio {
     this.proposal = undefined;
     this.layoutProposal = undefined;
     this.draft = next;
+    reconcileFolders(this.folders, next.files);
     this.notice = '';
     this.issueList = undefined;
     this.persist();
