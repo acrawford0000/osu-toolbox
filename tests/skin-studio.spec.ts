@@ -145,11 +145,40 @@ async function setup(page: Page, colorScheme: 'light' | 'dark' = 'dark') {
             case 'score_sources':
             case 'music_collections':
               return [];
+            case 'studio_open_image': {
+              if (!(args instanceof Uint8Array)) throw Error('Expected raw raster');
+              const frames = JSON.parse(sessionStorage.getItem('previews') ?? '[]');
+              frames.push(Array.from(args));
+              sessionStorage.setItem('previews', JSON.stringify(frames));
+              if (sessionStorage.getItem('holdViewer')) {
+                await new Promise<void>((resolve) =>
+                  Object.assign(window, { releaseViewer: resolve }),
+                );
+                throw 'Viewer closed after navigation.';
+              }
+              if (sessionStorage.getItem('noViewer'))
+                throw 'Check your default PNG viewer and retry.';
+              return;
+            }
             case 'studio_import':
               if (localStorage.getItem('delayImport'))
                 await new Promise<void>((resolve) => {
                   Object.assign(window, { completeImport: resolve });
                 });
+              if (localStorage.getItem('folderDonor') === 'viewer') {
+                const image = document.createElement('canvas');
+                image.width = 2;
+                image.height = 1;
+                const ctx = image.getContext('2d')!;
+                ctx.fillStyle = '#c011ec';
+                ctx.fillRect(0, 0, 1, 1);
+                return {
+                  ...files,
+                  'Art/Star.png': image.toDataURL().split(',')[1],
+                  'Art/Other.png': files['cursor.png'],
+                  'Art/Broken.png': btoa('Not an image'),
+                };
+              }
               if (localStorage.getItem('folderDonor'))
                 return {
                   ...files,
@@ -1561,6 +1590,70 @@ test('working skin opens help and browses folders', async ({ page }) => {
   await button(page, 'Undo').click();
   await expect(button(page, 'Rename skin.ini')).toBeVisible();
   await expect(button(page, 'Skin.ini/')).toHaveCount(0);
+});
+
+test('folder images open matching pixels from both panes and recover from viewer failure', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(studioUrl);
+  await create(page, 'lazer', 'Garden');
+  await page.evaluate(() => localStorage.setItem('folderDonor', 'viewer'));
+  await button(page, 'Folders').click();
+  await button(page, 'Choose Skin 2').click();
+  await page.getByRole('button', { name: /^Sky · Nori · osu!lazer/ }).click();
+  await button(page, 'Art/').click();
+  await button(page, 'Copy left · Other.png').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Name', { exact: true }).fill('Star.png');
+  await button(page, 'Confirm').click();
+  const stars = button(page, 'Star.png');
+  await expect(stars).toHaveCount(2);
+  const frames = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('previews') ?? '[]'));
+  const right = [2, 0, 0, 0, 1, 0, 0, 0, 192, 17, 236, 255, 0, 0, 0, 0];
+  await stars.last().dblclick();
+  await expect.poll(frames).toEqual([right]);
+  await expect(dialog).toHaveCount(0);
+  await stars.first().dblclick();
+  const left = [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 255];
+  await expect.poll(frames).toEqual([right, left]);
+  await stars.last().press('Enter');
+  await expect(dialog).toContainText('Art/Star.png');
+  await button(page, 'Open in system viewer').press('Enter');
+  await expect.poll(frames).toEqual([right, left, right]);
+  await page.keyboard.press('Escape');
+  await expect(stars.last()).toBeFocused();
+  await page.evaluate(() => sessionStorage.setItem('noViewer', 'yes'));
+  await stars.first().dblclick();
+  await expect(dialog).toContainText('Check your default PNG viewer and retry.');
+  await page.evaluate(() => sessionStorage.removeItem('noViewer'));
+  await button(page, 'Open in system viewer').click();
+  await expect(dialog).not.toContainText('Check your default PNG viewer');
+  await expect.poll(frames).toEqual([right, left, right, left, left]);
+  await page.keyboard.press('Escape');
+  await expect(stars.first()).toBeFocused();
+  await button(page, 'Broken.png').dblclick();
+  await expect(dialog).toContainText('Could not read this image');
+  await expect.poll(frames).toEqual([right, left, right, left, left]);
+  await page.keyboard.press('Escape');
+  await page.clock.install();
+  await stars.last().click();
+  await button(page, 'Up').last().click();
+  await page.clock.fastForward(750);
+  await expect(button(page, 'Art/')).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(frames).toEqual([right, left, right, left, left]);
+  await page.evaluate(() => sessionStorage.setItem('holdViewer', 'yes'));
+  await stars.first().dblclick();
+  await expect(page.getByText(/Opening a temporary image/)).toBeVisible();
+  await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+  await page.evaluate(() => (window as Window & { releaseViewer?: () => void }).releaseViewer?.());
+  await page.getByRole('link', { name: 'Open Skin Studio' }).click();
+  await expect(stars.first()).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(frames).toEqual([right, left, right, left, left, left]);
+  await button(page, 'Undo').click();
+  await expect(stars).toHaveCount(0);
 });
 
 test('folder picker keeps the destination and confirms overwrites on the working skin', async ({

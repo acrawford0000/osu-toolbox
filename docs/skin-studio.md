@@ -167,6 +167,8 @@ Choose a different skin under **Working copies** to enable **Copy right**. Revie
 
 Installed originals, reopened archives and raw folders are read-only sources. This applies even when they match a saved working copy. Temporary empty folders stay on the left until populated.
 
-Choose small or large thumbnails, hover for the path, byte count and available image dimensions, or click an image to preview it in Studio.
+Choose small or large thumbnails and hover for the path, byte count and available image dimensions. Click an image once or press Enter or Space to preview it in Studio. In either desktop pane, double-click an image or choose **Open in system viewer** from its preview. If the viewer fails, check the default PNG app and retry from the preview.
+
+Studio opens a temporary PNG of the decoded image. Changes made in the viewer stay separate from both skins. Studio accepts PNG, JPEG and WebP up to 16 MiB, 4096 pixels per side and 8,388,608 pixels in total. The desktop bridge accepts only dimensions and pixels from the main window. It keeps at most six temporary copies for about two minutes each and retries locked files every ten seconds while running. Closing the main window requests cleanup. A crash or a viewer still locking the file at shutdown can leave a copy in the system temporary folder.
 
 In Workspace, right-click a lazer layer name to edit, center, duplicate, lock, reorder or remove it. Unlock the layer to resume structural changes. Help lists shortcuts. See [Edit in fullscreen](#edit-in-fullscreen).

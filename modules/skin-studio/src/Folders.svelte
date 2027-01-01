@@ -14,6 +14,7 @@
   import { onMount } from 'svelte';
   import type { Studio } from './studio.svelte';
   import { isImage, imageUrl, type Draft } from './draft';
+  import { viewerImage } from './artwork-pixels';
   import { entries, validPart, proposal, fileDetails, reconcileFolders } from './files';
   let { s }: { s: Studio } = $props();
   const view = $derived(s.folders);
@@ -27,12 +28,87 @@
       view.returnToPicker = false;
       picker?.focus({ preventScroll: true });
     }
+    return cancelPreview;
   });
   let open = $state(false);
   let name = $state('');
   let action = $state<'right' | 'copy' | 'delete' | 'rename' | 'create'>('create');
   let file = $state('');
   let preview = $state(false);
+  let viewerIssue = $state('');
+  let opening = $state(false);
+  let pending: number | undefined;
+  let imageTrigger: HTMLElement | null = null;
+  let currentImage: (() => boolean) | undefined;
+  function cancelPreview() {
+    window.clearTimeout(pending);
+    pending = undefined;
+    currentImage = undefined;
+  }
+  function cancelPending() {
+    if (!preview) cancelPreview();
+  }
+  function selectImage(
+    row: HTMLElement,
+    side: number,
+    skin: Draft,
+    path: string,
+    key: string,
+    clicks: number,
+  ) {
+    cancelPreview();
+    if (s.busy || opening) return;
+    const page = view.pages[side];
+    const current = () =>
+      currentImage === current &&
+      row.isConnected &&
+      row.getClientRects().length > 0 &&
+      s.page === 'folders' &&
+      !s.busy &&
+      !open &&
+      view.paths[side] === path &&
+      view.pages[side] === page &&
+      (side ? s.donor : s.draft) === skin;
+    currentImage = current;
+    imageTrigger = row;
+    file = path + key;
+    source = skin;
+    viewerIssue = '';
+    if (!s.bridge?.openImage || clicks === 0) preview = true;
+    else if (clicks === 2) void openImage();
+    else if (clicks === 1) {
+      // Allow the second click to reach this same button before the preview traps focus.
+      pending = window.setTimeout(() => {
+        if (current()) preview = true;
+      }, 500);
+    }
+  }
+  async function openImage() {
+    const launch = s.bridge?.openImage;
+    const current = currentImage;
+    const content = source?.files[file];
+    if (!launch || !current || opening || !content) return;
+    if (!current()) {
+      viewerIssue = 'The skin changed. Close the preview and select the image again.';
+      return;
+    }
+    opening = true;
+    viewerIssue = '';
+    try {
+      const raster = await viewerImage(file, content);
+      if (current()) await launch(raster);
+    } catch (error) {
+      if (current()) {
+        viewerIssue =
+          typeof error === 'string'
+            ? error
+            : 'Could not read this image. Choose a valid PNG, JPEG or WebP within the Studio image limits.';
+        preview = true;
+      }
+    } finally {
+      opening = false;
+    }
+  }
   let source = $state.raw<Draft>();
   let target = $state.raw<Draft>();
   let dest = $state('');
@@ -128,12 +204,19 @@
   }
 </script>
 
+<svelte:window onpointerdown={cancelPending} onkeydown={cancelPending} />
+
 <Layout kind="between">
   <Note>
     {#if s.editableDonor}Both panes are Studio working copies.{:else}Choose a different Studio
       working copy to enable Copy right.{/if} Empty folders last until you switch working copies or close
     Studio. Copy a file into one to keep it.
   </Note>
+  {#if opening && !preview}
+    <Note live>Opening a temporary image. Wait for the viewer before choosing another image.</Note>
+  {:else if s.bridge?.openImage}
+    <Note>Double-click an image to open a temporary PNG copy in your system viewer.</Note>
+  {/if}
   <Select
     label="Thumbnails"
     options={[
@@ -184,14 +267,13 @@
             <Button
               variant="row"
               size="auto"
+              aria-disabled={picture && (opening || s.busy) ? true : undefined}
               title={fileDetails(path + key, data, !!picture)}
-              onclick={() => {
+              onclick={(event) => {
                 if (folder) go(i, path + key);
-                else if (picture) {
-                  file = path + key;
-                  source = skin;
-                  preview = true;
-                } else if (!i) choose('rename', skin, path, key);
+                else if (picture)
+                  selectImage(event.currentTarget, i, skin, path, key, event.detail);
+                else if (!i) choose('rename', skin, path, key);
               }}
             >
               {#if picture}<MediaCover
@@ -312,7 +394,26 @@
     </Button>
   </Layout>
 </Modal>
-<Modal bind:open={preview} title="Image preview" description={file}>
+<Modal
+  bind:open={
+    () => preview,
+    (value) => {
+      preview = value;
+      if (!value) cancelPreview();
+    }
+  }
+  title="Image preview"
+  description={file}
+  returnFocus={() => imageTrigger}
+>
+  {#snippet actions()}
+    {#if s.bridge?.openImage}
+      <Button variant="outline" size="sm" onclick={openImage} disabled={opening || s.busy}>
+        {opening ? 'Opening…' : 'Open in system viewer'}
+      </Button>
+    {/if}
+  {/snippet}
+  {#if viewerIssue}<Note live>{viewerIssue}</Note>{/if}
   {#if preview && source?.files[file]}<MediaCover
       src={imageUrl(file, source.files[file]!)}
       heading={file}

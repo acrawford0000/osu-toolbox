@@ -85,6 +85,9 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         return;
     }
     MAIN_CLOSED.store(true, Ordering::Release);
+    if let Some(state) = window.try_state::<super::Managed>() {
+        state.image_previews.close();
+    }
     for (label, preview) in window.app_handle().webview_windows() {
         if label.starts_with("preview-") {
             let _ = preview.destroy();

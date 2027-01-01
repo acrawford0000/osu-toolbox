@@ -107,6 +107,7 @@ fn main() -> tauri::Result<()> {
                 score_bridge::managed::skins::studio_catalog,
                 score_bridge::managed::skins::studio_members,
                 score_bridge::managed::skins::studio_assets,
+                score_bridge::managed::skins::studio_open_image,
                 score_bridge::managed::skins::studio_export,
                 score_bridge::managed::skins::studio_drop,
                 score_bridge::managed::score_storage,

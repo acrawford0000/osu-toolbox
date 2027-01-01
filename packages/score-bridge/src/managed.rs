@@ -55,6 +55,7 @@ const LOCAL_ONLY: &str = "Choose a local file or folder.";
 /// Per-application profile and limits on concurrent native dialogs and media reads.
 #[derive(Default)]
 pub struct Managed {
+    image_previews: skins::Previews,
     obs: obs::Source,
     copies: copies::Guard,
     recordings: recordings::Scans,

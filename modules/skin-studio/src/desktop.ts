@@ -10,6 +10,8 @@ export type StudioBridge = {
   catalog(ids: string[]): Promise<SkinCatalogEntry[]>;
   members(id: string, names: string[]): Promise<Files>;
   sample?: () => Promise<string | undefined>;
+  /** Little-endian dimensions followed by RGBA8. Never send paths or original file bytes. */
+  openImage?: (raster: Uint8Array) => Promise<void>;
   assets(): Promise<Files | null>;
   export(name: string, files: Files): Promise<boolean>;
   drop(token: number): Promise<Files>;

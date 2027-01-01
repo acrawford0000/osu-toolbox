@@ -12,6 +12,7 @@ layer = "ipc"
 [dependencies]
 toolbox-storage = { path = "../../crates/toolbox-storage" }
 opener = "0.9"
+png = "0.18.1"
 base64 = "0.22"
 encoding_rs = "0.8.44"
 same-file = "1.0"

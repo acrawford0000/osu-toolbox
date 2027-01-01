@@ -294,6 +294,7 @@ export const studio: StudioBridge | undefined = isTauri()
       members: (id, names) => invoke('studio_members', { id, names }),
       sample: async () => (await invoke<string | null>('studio_sample_color')) ?? undefined,
       assets: () => invoke('studio_assets'),
+      openImage: (raster) => invoke('studio_open_image', raster),
       export: (name, files) => invoke('studio_export', { name, files }),
       drop: (token) => invoke('studio_drop', { token }),
     }

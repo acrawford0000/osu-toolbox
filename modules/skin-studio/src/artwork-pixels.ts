@@ -178,6 +178,17 @@ export async function pixels(name: string, content: string, size: Size): Promise
   }
 }
 
+/** Match the native Studio preview contract. Only decoded pixels leave the webview. */
+export async function viewerImage(name: string, content: string) {
+  const frame = await pixels(name, content, artworkSize(name, content));
+  const bytes = new Uint8Array(8 + frame.pixels.length);
+  const header = new DataView(bytes.buffer);
+  header.setUint32(0, frame.width, true);
+  header.setUint32(4, frame.height, true);
+  bytes.set(frame.pixels, 8);
+  return bytes;
+}
+
 export function premultipliedBlend(a: Uint8ClampedArray, b: Uint8ClampedArray, fraction: number) {
   if (a.length !== b.length || a.length % 4 || !Number.isFinite(fraction))
     throw Error('The animation frames have incompatible pixel data.');
