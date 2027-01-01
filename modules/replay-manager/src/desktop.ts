@@ -10,6 +10,8 @@ export interface Recording {
   key: string;
   attempt: PlayedValues & {
     title: string;
+    titleReading?: string;
+    titleRomanized?: string;
     artist: string;
     difficulty: string;
     player: string;

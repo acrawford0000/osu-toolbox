@@ -9,6 +9,8 @@
 
 The browser preview supplies fictional music and collections. Desktop uses your local profile. The sample in Score Explorer also has its own generated tracks. A closed score database alone grants no access to its original game folder. The Chart inside Toolbox uses the same player as every other app in the window.
 
+**Global Settings → [Japanese song titles](toolbox.md#japanese-song-titles)** changes the labels of the playing song and browser results together. Hover over a converted title for its original spelling. Searching either form works in every display mode and keeps the same audio identifiers and queue order.
+
 ## When the library changes
 
 Stay on Toolbox Home after opening the app. Approved installations are checked in the background. A stable installation with only a Songs folder can supply music without any scores. If Toolbox asks you to choose an older score history, the delayed library check uses temporary storage and leaves that choice to you.
@@ -29,7 +31,9 @@ export async function playFromMap(song: Song) {
 }
 ```
 
-Use the exact difficulty MD5 as the opaque song ID. Do not pass a file path or guess a match from artist, title, beatmap set or online ID. A score ID is only a fallback for older imports that have no indexed song. Keep the controller alive when an app hides. The shared player owns playback state, load cancellation and object URL cleanup. A newer request wins. Automatic advancement tries up to three unavailable rows before stopping with a message. Only the volume preference persists across launches.
+Use the exact difficulty MD5 as the opaque song ID. Do not pass a file path or guess a match from artist, title, beatmap set or online ID. A score ID is only a fallback for older imports that have no indexed song. Keep the controller alive when an app hides. The shared player owns playback state, load cancellation and object URL cleanup. A newer request wins. Automatic advancement tries up to three unavailable rows before stopping with a message. Volume and the shared title preference persist across launches. The queue stays in memory.
+
+Pass the source `title`, optional `titleRomanized` and optional `titleReading` through to the player. Use `songTitle(song)` from `@osu-toolbox/ui` at display time so changing the shared preference can relabel an existing track.
 
 ## Shared data and memory
 

@@ -1,5 +1,6 @@
 import {
   importedPlayerKey,
+  applyTitleReadings,
   playerChoices,
   type Library,
   type PatternEntry,
@@ -16,6 +17,7 @@ self.onmessage = ({
     if (data.snapshot) {
       const decoded = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data.snapshot));
       history = decoded.library ?? decoded;
+      applyTitleReadings(history);
     }
     if (data.tags) tags = data.tags;
     const players = playerChoices(history.scores, history.playerAccounts);

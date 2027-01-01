@@ -15,6 +15,12 @@ This is the target behavior for the [Tauri search backlog](../TODO.md#tauri-sear
 
 Keep one interpretation for each comparison. A control and a token for the same field should edit the same logical constraint. Preserve strict versus inclusive operators. Do not translate `stars>5` into `stars>=5`. Count a paired range as one active filter. Query changes restart paging. Returning from a detail view restores filters, page, selection and focus when the underlying records still exist.
 
+## Japanese song titles
+
+Try `千本桜` or `senbonzakura`. The [display preference](toolbox.md#japanese-song-titles) has no effect on search. Music, managed Score Explorer, Beatmap Explorer, Beatmap Sync and replay searches accept the original title, a supplied Latin title and available offline estimates. Words can span fields. For `夜の歌`, try `yoru no uta`, `yorunouta` or `夜 uta`. Estimates omit spaces in the search index so dictionary word breaks do not prevent a match. Existing field comparisons, collection filters and sort keys still apply before paging.
+
+Readings use saved title metadata. Unresolved replay filenames, missing titles, uncommon characters, long titles and old portable snapshots may have no estimate. The score worker receives at most 65,536 distinct aliases and 4 MiB of title and alias text. If adding them would exceed the 64 MiB history limit, the original snapshot takes priority. No names are sent to a lookup service.
+
 ## Search played difficulty in Toolbox
 
 In Beatmap Explorer, Score Explorer, Replay Manager and Replay Viewer, **Filters** expands across the page below the search row. Use **/** to focus search. A picker inside a dialog takes priority. Results stay on the page. Edit a value or type a comparison in the search box. Escape in the panel collapses it and returns focus to its button. Closing the panel keeps the query. **Reset filters** clears it.

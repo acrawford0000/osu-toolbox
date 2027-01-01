@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { songTitle } from '@osu-toolbox/ui';
   import {
     BeatmapStats,
     Button,
@@ -93,13 +94,13 @@
   <MediaRow
     spacedMetrics="aligned"
     compact
-    heading={current.title}
+    heading={songTitle(current)}
     tag={current.difficulty}
     byline={current.artist + ' · Mapped by ' + current.mapper}
     status={inspecting ? '' : map.audioError}
     src={cover}
     open={map.current
-      ? { label: 'Inspect ' + current.title + ' · ' + current.difficulty, onclick: inspect }
+      ? { label: 'Inspect ' + songTitle(current) + ' · ' + current.difficulty, onclick: inspect }
       : undefined}
   >
     {#snippet metrics()}
@@ -124,7 +125,7 @@
       <MediaCover
         size="banner"
         src={cover}
-        heading={current.title}
+        heading={songTitle(current)}
         byline={current.artist + ' · Mapped by ' + current.mapper}
         detail={current.difficulty}
         tag={map.mode(map.selected)}
@@ -132,7 +133,7 @@
       {#if inspecting}
         <CopyAction
           hash={current.revision}
-          label={current.title + ' [' + current.difficulty + ']'}
+          label={songTitle(current) + ' [' + current.difficulty + ']'}
         />
         <BeatmapStats revision={current.revision} load={map.details} />
       {/if}

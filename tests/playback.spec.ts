@@ -214,6 +214,31 @@ async function boundedLibrary(page: Page) {
             case 'music_songs': {
               const { offset, limit, search } = args.query;
               if (limit > 100) throw Error('Oversized page');
+              if (search === '夜') {
+                document.documentElement.dataset.titleQueries = String(
+                  Number(document.documentElement.dataset.titleQueries ?? 0) + 1,
+                );
+                return {
+                  total: 2,
+                  revision: 'catalog-' + revision,
+                  tracks: [
+                    {
+                      id: '0',
+                      artist: 'Mori',
+                      title: '夜の歌',
+                      titleReading: 'yoru no uta',
+                      titleRomanized: 'Night song',
+                    },
+                    {
+                      id: '2',
+                      artist: 'Mori',
+                      title: '夜に駆ける',
+                      titleReading: 'yoru ni kake ru',
+                      titleRomanized: '夜に駆ける',
+                    },
+                  ],
+                };
+              }
               if (search === 'slow') await wait('finish-query');
               const total = 1000000;
               return {
@@ -240,6 +265,37 @@ async function boundedLibrary(page: Page) {
   });
   await page.goto(toolbox);
 }
+
+test('Japanese titles switch across windows without refreshing a queue or restarting audio', async ({
+  page,
+  context,
+}) => {
+  await boundedLibrary(page);
+  const settings = await context.newPage();
+  await settings.goto(toolbox + '#api');
+  const preference = settings.getByRole('combobox', { name: 'Japanese song titles' });
+  await expect(preference).toHaveValue('original');
+  await button(page, 'Browse music').click();
+  const search = page.getByRole('searchbox', { name: 'Search songs' });
+  await search.fill('夜');
+  await expect(button(page, 'Play 夜の歌 by Mori')).toBeVisible();
+  await preference.selectOption('supplied');
+  await expect(button(page, 'Play yoru ni kake ru by Mori')).toBeVisible();
+  await button(page, 'Play Night song by Mori').click();
+  await expect(button(page, 'Pause audio')).toBeVisible();
+  await expect(player(page)).toContainText('Night song');
+  await preference.press('ArrowDown');
+  await expect(preference).toBeFocused();
+  await expect(player(page)).toContainText('yoru no uta');
+  await button(page, 'Pause audio').click();
+  await expect(player(page).getByTitle('夜の歌')).toBeVisible();
+  await settings.reload();
+  await expect(preference).toHaveValue('estimated');
+  await preference.selectOption('original');
+  await expect(player(page)).toContainText('夜の歌');
+  await expect(button(page, 'Play audio')).toBeEnabled();
+  await expect(page.locator('html')).toHaveAttribute('data-title-queries', '1');
+});
 
 test('peer publications only interrupt a pending song when its queue changes', async ({ page }) => {
   await page.clock.install();

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { songTitle } from '@osu-toolbox/ui';
   import {
     Button,
     ComparisonPanel,
@@ -61,7 +62,7 @@
           detail: score.maxCombo ? '/ ' + score.maxCombo : undefined,
         },
       ],
-      actionPrefix: 'Inspect ' + score.title + ' · ' + score.difficulty + ' for',
+      actionPrefix: 'Inspect ' + songTitle(score) + ' · ' + score.difficulty + ' for',
       onclick: () => view.showDetails(score),
     };
   }
@@ -73,8 +74,8 @@
     {#if score}
       <ComparisonRow
         list={view.compareList}
-        label={score.title + ' · ' + score.difficulty}
-        heading={score.title}
+        label={songTitle(score) + ' · ' + score.difficulty}
+        heading={songTitle(score)}
         byline={score.artist + ' · ' + score.difficulty}
         src={view.artwork[score.id] ?? (row.b && view.artwork[row.b.id])}
         tag={scoreMods(score)}

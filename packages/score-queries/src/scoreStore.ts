@@ -40,7 +40,16 @@ import {
   type RetryReport,
 } from './retry.ts';
 
-export type LibraryInfo = Omit<Library, 'scores'>;
+export type LibraryInfo = Omit<Library, 'scores' | 'titleReadings'>;
+
+/** Expand the bounded native alias table once when a worker decodes its own snapshot. */
+export function applyTitleReadings({ scores, titleReadings }: Library) {
+  if (!titleReadings) return;
+  for (const score of scores) {
+    const reading = titleReadings[score.title];
+    if (typeof reading === 'string') score.titleReading = reading;
+  }
+}
 export type ScanResult = {
   library: Library;
   completed: number;
@@ -176,7 +185,8 @@ export class ScoreStore {
       throw new Error(
         'Could not read the score history. Reopen Score Explorer or rescan your sources.',
       );
-    const { scores, ...library } = outcome.library;
+    applyTitleReadings(outcome.library);
+    const { scores, titleReadings: _readings, ...library } = outcome.library;
     const linked = links && relinkHistory(this.scores, scores, links);
     const summary = this.replace(scores, library.playerAccounts, nameLinks);
     return {
@@ -267,11 +277,13 @@ export class ScoreStore {
         ...s,
         ...(sameEngine ? patch : {}),
         title: map.title,
+        titleReading: map.titleReading ?? (map.title === s.title ? s.titleReading : undefined),
         artist: map.artist,
         difficulty: map.difficulty,
         mapper: map.mapper,
         mapStats: map.mapStats ?? patch.mapStats ?? s.mapStats,
-        titleRomanized: map.titleRomanized ?? s.titleRomanized,
+        titleRomanized:
+          map.titleRomanized ?? (map.title === s.title ? s.titleRomanized : undefined),
         artistRomanized: map.artistRomanized ?? s.artistRomanized,
         hasArtwork: map.hasArtwork,
         sources: s.sources,

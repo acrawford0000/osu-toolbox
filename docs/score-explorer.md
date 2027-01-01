@@ -51,6 +51,8 @@ The [worker query](../packages/score-queries/src/scoreStore.ts) uses the existin
 
 ## Search by difficulty
 
+Managed histories also support [Japanese title search](search.md#japanese-song-titles). Switching between original and romaji in Global Settings updates the open list, details and score map. It preserves IDs, search terms and the stored spelling used for copies and CSV.
+
 Choose **Filters** to expand the controls across the page below the search bar. Results update while you edit. **Done** or Escape in the panel closes it and keeps the filters. **Reset filters** clears them.
 
 Choose a result preset under **Discover**. In the panel, switch between **Includes mod** and **Strict match** without losing the selected [mod boxes](search.md#mod-filters). The stars, PP and accuracy limits each have their own paired inputs. Remove an active filter with its chip, including limits restored from older saved searches.

@@ -133,6 +133,8 @@ export interface BeatmapQuery {
 }
 
 export interface Beatmap {
+  titleReading?: string;
+  titleRomanized?: string;
   mode: number | null;
   revision: string;
   title: string;

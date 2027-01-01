@@ -1,6 +1,6 @@
 import { copyPin } from '@osu-toolbox/ui';
 import type { AtlasData, AtlasCamera, CollectionInfo } from '@osu-toolbox/ui';
-import { playback } from '@osu-toolbox/ui';
+import { playback, songTitle } from '@osu-toolbox/ui';
 import { parsePlayedSearch } from '@osu-toolbox/score-queries';
 import type { Explorer, MapInfo, Source, SetPage } from './desktop';
 import { Snapshot, defaults, modes, type Filters } from './snapshot';
@@ -272,14 +272,14 @@ export class Catalog {
       if (request === this.reading) this.fail(e);
     }
   }
-  async labels(indices: number[]) {
+  async labels(indices: number[], preference: Parameters<typeof songTitle>[1]) {
     const s = this.snapshot;
     if (!s) return [];
     const rows = await this.api.rows(
       s.token,
       indices.map((i) => s.id(i)),
     );
-    return rows.map((r) => r.title + ' · ' + r.difficulty);
+    return rows.map((r) => songTitle(r, preference) + ' · ' + r.difficulty);
   }
   async select(i: number) {
     const s = this.snapshot;
@@ -366,7 +366,13 @@ export class Catalog {
     try {
       if (playback.track?.id === item.revision) await playback.toggle();
       else if (
-        !(await playback.playSong({ id: item.revision, title: item.title, artist: item.artist })) &&
+        !(await playback.playSong({
+          id: item.revision,
+          title: item.title,
+          artist: item.artist,
+          titleReading: item.titleReading,
+          titleRomanized: item.titleRomanized,
+        })) &&
         this.current === item
       )
         this.audioError =

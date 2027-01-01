@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { songTitle } from '@osu-toolbox/ui';
   import { tick, onMount, getContext } from 'svelte';
   import {
     Button,
@@ -97,7 +98,7 @@
     <Button
       variant="secondary"
       size="sm"
-      aria-label={'View replay for ' + s.title}
+      aria-label={'View replay for ' + songTitle(s)}
       disabled={view.busy}
       onclick={() => {
         view.cardId = s.id;
@@ -110,7 +111,7 @@
     <Button
       variant="secondary"
       size="sm"
-      aria-label={'Export replay for ' + s.title}
+      aria-label={'Export replay for ' + songTitle(s)}
       disabled={view.busy}
       onclick={() => view.replay(s.id)}
     >
@@ -212,19 +213,19 @@
                 size="auto"
                 id={'play-' + s.id}
                 aria-haspopup="dialog"
-                aria-label={'Inspect ' + s.title + ' · ' + s.difficulty}
+                aria-label={'Inspect ' + songTitle(s) + ' · ' + s.difficulty}
                 onclick={() => view.inspect(s)}
               >
                 <Icon name="ChevronRight" size={14} />
                 <MediaCover
                   src={view.artwork[s.id]}
                   size="thumb"
-                  heading={s.title}
+                  heading={songTitle(s)}
                   byline={s.artist}
                 />
                 <Layout kind="tight">
                   <Text truncate title={s.title} tone={active ? 'accent' : 'normal'}>
-                    <strong>{s.title}</strong>
+                    <strong>{songTitle(s)}</strong>
                   </Text>
                   <Text truncate title={s.artist + ' · ' + s.difficulty} tone="muted" size="tiny">
                     {s.artist} · {s.difficulty}
@@ -276,7 +277,7 @@
       <MediaCard
         id={'play-' + s.id}
         label={'Inspect ' +
-          s.title +
+          songTitle(s) +
           ' · ' +
           s.difficulty +
           ' · ' +
@@ -288,7 +289,7 @@
       >
         <MediaCover
           src={view.artwork[s.id]}
-          heading={s.title}
+          heading={songTitle(s)}
           byline={s.artist}
           detail={s.difficulty}
           rating={s.stars?.toFixed(2) ?? '—'}

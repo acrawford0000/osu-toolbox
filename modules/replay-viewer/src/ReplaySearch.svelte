@@ -2,6 +2,7 @@
   import { onMount, tick, untrack, type Snippet } from 'svelte';
   import {
     BeatmapStats,
+    songTitle,
     type BeatmapDetails,
     Button,
     ComparisonFields,
@@ -399,7 +400,7 @@
 {:else}
   {#if detail}
     <Layout kind="between">
-      <strong>{detail.map.title} [{detail.map.difficulty}] · Recordings</strong>
+      <strong>{songTitle(detail.map)} [{detail.map.difficulty}] · Recordings</strong>
       <Button variant="outline" onclick={() => (root.detail = undefined)}>
         <Icon name="ArrowLeft" />Back to beatmaps
       </Button>
@@ -699,7 +700,7 @@
                 {@const play = 'id' in row ? row : undefined}
                 {@const hash = 'revision' in row ? row.revision : row.hash}
                 {@const title =
-                  [row.artist, row.title].filter(Boolean).join(' – ') ||
+                  [row.artist, songTitle(row)].filter(Boolean).join(' – ') ||
                   play?.filename ||
                   (map ? 'Untitled' : 'Local replay')}
                 {@const label = title + ' [' + row.difficulty + ']'}

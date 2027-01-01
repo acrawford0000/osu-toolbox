@@ -19,6 +19,6 @@ export type ScoreMapData = {
   }[];
   coast?: string;
   districts: { path: string; tone: number; region: number }[];
-  landmarks: { index: number; label: string }[];
+  landmarks: { index: number; label: string; titleReading?: string; titleRomanized?: string }[];
   tags: string[];
 };

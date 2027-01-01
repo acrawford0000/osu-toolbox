@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { songTitle } from '@osu-toolbox/ui';
   import { onMount, tick, getContext } from 'svelte';
   import {
     BeatmapStats,
@@ -185,7 +186,7 @@
 
 <MediaCover
   src={view.artwork[s.id] ?? extraArtwork ?? (view.sample ? illustration(s) : undefined)}
-  heading={s.title}
+  heading={songTitle(s)}
   byline={s.artist}
   detail={s.difficulty + ' · mapped by ' + (s.mapper || 'unknown')}
   rating={s.stars?.toFixed(2) ?? '—'}
@@ -197,7 +198,7 @@
     <Layout kind="row">
       {#if !view.sample}<CopyAction
           hash={s.mapHash ?? ''}
-          label={s.title + ' [' + s.difficulty + ']'}
+          label={songTitle(s) + ' [' + s.difficulty + ']'}
         />{/if}
       {#if view.desktop || view.sample}
         <Button size="sm" onclick={playSong} disabled={pending}>

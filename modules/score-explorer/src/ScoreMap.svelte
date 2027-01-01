@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { songTitle, songTitles } from '@osu-toolbox/ui';
   import {
     AtlasWorkspace,
     Button,
@@ -45,7 +46,20 @@
   let map = $derived(view.map);
   let filters = $derived(map.filters);
   let tags = $derived(view.patterns);
-  let data = $derived(map.data);
+  let data = $derived.by(() => {
+    const original = map.data;
+    if (!original || songTitles.mode === 'original') return original;
+    const landmarks = original.landmarks.map((point) => {
+      if (!point.titleReading && !point.titleRomanized) return point;
+      const label = songTitle({
+        title: point.label,
+        titleReading: point.titleReading,
+        titleRomanized: point.titleRomanized,
+      });
+      return label === point.label ? point : { index: point.index, label };
+    });
+    return { ...original, landmarks };
+  });
   let score = $derived(map.score);
   let count = $derived(map.matches.length);
   let options = $derived.by(() => {
@@ -197,7 +211,7 @@
         {/if}
         {#if score}
           <Note>
-            <strong>{score.title} · {score.difficulty}</strong><br />
+            <strong>{songTitle(score)} · {score.difficulty}</strong><br />
             {#if map.pattern && (filters.estimated || map.pattern.source === 'community')}
               {map.pattern.source === 'community' ? 'Community tags' : 'Estimated tags'} · {map.pattern.tags
                 .map(tagLabel)
@@ -328,10 +342,12 @@
         matches={map.matches}
         related={map.attempts}
         selected={map.selected}
-        caption={score ? score.title + (score.pp == null ? '' : ' · ' + pp(score.pp) + ' PP') : ''}
+        caption={score
+          ? songTitle(score) + (score.pp == null ? '' : ' · ' + pp(score.pp) + ' PP')
+          : ''}
         selectionDescription={score && score.id === map.selectedId
           ? [
-              score.title,
+              songTitle(score),
               score.difficulty,
               score.playerGroup?.label ?? score.player,
               score.date,

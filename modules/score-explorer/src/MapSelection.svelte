@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { songTitle } from '@osu-toolbox/ui';
   import {
     Button,
     Icon,
@@ -58,14 +59,14 @@
   {@const stamp = scoreTime(s) ? day(s) + ', ' + scoreTime(s).slice(0, 5) + ' UTC' : 'Date unknown'}
   <MediaRow
     compact
-    heading={s.title}
+    heading={songTitle(s)}
     tag={scoreMods(s)}
     byline={[s.artist, s.difficulty, player, stamp].join(' · ')}
     src={view.artwork[s.id]}
     open={changing
       ? undefined
       : {
-          label: 'Inspect ' + s.title + ' · ' + s.difficulty,
+          label: 'Inspect ' + songTitle(s) + ' · ' + s.difficulty,
           onclick: () => view.showDetails(s),
         }}
   >
@@ -121,12 +122,12 @@
   {#if failure?.id === s.id}<Note live>{failure.message}</Note>{/if}
   <Modal
     title="Attempts"
-    description={s.title + ' · ' + s.difficulty + ' · ' + player}
+    description={songTitle(s) + ' · ' + s.difficulty + ' · ' + player}
     bind:open={() => map.attemptsOpen, (open) => map.showAttempts(open)}
     returnFocus={() => document.getElementById(trigger)}
   >
     <Layout kind="inset">
-      <strong>{s.title} · {s.difficulty} · {player}</strong>
+      <strong>{songTitle(s)} · {s.difficulty} · {player}</strong>
       <LabelValue size="small" tone="muted">
         {s.mapHash
           ? 'All attempts by this player on the same revision and mode, including other mods.'

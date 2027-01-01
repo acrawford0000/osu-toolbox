@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { songTitle } from '@osu-toolbox/ui';
   import { Button, LabelValue, Layout, Table } from '@osu-toolbox/ui';
   import { modDescription, scoreMods, scoreTime } from '@osu-toolbox/score-queries';
   import { attemptsPerPage, type ScoreMapState } from './atlasState.svelte';
@@ -43,13 +44,13 @@
                 aria-pressed={selected}
                 aria-label={attempts
                   ? (hidden ? 'Clear filters and select attempt ' : 'Select attempt ') + stamp
-                  : 'Select ' + s.title + ' · ' + s.difficulty + ' · ' + stamp}
+                  : 'Select ' + songTitle(s) + ' · ' + s.difficulty + ' · ' + stamp}
                 onclick={() => (attempts ? map.chooseAttempt(index) : map.select(index, true))}
               >
                 {#if attempts}
                   {hidden ? 'Clear filters and select' : selected ? 'Selected' : 'Select'}
                 {:else}
-                  <LabelValue truncate title={s.title}>{s.title}</LabelValue>
+                  <LabelValue truncate title={s.title}>{songTitle(s)}</LabelValue>
                 {/if}
               </Button>
             </Layout>

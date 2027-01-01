@@ -20,6 +20,7 @@
   import Modal from './Modal.svelte';
   import MusicBrowser from './MusicBrowser.svelte';
   import { playback } from './playback.svelte';
+  import { songTitle } from '../song-titles.svelte';
 
   let {
     onplace,
@@ -97,7 +98,7 @@
   <span class="shrink-0 text-primary"><Icon name="Music" /></span>
   <span id={id + '-track'} class="grid min-w-0 flex-1 gap-0.5">
     <strong class="truncate font-semibold" title={playback.track?.title}>
-      {playback.track?.title || 'Your soundtrack'}
+      {(playback.track && songTitle(playback.track)) || 'Your soundtrack'}
     </strong>
     <span
       class={[
