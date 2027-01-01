@@ -73,6 +73,57 @@ assert_eq!(BeamRenderer::extent(960, 455), Some([1920, 935]));
 On rejection retry with the ordinary single-view path. The host owns
 presentation, backgrounds, HUD and GPU loss recovery.
 
+## Rendering experiments retired in December 2026
+
+Keep the current Beam path as the baseline. The following results came from
+older Windows builds. Compare both the linked main view and the grid on the
+same hardware before reviving any of these approaches.
+
+### One worker for four browser canvases
+
+The Mayday lab (commit `d485fd1`) moved the four playfields to one WebGPU
+worker, submitted them together and handed complete sets to the browser.
+On an RTX 3070 at 144 Hz, the grid completed 9% more sets per second at
+960 × 540 across four markers than the four-worker baseline. Both delivered
+about 143 canvas updates per second. At the dense 239.950 s marker the
+grid dropped from 187.5 to 184.1 sets per second and the median trial p99
+canvas gap grew from 7.95 to 13.75 ms. At 960 × 455 it grew from 7.9 to
+13.9 ms. A refresh took 6.94 ms.
+
+Keeping a spare completed set reduced gaps over 10 ms at 540p from
+57/2449 to 25/2478 versus the single worker without that buffer. But the
+worst gap grew from 15.2 to 21.3 ms and median dispatch to fourth draw
+rose from 8.4 to 10.8 ms in the trace. Two outstanding submissions also
+cut linked main throughput by 41% in one early dense trial.
+
+Keep one submission in flight unless a new scheduling approach improves
+both views. Recheck 212.000, 226.959, 230.662 and 239.950 seconds at both
+sizes. Alternate runs on an idle machine, verify pixel parity and record
+p99 and worst draw gaps alongside throughput and end-to-end latency.
+Canvas timestamps alone cannot establish what reached the display.
+
+### Slint presentation tracing
+
+The probe in `ebf6dec` timestamped publication, surface acquisition, host
+submission, callbacks and presentation separately for each window. In three
+paired runs per configuration, the median trial p99 gap between successive
+pairs of completed callbacks changed from 8.83 to 9.35 ms on uncapped
+Vulkan with tracing enabled. With synchronization it changed from 10.60 to
+10.39 ms on Vulkan and 7.57 to 7.32 ms on DX12. The direction varied with
+the backend and mode. Use short traces to locate waits, then compare
+uninstrumented runs. CPU call timings do not isolate GPU execution or scanout.
+
+### Slider shader variants
+
+The local experiment based on `ce10d63` grouped two, four or eight
+independent segment projections before reducing the minimum distance.
+In two passes through the variants in opposite orders, Mayday p99 total
+GPU time fell from 1.62 ms to 1.16–1.18 ms with eight projections. The
+Serious control stayed near 0.335 ms. [The current shader](src/gpu.wgsl)
+already groups eight. Keep that improvement. Repeating the same sweep
+or adding a local renderer dependency override would tell us little
+without a new workload, GPU or change to the algorithm.
+
 ## Where to change replay visuals
 
 - `modes/drum/timeline.rs` indexes taiko heads, overlapping rolls, tempo and measure boundaries when a chart loads. `modes/drum.rs` samples that index at the requested time. Keep tempo data even when overriding scroll velocity. The WASM adapter supplies the current recording's combo through `set_viewer_drum_combo` before each frame. A single animation flag cannot describe notes on both sides of a tempo change. Native playback samples the live hit history or the Auto circle index.
