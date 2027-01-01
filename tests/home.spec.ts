@@ -415,6 +415,33 @@ test('Home · card layouts recover keyboard focus without clearing other choices
   }
 });
 
+test('Home · card search opens the first result and restores keyboard navigation on return', async ({
+  page,
+}) => {
+  await page.goto(url);
+  const search = page.getByRole('searchbox', { name: 'Find an app or task' });
+  const results = page.locator('a[data-home-app]');
+  for (const mode of ['cards', 'groups', 'shortcuts']) {
+    await layout(page, mode);
+    await search.fill('osu!track');
+    await search.press('ArrowDown');
+    await expect(results.first()).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(search).toBeFocused();
+    await search.press('Enter');
+    await expect(page).toHaveURL(/#chart$/);
+    await expect(link(page, 'Back to Toolbox')).toBeVisible();
+    await page.goBack();
+    await expect(link(page, 'Open Player Progress')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await link(page, 'Back to Toolbox').click();
+    await expect(link(page, 'Open Player Progress')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(search).toBeFocused();
+    await expectCatalog(page);
+  }
+});
+
 test('Home · tasks match across layouts and survive a trip through an app', async ({ page }) => {
   await page.goto(url);
   const search = page.getByRole('searchbox', { name: 'Find an app or task' });

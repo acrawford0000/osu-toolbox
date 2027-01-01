@@ -185,6 +185,7 @@
   }
 
   async function swap() {
+    const previous = hash;
     positions[hash] = window.scrollY;
     const entry = window.navigation?.currentEntry;
     const visit = entry && visits.get(entry);
@@ -195,7 +196,12 @@
     if (hash !== '#score-explorer') nearby = undefined;
     if (hash === '#skin-studio') studioModule ??= loadStudio();
     await tick();
-    document.getElementById('main')?.focus({ preventScroll: true });
+    const main = document.getElementById('main');
+    const card =
+      hash === '#tools' && home.layout !== 'carousel'
+        ? main?.querySelector<HTMLAnchorElement>(`a[data-home-app][href="${previous}"]`)
+        : null;
+    (card ?? main)?.focus({ preventScroll: true });
     window.scrollTo(0, visit?.top ?? (nearby ? 0 : (positions[hash] ?? 0)));
   }
 </script>

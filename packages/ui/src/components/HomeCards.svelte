@@ -59,12 +59,16 @@
       .sort((a, b) => a.title.localeCompare(b.title)),
   );
 
-  function clearSearch() {
-    onclear();
+  function focusSearch() {
     document
       .getElementById(launcherId)
       ?.querySelector<HTMLInputElement>('input[type="search"]')
       ?.focus();
+  }
+
+  function clearSearch() {
+    onclear();
+    focusSearch();
   }
 
   function keydown(event: KeyboardEvent) {
@@ -90,7 +94,18 @@
       clearSearch();
       return;
     }
-    if (target instanceof HTMLInputElement) return;
+    if (target instanceof HTMLInputElement) {
+      if (target.type !== 'search') return;
+      const first = launcher.querySelector<HTMLAnchorElement>('a[data-home-app]');
+      if (first && event.key === 'ArrowDown') {
+        event.preventDefault();
+        first.focus();
+      } else if (first && filtering && event.key === 'Enter' && !event.repeat) {
+        event.preventDefault();
+        first.click();
+      }
+      return;
+    }
 
     if (layout === 'shortcuts' && /^[1-4]$/.test(event.key)) {
       const shortcut = launcher.querySelector<HTMLAnchorElement>(
@@ -123,7 +138,8 @@
         nearest = link;
       }
     }
-    nearest?.focus();
+    if (!nearest && event.key === 'ArrowUp') focusSearch();
+    else nearest?.focus();
   }
 </script>
 
