@@ -211,7 +211,13 @@ test('corrected SRT exports only the selected timing shift and leaves the editor
   const dialog = page.getByRole('dialog', { name: 'Export SRT' });
   await dialog.getByLabel('Last cue').selectOption('1');
   const shift = dialog.getByLabel('Shift (ms)');
+  await dialog.getByLabel('First cue').selectOption('2');
+  await expect(dialog.getByRole('status')).toContainText('Choose a first cue');
+  await expect(shift).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(dialog.getByRole('button', { name: 'Download SRT' })).toBeDisabled();
+  await dialog.getByLabel('First cue').selectOption('1');
   await shift.fill('901');
+  await expect(shift).toHaveAttribute('aria-invalid', 'true');
   await expect(dialog.getByText(/overlap cue 2/)).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Download SRT' })).toBeDisabled();
   await shift.fill('200');

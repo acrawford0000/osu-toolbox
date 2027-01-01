@@ -29,6 +29,7 @@
     readProject,
     sourceLimit,
     subtitleCopy,
+    SubtitleSelectionError,
     type Project,
     type Cue,
   } from './timing';
@@ -88,6 +89,7 @@
     try {
       return { copy: subtitleCopy(cues, Number(firstCue), Number(lastCue), shift) };
     } catch (error) {
+      if (error instanceof SubtitleSelectionError) return { problem: error.message };
       return { error: (error as Error).message };
     }
   });
@@ -603,9 +605,13 @@
               error={subtitles?.error}
             />
           </Layout>
-          {#if subtitles?.copy}
-            <Note live>Selected range {subtitles.copy.before} → {subtitles.copy.after}</Note>
-          {/if}
+          <Note live>
+            {#if subtitles?.copy}
+              Selected range {subtitles.copy.before} → {subtitles.copy.after}
+            {:else if subtitles?.problem}
+              {subtitles.problem}
+            {/if}
+          </Note>
           {#if exporting && status}<Note live>{status}</Note>{/if}
           <Layout kind="row">
             <Button variant="outline" disabled={!!saving} onclick={() => (exporting = false)}>

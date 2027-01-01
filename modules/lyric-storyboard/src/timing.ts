@@ -149,13 +149,16 @@ function subtitleTime(ms: number) {
   return `${two(ms / 3600000)}:${two((ms / 60000) % 60)}:${two((ms / 1000) % 60)},${String(ms % 1000).padStart(3, '0')}`;
 }
 
+// These problems require changing the selection or source, not the shift field.
+export class SubtitleSelectionError extends Error {}
+
 // The parser has already applied the LRC tag, tail duration and project offset.
 // Shift only the selected range in the copy, preserving order and cue lengths.
 export function subtitleCopy(cues: Cue[], first: number, last: number, shift: string) {
   const start = cues[first - 1];
   const end = cues[last - 1];
   if (!start || !end || first > last)
-    throw Error('Choose a first cue before or equal to the last cue.');
+    throw new SubtitleSelectionError('Choose a first cue before or equal to the last cue.');
   const min = Math.max(-600000, (cues[first - 2]?.end ?? 0) - start.start);
   const max = Math.min(600000, (cues[last]?.start ?? 14400000) - end.end);
   const delta = integer(shift, -600000, 600000, 'Shift');
@@ -174,7 +177,7 @@ export function subtitleCopy(cues: Cue[], first: number, last: number, shift: st
   }
   const rows = cues.map(({ start, end, text }, index) => {
     if (text.includes('-->') || /[\x7f-\x9f]/.test(text))
-      throw Error(
+      throw new SubtitleSelectionError(
         `Cue ${index + 1} contains an arrow (-->) or control character. Remove it before exporting SRT.`,
       );
     const offset = index >= first - 1 && index < last ? delta : 0;
@@ -187,7 +190,9 @@ export function subtitleCopy(cues: Cue[], first: number, last: number, shift: st
     )
     .join('');
   if (new TextEncoder().encode(text).length > sourceLimit)
-    throw Error('SRT exceeds 128 KiB. Shorten the text or split the project before exporting.');
+    throw new SubtitleSelectionError(
+      'SRT exceeds 128 KiB. Shorten the text or split the project before exporting.',
+    );
   return {
     text,
     packet: 'SRT\n' + JSON.stringify(rows),
