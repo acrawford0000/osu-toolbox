@@ -30,6 +30,29 @@ function maximumKinds(map: Beatmap, r: Replay) {
   return kinds;
 }
 
+/** Full-chart accuracy denominator, independent of how much was recorded. */
+export function accuracyMaximum(map: Beatmap, r: Replay) {
+  const lazer = r.version >= 30_000_000;
+  if (r.mode === 0 && !lazer) return 300 * map.objects.length;
+  if (r.mode === 1) return map.objects.reduce((n, o) => n + (o.kind === 'circle' ? 300 : 0), 0);
+  if (r.mode === 3) {
+    const releases = lazer || !!(r.mods & (1 << 29));
+    const notes = map.objects.reduce(
+      (n, o) => n + (releases && o.kind === 'hold' && o.end > o.time ? 2 : 1),
+      0,
+    );
+    return (lazer ? 305 : 300) * notes;
+  }
+  const kinds = maximumKinds(map, r);
+  if (!kinds) return;
+  if (r.mode === 2) return 300 * kinds.length;
+  // A Classic slider ends with both the whole grade and a small tick.
+  return kinds.reduce(
+    (n, kind) => n + (kind === 1 ? 30 : kind === 2 ? 150 : kind === 14 ? 310 : 300),
+    0,
+  );
+}
+
 export function scoreInput(map: Beatmap, r: Replay) {
   const lazer = r.version >= 30_000_000;
   if (r.auto || !fixedGeometry(r) || (r.mods & (1 << 29) && (r.mode !== 3 || lazer))) return;

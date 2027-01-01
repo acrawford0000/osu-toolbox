@@ -2,6 +2,7 @@ import { pitchFollowsRate, rateAt, playbackStart } from '../modules/replay-viewe
 import { grade, points, windows } from '../modules/replay-viewer/src/windows.ts';
 import { analysisFor, liveUr } from '../modules/replay-viewer/src/review.ts';
 import {
+  accuracyMaximum,
   livePp,
   resultLabels,
   performanceRequest,
@@ -12,13 +13,13 @@ import { expect, test } from '@playwright/test';
 import { autoReplay } from '../modules/replay-viewer/src/auto.ts';
 import { sample } from '../modules/replay-viewer/src/model.ts';
 import { build } from 'vite';
-import type { HitObject, PaintView, Replay } from '../modules/replay-viewer/src/model.ts';
+import type { Beatmap, HitObject, PaintView, Replay } from '../modules/replay-viewer/src/model.ts';
 import { playfield, chart } from '../modules/replay-viewer/src/playfield.ts';
 import { at } from '../modules/replay-viewer/src/brush.ts';
 import { drumClip, drumPresses, drumSampleNames } from '../modules/replay-viewer/src/drum.ts';
 import { readLazer, readLegacy } from '../modules/replay-viewer/src/skin-layout.ts';
 import { simulatedHealth, healthInput } from '../modules/replay-viewer/src/health.ts';
-import { skinJudgements } from '../modules/replay-viewer/src/skin-hud.ts';
+import { liveRank, skinJudgements } from '../modules/replay-viewer/src/skin-hud.ts';
 import {
   effectiveReplay,
   keys,
@@ -1023,6 +1024,47 @@ test('standard windows, physical buttons and client-specific notelock respect th
   expect(review(two, { ...modern, frames }).heads[1]?.result).toBe(1);
 });
 
+test('live HUD grades distinguish clients, rulesets and exact thresholds', () => {
+  expect(liveRank(0, true, undefined)).toBe('—');
+  for (const mode of [0, 1]) {
+    expect(liveRank(mode, false, 1, [0, 0, 0, 10])).toBe('SS');
+    expect(liveRank(mode, false, mode === 1 ? 0.95 : 28 / 30, [0, 0, 1, 9])).toBe('A');
+    expect(liveRank(mode, false, 0.95, [1, 0, 0, 19])).toBe('A');
+    expect(liveRank(mode, true, 0.95, [1, 0, 0, 19])).toBe('A');
+    expect(liveRank(mode, true, 0.95, [0, 0, 1, 9])).toBe('S');
+    expect(liveRank(mode, false, 0.8, [2, 0, 0, 8])).toBe('C');
+    expect(liveRank(mode, true, 0.8, [2, 0, 0, 8])).toBe('B');
+  }
+  expect(liveRank(0, false, 119 / 120, [0, 1, 0, 99])).toBe('S');
+  expect(liveRank(0, false, 59 / 60, [0, 2, 0, 98])).toBe('A');
+  for (const lazer of [false, true]) {
+    expect([0.98, 0.94, 0.9, 0.85].map((accuracy) => liveRank(2, lazer, accuracy))).toEqual(
+      lazer ? ['S', 'A', 'B', 'C'] : ['A', 'B', 'C', 'D'],
+    );
+    expect(liveRank(3, lazer, 0.95, [1, 0, 0, 0, 0, 19])).toBe(lazer ? 'S' : 'A');
+  }
+  expect(liveRank(3, true, 300 / 305, [0, 0, 0, 1, 0, 0])).toBe('SS');
+  expect(liveRank(3, true, 2945 / 3050, [0, 0, 0, 0, 1, 9])).toBe('S');
+});
+
+test('projected accuracy includes all holds and droplets but excludes bonus sections', () => {
+  for (const version of [20250101, 30_000_019]) {
+    for (const mode of [1, 2, 3]) {
+      const { map, replay } = fixture(mode);
+      replay.version = version;
+      const maximum = accuracyMaximum(map, replay);
+      if (mode === 1) expect(maximum).toBe(600);
+      if (mode === 2) expect(maximum).toBeGreaterThan(3 * 300);
+      if (mode === 3) {
+        expect(maximum).toBe(version === 20250101 ? 3 * 300 : 4 * 305);
+        if (version === 20250101)
+          expect(accuracyMaximum(map, { ...replay, mods: 1 << 29 })).toBe(4 * 300);
+      }
+      expect(skinJudgements({ map, replay }).at(-1)?.judged).toBe(maximum);
+    }
+  }
+});
+
 test('classic grades the whole slider while lazer judges the timed head and tracked checkpoints', () => {
   const { map, replay, note } = single(0);
   map.objects = [
@@ -1085,10 +1127,11 @@ test('classic grades the whole slider while lazer judges the timed head and trac
     [1, 0],
     [1, 1],
   ]);
-  const missed = performanceRequest(map, {
+  const released: Replay = {
     ...lazer,
     frames: [...lazer.frames.slice(0, 3), [1280, 82, 100, 0], [1600, 0, 0, 0]],
-  })!;
+  };
+  const missed = performanceRequest(map, released)!;
   expect(missed.request.progress.samples.at(-1)).toMatchObject({ ends: 0, combo: 2 });
   const classic = { ...lazer, lazer: { mods: [{ acronym: 'CL' }] } };
   expect(performanceRequest(map, classic)?.request.progress).toMatchObject({
@@ -1097,6 +1140,40 @@ test('classic grades the whole slider while lazer judges the timed head and trac
   });
   const cl = review(map, classic);
   expect(cl.tails[0]?.result).toBe(3);
+  const accuracy = (play: Replay) => {
+    const hud = skinJudgements({ map, replay: play });
+    expect(hud.at(-1)?.judged).toBe(accuracyMaximum(map, play));
+    return hud.map((e) => [e.value, e.judged]);
+  };
+  expect(accuracy(replay).at(-1)).toEqual([300, 300]);
+  expect(accuracy(lazer)).toEqual([
+    [100, 300],
+    [130, 330],
+    [280, 480],
+  ]);
+  expect(accuracy(released).at(-1)).toEqual([130, 480]);
+  expect(accuracy(classic)).toEqual([
+    [30, 30],
+    [60, 60],
+    [370, 370],
+  ]);
+  expect(accuracy({ ...classic, frames: released.frames }).at(-1)).toEqual([160, 370]);
+  const dropped: Replay = {
+    ...lazer,
+    frames: [
+      ...lazer.frames.slice(0, 2),
+      [1150, 62, 100, 0],
+      [1250, 82, 100, 0],
+      [1400, 112, 100, 1],
+      ...lazer.frames.slice(3),
+    ],
+  };
+  expect(accuracy(dropped)).toEqual([
+    [100, 300],
+    [100, 330],
+    [250, 480],
+  ]);
+  expect(skinJudgements({ map, replay: dropped }).at(-1)?.counts).toEqual([0, 0, 1, 0, 0, 0]);
   expect(
     review(map, {
       ...lazer,
@@ -1477,7 +1554,7 @@ test('stable hold grades appear once, handle regrips and wait for the actual ove
   const a = review(map, replay);
   expect(a.breaks).toHaveLength(1);
   expect(a.events.filter((x) => x.counts).map((x) => x.result)).toEqual([4]);
-  const hud = skinJudgements({ map, replay } as Parameters<typeof skinJudgements>[0]);
+  const hud = skinJudgements({ map, replay });
   expect(hud.map((x) => x.lastGrade)).toEqual([-1, -1, 2]);
   expect(hud.at(-1)?.counts).toEqual([0, 0, 0, 0, 1, 0]);
   replay.frames = [
