@@ -247,7 +247,7 @@ pub async fn collection_manager(window: Window, request: Request) -> Reply<Outpu
                     .file()
                     .set_parent(window)
                     .set_title("Preview a collection backup")
-                    .add_filter("CollectionManager", &["osdb"])
+                    .add_filter("Collection backups", &["osdb", "db"])
                     .blocking_pick_file()
                 else {
                     return Ok(Output::Guard);

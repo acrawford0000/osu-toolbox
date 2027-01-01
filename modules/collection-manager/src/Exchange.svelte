@@ -43,7 +43,7 @@
     s.backupReady = false;
   }
   async function choose(index?: string) {
-    await s.run('Reading .osdb backup', async () => {
+    await s.run('Reading collection backup', async () => {
       if (index === undefined) {
         s.exchanging = true;
         s.progress = 'Checking file';
@@ -82,7 +82,7 @@
 </script>
 
 {#if s.backup && selected}
-  <Panel compact title="Preview .osdb backup">
+  <Panel compact title="Preview collection backup">
     {#if s.backup.length > 1}
       <SearchPicker
         label="Collection in backup"
@@ -105,6 +105,11 @@
           ? 'Catalog unavailable'
           : 'Checking local maps…'}
     </Note>
+    {#if s.backupReady}
+      <Note>
+        {hashes.length - unknown} installed · {unknown} missing. Matching uses the exact MD5.
+      </Note>
+    {/if}
     <Note>
       Only the name and ordered MD5 hashes are copied, including repeats and missing maps. Comments,
       map details and online IDs are omitted.
@@ -143,8 +148,8 @@
 {:else}
   <Layout kind="row">
     <Button bind:ref={trigger} variant="outline" disabled={!!s.busy} onclick={() => choose()}>
-      Import .osdb
+      Import backup
     </Button>
-    <Note>Preview a v8 backup as a new Toolbox copy.</Note>
+    <Note>Preview a CollectionManager v8 .osdb or osu!stable collection.db file.</Note>
   </Layout>
 {/if}

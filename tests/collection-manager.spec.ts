@@ -531,10 +531,10 @@ test('first backup can create an empty copy', async ({ page }) => {
   });
   await page.reload();
   await button(page, 'Backups & restore').click();
-  await button(page, 'Import .osdb').click();
+  await button(page, 'Import backup').click();
   await button(page, 'Dismiss').click();
   await page.evaluate(() => sessionStorage.removeItem('corrupt'));
-  await button(page, 'Import .osdb').click();
+  await button(page, 'Import backup').click();
   await button(page, 'Collection in backup').click();
   await page.getByRole('button', { name: /2 · Night drive/ }).click();
   await expect(page.getByText('This collection has no entries.')).toBeVisible();
@@ -567,7 +567,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await button(page, 'Choose folder').click();
     await expect(page.getByText(/Backup saved as/)).toBeVisible();
     expect(await page.evaluate(() => JSON.parse(sessionStorage.exported))).toEqual(['night', 1]);
-    const pick = button(page, 'Import .osdb');
+    const pick = button(page, 'Import backup');
     await page.evaluate(() => {
       sessionStorage.waitForCancel = 'yes';
     });
@@ -586,6 +586,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(
       page.getByText('6 entries · 1 repeat · 1 unresolved', { exact: true }),
     ).toBeVisible();
+    await expect(page.getByText(/5 installed · 1 missing/)).toBeVisible();
     await capture(page, colorScheme + '-import');
     await button(page, 'Collection in backup').click();
     await page.getByRole('button', { name: /2 · Night drive/ }).click();

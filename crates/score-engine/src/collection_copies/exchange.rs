@@ -1,4 +1,4 @@
-//! CollectionManager v8 full/minimal interchange. See docs/collection-manager.md
+//! CollectionManager v8 interchange and osu!stable collection.db import. See docs/collection-manager.md
 //! for the pinned wire reference and deliberately excluded metadata.
 use super::MAX_ENTRIES;
 use crate::{FolderRegistry, Profile, ReplayDestination};
@@ -11,9 +11,10 @@ use std::{
 
 const MAX_FILE: usize = 16 << 20;
 const MAX_BODY: usize = 32 << 20;
+const MAX_COLLECTIONS: usize = 1000;
 const INVALID: &str = "Damaged .osdb file. Check the original backup.";
 const LIMIT: &str =
-    "Backup exceeds 16 MiB compressed, 32 MiB expanded, 1,000 collections or 100,000 entries.";
+    "Backup exceeds 16 MiB on disk, 32 MiB expanded, 1,000 collections or 100,000 entries.";
 const WRITE: &str = "Could not save the backup. Check free space and folder permissions.";
 const FOLDER: &str = "Choose an available folder outside your game installations.";
 const MINIMAL: &str = "o!dm8min";
@@ -83,21 +84,74 @@ impl<'a> Reader<'a> {
 /// # Errors
 /// Rejects changed files, unsupported versions, invalid records and oversized archives.
 pub fn preview(path: &Path, stop: &AtomicBool) -> Result<Vec<Preview>> {
+    check(stop)?;
+    let stable = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("db"));
     if !path.is_absolute()
-        || !path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("osdb"))
+        || !(stable
+            || path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("osdb")))
     {
-        return Err("Select a local .osdb file.");
+        return Err("Select a local .osdb or osu!stable collection.db backup.");
     }
     let bytes = osu_media::read_file(path, MAX_FILE).map_err(|e| {
         if e.kind() == std::io::ErrorKind::FileTooLarge {
             LIMIT
         } else {
-            "Could not read the selected .osdb file."
+            "Could not read the selected collection backup."
         }
     })?;
-    decode(&bytes, stop)
+    if stable {
+        decode_stable(&bytes, stop)
+    } else {
+        decode(&bytes, stop)
+    }
+}
+
+fn check_name(name: &str) -> Result<()> {
+    if name.len() > 1024 || name.contains(char::is_control) {
+        return Err("Invalid collection name in backup.");
+    }
+    Ok(())
+}
+
+fn decode_stable(bytes: &[u8], stop: &AtomicBool) -> Result<Vec<Preview>> {
+    check(stop)?;
+    let lists = osu_stable::collections_bytes(bytes)
+        .map_err(|_| "Choose a valid osu!stable collection.db backup.")?
+        .collections;
+    check(stop)?;
+    if lists.is_empty() {
+        return Err("This backup contains no collections.");
+    }
+    if lists.len() > MAX_COLLECTIONS {
+        return Err(LIMIT);
+    }
+    // Apply the tighter exchange budget before allocating any display strings.
+    let mut remaining = MAX_ENTRIES as usize;
+    for list in &lists {
+        check_name(&list.name)?;
+        if list.empty_slots != 0 {
+            return Err("A collection contains an entry without an MD5. Nothing was imported.");
+        }
+        remaining = remaining.checked_sub(list.hashes.len()).ok_or(LIMIT)?;
+    }
+    let mut out = Vec::with_capacity(lists.len());
+    for list in lists {
+        let mut hashes = Vec::with_capacity(list.hashes.len());
+        for hash in list.hashes {
+            check(stop)?;
+            hashes.push(format!("{:032x}", u128::from_be_bytes(hash)));
+        }
+        out.push(Preview {
+            name: list.name,
+            hashes,
+        });
+    }
+    check(stop)?;
+    Ok(out)
 }
 
 fn decode(bytes: &[u8], stop: &AtomicBool) -> Result<Vec<Preview>> {
@@ -129,7 +183,7 @@ fn decode(bytes: &[u8], stop: &AtomicBool) -> Result<Vec<Preview>> {
         return Err(INVALID);
     }
     r.text()?;
-    let mut available = 1000;
+    let mut available = MAX_COLLECTIONS;
     let count = r.count(&mut available)?;
     if count == 0 {
         return Err("This backup contains no collections.");
@@ -139,9 +193,7 @@ fn decode(bytes: &[u8], stop: &AtomicBool) -> Result<Vec<Preview>> {
     for _ in 0..count {
         check(stop)?;
         let name = r.text()?;
-        if name.len() > 1024 || name.contains(char::is_control) {
-            return Err("Invalid collection name in backup.");
-        }
+        check_name(name)?;
         r.int()?;
         let mut hashes = Vec::new();
         for _ in 0..r.count(&mut remaining)? {
