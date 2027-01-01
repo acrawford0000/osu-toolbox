@@ -6,6 +6,7 @@ export type Telemetry = {
   players: Pair<Player[]>;
   chat: string[];
   song: string;
+  revision?: string;
   stats: string;
   room: string;
   teams: Pair<string>;
@@ -17,6 +18,7 @@ export type Telemetry = {
 type Frame = {
   room?: { roomID?: number };
   beatmap?: {
+    checksum?: string;
     artist?: string;
     title?: string;
     version?: string;
@@ -95,7 +97,11 @@ function project(frame: Frame): Telemetry | null {
   ]
     .filter(Boolean)
     .join(' · ');
-  return { totals, players, chat, song, stats, room, teams, identified };
+  const revision =
+    identified && typeof map?.checksum === 'string' && /^[a-f0-9]{32}$/i.test(map.checksum)
+      ? map.checksum.toLowerCase()
+      : undefined;
+  return { totals, players, chat, song, stats, room, teams, identified, revision };
 }
 
 export function listen(update: (frame: Telemetry | null, status: string, closed: boolean) => void) {

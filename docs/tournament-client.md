@@ -41,6 +41,14 @@ Choose **Lobby**, select the client and paste the numeric ID or the official mat
 3. Choose **Connect as referee** and confirm. Toolbox uses your [saved OAuth client](shared-api.md) to obtain a separate native grant. The desk keeps one connection open and refreshes the roster. You can set timers, change the map, invite players, move teams, lock the room, start or abort play. Check the room before retrying an unconfirmed command. The [referee API](https://ppy.sh/osu-server-spectator/referee-hub-api.html) does not carry spectator video or chat.
 4. **Use lineup** imports named team members into the broadcast preview. Unresolved names show account IDs. Verify the order against the game. Hiding the lobby keeps your session connected. Disconnecting, starting a new series, returning to Toolbox or closing the app can also disconnect the same account's in-game spectator.
 
+**Installed lobby media**
+
+The lobby checks your installed library when a connected lazer referee room reports a difficulty, a verified stable **!mp settings** reply includes the map link, or a local tosu snapshot reports the matching room and checksum. A connected score feed can update the checksum for that room. Typing a command or looking up a past game leaves the current selection alone.
+
+The desk prefers the selected client’s installation and checks other installed copies if needed. An ambiguous revision requires manual selection. If audio or artwork is missing, refresh the beatmap library and use **Retry lobby media**. Neither lookup nor retry downloads files.
+
+After starting a series, choose **Use in preview** to stage the installed title and cover in **Song & chat**. **Play preview** starts the local audio separately. OBS can hear it when capturing app audio. A different lobby map unloads the old audio and leaves the staged artwork alone until you replace it. Check the private scene before showing it.
+
 **Room timers and match starts**
 
 - In a connected lazer room, the 30, 60, 90 and 120 second presets start a timer immediately. For another duration, enter 1–600 whole seconds under **Custom timer (seconds)** and choose **Start timer**. **Stop timer** ends the room timer.

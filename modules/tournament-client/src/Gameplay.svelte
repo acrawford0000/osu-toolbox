@@ -20,6 +20,7 @@
   import { combined } from './spectate';
   import SceneTools from './SceneTools.svelte';
   import Artwork from './Artwork.svelte';
+  import type { LobbyMedia } from './lobby-media';
   import { score } from './match';
   import {
     blankStudio,
@@ -53,6 +54,7 @@
   let {
     board,
     viewer,
+    lobbyMedia,
     link,
     connected,
     openOutput,
@@ -60,6 +62,7 @@
     remember,
     initialPool,
   }: {
+    lobbyMedia?: LobbyMedia;
     initialPool: Studio['pool'];
     board: Board;
     viewer: import('@osu-toolbox/module-replay-viewer/spectator').Viewer;
@@ -226,6 +229,22 @@
   let snap = $state(true);
   let profileBusy = $state(false);
   let frame = $state.raw<Telemetry | null>(null);
+  let artwork = $state<Artwork>();
+  export function roomRevision(id: number) {
+    if (!disconnect) return;
+    return frame?.identified && frame.room === 'Room ' + id ? (frame.revision ?? null) : null;
+  }
+  export async function stageSong(media: LobbyMedia) {
+    if (!expanded) await setup();
+    if (media !== lobbyMedia || profileBusy) return;
+    tab = 'Song & chat';
+    autoSong = false;
+    await tick();
+    if (media !== lobbyMedia || !artwork) return;
+    artwork.stage(media);
+    controls?.focus();
+    controls?.scrollIntoView({ block: 'nearest' });
+  }
   let disconnect = $state.raw<(() => void) | undefined>();
   let feedStatus = $state('');
   let manual = $state<Pair<string>>(['', '']);
@@ -1353,7 +1372,17 @@
                   {/if}
                 {/if}
                 {#key studio}
-                  <Artwork {tab} {studio} {board} {locked} {brand} {screen} {book} />
+                  <Artwork
+                    bind:this={artwork}
+                    {lobbyMedia}
+                    {tab}
+                    {studio}
+                    {board}
+                    {locked}
+                    {brand}
+                    {screen}
+                    {book}
+                  />
                   {#if tab === 'Scenes'}<SceneTools
                       {group}
                       {size}

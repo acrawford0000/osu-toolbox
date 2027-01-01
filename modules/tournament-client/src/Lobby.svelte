@@ -1,19 +1,27 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { Panel, Button, Layout, Note, Field, Select } from '@osu-toolbox/ui';
+  import { Panel, Button, Layout, Note, Field, Select, MediaCover } from '@osu-toolbox/ui';
   import StableDesk from './StableDesk.svelte';
   import StableLookup from './StableLookup.svelte';
   import LazerDesk from './LazerDesk.svelte';
   import { roomId, type Roster } from './lobby';
   import type { Pair } from './match';
+  import { lobbyMedia, type LobbyMedia } from './lobby-media';
+  import { asset } from './profiles';
 
   let {
     onapply,
+    viewer,
+    feedMap,
+    onstage,
     pool,
     onshare,
     sharing,
     started,
   }: {
+    viewer: import('@osu-toolbox/module-replay-viewer/spectator').Viewer;
+    feedMap: (room: number) => string | null | undefined;
+    onstage: (media: LobbyMedia) => void;
     pool: import('./studio').MapCard[];
     onapply: (roster: Roster, teams: Pair<string>, room: number) => Promise<boolean>;
     onshare: () => void;
@@ -32,6 +40,64 @@
   let collapse = $state<HTMLButtonElement | null>(null);
   const lazer = $derived(client === 'lazer');
   const id = $derived(roomId(value, lazer));
+  let referee = $state<LazerDesk>();
+  let snapshot = $state<number | string>();
+  const current = $derived.by(() => {
+    if (!id) return;
+    const feed = feedMap(id);
+    if (lazer && locked) return referee?.currentMap();
+    return feed !== undefined ? feed : !lazer ? snapshot : undefined;
+  });
+  let media = $state.raw<LobbyMedia>();
+  let mediaNote = $state('');
+  let checkingMedia = $state(false);
+  let src = $state('');
+  let retry = $state(0);
+  export function installedMap() {
+    return media;
+  }
+  $effect(() => {
+    void retry;
+    void id;
+    media = undefined;
+    mediaNote = '';
+    src = '';
+    checkingMedia = !!current;
+    if (!current) return;
+    let stale = false;
+    let url = '';
+    mediaNote = 'Checking installed lobby media…';
+    void lobbyMedia(viewer, current, client, () => stale)
+      .then((result) => {
+        if (stale) return;
+        if (!result) {
+          mediaNote =
+            'Lobby map missing from the installed library. Refresh the library and retry.';
+          return;
+        }
+        const blob = asset(result.cover);
+        if (blob) src = url = URL.createObjectURL(blob);
+        media = result;
+        mediaNote = [
+          result.cover ? 'Artwork ready' : 'Artwork unavailable',
+          result.audio ? 'Audio ready' : 'Audio unavailable',
+        ].join(' · ');
+      })
+      .catch((error: unknown) => {
+        if (!stale)
+          mediaNote =
+            error instanceof Error && error.message === 'ambiguous'
+              ? 'Multiple revisions match this lobby map. Choose media manually in Song & chat.'
+              : 'Could not check installed lobby media. Refresh the library and retry.';
+      })
+      .finally(() => {
+        if (!stale) checkingMedia = false;
+      });
+    return () => {
+      stale = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  });
   const options = [
     { label: 'osu!stable · osu!tourney', value: 'stable' },
     { label: 'osu!lazer', value: 'lazer' },
@@ -88,6 +154,7 @@
           bind:value={
             () => client,
             (v) => {
+              snapshot = undefined;
               client = v;
               value = notice = failure = '';
             }
@@ -100,6 +167,7 @@
           bind:value={
             () => value,
             (v) => {
+              snapshot = undefined;
               value = v;
               notice = failure = '';
             }
@@ -120,9 +188,33 @@
             </Button>
           {/if}
         </Layout>
+        {#if mediaNote}
+          <Layout kind="compact">
+            {#if media}
+              <Layout kind="row">
+                <MediaCover size="thumb" {src} heading={media.title} byline="Installed lobby map" />
+                <Note>Lobby map · {media.title}</Note>
+              </Layout>
+            {/if}
+            <Layout kind="row">
+              <Note live>{mediaNote}</Note>
+              {#if started && media}
+                <Button size="sm" variant="secondary" onclick={() => media && onstage(media)}>
+                  Use in preview
+                </Button>
+              {/if}
+              {#if !checkingMedia && (!media?.cover || !media.audio)}
+                <Button size="sm" variant="outline" onclick={() => retry++}>
+                  Retry lobby media
+                </Button>
+              {/if}
+            </Layout>
+          </Layout>
+        {/if}
         {#key client + '-' + id}
           {#if lazer}
             <LazerDesk
+              bind:this={referee}
               {pool}
               roomId={id}
               bind:locked
@@ -130,8 +222,13 @@
               onroster={apply}
             />
           {:else}
-            <StableLookup roomId={id} onroster={apply} />
-            <StableDesk {pool} room={String(id)} onroster={apply} />
+            <StableLookup onmap={(value) => (snapshot = value)} roomId={id} onroster={apply} />
+            <StableDesk
+              onmap={(value) => (snapshot = value)}
+              {pool}
+              room={String(id)}
+              onroster={apply}
+            />
           {/if}
         {/key}
       {:else}

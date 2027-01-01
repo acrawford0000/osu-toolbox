@@ -12,6 +12,8 @@ The operator can start with just a difficulty ID. Round storage is separate from
 
 The operator chose official clients on the broadcast PC. Stable uses osu!tourney, copyable multiplayer commands, BanchoBot slot import and optional local tosu or historical lookup. Lazer uses a room link and optional explicit referee connection through the existing OAuth client. Only the host adds referees. Keep private room data out of outputs. Always require the operator to pick a game window. Preserve offline scoring and both local output methods. Pairing is an opt-in experiment only.
 
+Toolbox resolves a reported lobby difficulty with the installed tournament catalog or an exact tosu revision via the shared beatmap search. The private **Use in preview** action stages song and cover, with audio still waiting for **Play preview**. Reject late responses and unload stale audio. Verify with synthetic referee changes and verified BanchoBot replies. Real lobby observations, audio formats and installation changes still need a supervision pass.
+
 In Toolbox the custom room timer and game start delay are independent. Timer presets send immediately in a connected lazer room. Starting play still requires confirmation, including a zero-second start. Stable prepares commands only. Group the staged mappool selector by the same mod groups as the desk, preserving duplicate difficulty slots. No map selection alone should send a command or change the scene.
 
 The lobby tests use fixture data in both hosts and synthetic SignalR responses. Verify role restrictions, room changes, loss recovery, team assignments and real-world latency in a supervised tournament before claiming live parity.

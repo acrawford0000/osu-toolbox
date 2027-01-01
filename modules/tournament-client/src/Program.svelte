@@ -525,6 +525,9 @@
         {#if !damaged}
           {#key match}<Lobby
               bind:this={lobby}
+              {viewer}
+              feedMap={(room) => gameplay?.roomRevision(room)}
+              onstage={(media) => void gameplay?.stageSong(media)}
               pool={gameplay?.poolCards() ?? preparation.pool}
               started={!!board}
               onapply={importRoster}
@@ -642,6 +645,7 @@
             <Gameplay
               {viewer}
               bind:this={gameplay}
+              lobbyMedia={lobby?.installedMap()}
               initialPool={preparation.pool}
               session={sessions.get(owner)}
               remember={(p) => sessions.set(owner, p)}

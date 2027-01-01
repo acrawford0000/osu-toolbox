@@ -19,6 +19,9 @@
     onroster: (players: Roster) => void;
   } = $props();
   let room = $state.raw<Referee>();
+  export function currentMap() {
+    return room?.beatmapId;
+  }
   let notice = $state('');
   let joining = $state(false);
   let sending = $state(false);

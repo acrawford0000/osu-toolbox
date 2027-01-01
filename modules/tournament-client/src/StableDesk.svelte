@@ -8,10 +8,12 @@
     room,
     pool,
     onroster,
+    onmap,
     initialSize = '1',
   }: {
     room: string;
     pool: import('./studio').MapCard[];
+    onmap: (id?: number) => void;
     onroster: (pair: Pair<string[]>) => Promise<boolean>;
     initialSize?: string;
   } = $props();
@@ -73,6 +75,7 @@
     event.preventDefault();
     status = '';
     review = parseSettings(event.clipboardData?.getData('text/plain') ?? '', room, Number(size));
+    onmap('roster' in review ? review.beatmapId : undefined);
   }
 
   async function replace() {

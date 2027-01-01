@@ -78,7 +78,7 @@ export async function imageFile(file: File, wide = false): Promise<ImageBitmap> 
   }
 }
 
-function asset(image?: ImageBitmap) {
+export function asset(image?: ImageBitmap) {
   if (!image) return;
   const blob = artwork.get(image);
   if (!blob) throw Error('Choose the missing artwork again before saving.');

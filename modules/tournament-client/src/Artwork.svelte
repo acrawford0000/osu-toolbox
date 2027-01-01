@@ -27,9 +27,11 @@
   import PoolEntry from './PoolEntry.svelte';
   import PoolTools from './PoolTools.svelte';
   import { imageFile } from './profiles';
+  import type { LobbyMedia } from './lobby-media';
 
   let {
     studio,
+    lobbyMedia,
     board,
     tab,
     locked,
@@ -42,6 +44,7 @@
     book: Book;
     locked: boolean;
     studio: Studio;
+    lobbyMedia?: LobbyMedia;
     board: Board;
     tab: string;
   } = $props();
@@ -61,6 +64,7 @@
   let playing = $state(false);
   let volume = $state(0.3);
   let audioMap = $state('');
+  let loaded = $state.raw<LobbyMedia>();
   let activeMap = $state('');
   let pending = $state(false);
   let selected = $derived(studio.pool.find((m) => m.id === current));
@@ -83,6 +87,7 @@
     URL.revokeObjectURL(audio.src);
     audio.removeAttribute('src');
     audio = undefined;
+    loaded = undefined;
     playing = false;
   }
   onDestroy(stop);
@@ -129,12 +134,27 @@
     }
   }
   $effect(() => {
-    if (audio && audioMap !== studio.song) stop();
+    if (audio && loaded && loaded !== lobbyMedia) {
+      stop();
+      status = 'Lobby map changed. The previous audio was unloaded.';
+    } else if (audio && audioMap !== studio.song) stop();
   });
   $effect(() => {
     if (audio) audio.volume = volume;
   });
+  export function stage(media: LobbyMedia) {
+    stop();
+    activeMap = '';
+    studio.song = media.title;
+    studio.stats = '';
+    studio.cover = media.cover;
+    if (media.audio) {
+      track(media.audio);
+      loaded = media;
+    } else status = 'Lobby map staged. No installed audio is available.';
+  }
   function selectMap(card: MapCard) {
+    stop();
     activeMap = card.id;
     studio.song = card.title;
     studio.stats = card.stats;
