@@ -131,6 +131,51 @@ test('solo expand owns only the native fullscreen it entered', async ({ page }) 
   ]);
 });
 
+test('solo fullscreen remembers its controls separately from the main rail', async ({ page }) => {
+  await openReplay(page);
+  const rail = page.getByRole('region', { name: 'Replay timeline' });
+  const position = rail.getByRole('slider', { name: 'Replay position' });
+  await button(page, 'Full screen').click();
+  await expect(rail).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await button(page, 'Collapse timeline').click();
+  await button(page, 'Viewer options').click();
+  await page.getByRole('checkbox', { name: 'Show timeline in fullscreen' }).check();
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await button(page, 'Open replay').click();
+  await expect(button(page, 'Expand timeline')).toBeVisible();
+  await button(page, 'Full screen').click();
+  await expect(position).toHaveAccessibleDescription('Relative difficulty over time');
+  await expect(button(page, 'Set A')).toHaveCount(0);
+  await expect(button(page, 'Expand timeline')).toHaveCount(0);
+  await button(page, 'Play').click();
+  await button(page, 'Pause').click();
+  await position.fill('25000');
+  await rail.getByRole('slider', { name: 'Replay volume' }).fill('0.45');
+  await rail.getByLabel('Playback speed').selectOption('1.5');
+  await expect(rail).toContainText('/ 03:00');
+  if (process.env.REPLAY_CAPTURE)
+    await page.screenshot({ path: process.env.REPLAY_CAPTURE + '/full-controls.png' });
+  await page.keyboard.press('Escape');
+  await expect(fullscreen(page)).toHaveCount(0);
+  await expect(button(page, 'Expand timeline')).toBeVisible();
+  await expect(rail.getByLabel('Playback speed')).toHaveValue('1.5');
+  await expect(rail.getByRole('slider', { name: 'Replay volume' })).toHaveValue('0.45');
+  await expect(position).toHaveValue('25000');
+  await button(page, 'Full screen').click();
+  await expect(fullscreen(page)).toHaveCount(1);
+  await page.evaluate(() => {
+    location.hash = '';
+  });
+  await expect(fullscreen(page)).toHaveCount(0);
+  await page.evaluate(() => {
+    location.hash = 'replay-viewer';
+  });
+  await expect(button(page, 'Full screen')).toBeVisible();
+  await expect(position).toHaveValue('25000');
+});
+
 test('native shortcuts stay with the focused replay or popout and preserve playback', async ({
   page,
 }) => {
@@ -173,6 +218,7 @@ test('native shortcuts stay with the focused replay or popout and preserve playb
 test('fullscreen grid keeps game views and inputs while hiding the toolbar and transport', async ({
   page,
 }) => {
+  await page.addInitScript(() => localStorage.setItem('replay.fullscreenTimeline', 'true'));
   await openReplay(page);
   await button(page, 'Linked windows').click();
   const popup = page.waitForEvent('popup');

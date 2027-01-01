@@ -268,6 +268,14 @@ export class Player {
     this.inputHistory = value;
     save('inputHistory', value);
   }
+  private fullscreenRail = $state(stored<boolean>('fullscreenTimeline', false) === true);
+  get fullscreenTimeline() {
+    return this.fullscreenRail;
+  }
+  set fullscreenTimeline(value: boolean) {
+    this.fullscreenRail = value;
+    save('fullscreenTimeline', value);
+  }
   private compact = $state(stored<boolean>('compactTimeline', false) === true);
   get compactTimeline() {
     return this.compact;

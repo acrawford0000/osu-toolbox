@@ -378,6 +378,7 @@
   background={p.background}
   dim={p.dim}
   mode={p.layout}
+  fullscreenTimeline={p.layout === 'compare' ? undefined : p.fullscreenTimeline}
   enterFullscreen={p.layout === 'compare' ? undefined : viewer.enterFullscreen}
   fullscreenError={(message) => (p.problem = message)}
   playing={p.playing}
@@ -446,7 +447,12 @@
       </Layout>
     {/if}
   {/snippet}
-  {#snippet fullActions()}<ReplayMods {p} />{/snippet}
+  {#snippet fullActions()}
+    <ReplayMods {p} />
+    {#if recording && p.layout !== 'compare' && !p.fullscreenTimeline}
+      <Button variant="destructive" onclick={stop}>Stop recording</Button>
+    {/if}
+  {/snippet}
   {#snippet overlay()}
     <Layout kind="row">
       {#if p.layout !== 'study' && !p.floatingInputs}
@@ -468,8 +474,9 @@
       {#snippet actions()}<Detach {panels} name="inspector" />{/snippet}
     </Inspector>
   {/snippet}
-  {#snippet controls()}
+  {#snippet controls(minimal: boolean)}
     <ReplayTransport
+      {minimal}
       playing={p.playing}
       auto={p.replay?.auto}
       position={p.time}
@@ -482,53 +489,55 @@
       move={(dir) => session.moveTimeline(dir)}
     />
     <Layout kind="row">
-      {#if p.layout === 'theater'}<Button
-          variant="secondary"
-          size="sm"
-          onclick={() => (p.layout = 'study')}
-        >
-          <Icon name="PanelRightOpen" />Inspector
-        </Button>{/if}
-      <Button
-        variant="ghost"
-        size="sm"
-        onclick={() => {
-          p.a = p.time;
-          p.loop = false;
-          if (p.b !== undefined && p.b <= p.a) p.b = undefined;
-        }}
-      >
-        {p.a === undefined ? 'Set A' : 'A ' + stamp(p.a)}
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        disabled={p.time <= (p.a ?? 0)}
-        onclick={() => {
-          p.a ??= 0;
-          p.b = p.time;
-          p.loop = false;
-        }}
-      >
-        {p.b === undefined ? 'Set B' : 'B ' + stamp(p.b)}
-      </Button>
-      <Button
-        variant={p.loop ? 'default' : 'secondary'}
-        size="sm"
-        aria-pressed={p.loop}
-        disabled={p.b === undefined}
-        onclick={() => p.toggleLoop()}
-      >
-        <Icon name="Repeat2" />Loop {p.loop ? 'on' : 'off'}
-      </Button>
-      {#if p.a !== undefined}<Button
+      {#if !minimal}
+        {#if p.layout === 'theater'}<Button
+            variant="secondary"
+            size="sm"
+            onclick={() => (p.layout = 'study')}
+          >
+            <Icon name="PanelRightOpen" />Inspector
+          </Button>{/if}
+        <Button
           variant="ghost"
-          size="icon-sm"
-          aria-label="Clear loop"
-          onclick={() => p.clearLoop()}
+          size="sm"
+          onclick={() => {
+            p.a = p.time;
+            p.loop = false;
+            if (p.b !== undefined && p.b <= p.a) p.b = undefined;
+          }}
         >
-          <Icon name="X" />
-        </Button>{/if}
+          {p.a === undefined ? 'Set A' : 'A ' + stamp(p.a)}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={p.time <= (p.a ?? 0)}
+          onclick={() => {
+            p.a ??= 0;
+            p.b = p.time;
+            p.loop = false;
+          }}
+        >
+          {p.b === undefined ? 'Set B' : 'B ' + stamp(p.b)}
+        </Button>
+        <Button
+          variant={p.loop ? 'default' : 'secondary'}
+          size="sm"
+          aria-pressed={p.loop}
+          disabled={p.b === undefined}
+          onclick={() => p.toggleLoop()}
+        >
+          <Icon name="Repeat2" />Loop {p.loop ? 'on' : 'off'}
+        </Button>
+        {#if p.a !== undefined}<Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Clear loop"
+            onclick={() => p.clearLoop()}
+          >
+            <Icon name="X" />
+          </Button>{/if}
+      {/if}
       <Select compact label="Playback speed" options={rateOptions} bind:value={p.rate} />
       {#if recording}<Button variant="destructive" onclick={stop}>Stop recording</Button>{/if}
     </Layout>
@@ -567,6 +576,9 @@
         {/if}
       </DisplayOptions>
     </Layout>
+    {#if p.layout !== 'compare'}
+      <Checkbox label="Show timeline in fullscreen" bind:checked={p.fullscreenTimeline} />
+    {/if}
     <Checkbox
       label="Show input hold history in the main viewer"
       bind:checked={p.showInputHistory}

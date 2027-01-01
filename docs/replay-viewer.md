@@ -16,6 +16,8 @@ Use **Compare** to choose a matching recording for another track from search, an
 
 Select **Set A** and **Set B** or press **[** and **]** to mark the interval. Press **L** to start or stop looping. On narrower screens scroll below the timeline for the event inspector and input history. Use **Full screen** on the solo playfield to expand the replay. **Exit full screen** or **Escape** restores your previous view, including an already-fullscreen Toolbox window. **F11** toggles the whole window independently. **Escape** also closes viewer options.
 
+In **Viewer options**, turn on **Show timeline in fullscreen** to keep a small graph below the solo playfield with elapsed and total time, play/pause, seeking, speed and volume. The choice persists across sessions and starts off. Your normal timeline returns to its previous collapsed or expanded state on exit. The four-player grid keeps its own controls.
+
 For osu!taiko, **Viewer options → Display → Flying notes** remembers whether successful hits fly upward in renderers that support this effect. It starts enabled. It does not change judgements, input timing or misses.
 
 If your taiko skin includes two note faces, the faces alternate every beat from 50 combo and every half beat from 150 combo. Each note follows the tempo where it starts. Notes on opposite sides of a tempo change can show different faces at the same time, even with constant scroll speed.

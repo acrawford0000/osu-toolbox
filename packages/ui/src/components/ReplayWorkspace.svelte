@@ -21,6 +21,7 @@
     overlay,
     fullActions,
     enterFullscreen,
+    fullscreenTimeline,
     fullscreenError,
     background = '',
     dim = 0.55,
@@ -48,7 +49,7 @@
   }: {
     canvas?: HTMLCanvasElement;
     side?: Snippet;
-    controls: Snippet;
+    controls: Snippet<[boolean]>;
     timelineAction?: Snippet;
     inputStrip?: Snippet;
     floating?: { label: string; x: number; y: number; move: (x: number, y: number) => void };
@@ -58,6 +59,8 @@
     timelineOnly?: boolean;
     overlay?: Snippet;
     fullActions?: Snippet;
+    /** Leave undefined to retain the standard controls for other layouts. */
+    fullscreenTimeline?: boolean;
     enterFullscreen?: () => Promise<() => Promise<void>>;
     fullscreenError?: (message: string) => void;
     background?: string;
@@ -95,7 +98,9 @@
   const visible = $derived(groupMarkers(markers, duration, railWidth));
   const uid = $props.id();
   const played = uid + '-played';
-  const strain = $derived(waveform ? undefined : difficulty);
+  const soloFull = $derived(full && fullscreenTimeline !== undefined);
+  const collapsed = $derived(compact && !soloFull);
+  const strain = $derived(waveform && !soloFull ? undefined : difficulty);
   let plot = $derived.by(() => {
     if (strain?.length) {
       const step = 1200 / strain.length;
@@ -277,8 +282,11 @@
     </div>
   {/if}
   {#if !full}{@render inputStrip?.()}{/if}
-  {#if !hideTimeline}
-    <section aria-label="Replay timeline" class={['tape', { compact }]}>
+  {#if soloFull ? fullscreenTimeline : !hideTimeline}
+    <section
+      aria-label="Replay timeline"
+      class={['tape', { compact: collapsed, overlay: soloFull }]}
+    >
       {#if mode !== 'theater' && !full && !compact}
         <div
           class="flex flex-wrap justify-between items-center gap-2 text-xs text-muted-foreground"
@@ -295,23 +303,25 @@
         </div>
       {/if}
       <div class="flex items-center gap-3">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-expanded={!compact}
-          aria-label={compact ? 'Expand timeline' : 'Collapse timeline'}
-          title={compact ? 'Expand timeline' : 'Collapse timeline'}
-          onclick={() => (compact = !compact)}
-        >
-          <Icon name={compact ? 'ChevronDown' : 'ChevronUp'} />
-        </Button>
-        {#if compact || mode === 'theater' || full}{@render timelineAction?.()}{/if}
+        {#if !soloFull}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-expanded={!compact}
+            aria-label={compact ? 'Expand timeline' : 'Collapse timeline'}
+            title={compact ? 'Expand timeline' : 'Collapse timeline'}
+            onclick={() => (compact = !compact)}
+          >
+            <Icon name={compact ? 'ChevronDown' : 'ChevronUp'} />
+          </Button>
+          {#if compact || mode === 'theater' || full}{@render timelineAction?.()}{/if}
+        {/if}
         <div class="min-w-0 flex-1">
           <div
             bind:clientWidth={railWidth}
             class={['relative seek-wrapper', { marked: visible.length > 0, breaks: hasBreaks }]}
           >
-            {#if compact}
+            {#if collapsed}
               <div class="rail">
                 <div class="h-full rounded-full bg-primary" style:width={progress + '%'}></div>
               </div>
@@ -348,14 +358,14 @@
                 style:left={(loopEnd / duration) * 100 + '%'}
               ></div>{/if}
             <div class="needle" style:left={progress + '%'}></div>
-            {#if strain && !compact}
+            {#if strain && !collapsed}
               <span id={uid + '-description'} class="sr-only">Relative difficulty over time</span>
             {/if}
             <input
               type="range"
               class="seek"
               aria-label="Replay position"
-              aria-describedby={strain && !compact ? uid + '-description' : undefined}
+              aria-describedby={strain && !collapsed ? uid + '-description' : undefined}
               aria-valuetext={format(position)}
               min="0"
               max={duration}
@@ -405,7 +415,7 @@
                     ? 'top-0 border-warning text-warning aria-pressed:bg-warning'
                     : [
                         'bottom-0 border-destructive text-destructive aria-pressed:bg-destructive',
-                        !compact && 'translate-y-1/3',
+                        !collapsed && 'translate-y-1/3',
                       ],
                 ]}
                 style={'left:' +
@@ -440,7 +450,9 @@
               </Button>
             {/each}
           </div>
-          {#if !compact}<div class="mt-2 flex justify-between text-[11px] text-muted-foreground">
+          {#if !compact && !soloFull}<div
+              class="mt-2 flex justify-between text-[11px] text-muted-foreground"
+            >
               {#each [0, 1, 2, 3, 4, 5, 6] as tick (tick)}<span>
                   {format((tick * duration) / 6, duration < 6000)}
                 </span>{/each}
@@ -451,7 +463,7 @@
         <InputTimeline {lanes} {position} {format} />
       {/if}
       <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        {@render controls()}
+        {@render controls(soloFull)}
         <div class="flex items-center gap-2">
           <Icon name="Volume2" /><input
             type="range"
@@ -545,7 +557,7 @@
     border: none;
     border-radius: 0;
   }
-  .skin-hud.fullscreen .tape {
+  .skin-hud.fullscreen .tape:not(.overlay) {
     position: absolute;
     inset: auto 0 0;
     opacity: 0;
@@ -591,6 +603,19 @@
     border: 1px solid var(--border);
     border-radius: 0.9rem;
     padding: 0.9rem 1.1rem;
+  }
+  .tape.overlay {
+    align-self: center;
+    width: min(100%, 46rem);
+    gap: 0.55rem;
+    padding: 0.45rem 1rem;
+    margin-block: 0.25rem;
+  }
+  .overlay .seek-wrapper {
+    height: 2rem;
+  }
+  .overlay .seek-wrapper.breaks {
+    height: 2.4rem;
   }
   .tape.compact {
     gap: 0.45rem;

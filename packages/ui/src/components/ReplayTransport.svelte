@@ -6,6 +6,7 @@
   let {
     playing,
     auto = false,
+    minimal = false,
     position,
     duration,
     format,
@@ -21,6 +22,7 @@
   }: {
     playing: boolean;
     auto?: boolean;
+    minimal?: boolean;
     position: number;
     duration: number;
     format: (time: number, precise?: boolean) => string;
@@ -41,49 +43,53 @@
 
 <div class="transport" class:windowed={!!volume || seekBar} class:seekbar={seekBar && !volume}>
   <div class="buttons">
-    <Button
-      size="sm"
-      variant="ghost"
-      aria-label="Prev event"
-      title="Previous miss or break"
-      disabled={!markers.length}
-      onclick={() => move(-1)}
-    >
-      <Icon name="SkipBack" /><span>Prev event</span>
-    </Button>
-    <Button
-      size="icon-sm"
-      variant="ghost"
-      aria-label={auto ? 'Previous Auto frame' : 'Previous recorded frame'}
-      title="Previous frame"
-      disabled={!previous}
-      onclick={() => step(-1)}
-    >
-      <Icon name="StepBack" />
-    </Button>
+    {#if !minimal}
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-label="Prev event"
+        title="Previous miss or break"
+        disabled={!markers.length}
+        onclick={() => move(-1)}
+      >
+        <Icon name="SkipBack" /><span>Prev event</span>
+      </Button>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label={auto ? 'Previous Auto frame' : 'Previous recorded frame'}
+        title="Previous frame"
+        disabled={!previous}
+        onclick={() => step(-1)}
+      >
+        <Icon name="StepBack" />
+      </Button>
+    {/if}
     <Button aria-label={playing ? 'Pause' : 'Play'} onclick={toggle}>
       <Icon name={playing ? 'Pause' : 'Play'} /><span>{playing ? 'Pause' : 'Play'}</span>
     </Button>
-    <Button
-      size="icon-sm"
-      variant="ghost"
-      aria-label={auto ? 'Next Auto frame' : 'Next recorded frame'}
-      title="Next frame"
-      disabled={!next}
-      onclick={() => step(1)}
-    >
-      <Icon name="StepForward" />
-    </Button>
-    <Button
-      size="sm"
-      variant="ghost"
-      aria-label="Next event"
-      title="Next miss or break"
-      disabled={!markers.length}
-      onclick={() => move(1)}
-    >
-      <span>Next event</span><Icon name="SkipForward" />
-    </Button>
+    {#if !minimal}
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label={auto ? 'Next Auto frame' : 'Next recorded frame'}
+        title="Next frame"
+        disabled={!next}
+        onclick={() => step(1)}
+      >
+        <Icon name="StepForward" />
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-label="Next event"
+        title="Next miss or break"
+        disabled={!markers.length}
+        onclick={() => move(1)}
+      >
+        <span>Next event</span><Icon name="SkipForward" />
+      </Button>
+    {/if}
   </div>
   <div class="time">
     <RangeValue
