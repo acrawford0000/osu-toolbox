@@ -30,6 +30,13 @@ export type Difficulty = {
   hasBackground: boolean;
   setKey?: string | null;
 };
+export type IdMatch = {
+  beatmapId: number;
+  status: 'ready' | 'missingAudio' | 'ambiguous' | 'missing';
+  revision: string;
+  title: string;
+  difficulty: string;
+};
 export interface Manager {
   sources(): Promise<Source[]>;
   collections(): Promise<CollectionInfo[]>;
@@ -52,6 +59,7 @@ export interface Manager {
   read(id: string, version: number): Promise<Copy>;
   page(id: string, revision: string, offset: number): Promise<SourcePage>;
   maps(hashes: string[], source: string): Promise<Difficulty[]>;
+  checkIds(source: string, ids: number[]): Promise<IdMatch[]>;
   create(id: string, revision: string, name: string): Promise<Copy>;
   createFromHashes(name: string, hashes: string[]): Promise<Copy>;
   previewOsdb(): Promise<{ name: string; hashes: string[] }[] | null>;

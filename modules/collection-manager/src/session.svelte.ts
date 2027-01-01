@@ -2,6 +2,7 @@ import { tick } from 'svelte';
 import { playback, type CollectionInfo } from '@osu-toolbox/ui';
 import type { Copy, Manager, Version, Difficulty, Source, SourcePage } from './desktop';
 import { Draft, EntryList, type Row } from './draft.svelte';
+import type { ImportList } from './ids';
 type Screen = 'editor' | 'browse' | 'history' | 'sources' | 'settings';
 export class Session {
   constructor(
@@ -45,6 +46,7 @@ export class Session {
   stopped = false;
   exchanging = false;
   backup = $state.raw<{ name: string; hashes: string[] }[]>();
+  ids = $state<ImportList>();
   backupIndex = $state('0');
   backupName = $state('');
   backupMaps = $state.raw<Record<string, Difficulty>>();
@@ -166,11 +168,13 @@ export class Session {
   }
   async resolve(d: Draft, background = false) {
     try {
-      d.maps = await this.metadata(d.revisions, d.version.source, background);
+      const maps = await this.metadata(d.revisions, d.version.source, background);
+      if (!background && this.stopped) return;
+      d.maps = maps;
       d.ready = true;
       d.clampPage();
     } catch (e) {
-      if (background && this.checkAgain) return;
+      if ((background && this.checkAgain) || (!background && this.stopped)) return;
       d.ready = false;
       d.missingOnly = false;
       d.clampPage();
@@ -180,6 +184,7 @@ export class Session {
   stale = $state(false);
   indexed = $state(false);
   async library() {
+    if (this.ids) this.ids.preview = undefined;
     const before = this.sources;
     let valid = false;
     try {
@@ -276,8 +281,10 @@ export class Session {
     if (this.screen === 'editor' || this.screen === 'browse') this.screen = 'sources';
     this.note = 'This copy is no longer available.';
   }
-  async refresh() {
+  async refresh(recheck?: Draft) {
     await this.run('Refreshing all sources', async () => {
+      const missing = recheck?.ready ? recheck.rows.filter((row) => !recheck.maps[row.hash]) : [];
+      if (this.ids) this.ids.preview = undefined;
       this.refreshing = true;
       const epoch = ++this.generation;
       const timer = setInterval(
@@ -295,10 +302,22 @@ export class Session {
         this.refreshing = false;
         playback.invalidate();
         await this.library();
-        for (const d of Object.values(this.drafts)) await this.resolve(d);
+        for (const d of Object.values(this.drafts)) {
+          if (this.stopped) break;
+          await this.resolve(d);
+        }
+        if (this.stopped) {
+          this.note = 'Recheck stopped. Entries are unchanged.';
+          return;
+        }
         this.note = result.warnings
           ? 'Some sources could not be updated. Check game folders and retry.'
           : 'Library refreshed.';
+        if (recheck?.ready) {
+          const found = missing.filter((row) => recheck.maps[row.hash]).length;
+          this.note +=
+            ' ' + found + ' recovered · ' + recheck.missingCount + ' missing in this copy.';
+        }
       } finally {
         clearInterval(timer);
       }

@@ -62,7 +62,7 @@
   </Button>{/if}
 {#if history}
   <Exchange {s} />
-  {#if !s.backup}
+  {#if !s.backup && !s.ids}
     {#if current}
       <SearchPicker
         label="Local copy"
@@ -236,7 +236,7 @@
     {/if}
   {/if}
 {/if}
-{#if history && hashes && !s.backup}
+{#if history && hashes && !s.backup && !s.ids}
   {@const offset = page * 20}
   {#each hashes.slice(offset, offset + 20) as hash, i (i)}
     {@const pos = page * 20 + i}

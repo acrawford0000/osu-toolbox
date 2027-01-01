@@ -216,6 +216,16 @@
       >
         Missing only · {d.ready ? d.missingCount : '—'}
       </Button>
+      {#if d.missingOnly || !d.ready}
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy || !s.sources.some((source) => source.available)}
+          onclick={() => s.refresh(d)}
+        >
+          Refresh & recheck
+        </Button>
+      {/if}
       {#if d.view.hidden}<Button
           variant="ghost"
           size="sm"
