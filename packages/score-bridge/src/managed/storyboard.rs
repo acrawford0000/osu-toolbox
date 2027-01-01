@@ -1,4 +1,4 @@
-//! Save only editor projects and generated storyboards. Neither file nor ZIP paths come from IPC.
+//! Save editor projects, subtitles and storyboards. File and ZIP paths never come from IPC.
 use super::{LOCAL_ONLY, PICKER_BUSY, Reply, export, folders, skins};
 use score_engine::storyboard::Storyboard;
 use std::{io::ErrorKind, path::PathBuf};
@@ -24,10 +24,10 @@ fn save(output: &Storyboard<'_>, mut path: PathBuf, protected: &[PathBuf]) -> Re
         || name.contains('\\')
         || skins::asset_name(name).is_err()
     {
-        return Err(if ext == "json" {
-            "Choose a valid new filename ending in .json."
-        } else {
-            "Choose a valid new filename ending in .zip."
+        return Err(match ext {
+            "json" => "Choose a valid new filename ending in .json.",
+            "srt" => "Choose a valid new filename ending in .srt.",
+            _ => "Choose a valid new filename ending in .zip.",
         });
     }
     let dir =
@@ -52,7 +52,7 @@ fn save(output: &Storyboard<'_>, mut path: PathBuf, protected: &[PathBuf]) -> Re
     Ok(())
 }
 
-/// Open a native Save As dialog for a validated project or generated ZIP. False means cancelled.
+/// Open Save As for a validated project, subtitle file or ZIP. False means cancelled.
 ///
 /// # Errors
 /// Rejects concurrent requests, unsupported content, unsafe folders and existing files.
@@ -70,10 +70,10 @@ pub async fn storyboard_save(window: Window, request: Request<'_>) -> Reply<bool
         let _dialog = state.picker.try_lock().map_err(|_| PICKER_BUSY)?;
         let output = Storyboard::parse(&bytes)?;
         let ext = output.extension();
-        let title = if ext == "json" {
-            "Save a new lyric project"
-        } else {
-            "Save a new storyboard ZIP"
+        let title = match ext {
+            "json" => "Save a new lyric project",
+            "srt" => "Save new SRT subtitles",
+            _ => "Save a new storyboard ZIP",
         };
         let Some(file) = window
             .dialog()
@@ -103,6 +103,21 @@ mod tests {
 
     const PROJECT: &[u8]=br##"{"version":1,"source":"[00:00]Lift","offset":"-","tail":"3000","style":"fade","position":"bottom","color":"#ffffff"}"##;
 
+    #[test]
+    fn subtitles_keep_save_guards() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let output = Storyboard::parse(b"SRT\n[[50,150,\"A\"]]")?;
+        assert!(save(&output, root.join("copy.zip"), &[]).is_err());
+        assert!(save(&output, root.join("copy"), &[root.to_owned()]).is_err());
+        save(&output, root.join("copy"), &[])?;
+        assert!(save(&output, root.join("copy.srt"), &[]).is_err());
+        assert_eq!(
+            fs::read(root.join("copy.srt"))?,
+            b"1\r\n00:00:00,050 --> 00:00:00,150\r\nA\r\n\r\n"
+        );
+        Ok(())
+    }
     #[test]
     fn project_round_trip_does_not_replace_files_or_accept_paths()
     -> Result<(), Box<dyn std::error::Error>> {

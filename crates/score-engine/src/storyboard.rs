@@ -1,4 +1,4 @@
-//! Bounded editor project validation and portable osu! storyboard ZIP output.
+//! Bounded editor project validation, corrected subtitles and portable storyboard ZIP output.
 use serde::Deserialize;
 use std::io::{Cursor, Seek, Write};
 type Reply<T> = Result<T, &'static str>;
@@ -21,10 +21,60 @@ struct Project {
 
 enum Output<'a> {
     Project(&'a [u8]),
+    Subtitles(String),
     Archive {
         events: String,
         images: Vec<&'a [u8]>,
     },
+}
+
+fn srt_time(ms: u32) -> String {
+    format!(
+        "{:02}:{:02}:{:02},{:03}",
+        ms / 3_600_000,
+        ms / 60_000 % 60,
+        ms / 1_000 % 60,
+        ms % 1_000
+    )
+}
+
+fn subtitles(packet: &[u8]) -> Reply<String> {
+    use std::fmt::Write as _;
+    let cues: Vec<(u32, u32, String)> = serde_json::from_slice(packet).map_err(|_| INVALID)?;
+    if !(1..=500).contains(&cues.len()) {
+        return Err(INVALID);
+    }
+    let mut content = String::new();
+    let mut previous = 0;
+    for (i, (start, end, text)) in cues.into_iter().enumerate() {
+        if start < previous
+            || start >= end
+            || end > 14_400_000
+            || text.encode_utf16().count() > 320
+            || text.contains("-->")
+            || text
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+            || text.split('\n').count() > 3
+            || text.split('\n').any(|line| line.trim().is_empty())
+        {
+            return Err(INVALID);
+        }
+        previous = end;
+        write!(
+            content,
+            "{}\r\n{} --> {}\r\n{}\r\n\r\n",
+            i + 1,
+            srt_time(start),
+            srt_time(end),
+            text.replace('\n', "\r\n")
+        )
+        .map_err(|_| INVALID)?;
+        if content.len() > 128 << 10 {
+            return Err(INVALID);
+        }
+    }
+    Ok(content)
 }
 
 fn image_path(id: usize) -> String {
@@ -69,6 +119,9 @@ fn validate_png(bytes: &[u8]) -> Reply<()> {
 
 impl<'a> Output<'a> {
     fn parse(bytes: &'a [u8]) -> Reply<Self> {
+        if let Some(packet) = bytes.strip_prefix(b"SRT\n") {
+            return subtitles(packet).map(Self::Subtitles);
+        }
         match bytes.first() {
             Some(b'{') => {
                 let p: Project = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
@@ -161,6 +214,7 @@ impl<'a> Output<'a> {
     fn extension(&self) -> &'static str {
         match self {
             Self::Project(_) => "json",
+            Self::Subtitles(_) => "srt",
             Self::Archive { .. } => "zip",
         }
     }
@@ -168,6 +222,7 @@ impl<'a> Output<'a> {
     fn write(&self, mut file: impl Write + Seek) -> Reply<()> {
         match self {
             Self::Project(bytes) => file.write_all(bytes).map_err(|_| OUTPUT),
+            Self::Subtitles(text) => file.write_all(text.as_bytes()).map_err(|_| OUTPUT),
             Self::Archive { events, images } => {
                 let mut zip = zip::ZipWriter::new(file);
                 let options = zip::write::SimpleFileOptions::default()
@@ -187,7 +242,7 @@ impl<'a> Output<'a> {
     }
 }
 
-/// A checked project or archive that can only emit generated filenames.
+/// A checked project, subtitle file or archive with a fixed output format.
 ///
 /// ```
 /// use score_engine::storyboard::Storyboard;
@@ -201,13 +256,14 @@ impl<'a> Storyboard<'a> {
     /// Rejects unsupported framing or inputs beyond their byte cap.
     pub fn check_size(bytes: &[u8]) -> Reply<()> {
         match bytes.first() {
+            Some(b'S') if bytes.starts_with(b"SRT\n") && bytes.len() <= 1 << 20 => {}
             Some(b'{') if bytes.len() <= 1 << 20 => {}
             Some(b'[') if bytes.len() <= LIMIT + HEADER + 1 => {}
             _ => return Err(INVALID),
         }
         Ok(())
     }
-    /// Validate a UTF-8 v1 project or numeric manifest followed by PNG bytes.
+    /// Validate a UTF-8 v1 project, SRT cue packet or numeric manifest followed by PNG bytes.
     /// # Errors
     /// Rejects malformed, unbounded or inconsistent data.
     pub fn parse(bytes: &'a [u8]) -> Reply<Self> {
@@ -219,7 +275,7 @@ impl<'a> Storyboard<'a> {
     pub fn extension(&self) -> &'static str {
         self.0.extension()
     }
-    /// Emit the exact project or a ZIP with generated sprite commands and PNG paths.
+    /// Emit the exact project, timed subtitles or a ZIP with generated sprite commands and PNG paths.
     /// # Errors
     /// Returns an error on any failed write or ZIP finalization.
     pub fn write(&self, file: impl Write + Seek) -> Reply<()> {
@@ -231,6 +287,47 @@ impl<'a> Storyboard<'a> {
 mod tests {
     use super::*;
     use std::{fs, io::Read};
+
+    #[test]
+    fn corrected_subtitles_are_bounded_and_numbered() -> Reply<()> {
+        let packet = "SRT\n[[0,3599999,\"Lift\\n東\"],[3599999,14400000,\"End\"]]";
+        let output = Storyboard::parse(packet.as_bytes())?;
+        assert_eq!(output.extension(), "srt");
+        let mut file = Cursor::new(Vec::new());
+        output.write(&mut file)?;
+        assert_eq!(
+            file.into_inner(),
+            "1\r\n00:00:00,000 --> 00:59:59,999\r\nLift\r\n東\r\n\r\n2\r\n00:59:59,999 --> 04:00:00,000\r\nEnd\r\n\r\n".as_bytes()
+        );
+        for malformed in [
+            "[]",
+            "[[0,0,\"A\"]]",
+            "[[-1,2,\"B\"]]",
+            "[[0,14400001,\"A\"]]",
+            "[[1,3,\"A\"],[2,4,\"B\"]]",
+            "[[0,1,\"A\\rB\"]]",
+            "[[0,1,\"A\\n\\nB\"]]",
+            "[[0,1,\"A\\nB\\nC\\nD\"]]",
+            "[[0,1,\"-->\"]]",
+            "[[0,1,\"a\",\"path\"]]",
+        ] {
+            assert!(Storyboard::parse(format!("SRT\n{malformed}").as_bytes()).is_err());
+        }
+        for (count, text) in [
+            (501, "A".to_owned()),
+            (1, "東".repeat(321)),
+            (500, "東".repeat(100)),
+        ] {
+            let rows = (0..count).map(|i| (i, i + 1, &text)).collect::<Vec<_>>();
+            let packet = format!("SRT\n{}", serde_json::json!(rows));
+            assert!(Storyboard::parse(packet.as_bytes()).is_err());
+        }
+        let mut large = b"SRT\n".to_vec();
+        large.resize((1 << 20) + 1, b' ');
+        assert!(Storyboard::check_size(&large).is_err());
+        Ok(())
+    }
+
     fn png(width: u32) -> Vec<u8> {
         let mut data = Vec::new();
         let mut encoder = png::Encoder::new(&mut data, width, 1);
