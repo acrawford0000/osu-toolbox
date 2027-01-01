@@ -3,6 +3,8 @@ import type { Pair } from './match';
 import {
   blankStudio,
   directions,
+  defaultFace,
+  typefaces,
   gradients,
   makeBook,
   names,
@@ -218,14 +220,32 @@ type Settings = Pick<
   | 'stats'
   | 'colors'
   | 'motion'
+  | 'face'
+  | 'bold'
   | 'seeds'
 >;
 function settings(source: Settings): Settings {
-  const { scene, title, round, dim, showNames, showPP, song, stats, colors, motion, seeds } =
-    source;
+  const {
+    scene,
+    title,
+    round,
+    dim,
+    showNames,
+    showPP,
+    song,
+    stats,
+    colors,
+    motion,
+    seeds,
+    face = defaultFace,
+    bold = false,
+  } = source;
   if (
     (!scenes.includes(scene) && scene !== 'Title') ||
     !motions.includes(motion) ||
+    typeof face !== 'string' ||
+    !Object.hasOwn(typefaces, face) ||
+    typeof bold !== 'boolean' ||
     !Number.isFinite(dim) ||
     dim < 0 ||
     dim > 1 ||
@@ -243,6 +263,8 @@ function settings(source: Settings): Settings {
     round,
     dim,
     motion,
+    face,
+    bold,
     seeds: [seeds[0], seeds[1]],
     showNames,
     showPP,
@@ -258,7 +280,7 @@ function validId(id: string) {
     (makeBook().screens.some((s) => s.id === id) || /^custom-[a-f0-9-]{36}$/.test(id))
   );
 }
-function gradient(g: Gradient): Gradient {
+export function gradient(g: Gradient): Gradient {
   const { from, to, direction, enabled, animate, opacity } = g;
   if (
     ![from, to].every((c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)) ||
@@ -276,7 +298,7 @@ function pairOfGradients(g: Pair<Gradient> = gradients()): Pair<Gradient> {
   return [gradient(g[0]), gradient(g[1])];
 }
 function styleSettings(b: Omit<Branding, 'logo' | 'flags' | 'background'>) {
-  const { title, round, colors, showNames, showPP, dim, motion } = settings({
+  const { title, round, colors, showNames, showPP, dim, motion, face, bold } = settings({
     ...blankStudio(),
     ...b,
     scene: 'Title',
@@ -289,6 +311,8 @@ function styleSettings(b: Omit<Branding, 'logo' | 'flags' | 'background'>) {
     showPP,
     dim,
     motion,
+    face,
+    bold,
     gradients: pairOfGradients(b.gradients),
   };
 }

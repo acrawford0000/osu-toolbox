@@ -19,7 +19,6 @@
   import { ReplayFilters } from './library.svelte';
   import type { Player } from './player.svelte';
   import type { Viewer, Replay } from './model';
-  import { playbackLabel } from './performance';
   import { lights } from './input-display';
   import { sample } from './model';
   import EventList from './EventList.svelte';
@@ -100,9 +99,9 @@
       {/if}
     {/if}
     {#if !r.auto}
-      {@const { status, pp, ur, hp, simulatedFinal } = p.hudFor(r, time)}
+      {@const { status, pp, ur, hp, playback, recordedFinal, simulatedFinal } = p.hudFor(r, time)}
       <Layout kind="between">
-        <Note>{playbackLabel(r)}</Note>
+        <Note>{playback}</Note>
         <Text size="small">{pp}{ur ? ' · ' + ur : ''}</Text>
       </Layout>
       <Layout kind="between">
@@ -118,19 +117,8 @@
           </Button>
         {/if}
       </Layout>
-      {#if simulatedFinal !== undefined}<Note>
-          Simulated · {simulatedFinal.toLocaleString()} points · {simulatedFinal === r.score
-            ? 'Matches recording'
-            : 'Estimate'}
-        </Note>{/if}
-      <Note>
-        Recorded final · {r.score.toLocaleString()} points · {r.combo}× · {r.misses} misses{r.lazer
-          ?.passed === false
-          ? ' · Failed'
-          : ''}{r.lazer?.pp != null && Number.isFinite(r.lazer.pp) && r.lazer.pp >= 0
-          ? ' · ' + r.lazer.pp.toFixed(1) + ' pp'
-          : ''}
-      </Note>
+      {#if simulatedFinal}<Note>{simulatedFinal}</Note>{/if}
+      <Note>{recordedFinal}</Note>
       {#if f && hp != null}<Note>{Math.round(hp * 100)}% HP · simulated</Note>{/if}
     {/if}
     {#if f}

@@ -131,8 +131,13 @@
             </strong>{stamp(Math.max(0, row.time))}
           </Layout>
           {#if !row.auto}
-            <Note>{row.pp}{row.ur ? ' · ' + row.ur : ''}</Note>
+            <Layout kind="between">
+              <Note>{row.playback}</Note>
+              <Note>{row.pp}{row.ur ? ' · ' + row.ur : ''}</Note>
+            </Layout>
             <Note>Map status · {row.status ?? 'Unknown'}</Note>
+            {#if row.simulatedFinal}<Note>{row.simulatedFinal}</Note>{/if}
+            <Note>{row.recordedFinal}</Note>
           {/if}
           {#if !row.auto && row.hp != null}<Note>
               {Math.round(row.hp * 100) + '% HP · simulated'}

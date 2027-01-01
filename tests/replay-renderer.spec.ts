@@ -3,6 +3,7 @@ import { grade, points, windows } from '../modules/replay-viewer/src/windows.ts'
 import { analysisFor, liveUr } from '../modules/replay-viewer/src/review.ts';
 import {
   livePp,
+  resultLabels,
   performanceRequest,
   performanceQueue,
   scoreInput,
@@ -909,6 +910,31 @@ test('live UR follows successful timed judgements, rate changes and reverse seek
   ];
   expect(liveUr(mania.map, mania.replay, 1509)).toBeUndefined();
   expect(liveUr(mania.map, mania.replay, 1510)).toBeCloseTo(100);
+});
+
+test('inspector keeps recorded lazer PP, estimates and missing values distinct', () => {
+  const { replay } = fixture(0);
+  const attempt = {
+    ...replay,
+    version: 30000001,
+    score: 620,
+    estimates: [[1000, 12.6]] as [number, number][],
+    simulated: [600],
+    lazer: { passed: false, pp: 0 },
+  };
+  expect(resultLabels(attempt)).toEqual({
+    playback: 'lazer · emulated',
+    recordedFinal: 'Recorded final · 620 points · 0× · 0 misses · Failed · 0.0 pp',
+    simulatedFinal: 'Simulated · 600 points · Estimate',
+  });
+  expect(livePp(attempt, 1000)).toBe(12.6);
+  for (const pp of [undefined, null, -1, Number.NaN]) {
+    expect(resultLabels({ ...attempt, lazer: { pp } }).recordedFinal).toContain('No recorded PP');
+  }
+  expect(resultLabels({ ...attempt, auto: true })).toEqual({});
+  expect(resultLabels({ ...attempt, simulated: [620] }).simulatedFinal).toContain(
+    'Matches recording',
+  );
 });
 
 test('viewer retries superseded PP once and discards a removed track', async () => {

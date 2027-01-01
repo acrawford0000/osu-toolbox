@@ -1360,11 +1360,19 @@ test('toolbox · ranked status retries and follows a revision across attempts an
   await check.last().click();
   await expect(page.getByText('Map status · Ranked')).toHaveCount(2);
   await expect(check).toHaveCount(0);
+  const finalLabels = await page.getByText(/^Recorded final · /).allTextContents();
+  expect(finalLabels).toHaveLength(2);
+  expect(finalLabels.every((text) => text.endsWith('No recorded PP'))).toBe(true);
   const popup = page.waitForEvent('popup');
   await button(page, 'Pop out event inspector').click();
   const detached = await popup;
   await expect(detached.getByText('Map status · Ranked')).toHaveCount(2);
   await expect(detached.getByText('≈1.0 pp · 0.0 UR')).toBeVisible();
+  await expect(detached.getByText(/^Recorded final · /)).toHaveText(finalLabels);
+  await expect(detached.getByText(/^Simulated · .*Estimate$/)).toHaveCount(2);
+  await expect(detached.getByText('stable · emulated', { exact: true })).toHaveCount(2);
+  if (process.env.TOURNEY_SHOTS)
+    await detached.screenshot({ path: process.env.TOURNEY_SHOTS + '/toolbox-detached-finals.png' });
   await expect(seek(page)).toHaveValue('1875');
   expect((await recordedCalls(page)).filter((c) => c === 'viewer_ranked_status')).toHaveLength(2);
 });

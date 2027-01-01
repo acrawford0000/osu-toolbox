@@ -172,7 +172,7 @@ The viewer supports numbered frame animations, high-resolution variants, common 
 
 ## Reading the playback HUD
 
-The default HUD identifies the recorded stable or lazer format and labels emulated playback. In **Inspector**, each attempt uses its own chart clock and difficulty. **Recorded final** comes from the replay header. The simulated score, live accuracy, current combo and PP use inferred events. Zero simulated HP does not establish when the original play ended. The inspector labels a failure only when the recording explicitly reports it.
+The default HUD identifies the recorded stable or lazer format and labels emulated playback. In **Inspector**, each attempt uses its own chart clock and difficulty. Both the main inspector and **Pop out event inspector** show each recording’s format, **Recorded final** from the replay header and a separate **Simulated** total when available. **No recorded PP** means the header has no usable PP result. An explicit zero remains 0.0 pp. The simulated score, live accuracy, current combo and **≈ pp** use inferred events. Zero simulated HP does not establish when the original play ended. The inspector labels a failure only when the recording explicitly reports it.
 
 **Check online** looks up the current beatmap status on osu! by exact revision. An unknown status means the viewer has no verified result. A successful check updates all session attempts on that revision, including later comparisons and the detached inspector. A different difficulty needs its own check even when it shares the same audio. A missing or failed lookup leaves playback available and lets you retry. Imported layouts can display the result through **Beatmap attribute → Ranked Status**.
 

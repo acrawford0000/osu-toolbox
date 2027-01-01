@@ -20,6 +20,7 @@ function beatmapID(input: string) {
 
 export const actions = [
   { value: 'settings', label: 'Check room settings' },
+  { value: 'ready', label: 'Check player readiness' },
   { value: 'addref', label: 'Add a referee' },
   { value: 'timer', label: 'Start a timer' },
   { value: 'aborttimer', label: 'Cancel countdown' },
@@ -42,6 +43,8 @@ export function roomCommand(action: string, target: string, option = '') {
       ? value
       : '';
   switch (action) {
+    case 'ready':
+      return '!mp settings';
     case 'settings':
     case 'aborttimer':
     case 'listrefs':
@@ -73,13 +76,23 @@ export function roomCommand(action: string, target: string, option = '') {
   }
 }
 
-type Preview = { roster: Pair<string[]>; warning: string; beatmapId?: number } | { error: string };
+type PlayerStatus = { slot: number; name: string; status: string };
+type Preview =
+  | {
+      roster: Pair<string[]>;
+      players: PlayerStatus[];
+      verified: boolean;
+      warning: string;
+      beatmapId?: number;
+    }
+  | { error: string };
 
 export function parseSettings(text: string, room: string, size: number): Preview {
   if (text.length > 16384 || !joinCommand(room) || !Number.isInteger(size) || size < 1 || size > 8)
     return { error: 'Choose a valid room and paste one settings reply up to 16 KiB.' };
 
   const roster: Pair<string[]> = [Array(size).fill(''), Array(size).fill('')];
+  const players: PlayerStatus[] = [];
   const ids = new Set<string>();
   const names = new Set<string>();
   let count: number | undefined;
@@ -114,14 +127,14 @@ export function parseSettings(text: string, room: string, size: number): Preview
     }
     if (!/^Slot\b/i.test(line)) continue;
     const row =
-      /^Slot +(\d{1,2}) +(?:Ready|Not Ready|No Map|Playing|Complete) +https:\/\/osu\.ppy\.sh\/(?:u|users)\/([1-9]\d{0,9}) +(.+)$/i.exec(
+      /^Slot +(\d{1,2}) +(Ready|Not Ready|No Map|Playing|Complete) +https:\/\/osu\.ppy\.sh\/(?:u|users)\/([1-9]\d{0,9}) +(.+)$/i.exec(
         line,
       );
     if (!row) return { error: 'Include each Slot line with its player profile link.' };
     const slot = Number(row[1]);
     if (slot < 1 || slot > size * 2)
       return { error: 'Choose enough slots per side for every player.' };
-    const suffix = /^(.+?) +\[([^\]]*)\]$/.exec(row[3]!);
+    const suffix = /^(.+?) +\[([^\]]*)\]$/.exec(row[4]!);
     const details =
       suffix &&
       /^(?:$|Host\b|Team (?:Blue|Red)\b|NoFail\b|Easy\b|Hidden\b|HardRock\b|SuddenDeath\b|DoubleTime\b|HalfTime\b|Nightcore\b|Flashlight\b|SpunOut\b|Perfect\b|FadeIn\b|Mirror\b)/i.test(
@@ -129,15 +142,16 @@ export function parseSettings(text: string, room: string, size: number): Preview
       )
         ? suffix
         : null;
-    const name = (details?.[1] ?? row[3]!).trim();
+    const name = (details?.[1] ?? row[4]!).trim();
     if (!username.test(name)) return { error: 'Check the player names in the Slot lines.' };
     const side = slot <= size ? 0 : 1;
     const index = (slot - 1) % size;
     const key = name.toLowerCase().replaceAll(' ', '_');
-    if (roster[side][index] || ids.has(row[2]!) || names.has(key))
+    if (roster[side][index] || ids.has(row[3]!) || names.has(key))
       return { error: 'Check for repeated slots or players.' };
     roster[side][index] = name;
-    ids.add(row[2]!);
+    players.push({ slot, name, status: row[2]!.toLowerCase() });
+    ids.add(row[3]!);
     names.add(key);
     const team = /\bTeam (Red|Blue)\b/i.exec(details?.[2] ?? '')?.[1]?.toLowerCase();
     if (team && team !== (side ? 'red' : 'blue')) mismatch = true;
@@ -150,7 +164,7 @@ export function parseSettings(text: string, room: string, size: number): Preview
   ]
     .filter(Boolean)
     .join(' ');
-  return verified && mapLines === 1 && beatmapId
-    ? { roster, warning, beatmapId }
-    : { roster, warning };
+  players.sort((a, b) => a.slot - b.slot);
+  const snapshot = { roster, players, verified, warning };
+  return verified && mapLines === 1 && beatmapId ? { ...snapshot, beatmapId } : snapshot;
 }

@@ -1,7 +1,7 @@
 import type { Board, Pair, Side } from './match';
 import { available, type Feed } from './capture';
 import { scenery, gradientLayer } from './scenery';
-import { groups, bounded, type Box, type Studio } from './studio';
+import { groups, bounded, typefaces, type Box, type Studio } from './studio';
 
 export type Slot = {
   id: string;
@@ -104,6 +104,8 @@ export function draw(
   const { board, players, observer, studio } = scene;
   const { boxes, totals } = studio;
   const { base, ink, field } = colors;
+  const font = (weight: number, size: number) =>
+    Math.min(900, weight + (studio.bold ? 200 : 0)) + ' ' + size + 'px ' + typefaces[studio.face];
   const teamColor = (id: Side) => studio.colors[id] || colors.teams[id];
   const [left, right] = board.teams as Pair<Board['teams'][number]>;
 
@@ -133,7 +135,7 @@ export function draw(
   ) {
     if (!label || size < 1 || limit < 1) return 0;
     ctx.fillStyle = color;
-    ctx.font = weight + ' ' + size + 'px "Segoe UI", sans-serif';
+    ctx.font = font(weight, size);
     ctx.textAlign = align;
     let measured = ctx.measureText(label).width;
     if (measured > limit) {
@@ -234,9 +236,9 @@ export function draw(
     const title = studio.title || summary;
     const detail = [studio.round, studio.title && summary].filter(Boolean).join('   ·   ');
     const max = 0.24 * w;
-    ctx.font = '700 ' + 24 * size + 'px "Segoe UI", sans-serif';
+    ctx.font = font(700, 24 * size);
     const titleWidth = ctx.measureText(title).width;
-    ctx.font = '500 ' + 18 * size + 'px "Segoe UI", sans-serif';
+    ctx.font = font(500, 18 * size);
     const brandWidth = Math.min(max, Math.max(titleWidth, ctx.measureText(detail).width));
     const offset = logo ? size * 31 : 0;
     if (logo)
@@ -277,7 +279,7 @@ export function draw(
       text(name, x, cy - 35 * scale, 28 * scale, 430 * scale);
       ctx.save();
       ctx.fillStyle = ink;
-      ctx.font = '750 ' + 65 * scale + 'px "Segoe UI", sans-serif';
+      ctx.font = font(750, 65 * scale);
       ctx.textAlign = 'center';
       // Scores must never be ellipsized, including twelve-digit totals.
       ctx.fillText(total, x, cy + 36 * scale, 426 * scale);

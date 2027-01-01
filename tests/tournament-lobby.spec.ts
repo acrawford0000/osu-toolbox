@@ -311,6 +311,68 @@ test('toolbox drops superseded stable map snapshots when the score feed disconne
   await expect(old).toBeVisible();
 });
 
+test('toolbox checks readiness and prepares stable commands only on request', async ({ page }) => {
+  await start(page);
+  await page.evaluate(() => {
+    const lines: string[] = [];
+    Reflect.set(window, 'clipboardLines', lines);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text: string) => {
+          lines.push(text);
+        },
+      },
+    });
+  });
+  const copied = () => page.evaluate(() => Reflect.get(window, 'clipboardLines'));
+  const command = field(page, 'Room command');
+  const copy = button(page, 'Copy command');
+  await field(page, 'Lobby ID or URL').fill('81421');
+  await command.selectOption('ready');
+  await expect(page.getByText('!mp settings', { exact: true })).toBeVisible();
+  await field(page, 'Slots per side').selectOption('2');
+  await field(page, 'Paste BanchoBot reply').evaluate((node) => {
+    const clip = new DataTransfer();
+    clip.setData(
+      'text/plain',
+      [
+        'Room name: Fixture, History: https://osu.ppy.sh/mp/81421',
+        'Players: 2',
+        'Slot 1 Ready https://osu.ppy.sh/u/110 North Star',
+        'Slot 3 No Map https://osu.ppy.sh/u/101 Pine',
+      ].join('\n'),
+    );
+    node.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: clip, bubbles: true, cancelable: true }),
+    );
+  });
+  await expect(page.getByText('Last reply · 1 of 2 players ready · 2 empty slots')).toBeVisible();
+  await expect(page.getByText('3 Pine (no map)', { exact: false })).toBeVisible();
+  await command.selectOption('move');
+  await field(page, 'Player from reply').selectOption('1');
+  await field(page, 'Destination slot').selectOption('2');
+  await expect(page.getByText('!mp move North_Star 2', { exact: true })).toBeVisible();
+  await command.selectOption('team');
+  await field(page, 'Team colour').selectOption('red');
+  await expect(page.getByText('!mp team North_Star red', { exact: true })).toBeVisible();
+  await shot(page, 'readiness');
+  expect(await copied()).toEqual([]);
+  await copy.click();
+  await button(page, 'Prepare start').click();
+  await expect(command).toBeFocused();
+  await expect(page.getByText('!mp start 10', { exact: true })).toBeVisible();
+  await command.selectOption('invite');
+  await field(page, 'Player username or #ID').fill('Fresh Player');
+  await expect(page.getByText('!mp invite Fresh_Player', { exact: true })).toBeVisible();
+  await field(page, 'Lobby ID or URL').fill('99999');
+  await expect(page.getByText('players ready')).toHaveCount(0);
+  await command.selectOption('team');
+  await expect(field(page, 'Player from reply')).toHaveCount(0);
+  await expect(copy).toBeDisabled();
+  expect(await copied()).toEqual(['!mp team North_Star red']);
+  expect((await calls(page)).filter((c) => c.command.startsWith('lazer_referee_'))).toHaveLength(0);
+});
+
 test('toolbox stable room safely separates past and current players', async ({ page }) => {
   await start(page);
   await field(page, 'Lobby ID or URL').fill('https://osu.ppy.sh/community/matches/81421');

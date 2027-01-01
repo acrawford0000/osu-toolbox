@@ -252,6 +252,158 @@ test('Toolbox previews only confirmed post-game results and upgrades older scene
   await expect.poll(frame).toContain('Waiting for a recorded result');
 });
 
+test('Toolbox stream fonts follow shared branding and scoped scenes across a device save', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto(url);
+  const click = (name: string) => button(page, name).click();
+  const control = (name: string) => page.getByLabel(name, { exact: true });
+  await input(page, 'Left team').fill('Blue');
+  await input(page, 'Right team').fill('Red');
+  await click('Start match');
+  await click('Set up capture');
+  await control('Controls').selectOption('Branding');
+  const font = control('Stream font');
+  await expect(font).toHaveValue('Segoe UI');
+  await font.selectOption('Georgia');
+  await control('Scene').selectOption('soon');
+  await expect(font).toHaveValue('Georgia');
+  await click('Customize this scene');
+  await font.selectOption('Consolas');
+  await control('Bolder text').check();
+  const preview = control('Gameplay preview');
+  await preview.evaluate((node) => {
+    const ctx = (node as HTMLCanvasElement).getContext('2d')!;
+    const draw = ctx.fillText.bind(ctx);
+    ctx.fillText = (...args) => {
+      if (args[0] === 'Starting soon') node.setAttribute('data-face', ctx.font);
+      draw(...args);
+    };
+  });
+  await expect(preview).toHaveAttribute('data-face', /900 .*Consolas/);
+  await click('Save layout');
+  await expect(page.getByText('Stream layout saved on this device.')).toBeVisible();
+  await font.selectOption('Arial');
+  await click('Load layout');
+  await expect(page.getByText('Stream layout loaded in preview.')).toBeVisible();
+  await expect(font).toHaveValue('Consolas');
+  await expect(control('Bolder text')).toBeChecked();
+  if (process.env.TOURNEY_SHOTS) {
+    await preview.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+    await page.screenshot({ path: process.env.TOURNEY_SHOTS + '/toolbox-stream-fonts.png' });
+  }
+  await click('Use shared branding');
+  await expect(font).toHaveValue('Georgia');
+  await expect(control('Bolder text')).not.toBeChecked();
+});
+
+test('Toolbox shares a validated stream template without exporting private profile data', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto(url);
+  const click = (name: string) => button(page, name).click();
+  const control = (name: string) => page.getByLabel(name, { exact: true });
+  await input(page, 'Left team').fill('Private North');
+  await input(page, 'Right team').fill('Private South');
+  await click('Start match');
+  await input(page, 'Beatmap (optional)').fill('Private draft');
+  await click('Set up capture');
+  await control('Players per side').selectOption('3');
+  await click('Manage scenes');
+  await input(page, 'Scene name').fill('Private duplicate');
+  await click('Duplicate scene');
+  await control('Lobby chat').check();
+  await control('Controls').selectOption('Branding');
+  await click('Customize this scene');
+  await control('Stream font').selectOption('Georgia');
+  await input(page, 'Tournament name').fill('Private branding');
+  await control('Controls').selectOption('Layout');
+  await control('Layer').selectOption('header');
+  await control('Lock position').check();
+  await click('Save layout');
+  await expect(page.getByText('Stream layout saved on this device.')).toBeVisible();
+  await click('Layout files');
+  const dialog = page.getByRole('dialog', { name: 'Layout files' });
+  const pending = page.waitForEvent('download');
+  await dialog.getByRole('link', { name: 'Download layout (JSON)' }).click();
+  const download = await pending;
+  const template = (await json(await download.createReadStream())) as {
+    version: number;
+    kind: string;
+    counts: number[];
+    style: { face: string; gradients: unknown[] };
+    boxes: Record<string, { x: number; hidden: boolean; locked: boolean }>;
+  };
+  expect(JSON.stringify(template)).not.toContain('Private');
+  expect(template.kind).toBe('Gameplay');
+  expect(template.style.face).toBe('Georgia');
+  expect(template.boxes.header?.locked).toBe(true);
+  expect(template.boxes.chat?.hidden).toBe(false);
+  expect(template.counts).toEqual([3, 3]);
+  expect(template.boxes['slot-1-2']).toBeDefined();
+  const upload = (data: unknown) =>
+    dialog.locator('input[type=file]').setInputFiles({
+      name: 'layout.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(typeof data === 'string' ? data : JSON.stringify(data)),
+    });
+  const apply = button(page, 'Add to preview');
+  await upload(template);
+  await expect(apply).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(button(page, 'Layout files')).toBeFocused();
+  await expect(control('Scene')).toHaveValue(/^custom-/);
+  await control('Scene').selectOption('Teams');
+  await click('Layout files');
+  for (const [data, reason] of [
+    ['{', 'Could not read'],
+    [' '.repeat(128 * 1024 + 1), 'non-empty layout'],
+    [{ ...template, version: 2 }, 'Unsupported layout'],
+    [
+      { ...template, boxes: { ...template.boxes, header: { ...template.boxes.header, x: 1 } } },
+      'Invalid stream',
+    ],
+    [{ ...template, style: { ...template.style, face: 'url(unsafe)' } }, 'Invalid stream'],
+    [
+      { ...template, boxes: { ...template.boxes, 'slot-1-3': template.boxes.header } },
+      'Invalid stream',
+    ],
+    [{ ...template, boxes: {} }, 'Invalid stream'],
+    [{ ...template, style: { ...template.style, gradients: [{}, {}] } }, 'Invalid stream'],
+    [{ ...template, ['__proto__']: { danger: true } }, 'Invalid stream'],
+    [{ ...template, roster: ['Private'] }, 'Invalid stream'],
+    [{ ...template, counts: [4, 3] }, 'Match the player counts'],
+  ] as const) {
+    await upload(data);
+    await expect(dialog.getByText(reason, { exact: false })).toBeVisible();
+    await expect(apply).toHaveCount(0);
+  }
+  await upload(template);
+  await expect(apply).toBeVisible();
+  if (process.env.TOURNEY_SHOTS)
+    await page.screenshot({ path: process.env.TOURNEY_SHOTS + '/toolbox-layout-file.png' });
+  await apply.click();
+  await expect(page.getByText(/Imported Gameplay added to private preview/)).toBeVisible();
+  await expect(control('Lock position')).toBeChecked();
+  await expect(button(page, 'Undo layout')).toBeDisabled();
+  await control('Controls').selectOption('Scenes');
+  await expect(control('Lobby chat')).not.toBeChecked();
+  await control('Controls').selectOption('Branding');
+  await expect(control('Stream font')).toHaveValue('Georgia');
+  await expect(input(page, 'Tournament name')).toHaveValue('');
+  await expect(input(page, 'Beatmap (optional)')).toHaveValue('Private draft');
+  await expect(page.getByText('Scoreboard closed', { exact: true })).toBeVisible();
+  await click('Settings');
+  await page.goBack();
+  await expect(control('Scene').locator('option:checked')).toHaveText('Imported Gameplay');
+  await click('Load layout');
+  await expect(page.getByText('Stream layout loaded in preview.')).toBeVisible();
+  await expect(control('Scene').locator('option:checked')).toHaveText('Private duplicate');
+  await expect(control('Scene').getByRole('option', { name: 'Imported Gameplay' })).toHaveCount(0);
+});
+
 test('Toolbox previews optional scene fades and respects reduced motion', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto(url);
