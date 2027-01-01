@@ -47,8 +47,6 @@ fn main() -> tauri::Result<()> {
                 counter::pp_open,
                 counter::pp_companion_action,
                 output::pp_window,
-                output::pp_gesture,
-                output::pp_ready,
                 signature::open_stats_signature,
                 score_bridge::managed::pool::tournament_details,
                 score_bridge::managed::pool::tournament_check,

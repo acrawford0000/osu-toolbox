@@ -35,11 +35,9 @@ export type Host = {
   library: (provider: Provider, action: LibraryAction, id: string) => Promise<LibraryState | null>;
   preview: (provider: Provider, id: string) => Promise<string>;
   native: boolean;
-  ready: () => Promise<boolean>;
   status: () => Promise<Snapshot>;
   latest: () => Promise<string>;
   open: (link: Link) => Promise<void>;
   action: (action: Action) => Promise<number | null>;
   output: (action: Operation) => Promise<Output | null>;
-  gesture: (gesture: string) => Promise<void>;
 };

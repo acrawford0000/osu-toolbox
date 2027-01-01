@@ -47,7 +47,6 @@ export const ppHost: Host = {
   library: (provider, action, id) =>
     invoke<LibraryState | null>('pp_library', { provider, action, id }),
   preview: (provider, id) => invoke<string>('pp_preview', { provider, id }),
-  ready: () => invoke<boolean>('pp_ready'),
   status: () => invoke<Snapshot>('pp_status'),
   latest: () => invoke<string>('pp_latest'),
   open: async (link) => {
@@ -57,5 +56,4 @@ export const ppHost: Host = {
   action: (action) => invoke('pp_companion_action', { action }),
   output: async (action) =>
     isTauri() ? invoke<Output | null>('pp_window', { action }) : demo(action),
-  gesture: (gesture) => invoke('pp_gesture', { gesture }),
 };

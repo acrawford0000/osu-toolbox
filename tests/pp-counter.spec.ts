@@ -168,7 +168,6 @@ async function mockDesktop(page: Page) {
               ),
             };
           }
-          if (cmd === 'pp_ready') return !Reflect.get(window, 'ppConflict');
           if (cmd === 'pp_status')
             return {
               installed: [...starters],
@@ -189,6 +188,8 @@ async function mockDesktop(page: Page) {
           }
           if (cmd === 'pp_open') return;
           if (cmd === 'pp_window') {
+            if (action?.kind === 'show' && Reflect.get(window, 'ppConflict'))
+              throw 'tosu is not serving this counter.';
             if (action?.kind === 'show') current = { id: action.id!, pinned: false };
             if (action?.kind === 'close') current = null;
             if (action?.kind === 'pin' && current) current.pinned = !!action.value;
@@ -282,38 +283,38 @@ test('Prism installs in tosu and opens in the browser', async ({ page }) => {
   expect(calls).toContain('browser:prism');
   expect(calls).not.toContain('pp_window:show');
 });
-test('Output discards stale values and never mounts the launcher', async ({ page }) => {
-  await mockDesktop(page);
-  await page.routeWebSocket('ws://127.0.0.1:24050/websocket/v2', (ws) =>
-    ws.send(JSON.stringify(packet)),
-  );
-  await page.goto(root + '#pp-output-orbit');
-  await expect(page.locator('canvas')).toHaveAttribute('aria-label', '248 pp');
-  await expect(page.locator('canvas')).toHaveAttribute('aria-label', 'Waiting for live PP');
-  await expect(page.getByRole('main')).toHaveCount(0);
-  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('private');
-});
-
-test('An unrelated listener cannot feed the native overlay', async ({ page }) => {
-  await mockDesktop(page);
-  await page.addInitScript(() => {
-    Reflect.set(window, 'ppConflict', true);
-  });
+test('Browser-only sample window never opens a live connection or mounts the launcher', async ({
+  page,
+}) => {
   let connections = 0;
-  await page.routeWebSocket('ws://127.0.0.1:24050/websocket/v2', (ws) => {
+  await page.routeWebSocket('ws://127.0.0.1:24050/websocket/v2', () => {
     connections++;
-    ws.send(JSON.stringify(packet));
   });
-  await page.goto(root + '#pp-output-ribbon');
-  await expect(page.locator('canvas')).toHaveAttribute('aria-label', 'Waiting for live PP');
-  await expect
-    .poll(() => page.evaluate(() => Reflect.get(window, 'ppCalls')))
-    .toContain('pp_ready:');
+  await page.goto(root + '#pp-output-orbit');
+  await expect(page.locator('canvas')).toBeVisible();
+  await expect(page.getByRole('main')).toHaveCount(0);
   expect(connections).toBe(0);
-  await page.evaluate(() => Reflect.set(window, 'ppConflict', false));
-  await expect(page.locator('canvas')).toHaveAttribute('aria-label', '248 pp', { timeout: 8000 });
 });
-
+test('Desktop window retries the installed counter without a browser or sample fallback', async ({
+  page,
+}) => {
+  await mockDesktop(page);
+  await page.routeWebSocket('ws://127.0.0.1:24050/websocket/v2', () => {});
+  await page.goto(route);
+  await button(page, 'Preview Lazer Prism, not installed').click();
+  await button(page, 'Install Lazer Prism').click();
+  await page.evaluate(() => Reflect.set(window, 'ppConflict', true));
+  await button(page, 'Desktop window').click();
+  await expect(page.getByText('tosu is not serving this counter.')).toBeVisible();
+  await expect(button(page, 'Reset position')).toHaveCount(0);
+  await page.evaluate(() => Reflect.set(window, 'ppConflict', false));
+  await button(page, 'Desktop window').click();
+  await expect(page.getByText('Live tosu window')).toBeVisible();
+  const calls: string[] = await page.evaluate(() => Reflect.get(window, 'ppCalls'));
+  expect(calls.filter((c) => c === 'pp_window:show')).toHaveLength(2);
+  expect(calls).not.toContain('browser:prism');
+  expect(page.context().pages()).toHaveLength(1);
+});
 test('Discover, filter and keep community stars across sources and sessions', async ({ page }) => {
   await page.setViewportSize({ width: 480, height: 800 });
   await page.goto(route);

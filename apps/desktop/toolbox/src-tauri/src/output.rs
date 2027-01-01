@@ -1,14 +1,13 @@
-//! One first-party PP surface, with no access to the main Toolbox command set.
+//! One display-only webview for the installed counter served by tosu.
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tauri::{
     Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent,
     ipc::Invoke,
-    menu::{CheckMenuItem, Menu, MenuItem},
-    webview::NewWindowResponse,
+    webview::{NewWindowResponse, PermissionResponse},
 };
 use tokio::sync::Mutex;
-const PREFIX: &str = "pp-output-";
+const PREFIX: &str = "pp-tosu-";
 const ERROR: &str = "Overlay window unavailable. Reset its position or reopen it.";
 type Reply<T> = Result<T, &'static str>;
 
@@ -20,9 +19,7 @@ pub(super) fn restrict_counter_and_preview_commands<R: Runtime>(
 ) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     let handler = score_bridge::managed::preview::restrict_preview_commands(handler);
     move |invoke| {
-        if invoke.message.webview_ref().label().starts_with(PREFIX)
-            && !matches!(invoke.message.command(), "pp_gesture" | "pp_ready")
-        {
+        if invoke.message.webview_ref().label().starts_with(PREFIX) {
             invoke.resolver.reject("Display only.");
             true
         } else {
@@ -56,19 +53,6 @@ pub(super) enum Action {
     Reset,
     Step { x: i32, y: i32 },
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) enum Gesture {
-    Drag,
-    Menu,
-    Close,
-    Reset,
-    Left,
-    Right,
-    Up,
-    Down,
-}
-
 fn step(child: &WebviewWindow, x: i32, y: i32) -> Reply<()> {
     let mut pos = child.outer_position().map_err(|_| ERROR)?;
     pos.x = pos.x.saturating_add(x.clamp(-1, 1) * 10);
@@ -76,84 +60,32 @@ fn step(child: &WebviewWindow, x: i32, y: i32) -> Reply<()> {
     child.set_position(pos).map_err(|_| ERROR)
 }
 
-fn menu(child: &WebviewWindow) -> tauri::Result<()> {
-    let check = CheckMenuItem::with_id(
-        child,
-        "pp-top",
-        "Always on top",
-        true,
-        child.is_always_on_top()?,
-        None::<&str>,
-    )?;
-    let reset = MenuItem::with_id(child, "pp-reset", "Reset position", true, None::<&str>)?;
-    let close = MenuItem::with_id(child, "pp-close", "Close overlay", true, None::<&str>)?;
-    let popup = Menu::with_items(child, &[&check, &reset, &close])?;
-    child.popup_menu(&popup)
-}
-#[tauri::command]
-pub(super) async fn pp_ready(window: WebviewWindow) -> bool {
-    window.label().starts_with(PREFIX) && pp_companion::dashboard().await.ready
-}
-#[tauri::command]
-pub(super) async fn pp_gesture(window: WebviewWindow, gesture: Gesture) -> Reply<()> {
-    if !window.label().starts_with(PREFIX) {
-        return Err(ERROR);
-    }
-    match gesture {
-        Gesture::Drag => window.start_dragging(),
-        Gesture::Menu => menu(&window),
-        Gesture::Close => window.destroy(),
-        Gesture::Reset => window.center(),
-        Gesture::Left => return step(&window, -1, 0),
-        Gesture::Right => return step(&window, 1, 0),
-        Gesture::Up => return step(&window, 0, -1),
-        Gesture::Down => return step(&window, 0, 1),
-    }
-    .map_err(|_| ERROR)
-}
-fn create(owner: &WebviewWindow, id: &str, old: Option<&WebviewWindow>) -> Reply<WebviewWindow> {
+fn create(
+    owner: &Window,
+    id: &str,
+    address: &str,
+    old: Option<&WebviewWindow>,
+) -> Reply<WebviewWindow> {
     let recipe = owner.state::<crate::counter::catalog::Catalog>().find(id);
     let (width, height) = pp_companion::catalog::size(id, recipe.as_ref()).ok_or(ERROR)?;
-    let snapshot = serde_json::to_string(&recipe).map_err(|_| ERROR)?;
-    let base = owner.url().map_err(|_| ERROR)?;
     let label = format!("{PREFIX}{id}");
-    let expected = label.clone();
-    let route = WebviewUrl::App(format!("index.html#{label}").into());
+    let expected = tauri::Url::parse(address).map_err(|_| ERROR)?;
+    let route = WebviewUrl::External(expected.clone());
     let pinned = old.is_some_and(|w| w.is_always_on_top().unwrap_or(false));
     let child = WebviewWindowBuilder::new(owner.app_handle(), label, route)
-        .initialization_script(format!("window.__counterRecipe={snapshot};"))
-        .title(format!("PP Counter · {id}"))
-        .decorations(false)
-        .shadow(false)
+        .title(format!("tosu · {id}"))
+        .incognito(true)
+        .maximizable(false)
         .resizable(false)
         .inner_size(width.into(), height.into())
         .center()
         .focused(false)
         .visible(false)
         .always_on_top(pinned)
-        .on_navigation(move |url| {
-            url.scheme() == base.scheme()
-                && url.host() == base.host()
-                && url.port() == base.port()
-                && matches!(url.path(), "/" | "/index.html")
-                && url.query().is_none()
-                && url.fragment() == Some(&expected)
-        })
+        .on_navigation(move |url| url == &expected)
         .on_new_window(|_, _| NewWindowResponse::Deny)
-        .on_menu_event(|window, e| match e.id().as_ref() {
-            "pp-top" => {
-                if let Ok(value) = window.is_always_on_top() {
-                    let _ = window.set_always_on_top(!value);
-                }
-            }
-            "pp-reset" => {
-                let _ = window.center();
-            }
-            "pp-close" => {
-                let _ = window.destroy();
-            }
-            _ => {}
-        })
+        .on_permission_request(|_, _| PermissionResponse::Deny)
+        .on_download(|_, _| false)
         .build()
         .map_err(|_| ERROR)?;
     if let Some(pos) = old.and_then(|w| w.outer_position().ok()) {
@@ -168,7 +100,7 @@ fn create(owner: &WebviewWindow, id: &str, old: Option<&WebviewWindow>) -> Reply
     }
     Ok(child)
 }
-fn current(owner: &WebviewWindow) -> Option<WebviewWindow> {
+fn current(owner: &Window) -> Option<WebviewWindow> {
     owner
         .webview_windows()
         .into_iter()
@@ -177,7 +109,7 @@ fn current(owner: &WebviewWindow) -> Option<WebviewWindow> {
 }
 #[tauri::command]
 pub(super) async fn pp_window(
-    window: WebviewWindow,
+    window: Window,
     action: Action,
     state: tauri::State<'_, Output>,
 ) -> Reply<Option<Status>> {
@@ -187,15 +119,19 @@ pub(super) async fn pp_window(
     let _lock = state.0.lock().await;
     let previous = current(&window);
     let child = if let Action::Show { id } = action {
+        let address = crate::counter::served_counter(window.clone(), id.clone()).await?;
         if previous
             .as_ref()
             .is_some_and(|w| w.label().strip_prefix(PREFIX) == Some(&id))
         {
             let same = previous.ok_or(ERROR)?;
+            same.reload().map_err(|_| ERROR)?;
+            same.unminimize().map_err(|_| ERROR)?;
             same.show().map_err(|_| ERROR)?;
+            same.set_focus().map_err(|_| ERROR)?;
             same
         } else {
-            create(&window, &id, previous.as_ref())?
+            create(&window, &id, &address, previous.as_ref())?
         }
     } else {
         let Some(child) = previous else {
@@ -213,7 +149,10 @@ pub(super) async fn pp_window(
                 return Err(ERROR);
             }
             Action::Pin { value } => child.set_always_on_top(value).map_err(|_| ERROR)?,
-            Action::Move => child.set_focus().map_err(|_| ERROR)?,
+            Action::Move => {
+                child.unminimize().map_err(|_| ERROR)?;
+                child.set_focus().map_err(|_| ERROR)?;
+            }
             Action::Reset => child.center().map_err(|_| ERROR)?,
             Action::Step { x, y } => step(&child, x, y)?,
             Action::Status | Action::Show { .. } => {}

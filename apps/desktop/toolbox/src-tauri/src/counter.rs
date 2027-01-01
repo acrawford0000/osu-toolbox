@@ -140,22 +140,27 @@ fn local(file: tauri_plugin_dialog::FilePath) -> Reply<PathBuf> {
     }
     Ok(path)
 }
+pub(super) async fn served_counter(window: Window, id: String) -> Reply<String> {
+    main_only(&window)?;
+    let overlay = tauri::async_runtime::spawn_blocking(move || {
+        let state = window.state::<Mutex<Session>>();
+        let mut session = state.try_lock().map_err(|_| BUSY)?;
+        restore(&window, &mut session)?;
+        let root = destination(&window, &session, false)?;
+        let recipe = window.state::<catalog::Catalog>().find(&id);
+        pp_companion::installed(root.path()?, &id, recipe.as_ref())
+            .ok_or("Counter missing or incomplete. Refresh and check your static folder.")
+    })
+    .await
+    .map_err(|_| FAILED)??;
+    overlay.served_url().await
+}
+
 #[tauri::command]
 pub(super) async fn pp_companion_action(window: Window, action: Action) -> Reply<Option<usize>> {
     main_only(&window)?;
     if let Action::Show { id } = action {
-        let overlay = tauri::async_runtime::spawn_blocking(move || {
-            let state = window.state::<Mutex<Session>>();
-            let mut session = state.try_lock().map_err(|_| BUSY)?;
-            restore(&window, &mut session)?;
-            let root = destination(&window, &session, false)?;
-            let recipe = window.state::<catalog::Catalog>().find(&id);
-            pp_companion::installed(root.path()?, &id, recipe.as_ref())
-                .ok_or("Counter missing or incomplete. Refresh and check your static folder.")
-        })
-        .await
-        .map_err(|_| FAILED)??;
-        let url = overlay.served_url().await?;
+        let url = served_counter(window, id).await?;
         tauri::async_runtime::spawn_blocking(move || opener::open_browser(url))
             .await
             .map_err(|_| FAILED)?
