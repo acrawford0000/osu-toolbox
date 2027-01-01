@@ -13,7 +13,7 @@ The browser preview supplies fictional music and collections. Desktop uses your 
 
 Stay on Toolbox Home after opening the app. Approved installations are checked in the background. A stable installation with only a Songs folder can supply music without any scores. If Toolbox asks you to choose an older score history, the delayed library check uses temporary storage and leaves that choice to you.
 
-The visible Toolbox window checks for a new publication every five seconds and after its own background checks. A new song or a changed collection refreshes an open Music browser, including changes published by another window. The current track keeps playing. An unchanged queue keeps its position.
+The visible Toolbox window checks for a new publication every five seconds and after its own background checks. A new song or a changed collection refreshes an open Music browser, including changes published by another window. The current track keeps playing. An unchanged queue keeps its position. If a replacement song is still loading, it starts only if its queue still matches your selection. An unrelated collection edit won’t interrupt the switch.
 
 With the installation disconnected you can still browse the last complete index, but playback requires an accessible copy of the audio. If only some installations are online, the next inventory lists available songs. Reconnect the drive and use **Refresh library** in Beatmap Explorer for an immediate retry. A missing or unreadable collection file keeps the previous list. A readable empty collection database clears it.
 

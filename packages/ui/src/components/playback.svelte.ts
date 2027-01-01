@@ -69,15 +69,16 @@ class Playback {
   floating = $state(false);
   private audio?: HTMLAudioElement;
   private pending?: AbortController;
-  private requestingSong = false;
+  private cancelOnChange = false;
 
   configure(provider: MusicLibrary) {
+    if (this.library !== provider) this.cancelPending();
     this.library = provider;
     this.invalidate();
   }
 
   invalidate() {
-    if (this.requestingSong) this.cancelPending();
+    if (this.cancelOnChange) this.cancelPending();
     const revision = ++this.revision;
     const queue = this.queue;
     if (!this.library || !queue?.revision) {
@@ -86,13 +87,18 @@ class Playback {
     }
     // A scores-only scan or an unrelated collection edit should not disturb
     // the user's place. Never resume from stale offsets in a changed library.
-    const { search, collection } = queue;
-    const clear = () => {
-      if (this.revision === revision && this.queue === queue) this.clearChangedQueue();
-    };
-    void this.library.songs({ search, collection, seed: 0, offset: 0, limit: 1 }).then((page) => {
-      if (page.revision !== queue.revision || page.total !== queue.total) clear();
-    }, clear);
+    void this.queueMatches(queue).then((matches) => {
+      if (!matches && this.revision === revision && this.queue === queue) this.clearChangedQueue();
+    });
+  }
+
+  private async queueMatches({ search, collection, revision, total }: Selection) {
+    try {
+      const page = await this.library?.songs({ search, collection, seed: 0, offset: 0, limit: 1 });
+      return !!page && page.revision === revision && page.total === total;
+    } catch {
+      return false;
+    }
   }
 
   private clearChangedQueue() {
@@ -187,7 +193,7 @@ class Playback {
           load: () => library.track(track.id),
         };
       },
-      true,
+      !target.revision,
       automatic,
     );
   }
@@ -223,7 +229,7 @@ class Playback {
   cancelPending() {
     this.pending?.abort();
     this.pending = undefined;
-    this.requestingSong = false;
+    this.cancelOnChange = false;
     this.loading = false;
   }
 
@@ -251,7 +257,7 @@ class Playback {
 
   private async start(
     next?: (signal: AbortSignal, attempt: number) => Promise<Source>,
-    fromLibrary = false,
+    cancelOnChange = false,
     automatic = false,
   ): Promise<boolean> {
     this.cancelPending();
@@ -265,7 +271,8 @@ class Playback {
 
     const request = new AbortController();
     this.pending = request;
-    this.requestingSong = fromLibrary;
+    this.cancelOnChange = cancelOnChange;
+    let checked = this.revision;
     this.loading = true;
     const timer = setTimeout(() => request.abort(), 8000);
     let resuming = false;
@@ -281,6 +288,17 @@ class Playback {
     });
 
     let message = unavailable;
+    // A peer can publish an unrelated collection while the new song buffers.
+    // Validate the pending selection, which can differ from the playing queue.
+    const confirmQueue = async (queue: Queue) => {
+      checked = this.revision;
+      const matches = await Promise.race([this.queueMatches(queue), interrupted]);
+      request.signal.throwIfAborted();
+      if (!matches) {
+        this.cancelPending();
+        this.notice = 'The library changed. Choose a song again in Browse music.';
+      }
+    };
     try {
       // Auto-advance may skip missing files, but every attempt shares one cancellation and deadline.
       for (let attempt = 0; attempt < (automatic ? autoAttempts : 1); attempt++) {
@@ -293,7 +311,14 @@ class Playback {
             await Promise.race([previous.play(), interrupted]);
             request.signal.throwIfAborted();
           }
-          if (source?.queue) this.queue = source.queue;
+          if (source?.queue) {
+            while (checked !== this.revision) {
+              await confirmQueue(source.queue);
+              request.signal.throwIfAborted();
+            }
+            this.queue = source.queue;
+            this.notice = '';
+          }
           return true;
         }
         let trial: HTMLAudioElement | undefined;
@@ -310,6 +335,10 @@ class Playback {
           trial.src = URL.createObjectURL(new Blob([bytes]));
           await Promise.race([trial.play(), interrupted]);
           request.signal.throwIfAborted();
+          while (source.queue && checked !== this.revision) {
+            await confirmQueue(source.queue);
+            request.signal.throwIfAborted();
+          }
         } catch (error) {
           if (trial) release(trial);
           if (!automatic || !source.queue || request.signal.aborted) throw error;
@@ -321,7 +350,10 @@ class Playback {
         }
         if (previous) release(previous);
         this.attach(trial, source.track);
-        if (source.queue) this.queue = source.queue;
+        if (source.queue) {
+          this.queue = source.queue;
+          this.notice = '';
+        }
         if (attempt)
           this.notice =
             attempt === 1
@@ -338,7 +370,7 @@ class Playback {
       clearTimeout(timer);
       if (this.pending === request) {
         this.pending = undefined;
-        this.requestingSong = false;
+        this.cancelOnChange = false;
         this.loading = false;
       }
     }

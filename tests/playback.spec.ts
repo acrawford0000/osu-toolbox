@@ -150,13 +150,13 @@ test('music browser remains keyboard accessible in the drawer and floating playe
   await expect(page.getByRole('dialog', { name: 'Navigation' })).toBeVisible();
 });
 
-test('a bounded library survives stale pages, failed replacements and a stopped load', async ({
-  page,
-}) => {
+async function boundedLibrary(page: Page) {
   await page.addInitScript(() => {
-    let revision = 'catalog-one';
+    let revision = 1;
+    let publication = 0;
+    window.addEventListener('peer-published', () => publication++);
     window.addEventListener('change-revision', () => {
-      revision = 'catalog-two';
+      revision++;
     });
     // Ten seconds of silent 8 kHz PCM for the local webview fixture.
     const wave = new ArrayBuffer(160044);
@@ -204,7 +204,10 @@ test('a bounded library survives stale pages, failed replacements and a stopped 
             return { mode: 'manual', always: false, configured: true };
           if (command === 'score_storage') return { ready: false, choices: [] };
           switch (command) {
+            case 'music_revision':
+              return String(publication);
             case 'music_collections':
+              document.documentElement.dataset.publication = String(publication);
               return [];
             case 'score_sources':
               return [{ available: true }];
@@ -215,7 +218,7 @@ test('a bounded library survives stale pages, failed replacements and a stopped 
               const total = 1000000;
               return {
                 total,
-                revision,
+                revision: search === 'Other' ? 'unchanged' : 'catalog-' + revision,
                 tracks: Array.from({ length: Math.min(limit, total - offset) }, (_, i) => ({
                   id: String(offset + i),
                   title: (search || 'Track') + ' ' + (offset + i),
@@ -236,6 +239,50 @@ test('a bounded library survives stale pages, failed replacements and a stopped 
     });
   });
   await page.goto(toolbox);
+}
+
+test('peer publications only interrupt a pending song when its queue changes', async ({ page }) => {
+  await page.clock.install();
+  await boundedLibrary(page);
+  const browse = button(page, 'Browse music');
+  await browse.click();
+  await button(page, 'Play Track 0 by Mori').click();
+  await expect(player(page)).toContainText('Track 0');
+  await browse.click();
+  for (const publication of [1, 2]) {
+    const title = publication === 1 ? 'Track' : 'Other';
+    await button(page, 'Play ' + title + ' 3 by Mori').click();
+    await expect(page.locator('html')).toHaveAttribute('data-wait', 'finish-track');
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('change-revision'));
+      window.dispatchEvent(new Event('peer-published'));
+    });
+    await page.clock.fastForward(5100);
+    await expect(page.locator('html')).toHaveAttribute('data-publication', String(publication));
+    await page.evaluate(() => {
+      delete document.documentElement.dataset.wait;
+      window.dispatchEvent(new Event('finish-track'));
+    });
+    if (publication === 1) {
+      await expect(player(page)).toContainText('The library changed.');
+      await expect(button(page, 'Play Track 3 by Mori')).toBeEnabled();
+      await expect(player(page)).toContainText('Track 0');
+      // Replace the old queue with a different selection while the old one changes again.
+      await button(page, 'Play Track 2 by Mori').click();
+      await expect(player(page)).toContainText('Track 2');
+      await browse.click();
+      await page.getByRole('searchbox', { name: 'Search songs' }).fill('Other');
+    }
+  }
+  await expect(player(page)).toContainText('Other 3');
+  await expect(player(page)).not.toContainText('The library changed.');
+  await expect(browser(page)).toHaveCount(0);
+});
+
+test('a bounded library survives stale pages, failed replacements and a stopped load', async ({
+  page,
+}) => {
+  await boundedLibrary(page);
   const browse = button(page, 'Browse music');
   await browse.click();
   const rows = browser(page).getByRole('listitem');
