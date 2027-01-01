@@ -574,6 +574,7 @@ test('ID list keeps pinned revisions, repeats and missing rows through a recheck
   await expect(editor).toHaveValue(text);
   await check.click();
   await expect(page.getByText('6 entries · 2 repeated IDs · 3 unresolved')).toBeVisible();
+  await expect(page.getByText(/2 entries need an MD5, starting at line 3/)).toBeVisible();
   await expect(page.getByText(/Exact MD5 match .*No audio/)).toBeVisible();
   await expect(page.getByText(/Line 3 · ID 3 · ID missing/)).toBeVisible();
   await expect(page.getByText(/Line 4 · ID 4 · Ambiguous ID/)).toBeVisible();
@@ -633,7 +634,7 @@ test('ID list rejects invalid and incomplete batches without saving partial copi
   expect(await page.evaluate(() => sessionStorage.imported)).toBeUndefined();
   await page.evaluate(() => sessionStorage.removeItem('failBatch'));
   await check.click();
-  await expect(page.getByText('34 entries · 1 repeated IDs · 2 unresolved')).toBeVisible();
+  await expect(page.getByText('34 entries · 1 repeated ID · 2 unresolved')).toBeVisible();
   await button(page, 'Cancel import').click();
   await expect(trigger).toBeFocused();
 });

@@ -28,6 +28,7 @@
   const rows = $derived(list.preview ?? []);
   const repeats = $derived(rows.length - new Set(rows.map((row) => row.id)).size);
   const unresolved = $derived(rows.filter((row) => !row.matched).length);
+  const required = $derived(rows.filter((row) => !row.hash).length);
   const blocked = $derived(rows.find((row) => !row.hash));
   const valid = $derived(
     !!list.name.trim() &&
@@ -130,14 +131,18 @@
       disabled={!!s.busy}
     />
   {:else}
-    <Note live>{rows.length} entries · {repeats} repeated IDs · {unresolved} unresolved</Note>
+    <Note live>
+      {rows.length} entries · {repeats} repeated {repeats === 1 ? 'ID' : 'IDs'} · {unresolved} unresolved
+    </Note>
     <Note>
       The copy keeps ordered MD5 hashes, including supplied hashes that could not be verified here.
       IDs are omitted.
     </Note>
     {#if blocked}
       <Note live>
-        Line {blocked.line} needs an exact MD5. Edit the list or check a different installation.
+        {required}
+        {required === 1 ? 'entry needs' : 'entries need'} an MD5, starting at line {blocked.line}.
+        Edit the list or check a different installation.
       </Note>
     {:else}
       <Field
