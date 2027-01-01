@@ -44,6 +44,30 @@ test('score and recording filters share inclusive, strict and No Mod rules', () 
   assert.equal(matchesRecordingMods('Unknown', modSelection('', 'contains')), true);
 });
 
+test('individual lazer fun mods form an exact subset in strict mode', () => {
+  const candidates = ['BR', 'AD', 'BRAD', 'ADBRDT', 'BRZZ'].map((display, index) => ({
+    ...plays[0]!,
+    id: String(index),
+    gameplayLazer: true,
+    modsJson: JSON.stringify(display.match(/../g)!.map((acronym) => ({ acronym }))),
+  }));
+  for (const [query, mode, expected] of [
+    ['BR', 'contains', ['BR', 'BRAD', 'ADBRDT', 'BRZZ']],
+    ['BR', 'exact', ['BR']],
+    ['ADBR', 'contains', ['BRAD', 'ADBRDT']],
+    ['ADBR', 'exact', ['BRAD']],
+  ] as const) {
+    const selection = modSelection(query, mode);
+    const filtered = filterScores(candidates, { ...defaultFilters, ...modPatch(selection) });
+    assert.deepEqual(filtered.map(scoreMods), expected);
+    assert.deepEqual(
+      candidates.map(scoreMods).filter((display) => matchesRecordingMods(display, selection)),
+      expected,
+    );
+    assert.equal(matchesRecordingMods('Unknown', selection), false);
+  }
+});
+
 test('lazer acronyms, custom settings and existing exclusions retain the original play', () => {
   const lazer = {
     ...plays[0]!,

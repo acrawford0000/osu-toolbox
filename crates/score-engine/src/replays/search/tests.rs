@@ -111,6 +111,29 @@ fn player_search_latency() {
 }
 
 #[test]
+fn individual_lazer_fun_mods_match_the_score_filter_in_strict_mode() {
+    let candidates = ["BR", "AD", "BRAD", "ADBRDT", "BRZZ", "Unknown"];
+    for (values, strict, expected) in [
+        (vec!["BR"], false, vec!["BR", "BRAD", "ADBRDT", "BRZZ"]),
+        (vec!["BR"], true, vec!["BR"]),
+        (vec!["AD", "BR"], false, vec!["BRAD", "ADBRDT"]),
+        (vec!["AD", "BR"], true, vec!["BRAD"]),
+    ] {
+        let mods: ReplayModFilter =
+            serde_json::from_value(serde_json::json!({ "values": values, "strict": strict }))
+                .unwrap();
+        assert!(mods.valid());
+        assert_eq!(
+            candidates
+                .into_iter()
+                .filter(|display| mods.matches(display))
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn recorded_mods_filter_before_paging_and_are_part_of_the_sort_key() {
     let fixture = Fixture::new();
     let folder = fixture.install("stable").join("Data/r");
