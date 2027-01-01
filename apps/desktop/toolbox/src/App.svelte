@@ -138,7 +138,6 @@
   let alphabetical = $state(false);
   let collapsed = $state<string[]>([]);
   const reel = [...apps].sort((a, b) => a.carouselOrder - b.carouselOrder);
-  const compact = apps.map((app) => ({ ...app, description: app.summary }));
   function update(change: Partial<HomePreferences>) {
     home = { ...home, ...change };
     saved = saveHome(home);
@@ -274,7 +273,7 @@
           <HomeCards
             bind:collapsed
             layout={home.layout}
-            apps={compact}
+            {apps}
             {query}
             {search}
             shortcuts={home.shortcuts}

@@ -2,8 +2,7 @@
   import { tick } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import { activePalette } from '../theme';
-  import { matchWords } from '../search';
-  import type { HomeApp } from '../home';
+  import { matchHomeApp, type HomeApp } from '../home';
   import ToolIllustration from './ToolIllustration.svelte';
   import SearchField from './SearchField.svelte';
   import Icon from './Icon.svelte';
@@ -36,11 +35,9 @@
   let zoom = $state(false);
   let failed = $state('');
   let filtered = $derived.by(() => {
-    const matches = matchWords(query);
+    const matches = matchHomeApp(query);
     const results = apps.filter(
-      (app) =>
-        (!favoritesOnly || favorites.includes(app.id)) &&
-        matches([app.title, app.group, app.description, app.caption].join(' ')),
+      (app) => (!favoritesOnly || favorites.includes(app.id)) && matches(app),
     );
     if (alphabetical) results.sort((a, b) => a.title.localeCompare(b.title));
     return results;

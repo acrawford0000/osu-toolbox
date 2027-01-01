@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import type { HomeApp } from '../home';
-  import { matchWords } from '../search';
+  import { matchHomeApp, type HomeApp } from '../home';
   import { Button } from './ui/button';
   import HomeShortcutEditor from './HomeShortcutEditor.svelte';
   import Icon from './Icon.svelte';
@@ -42,10 +41,7 @@
 
   const launcherId = $props.id();
   let filtering = $derived(Boolean(query.trim()));
-  let matches = $derived(matchWords(query));
-  let visible = $derived(
-    apps.filter((app) => matches([app.title, app.caption, app.description, app.group].join(' '))),
-  );
+  let visible = $derived(apps.filter(matchHomeApp(query)));
   let groups = $derived(
     tasks
       .map((name) => ({
@@ -192,7 +188,7 @@
             {app.title}
           </h2>
           <p class="text-[13px] leading-5 text-muted-foreground @min-[17.5rem]/card:mr-[32%]">
-            {app.description}
+            {app.summary ?? app.description}
           </p>
           <Button
             href={app.href}

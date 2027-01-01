@@ -385,6 +385,26 @@ test('Home · broken preferences recover and the picker still works with blocked
   await expectCatalog(page);
 });
 
+test('Home · tasks match across layouts and survive a trip through an app', async ({ page }) => {
+  await page.goto(url);
+  const search = page.getByRole('searchbox', { name: 'Find an app or task' });
+  const signature = link(page, 'Open Stats Signature');
+  for (const mode of ['carousel', 'groups', 'cards', 'shortcuts']) {
+    await layout(page, mode);
+    // One word from the short card and one from the carousel description.
+    await search.fill('EMBED markdown');
+    await expect(page.locator('[data-home-app]')).toHaveCount(1);
+    await signature.click();
+    await link(page, 'Back to Toolbox').click();
+    await expect(search).toHaveValue('EMBED markdown');
+    await expect(signature).toBeVisible();
+    await page.keyboard.press('/');
+    await expect(search).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expectCatalog(page);
+  }
+});
+
 test('Home · Back and Forward restore each launcher search and selection', async ({ page }) => {
   await page.goto(url);
   const query = page.getByRole('searchbox', { name: 'Find an app or task' });
