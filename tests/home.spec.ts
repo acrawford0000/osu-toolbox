@@ -450,7 +450,13 @@ test('Home · a number shortcut returns to a visible link after scrolling', asyn
   await page.locator('a[data-home-app]').last().focus();
   await expect(shortcut).not.toBeInViewport();
   await page.keyboard.press('2');
-  await link(page, 'Back to Toolbox').press('Enter');
+  const back = link(page, 'Back to Toolbox');
+  await expect(back).toBeVisible();
+  await page.goBack();
+  await expect(shortcut).toBeFocused();
+  await expect(shortcut).toBeInViewport({ ratio: 1 });
+  await page.goForward();
+  await back.press('Enter');
   await expect(shortcut).toBeFocused();
   await expect(shortcut).toBeInViewport({ ratio: 1 });
 });

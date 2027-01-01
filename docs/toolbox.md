@@ -21,7 +21,7 @@ All four layouts search the same names, task groups, captions, summaries and des
 
 On cards and shortcuts, **Escape** clears the search and returns focus to the search box. If nothing matches, **Clear search** does the same. A search temporarily expands matching groups. Clearing it restores the groups you had open. Choose **All apps** to expand every group.
 
-With a search entered, press **Enter** to open the first visible app or **Down** to focus it. Use the arrow keys to move between cards. **Up** from the top row returns to search. On returning to Home, focus goes back to the app link if it is still visible.
+With a search entered, press **Enter** to open the first visible app or **Down** to focus it. Use the arrow keys to move between cards. **Up** from the top row returns to search. On returning to Home, focus goes back to the app link if it is still listed. If you opened an offscreen app by number, Home scrolls just enough to bring its link into view.
 
 The layout, favorites and shortcuts are stored on this device. If local storage is unavailable, changes apply for the current window. Back to Toolbox restores the launcher without clearing an open app’s session. Opening a replay from a filtered app keeps the original launcher search and selection. Back and Forward revisit individual launcher searches and scroll positions in the current window. Reopening an app from Home continues its latest session.
 
