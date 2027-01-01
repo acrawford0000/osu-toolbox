@@ -276,6 +276,27 @@ export class Linked {
         });
     return this.skinQuery;
   }
+  checkingStatus = $state.raw<Replay>();
+  async checkStatus(replay: Replay) {
+    if (!this.viewer.rankedStatus || this.checkingStatus) return;
+    this.checkingStatus = replay;
+    let status = 'Unavailable';
+    try {
+      const result = await this.viewer.rankedStatus(replay.hash);
+      if (result) status = result.charAt(0).toUpperCase() + result.slice(1);
+    } catch {
+      // A failed lookup leaves playback and the retry action available.
+    } finally {
+      this.checkingStatus = undefined;
+    }
+    const tracks = this.session.tracks;
+    if (!tracks.some((t) => t.replay === replay)) return;
+    for (const t of tracks) {
+      if (t.replay.hash.toLowerCase() !== replay.hash.toLowerCase()) continue;
+      t.replay.rankedStatus = status;
+      this.p.updateHud(t.replay);
+    }
+  }
   constructor(
     readonly p: Player,
     readonly viewer: Viewer,
@@ -290,7 +311,23 @@ export class Linked {
     $effect(() => {
       const tracks = this.session.tracks;
       untrack(() => {
-        for (const track of tracks) prepare(track.map, track.replay);
+        // Carry a verified status into later comparisons of this exact revision.
+        // Performance, score and health always belong to the individual replay.
+        for (const { map, replay } of tracks) {
+          if (!replay.rankedStatus && replay.hash) {
+            const known = tracks.find(
+              (t) =>
+                t.replay.rankedStatus &&
+                t.replay.rankedStatus !== 'Unavailable' &&
+                t.replay.hash.toLowerCase() === replay.hash.toLowerCase(),
+            );
+            if (known) {
+              replay.rankedStatus = known.replay.rankedStatus;
+              p.updateHud(replay);
+            }
+          }
+          prepare(map, replay);
+        }
       });
     });
     $effect(() => {

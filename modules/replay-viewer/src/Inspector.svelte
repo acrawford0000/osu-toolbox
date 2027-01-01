@@ -111,10 +111,10 @@
           <Button
             size="sm"
             variant="ghost"
-            disabled={!!p.checkingStatus}
-            onclick={() => void p.checkStatus(r)}
+            disabled={!!links.checkingStatus}
+            onclick={() => void links.checkStatus(r)}
           >
-            {p.checkingStatus === r ? 'Checking…' : 'Check online'}
+            {links.checkingStatus === r ? 'Checking…' : 'Check online'}
           </Button>
         {/if}
       </Layout>

@@ -130,7 +130,10 @@
                 : 'Recorded inputs'}
             </strong>{stamp(Math.max(0, row.time))}
           </Layout>
-          {#if !row.auto}<Note>{row.pp}{row.ur ? ' · ' + row.ur : ''}</Note>{/if}
+          {#if !row.auto}
+            <Note>{row.pp}{row.ur ? ' · ' + row.ur : ''}</Note>
+            <Note>Map status · {row.status ?? 'Unknown'}</Note>
+          {/if}
           {#if !row.auto && row.hp != null}<Note>
               {Math.round(row.hp * 100) + '% HP · simulated'}
             </Note>{/if}

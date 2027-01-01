@@ -1252,6 +1252,35 @@ test('stable single-grade holds add combo on held updates, including after a reg
   }
 });
 
+test('dense stable and lazer mania PP checkpoints include whole chords and the final instant', () => {
+  for (const [version, chords] of [
+    [20250101, 1366],
+    [30000019, 4097],
+  ] as const) {
+    const { map, replay, note } = single(3);
+    map.cs = 4;
+    replay.version = version;
+    map.objects = [];
+    replay.frames = [[0, 0, 0, 0]];
+    for (let i = 0; i < chords; i++) {
+      const time = 1000 + 300 * i;
+      for (const x of [64, 192, 320]) map.objects.push({ ...note, x, time, end: time });
+      replay.frames.push([time, 7, 0, 7], [time + 50, 0, 0, 0]);
+    }
+    const { times, request } = performanceRequest(map, replay)!;
+    const { samples } = request.progress;
+    expect(samples.length).toBeLessThanOrEqual(4096);
+    expect(samples.length).toBe(chords <= 4096 ? chords : Math.ceil(chords / 2));
+    expect(
+      samples.every((s, i) => {
+        const judged = 3 * (1 + (times[i]! - 1000) / 300);
+        return s.passed === judged && s.combo === judged && s.grades[5] === judged;
+      }),
+    ).toBe(true);
+    expect(samples.at(-1)?.passed).toBe(chords * 3);
+  }
+});
+
 test('mania PP uses one difficulty object per hold and seeks to past checkpoints only', () => {
   const { map, replay, note } = single(3);
   map.objects = [

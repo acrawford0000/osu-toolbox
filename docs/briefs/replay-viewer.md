@@ -49,6 +49,8 @@ In Chromium, size changes to the WebGL scratch canvas stalled overlapping slider
 
 ## Live replay counters
 
+Dense mania regression coverage now checks complete simultaneous chords at 1,366 and 4,097 instants. The Tauri viewer shares a checked ranked status only across the same revision in the active roster. The inspector and its detached window show the result. Recheck the native API with authorized data separately.
+
 Display PP and UR at each attempt's current time in the HUD and inspectors. Keep full replay UR and recorded totals labelled separately. Recheck backward seeking, simultaneous notes, nested grades, playback rate and cancelled comparison loads. Resolve the same verified beatmap for playback and PP, including Score Downloader plays.
 
 ## Acceptance and verification

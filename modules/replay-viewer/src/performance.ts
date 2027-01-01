@@ -186,7 +186,15 @@ export function performanceRequest(map: Beatmap, replay: Replay) {
     rate: replay.rate,
     samples,
   };
-  const step = Math.ceil(events.length / 4096);
+  // Downsample whole instants. A stride through raw events can land inside
+  // a chord, crediting only some of its lanes until the next checkpoint.
+  const limit = 4096;
+  const instants =
+    events.length <= limit
+      ? events.length
+      : events.reduce((n, e, i) => n + Number(e.time !== events[i + 1]?.time), 0);
+  const step = Math.ceil(instants / limit);
+  let instant = 0;
   const state = {
     passed: 0,
     combo: 0,
@@ -220,13 +228,10 @@ export function performanceRequest(map: Beatmap, replay: Replay) {
       // Catch tiny droplets and mania hold releases are nested judgements.
       if (!e.holdRelease && (e.combo !== 'keep' || replay.mode !== 2)) state.passed++;
     }
-    if (!state.passed || ((index + 1) % step && index !== events.length - 1)) continue;
-    // Only simultaneous judgements are inseparable on the playback clock.
+    if (e.time === events[index + 1]?.time) continue;
+    instant++;
     // Hold releases, tiny droplets and slider parts can reuse a difficulty prefix.
-    if (times.at(-1) === e.time) {
-      samples.pop();
-      times.pop();
-    }
+    if (!state.passed || (instant % step && index !== events.length - 1)) continue;
     samples.push({
       ...state,
       grades: [...state.grades],

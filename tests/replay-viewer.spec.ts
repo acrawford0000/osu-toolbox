@@ -469,6 +469,9 @@ async function open(
                   return pcm.buffer;
                 }
                 return new ArrayBuffer(0);
+              case 'viewer_ranked_status':
+                if (args.hash !== replay.hash) throw Error('Unexpected map revision');
+                return calls.filter((c) => c === command).length === 1 ? null : 'ranked';
               case 'viewer_performance':
                 return args.request!.progress.samples.map((s) => s.passed * 0.5);
               case 'viewer_score_curve':
@@ -503,7 +506,9 @@ async function open(
                 }
                 if (args.scoreId === 'saved') {
                   if (args.client !== 'lazer') throw Error('The selected source was lost.');
-                  return { replay: second, beatmap };
+                  // Each IPC reply is a fresh snapshot. Keep the source for other
+                  // revisions free of the viewer's per-attempt HUD updates.
+                  return { replay: { ...second }, beatmap };
                 }
                 if (++opened === 1) return { replay, beatmap: missingMap ? null : beatmap };
                 if (opened === 2) return { replay: second, beatmap };
@@ -858,8 +863,13 @@ test('toolbox · add replay B from search and compare a different difficulty on 
 }) => {
   await open(page);
   await seek(page).fill('25000');
+  const checkStatus = button(page, 'Check online');
+  await checkStatus.click();
+  await checkStatus.click();
+  await expect(page.getByText('Map status · Ranked')).toBeVisible();
   await button(page, 'Search replays').click();
   await page.getByRole('button', { name: /Use as B/ }).click();
+  await expect(page.getByText('Map status · Ranked')).toHaveCount(2);
   await expect(page.getByLabel(/^B · Kira/)).toBeVisible();
   await expect(seek(page)).toHaveValue('25000');
   await expect(button(page, 'Overlay')).toBeEnabled();
@@ -893,6 +903,8 @@ test('toolbox · add replay B from search and compare a different difficulty on 
   await expect(difficulty).toHaveValue('set');
   await page.getByRole('button', { name: /Use as B · Expert/ }).click();
   await expect(heading).toHaveCount(0);
+  await expect(compare.getByText('Map status · Ranked')).toHaveCount(1);
+  await expect(compare.getByText('Map status · Unknown')).toHaveCount(1);
   await expect(button(page, 'Split view')).toHaveAttribute('aria-pressed', 'true');
   await expect(button(page, 'Overlay')).toBeDisabled();
   const experimental = page.getByLabel('Experimental difficulty overlay');
@@ -1264,6 +1276,30 @@ test('toolbox · native offers require consent and preserve playback on cancel o
   await button(page, 'Open replay').click();
   await expect(button(page, 'Change skins')).toHaveAttribute('title', /Cloud · osu!lazer/);
 });
+test('toolbox · ranked status retries and follows a revision across attempts and detached inspection', async ({
+  page,
+}) => {
+  await open(page);
+  await seek(page).fill('1875');
+  const check = button(page, 'Check online');
+  await check.click();
+  await expect(page.getByText('Map status · Unavailable')).toBeVisible();
+  await expect(page.getByText('≈1.0 pp · 0.0 UR')).toBeVisible();
+  await button(page, 'Compare').click();
+  await button(page, 'Open second replay').click();
+  await expect(check).toHaveCount(2);
+  await check.last().click();
+  await expect(page.getByText('Map status · Ranked')).toHaveCount(2);
+  await expect(check).toHaveCount(0);
+  const popup = page.waitForEvent('popup');
+  await button(page, 'Pop out event inspector').click();
+  const detached = await popup;
+  await expect(detached.getByText('Map status · Ranked')).toHaveCount(2);
+  await expect(detached.getByText('≈1.0 pp · 0.0 UR')).toBeVisible();
+  await expect(seek(page)).toHaveValue('1875');
+  expect((await recordedCalls(page)).filter((c) => c === 'viewer_ranked_status')).toHaveLength(2);
+});
+
 test('toolbox · study, theater and two attempts share one playhead', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));

@@ -484,22 +484,6 @@ export class Player {
       simulatedFinal: replay.simulated?.at(-1),
     };
   }
-  checkingStatus = $state.raw<Replay>();
-  async checkStatus(replay: Replay) {
-    if (!this.viewer.rankedStatus || this.checkingStatus) return;
-    this.checkingStatus = replay;
-    try {
-      const status = await this.viewer.rankedStatus(replay.hash);
-      replay.rankedStatus = status
-        ? status.charAt(0).toUpperCase() + status.slice(1)
-        : 'Unavailable';
-    } catch {
-      replay.rankedStatus = 'Unavailable';
-    } finally {
-      this.checkingStatus = undefined;
-      this.updateHud(replay);
-    }
-  }
   constructor(
     viewer: Viewer,
     private readonly manageSkins = true,

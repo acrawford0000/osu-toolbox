@@ -68,6 +68,7 @@ function inputs(p: Player) {
         auto: r.auto,
         time,
         pp: hud.pp,
+        status: hud.status,
         ur: hud.ur,
         hp: f ? hud.hp : undefined,
         x: f && (r.mode === 0 || r.mode === 2) ? Math.round(f[1]) : undefined,
