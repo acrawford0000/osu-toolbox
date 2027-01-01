@@ -195,17 +195,13 @@ fn stable_backups_keep_exact_occurrences_and_reject_partial_imports() -> Test {
     fs::write(&path, &original[..original.len() - 1])?;
     assert!(preview(&path, &stop).is_err());
     write(vec![list(vec![Some(hash.clone())]), list(vec![None])])?;
-    assert!(
-        preview(&path, &stop)
-            .unwrap_err()
-            .contains("without an MD5")
-    );
+    assert!(matches!(preview(&path, &stop), Err(reason) if reason.contains("without an MD5")));
     write(vec![
         list(vec![Some(hash.clone()); 50000]),
         list(vec![Some(hash); 50001]),
     ])?;
-    assert!(preview(&path, &stop).unwrap_err().contains("100,000"));
+    assert!(matches!(preview(&path, &stop), Err(reason) if reason.contains("100,000")));
     write((0..1001).map(|_| list(vec![])).collect())?;
-    assert!(preview(&path, &stop).unwrap_err().contains("1,000"));
+    assert!(matches!(preview(&path, &stop), Err(reason) if reason.contains("1,000")));
     Ok(())
 }
