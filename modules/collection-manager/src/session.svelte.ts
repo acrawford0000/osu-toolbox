@@ -1,7 +1,7 @@
 import { tick } from 'svelte';
 import { playback, type CollectionInfo } from '@osu-toolbox/ui';
 import type { Copy, Manager, Version, Difficulty, Source, SourcePage } from './desktop';
-import { Draft, type Row } from './draft.svelte';
+import { Draft, EntryList, type Row } from './draft.svelte';
 type Screen = 'editor' | 'browse' | 'history' | 'sources' | 'settings';
 export class Session {
   constructor(
@@ -30,7 +30,7 @@ export class Session {
   private checkingHeads = false;
   private checkAgain = false;
   chosen = $state('');
-  source = $state.raw<SourcePage>();
+  source = $state.raw<Pick<SourcePage, 'name' | 'total' | 'origin'> & { entries: EntryList }>();
   name = $state('');
   past = $state.raw<Version[]>([]);
   snapshot = $state.raw<Copy>();
@@ -62,6 +62,9 @@ export class Session {
     selected: '',
     focus: '',
     y: 0,
+    side: 0,
+    items: [] as Difficulty[],
+    total: 0,
   };
   private held = false;
   private pending = Promise.resolve();
@@ -338,19 +341,35 @@ export class Session {
       await this.read(latest);
     });
   }
-  previewSource(offset = 0) {
+  previewSource() {
     return this.run('Reading game collection', async () => {
       this.source = undefined;
       const list = this.lists.find((c) => c.id === this.chosen);
       if (!list) throw Error('Select a collection first.');
-      const page = await this.api.page(list.id, list.revision, offset);
-      this.inspecting = await this.metadata(page.hashes, page.source);
-      this.source = page;
-      if (!offset) this.name = page.name.trim() || 'Untitled';
-      this.sourceOffset = offset;
+      // Group across page boundaries only after reading the entire pinned revision.
+      const { name, origin, source, total, hashes } = await this.api.page(
+        list.id,
+        list.revision,
+        0,
+      );
+      if (total > 100000) throw Error('Collection exceeds the editor limit.');
+      while (hashes.length < total) {
+        if (this.stopped) return;
+        this.progress = hashes.length + ' / ' + total;
+        const next = await this.api.page(list.id, list.revision, hashes.length);
+        if (!next.hashes.length || next.source !== source || next.total !== total)
+          throw Error('Collection changed. Refresh and preview again.');
+        hashes.push(...next.hashes);
+      }
+      if (hashes.length !== total) throw Error('Collection changed. Refresh and preview again.');
+      const entries = new EntryList(hashes);
+      entries.maps = await this.metadata(hashes, source);
+      if (this.stopped) return;
+      entries.ready = true;
+      this.source = { name, origin, total, entries };
+      this.name = name.trim() || 'Untitled';
     });
   }
-  sourceOffset = $state(0);
   create() {
     return this.run('Creating local copy', async () => {
       const list = this.lists.find((c) => c.id === this.chosen);

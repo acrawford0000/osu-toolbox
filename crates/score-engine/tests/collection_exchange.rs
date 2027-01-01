@@ -151,3 +151,61 @@ fn maximum_copy_round_trips_and_canceled_preview_is_read_only() -> Test {
     assert_eq!(profile.collection_copies()?.len(), 1);
     Ok(())
 }
+
+#[test]
+fn stable_backups_keep_exact_occurrences_and_reject_partial_imports() -> Test {
+    use osu_db::{CollectionList, collection::Collection};
+
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("collection.DB");
+    let stop = AtomicBool::new(false);
+    let hash = "00112233445566778899AaBbCcDdEeFf".to_owned();
+    let list = |beatmap_hashes| Collection {
+        name: Some("練習".into()),
+        beatmap_hashes,
+    };
+    let write = |collections| -> Test {
+        CollectionList {
+            version: 20250107,
+            collections,
+        }
+        .to_file(&path)?;
+        Ok(())
+    };
+    write(vec![
+        list(vec![
+            Some(hash.clone()),
+            Some("f".repeat(32)),
+            Some(hash.to_lowercase()),
+        ]),
+        list(vec![]),
+    ])?;
+    let original = fs::read(&path)?;
+    let rows = preview(&path, &stop)?;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].name, "練習");
+    assert_eq!(rows[1].name, rows[0].name);
+    assert!(rows[1].hashes.is_empty());
+    assert_eq!(
+        rows[0].hashes,
+        [hash.to_lowercase(), "f".repeat(32), hash.to_lowercase()]
+    );
+    assert!(preview(&path, &AtomicBool::new(true)).is_err());
+    assert_eq!(fs::read(&path)?, original);
+    fs::write(&path, &original[..original.len() - 1])?;
+    assert!(preview(&path, &stop).is_err());
+    write(vec![list(vec![Some(hash.clone())]), list(vec![None])])?;
+    assert!(
+        preview(&path, &stop)
+            .unwrap_err()
+            .contains("without an MD5")
+    );
+    write(vec![
+        list(vec![Some(hash.clone()); 50000]),
+        list(vec![Some(hash); 50001]),
+    ])?;
+    assert!(preview(&path, &stop).unwrap_err().contains("100,000"));
+    write((0..1001).map(|_| list(vec![])).collect())?;
+    assert!(preview(&path, &stop).unwrap_err().contains("1,000"));
+    Ok(())
+}

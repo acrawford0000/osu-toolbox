@@ -95,11 +95,18 @@
         );
       }
     });
+    // The next Toolbox route may focus its controls before this effect unmounts.
+    const route = location.hash;
     const remember = () => {
-      scroll = window.scrollY;
+      if (location.hash === route) scroll = window.scrollY;
     };
     const focus = (e: FocusEvent) => {
-      if (e.target instanceof HTMLElement && e.target.id && e.target.id !== 'main')
+      if (
+        location.hash === route &&
+        e.target instanceof HTMLElement &&
+        e.target.id &&
+        e.target.id !== 'main'
+      )
         focused = e.target.id;
     };
     window.addEventListener('scroll', remember);
@@ -250,19 +257,22 @@
               Back to collections
             </Button>{/snippet}
         </PageHeader><GlobalSettings />
-      {:else if s.screen === 'editor' && s.draft}
+      {:else if s.draft && (s.screen === 'editor' || (s.screen === 'browse' && !s.replacing))}
         {@const d = s.draft}
         {#key d}
           <Editor
-            api={s.api}
+            {s}
             {d}
-            sources={s.sources}
+            {preview}
+            {visible}
             busy={!!s.busy}
             save={() => s.save(d)}
             reload={() => s.open(d.version, true)}
             history={() => s.history(d.version)}
             browse={(row) => {
               s.replacing = row;
+              s.browser.focus = 'search';
+              s.browser.y = 0;
               s.go('browse');
             }}
             undoEdit={() => {
@@ -275,7 +285,7 @@
       {:else if s.screen === 'browse' && s.draft}
         <Browser {s} d={s.draft} {preview} {visible} />
       {:else}
-        <Archive {s} />
+        <Archive {s} {preview} />
       {/if}
     {/if}
   </AppShell>

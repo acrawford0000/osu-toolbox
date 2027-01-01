@@ -1,6 +1,6 @@
 # Collection Manager working brief
 
-**Updated** 2026-12-25 · **Stage** Integration handoff · **Owner** Collection Manager
+**Updated** 2027-01-01 · **Stage** Integration handoff · **Owner** Collection Manager
 
 **Next action** Check copy visibility across windows after import, replacement and restore. Keep dirty drafts intact when a newer version exists.
 
@@ -17,9 +17,12 @@
 
 ## Current work
 
+- **Toolbox editor** The approved C split keeps the selected local copy beside installed-map search. Add keeps the filtered results open. Review changes restores the save panel. Game previews use the same grouped projection as copies. The targeted browser fixture covers independent collapse across source batches, exact Auto from both panes, a Home return and save with recovery. Physical desktop checks remain open.
+- **Fresh discovery rehearsal** Before editing, an isolated reviewer traced `Profile::beatmaps` and `Profile::collection_maps`, `osu_media::safe_file` and `open_file`, `Profile::song_bytes`, the stable and lazer collection readers and `Profile::collection_copies`. Search for `collection` as well as `database` to find all owners.
+
 - **Done** Editor, source preview, sorting, playback, Auto return, verified version storage, restoration, both hosts and synthetic tests. Development port 1428 and registered browser preview 4428. Isolated runs use 16941 and 16942.
 - **Missing difficulties** The approved C editor now filters missing occurrences and confirms individual replacements in the existing browser. Shared catalog refresh includes pending edits and Undo history. No storage or bridge changes. Dedicated fixture ports 16961 and 16962, evidence in the external missing-difficulties folder.
-- **Portable exchange** Reuse the immutable copy database and shared folder checks. Preview one collection at a time, create a fresh identity with `createFromHashes(name, hashes)`, and export a verified saved version. See [compatibility and limits](../collection-manager.md#portable-backups) and [.NET fixture checks](../../crates/score-engine/tests/collection_exchange.rs). Isolated browser ports 16976 and 16977.
+- **Portable exchange** Toolbox can import stable collection.db alongside .osdb v8. The preview keeps exact hashes and rejects imports with identity-free slots. Native file selection and the Slint picker remain separate checks. Reuse the immutable copy database and shared folder checks. Preview one collection at a time, create a fresh identity with `createFromHashes(name, hashes)`, and export a verified saved version. See [compatibility and limits](../collection-manager.md#portable-backups) and [.NET fixture checks](../../crates/score-engine/tests/collection_exchange.rs). Isolated browser ports 16976 and 16977.
 - **Open** Combined integration and platform-specific verification. No unapproved live game access.
 
 ## Acceptance and verification

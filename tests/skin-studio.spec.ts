@@ -1,6 +1,6 @@
 import { recording } from './replay-recording';
 import { test, expect, type Page } from '@playwright/test';
-const toolbox = 'http://127.0.0.1:4420/';
+const toolbox = process.env.STUDIO_TOOLBOX_URL ?? 'http://127.0.0.1:4420/';
 const studioUrl = toolbox + '#skin-studio';
 const groupUrl = (process.env.STUDIO_GROUP_TOOLBOX_URL ?? toolbox) + '#skin-studio';
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
@@ -150,6 +150,12 @@ async function setup(page: Page, colorScheme: 'light' | 'dark' = 'dark') {
                 await new Promise<void>((resolve) => {
                   Object.assign(window, { completeImport: resolve });
                 });
+              if (localStorage.getItem('folderDonor'))
+                return {
+                  ...files,
+                  'Illustrations/Star.png': files['cursor.png'],
+                  'Illustrations/Sky.png': files['cursor.png'],
+                };
               if (localStorage.getItem('geometry'))
                 return {
                   ...files,
@@ -1431,7 +1437,20 @@ test('folder changes are constrained to the working copy and protect names', asy
   });
   expect(proposal(change.next, change.next, 'images/', '', 'delete').next).toEqual({});
   expect(() => proposal(files, source, 'Art/', '../', 'copy')).toThrow();
-  for (const name of ['..', 'NUL', 'x/y', 'file.', 'a\\b']) expect(validPart(name)).toBe(false);
+  for (const name of ['..', 'NUL', 'x/y', 'file.', 'a\\b', 'lpt¹.png'])
+    expect(validPart(name)).toBe(false);
+  const empty = ['Art/', 'Art/New/'];
+  expect(proposal(files, files, 'Art/', 'art/', 'rename', empty).folders).toEqual([
+    'art/',
+    'art/New/',
+  ]);
+  expect(() => proposal(files, files, 'Art/', 'Images/', 'rename', empty)).toThrow(/in use/);
+  expect(() => proposal(files, files, 'images/', 'art/', 'rename', empty)).toThrow(/in use/);
+  expect(() => proposal(files, source, 'Art/one.png', 'art', 'copy', empty)).toThrow(/blocks/);
+  expect(() =>
+    proposal(files, { 'Art/a': 'AQ==', 'Art/A': 'Ag==' }, 'Art/', 'images/', 'copy'),
+  ).toThrow(/same destination/);
+  expect(proposal(files, files, 'Art/', '', 'delete', empty).folders).toEqual([]);
 });
 test('working skin opens help and browses folders', async ({ page }) => {
   await setup(page);
@@ -1447,6 +1466,102 @@ test('working skin opens help and browses folders', async ({ page }) => {
   await button(page, 'Art/').click();
   await expect(page.getByText('This folder is empty.')).toBeVisible();
   await button(page, 'Up').click();
-  await button(page, 'Remove folder').click();
-  await expect(button(page, 'Art/')).toHaveCount(0);
+  await button(page, 'Rename Art/').click();
+  await page.getByRole('dialog').getByLabel('Name', { exact: true }).fill('Stars');
+  await button(page, 'Confirm').click();
+  await button(page, 'Delete Stars/').click();
+  await page.keyboard.press('Escape');
+  await expect(button(page, 'Delete Stars/')).toBeFocused();
+  await button(page, 'Delete Stars/').click();
+  await button(page, 'Confirm').click();
+  await expect(button(page, 'Stars/')).toHaveCount(0);
+  await button(page, 'Rename skin.ini').click();
+  await page.getByRole('dialog').getByLabel('Name', { exact: true }).fill('old.ini');
+  await button(page, 'Confirm').click();
+  await button(page, 'New folder').click();
+  await dialog.getByLabel('Name', { exact: true }).fill('Skin.ini');
+  await button(page, 'Confirm').click();
+  await button(page, 'Skin.ini/').click();
+  await button(page, 'Undo').click();
+  await expect(button(page, 'Rename skin.ini')).toBeVisible();
+  await expect(button(page, 'Skin.ini/')).toHaveCount(0);
+});
+
+test('folder picker keeps the destination and confirms overwrites on the working skin', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(studioUrl);
+  await create(page, 'lazer', 'Garden');
+  await button(page, 'Folders').click();
+  await picker(page, 'Thumbnails').selectOption('compact');
+  await button(page, 'New folder').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Name', { exact: true }).fill('Art');
+  await button(page, 'Confirm').click();
+  await button(page, 'Art/').click();
+  const second = button(page, 'Choose Skin 2');
+  await second.click();
+  await button(page, 'Cancel selection').click();
+  await expect(second).toBeFocused();
+  await expect(page.getByText('/Art/', { exact: true })).toBeVisible();
+  await page.evaluate(() => localStorage.setItem('folderDonor', 'yes'));
+  await second.click();
+  await page.getByRole('button', { name: /^Sky · Nori · osu!lazer/ }).click();
+  await expect(picker(page, 'Thumbnails')).toHaveValue('compact');
+  await expect(page.getByText('/Art/', { exact: true })).toBeVisible();
+  const copy = button(page, 'Copy left · Illustrations/');
+  await copy.click();
+  await expect(dialog).toContainText('Garden / Art/Illustrations/');
+  await expect(dialog).toContainText('2 files');
+  await button(page, 'Confirm').click();
+  await expect(button(page, 'Rename Illustrations/')).toBeVisible();
+  await copy.click();
+  await expect(dialog).toContainText('2 will be overwritten');
+  await page.keyboard.press('Escape');
+  await expect(copy).toBeFocused();
+  await copy.click();
+  await button(page, 'Confirm overwrite').click();
+  await button(page, 'Illustrations/').last().click();
+  await expect(button(page, 'Star.png')).toHaveAttribute('title', /1 × 1 px · 68 bytes/);
+  await button(page, 'Star.png').click();
+  await expect(page.getByRole('dialog', { name: 'Image preview' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await button(page, 'Copy left · Star.png').click();
+  await expect(dialog).toContainText('Garden / Art/Star.png');
+  await button(page, 'Confirm').click();
+  await expect(button(page, 'Rename Star.png')).toBeVisible();
+  await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+  await page.getByRole('link', { name: 'Open Skin Studio' }).click();
+  await expect(page.getByText('/Illustrations/', { exact: true })).toBeVisible();
+  await expect(page.getByText('/Art/', { exact: true })).toBeVisible();
+  await button(page, 'Undo').click();
+  await expect(button(page, 'Rename Star.png')).toHaveCount(0);
+  await expect(button(page, 'Copy left · Star.png')).toBeVisible();
+  await expect(button(page, 'Rename Illustrations/')).toBeVisible();
+});
+
+test('bulk donor selection returns to Sounds and keeps the two element searches separate', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(studioUrl);
+  await create(page, 'stable', 'Drums');
+  const search = page.getByRole('searchbox', { name: 'Search elements' });
+  await button(page, 'Element library').click();
+  await search.fill('cursor');
+  await button(page, 'Sounds').click();
+  await search.fill('drum');
+  await picker(page, 'Show').selectOption('present');
+  await button(page, 'Choose donor for bulk copy').click();
+  await button(page, 'Cancel selection').click();
+  await expect(search).toHaveValue('drum');
+  await button(page, 'Choose donor for bulk copy').click();
+  await page.getByRole('button', { name: /^Sky · Nori · osu!lazer/ }).click();
+  await expect(button(page, 'Donor · Sky')).toBeVisible();
+  await expect(picker(page, 'Show')).toHaveValue('present');
+  await expect(search).toHaveValue('drum');
+  await button(page, 'Element library').click();
+  await expect(search).toHaveValue('cursor');
+  await expect(button(page, 'Copy 1 to draft')).toBeEnabled();
 });

@@ -11,37 +11,51 @@
     MediaCover,
     Pager,
   } from '@osu-toolbox/ui';
+  import { onMount } from 'svelte';
   import type { Studio } from './studio.svelte';
   import { isImage, imageUrl, type Draft } from './draft';
-  import { entries, validPart, proposal } from './files';
+  import { entries, validPart, proposal, fileDetails, reconcileFolders } from './files';
   let { s }: { s: Studio } = $props();
-  let paths = $state(['', '']);
-  let pages = $state([0, 0]);
-  let empty = $state<string[]>([]);
-  let size = $state('thumb');
+  const view = $derived(s.folders);
+  let picker = $state<HTMLButtonElement | null>(null);
+  let create = $state<HTMLButtonElement | null>(null);
+  let trigger: HTMLElement | null = null;
+  let base = $state.raw<Draft>();
+  onMount(() => {
+    if (s.draft) reconcileFolders(view, s.draft.files);
+    if (view.returnToPicker) {
+      view.returnToPicker = false;
+      picker?.focus({ preventScroll: true });
+    }
+  });
   let open = $state(false);
   let name = $state('');
   let action = $state<'copy' | 'delete' | 'rename' | 'create'>('create');
   let file = $state('');
   let preview = $state(false);
   let source = $state.raw<Draft>();
-  let dest = $derived(paths[0] ?? '');
+  let dest = $derived(view.paths[0] ?? '');
+  const destination = $derived(
+    dest + name + (action === 'create' || file.endsWith('/') ? '/' : ''),
+  );
   let issue = $state('');
   let confirm = $derived.by(() => {
-    if (!open || !s.draft || !source || action === 'create') return;
+    if (!open || !s.draft || !source) return;
+    if (s.draft !== base || (action === 'copy' && s.donor !== source))
+      return 'The skin changed. Close this dialog and select the item again.';
+    if (action === 'create' && !name) return;
+    if (action !== 'delete' && (!validPart(name) || (dest + name).length > 240))
+      return 'Choose a valid, shorter name without path separators.';
+    if (action === 'create') return;
     try {
-      return proposal(
-        s.draft.files,
-        source.files,
-        file,
-        dest + name + (file.endsWith('/') ? '/' : ''),
-        action,
-      );
+      return proposal(s.draft.files, source.files, file, destination, action, view.empty);
     } catch (e) {
       return String(e);
     }
   });
   function choose(op: typeof action, d: Draft, path: string, key: string) {
+    trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    base = s.draft;
     file = path + key;
     name = key.replace(/\/$/, '');
     source = d;
@@ -50,34 +64,38 @@
     open = true;
   }
   function apply() {
+    if (typeof confirm === 'string' || (action === 'create' && !name)) return;
     if (action === 'create') {
       if (
-        !validPart(name) ||
-        entries(s.draft!.files, dest, empty).some(
+        entries(s.draft!.files, dest, view.empty).some(
           (x) => x.replace(/\/$/, '').toLowerCase() === name.toLowerCase(),
         )
       ) {
         issue = 'Choose a valid, unused folder name.';
         return;
       }
-      empty = [...empty, dest + name + '/'];
-    } else if (confirm && typeof confirm !== 'string') {
-      const next = confirm.next;
-      s.edit(next);
-      empty = empty.filter((k) => !Object.keys(next).some((f) => f.startsWith(k)));
+      view.empty = [...view.empty, destination];
+    } else if (confirm) {
+      const change = confirm;
+      if (change.count) s.edit(change.next);
+      view.empty = change.folders;
+      s.notice =
+        action === 'delete'
+          ? 'Deleted ' + file + '.'
+          : (action === 'copy' ? 'Copied to ' : 'Renamed to ') + destination + '.';
     } else return;
     open = false;
   }
   function go(side: number, path: string) {
-    paths[side] = path;
-    pages[side] = 0;
+    view.paths[side] = path;
+    view.pages[side] = 0;
   }
 </script>
 
 <Layout kind="between">
   <Note>
-    Changes apply to your working copy. Empty folders last until you leave this tab. Copy a file
-    into one to keep it.
+    Changes apply to your working copy. Empty folders last until you switch working copies or close
+    Studio. Copy a file into one to keep it.
   </Note>
   <Select
     label="Thumbnails"
@@ -85,13 +103,17 @@
       { value: 'thumb', label: 'Small' },
       { value: 'compact', label: 'Large' },
     ]}
-    bind:value={size}
+    bind:value={view.size}
   />
-  <Button onclick={() => choose('create', s.draft!, dest, '')}>New folder</Button>
+  <Button bind:ref={create} onclick={() => choose('create', s.draft!, dest, '')}>New folder</Button>
   <Button
     variant="outline"
+    bind:ref={picker}
+    disabled={s.busy}
     onclick={() => {
+      view.returnToPicker = true;
       s.choosingComparison = true;
+      s.comparisonTarget = 'folders';
       s.page = 'library';
     }}
   >
@@ -100,10 +122,10 @@
 </Layout>
 <Layout kind="duo">
   {#each [s.draft, s.donor] as skin, i (i)}
-    {@const path = paths[i] ?? ''}
-    {@const rows = skin ? entries(skin.files, path, i ? [] : empty) : []}
-    {@const page = Math.min(pages[i] ?? 0, Math.max(0, Math.ceil(rows.length / 12) - 1))}
-    <Panel title={skin?.name ?? 'Skin 2'} icon="FolderOpen">
+    {@const path = view.paths[i] ?? ''}
+    {@const rows = skin ? entries(skin.files, path, i ? [] : view.empty) : []}
+    {@const page = Math.min(view.pages[i] ?? 0, Math.max(0, Math.ceil(rows.length / 12) - 1))}
+    <Panel title={skin ? skin.name + ' · osu!' + skin.client : 'Skin 2'} icon="FolderOpen">
       {#if skin}
         <Layout kind="row">
           <Button
@@ -123,9 +145,7 @@
             <Button
               variant="row"
               size="auto"
-              title={path +
-                key +
-                (data ? ' · ' + Math.ceil((data.length * 0.75) / 1024) + ' KB' : '')}
+              title={fileDetails(path + key, data, !!picture)}
               onclick={() => {
                 if (folder) go(i, path + key);
                 else if (picture) {
@@ -139,26 +159,25 @@
                   src={picture}
                   heading=""
                   byline=""
-                  size={size === 'thumb' ? 'thumb' : 'compact'}
+                  size={view.size === 'thumb' ? 'thumb' : 'compact'}
                 />{:else if folder}<Icon name="FolderOpen" />{/if}{key}
             </Button>
             <Layout kind="line">
               {#if i}<Button
                   size="sm"
                   variant="outline"
+                  aria-label={'Copy left · ' + key}
                   onclick={() => choose('copy', skin, path, key)}
                 >
                   Copy left
                 </Button>
-              {:else if empty.includes(path + key)}<Button
+              {:else}
+                <Button
                   size="sm"
                   variant="ghost"
-                  onclick={() => (empty = empty.filter((k) => !k.startsWith(path + key)))}
+                  aria-label={'Rename ' + key}
+                  onclick={() => choose('rename', skin, path, key)}
                 >
-                  Remove folder
-                </Button>
-              {:else}
-                <Button size="sm" variant="ghost" onclick={() => choose('rename', skin, path, key)}>
                   Rename
                 </Button>
                 <Button
@@ -179,7 +198,7 @@
             total={rows.length}
             noun="items"
             change={async (n) => {
-              pages[i] = n;
+              view.pages[i] = n;
             }}
           />{/if}
       {:else}<Note>Choose a second skin to browse and copy files from it.</Note>{/if}
@@ -188,6 +207,7 @@
 </Layout>
 <Modal
   bind:open
+  returnFocus={() => (trigger?.isConnected ? trigger : create)}
   title={{
     copy: 'Copy to working skin',
     rename: 'Rename',
@@ -197,16 +217,33 @@
   description={action === 'create' ? '/' + dest : source?.name + ' / ' + file}
 >
   <Layout kind="inset">
-    {#if action !== 'delete'}<Note>Destination · {s.draft?.name} / {dest}</Note><Field
+    {#if action !== 'create'}<Note>{source?.name} / {file}</Note>{/if}
+    {#if action !== 'delete'}<Note>Destination · {s.draft?.name} / {destination}</Note><Field
         label="Name"
-        bind:value={name}
+        bind:value={
+          () => name,
+          (value) => {
+            name = value;
+            issue = '';
+          }
+        }
       />{/if}
     {#if typeof confirm === 'string'}<Note live>{confirm}</Note>{:else if confirm}<Note>
-        {confirm.count} files · {confirm.overwritten} will be overwritten. Undo restores the previous
-        files.
+        {#if !confirm.count}This changes only temporary folders, including subfolders.
+        {:else}
+          {confirm.count}
+          {confirm.count === 1 ? 'file' : 'files'}
+          {#if action === 'copy'}
+            · {confirm.overwritten} will be overwritten{/if}
+          · Undo restores the previous files.
+        {/if}
       </Note>{/if}
     {#if issue}<Note live>{issue}</Note>{/if}
-    <Button onclick={apply} disabled={typeof confirm === 'string'}>
+    <Button
+      variant={action === 'delete' ? 'destructive' : 'default'}
+      onclick={apply}
+      disabled={typeof confirm === 'string' || s.busy || (action === 'create' && !name)}
+    >
       {confirm && typeof confirm !== 'string' && confirm.overwritten
         ? 'Confirm overwrite'
         : 'Confirm'}

@@ -261,7 +261,7 @@
     variant="outline"
     onclick={() => {
       s.choosingComparison = true;
-      s.choosingParts = true;
+      s.comparisonTarget = sounds ? 'sounds' : 'elements';
       s.page = 'library';
     }}
   >

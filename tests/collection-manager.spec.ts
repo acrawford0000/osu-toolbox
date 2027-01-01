@@ -57,7 +57,7 @@ async function open(page: Page, hashes = saved) {
         mode: 0,
         revision: (i + 1).toString(16).repeat(32),
         installations: [i === 4 ? 'lazer 2' : 'stable 1'],
-        setKey: 'set-' + (i === 3 ? 1 : i),
+        setKey: 'set-' + (i === 3 ? 1 : i === 6 ? 5 : i),
         hasAudio: true,
         hasBackground: true,
       }));
@@ -151,6 +151,7 @@ async function open(page: Page, hashes = saved) {
                 hashes: string[];
                 id: string;
                 expected: number;
+                offset: number;
                 version: number;
                 name: string;
                 dirty: boolean;
@@ -211,16 +212,18 @@ async function open(page: Page, hashes = saved) {
               case 'music_track':
                 sessionStorage.track = args.id;
                 return silence();
-              case 'viewer_beatmap':
-                if (args.hash !== kite) throw Error('Unexpected revision');
+              case 'viewer_beatmap': {
+                const map = maps.find((row) => row.revision === args.hash);
+                if (!map) throw Error('Unexpected revision');
                 sessionStorage.preview = args.hash;
                 return {
                   ...beatmap,
-                  title: 'Kitefall',
-                  artist: 'Rin North',
-                  version: 'Expert',
-                  creator: 'Sera',
+                  title: map.title,
+                  artist: map.artist,
+                  version: map.difficulty,
+                  creator: map.mapper,
                 };
+              }
               case 'viewer_media':
                 return args.kind === 'audio' ? silence() : cover(args.hash);
               case 'viewer_installed_skins':
@@ -307,7 +310,7 @@ async function open(page: Page, hashes = saved) {
                         source: first.version.source,
                         name: source.name,
                         origin: first.version.origin,
-                        hashes: saved,
+                        hashes: saved.slice(r.offset, r.offset + 500),
                         total: saved.length,
                       };
                     if (sessionStorage.stale)
@@ -528,10 +531,10 @@ test('first backup can create an empty copy', async ({ page }) => {
   });
   await page.reload();
   await button(page, 'Backups & restore').click();
-  await button(page, 'Import .osdb').click();
+  await button(page, 'Import backup').click();
   await button(page, 'Dismiss').click();
   await page.evaluate(() => sessionStorage.removeItem('corrupt'));
-  await button(page, 'Import .osdb').click();
+  await button(page, 'Import backup').click();
   await button(page, 'Collection in backup').click();
   await page.getByRole('button', { name: /2 · Night drive/ }).click();
   await expect(page.getByText('This collection has no entries.')).toBeVisible();
@@ -564,7 +567,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await button(page, 'Choose folder').click();
     await expect(page.getByText(/Backup saved as/)).toBeVisible();
     expect(await page.evaluate(() => JSON.parse(sessionStorage.exported))).toEqual(['night', 1]);
-    const pick = button(page, 'Import .osdb');
+    const pick = button(page, 'Import backup');
     await page.evaluate(() => {
       sessionStorage.waitForCancel = 'yes';
     });
@@ -583,6 +586,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(
       page.getByText('6 entries · 1 repeat · 1 unresolved', { exact: true }),
     ).toBeVisible();
+    await expect(page.getByText(/5 installed · 1 missing/)).toBeVisible();
     await capture(page, colorScheme + '-import');
     await button(page, 'Collection in backup').click();
     await page.getByRole('button', { name: /2 · Night drive/ }).click();
@@ -670,27 +674,36 @@ test('collect, play, preview and recover exact revisions', async ({ page }) => {
   await button(page, 'Add beatmap').click();
   const search = page.getByLabel('Search beatmaps', { exact: true });
   const browseSort = page.getByLabel('Sort beatmaps', { exact: true });
-  const firstResult = page.getByRole('button', { name: /^Preview / }).first();
-  await expect(firstResult).toHaveAccessibleName('Preview Amber Sky');
+  const results = page.getByRole('region', { name: 'Installed beatmaps' });
+  await expect(search).toBeFocused();
+  await expect(select(3, 'Paper Planets')).toBeVisible();
+  const firstResult = results.getByRole('button', { name: /^Preview map/ }).first();
+  await expect(firstResult).toHaveAccessibleName('Preview map · Amber Sky');
   await browseSort.selectOption('artist');
-  await expect(firstResult).toHaveAccessibleName('Preview Glass Ocean');
+  await expect(firstResult).toHaveAccessibleName('Preview map · Glass Ocean');
   await button(page, 'Ascending').click();
   await expect(button(page, 'Descending')).toBeVisible();
-  await expect(firstResult).toHaveAccessibleName('Preview City Lights');
+  await expect(firstResult).toHaveAccessibleName('Preview map · City Lights');
   await button(page, 'Descending').click();
   await browseSort.selectOption('title');
-  await expect(firstResult).toHaveAccessibleName('Preview Amber Sky');
+  await expect(firstResult).toHaveAccessibleName('Preview map · Amber Sky');
   await expect(page.getByRole('button', { name: /^Add Paper Planets · Extra/ })).toHaveCount(1);
   await expect(page.getByRole('button', { name: /^Add Paper Planets · Hard/ })).toHaveCount(1);
   await capture(page, 'browse');
+  await page.setViewportSize({ width: 510, height: 780 });
+  await search.scrollIntoViewIfNeeded();
+  await expect(results).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(510);
+  await capture(page, 'compact-search');
+  await page.setViewportSize({ width: 1440, height: 960 });
   await browseSort.selectOption('difficulty');
   await search.fill('i');
   await expect(button(page, 'Add Westbound')).toHaveCount(0);
   await page.setViewportSize({ width: 920, height: 540 });
   // Wait for filtered rows and the compact layout before fixing the scroll position.
-  await expect(button(page, 'Play Kitefall')).toBeVisible();
+  await expect(button(page, 'Play song · Kitefall')).toBeVisible();
   await expect(button(page, 'Open navigation')).toBeVisible();
-  const browseTop = 640;
+  const browseTop = 320;
   await page.evaluate((top) => {
     // Reproduce Back before the browser dispatches the next frame's scroll event.
     const holdScroll = (event: Event) => event.stopImmediatePropagation();
@@ -711,17 +724,17 @@ test('collect, play, preview and recover exact revisions', async ({ page }) => {
   await page.goForward();
   await expect(search).toHaveValue('i');
   await expect(browseSort).toHaveValue('difficulty');
-  await expect(button(page, 'Preview Kitefall')).toBeVisible();
+  await expect(button(page, 'Preview map · Kitefall')).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(browseTop);
   await page.setViewportSize({ width: 1440, height: 960 });
   await expect(button(page, 'Add Westbound')).toHaveCount(0);
-  await button(page, 'Play Kitefall').click();
+  await button(page, 'Play song · Kitefall').click();
   await expect(button(page, 'Pause audio')).toBeVisible();
   await capture(page, 'playing');
   await expect(page.getByRole('region', { name: 'Music player' })).toContainText('Kitefall');
   expect(await page.evaluate(() => sessionStorage.track)).toBe(kite);
-  await button(page, 'Pause Kitefall').click();
-  const preview = button(page, 'Preview Kitefall');
+  await button(page, 'Pause song · Kitefall').click();
+  const preview = button(page, 'Preview map · Kitefall');
   await preview.scrollIntoViewIfNeeded();
   const position = await page.evaluate(() => window.scrollY);
   await preview.click();
@@ -736,15 +749,42 @@ test('collect, play, preview and recover exact revisions', async ({ page }) => {
   await expect(preview).toBeFocused();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(position);
   await expect(button(page, 'Add Westbound')).toHaveCount(0);
-  await button(page, 'Add Kitefall').click();
+  await paperToggle.click();
+  const add = button(page, 'Add Kitefall');
+  await add.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+  const sideTop = () =>
+    add.evaluate((element) => element.closest('article')!.parentElement!.scrollTop);
+  const right = await sideTop();
+  expect(right).toBeGreaterThan(0);
+  await add.click();
+  await expect(paperExpand).toBeVisible();
+  await expect(search).toHaveValue('i');
+  await expect.poll(sideTop).toBe(right);
+  await expect(add).toBeFocused();
   await expect(select(7, 'Kitefall')).toBeVisible();
   await expect(select(2, 'Blue Hour')).toBeVisible();
   await expect(select(7, 'Kitefall')).toHaveAttribute('aria-pressed', 'true');
+  await button(page, 'Play song · Entry 2 · Blue Hour · Insane').click();
+  await expect.poll(() => page.evaluate(() => sessionStorage.track)).toBe(blue);
+  const fromCopy = button(page, 'Preview map · Entry 2 · Blue Hour · Insane');
+  await fromCopy.click();
+  await expect(page.getByRole('heading', { name: 'Blue Hour [Insane]' })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.preview)).toBe(blue);
+  await button(page, 'Back to Collection Manager').click();
+  await expect(fromCopy).toBeFocused();
+  await expect(paperExpand).toBeVisible();
+  await expect.poll(sideTop).toBe(right);
   await page.getByRole('link', { name: 'Back to Toolbox' }).click();
   await expect(page.getByRole('link', { name: 'Open Collection Manager' })).toBeVisible();
   expect(await guard(page)).toBe('true');
   await page.getByRole('link', { name: 'Open Collection Manager' }).click();
   await expect(select(7, 'Kitefall')).toHaveAttribute('aria-pressed', 'true');
+  await expect(search).toHaveValue('i');
+  await expect(browseSort).toHaveValue('difficulty');
+  await expect.poll(sideTop).toBe(right);
+  await paperExpand.click();
+  await button(page, 'Review changes').click();
+  await expect(button(page, 'Add beatmap')).toBeFocused();
   await select(2, 'Blue Hour').click();
   await page.mouse.move(0, 0);
   await expect(sort).toHaveValue('grouped');
@@ -896,4 +936,33 @@ test('undo a filtered repeat and import a read-only source', async ({ page }) =>
   await expect(page.getByText(/Local copy created/)).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.changes)).toBe('1');
   expect(await page.evaluate(() => sessionStorage.created)).toBe('Night drive · Practice');
+});
+
+test('game preview groups across batches without changing positions or the source', async ({
+  page,
+}) => {
+  const hashes = [...saved, '6'.repeat(32), ...Array<string>(493).fill(missing), '7'.repeat(32)];
+  await open(page, hashes);
+  await button(page, 'Game collections').click();
+  await button(page, 'Preview collection').click();
+  const distant = button(page, 'Preview map · Entry 501 · Breakwater · Rain');
+  const second = button(page, 'Preview map · Entry 5 · Paper Planets · Hard');
+  await expect(distant).toBeVisible();
+  await expect(second).toBeVisible();
+  await expect(button(page, 'Collapse Blue Hour')).toHaveCount(0);
+  await button(page, 'Collapse Amber Sky').press('Space');
+  await expect(distant).toHaveCount(0);
+  await expect(second).toBeVisible();
+  await button(page, 'Collapse Paper Planets').click();
+  await expect(second).toHaveCount(0);
+  await button(page, 'Expand Amber Sky').press('Enter');
+  await expect(distant).toBeVisible();
+  await button(page, 'Expand Paper Planets').click();
+  await second.click();
+  await expect(page.getByRole('heading', { name: 'Paper Planets [Hard]' })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.preview)).toBe(hard);
+  await button(page, 'Back to Collection Manager').click();
+  await expect(second).toBeFocused();
+  await expect(button(page, 'Create local copy')).toBeEnabled();
+  expect(await page.evaluate(() => sessionStorage.created)).toBeUndefined();
 });

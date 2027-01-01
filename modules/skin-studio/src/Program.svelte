@@ -109,11 +109,11 @@
       screen: s.page,
       search: showSearch,
       picking: s.choosingComparison,
-      copying: s.choosingParts,
+      target: s.comparisonTarget,
     }),
-    restore: ({ screen, search, picking, copying }) => {
+    restore: ({ screen, search, picking, target }) => {
       s.choosingComparison = picking;
-      s.choosingParts = copying;
+      s.comparisonTarget = target;
       linkOpen = false;
       counter = undefined;
       task = undefined;

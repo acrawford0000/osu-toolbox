@@ -12,7 +12,6 @@
     Pager,
     Select,
     StateView,
-    playback,
   } from '@osu-toolbox/ui';
   import type { Session } from './session.svelte';
   import type { Difficulty } from './desktop';
@@ -33,29 +32,35 @@
     descending = $state(previous.descending);
   let page = $state(previous.page),
     size = $state(previous.size),
-    total = $state(0),
-    items = $state.raw<Difficulty[]>([]),
-    loading = $state(false);
+    // Seed the scroller on return so its offset survives the async catalog recheck.
+    total = $state(previous.total),
+    items = $state.raw<Difficulty[]>(previous.items),
+    loading = $state(true);
   let selected = $state(previous.selected),
     error = $state(''),
     retry = $state(0);
   let back = previous.focus || previous.y ? { id: previous.focus, y: previous.y } : undefined;
   let searchInput = $state<HTMLInputElement | null>(null);
   $effect(() => {
-    let focus = '';
+    const route = location.hash;
+    let focus = previous.focus;
     function remember() {
-      s.browser.y = window.scrollY;
+      if (location.hash === route) s.browser.y = window.scrollY;
     }
     function rememberFocus(e: FocusEvent) {
-      if (e.target instanceof HTMLElement)
-        focus = e.target === searchInput ? 'search' : e.target.id;
+      if (location.hash !== route) return;
+      if (e.target === searchInput) focus = 'search';
+      else if (e.target instanceof HTMLElement && e.target.id && e.target.id !== 'main')
+        focus = e.target.id;
     }
     window.addEventListener('scroll', remember);
     window.addEventListener('focusin', rememberFocus);
     return () => {
       window.removeEventListener('scroll', remember);
       window.removeEventListener('focusin', rememberFocus);
-      s.browser = {
+      Object.assign(s.browser, {
+        items,
+        total,
         query,
         installation,
         collection,
@@ -64,9 +69,8 @@
         page,
         size,
         selected,
-        y: s.browser.y,
         focus,
-      };
+      });
     };
   });
   $effect(() => {
@@ -110,49 +114,22 @@
     };
   });
   $effect(() => {
-    if (visible && items.length && back) {
+    if (visible && back && (back.id === 'search' || !loading)) {
       const target = back;
       back = undefined;
       void tick().then(() =>
         requestAnimationFrame(() => {
           if (!visible || s.screen !== 'browse') return;
-          (target.id === 'search' ? searchInput : document.getElementById(target.id))?.focus({
-            preventScroll: true,
-          });
-          window.scrollTo(0, target.y);
+          const element = target.id === 'search' ? searchInput : document.getElementById(target.id);
+          if (target.id === 'search' && !target.y) searchInput?.focus();
+          else {
+            (element ?? searchInput)?.focus({ preventScroll: true });
+            window.scrollTo(0, target.y);
+          }
         }),
       );
     }
   });
-  function watch(map: Difficulty) {
-    selected = map.revision;
-    s.browser = {
-      query,
-      installation,
-      collection,
-      sort,
-      descending,
-      page,
-      size,
-      selected,
-      y: window.scrollY,
-      focus: 'preview-' + selected,
-    };
-    preview?.(selected);
-  }
-  async function play(map: Difficulty) {
-    selected = map.revision;
-    error = '';
-    try {
-      if (playback.track?.id === map.revision) await playback.toggle();
-      else if (
-        !(await playback.playSong({ id: map.revision, title: map.title, artist: map.artist }))
-      )
-        error = 'Audio unavailable. Refresh game folders and try again.';
-    } catch (e) {
-      error = String(e);
-    }
-  }
   const target = $derived(s.replacing);
   let candidate = $state.raw<Difficulty>();
   let confirming = $state(false);
@@ -193,7 +170,7 @@
       } finally {
         if (!s.dirty) s.release();
       }
-      s.screen = 'editor';
+      if (row) s.screen = 'editor';
       s.note = row
         ? 'Replaced entry ' +
           position +
@@ -203,24 +180,32 @@
           map.difficulty +
           '. Undo to restore the previous revision.'
         : map.title + ' added to ' + d.version.name + '.';
-      if (visible && row) focusEditor();
-      if (visible) window.scrollTo(0, 0);
+      if (visible && row) {
+        focusEditor();
+        window.scrollTo(0, 0);
+      }
     });
+    if (!row && visible && !s.error) {
+      await tick();
+      if (document.activeElement === document.body)
+        document.getElementById('add-' + map.revision)?.focus({ preventScroll: true });
+    }
   }
 </script>
 
 {#if visible}
-  <PageHeader
-    title={target ? 'Replace missing difficulty' : 'Add beatmap'}
-    description={target
-      ? 'Entry ' + (d.current + 1) + ' · ' + short(target.hash) + ' · ' + d.version.name
-      : 'Choose a difficulty for ' + d.version.name + '. Repeated entries are kept.'}
-  >
-    {#snippet actions()}<Button variant="outline" disabled={!!s.busy} onclick={backToCopy}>
-        <Icon name="ArrowLeft" />Back to copy
-      </Button>{/snippet}
-  </PageHeader>
+  {#if target}
+    <PageHeader
+      title="Replace missing difficulty"
+      description={'Entry ' + (d.current + 1) + ' · ' + short(target.hash) + ' · ' + d.version.name}
+    >
+      {#snippet actions()}<Button variant="outline" disabled={!!s.busy} onclick={backToCopy}>
+          <Icon name="ArrowLeft" />Back to copy
+        </Button>{/snippet}
+    </PageHeader>
+  {/if}
   <LibrarySearch
+    compact
     label="Search beatmaps"
     bind:ref={searchInput}
     placeholder="Artist, title, mapper or difficulty"
@@ -241,43 +226,46 @@
       }
     }
   >
-    {#snippet controls()}
-      <Select
-        label="Installation"
-        options={[
-          { value: '', label: 'All installations' },
-          ...s.sources.map((x, i) => ({ value: x.id, label: x.kind + ' ' + (i + 1) })),
-        ]}
-        bind:value={
-          () => installation,
-          (x) => {
-            installation = x;
-            page = 0;
+    {#snippet additional(collectionPicker)}
+      <Layout kind="small-grid">
+        <Select
+          label="Installation"
+          options={[
+            { value: '', label: 'All installations' },
+            ...s.sources.map((x, i) => ({ value: x.id, label: x.kind + ' ' + (i + 1) })),
+          ]}
+          bind:value={
+            () => installation,
+            (x) => {
+              installation = x;
+              page = 0;
+            }
           }
-        }
-      />
-      <Select
-        label="Sort beatmaps"
-        options={sorts}
-        bind:value={
-          () => sort,
-          (x) => {
-            sort = x;
-            page = 0;
+        />
+        {@render collectionPicker()}
+        <Select
+          label="Sort beatmaps"
+          options={sorts}
+          bind:value={
+            () => sort,
+            (x) => {
+              sort = x;
+              page = 0;
+            }
           }
-        }
-      />
-      <Button
-        variant="outline"
-        onclick={() => {
-          descending = !descending;
-          page = 0;
-        }}
-      >
-        <Icon name={descending ? 'ArrowDown' : 'ArrowUp'} />{descending
-          ? 'Descending'
-          : 'Ascending'}
-      </Button>
+        />
+        <Button
+          variant="outline"
+          onclick={() => {
+            descending = !descending;
+            page = 0;
+          }}
+        >
+          <Icon name={descending ? 'ArrowDown' : 'ArrowUp'} />{descending
+            ? 'Descending'
+            : 'Ascending'}
+        </Button>
+      </Layout>
     {/snippet}
   </LibrarySearch>
   {#if error}<Note live>{error}</Note><Button variant="outline" onclick={() => retry++}>
@@ -292,9 +280,12 @@
     {@const label = items.some((item) => item.revision !== map.revision && item.title === map.title)
       ? map.title + ' · ' + map.difficulty + ' · ' + map.mapper + ' · ' + (page * size + i + 1)
       : map.title}
-    {@const playing = playback.playing && playback.track?.id === map.revision}
     <Track
       api={s.api}
+      {preview}
+      media={{ id: 'result-' + map.revision, label, result: true }}
+      activate={() => (selected = map.revision)}
+      disabled={loading}
       {map}
       hash={map.revision}
       pos={page * size + i + 1}
@@ -303,29 +294,12 @@
     >
       {#snippet actions()}
         <Button
-          variant="outline"
           size="sm"
-          aria-label={(playing ? 'Pause ' : 'Play ') + label}
-          disabled={!map.hasAudio || loading}
-          onclick={() => play(map)}
-        >
-          <Icon name={playing ? 'Pause' : 'Play'} />{playing ? 'Pause' : 'Play'}
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={!preview || loading}
-          id={'preview-' + map.revision}
-          aria-label={'Preview ' + label}
-          onclick={() => watch(map)}
-        >
-          <Icon name="Eye" />Preview
-        </Button>
-        <Button
-          size="sm"
+          id={'add-' + map.revision}
           aria-label={(target ? 'Choose ' : 'Add ') + label}
-          disabled={!!s.busy || loading}
+          disabled={!!s.busy || loading || (!target && d.rows.length >= 100000)}
           onclick={(event) => {
+            selected = map.revision;
             if (!target) return choose(map);
             chooser = event.currentTarget;
             candidate = map;
@@ -349,10 +323,12 @@
     noun="difficulties"
     change={async (n) => {
       page = n;
-      window.scrollTo(0, 0);
+      if (target) window.scrollTo(0, 0);
+      else searchInput?.focus();
     }}
     pageSize={{
       choices: [20, 40, 80],
+      label: 'Beatmaps per page',
       change: (v) => {
         size = v;
         page = 0;

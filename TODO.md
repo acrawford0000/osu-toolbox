@@ -30,7 +30,6 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 - [ ] Investigate sharing entire staging rows across independently published snapshots while retaining offline history, private recovery and interrupted scans.
 - [ ] **Global Japanese romanization.** Generate real Japanese readings and romaji for titles, including kanji and kana, when the supplied Latin metadata is missing, unchanged or incorrect. Research an offline tokenizer and dictionary, licensing, names and ambiguous readings. Add a reversible Toolbox-wide setting that updates every app immediately without a rescan, keeps the original metadata intact and lets users search both forms. Verify with real titles where the old switch had no effect.
 - [ ] Verify native webviews on Linux X11, Wayland and macOS, including high DPI and assistive technology.
-- [ ] Rehearse a collection-manager change in a fresh agent session. Confirm it locates map, path, audio and database owners before generating code.
 
 ### Shared audio player
 
@@ -44,14 +43,10 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### High priority — [Collection Manager](docs/collection-manager.md)
 
-- [ ] Extend existing .osdb imports to additional external collection formats. Preview the collections, identify exact difficulties by hash or ID and distinguish installed, missing, ambiguous and unavailable revisions. Preserve unresolved entries.
+- [ ] Extend imports beyond .osdb v8 and stable collection.db to ID-based collections. Preview exact matches, distinguish ambiguous IDs and unavailable revisions, and preserve unresolved entries. Verify both supported backup formats with the native Toolbox file picker.
 - [ ] Offer **Download missing maps** through the shared downloader and alternate mirrors. Deduplicate mapsets, show per-map progress and retries, verify each exact difficulty, then refresh the catalog and recheck the collection.
 - [ ] Let users manage the selected game collection directly. Support creating, renaming and deleting collections, adding and removing difficulties, and saving changes back to osu!stable and osu!lazer without first creating a Toolbox copy. Verify that changes appear in the game after reopening it. Keep local copies available as an option.
 - [ ] Verify a safe save path for each client using disposable fixtures. Show the destination and proposed changes, detect concurrent edits, back up before writing and test recovery. Explain any read-only state and how to resolve it.
-- [ ] Group difficulties from the same mapset in the selected collection. Start multi-difficulty groups expanded, let users collapse and reopen each group independently, and keep single difficulties as plain rows. Reuse the existing local-copy grouping behavior.
-- [ ] Keep the selected collection visible on the left while searching installed maps on the right. Reuse the shared beatmap catalog, `LibrarySearch`, filters, sorting and `MediaRow`. Add a difficulty directly from its result without losing the search or scroll position.
-- [ ] Expose **Play song** and **Preview map** on both collection entries and search results. Reuse the existing Replay Viewer Auto preview for the exact difficulty. On return, restore the selected collection, unsaved edits, expanded groups and search position.
-- [ ] Verify the complete edit, preview, return and save workflow in Toolbox, including a round trip from Collection Manager to Home.
 
 ### High priority — [Score Downloader](docs/score-downloader.md)
 
@@ -89,8 +84,8 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 - [ ] **Skin Studio — lazer results screens.** Review the latest osu!lazer skinning updates and support previewing and editing each newly skinnable results screen.
 - [ ] **Second monitor.** Pop out just the editor or viewer and allow fullscreen. Keep changes from the main workspace visible live in the detached window.
-- [ ] **Folder view.** Add a file-manager tab in the library editor for browsing a skin's folder tree, renaming and deleting files, and creating, renaming and deleting folders. Offer adjustable thumbnail sizes, file details on hover and double-click to open images in the system image viewer.
-- [ ] **Two-pane folder view.** Open a second skin alongside the first with independent navigation and previews. Copy files and folders between skins with clear destination and overwrite prompts.
+- [ ] **Folder view.** Open an image in the system image viewer on double-click. Verify safe file handling and cleanup for working copies and read-only sources.
+- [ ] **Two-pane folder view.** Support copying in the reverse direction when the second skin is an editable Studio working copy. Keep installed skins read-only and verify overwrite confirmation and recovery for both destinations.
 - [ ] Skin Studio generation and themes — rasterize SVG to PNG, generate sets of matching elements, and save reusable themes. Keep white originals and per-element theme bindings in Studio, including circles, health bars and lazer text. Bake colors into game exports so themes remain editable without recoloring previous exports.
 - [ ] Skin Studio release validation — import exported archives in both games, compare native control placement and behavior, and verify physical drops and overwrite confirmation across supported operating systems.
 
