@@ -4,6 +4,12 @@
 
 **[Tauri search](../search.md)** Use PlayedFilters with Replay Manager and Replay Viewer. Keep score ranges, date bounds and legacy exclusion handling here. A score publication also updates the shared music browser.
 
+## Tauri background checks
+
+Home owns the launch and return checks. Music also watches the shared publication token, independently of score decoding and calculator progress. The delayed inventory can run in disposable media storage while a history choice is pending. An interrupted import still requires explicit recovery. See [the update guide](../score-explorer.md#update-saved-scores) for the small stable and lazer comparison and [Music](../music.md#when-the-library-changes) for the listening workflow.
+
+Synthetic Rust and browser checks cover publication rollback, a competing writer and process interruption, startup on Home and changes to songs or collections without a new play. The remaining desktop check needs two actual Tauri windows and disposable installations.
+
 ## Shared Toolbox copies
 
 The approved incremental collection filter uses the [shared picker](../../packages/ui/src/components/CollectionPicker.svelte) and existing version database. Filter by immutable ID and version, preserve all ordered entries when appending and require a deliberate retry on conflict. See the [app guide](../score-explorer.md) and both-host cases in [Playwright](../../tests/score-explorer.spec.ts). Integration should run the native collection_copies and beatmap_atlas tests with the exchange workstream's create-from-hashes API.

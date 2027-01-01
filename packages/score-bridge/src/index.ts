@@ -4,7 +4,7 @@ import { sampleMusic, type MusicLibrary } from '@osu-toolbox/module-score-explor
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import type { Verifier } from '@osu-toolbox/module-mapset-verifier/desktop';
 import type { Desktop, ScanReport } from '@osu-toolbox/module-score-explorer/desktop';
-import { watchScores } from './updates';
+import { watchMusic, watchScores } from './updates';
 
 export type { PatternTag, PatternTags } from '@osu-toolbox/module-score-explorer/desktop';
 export { beatmapSync } from './beatmap-sync';
@@ -21,9 +21,19 @@ export const recommender: Recommender | undefined = isTauri()
 export { auditor } from './auditor';
 export { installWindowFullscreen } from './fullscreen';
 
-export function startScoreUpdates() {
+export function startScoreUpdates(musicChanged?: () => void) {
   if (!library) return;
-  return watchScores((maintenance) => invoke<ScanReport>('score_update', { maintenance }));
+  const musicWatch = musicChanged
+    ? watchMusic(() => invoke<string | null>('music_revision'), musicChanged)
+    : undefined;
+  const stop = watchScores(
+    (maintenance) => invoke<ScanReport | null>('score_update', { maintenance }),
+    musicWatch?.check,
+  );
+  return () => {
+    stop();
+    musicWatch?.stop();
+  };
 }
 
 // Folder paths are display-only. Use a native picker or an opaque detection ID for additions.
@@ -80,7 +90,7 @@ export const playstyle = library && {
     ),
 };
 
-/** Shared by every app in this window. Only explicit refresh or import can scan. */
+/** Shared by every app in this window. Reading a page never starts a scan. */
 export const music: MusicLibrary = library
   ? {
       async folders() {
@@ -294,8 +304,9 @@ export const downloader: Downloader | undefined = isTauri()
         return invoke('downloader_import', { target, id, progress });
       },
       refresh: async (recovered) => {
-        const result = await invoke<ScanReport>('score_update', { maintenance: false });
-        if (result?.errors.length) throw Error('Check scan errors in Score Explorer.');
+        const result = await invoke<ScanReport | null>('score_update', { maintenance: false });
+        if (!result) throw Error('Choose a saved history in Score Explorer.');
+        if (result.errors.length) throw Error('Check scan errors in Score Explorer.');
         window.dispatchEvent(new Event('toolbox-scores-updated'));
         if (recovered) await invoke('beatmap_refresh');
       },

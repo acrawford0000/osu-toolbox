@@ -81,6 +81,8 @@ async function desktop(context: BrowserContext, installed = false) {
             return { skipped: false, newScores: 1, errors: [] };
           }
           return { skipped: true, newScores: 0, errors: [] };
+        case 'music_revision':
+          return null;
         case 'score_scan':
           if (model.failScan) {
             model.failScan = false;

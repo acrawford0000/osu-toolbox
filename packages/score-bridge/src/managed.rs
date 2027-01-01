@@ -101,21 +101,52 @@ pub async fn viewer_player_flag(
 
 impl Managed {
     fn open(&self, home: &Path) -> Reply<Arc<Profile>> {
-        let profile = {
-            let mut slot = self.profile.lock().map_err(|_| STORAGE)?;
-            if let Some(profile) = slot.as_ref() {
-                Arc::clone(profile)
-            } else {
-                let shared = shared_home(home);
-                let profile = Arc::new(
-                    Profile::open_suite(&shared, &prior_homes(&shared))
-                        .map_err(safe_error(STORAGE))?,
-                );
-                *slot = Some(profile.clone());
-                profile
-            }
-        };
+        self.history(home).map_err(safe_error(STORAGE))
+    }
+
+    fn history(&self, home: &Path) -> Result<Arc<Profile>, Error> {
+        let mut slot = self.profile.lock().map_err(|_| Error::Busy)?;
+        if let Some(profile) = slot.as_ref() {
+            return Ok(Arc::clone(profile));
+        }
+        let shared = shared_home(home);
+        let profile = Arc::new(Profile::open_suite(&shared, &prior_homes(&shared))?);
+        *slot = Some(Arc::clone(&profile));
         Ok(profile)
+    }
+
+    fn background_update(
+        &self,
+        home: &Path,
+        history: Result<Arc<Profile>, Error>,
+        maintenance: bool,
+    ) -> Reply<Option<Report>> {
+        match history {
+            Ok(profile) => {
+                let mode = if maintenance {
+                    Scan::Maintenance
+                } else {
+                    Scan::Automatic
+                };
+                profile
+                    .scan(mode)
+                    .map(public_report)
+                    .map(Some)
+                    .map_err(safe_error(STORAGE))
+            }
+            // Until the user chooses a history, only the delayed inventory may
+            // use disposable staging. A live writer or checkpoint never falls back.
+            Err(Error::Choice) => {
+                if maintenance {
+                    let media = self.media_stage(home)?;
+                    if !media.sources().map_err(safe_error(STORAGE))?.is_empty() {
+                        media.refresh_music().map_err(safe_error(STORAGE))?;
+                    }
+                }
+                Ok(None)
+            }
+            Err(error) => Err(safe_error(STORAGE)(error)),
+        }
     }
 
     // Retry a deferred start only on snapshot/progress, never for each thumbnail
@@ -138,6 +169,10 @@ impl Managed {
         if let Some(profile) = self.profile.lock().map_err(|_| STORAGE)?.as_ref() {
             return Ok(profile.clone());
         }
+        self.media_stage(home)
+    }
+
+    fn media_stage(&self, home: &Path) -> Reply<Arc<Profile>> {
         let mut slot = self.media_session.lock().map_err(|_| STORAGE)?;
         if let Some((profile, _)) = slot.as_ref() {
             return Ok(profile.clone());
@@ -547,17 +582,30 @@ pub async fn score_scan(window: Window, mode: Scan) -> Reply<Report> {
 
 /// Check saved plays without replacing an interrupted import. Maintenance is
 /// scheduled separately so a score update never waits for the directory walk.
+/// Returns no score report while a history choice is pending.
 ///
 /// # Errors
-/// Refuses an unconfigured profile, history choice, competing job or unavailable store.
+/// Refuses an unconfigured profile, competing job or unavailable store.
 #[tauri::command]
-pub async fn score_update(window: Window, maintenance: bool) -> Reply<Report> {
-    let mode = if maintenance {
-        Scan::Maintenance
-    } else {
-        Scan::Automatic
-    };
-    score_scan(window, mode).await
+pub async fn score_update(window: Window, maintenance: bool) -> Reply<Option<Report>> {
+    blocking(window, move |state, window| {
+        let home = window.path().app_local_data_dir().map_err(|_| STORAGE)?;
+        state.background_update(&home, state.history(&home), maintenance)
+    })
+    .await
+}
+
+/// Observe shared music publications without starting a profile, import or calculation.
+///
+/// # Errors
+/// Returns a path-free error for an inaccessible catalog.
+#[tauri::command]
+pub async fn music_revision(window: Window) -> Reply<Option<String>> {
+    blocking(window, |_, window| {
+        let home = window.path().app_local_data_dir().map_err(|_| STORAGE)?;
+        Profile::published_music_revision(&shared_home(&home)).map_err(safe_error(STORAGE))
+    })
+    .await
 }
 
 /// Import a native-selected stable score database without granting access to its folder.
@@ -1021,6 +1069,49 @@ mod tests {
     use std::fs;
 
     type Test = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn pending_history_allows_media_maintenance_but_busy_profiles_never_fall_back() -> Test {
+        let sandbox = tempfile::tempdir()?;
+        let home = sandbox.path().join("dev.acrawford.osu-toolbox");
+        let shared = shared_home(&home);
+        let game = sandbox.path().join("stable");
+        let songs = game.join("Songs");
+        fs::create_dir_all(&songs)?;
+        fs::write(
+            songs.join("map.osu"),
+            b"osu file format v14\n[General]\nAudioFilename: a.ogg\n[Metadata]\nTitle:Unplayed\n",
+        )?;
+        fs::write(songs.join("a.ogg"), b"OggSfixture")?;
+        FolderRegistry::open(&shared)?.add(Installation::Stable(&game, None), false)?;
+        let state = Managed::default();
+        assert!(
+            state
+                .background_update(&home, Err(Error::Busy), true)
+                .is_err()
+        );
+        assert!(
+            state
+                .background_update(&home, Err(Error::Choice), false)?
+                .is_none()
+        );
+        assert_eq!(Profile::published_music_revision(&shared)?, None);
+        assert!(
+            state
+                .background_update(&home, Err(Error::Choice), true)?
+                .is_none()
+        );
+        let other = Managed::default();
+        let peer = other.open_media(&home)?;
+        let page = peer.songs(&score_engine::SongQuery {
+            limit: 1,
+            ..Default::default()
+        })?;
+        assert_eq!(page.tracks[0].title, "Unplayed");
+        assert!(!shared.join("score-explorer-v1").exists());
+        assert_eq!(peer.play_count()?, 0);
+        Ok(())
+    }
 
     #[test]
     fn hosts_share_game_folders_and_score_history() -> Test {

@@ -134,7 +134,12 @@ fn replace(
     ctl.checkpoint("Saving collection members", written, written)
 }
 
-pub(crate) fn stable(db: &Connection, root: &Path, ctl: &Controller) -> Result<(), String> {
+pub(crate) fn stable(
+    db: &Connection,
+    root: &Path,
+    ctl: &Controller,
+    refresh: &mut crate::catalog::Refresh,
+) -> Result<(), String> {
     let key = sources::key("stable", root);
     if osu_media::directory(root).is_none() {
         return Err("Unavailable stable folder".into());
@@ -155,6 +160,9 @@ pub(crate) fn stable(db: &Connection, root: &Path, ctl: &Controller) -> Result<(
         {
             return Err("Collection file unavailable".into());
         }
+        // Fresh disposable staging has no prior rows even when another host
+        // has published this source. Only a valid empty database clears it.
+        refresh.keep_collections.push(key);
         return Ok(());
     };
     let before = library::stamp(&path)?;
@@ -355,7 +363,7 @@ impl Profile {
             let root = Path::new(&source.root);
             let mut refresh = || -> Result<(), String> {
                 if source.kind == "stable" {
-                    return stable(&db, root, &control);
+                    return stable(&db, root, &control, changes);
                 }
                 let key = sources::key("lazer", root);
                 let rows = osu_lazer::collections(root, || false).map_err(|e| e.to_string())?;

@@ -2,7 +2,7 @@
 
 Install Toolbox or standalone Score Explorer first. Import once from **Library & settings**. A second app opens the same saved plays without a new scan. Both can stay open. **Close library** affects only the current window's choice to reopen. Choose **Open imported scores** to return.
 
-**Global Settings** in Toolbox, **Library & settings** in Explorer and **Settings** in Chart use the [same installation panel](../packages/api-bridge/src/Installations.svelte). Adding or removing a folder affects future scans in every app. Removing a folder keeps saved plays. Scanning scores is an Explorer action. [App updates](updates.md) share one policy. Each app verifies its own package.
+**Global Settings** in Toolbox, **Library & settings** in Explorer and **Settings** in Chart use the [same installation panel](../packages/api-bridge/src/Installations.svelte). Adding or removing a folder affects future scans in every app. Removing a folder keeps saved plays. Toolbox starts [background checks](score-explorer.md#update-saved-scores) from Home. [App updates](updates.md) share one policy. Each app verifies its own package.
 
 ## Default osu! username
 
@@ -48,5 +48,7 @@ Run `cargo test --locked -p score-engine --test suite` and `cargo test --locked 
 Update all installed score hosts together. Older writers refuse schema 3. Read-only inspection accepts versions 1 and 2. The first writable session takes the bootstrap, job and catalog locks. Version 1 records first gain indexed or virtual columns derived from the stored JSON. An identity mismatch rolls back that conversion.
 
 The suite keeps private changes and absent maps in the history database. For an exact published match, it records a path reference in the catalog before discarding the redundant private record. The catalog saves the prior value on the first peer change. This preserves the suite snapshot while another media app publishes. Private changes override either copy. A completed refresh retires the superseded versions. SQLite retains free pages for reuse.
+
+The [overlay](../crates/score-engine/src/catalog/overlay.rs) shares entire equal beatmap rows between the suite and one current publication. Its receipt, pins and previous values belong to a single suite. A second independent staging database can need a different prior value for the same path. Sharing those pins would lose one of the views. Keep disposable publishers independent unless each retained snapshot has its own references, with cleanup that survives interrupted readers, publishers and restores. The [suite fixtures](../crates/score-engine/tests/suite.rs) exercise the existing single-suite boundary.
 
 Back up and restore the whole shared directory with all hosts closed, including any WAL files. The two databases share a random receipt for the current set of references. If the catalog is missing or the receipts disagree after a partial restore or interrupted cleanup, history remains readable and those references are ignored. Refresh beatmaps with the original game drives connected to rebuild the index. A paired backup preserves unavailable maps. The independent published catalog retains its six-column map format.

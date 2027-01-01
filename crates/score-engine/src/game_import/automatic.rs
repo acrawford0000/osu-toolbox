@@ -58,21 +58,10 @@ fn chart_from_archive(path: &Path, hash: &str) -> Result<Vec<u8>, String> {
     Ok(chart)
 }
 
-fn linked_replay(root: &Path, bytes: &[u8], timeout: Duration) -> bool {
-    let digest = format!("{:x}", Sha256::digest(bytes));
-    let start = Instant::now();
-    loop {
-        if let Some(path) = osu_lazer::store_file(root, &digest)
-            && osu_media::read_file(&path, bytes.len()).is_ok_and(|v| v == bytes)
-            && osu_lazer::import_replay(root, &digest).unwrap_or(false)
-        {
-            return true;
-        }
-        if start.elapsed() >= timeout {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(500));
-    }
+fn linked_replay(root: &Path, bytes: &[u8], digest: &str) -> bool {
+    osu_lazer::store_file(root, digest)
+        .is_some_and(|path| osu_media::read_file(&path, bytes.len()).is_ok_and(|v| v == bytes))
+        && osu_lazer::import_replay(root, digest).unwrap_or(false)
 }
 const LAZER_BUSY: &str = "Cannot verify the active lazer library. Close lazer and retry.";
 fn active_chart(root: &Path, hash: &str, set: Option<u32>) -> Result<Option<Vec<u8>>, String> {
@@ -89,14 +78,24 @@ fn active_chart(root: &Path, hash: &str, set: Option<u32>) -> Result<Option<Vec<
 }
 // The game imports asynchronously. Wait for both its file and active Realm
 // membership. The replay must never be opened on a launcher result alone.
-fn wait_for_chart(timeout: Duration, mut confirmed: impl FnMut() -> bool) -> Result<(), String> {
+fn wait_for_import(
+    timeout: Duration,
+    mut confirmed: impl FnMut() -> bool,
+    mut check_launcher: impl FnMut() -> Result<(), String>,
+) -> Result<bool, String> {
     let start = Instant::now();
+    let mut launcher = Ok(());
     loop {
         if confirmed() {
-            return Ok(());
+            return Ok(true);
+        }
+        // A wrapper may fail after handing off to the game. Keep the staged
+        // file and the original confirmation deadline even after a bad exit.
+        if launcher.is_ok() {
+            launcher = check_launcher();
         }
         if start.elapsed() >= timeout {
-            return Err("Mapset sent to lazer. Replay withheld until the map is confirmed. Check the game, then retry.".into());
+            return launcher.map(|()| false);
         }
         std::thread::sleep(Duration::from_millis(500));
     }
@@ -304,7 +303,7 @@ impl Profile {
                     progress("Installing map in lazer");
                     let file = bundle.stage(&inbox)?;
                     self.recheck(grant)?;
-                    replay_actions::launch_explicit(
+                    let mut launcher = replay_actions::launch_explicit(
                         &settings,
                         Client::Lazer,
                         &replay_actions::shell_path(file.to_path_buf()),
@@ -312,20 +311,29 @@ impl Profile {
                     recovered = true;
                     let digest = format!("{:x}", Sha256::digest(&bundle.chart));
                     progress("Waiting for lazer to confirm map");
-                    wait_for_chart(Duration::from_secs(45), || {
-                        osu_lazer::store_file(&grant.game, &digest).is_some()
-                            && matches!(active_chart(&grant.game, &hash, set), Ok(Some(_)))
-                    })?;
+                    if !wait_for_import(
+                        Duration::from_secs(45),
+                        || {
+                            osu_lazer::store_file(&grant.game, &digest).is_some()
+                                && matches!(active_chart(&grant.game, &hash, set), Ok(Some(_)))
+                        },
+                        || launcher.check(),
+                    )? {
+                        return Err("Mapset sent to lazer. Replay withheld until the map is confirmed. Check the game, then retry.".into());
+                    }
                     drop(file);
                 }
                 self.recheck(grant)?;
                 progress("Installing replay in lazer");
-                if linked_replay(&grant.game, &bytes, Duration::ZERO) {
+                let digest = format!("{:x}", Sha256::digest(&bytes));
+                let linked = || linked_replay(&grant.game, &bytes, &digest);
+                if linked() {
                     return Ok("Already installed in lazer".into());
                 }
                 let file = staged(&inbox, &format!("score-{id}.osr"), &bytes)?;
-                replay_actions::launch_explicit(&settings, Client::Lazer, &file)?;
-                if linked_replay(&grant.game, &bytes, Duration::from_secs(8)) {
+                let mut launcher =
+                    replay_actions::launch_explicit(&settings, Client::Lazer, &file)?;
+                if wait_for_import(Duration::from_secs(8), linked, || launcher.check())? {
                     return Ok("Installed in lazer".into());
                 }
                 pending = true;
@@ -405,14 +413,23 @@ mod tests {
         assert!(!osu_lazer::import_replay(&root, &"0".repeat(64)).unwrap());
     }
     #[test]
-    fn unconfirmed_map_never_advances_to_the_replay() {
-        assert!(wait_for_chart(Duration::ZERO, || false).is_err());
+    fn only_game_confirmation_advances_an_import_regardless_of_launcher_exit() {
+        assert!(!wait_for_import(Duration::ZERO, || false, || Ok(())).unwrap());
+        let failed = || Err("launcher failed".to_owned());
+        assert!(wait_for_import(Duration::ZERO, || false, failed).is_err());
+        assert!(wait_for_import(Duration::ZERO, || true, failed).unwrap());
         let mut checks = 0;
-        wait_for_chart(Duration::from_secs(2), || {
-            checks += 1;
-            checks == 2
-        })
-        .unwrap();
+        assert!(
+            wait_for_import(
+                Duration::from_secs(2),
+                || {
+                    checks += 1;
+                    checks == 2
+                },
+                failed
+            )
+            .unwrap()
+        );
         assert_eq!(checks, 2);
     }
 

@@ -9,6 +9,14 @@
 
 The browser preview supplies fictional music and collections. Desktop uses your local profile. The sample in Score Explorer also has its own generated tracks. A closed score database alone grants no access to its original game folder. The Chart inside Toolbox uses the same player as every other app in the window.
 
+## When the library changes
+
+Stay on Toolbox Home after opening the app. Approved installations are checked in the background. A stable installation with only a Songs folder can supply music without any scores. If Toolbox asks you to choose an older score history, the delayed library check uses temporary storage and leaves that choice to you.
+
+The visible Toolbox window checks for a new publication every five seconds and after its own background checks. A new song or a changed collection refreshes an open Music browser, including changes published by another window. The current track keeps playing. An unchanged queue keeps its position.
+
+With the installation disconnected you can still browse the last complete index, but playback requires an accessible copy of the audio. If only some installations are online, the next inventory lists available songs. Reconnect the drive and use **Refresh library** in Beatmap Explorer for an immediate retry. A missing or unreadable collection file keeps the previous list. A readable empty collection database clears it.
+
 ## Add a music action to a program
 
 Use `pnpm capability shuffle`, `pnpm capability collection` and [BACKEND.md](../BACKEND.md). Toolbox and standalone Score Explorer each configure `playback.configure(music)` once in their root using the [native bridge](../packages/score-bridge/src/index.ts). A new embedded app only needs the shared [AppShell](../packages/ui/src/components/AppShell.svelte) and an existing, indexed [Song](../packages/ui/src/music.ts).

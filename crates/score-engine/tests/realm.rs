@@ -7,6 +7,60 @@ use std::{error::Error, fs, path::Path, process::Command};
 use tempfile::tempdir;
 
 #[test]
+#[ignore = "requires the development Realm fixture generator"]
+fn home_maintenance_matches_force_with_identical_scores_and_changed_media()
+-> Result<(), Box<dyn Error>> {
+    let sandbox = tempdir()?;
+    let root = sandbox.path();
+    let shared = root.join("suite");
+    let stable = root.join("stable");
+    let lazer = root.join("lazer");
+    fs::create_dir_all(&lazer)?;
+    common::fixture(&stable, 3)?;
+    let realm = lazer.join("client.realm");
+    fs::write(&realm, fixture("scores")?)?;
+    let host = Profile::open_suite(&shared, &[])?;
+    host.select(Calculator::Rosu)?;
+    host.add(Installation::Stable(&stable, None))?;
+    host.add(Installation::Lazer(&lazer))?;
+    let peer = Profile::open_suite(&shared, &[])?;
+    let initial = host.scan(Scan::Automatic)?;
+    assert!(initial.errors.is_empty(), "{initial:?}");
+    assert_eq!(initial.new_scores, 4);
+    assert_eq!(peer.collections()?[0].count, 2);
+    let old = Profile::published_music_revision(&shared)?;
+    assert!(peer.scan(Scan::Automatic)?.skipped);
+    let songs = stable.join("Songs/Sample");
+    let file = songs.join("synthetic.osu");
+    let before = fs::read_to_string(&file)?;
+    fs::write(&file, before.replace("Shared song", "New song title"))?;
+    // This synthetic Realm has the same lone play and one fewer distinct member.
+    fs::write(&realm, fixture("null-member")?)?;
+    assert_eq!(host.scan(Scan::Automatic)?.new_scores, 0);
+    let inventory = host.scan(Scan::Maintenance)?;
+    assert!(inventory.errors.is_empty(), "{inventory:?}");
+    assert_eq!(inventory.new_scores, 0);
+    assert_ne!(Profile::published_music_revision(&shared)?, old);
+    let projected = || -> Result<Value, Box<dyn Error>> {
+        let scores: Value = serde_json::from_slice(&peer.snapshot()?)?;
+        Ok(serde_json::json!({
+            "scores":scores["scores"],
+            "maps":peer.beatmaps(&score_engine::catalog::Query::default())?,
+            "music":peer.songs(&score_engine::SongQuery {limit: 12, ..Default::default()})?,
+            "lists":peer.collections()?,
+        }))
+    };
+    let incremental = projected()?;
+    assert_eq!(incremental["music"]["tracks"][0]["title"], "New song title");
+    assert_eq!(incremental["lists"][0]["count"], 1);
+    assert_eq!(incremental["scores"].as_array().map(Vec::len), Some(4));
+    let repair = host.scan(Scan::Force)?;
+    assert!(repair.errors.is_empty(), "{repair:?}");
+    assert_eq!(projected()?, incremental);
+    Ok(())
+}
+
+#[test]
 #[ignore = "synthetic mixed benchmark, requires the development Realm fixture generator"]
 fn compare_warm_updates_with_a_repair() -> Result<(), Box<dyn Error>> {
     let home = tempdir()?;

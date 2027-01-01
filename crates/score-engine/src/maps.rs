@@ -525,10 +525,10 @@ pub(crate) fn index_files(
     save_changes(&tx, &touched, generation)?;
     tx.commit().map_err(|e| e.to_string())?;
     let generation = sources::value(c, "map_index_generation").unwrap_or_default();
-    if current.is_none()
-        || force
+    if force
         || crate::catalog::overlay::detached(c).map_err(|e| e.to_string())?
         || sources::value(c, "music_generation").as_ref() != Some(&generation)
+        || !crate::music::is_current(c, session)?
     {
         let tx = c.transaction().map_err(|e| e.to_string())?;
         crate::music::rebuild(&tx, session)?;

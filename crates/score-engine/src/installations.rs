@@ -570,8 +570,12 @@ fn reconcile(
         }
         collections::forget(&tx, &key).map_err(collections::sql)?;
         tx.execute(
-            "DELETE FROM metadata WHERE key=?1",
-            params![format!("replay_stamp:{key}")],
+            "DELETE FROM metadata WHERE key IN (?1,?2,?3)",
+            params![
+                format!("replay_stamp:{key}"),
+                format!("collection_stamp:{key}"),
+                format!("auto_stamp:{key}")
+            ],
         )
         .map_err(collections::sql)?;
     }
