@@ -21,14 +21,24 @@ pub(super) fn schema(db: &Connection) -> rusqlite::Result<()> {
         CREATE TABLE IF NOT EXISTS catalog_sets_lazer(
             installation TEXT NOT NULL, label TEXT NOT NULL, guid TEXT NOT NULL,
             folded TEXT NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL,
-            mapper TEXT NOT NULL, background TEXT,
+            mapper TEXT NOT NULL, background TEXT, title_original TEXT,
             PRIMARY KEY(installation,label,guid)
         ) STRICT, WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS catalog_sets_stable(
             installation TEXT NOT NULL, folder TEXT NOT NULL, folded TEXT NOT NULL,
             modified INTEGER, PRIMARY KEY(installation,folder)
         ) STRICT, WITHOUT ROWID;",
-    )
+    )?;
+    // Existing projections remain usable without reopening the Realm. The next
+    // publication will also store the distinct Unicode title, when available.
+    if !db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('catalog_sets_lazer') WHERE name='title_original')",
+        [],
+        |row| row.get::<_, bool>(0),
+    )? {
+        db.execute_batch("ALTER TABLE catalog_sets_lazer ADD COLUMN title_original TEXT")?;
+    }
+    Ok(())
 }
 
 // The registry owner can revoke these rows while another host is browsing.
@@ -58,9 +68,33 @@ pub(super) struct Lookup<'a> {
     pub(super) limit: usize,
 }
 
+// Folder labels are never stored in the shared song cache. Both the direct
+// adapter and cached pages run this predicate before counting and paging.
+pub(super) fn alias_matches(label: &str, query: &str) -> bool {
+    let Some(alias) = osu_scores::title_reading(label) else {
+        return false;
+    };
+    let compact = alias.replace(char::is_whitespace, "").to_lowercase();
+    let original = label.to_lowercase();
+    // Keep literal phrase search unchanged unless at least one term needs
+    // the reading. A Japanese suffix must not loosen unrelated word order.
+    let mut used_reading = false;
+    for word in query.split_whitespace() {
+        if !original.contains(word) {
+            if !compact.contains(word) {
+                return false;
+            }
+            used_reading = true;
+        }
+    }
+    used_reading
+}
+
 impl Lookup<'_> {
     pub(super) fn matches(&self, label: &str) -> bool {
-        self.query.is_empty() || label.to_lowercase().contains(&self.query)
+        self.query.is_empty()
+            || label.to_lowercase().contains(&self.query)
+            || alias_matches(label, &self.query)
     }
 
     pub(super) fn record(
@@ -81,6 +115,7 @@ impl Lookup<'_> {
         &self,
         db: &mut Connection,
         revision: &[u8],
+        cancel: &mut impl FnMut() -> bool,
     ) -> rusqlite::Result<Option<(Vec<MapsetPreview>, usize)>> {
         // Pin the stamp and rows to the same WAL snapshot, including the count
         // on an empty page. Don't accept a partially removed projection.
@@ -94,29 +129,41 @@ impl Lookup<'_> {
                 |row| row.get(0),
             )
             .optional()?;
-        let Some(mut total) = total.filter(|&n| n as usize <= MAX_ENTRIES) else {
+        let Some(count) = total.filter(|&n| n as usize <= MAX_ENTRIES) else {
             return Ok(None);
         };
-        if !self.query.is_empty() {
-            total = tx.query_row(
-                "SELECT count(*) FROM catalog_sets_lazer WHERE installation=?1 AND instr(folded,?2)",
-                params![self.installation, self.query],
-                |row| row.get(0),
-            )?;
-        }
+        // Match once while streaming in page order. Check cancellation on
+        // misses too and only allocate metadata for the requested page.
+        let filtered = !self.query.is_empty();
+        let mut total = if filtered { 0 } else { count as usize };
         let mut stmt = tx.prepare(
-            "SELECT guid,label,title,artist,mapper,background FROM catalog_sets_lazer
-             WHERE installation=?1 AND (?2='' OR instr(folded,?2))
+            "SELECT guid,label,title,artist,mapper,background,title_original,instr(folded,?2)
+             FROM catalog_sets_lazer WHERE installation=?1
              ORDER BY label,guid LIMIT ?3 OFFSET ?4",
         )?;
         let mut rows = stmt.query(params![
             self.installation,
             self.query,
-            self.limit as i64,
-            self.offset as i64
+            if filtered { -1 } else { self.limit as i64 },
+            if filtered { 0 } else { self.offset as i64 }
         ])?;
         let mut result = Vec::with_capacity(self.limit);
+        let mut scanned = 0_usize;
         while let Some(row) = rows.next()? {
+            if scanned.is_multiple_of(64) && cancel() {
+                return Ok(None);
+            }
+            scanned += 1;
+            if filtered {
+                if !row.get::<_, bool>(7)? && !alias_matches(row.get_ref(1)?.as_str()?, &self.query)
+                {
+                    continue;
+                }
+                total += 1;
+                if total <= self.offset || result.len() == self.limit {
+                    continue;
+                }
+            }
             // Bound cached text before copying it into the page. Each of the
             // two display labels can contain 4096 bytes plus " - " and " / ".
             if row.get_ref(0)?.as_str()?.len() != 36
@@ -124,6 +171,10 @@ impl Lookup<'_> {
                 || row.get_ref(2)?.as_str()?.len() > 4096
                 || row.get_ref(3)?.as_str()?.len() > 4096
                 || row.get_ref(4)?.as_str()?.len() > 4096
+                || row
+                    .get_ref(6)?
+                    .as_str_or_null()?
+                    .is_some_and(|s| s.len() > 4096)
                 || row
                     .get_ref(5)?
                     .as_str_or_null()?
@@ -137,12 +188,13 @@ impl Lookup<'_> {
                     title: row.get(1)?,
                 },
                 title: row.get(2)?,
+                title_original: row.get(6)?,
                 artist: row.get(3)?,
                 mapper: row.get(4)?,
                 background: row.get(5)?,
             });
         }
-        Ok(Some((result, total as usize)))
+        Ok(Some((result, total)))
     }
 
     fn store_lazer(
@@ -159,8 +211,8 @@ impl Lookup<'_> {
         )?;
         {
             let mut stmt = tx.prepare(
-                "INSERT INTO catalog_sets_lazer(installation,label,guid,folded,title,artist,mapper,background)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                "INSERT INTO catalog_sets_lazer(installation,label,guid,folded,title,artist,mapper,background,title_original)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
             )?;
             for row in rows {
                 if cancel() {
@@ -174,7 +226,8 @@ impl Lookup<'_> {
                     row.title,
                     row.artist,
                     row.mapper,
-                    row.background
+                    row.background,
+                    row.title_original
                 ])?;
             }
         }
@@ -194,16 +247,24 @@ impl Lookup<'_> {
     ) -> Result<(Vec<MapsetPreview>, usize), Error> {
         let root = Path::new(&grant.root);
         let Some(db) = db else {
-            return Ok(osu_lazer::mapset_page(
+            return Ok(osu_lazer::mapset_page_matching(
                 root,
-                &self.query,
+                |label| self.matches(label),
                 self.offset,
                 self.limit,
                 cancel,
             )?);
         };
         let revision = osu_lazer::revision(root)?;
-        if let Ok(Some(page)) = self.read_lazer(db, &revision) {
+        let mut stopped = false;
+        let cached = self.read_lazer(db, &revision, &mut || {
+            stopped = cancel();
+            stopped
+        });
+        if stopped {
+            return Err(Error::Cancelled);
+        }
+        if let Ok(Some(page)) = cached {
             if osu_lazer::revision(root)? != revision {
                 return Err(Error::Changed);
             }
@@ -226,7 +287,13 @@ impl Lookup<'_> {
             return Err(Error::Cancelled);
         }
         if !self.query.is_empty() {
-            rows.retain(|row| self.matches(&row.set.title));
+            rows.retain(|row| {
+                stopped = stopped || cancel();
+                !stopped && self.matches(&row.set.title)
+            });
+            if stopped {
+                return Err(Error::Cancelled);
+            }
         }
         let total = rows.len();
         Ok((
@@ -244,6 +311,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mapset_alias_matches_cached_lazer_labels_before_paging() -> rusqlite::Result<()> {
+        let mut db = Connection::open_in_memory()?;
+        schema(&db)?;
+        let lookup = Lookup {
+            installation: "a",
+            query: "senbonzakura".into(),
+            offset: 1,
+            limit: 1,
+        };
+        let rows: Vec<_> = ["01 - 千本桜", "02 - 千本桜", "03 - Other"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, s)| MapsetPreview {
+                set: Mapset {
+                    id: format!("{i:036}"),
+                    title: s.into(),
+                },
+                title: "Thousand blossoms".into(),
+                title_original: Some(s.into()),
+                artist: "Example".into(),
+                mapper: "Someone".into(),
+                background: None,
+            })
+            .collect();
+        assert!(lookup.store_lazer(&mut db, b"demo", &rows, &mut || false)?);
+        assert!(lookup.matches(&rows[0].set.title));
+        assert!(!alias_matches("Mira - Glass Harbor カメラ", "mira harbor"));
+        assert!(alias_matches("Mira - Glass Harbor カメラ", "mira kamera"));
+        assert!(lookup.read_lazer(&mut db, b"demo", &mut || true)?.is_none());
+        assert_eq!(
+            lookup.read_lazer(&mut db, b"demo", &mut || false)?,
+            Some((vec![rows[1].clone()], 2))
+        );
+        Ok(())
+    }
+
+    #[test]
     fn empty_generation_is_distinct_from_a_miss_and_survives_cancellation() -> rusqlite::Result<()>
     {
         let mut db = Connection::open_in_memory()?;
@@ -254,21 +358,27 @@ mod tests {
             offset: 0,
             limit: 40,
         };
-        assert_eq!(lookup.read_lazer(&mut db, b"v1")?, None);
+        assert_eq!(lookup.read_lazer(&mut db, b"v1", &mut || false)?, None);
         assert!(lookup.store_lazer(&mut db, b"v1", &[], &mut || false)?);
         assert!(!lookup.store_lazer(&mut db, b"v2", &[], &mut || true)?);
-        assert_eq!(lookup.read_lazer(&mut db, b"v2")?, None);
-        assert_eq!(lookup.read_lazer(&mut db, b"v1")?, Some((vec![], 0)));
+        assert_eq!(lookup.read_lazer(&mut db, b"v2", &mut || false)?, None);
+        assert_eq!(
+            lookup.read_lazer(&mut db, b"v1", &mut || false)?,
+            Some((vec![], 0))
+        );
         let other = Lookup {
             installation: "second",
             query: String::new(),
             ..lookup
         };
-        assert_eq!(other.read_lazer(&mut db, b"v1")?, None);
+        assert_eq!(other.read_lazer(&mut db, b"v1", &mut || false)?, None);
         assert!(other.store_lazer(&mut db, b"v1", &[], &mut || false)?);
         forget(&db, lookup.installation)?;
-        assert_eq!(lookup.read_lazer(&mut db, b"v1")?, None);
-        assert_eq!(other.read_lazer(&mut db, b"v1")?, Some((vec![], 0)));
+        assert_eq!(lookup.read_lazer(&mut db, b"v1", &mut || false)?, None);
+        assert_eq!(
+            other.read_lazer(&mut db, b"v1", &mut || false)?,
+            Some((vec![], 0))
+        );
         Ok(())
     }
 }

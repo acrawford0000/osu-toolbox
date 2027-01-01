@@ -4,6 +4,8 @@ Open **Collection Manager** in Toolbox. It uses Toolbox copies, shared game fold
 
 ## Make and edit a copy
 
+**Find an entry** accepts [original and romanized titles](search.md#japanese-song-titles) in the collection preview and the local copy. Changing the title preference leaves positions, sorting and the saved sequence intact.
+
 1. Choose **Game collections**. Use **Add installation** to grant access in Global Settings. **Refresh all sources** indexes approved game folders, including stable collection.db and [supported lazer snapshots](../runtime/lazer/COLLECTIONS.md). Cancel or retry from this screen. Offline or unsupported folders can leave an older index available. Opening the app alone never starts a scan.
 2. Choose an installation and collection by name and position. **Preview collection** groups the installed difficulties in each mapset, even across batches. The numbers show the original positions. Play or preview any installed entry here. Name the copy and choose **Create local copy**. A changed game revision requires a new preview. Game collections remain read-only, including during restore.
 3. **Group difficulties** starts expanded. Each distinct revision in a known local mapset appears together, with position numbers retained. Activate the difficulty count with Enter or Space to collapse or expand. Repeating one difficulty alone never creates a group. Unresolved hashes remain separate. The copy’s original installation takes precedence when a revision exists in multiple installations.

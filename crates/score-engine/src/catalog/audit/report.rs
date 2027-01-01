@@ -56,6 +56,10 @@ struct Finding {
     copy_offset: usize,
     id: String,
     title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title_reading: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title_romanized: Option<String>,
     artist: String,
     difficulty: String,
     revision: String,
@@ -74,6 +78,17 @@ struct Copy {
     checked: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     affected: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    song: Option<AffectedSong>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AffectedSong {
+    title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title_reading: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title_romanized: Option<String>,
 }
 pub(super) struct Row {
     idx: usize,
@@ -261,6 +276,17 @@ impl Report {
                         let map = &self.items[n];
                         format!("{} · {} · {}", map.title, map.difficulty, map.revision)
                     }),
+                    song: if is_audio {
+                        let map = &self.items[n];
+                        let reading = crate::readings::reading(&map.title);
+                        (reading.is_some() || map.title_romanized.is_some()).then(|| AffectedSong {
+                            title: map.title.clone(),
+                            title_reading: reading,
+                            title_romanized: map.title_romanized.clone(),
+                        })
+                    } else {
+                        None
+                    },
                     checked: o.checked,
                 }
             })
@@ -274,6 +300,8 @@ impl Report {
             copy_offset,
             id,
             title: item.title.clone(),
+            title_reading: crate::readings::reading(&item.title),
+            title_romanized: item.title_romanized.clone(),
             artist: item.artist.clone(),
             difficulty: item.difficulty.clone(),
             revision: item.revision.clone(),
@@ -328,11 +356,26 @@ impl Report {
                 };
                 indices.iter().any(|&idx| {
                     let i = &self.items[idx];
-                    let text = format!("{} {} {} {}", i.title, i.artist, i.difficulty, i.revision)
-                        .to_lowercase();
-                    search
-                        .split_whitespace()
-                        .all(|word| text.contains(word) || asset.contains(word))
+                    let text = format!(
+                        "{} {} {} {} {}",
+                        i.title,
+                        i.artist,
+                        i.difficulty,
+                        i.revision,
+                        i.title_romanized.as_deref().unwrap_or_default()
+                    )
+                    .to_lowercase();
+                    // Keep the match scoped to one affected difficulty, even for
+                    // grouped audio. A reading is only needed if a term misses.
+                    let mut alias = None;
+                    search.split_whitespace().all(|word| {
+                        text.contains(word)
+                            || asset.contains(word)
+                            || alias
+                                .get_or_insert_with(|| crate::readings::compact(&i.title))
+                                .as_ref()
+                                .is_some_and(|name| name.contains(word))
+                    })
                 })
             })
             .collect();

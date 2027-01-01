@@ -45,7 +45,12 @@ fn exact_installed_siblings_without_any_score_history() -> Result<(), Box<dyn Er
     let songs = root.join("Songs/Example");
     fs::create_dir_all(&songs)?;
     for id in [901, 902] {
-        fs::write(songs.join(format!("{id}.osu")), chart(id, 0))?;
+        let text = chart(id, 0).replace("Title:Example", "Title:Night song\nTitleUnicode:夜の歌");
+        let export = serde_json::to_value(project(text.as_bytes()).ok_or("no projection")?)?;
+        assert_eq!(export["title"], "夜の歌");
+        assert!(export.get("titleReading").is_none());
+        assert!(export.get("titleRomanized").is_none());
+        fs::write(songs.join(format!("{id}.osu")), text)?;
     }
     let profile = Profile::open(&temp.path().join("profile"))?;
     profile.add(Installation::Stable(&root, None))?;
@@ -56,6 +61,9 @@ fn exact_installed_siblings_without_any_score_history() -> Result<(), Box<dyn Er
     assert_ne!(list[0].revision, list[1].revision);
     assert_eq!(list[0].clients, ["stable"]);
     let row = &list[0];
+    assert_eq!(row.title, "夜の歌");
+    assert_eq!(row.title_reading.as_deref(), Some("yoru no uta"));
+    assert_eq!(row.title_romanized.as_deref(), Some("Night song"));
     assert!(profile.pp_installed(&row.revision, row.id, 42, "stable")?);
     assert!(!profile.pp_installed(&row.revision, row.id, 42, "lazer")?);
     assert!(!profile.pp_installed(&row.revision, row.id, 43, "both")?);

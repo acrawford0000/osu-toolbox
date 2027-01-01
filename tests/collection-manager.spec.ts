@@ -16,11 +16,11 @@ const kite = '5'.repeat(32);
 const saved = [blue, paper, missing, west, hard, blue];
 const edited = [blue, blue, paper, missing, west, hard, kite];
 
-async function open(page: Page, hashes = saved) {
+async function open(page: Page, hashes = saved, japanese = false) {
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.addInitScript(
-    ({ beatmap, saved, kite }) => {
+    ({ beatmap, saved, kite, japanese }) => {
       const sources = ['stable', 'lazer'].map((kind, i) => ({
         id: kind + ' ' + (i + 1),
         kind,
@@ -51,6 +51,9 @@ async function open(page: Page, hashes = saved) {
         ['Jigsaw', 'Moonbird', 'Hard', 'Ryu'],
       ].map(([title, artist, difficulty, mapper]: string[], i) => ({
         title: title!,
+        ...(japanese && i === 2
+          ? { title: '夜の歌', titleReading: 'yoru no uta', titleRomanized: 'Night song' }
+          : {}),
         artist: artist!,
         difficulty: difficulty!,
         mapper,
@@ -432,7 +435,7 @@ async function open(page: Page, hashes = saved) {
         },
       });
     },
-    { beatmap: recording().beatmap, saved: hashes, kite },
+    { beatmap: recording().beatmap, saved: hashes, kite, japanese },
   );
   await page.goto(url);
   await expect(button(page, 'Select 6 · Blue Hour')).toBeVisible();
@@ -449,6 +452,30 @@ async function capture(page: Page, name: string) {
     animations: 'disabled',
   });
 }
+
+test('Japanese titles filter original collection positions without editing entries', async ({
+  page,
+}) => {
+  await open(page, saved, true);
+  const search = page.getByLabel('Find an entry', { exact: true });
+  for (const term of ['夜の歌', 'yorunouta', '夜 uta', 'night song']) {
+    await search.fill(term);
+    await expect(button(page, 'Select 4 · 夜の歌')).toBeVisible();
+    await expect(button(page, 'Select 1 · Blue Hour')).toHaveCount(0);
+  }
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: 'osu-toolbox.japanese-song-titles',
+        newValue: 'estimated',
+      }),
+    ),
+  );
+  await expect(button(page, 'Select 4 · yoru no uta')).toBeVisible();
+  await expect(search).toHaveValue('night song');
+  await expect(button(page, 'Play song · Entry 4 · yoru no uta · Hard')).toBeVisible();
+  expect(await guard(page)).not.toBe('true');
+});
 
 test('toolbox · return to new copies and keep edits when another app saves', async ({ page }) => {
   await open(page);

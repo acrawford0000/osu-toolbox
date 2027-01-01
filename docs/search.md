@@ -19,6 +19,8 @@ Keep one interpretation for each comparison. A control and a token for the same 
 
 Try `千本桜` or `senbonzakura`. The [display preference](toolbox.md#japanese-song-titles) has no effect on search. Music, managed Score Explorer, Beatmap Explorer, Beatmap Sync and replay searches accept the original title, a supplied Latin title and available offline estimates. Words can span fields. For `夜の歌`, try `yoru no uta`, `yorunouta` or `夜 uta`. Estimates omit spaces in the search index so dictionary word breaks do not prevent a match. Existing field comparisons, collection filters and sort keys still apply before paging.
 
+Collection entries and Beatmap Auditor also accept these forms. In a grouped audio finding the terms must match one affected difficulty and its asset. Mapset Verifier searches the available stable folder or lazer set label. A literal phrase still matches as before. You can also combine a word from the label with an estimated reading. A preview title absent from the label is outside that search.
+
 Readings use saved title metadata. Unresolved replay filenames, missing titles, uncommon characters, long titles and old portable snapshots may have no estimate. The score worker receives at most 65,536 distinct aliases and 4 MiB of title and alias text. If adding them would exceed the 64 MiB history limit, the original snapshot takes priority. No names are sent to a lookup service.
 
 ## Search played difficulty in Toolbox

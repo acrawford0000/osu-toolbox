@@ -5,6 +5,7 @@
     Icon,
     Layout,
     LibrarySearch,
+    songTitle,
     Modal,
     LabelValue,
     Note,
@@ -186,11 +187,11 @@
         ? 'Replaced entry ' +
           position +
           ' with ' +
-          map.title +
+          songTitle(map) +
           ' · ' +
           map.difficulty +
           '. Undo to restore the previous revision.'
-        : map.title + ' added to ' + d.version.name + '.';
+        : songTitle(map) + ' added to ' + d.version.name + '.';
       if (visible && row) {
         focusEditor();
         window.scrollTo(0, 0);
@@ -297,9 +298,12 @@
     </Badge>
   </Layout>
   {#each items as map, i (map.revision)}
-    {@const label = items.some((item) => item.revision !== map.revision && item.title === map.title)
-      ? map.title + ' · ' + map.difficulty + ' · ' + map.mapper + ' · ' + (page * size + i + 1)
-      : map.title}
+    {@const displayTitle = songTitle(map)}
+    {@const label = items.some(
+      (item) => item.revision !== map.revision && songTitle(item) === displayTitle,
+    )
+      ? displayTitle + ' · ' + map.difficulty + ' · ' + map.mapper + ' · ' + (page * size + i + 1)
+      : displayTitle}
     <Track
       api={s.api}
       {preview}
@@ -368,7 +372,13 @@
   >
     <Layout kind="inset">
       <LabelValue>Missing difficulty · MD5 {target.hash}</LabelValue>
-      <LabelValue>{candidate.artist} · {candidate.title} · {candidate.difficulty}</LabelValue>
+      {@const name = songTitle(candidate)}
+      <LabelValue>
+        {candidate.artist} · {name}{name !== candidate.title &&
+        !name.endsWith(' (' + candidate.title + ')')
+          ? ' (' + candidate.title + ')'
+          : ''} · {candidate.difficulty}
+      </LabelValue>
       <Note>
         {candidate.mapper} · {sourceName(candidate, s.sources)} · MD5 {candidate.revision}
       </Note>

@@ -12,6 +12,8 @@ Open **PP Recommender** from Toolbox under Explore maps (`#pp-recommender`). On 
 
 ## Search and navigation
 
+Installed recommendations follow [Japanese song titles](toolbox.md#japanese-song-titles). Imported and exported community pools use the original title. The display choice leaves rankings and scenario values unchanged.
+
 The first ten positive PP bests set the target average. Ranking favors similar 98% NM estimates, No Mod bests within 0.3 stars of the rounded difficulty, and frequent appearances in a supplied cohort. Existing bests receive a penalty. Popularity can reflect exposure. The ranking is a heuristic and stays fixed across scenarios. No usable scores means you can still browse the pool.
 
 Use Tab and Enter or Space to select a difficulty. Escape from details or actions returns to its row. Six results appear per page. Switching views keeps the current difficulty, filters and scenario. Reset filters and reset scenario operate separately. Home retains the session. Closing Toolbox discards the player, imported pool, selection and filters.

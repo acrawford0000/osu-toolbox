@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { MediaRow, Button, LabelValue, Icon, Note, playback } from '@osu-toolbox/ui';
+  import { MediaRow, Button, LabelValue, Icon, Note, playback, songTitle } from '@osu-toolbox/ui';
   import type { Snippet } from 'svelte';
   import type { Manager, Difficulty } from './desktop';
   import { short } from './draft.svelte';
@@ -40,7 +40,13 @@
     try {
       if (playback.track?.id === song.revision) await playback.toggle();
       else if (
-        !(await playback.playSong({ id: song.revision, title: song.title, artist: song.artist }))
+        !(await playback.playSong({
+          id: song.revision,
+          title: song.title,
+          artist: song.artist,
+          titleReading: song.titleReading,
+          titleRomanized: song.titleRomanized,
+        }))
       )
         error = 'Audio unavailable. Refresh game folders and try again.';
     } catch (e) {
@@ -48,7 +54,12 @@
     }
   }
   let src = $state<string>();
-  const title = $derived(map?.title || (!ready ? 'Unresolved entry' : 'Missing difficulty'));
+  const title = $derived(
+    map?.title ? songTitle(map) : !ready ? 'Unresolved entry' : 'Missing difficulty',
+  );
+  const mediaLabel = $derived(
+    media?.result || !map ? media?.label : 'Entry ' + pos + ' · ' + title + ' · ' + map.difficulty,
+  );
   $effect(() => {
     const id = hash;
     let url: string | undefined,
@@ -89,7 +100,7 @@
         size={media.result ? 'sm' : 'icon-sm'}
         variant={media.result ? 'outline' : 'ghost'}
         title={map.hasAudio ? label : 'Audio unavailable'}
-        aria-label={label + ' · ' + media.label}
+        aria-label={label + ' · ' + mediaLabel}
         disabled={disabled || !map.hasAudio}
         onclick={() => map && play(map)}
       >
@@ -100,7 +111,7 @@
         size={media.result ? 'sm' : 'icon-sm'}
         variant={media.result ? 'outline' : 'ghost'}
         title="Preview map"
-        aria-label={'Preview map · ' + media.label}
+        aria-label={'Preview map · ' + mediaLabel}
         disabled={disabled || !preview}
         onclick={() => {
           activate?.();

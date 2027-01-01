@@ -6,6 +6,8 @@ export type Candidate = {
   mode: number;
   revision: string;
   title: string;
+  titleReading?: string;
+  titleRomanized?: string;
   artist: string;
   difficulty: string;
   tags: string[];

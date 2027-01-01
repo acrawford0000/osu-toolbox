@@ -10,6 +10,34 @@ type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 const MAP: &[u8] = b"osu file format v14\n[Metadata]\nTitle:Song\nArtist:Artist\nBeatmapSetID:-1\n";
 
 #[test]
+fn mapset_alias_preserves_stable_labels_and_matches_before_paging() -> Result {
+    let base = tempdir()?;
+    let root = base.path().join("stable");
+    for label in ["01 - 千本桜", "02 - 千本桜", "03 - Other"] {
+        let dir = root.join("Songs").join(label);
+        fs::create_dir_all(&dir)?;
+        fs::write(
+            dir.join("map.osu"),
+            "osu file format v14\n[Metadata]\nTitle:Thousand blossoms\nTitleUnicode:千本桜\nArtist:Artist\nVersion:Test\n",
+        )?;
+    }
+    let p = Profile::open(&base.path().join("profile"))?;
+    p.add(Installation::Stable(&root, None))?;
+    let id = p.sources()?[0].id();
+    for term in ["senbonzakura", "千本桜", "千本 Senbonzakura"] {
+        let page = search(&p, &id, term, 1, 1, || false)?;
+        assert_eq!(page.total, 2);
+        let row = &page.items[0];
+        assert_eq!(row.title, "02 - 千本桜");
+        let preview = &page.previews[&row.id];
+        assert_eq!(preview.title, "Thousand blossoms");
+        assert_eq!(preview.title_original.as_deref(), Some("千本桜"));
+        assert_eq!(preview.title_reading.as_deref(), Some("senbonzakura"));
+    }
+    Ok(())
+}
+
+#[test]
 fn unpublished_stable_sets_use_the_current_shared_grant_across_rechecks() -> Result {
     let tmp = tempdir()?;
     let base = tmp.path();

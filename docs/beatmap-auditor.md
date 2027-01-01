@@ -12,6 +12,8 @@ Open **Beatmap Auditor** in Toolbox or launch **osu! Beatmap Auditor** separatel
 
 ## Interpret a finding
 
+Search by [original title or romaji](search.md#japanese-song-titles). The title preference changes the display of findings and affected difficulties. Sorting, revision IDs and file evidence keep the original data.
+
 | Finding         | Evidence                                                                                                                                                                                                                                               |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Missing .osu    | The committed location was absent under an accessible, authorized parent. A missing parent, unmounted drive or inaccessible path is inconclusive.                                                                                                      |

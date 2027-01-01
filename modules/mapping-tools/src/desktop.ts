@@ -10,6 +10,12 @@ export type Copy = {
   version: number;
 };
 export type Snapshot = {
+  song?: {
+    title: string;
+    titleReading?: string | null;
+    titleRomanized?: string | null;
+    difficulty: string;
+  };
   copy: Copy; // current head
   shown: number; // version being inspected
   times: number[]; // start times in ms, in original file order

@@ -22,7 +22,7 @@ Integration owns full verification and native WebView checks. See the [Toolbox g
 
 The Toolbox host groups the existing Home selector and the Japanese song title selector above the same four cards. Only the preference persists, under `osu-toolbox.japanese-song-titles`. Other windows follow the storage event. A blocked save announces the session-only fallback. See [usage and coverage](../toolbox.md#japanese-song-titles) and [dictionary evidence](../../BACKEND.md#offline-japanese-title-readings).
 
-Synthetic browser checks cover switching titles in an already open Score Explorer, unchanged snapshot and scan counts, keyboard changes during playback, a paused restore, queue query count, reload and the four-card layout. Native multiwindow delivery, large catalog measurements and the remaining title surfaces are open.
+Synthetic browser checks cover switching titles in an already open Score Explorer, unchanged snapshot and scan counts, keyboard changes during playback, a paused restore, queue query count, reload and the four-card layout. Additional fixtures cover ambiguous Han-only titles, mixed scripts, retained audit selections and filtered collection positions. Native multiwindow delivery, large catalog measurements and the remaining title surfaces are open.
 
 ## Beatmap mirror assessment
 

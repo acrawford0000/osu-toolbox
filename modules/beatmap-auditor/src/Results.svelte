@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { songTitle } from '@osu-toolbox/ui';
   import { tick } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import {
@@ -55,7 +56,7 @@
   }
 
   function inspectionLabel(item: Finding) {
-    return `Inspect ${item.title} · ${item.artist} · ${difficultyLabel(item)} · ${item.source} · ${labels[item.kind]}`;
+    return `Inspect ${songTitle(item)} · ${item.artist} · ${difficultyLabel(item)} · ${item.source} · ${labels[item.kind]}`;
   }
 
   async function inspect(id: string) {
@@ -93,7 +94,7 @@
 {#snippet heading(item: Finding, active: boolean)}
   <Layout kind="tight">
     <LabelValue tone={active ? 'accent' : 'normal'} truncate={cards} title={item.title}>
-      <strong>{item.title}</strong>
+      <strong>{songTitle(item)}</strong>
     </LabelValue>
     <LabelValue
       size="small"
@@ -140,7 +141,7 @@
       {#if current}
         <Modal
           title="File evidence"
-          description={current.title + ' · ' + difficultyLabel(current)}
+          description={songTitle(current) + ' · ' + difficultyLabel(current)}
           bind:open={dialog}
           returnFocus={() => trigger(current?.id ?? '')}
         >

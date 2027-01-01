@@ -28,7 +28,10 @@ type Snapshot = { version: CopyHead; hashes: string[] };
 export interface CopyLibrary {
   list(): Promise<CopyHead[]>;
   read(id: string, version: number): Promise<Snapshot>;
-  maps(hashes: string[], source: string): Promise<{ title: string; difficulty: string }[]>;
+  maps(
+    hashes: string[],
+    source: string,
+  ): Promise<(Pick<Song, 'title' | 'titleReading' | 'titleRomanized'> & { difficulty: string })[]>;
   create(name: string, hashes: string[]): Promise<Snapshot>;
   save(id: string, expected: number, name: string, hashes: string[]): Promise<Snapshot>;
 }

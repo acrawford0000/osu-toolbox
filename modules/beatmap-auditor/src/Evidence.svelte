@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Pager, Button, Icon, LabelValue, Layout, Note } from '@osu-toolbox/ui';
+  import { Pager, Button, Icon, LabelValue, Layout, Note, songTitle } from '@osu-toolbox/ui';
   import type { Finding } from './desktop';
   import FindingBadge from './FindingBadge.svelte';
 
@@ -38,7 +38,7 @@
 <Layout>
   {#if cards}
     <Layout kind="tight">
-      <LabelValue size="large">{item.title}</LabelValue>
+      <LabelValue size="large" title={item.title}>{songTitle(item)}</LabelValue>
       <LabelValue tone="muted" size="small">
         {item.artist}{item.asset ? '' : ' · ' + item.difficulty}
       </LabelValue>
@@ -57,7 +57,12 @@
     </Note>
     <Layout kind={item.copies.length > 4 ? 'scroll' : 'tight'}>
       {#each item.copies as copy (copy.id)}
-        <LabelValue size="small">{copy.affected}</LabelValue>
+        {@const name = copy.song && songTitle(copy.song)}
+        <LabelValue size="small" title={copy.affected}>
+          {copy.song && name && copy.affected?.startsWith(copy.song.title + ' · ')
+            ? name + copy.affected.slice(copy.song.title.length)
+            : copy.affected}
+        </LabelValue>
       {/each}
     </Layout>
   {:else}

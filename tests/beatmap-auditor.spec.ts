@@ -248,6 +248,49 @@ for (const [source, asset] of [
     },
   );
 }
+test('Japanese titles preserve selected audit evidence and flag ambiguous language', async ({
+  page,
+}) => {
+  const state = await fixture(page);
+  Object.assign(state.rows[0]!, {
+    title: '中国',
+    titleReading: 'chuugoku',
+    titleRomanized: 'Zhongguo',
+  });
+  Object.assign(state.rows[1]!, {
+    title: '東京 Москва',
+    titleReading: 'partial',
+    titleRomanized: 'ABC Москва',
+  });
+  await click(page, 'Check files');
+  await page.getByRole('button', { name: /^Inspect 中国 ·/ }).click();
+  const change = (newValue: string) =>
+    page.evaluate(
+      (newValue) =>
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'osu-toolbox.japanese-song-titles', newValue }),
+        ),
+      newValue,
+    );
+  await change('supplied');
+  await expect(page.getByRole('button', { name: /^Inspect Zhongguo ·/ })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  await change('estimated');
+  await expect(page.getByRole('button', { name: /^Inspect chuugoku \(中国\) ·/ })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  await expect(page.getByRole('button', { name: /^Inspect 東京 Москва ·/ })).toBeVisible();
+  await change('original');
+  await expect(page.getByRole('button', { name: /^Inspect 中国 ·/ })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  expect(state.calls.filter((c) => c === 'auditor_check')).toHaveLength(1);
+});
+
 test('expandable findings, card view, keyboard, persistence and return', async ({ page }) => {
   const state = await fixture(page);
   expect(state.calls).not.toContain('auditor_check');

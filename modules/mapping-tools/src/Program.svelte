@@ -2,6 +2,7 @@
   import { tick, untrack } from 'svelte';
   import {
     AppShell,
+    songTitle,
     Badge,
     Button,
     Dialog,
@@ -24,6 +25,12 @@
   import type { Copy, Mapping, Preview, Snapshot } from './desktop';
   import { stamp } from './time';
   import Timing from './Timing.svelte';
+
+  function displayName({ song, copy }: Snapshot) {
+    if (!song) return copy.title;
+    const title = songTitle({ ...song, titleReading: song.titleReading ?? undefined });
+    return song.difficulty ? title + ' [' + song.difficulty + ']' : title;
+  }
 
   let {
     visible = true,
@@ -367,7 +374,7 @@
 {#snippet history(source: Snapshot)}
   <PageHeader
     title="Backups & restore"
-    description={source.copy.title + ' · Current copy v' + source.copy.version}
+    description={displayName(source) + ' · Current copy v' + source.copy.version}
   >
     {#snippet actions()}
       <Button variant="outline" onclick={() => navigate('transform')}>Back to Transform</Button>
@@ -616,7 +623,7 @@
           </Layout>
         {/snippet}
         <PageHeader
-          title={source.copy.title}
+          title={displayName(source)}
           description={`Source · ${source.copy.name} · Read-only${preview ? ' · Discard preview to open another file.' : ''}`}
         >
           {#snippet actions()}

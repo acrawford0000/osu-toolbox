@@ -28,9 +28,11 @@ pub fn title_reading(title: &str) -> Option<String> {
     (reading.len() <= 512
         && reading.bytes().any(|b| b.is_ascii_alphabetic())
         && is_japanese(reading) == IsJapanese::False
-        // Do not present a partial conversion containing unrecognized Han as Latin.
-        && !reading.chars().any(|c| matches!(c, '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{323af}')))
-        .then(|| reading.to_owned())
+        // A residual letter outside ASCII and common Latin blocks may be a rare
+        // ideograph or a title in another language. Keep the original in that case.
+        && reading.chars().all(|c| !c.is_alphabetic() || c.is_ascii() ||
+            matches!(c, '\u{00c0}'..='\u{024f}' | '\u{1e00}'..='\u{1eff}')))
+    .then(|| reading.to_owned())
 }
 
 #[cfg(test)]
@@ -53,6 +55,9 @@ mod tests {
         assert_eq!(title_reading("カメラ").as_deref(), Some("kamera"));
         assert_eq!(title_reading("ｶﾒﾗ").as_deref(), Some("kamera"));
         assert_eq!(title_reading("𠮷の歌"), None);
+        assert_eq!(title_reading("夜 한국어"), None);
+        assert_eq!(title_reading("東京 Москва"), None);
+        assert!(title_reading("カメラ Été").is_some());
         assert_eq!(title_reading(""), None);
         assert_eq!(title_reading("Mix"), None);
         assert_eq!(title_reading("夜\0歌"), None);

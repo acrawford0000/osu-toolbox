@@ -11,6 +11,8 @@ Open **Mapping tools** from Create in the Tauri Toolbox (`#mapping-tools`). **Tr
 
 ## Search and navigation
 
+When the opened chart's metadata matches the saved copy label, Transform and Backups follow [Japanese song titles](toolbox.md#japanese-song-titles). The saved copy list, filenames and chart bytes keep the original spelling.
+
 Find Mapping tools by name on Home. Tab moves between controls. Enter activates buttons. Escape closes confirmation dialogs. Home and return keep the draft, inspected object and shared player. Use **Open copy** to switch files. After a restart, reopen saved versions from the initial copy list. An uncommitted preview lasts for the current Toolbox session.
 
 ## Recovery

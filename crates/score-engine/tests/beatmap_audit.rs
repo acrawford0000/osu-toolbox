@@ -5,6 +5,50 @@ use tempfile::tempdir;
 type Test = Result<(), Box<dyn Error>>;
 const MAP: &str = "osu file format v14\n[General]\nAudioFilename: song.ogg\n[Metadata]\nArtist:Mira Vale\nTitle:Glass Harbor\nVersion:Expert\nCreator:Painter\n";
 #[test]
+fn audit_title_readings_match_before_paging_and_respect_hidden_metadata() -> Test {
+    let tmp = tempdir()?;
+    let game = tmp.path().join("stable");
+    let songs = game.join("Songs");
+    fs::create_dir_all(&songs)?;
+    for (i, title) in ["夜の歌", "夜の歌", "private/夜の歌"].iter().enumerate() {
+        let text = MAP
+            .replace(
+                "Title:Glass Harbor",
+                &format!("Title:Night song\nTitleUnicode:{title}"),
+            )
+            .replace("Expert", &format!("Expert {i}"));
+        fs::write(songs.join(format!("{i}.osu")), text)?;
+    }
+    let p = Profile::open_shared(&tmp.path().join("profile"), &tmp.path().join("registry"))?;
+    p.add(Installation::Stable(&game, None))?;
+    p.refresh_beatmaps()?;
+    for i in 0..3 {
+        fs::write(songs.join(format!("{i}.osu")), "modified")?;
+    }
+    let inv = p.audit_inventory()?;
+    let report = p.audit_beatmaps(&inv.token, "", None, |_, _| true)?;
+    let query = |search: &str| {
+        report.page(&Query {
+            kind: "changed".into(),
+            search: search.into(),
+            limit: 1,
+            offset: 1,
+            ..Query::default()
+        })
+    };
+    let original = serde_json::to_value(query("夜の歌")?)?;
+    assert_eq!(original["total"], 2);
+    assert_eq!(
+        serde_json::to_value(query("yorunouta 夜 Night")?)?,
+        original
+    );
+    assert_eq!(original["items"][0]["titleReading"], "yoru no uta");
+    assert_eq!(original["items"][0]["titleRomanized"], "Night song");
+    assert_eq!(query("private")?.total, 0);
+    Ok(())
+}
+
+#[test]
 fn missing_copy_and_changed_copy_survive_readable_siblings() -> Test {
     let tmp = tempdir()?;
     let root = tmp.path();

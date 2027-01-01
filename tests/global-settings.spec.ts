@@ -568,7 +568,9 @@ test('Japanese titles update an open Score Explorer without a new snapshot or sc
   await settings.goto(toolbox + '#api');
   const titleMode = settings.getByRole('combobox', { name: 'Japanese song titles' });
   await titleMode.selectOption('supplied');
-  await expect(page.getByText('senbonzakura', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('千本桜', { exact: true }).first()).toBeVisible();
+  await titleMode.selectOption('estimated');
+  await expect(page.getByText('senbonzakura (千本桜)', { exact: true }).first()).toBeVisible();
   await titleMode.selectOption('original');
   await expect(page.getByText('千本桜', { exact: true }).first()).toBeVisible();
   expect(model.calls.filter((call) => call.name === 'score_snapshot')).toHaveLength(1);
