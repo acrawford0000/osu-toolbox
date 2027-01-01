@@ -4,7 +4,7 @@ import { playback, profileTask } from '@osu-toolbox/ui';
 import { ReplayFilters } from './library.svelte';
 import { alignment, type Alignment } from './alignment';
 import { autoReplay } from './auto';
-import { estimateText } from './performance';
+import { estimateText, resultLabels } from './performance';
 import { pitchFollowsRate, playbackStart, rateAt } from './clock';
 import { Soundtrack } from './audio';
 import { builtins, parseSkin, saveSkin, type SavedSkin } from './skin';
@@ -490,7 +490,7 @@ export class Player {
       pp: estimateText(replay, time),
       ur: replay.mode === 2 ? undefined : (ur?.toFixed(1) ?? '—') + ' UR',
       hp: simulatedHealth(replay, time),
-      simulatedFinal: replay.simulated?.at(-1),
+      ...resultLabels(replay),
     };
   }
   constructor(

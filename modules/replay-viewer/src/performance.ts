@@ -279,6 +279,37 @@ export function playbackLabel(replay: Replay) {
   return (replay.version >= 30_000_000 ? 'lazer' : 'stable') + ' · emulated';
 }
 
+// Both inspectors use the same labels. Only presentation text crosses
+// the panel boundary, keeping replay frames and score curves in the viewer.
+export function resultLabels(r: Replay) {
+  if (r.auto) return {};
+  const pp = r.lazer?.pp;
+  const recordedPp =
+    pp != null && Number.isFinite(pp) && pp >= 0 ? pp.toFixed(1) + ' pp' : 'No recorded PP';
+  const simulated = r.simulated?.at(-1);
+  return {
+    playback: playbackLabel(r),
+    recordedFinal:
+      'Recorded final · ' +
+      r.score.toLocaleString() +
+      ' points · ' +
+      r.combo +
+      '× · ' +
+      r.misses +
+      ' misses' +
+      (r.lazer?.passed === false ? ' · Failed' : '') +
+      ' · ' +
+      recordedPp,
+    simulatedFinal:
+      simulated === undefined
+        ? undefined
+        : 'Simulated · ' +
+          simulated.toLocaleString() +
+          ' points · ' +
+          (simulated === r.score ? 'Matches recording' : 'Estimate'),
+  };
+}
+
 export function estimateText(r: Replay, time: number) {
   const value = livePp(r, time);
   return value == null ? 'PP unavailable' : '≈' + value.toFixed(1) + ' pp';
