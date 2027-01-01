@@ -888,26 +888,47 @@ test('static SVG imports select the exact PNG and preserve the complete slot unt
   await expect(page.getByText(/4096 pixels/)).toBeVisible();
   await select(root + '<rect/></svg>');
   await expect(page.getByText(/rendered no visible pixels/)).toBeVisible();
-  const layer = (fill: string) =>
-    root + '<g fill="' + fill + '"><circle cx="12" cy="12" r="8"/></g></svg>';
-  await select(layer('#ff0000'));
-  await expect(page.getByText(/Saved ring.png · 24 × 24/)).toBeVisible();
+  for (const invalid of [
+    'fill="rgb(var(--x),0,0)"',
+    'stroke="url(#x)"',
+    'fill="rgba(0,0,255,2)"',
+    'transform="translate(1 2) url(#x)"',
+    'transform="matrix(1 2 3)"',
+    'transform="rotate(1e999)"',
+  ]) {
+    await select(root + '<rect width="24" height="24"/><circle r="1" ' + invalid + '/></svg>');
+    await expect(page.getByText(/Use a static SVG/)).toBeVisible();
+    await expect(filter).toHaveValue('different');
+  }
+  await select(root + '<g transform="scale(128)"><circle transform="scale(128)" r="1"/></g></svg>');
+  await expect(page.getByText(/Simplify extreme or collapsed transforms/)).toBeVisible();
+  await select(
+    root.replace('24 24"', '100000 100000" width="1" height="1"') +
+      '<rect width="100000" height="100000" fill="rgb(255, 0, 0)"/></svg>',
+  );
+  await expect(page.getByText(/Saved ring.png · 1 × 1/)).toBeVisible();
   await expect(filter).toHaveValue('');
   await expect(page.getByText(/Replace 4 files in menu-back with 1 · ring/)).toBeVisible();
   const active = page
     .getByRole('button', { name: /^ring Toolbox upload/, pressed: true })
     .locator('img');
-  const center = () =>
-    active.evaluate(async (img: HTMLImageElement) => {
+  const pixel = (point = 12) =>
+    active.evaluate(async (img: HTMLImageElement, coordinate) => {
       await img.decode();
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d')!;
       ctx.drawImage(img, 0, 0);
-      return [...ctx.getImageData(12, 12, 1, 1).data];
-    });
-  await expect.poll(center).toEqual([255, 0, 0, 255]);
-  await select(layer('#0000ff'));
-  await expect.poll(center).toEqual([0, 0, 255, 255]);
+      return [...ctx.getImageData(coordinate, coordinate, 1, 1).data];
+    }, point);
+  await expect.poll(() => pixel(0)).toEqual([255, 0, 0, 255]);
+  await select(
+    root +
+      '<g transform="translate(8 11) rotate(90,4,4)" fill="rgba(0,0,255,0.5)">' +
+      '<g transform="matrix(1 0 0 1 -3 0)"><circle transform="scale(2)" cx="2" cy="2" r="1.25"/></g></g></svg>',
+  );
+  await expect(page.getByText(/Saved ring.png · 24 × 24/)).toBeVisible();
+  await expect.poll(() => pixel()).toEqual([0, 0, 255, 128]);
+  expect(await pixel(2)).toEqual([0, 0, 0, 0]);
   await button(page, 'Apply replacement').click();
   await expect(page.getByText(/Replace 1 files in menu-back with 1/)).toBeVisible();
   await button(page, 'Undo').click();

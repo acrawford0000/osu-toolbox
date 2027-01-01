@@ -17,6 +17,9 @@ use symphonia::core::{
     meta::MetadataOptions,
 };
 
+mod spectrum;
+pub(crate) use spectrum::Spectrum;
+
 const MULTIPLE: &str = "CheckMultipleAudio";
 const USAGE: &str = "CheckAudioUsage";
 const FORMAT: &str = "CheckAudioFormat";
@@ -97,6 +100,7 @@ pub(super) fn check(
         packets: 250_000,
         cancelled,
     };
+    let mut inspector = spectrum::Inspector::new(cancelled);
     for id in SAMPLE_RULES
         .into_iter()
         .chain([MULTIPLE, FORMAT, BITRATE, USAGE])
@@ -106,7 +110,7 @@ pub(super) fn check(
     let mut groups = BTreeMap::<String, Vec<&Map>>::new();
     for map in maps {
         let key = path_key(map.get("AudioFilename"));
-        if assets.mark(&key).is_none() {
+        if !assets.mark(&key, super::Origin::Difficulty(map.index)) {
             if key.is_empty() || !out.partial {
                 let index = out.issues.len();
                 out.issue(
@@ -163,6 +167,11 @@ pub(super) fn check(
             Ok(track) => {
                 let name = &file.name;
                 out.media.insert(file.name.clone(), track.summary());
+                if !assets.ambiguous.contains(key)
+                    && let Some(bytes) = file.bytes.as_ref()
+                {
+                    out.spectra.insert(name.clone(), inspector.analyze(bytes));
+                }
                 let ext = split_extension(key).1;
                 match track.codec {
                     Codec::Mp3 if ext != "mp3" => out.issue(
@@ -802,6 +811,7 @@ pub fn waveform_peaks(
 
 enum Decode<'a> {
     Track,
+    Spectrum(&'a mut Vec<f32>),
     Sample,
     PcmWave {
         output: &'a mut Vec<u8>,
@@ -924,6 +934,19 @@ fn decode(
         budget.remaining = budget.remaining.checked_sub(count).ok_or(Failure::Limit)?;
         scratch.resize(count, 0.);
         buffer.copy_to_slice_interleaved::<f32, _>(&mut scratch);
+        if let Decode::Spectrum(samples) = &mut mode {
+            let limit = spectrum::MAX_FRAMES * channels;
+            let take = count.min(limit - samples.len());
+            if scratch[..take].iter().any(|v| !v.is_finite()) {
+                return Err(Failure::Invalid);
+            }
+            samples.extend_from_slice(&scratch[..take]);
+            decoded += (take / channels) as u64;
+            if samples.len() == limit {
+                break 'packets;
+            }
+            continue;
+        }
         if let Decode::PcmWave {
             output,
             max_seconds,

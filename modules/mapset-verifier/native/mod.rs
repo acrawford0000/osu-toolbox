@@ -178,6 +178,7 @@ fn verify(
     };
     let mut report = verifier_core::verify(&files, warnings, &overrides, cancelled)?;
     report.omit_records();
+    report.omit_inspection();
     let bytes = serde_json::to_vec(&report).map_err(|_| "Could not encode the report.")?;
     if bytes.len() > 16 * 1024 * 1024 {
         return Err("Report exceeds 16 MiB. Try a smaller set.");

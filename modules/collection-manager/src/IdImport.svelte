@@ -71,7 +71,11 @@
         return !s.stopped;
       });
       s.progress = '';
-      if (s.stopped || list.source !== source || list.text !== text || s.ids !== list) return;
+      if (list.source !== source || list.text !== text || s.ids !== list) return;
+      if (!checked || s.stopped) {
+        s.note = 'ID check cancelled. Your list is unchanged. No copy was created.';
+        return;
+      }
       list.page = 0;
       list.preview = checked;
       if (!save || !preview) return;
@@ -90,11 +94,18 @@
       );
       s.ids = undefined;
       s.install(draft);
+      s.busy = 'Copy saved. Loading map details';
       await s.resolve(draft);
-      s.note = 'New Toolbox copy created. Existing copies and game collections are unchanged.';
+      s.note = s.stopped
+        ? 'New Toolbox copy created. Map details stopped. Use Refresh & recheck to load them.'
+        : 'New Toolbox copy created. Existing copies and game collections are unchanged.';
     });
     await tick();
-    if (s.error || s.stopped) return;
+    if (s.error) return;
+    if (s.stopped && s.ids === list && !list.preview) {
+      editor?.focus();
+      return;
+    }
     if (s.draft && s.screen === 'editor') document.getElementById('main')?.focus();
     else if (blocked) editButton?.focus();
     else field?.focus();

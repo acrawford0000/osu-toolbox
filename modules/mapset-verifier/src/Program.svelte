@@ -276,7 +276,16 @@
     };
     history =
       same && next.run && saved ? [{ ...saved, artwork: null }, ...history].slice(0, 5) : [];
-    resources = same ? { ...resources, selected: -1, issuePage: 0 } : resourceFilters();
+    // The new report may sort its difficulties differently.
+    resources = same
+      ? {
+          ...resources,
+          source: '',
+          page: resources.source ? 0 : resources.page,
+          selected: -1,
+          issuePage: 0,
+        }
+      : resourceFilters();
     if (!same) {
       pinned = null;
       baseline = '';

@@ -240,11 +240,7 @@ fn standalone_collection_roundtrips_order_and_validates_members() -> Test {
     Ok(())
 }
 
-#[test]
-#[ignore = "requires the development Realm fixture generator"]
-fn lazer_pool_uses_manifest_names_and_verifies_the_store_without_writing_it() -> Test {
-    let tmp = tempdir()?;
-    let root = tmp.path();
+fn fixture_node() -> std::process::Command {
     let project = Path::new(env!("CARGO_MANIFEST_DIR"));
     let runtime = project.join("../../runtime/lazer/dist");
     let mut command =
@@ -254,16 +250,81 @@ fn lazer_pool_uses_manifest_names_and_verifies_the_store_without_writing_it() ->
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000);
     }
-    let status = command
+    command
         .env_remove("NODE_PATH")
         .env_remove("NODE_OPTIONS")
-        .env("REALM_DISABLE_ANALYTICS", "1")
+        .env("REALM_DISABLE_ANALYTICS", "1");
+    command
+}
+
+fn lazer_fixture(root: &Path) -> Test {
+    let project = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let runtime = project.join("../../runtime/lazer/dist");
+    let status = fixture_node()
         .arg(project.join("tests/mapsets.cjs"))
         .arg(&runtime)
         .arg("tournament")
         .current_dir(root)
         .status()?;
     assert!(status.success());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the development Realm fixture generator"]
+fn collection_ids_cancel_between_batches_in_disposable_catalogs() -> Test {
+    let tmp = tempdir()?;
+    let root = tmp.path();
+    let lazer = root.join("lazer");
+    fs::create_dir(&lazer)?;
+    lazer_fixture(&lazer)?;
+    let stable = root.join("stable");
+    let set = stable.join("Songs/Set");
+    fixture(&set)?;
+    let realm = lazer.join("client.realm");
+    let before = fs::read(&realm)?;
+
+    let app = Profile::open_shared(&root.join("app"), &root.join("shared"))?;
+    app.add(Installation::Stable(&stable, None))?;
+    let first = app.sources()?[0].id();
+    app.add(Installation::Lazer(&lazer))?;
+    let second = app
+        .sources()?
+        .iter()
+        .map(|s| s.id())
+        .find(|id| *id != first)
+        .ok_or("missing lazer source")?;
+    app.refresh_beatmaps()?;
+    let ids: Vec<_> = (91..=155).collect();
+    let mut catalogs = Vec::new();
+    for grant in [first, second] {
+        let batches = ids
+            .chunks(32)
+            .map(|batch| app.tournament_maps(&grant, batch))
+            .collect::<Result<Vec<_>, _>>()?;
+        assert_eq!(batches[1][0].status, PoolStatus::Ready);
+        catalogs.push(batches);
+    }
+    assert_ne!(catalogs[0][1][0].revision, catalogs[1][1][0].revision);
+    let data = root.join("catalogs.json");
+    fs::write(&data, serde_json::to_vec(&catalogs)?)?;
+    let status = fixture_node()
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/collection-id-lists.mjs"))
+        .arg(data)
+        .current_dir(root)
+        .status()?;
+    assert!(status.success());
+    assert_eq!(before, fs::read(realm)?);
+    assert_eq!(CHART, fs::read_to_string(set.join("Keys.osu"))?);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the development Realm fixture generator"]
+fn lazer_pool_uses_manifest_names_and_verifies_the_store_without_writing_it() -> Test {
+    let tmp = tempdir()?;
+    let root = tmp.path();
+    lazer_fixture(root)?;
     let realm = root.join("client.realm");
     let before = fs::read(&realm)?;
     let app = Profile::open_shared(&root.join("app"), &root.join("shared"))?;

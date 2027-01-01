@@ -79,6 +79,7 @@ test('saved sets, severity totals, hidden results, safe editor jumps and incompl
   const report: Report = {
     title: selection.title,
     artist: 'Fiction',
+    references_complete: false,
     files: [
       ...Array.from({ length: 201 }, (_, i) => ({
         name: 'samples/' + i + '.wav',
@@ -90,6 +91,22 @@ test('saved sets, severity totals, hidden results, safe editor jumps and incompl
         size: 3210,
         available: true,
         detail: 'Ogg Vorbis · 1:23 · 160 kbps · 44.1 kHz stereo',
+        references: { maps: [0], shared: false },
+        spectrum: {
+          status: 'measured',
+          rate: 44100,
+          frames: 65536,
+          window: 2048,
+          peak: (46 * 44100) / 2048,
+          bands: [
+            [0, 120, 0],
+            [120, 500, 10],
+            [500, 2000, 75],
+            [2000, 8000, 14.98],
+            [8000, 16000, 0.02],
+            [16000, 22050, 0],
+          ],
+        },
       },
       { name: 'backup/theme.ogg', size: 42, available: false },
       { name: 'illustration.jpg', size: 200, available: true, detail: 'Background · 1920 × 1080' },
@@ -98,6 +115,7 @@ test('saved sets, severity totals, hidden results, safe editor jumps and incompl
         size: 10432,
         available: true,
         detail: 'MP4 · 1280 × 720 · no audio track',
+        references: { maps: [], shared: true },
       },
     ],
     warnings: [],
@@ -203,21 +221,37 @@ test('saved sets, severity totals, hidden results, safe editor jumps and incompl
   await expect(page.getByText('16:9', { exact: true })).toBeVisible();
   await search.fill('');
   await page.getByLabel('File type').selectOption('Video');
+  const source = page.getByLabel('Referenced by', { exact: true });
+  await source.selectOption('shared');
   await button(page, 'Inspect story.mp4').click();
+  await expect(page.getByText('Referenced by the shared storyboard.')).toBeVisible();
   await expect(page.getByText('no audio track', { exact: true })).toBeVisible();
   await button(page, 'Clear file filters').click();
   await expect(search).toBeFocused();
+  await expect(source).toHaveValue('');
   await filterFiles.selectOption('metadata');
   await button(page, 'Inspect backup/theme.ogg').click();
   await expect(page.getByText('No visible findings linked to this file.')).toBeVisible();
+  await expect(page.getByText('No confirmed difficulty references.')).toBeVisible();
+  await filterFiles.selectOption('');
+  await source.selectOption('1');
+  await expect(page.getByText(/No files match these filters/)).toBeVisible();
+  await source.selectOption('0');
+  await expect(page.getByText(/1 of 205 files/)).toBeVisible();
+  await expect(page.getByText(/Only confirmed references are shown/)).toBeVisible();
   await filterFiles.selectOption('findings');
   await expect(button(page, 'Inspect backup/theme.ogg')).toHaveCount(0);
   await button(page, 'Inspect audio/theme.ogg').click();
   await expect(page.getByText('44.1 kHz stereo', { exact: true })).toBeVisible();
+  await expect(page.getByText('Referenced by Insane · Insane.osu')).toBeVisible();
+  await expect(page.getByText('990.5 Hz', { exact: true })).toBeVisible();
+  await expect(page.getByText('0.0%', { exact: true })).toHaveCount(2);
+  await expect(page.getByText('<0.1%', { exact: true })).toBeVisible();
   await expect(page.getByText(/Different volumes/)).toHaveCount(0);
   await page.getByRole('link', { name: 'Back to Toolbox' }).click();
   await page.getByRole('link', { name: 'Open Mapset Verifier' }).click();
   await expect(filterFiles).toHaveValue('findings');
+  await expect(source).toHaveValue('0');
   await page
     .getByRole('button', { name: /Problem · Concurrent timing points · Conflicting points/ })
     .click();

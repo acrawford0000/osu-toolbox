@@ -283,9 +283,7 @@ pub(super) fn collect(
                 return samples;
             }
             for (key, active) in &seen {
-                if !assets.used.contains(key) {
-                    assets.used.insert(key.clone());
-                }
+                assets.mark(key, super::Origin::Difficulty(map.index));
                 let usage = samples.entry(key.clone()).or_default();
                 if *active {
                     usage.active.get_or_insert(obj.time);

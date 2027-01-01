@@ -1,4 +1,6 @@
-use super::{Assets, Level, Map, Output, base_name, label, path_key, safe, split_extension};
+use super::{
+    Assets, Level, Map, Origin, Output, base_name, label, path_key, safe, split_extension,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 const BG: &str = "CheckBgPresence";
@@ -29,6 +31,7 @@ pub(super) struct Events {
 
 #[derive(Default)]
 struct Local {
+    source: Origin,
     background: bool,
     video: Option<(String, i32)>,
     visual: bool,
@@ -46,9 +49,12 @@ pub(super) fn check(
     for id in EVENT_RULES.into_iter().chain([FORMAT]) {
         out.ran(id, None);
     }
-    let mut global = Local::default();
     let osb = path_key(&format!("{}.osb", base_name(first)));
+    let mut global = Local::default();
     if let Some(&file) = assets.by_name.get(&osb) {
+        if !assets.ambiguous.contains(&osb) {
+            global.source = Origin::Shared;
+        }
         if let Some(text) = file
             .bytes
             .as_deref()
@@ -70,7 +76,7 @@ pub(super) fn check(
                 }
             }
             if global.used {
-                assets.mark(&osb);
+                assets.mark(&osb, Origin::Unknown);
             }
             events.shared_sprites = std::mem::take(&mut events.sprites);
             events.shared = global.visual;
@@ -82,7 +88,10 @@ pub(super) fn check(
     let mut offsets = BTreeMap::<i32, Vec<&str>>::new();
     let mut videos = BTreeMap::<u8, BTreeMap<String, Vec<&str>>>::new();
     for map in maps {
-        let mut local = Local::default();
+        let mut local = Local {
+            source: Origin::Difficulty(map.index),
+            ..Local::default()
+        };
         for (i, line) in map.events.iter().enumerate() {
             if i % 512 == 0 && cancelled() {
                 return events;
@@ -280,7 +289,13 @@ impl Events {
         self.budget += key.len();
         self.referenced += 1;
         local.used = true;
-        let is_present = assets.mark(&key).is_some();
+        // Animation base names expand to numbered frames. The base itself is not displayed.
+        let origin = if matches!(event.trim(), "Animation" | "6") {
+            Origin::Unknown
+        } else {
+            local.source
+        };
+        let is_present = assets.mark(&key, origin);
         match event.trim() {
             "0" | "Background" => {
                 local.background = true;
@@ -346,7 +361,7 @@ impl Events {
                     self.referenced += count;
                     for index in 0..count {
                         let frame = format!("{stem}{index}.{ext}");
-                        assets.mark(&frame);
+                        assets.mark(&frame, local.source);
                         self.sprites.insert(frame);
                     }
                 } else {

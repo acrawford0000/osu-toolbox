@@ -12,7 +12,7 @@ The approved workspace now adds Player Info and Current Map Info from the lazer 
 
 **Results** The existing scene supports the global Argon and Legacy layouts. Browser fixtures cover catalog insertion, focus, editing, grade changes, Undo, reload and geometry for the 15 results entries. [Support and evidence](../skin-studio.md#lazer-results) track the upstream target and remaining fidelity checks.
 
-**Vector artwork** A bounded static SVG subset uses the [existing replacement workflow](../skin-studio.md#convert-svg-artwork). Only generated PNG data enters Toolbox uploads. Browser checks cover unsupported inputs, pixel bounds, empty artwork, two uploads with the same name, persistence and complete slot Undo. Platform file pickers and broader SVG features remain unverified. Reusable themes need a separate design and storage review.
+**Vector artwork** A bounded static SVG subset uses the [existing replacement workflow](../skin-studio.md#convert-svg-artwork). Only generated PNG data enters Toolbox uploads. Browser checks cover unsupported inputs, pixel bounds, empty artwork, two uploads with the same name, persistence and complete slot Undo. Pixel checks also cover numeric RGB and RGBA plus nested translation, rotation, scaling and matrix transforms. Platform WebViews and file pickers remain unverified. Complex paints and embedded content stay outside the static subset. Reusable themes need a separate design and storage review.
 
 ### Editor precision
 

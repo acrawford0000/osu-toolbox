@@ -32,7 +32,9 @@ Open **Backups & restore** → **Import ID list**. Choose one indexed installati
 
 **Check installation** verifies each ID against the selected installation. A single verified revision works even when its audio is missing. Conflicting revisions or sets produce an ambiguous ID. A missing or ambiguous ID without an MD5 blocks creation. Use **Edit list** to return to the first such line, or select another installation. A supplied MD5 always takes precedence. Review any unverified hashes carefully. An unavailable revision is kept even if the same ID has a newer local revision.
 
-**Create new Toolbox copy** rechecks the matches before saving. A change requires another review. The new copy keeps ordered hashes and repeats and omits IDs. The editor can find matching hashes across all indexed installations. The original list stays in memory through a visit to Home until you cancel, create the copy or close Toolbox. Keep the source file for future checks.
+**Cancel** during a check or recheck waits for the current batch of up to 32 IDs, then discards the results. Retry with the same list, preview, page and name. **Cancel import** closes the import and clears its list.
+
+**Create new Toolbox copy** rechecks the matches before saving. A change requires another review. The new copy keeps ordered hashes and repeats and omits IDs. The editor can find matching hashes across all indexed installations. The original list stays in memory through a visit to Home until you cancel, create the copy or close Toolbox. Keep the source file for future checks. Once the copy is saved, cancelling while map details load leaves the copy intact. Use **Refresh & recheck** to load details again.
 
 ## Portable backups
 
