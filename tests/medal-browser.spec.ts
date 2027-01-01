@@ -156,6 +156,53 @@ async function capture(page: Page, name: string) {
   });
 }
 
+test('keeps the page size and arrows stationary across the medal catalog', async ({ page }) => {
+  await fixture(page);
+  await button(page, 'Gallery').click();
+  const size = page.getByLabel('Results per page', { exact: true });
+  await size.selectOption('9');
+  const nav = page.getByRole('navigation', { name: 'Pagination' });
+  const previous = button(page, 'Previous page');
+  const next = button(page, 'Next page');
+  const current = nav.locator('[aria-current="page"]');
+  await page.evaluate(() => document.fonts.ready);
+
+  async function position() {
+    // The last page has fewer cards. Compare controls relative to the footer.
+    const footer = (await nav.locator('..').boundingBox())!;
+    expect(footer.x + footer.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    expect((await previous.boundingBox())!.y).toBe((await next.boundingBox())!.y);
+    return Promise.all(
+      [size, previous, nav, next].map(async (control) => {
+        const box = (await control.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(footer.x);
+        expect(box.x + box.width).toBeLessThanOrEqual(footer.x + footer.width);
+        return [box.x, box.y - footer.y, box.width, box.height];
+      }),
+    );
+  }
+
+  for (const width of [1560, 609, 490, 320]) {
+    await page.setViewportSize({ width, height: 850 });
+    await expect(current).toHaveText('1');
+    const start = await position();
+    for (const number of [3, 4, 40]) {
+      await nav
+        .getByRole('button', { name: number === 40 ? 'Last page' : String(number), exact: true })
+        .click();
+      await expect(current).toHaveText(String(number));
+      expect(await position()).toEqual(start);
+    }
+    await expect(next).toBeDisabled();
+    await expect(page.getByText('352–353 of 353 medals')).toBeVisible();
+    await previous.press('Enter');
+    await expect(current).toHaveText('39');
+    await next.press('Enter');
+    await expect(previous).toBeFocused();
+    await button(page, 'First page').click();
+  }
+});
+
 test('upgrades a saved catalog and reveals solutions offline in both views', async ({ page }) => {
   const { state } = await fixture(page, false, true);
   await expect(page.getByText('1 solution · Checks daily')).toBeVisible();

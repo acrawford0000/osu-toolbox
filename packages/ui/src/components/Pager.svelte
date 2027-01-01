@@ -22,12 +22,11 @@
     pageSize?.choices.map((count) => ({ value: String(count), label: count + ' per page' })),
   );
   let pages = $derived(Math.ceil(total / size));
-  let numbers = $derived(
-    Array.from(
-      { length: Math.min(4, pages) },
-      (_, i) => Math.max(0, Math.min(page - 1, pages - 4)) + i,
-    ),
-  );
+  // Reserve the first and last pages, four nearby pages and both ellipses.
+  let condensed = $derived(pages > 6);
+  let start = $derived(condensed ? Math.max(1, Math.min(page - 1, pages - 5)) : 0);
+  let numbers = $derived(Array.from({ length: condensed ? 4 : pages }, (_, i) => start + i));
+  let summary = $derived('of ' + total.toLocaleString() + ' ' + noun);
   let next = $state<HTMLButtonElement | null>(null);
   let previous = $state<HTMLButtonElement | null>(null);
   async function go(index: number) {
@@ -39,15 +38,36 @@
   }
 </script>
 
+{#snippet pageButton(index: number, label?: string)}
+  <Button
+    variant="ghost"
+    size="icon-sm"
+    class="aria-[current=page]:bg-accent aria-[current=page]:text-primary aria-[current=page]:border-primary/50"
+    aria-label={label}
+    aria-current={page === index ? 'page' : undefined}
+    onclick={() => go(index)}
+  >
+    {index + 1}
+  </Button>
+{/snippet}
+
 <div
   class={[
     'flex flex-wrap items-center text-muted-foreground text-[13px]',
     pageSize ? 'justify-end gap-x-3 gap-y-2' : 'justify-between gap-1',
   ]}
 >
-  <span aria-live="polite" class={{ 'mr-auto': !!pageSize }}>
-    {total ? page * size + 1 : 0}–{Math.min((page + 1) * size, total)} of {total.toLocaleString()}
-    {noun}
+  <span class={['grid tabular-nums', pageSize && 'mr-auto']}>
+    {#if pages > 1}
+      <span aria-hidden="true" class="invisible col-start-1 row-start-1">
+        {total}–{total}
+        {summary}
+      </span>
+    {/if}
+    <span aria-live="polite" class="col-start-1 row-start-1">
+      {total ? page * size + 1 : 0}–{Math.min((page + 1) * size, total)}
+      {summary}
+    </span>
   </span>
   {#if pageSize}
     <Select
@@ -58,7 +78,7 @@
     />
   {/if}
   {#if pages > 1}
-    <nav aria-label="Pagination" class="flex items-center flex-wrap gap-0.5">
+    <nav aria-label="Pagination" class="flex items-center flex-wrap gap-px">
       <Button
         variant="ghost"
         size="icon-sm"
@@ -69,33 +89,17 @@
       >
         <Icon name="ChevronLeft" />
       </Button>
-      {#if numbers[0]}<Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="First page"
-          onclick={() => go(0)}
-        >
-          1
-        </Button>{#if numbers[0] > 1}…{/if}{/if}
+      {#if condensed}
+        {@render pageButton(0, 'First page')}
+        <span aria-hidden="true" class="w-3 text-center">{start > 1 ? '…' : ''}</span>
+      {/if}
       {#each numbers as number (number)}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          class="aria-[current=page]:bg-accent aria-[current=page]:text-primary aria-[current=page]:border-primary/50"
-          aria-current={page === number ? 'page' : undefined}
-          onclick={() => go(number)}
-        >
-          {number + 1}
-        </Button>
+        {@render pageButton(number)}
       {/each}
-      {#if !numbers.includes(pages - 1)}{#if !numbers.includes(pages - 2)}…{/if}<Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Last page"
-          onclick={() => go(pages - 1)}
-        >
-          {pages}
-        </Button>{/if}
+      {#if condensed}
+        <span aria-hidden="true" class="w-3 text-center">{start + 4 < pages - 1 ? '…' : ''}</span>
+        {@render pageButton(pages - 1, 'Last page')}
+      {/if}
       <Button
         variant="ghost"
         size="icon-sm"

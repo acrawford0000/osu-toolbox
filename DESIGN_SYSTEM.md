@@ -57,7 +57,8 @@ Use the [Patterns preview](apps/showcase/src/Workspace.svelte) for interactive e
 
 - `AppShell` accepts a rail and footer. Put `RailItem` actions in labeled `RailGroup` sections. Use the shell actions for **Back to Toolbox** in embedded workspaces. The compact header exposes the same actions and a navigation drawer.
 - `Collection` arranges cards with optional detail, pagination or a selection bar. `MediaCard` takes an accessible selection label, children and independent footer actions. `MediaCover` accepts a trusted image URL or falls back to a themed graphic. Its media foreground and shade stay readable across palettes.
-- `LabelValue` provides tabular type, emphasis and tone. `Pager` owns keyboard navigation, boundary focus and the optional page-size selector. Keep the selector in the results footer beside the page buttons, including on single-page results. Keep view switches immediately before the rightmost Back action in a page header. `RangeField` accepts bounded numeric values. Compact Field and Select keep accessible labels. Use password mode for secrets.
+- `Pager` owns keyboard navigation, boundary focus and the optional page-size selector. Keep the selector in the results footer beside the page buttons, including on single-page results. The footer reserves space for the widest range, page buttons and ellipses so changing pages keeps the arrows and selector in place. Let the footer wrap in narrow panels.
+- `LabelValue` provides tabular type, emphasis and tone. Keep view switches immediately before the rightmost Back action in a page header. `RangeField` accepts bounded numeric values. Compact Field and Select keep accessible labels. Use password mode for secrets.
 - Use `Layout` for toolbars, grouped controls, comparison rows and insets. Table density can be normal, compact or dense. Keep the same data, focus target and selection when changing presentations.
 
 ### Comparing two results
