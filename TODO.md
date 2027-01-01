@@ -20,7 +20,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### Global Settings
 
-- [ ] Extend [beatmap mirror settings](docs/briefs/global-settings.md#beatmap-mirror-assessment) with explicit connection tests where providers document bounded probes. Verify search and ID-resolution adapters, capabilities, provider errors and limits before enabling those operations. Keep official osu! credentials separate.
+- [ ] Extend [mirror connection tests](docs/briefs/global-settings.md#beatmap-mirror-assessment) beyond catboy.best where providers document bounded probes. Verify search and ID-resolution adapters, capabilities, provider errors and limits before enabling those operations. Keep official osu! credentials separate.
 - [ ] Check [mirror preferences](docs/toolbox.md#choose-beatmap-mirrors) in native windows with disposable profiles. Verify changed priority on resume, fallback off and missing-set retries through game imports. Check provider availability separately.
 
 ### Foundation and consistency

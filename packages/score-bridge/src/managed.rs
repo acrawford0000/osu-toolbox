@@ -98,6 +98,18 @@ pub async fn beatmap_mirrors(
     .await
 }
 
+/// Check one supported mirror on explicit request from Toolbox settings.
+///
+/// # Errors
+/// Rejects preview windows, unsupported providers and failed health checks.
+#[tauri::command]
+pub async fn test_beatmap_mirror(window: Window, probe: score_engine::MirrorProbe) -> Reply<()> {
+    if window.label() != "main" {
+        return Err("Test beatmap mirrors from the main window.");
+    }
+    probe.check().await
+}
+
 /// Read a saved flag, edit its display choice or explicitly refresh by account ID.
 ///
 /// # Errors

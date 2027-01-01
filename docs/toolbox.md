@@ -41,6 +41,8 @@ In desktop Toolbox, open **Global Settings → Beatmap mirrors** beside Home lay
 
 These settings cover beatmapset downloads for stable and lazer. Official osu! lookups, viewer-only chart recovery and account settings remain separate. Opening or saving the list does not contact a provider.
 
+With catboy.best enabled, **Test connection** contacts its health endpoint without saving changes or downloading a file. A successful check confirms the service responded. Individual mapsets may still be missing or subject to limits. Other providers have no connection test in Toolbox yet.
+
 ## Preview assets
 
 The launcher uses offline WebP screenshots of the Toolbox apps with fictional fixtures, including on first use. No user screen, library or account information is captured. System follows the effective light or dark palette. The screenshots do not update with changes to a personal library.

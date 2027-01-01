@@ -24,7 +24,7 @@ mod difficulty;
 pub use difficulty::PlayedDifficulty;
 pub use library::MapStats;
 mod downloads;
-pub use downloads::mirrors::{MirrorChange, MirrorState, beatmap_mirrors};
+pub use downloads::mirrors::{MirrorChange, MirrorProbe, MirrorState, beatmap_mirrors};
 pub use downloads::pool_chart;
 mod lazer;
 mod library;

@@ -18,13 +18,14 @@ const catalog = [
   { id: 'sayobot', label: 'Sayobot', limit: null },
   { id: 'beatconnect', label: 'Beatconnect', limit: null },
   { id: 'osudl', label: 'osu!dl', limit: null },
-  { id: 'catboy', label: 'catboy.best', limit: '60 downloads/min' },
+  { id: 'catboy', label: 'catboy.best', limit: '60 downloads/min', testable: true },
   { id: 'hinamizawa', label: 'Hinamizawa', limit: null },
 ];
 async function desktop(context: BrowserContext, installed = false) {
   const model = {
     mirrors: { fallback: true, providers: catalog.map(({ id }) => ({ id, enabled: true })) },
     mirrorWait: undefined as Promise<void> | undefined,
+    probeError: '',
     username: '',
     failRead: false,
     failSave: false,
@@ -55,6 +56,10 @@ async function desktop(context: BrowserContext, installed = false) {
         songsPath: null,
       };
       switch (name) {
+        case 'test_beatmap_mirror':
+          await model.mirrorWait;
+          if (model.probeError) throw model.probeError;
+          return;
         case 'beatmap_mirrors': {
           const change = args.change as {
             previous: typeof model.mirrors;
@@ -304,6 +309,40 @@ test('Toolbox keeps mirror edits local until saved and restores keyboard focus',
   await expect(dialog.getByText(/Only source · Nerinyan/)).toBeVisible();
   await button(page, 'Cancel').click();
   await expect(trigger).toBeFocused();
+});
+
+test('Toolbox checks one supported mirror only on request without saving changes', async ({
+  context,
+  page,
+}) => {
+  const model = await desktop(context);
+  const checks = () => model.calls.filter((c) => c.name === 'test_beatmap_mirror');
+  await page.goto(toolbox + '#api');
+  await button(page, 'Beatmap mirrors').click();
+  const check = button(page, 'Test connection to catboy.best');
+  await expect(page.getByRole('button', { name: /^Test connection to / })).toHaveCount(1);
+  const enabled = page.getByRole('checkbox', { name: 'catboy.best' });
+  await enabled.press('Space');
+  await expect(check).toBeDisabled();
+  await enabled.press('Space');
+  expect(checks()).toHaveLength(0);
+  model.probeError = 'Mirror rate limit reached. Try again later.';
+  await check.press('Enter');
+  await expect(page.getByText(/Mirror rate limit reached/)).toBeVisible();
+  await expect(check).toBeFocused();
+  model.probeError = '';
+  const pending = deferredMirrorRequest();
+  model.mirrorWait = pending.promise;
+  await check.press('Enter');
+  await expect(page.getByText('Checking catboy.best…')).toBeVisible();
+  await page.keyboard.press('Enter');
+  pending.resolve();
+  await expect(page.getByText(/catboy.best is reachable/)).toBeVisible();
+  await expect(button(page, 'Save mirrors')).toBeDisabled();
+  expect(checks().map((c) => c.args)).toEqual([
+    { probe: { id: 'catboy' } },
+    { probe: { id: 'catboy' } },
+  ]);
 });
 
 test('Toolbox retries mirror reads and ignores a late result after closing', async ({

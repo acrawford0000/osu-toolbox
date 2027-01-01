@@ -7,7 +7,7 @@
   type Settings = { providers: Choice[]; fallback: boolean };
   type Snapshot = {
     settings: Settings;
-    catalog: { id: string; label: string; limit: string | null }[];
+    catalog: { id: string; label: string; limit: string | null; testable: boolean }[];
   };
 
   let trigger = $state<HTMLButtonElement | null>(null);
@@ -18,6 +18,8 @@
   let draft = $state<Settings>();
   let error = $state('');
   let moved = $state('');
+  let checking = $state('');
+  let result = $state<{ id: string; message: string }>();
   let generation = 0;
   const up: Record<string, HTMLButtonElement | null> = {};
   const down: Record<string, HTMLButtonElement | null> = {};
@@ -29,6 +31,8 @@
     const request = ++generation;
     snapshot = draft = undefined;
     moved = error = '';
+    checking = '';
+    result = undefined;
     open = true;
     try {
       const result = await invoke<Snapshot>('beatmap_mirrors', { change: null });
@@ -38,6 +42,24 @@
     } catch (reason) {
       if (generation === request)
         error = typeof reason === 'string' ? reason : 'Could not load beatmap mirrors. Try again.';
+    }
+  }
+
+  async function testConnection(item: Choice, name: string) {
+    if (checking || saving || !item.enabled || !labels.get(item.id)?.testable) return;
+    const request = generation;
+    checking = item.id;
+    result = undefined;
+    let message: string;
+    try {
+      await invoke('test_beatmap_mirror', { probe: { id: item.id } });
+      message = `${name} is reachable. No beatmap was requested.`;
+    } catch (reason) {
+      message = typeof reason === 'string' ? reason : 'Connection test failed. Try again later.';
+    }
+    if (generation === request) {
+      checking = '';
+      result = { id: item.id, message };
     }
   }
 
@@ -59,7 +81,7 @@
     } catch (reason) {
       error = typeof reason === 'string' ? reason : 'Could not save beatmap mirrors. Try again.';
       await tick();
-      saveButton?.scrollIntoView({ block: 'nearest' });
+      saveButton?.scrollIntoView({ block: 'center' });
     } finally {
       saving = false;
     }
@@ -127,6 +149,7 @@
                 (checked) => {
                   moved = '';
                   item.enabled = checked;
+                  if (result?.id === item.id) result = undefined;
                 }
               }
               disabled={saving}
@@ -154,6 +177,29 @@
               </Button>
             </Layout>
           </Layout>
+          {#if info?.testable}
+            <Layout kind="row">
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label={`Test connection to ${name}`}
+                disabled={saving || !item.enabled}
+                aria-disabled={!!checking}
+                onclick={() => testConnection(item, name)}
+              >
+                Test connection
+              </Button>
+              <Note live>
+                {#if checking === item.id}
+                  Checking {name}…
+                {:else if result?.id === item.id && item.enabled}
+                  {result.message}
+                {:else}
+                  Contacts {name} only.
+                {/if}
+              </Note>
+            </Layout>
+          {/if}
         {/each}
       </Layout>
       <Note live>

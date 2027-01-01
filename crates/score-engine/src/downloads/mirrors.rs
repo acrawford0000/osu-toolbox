@@ -42,6 +42,11 @@ const ALL: [Provider; 8] = [
 ];
 
 impl Provider {
+    fn health_url(self) -> Option<&'static str> {
+        // Mino OpenAPI getHealth: unauthenticated plain text, no beatmap ID.
+        (self == Self::Catboy).then_some("https://catboy.best/api/health")
+    }
+
     fn kind(self) -> MirrorKind {
         match self {
             Self::Nekoha => MirrorKind::Nekoha,
@@ -124,6 +129,7 @@ struct Description {
     id: Provider,
     label: &'static str,
     limit: Option<&'static str>,
+    testable: bool,
 }
 
 /// Saved order and capabilities for anonymous mapset downloads.
@@ -179,8 +185,81 @@ pub fn beatmap_mirrors(
             id,
             label: id.kind().label(),
             limit: id.kind().limit_summary(),
+            testable: id.health_url().is_some(),
         }),
     })
+}
+
+/// An explicit connectivity check for a fixed provider. No URL is accepted over IPC.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MirrorProbe {
+    id: Provider,
+}
+
+impl MirrorProbe {
+    /// Check reachability without reading settings or starting a download.
+    ///
+    /// # Errors
+    /// Reports unavailable checks, network failures and unexpected service replies.
+    pub async fn check(self) -> Result<(), &'static str> {
+        let url = self
+            .id
+            .health_url()
+            .ok_or("This mirror has no connection test.")?;
+        check_health(url, std::time::Duration::from_secs(5)).await
+    }
+}
+
+async fn check_health(url: &str, timeout: std::time::Duration) -> Result<(), &'static str> {
+    const TIMEOUT: &str = "Connection test timed out. Try again later.";
+    const UNEXPECTED: &str = "Unexpected mirror response. Availability is unknown.";
+    let failure = |error: reqwest::Error| {
+        if error.is_timeout() {
+            TIMEOUT
+        } else {
+            "Could not reach the mirror. Check your connection."
+        }
+    };
+    let mut response = reqwest::Client::builder()
+        .https_only(!cfg!(test))
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(timeout)
+        .user_agent(concat!("osu-toolbox/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|_| "Could not start the connection test.")?
+        .get(url)
+        .send()
+        .await
+        .map_err(failure)?;
+    match response.status().as_u16() {
+        200 => {}
+        404 => return Err("Connection test unavailable on this mirror."),
+        429 => return Err("Mirror rate limit reached. Try again later."),
+        500..=599 => return Err("The mirror is temporarily unavailable."),
+        _ => return Err(UNEXPECTED),
+    }
+    let plain = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("text/plain"));
+    if !plain || response.content_length().is_some_and(|size| size > 8) {
+        return Err(UNEXPECTED);
+    }
+    let mut bytes = Vec::with_capacity(8);
+    while let Some(chunk) = response.chunk().await.map_err(failure)? {
+        if chunk.len() > 8 - bytes.len() {
+            return Err(UNEXPECTED);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.trim_ascii() != b"ok" {
+        return Err(UNEXPECTED);
+    }
+    Ok(())
 }
 
 impl crate::Profile {
@@ -206,6 +285,67 @@ pub(super) fn defaults() -> Vec<Mirror> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_documented_health_checks_can_run_without_a_map_or_account() {
+        for id in ALL {
+            if id != Provider::Catboy {
+                assert!(id.health_url().is_none());
+            }
+        }
+        assert!(serde_json::from_str::<MirrorProbe>(r#"{"id":"catboy","url":"other"}"#).is_err());
+        assert_eq!(
+            Provider::Catboy.health_url(),
+            Some("https://catboy.best/api/health")
+        );
+        let plain = "Content-Type: text/plain; charset=utf-8\r\n";
+        for (status, headers, body, expected) in [
+            (200, plain, "ok\n", None),
+            (200, plain, "not ok", Some("Unexpected")),
+            (200, plain, "ok          ", Some("Unexpected")),
+            (
+                200,
+                "Content-Type: text/plain\r\nTransfer-Encoding: chunked\r\n",
+                "2\r\nok\r\n7\r\n       \r\n0\r\n\r\n",
+                Some("Unexpected"),
+            ),
+            (200, "Content-Type: text/html\r\n", "ok", Some("Unexpected")),
+            (302, "Location: /archive\r\n", "", Some("Unexpected")),
+            (404, plain, "", Some("unavailable on this mirror")),
+            (429, plain, "", Some("rate limit")),
+            (503, plain, "", Some("temporarily unavailable")),
+        ] {
+            let (base, requests, worker) =
+                crate::downloads::tests::server(vec![(status, headers, body.as_bytes().to_vec())]);
+            let result = check_health(
+                &format!("{base}/api/health"),
+                std::time::Duration::from_secs(3),
+            )
+            .await;
+            worker.join().unwrap();
+            if let Some(message) = expected {
+                assert!(result.unwrap_err().contains(message));
+            } else {
+                result.unwrap();
+            }
+            let requests = requests.lock().unwrap();
+            assert_eq!(requests.len(), 1);
+            assert!(requests[0].starts_with("GET /api/health "));
+            assert!(!requests[0].to_ascii_lowercase().contains("authorization:"));
+        }
+    }
+
+    #[tokio::test]
+    async fn silent_health_endpoint_times_out() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/api/health", listener.local_addr().unwrap());
+        assert!(
+            check_health(&url, std::time::Duration::from_millis(100))
+                .await
+                .unwrap_err()
+                .contains("timed out")
+        );
+    }
 
     #[test]
     fn both_profiles_read_only_enabled_sources_in_the_saved_order() {

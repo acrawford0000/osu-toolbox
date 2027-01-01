@@ -43,7 +43,7 @@ fn options(songs: &Path) -> Options {
         api: default_api(),
     }
 }
-fn server(
+pub(super) fn server(
     responses: Vec<(u16, impl std::fmt::Display + Send + 'static, Vec<u8>)>,
 ) -> (String, Arc<Mutex<Vec<String>>>, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -99,10 +99,15 @@ fn server(
                 .lock()
                 .unwrap()
                 .push(String::from_utf8_lossy(&bytes).into());
+            let headers = extra.to_string();
+            let length = if headers.contains("Transfer-Encoding: chunked") {
+                String::new()
+            } else {
+                format!("Content-Length: {}\r\n", body.len())
+            };
             write!(
                 socket,
-                "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n",
-                body.len()
+                "HTTP/1.1 {status} Test\r\n{length}Connection: close\r\n{headers}\r\n"
             )
             .unwrap();
             socket.write_all(&body).unwrap();
