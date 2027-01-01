@@ -47,7 +47,7 @@ test('catalog covers all native modes, menu states, sound sets and qualified edi
   });
   expect(hudCatalog.find((entry) => entry.id === 'LegacyRankingPanel')).toMatchObject({
     scene: 'results',
-    addable: false,
+    addable: true,
   });
 });
 

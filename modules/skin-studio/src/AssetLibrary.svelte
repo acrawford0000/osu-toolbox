@@ -547,6 +547,11 @@
             <MediaControl label="Sample position" bind:value={samplePosition} />
           {/if}
         {/if}
+      {:else if !file && row.entry?.kind === 'hud' && row.entry.scene === 'results'}
+        <Note>
+          Preview and edit this component in Results. Adding the first component starts a custom
+          layout shared across modes. Undo restores the previous layout.
+        </Note>
       {:else if !file && row.entry?.kind === 'hud'}
         <Note>
           {row.entry.id === 'SkinnableSprite'
@@ -695,7 +700,9 @@
         {/if}
       {:else if row.entry?.kind === 'hud'}
         {#if row.entry.addable && (!row.entry.modes.length || row.entry.modes.includes(s.mode))}
-          <Button onclick={() => s.run(() => s.add(row?.entry))}>Add to HUD</Button>
+          <Button onclick={() => s.run(() => s.add(row?.entry))}>
+            {row.entry.scene === 'results' ? 'Add to Results' : 'Add to HUD'}
+          </Button>
         {:else}<Note>
             Reference only for this preview mode. Existing native settings are preserved.
           </Note>{/if}

@@ -42,7 +42,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### High priority — [Collection Manager](docs/collection-manager.md)
 
-- [ ] Extend imports beyond .osdb v8 and stable collection.db to ID-based collections. Preview exact matches, distinguish ambiguous IDs and unavailable revisions, and preserve unresolved entries. Verify both supported backup formats with the native Toolbox file picker.
+- [ ] Verify ID lists against disposable native stable and lazer catalogs, including cancellation across batches. Exercise the text list, .osdb v8 and stable collection.db pickers in the native Toolbox.
 - [ ] Offer **Download missing maps** through the shared downloader and alternate mirrors. Deduplicate mapsets, show per-map progress and retries, verify each exact difficulty, then refresh the catalog and recheck the collection.
 - [ ] Let users manage the selected game collection directly. Support creating, renaming and deleting collections, adding and removing difficulties, and saving changes back to osu!stable and osu!lazer without first creating a Toolbox copy. Verify that changes appear in the game after reopening it. Keep local copies available as an option.
 - [ ] Verify a safe save path for each client using disposable fixtures. Show the destination and proposed changes, detect concurrent edits, back up before writing and test recovery. Explain any read-only state and how to resolve it.
@@ -63,7 +63,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 ### [Mapset Verifier](docs/mapset-verifier.md)
 
 - [ ] Before declaring parity, test editor seeking and client selection on supported systems, compare object selectors, secondary timestamps, criteria, thresholds and evidence on broader maps, and verify Vorbis and video fixtures. Review every exception and eligibility difference.
-- [ ] Add detailed media inspection. Measure cold and warm rechecks on large sets before adding incremental caches.
+- [ ] Extend the file inspector with per-difficulty media references, audio spectrum and frequency analysis, and richer video evidence. Measure cold and warm rechecks on large sets before adding incremental caches.
 - [ ] Evaluate the 45 additional beta checks and later ranking criteria separately.
 
 ### [Player Progress](docs/osu-chart.md)
@@ -80,11 +80,10 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### [Skin Studio](docs/skin-studio.md)
 
-- [ ] **Skin Studio — lazer results screens.** Review the latest osu!lazer skinning updates and support previewing and editing each newly skinnable results screen.
+- [ ] **Skin Studio — lazer results screens.** Verify exported Argon and Legacy Results.json layouts in the current client. Compare native placement, score attributes, grade artwork, animations and footer behavior with the illustrative editor.
 - [ ] **Second monitor.** Pop out just the editor or viewer and allow fullscreen. Keep changes from the main workspace visible live in the detached window.
 - [ ] **Folder view.** Open an image in the system image viewer on double-click. Verify safe file handling and cleanup for working copies and read-only sources.
-- [ ] **Two-pane folder view.** Support copying in the reverse direction when the second skin is an editable Studio working copy. Keep installed skins read-only and verify overwrite confirmation and recovery for both destinations.
-- [ ] Skin Studio generation and themes — rasterize SVG to PNG, generate sets of matching elements, and save reusable themes. Keep white originals and per-element theme bindings in Studio, including circles, health bars and lazer text. Bake colors into game exports so themes remain editable without recoloring previous exports.
+- [ ] Skin Studio generation and themes — verify native static SVG conversion, extend supported vector features, generate sets of matching elements, and save reusable themes. Keep white originals and per-element theme bindings in Studio, including circles, health bars and lazer text. Bake colors into game exports so themes remain editable without recoloring previous exports.
 - [ ] Skin Studio release validation — import exported archives in both games, compare native control placement and behavior, and verify physical drops and overwrite confirmation across supported operating systems.
 
 ## Replay Viewer

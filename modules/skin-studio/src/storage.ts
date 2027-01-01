@@ -330,6 +330,7 @@ export async function upload(files: Files) {
   ).catch(async (error) => {
     if (!(await uploads()).some((row) => row.id === id)) throw error;
   });
+  return id;
 }
 export function uploads() {
   return use('readonly', async (tx) => {

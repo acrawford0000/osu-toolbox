@@ -121,6 +121,14 @@ export class Studio {
   grid = $state(false);
   draft = $state.raw<Draft>();
   donor = $state.raw<Draft>();
+  // A raw import can share a library ID. Only a loaded snapshot authorizes a write.
+  private donorHead = $state.raw<{ draft: Draft; revision: number }>();
+  get editableDonor() {
+    const head = this.donorHead;
+    return head && head.draft === this.donor && this.draft && this.draft.id !== head.draft.id
+      ? head
+      : undefined;
+  }
   summaries = $state.raw<Summary[]>([]);
   installed = $state.raw<InstalledSkin[]>([]);
   unavailable = $state(0);
@@ -201,9 +209,10 @@ export class Studio {
     if (!files) return;
     const picked = Object.fromEntries(media(files).map((k) => [k, files[k]!]));
     if (!Object.keys(picked).length) throw Error('Choose images or sounds.');
-    await upload(picked);
+    const id = await upload(picked);
     this.shelf = await uploads();
     this.notice = 'Saved to Toolbox uploads. Select a slot and apply a replacement to use it.';
+    return id;
   }
   async starInstalled(skin: InstalledSkin, asset: string) {
     const current = this.favorites.find((f) => f.installed?.id === skin.id && f.asset === asset);
@@ -262,6 +271,7 @@ export class Studio {
     );
   }
   layerId = $state('');
+  focusAddedLayer = false;
   stack = $derived(
     this.draft?.client === 'lazer'
       ? layers(this.layoutReview?.files ?? this.draft.files, this.mode, this.scene)
@@ -473,7 +483,10 @@ export class Studio {
     await this.flush();
     const { draft, index, revision } = await load(id);
     if (donor) {
-      if (request === this.comparisonRequest) this.setDonor(draft);
+      if (request === this.comparisonRequest) {
+        this.setDonor(draft);
+        this.donorHead = { draft, revision };
+      }
       return;
     }
     this.write('active', draft.id);
@@ -584,14 +597,55 @@ export class Studio {
     this.activate(this.donor);
     this.persist();
   }
+  async copyRight(source: Draft, target: Draft, files: Files) {
+    const head = this.editableDonor;
+    if (!head || head.draft !== target || source !== this.draft)
+      throw Error('The skin changed. Select Skin 2 again.');
+    await this.flush();
+    if (
+      Object.keys(target.files).length === Object.keys(files).length &&
+      Object.entries(files).every(([key, data]) => target.files[key] === data)
+    ) {
+      const stored = (await list()).find((d) => d.id === target.id);
+      if (
+        stored?.revision !== head.revision ||
+        head !== this.editableDonor ||
+        source !== this.draft
+      )
+        throw Error('The selected working copy changed in another window.');
+      this.notice = 'These files are already identical in the selected copy.';
+      return;
+    }
+    const next = { ...target, files, hudKeys: identities(target, files, this.mode) };
+    const index = await indexFiles(workingFiles(next));
+    if (head !== this.editableDonor || source !== this.draft)
+      throw Error('The skin changed. Select Skin 2 again.');
+    const revision = await save(next, index, head.revision);
+    if (head === this.donorHead) {
+      this.donor = next;
+      this.donorHead = { draft: next, revision };
+    }
+    this.notice =
+      'Copied to ' +
+      target.name +
+      '. Use Switch skin → Restore previous revision before its next edit. Undo applies only to ' +
+      source.name +
+      '.';
+    try {
+      this.summaries = await list();
+    } catch {
+      this.problem = 'The copy was saved. Refresh the library to see its new revision.';
+    }
+  }
   setDonor(draft: Draft) {
+    this.donorHead = undefined;
     this.donor = draft;
     this.folders.paths[1] = '';
     this.folders.pages[1] = 0;
     if (this.draft && this.comparisonTarget === 'folders') {
       this.choosingComparison = false;
       this.page = 'folders';
-      this.notice = 'Skin 2 loaded. Choose files or folders to copy into ' + this.draft.name + '.';
+      this.notice = 'Skin 2 loaded.';
       return;
     }
     if (this.draft && this.comparisonTarget === 'workspace' && this.page !== 'favorites') {
@@ -706,13 +760,23 @@ export class Studio {
       scene === 'playfield' || (scene === 'hud' && entry?.modes.length)
         ? (['osu', 'taiko', 'fruits', 'mania'][this.mode] as LayoutScope)
         : undefined;
-    this.scene = scene;
-    this.edit(
-      addLayer(this.draft.files, this.mode, entry?.id ?? 'SkinnableSprite', entry?.type, image, {
+    const files = addLayer(
+      this.draft.files,
+      this.mode,
+      entry?.id ?? 'SkinnableSprite',
+      entry?.type,
+      image,
+      {
         scope,
         scene,
-      }),
+      },
     );
+    this.scene = scene;
+    if (scene === 'results') {
+      if (!this.links.slots.length) this.p.pause();
+      this.focusAddedLayer = true;
+    }
+    this.edit(files);
     this.layerId = this.stack.filter((l) => l.scope === (scope ?? 'global')).at(-1)?.id ?? '';
     this.page = 'workspace';
     this.view = 'edit';

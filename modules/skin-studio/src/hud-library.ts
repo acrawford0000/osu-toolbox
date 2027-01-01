@@ -13,6 +13,7 @@ import type { Layer } from './layout';
 
 type Item = { entry?: Entry; layer?: Layer; file?: string };
 export function canSample(item: Item) {
+  if (item.entry?.scene === 'results') return false;
   if (item.file || (!item.layer && item.entry?.kind !== 'hud')) return false;
   if (item.layer?.name === 'SkinnableSprite') return !!item.layer.image;
   return !!item.layer || (!!item.entry?.addable && item.entry.id !== 'SkinnableSprite');

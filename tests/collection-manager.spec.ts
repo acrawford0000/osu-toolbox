@@ -146,6 +146,8 @@ async function open(page: Page, hashes = saved) {
           async invoke(
             command: string,
             args: {
+              source: string;
+              ids: number[];
               request: {
                 op: string;
                 hashes: string[];
@@ -172,6 +174,37 @@ async function open(page: Page, hashes = saved) {
             },
           ) {
             switch (command) {
+              case 'tournament_check': {
+                const { source, ids } = args;
+                if (ids.length > 32 || new Set(ids).size !== ids.length)
+                  throw Error('Invalid batch');
+                if (ids.includes(33) && sessionStorage.failBatch)
+                  throw Error('Installation offline');
+                return ids.map((beatmapId) => {
+                  const status =
+                    beatmapId === 2
+                      ? 'missingAudio'
+                      : beatmapId === 3
+                        ? 'missing'
+                        : beatmapId === 4
+                          ? 'ambiguous'
+                          : 'ready';
+                  const local =
+                    maps[
+                      beatmapId === 2
+                        ? 1
+                        : sessionStorage.newRevision || source === 'lazer 2'
+                          ? 4
+                          : 0
+                    ]!;
+                  return {
+                    ...local,
+                    beatmapId,
+                    status,
+                    revision: status === 'missing' || status === 'ambiguous' ? '' : local.revision,
+                  };
+                });
+              }
               case 'beatmap_refresh':
                 if (sessionStorage.installed)
                   maps.push({
@@ -523,6 +556,109 @@ test('stop replacement when the original reappears', async ({ page }) => {
   await expect(button(page, 'Undo')).toBeDisabled();
   await expect(button(page, 'Collapse Paper Planets')).toBeVisible();
 });
+test('ID list keeps pinned revisions, repeats and missing rows through a recheck', async ({
+  page,
+}) => {
+  await open(page);
+  await button(page, 'Backups & restore').click();
+  const trigger = button(page, 'Import ID list');
+  await trigger.press('Enter');
+  const editor = page.getByLabel('Difficulty IDs', { exact: true });
+  await expect(editor).toBeFocused();
+  const check = button(page, 'Check installation');
+  const create = button(page, 'Create new Toolbox copy');
+  const text = ['1', '2 ' + paper, '3', '4', '1,' + missing.toUpperCase(), '1'].join('\n');
+  await page
+    .locator('input[accept=".txt,.csv,.tsv"]')
+    .setInputFiles({ name: 'list.csv', mimeType: 'text/csv', buffer: Buffer.from(text) });
+  await expect(editor).toHaveValue(text);
+  await check.click();
+  await expect(page.getByText('6 entries · 2 repeated IDs · 3 unresolved')).toBeVisible();
+  await expect(page.getByText('2 entries need an MD5, starting at line 3')).toBeVisible();
+  await expect(page.getByText(/Exact MD5 match .*No audio/)).toBeVisible();
+  await expect(page.getByText(/Line 3 · ID 3 · ID missing/)).toBeVisible();
+  await expect(page.getByText(/Line 4 · ID 4 · Ambiguous ID/)).toBeVisible();
+  await expect(page.getByText(/Supplied revision unavailable/)).toBeVisible();
+  await expect(create).toBeDisabled();
+  await capture(page, 'id-preview');
+  await button(page, 'Edit list').press('Enter');
+  await expect(editor).toBeFocused();
+  const pinned = text.replace('\n3\n4\n', '\n3 ' + missing + '\n4 ' + west + '\n');
+  await editor.fill(pinned);
+  await check.click();
+  await page.getByLabel('Check against').selectOption('lazer 2');
+  await expect(create).toHaveCount(0);
+  await check.click();
+  await expect(page.getByText(/Line 1 · ID 1 · Local ID match · Kitefall/)).toBeVisible();
+  await page.getByLabel('Check against').selectOption('stable 1');
+  await check.click();
+  const field = page.getByLabel('New copy name');
+  await field.fill('Pinned');
+  await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+  await page.getByRole('link', { name: 'Open Collection Manager' }).click();
+  await expect(field).toHaveValue('Pinned');
+  await page.evaluate(() => {
+    sessionStorage.newRevision = 'true';
+  });
+  await create.click();
+  await expect(page.getByText(/Matches changed/)).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.imported)).toBeUndefined();
+  await create.click();
+  await expect(page.getByText(/New Toolbox copy created/)).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.imported))).toMatchObject({
+    name: 'Pinned',
+    hashes: [kite, paper, missing, west, missing, kite],
+  });
+});
+
+test('ID list rejects invalid and incomplete batches without saving partial copies', async ({
+  page,
+}) => {
+  await open(page);
+  await button(page, 'Backups & restore').click();
+  const trigger = button(page, 'Import ID list');
+  await trigger.click();
+  const editor = page.getByLabel('Difficulty IDs', { exact: true });
+  const check = button(page, 'Check installation');
+  await editor.fill('1\n4294967296');
+  await check.click();
+  await expect(page.getByText(/Line 2 needs/)).toBeVisible();
+  const text = [...Array.from({ length: 33 }, (_, i) => i + 1), 1].join('\n');
+  await editor.fill(text);
+  await page.evaluate(() => {
+    sessionStorage.failBatch = 'yes';
+  });
+  await check.click();
+  await expect(page.getByText(/Installation offline/)).toBeVisible();
+  await expect(editor).toHaveValue(text);
+  expect(await page.evaluate(() => sessionStorage.imported)).toBeUndefined();
+  await page.evaluate(() => sessionStorage.removeItem('failBatch'));
+  await check.click();
+  await expect(page.getByText('34 entries · 1 repeated ID · 2 unresolved')).toBeVisible();
+  await button(page, 'Cancel import').click();
+  await expect(trigger).toBeFocused();
+});
+
+test('Refresh & recheck counts each recovered occurrence in a filtered draft and keeps Undo', async ({
+  page,
+}) => {
+  await open(page, [...saved, missing]);
+  await page.getByLabel('Sort collection', { exact: true }).selectOption('order');
+  await button(page, 'Select 1 · Blue Hour').click();
+  await button(page, 'Down').click();
+  await button(page, 'Missing only · 2').click();
+  await page.getByLabel('Find an entry', { exact: true }).fill('7f2a91');
+  await page.evaluate((hash) => {
+    sessionStorage.installed = hash;
+  }, missing);
+  await button(page, 'Refresh & recheck').click();
+  await expect(page.getByText(/2 recovered · 0 missing in this copy/)).toBeVisible();
+  await expect(page.getByText('No missing difficulties')).toBeVisible();
+  await expect(button(page, 'Undo')).toBeEnabled();
+  await button(page, 'Undo').click();
+  await expect(button(page, 'Missing only · 0')).toBeVisible();
+});
+
 test('first backup can create an empty copy', async ({ page }) => {
   await open(page);
   await page.evaluate(() => {

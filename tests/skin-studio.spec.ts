@@ -864,6 +864,61 @@ test('favorite follows the original widget, including after moving a duplicate a
   await expect(x).toHaveValue('-123');
 });
 
+test('static SVG imports select the exact PNG and preserve the complete slot until Apply', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(studioUrl);
+  await create(page, 'stable', 'Garden');
+  await button(page, 'Element library').click();
+  await page.getByRole('searchbox', { name: 'Search elements' }).fill('menu-back');
+  await button(page, 'Apply replacement').click();
+  await expect(page.getByText(/Replace 4 files in menu-back with 4/)).toBeVisible();
+  const filter = page.getByRole('searchbox', { name: 'Search sources' });
+  await filter.fill('different');
+  const select = (content: string) =>
+    page
+      .locator('input[accept=".svg"]')
+      .setInputFiles({ name: 'ring.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(content) });
+  const root = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">';
+  await select(root + '<image href="https://invalid.example/no"/><script/></svg>');
+  await expect(page.getByText(/Use a static SVG/)).toBeVisible();
+  await expect(filter).toHaveValue('different');
+  await select(root.replace('24 24', '9000 9000') + '<circle r="1"/></svg>');
+  await expect(page.getByText(/4096 pixels/)).toBeVisible();
+  await select(root + '<rect/></svg>');
+  await expect(page.getByText(/rendered no visible pixels/)).toBeVisible();
+  const layer = (fill: string) =>
+    root + '<g fill="' + fill + '"><circle cx="12" cy="12" r="8"/></g></svg>';
+  await select(layer('#ff0000'));
+  await expect(page.getByText(/Saved ring.png · 24 × 24/)).toBeVisible();
+  await expect(filter).toHaveValue('');
+  await expect(page.getByText(/Replace 4 files in menu-back with 1 · ring/)).toBeVisible();
+  const active = page
+    .getByRole('button', { name: /^ring Toolbox upload/, pressed: true })
+    .locator('img');
+  const center = () =>
+    active.evaluate(async (img: HTMLImageElement) => {
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(img, 0, 0);
+      return [...ctx.getImageData(12, 12, 1, 1).data];
+    });
+  await expect.poll(center).toEqual([255, 0, 0, 255]);
+  await select(layer('#0000ff'));
+  await expect.poll(center).toEqual([0, 0, 255, 255]);
+  await button(page, 'Apply replacement').click();
+  await expect(page.getByText(/Replace 1 files in menu-back with 1/)).toBeVisible();
+  await button(page, 'Undo').click();
+  await expect(page.getByText(/Replace 4 files in menu-back with 1/)).toBeVisible();
+  await page.reload();
+  await button(page, 'Element library').click();
+  await page.getByRole('searchbox', { name: 'Search elements' }).fill('menu-back');
+  await picker(page, 'Sources').selectOption('upload');
+  await expect(page.getByRole('button', { name: /^ring Toolbox upload/ })).toHaveCount(2);
+});
+
 test('toolbox mixer groups variants, restores disabled originals and honors undo', async ({
   page,
 }) => {
@@ -1539,6 +1594,153 @@ test('folder picker keeps the destination and confirms overwrites on the working
   await expect(button(page, 'Rename Star.png')).toHaveCount(0);
   await expect(button(page, 'Copy left · Star.png')).toBeVisible();
   await expect(button(page, 'Rename Illustrations/')).toBeVisible();
+});
+
+test('lazer Results edits apply to the preview without replacing the gameplay HUD', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(studioUrl);
+  await create(page, 'lazer', 'Garden');
+  const scene = picker(page, 'Scene');
+  const insert = async (name: string) => {
+    await button(page, 'Element library').click();
+    await page.getByRole('searchbox', { name: 'Search elements' }).fill(name);
+    await button(page, 'Add to Results').press('Enter');
+    await expect(scene).toHaveValue('results');
+  };
+  await insert('LegacyRankingGrade');
+  const row = page.getByRole('button', { name: /^Ranking Grade global/ });
+  await expect(row).toBeFocused();
+  const canvas = page.locator('canvas[aria-label="Results preview"]');
+  const pixels = () => canvas.evaluate((el: HTMLCanvasElement) => el.toDataURL());
+  const first = await pixels();
+  await picker(page, 'Result grade').selectOption('SH');
+  await expect.poll(pixels).not.toBe(first);
+  const x = page.getByRole('spinbutton', { name: 'X', exact: true });
+  await x.fill('328');
+  await x.blur();
+  await insert('ArgonTotalScorePanel');
+  await x.fill('-226');
+  await x.blur();
+  await expect(x).toHaveValue('-226');
+  await capture(page, 'results-components');
+  await button(page, 'Undo').click();
+  await expect(x).toHaveValue('0');
+  await button(page, 'Undo').click();
+  await expect(x).toHaveValue('328');
+  await button(page, 'Redo').click();
+  await scene.selectOption('hud');
+  await expect(row).toHaveCount(0);
+  await scene.selectOption('results');
+  await expect(row).toBeVisible();
+  await insert('ArgonResultsFooter');
+  await expect(page.getByText(/Lazer positions the footer/)).toBeVisible();
+  await expect(x).toHaveCount(0);
+  await page.reload();
+  await scene.selectOption('results');
+  await expect(row).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Total Score Panel global/ })).toBeVisible();
+});
+
+test('Copy right updates only the chosen working copy, preserves Undo and restores overwritten files', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(studioUrl);
+  await create(page, 'lazer', 'Garden');
+  await button(page, 'Save edits').click();
+  await button(page, 'Save in Studio').click();
+  await button(page, 'Switch skin').click();
+  await create(page, 'lazer', 'Meadow');
+  await button(page, 'Folders').click();
+  await button(page, 'Rename skininfo.json').click();
+  await page.getByRole('dialog').getByLabel('Name', { exact: true }).fill('notes.json');
+  await button(page, 'Confirm').click();
+  await button(page, 'Choose Skin 2').click();
+  await page.getByRole('button', { name: /^Garden · Working copy/ }).click();
+  await button(page, 'Copy right · notes.json').click();
+  await button(page, 'Confirm').click();
+  await expect(button(page, 'Copy left · notes.json')).toBeVisible();
+  await capture(page, 'two-copies');
+  const copy = button(page, 'Copy right · skin.ini');
+  await copy.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Copy right to Skin 2' });
+  await expect(dialog).toContainText('Garden / skin.ini · osu!lazer');
+  await expect(dialog).toContainText('1 will be overwritten');
+  await expect(dialog).toContainText('Restore previous revision');
+  await page.keyboard.press('Escape');
+  await expect(copy).toBeFocused();
+  await copy.click();
+  await button(page, 'Confirm overwrite').click();
+  await expect(dialog).toHaveCount(0);
+  await copy.click();
+  await button(page, 'Confirm overwrite').click();
+  await expect(page.getByText(/already identical/)).toBeVisible();
+  await button(page, 'Undo').click();
+  await expect(button(page, 'Rename skininfo.json')).toBeVisible();
+  await expect(button(page, 'Copy left · notes.json')).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Meadow', exact: true })).toBeVisible();
+  await button(page, 'Switch skin').click();
+  const garden = page.getByRole('group', { name: /^Garden · Working copy/ });
+  await expect(garden.getByRole('button', { name: 'Restore saved edits' })).toBeVisible();
+  await page.getByRole('button', { name: /^Garden · Working copy/ }).click();
+  await button(page, 'skin.ini').click();
+  await expect(page.getByLabel('skin.ini source')).toHaveValue(/Name: Meadow/);
+  await button(page, 'Switch skin').click();
+  await garden.getByRole('button', { name: 'Restore previous revision' }).click();
+  await button(page, 'skin.ini').click();
+  await expect(page.getByLabel('skin.ini source')).toHaveValue(/Name: Garden/);
+  await button(page, 'Folders').click();
+  await expect(button(page, 'Rename notes.json')).toBeVisible();
+});
+
+test('Copy right rejects stale revisions, the active skin and an installed original with a saved ID', async ({
+  page,
+  context,
+}) => {
+  await setup(page);
+  await page.goto(studioUrl);
+  const original = page.getByRole('button', { name: /^Sky · Nori · osu!lazer/ });
+  const working = page.getByRole('button', { name: /^Sky · Working copy/ });
+  await original.click();
+  await button(page, 'Switch skin').click();
+  await create(page, 'lazer', 'River');
+  await button(page, 'Folders').click();
+  const choose = button(page, 'Choose Skin 2');
+  const copy = button(page, 'Copy right · skin.ini');
+  await choose.click();
+  await page.getByRole('button', { name: /^River · Working copy/ }).click();
+  await expect(choose).toBeVisible();
+  await expect(copy).toHaveCount(0);
+  await choose.click();
+  await working.click();
+  await expect(copy).toBeVisible();
+  await choose.click();
+  await original.click();
+  await expect(button(page, 'Copy left · cursor.png')).toBeVisible();
+  await expect(copy).toHaveCount(0);
+  await choose.click();
+  await working.click();
+  await copy.click();
+  const second = await context.newPage();
+  await setup(second);
+  await second.goto(studioUrl);
+  await button(second, 'Switch skin').click();
+  await second.getByRole('button', { name: /^Sky · Working copy/ }).click();
+  await button(second, 'skin.ini').click();
+  await second.getByLabel('skin.ini source').fill('[General]\nName: Sky\nAuthor: Competing edit');
+  await expect(second.getByText(/Working copy saved/)).toBeVisible();
+  await button(page, 'Confirm overwrite').click();
+  await expect(page.getByRole('dialog')).toContainText('changed in another window');
+  await page.keyboard.press('Escape');
+  await choose.click();
+  await working.click();
+  await expect(copy).toBeVisible();
+  await second.reload();
+  await button(second, 'skin.ini').click();
+  await expect(second.getByLabel('skin.ini source')).toHaveValue(/Competing edit/);
 });
 
 test('bulk donor selection returns to Sounds and keeps the two element searches separate', async ({

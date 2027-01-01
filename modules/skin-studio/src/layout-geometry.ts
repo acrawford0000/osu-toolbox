@@ -1,5 +1,6 @@
 import type { Skin, Replay } from '@osu-toolbox/module-replay-viewer/desktop';
 import { drawFlag } from '@osu-toolbox/module-replay-viewer/flags';
+import { drawResultComponent, resultSize, scoreText, type ScorePreview } from './result-components';
 import { spriteBounds } from './painted-bounds';
 import { maps, examples } from './song-data';
 import { beatmapText, progressSize, skinFont } from '@osu-toolbox/module-replay-viewer/skin-layout';
@@ -93,7 +94,7 @@ function sprite(layer: Layer, skin: Skin) {
   return { image, width: image.naturalWidth / density, height: image.naturalHeight / density };
 }
 
-export function sceneText(layer: Layer, title: string, grade: string) {
+export function sceneText(layer: Layer, title: string, grade: string, replay?: Replay | null) {
   if (layer.name === 'BeatmapAttributeText') {
     const index = examples.findIndex((s) => s.title === title);
     const example = examples[index],
@@ -121,7 +122,7 @@ export function sceneText(layer: Layer, title: string, grade: string) {
         : ['—', '—', '—', '—', '—', title],
     );
   }
-  if (layer.name === 'ScoreAttributeText') return grade;
+  if (layer.name === 'ScoreAttributeText') return scoreText(layer.settings, grade, replay);
   if (layer.name === 'PlayerName') return 'Studio';
   return layer.text;
 }
@@ -137,6 +138,7 @@ export function scenePlacements(
   grade = '',
   measure?: (layer: Layer, width: number, height: number) => Omit<Area, 'unit'> | undefined,
   shift = 0,
+  replay?: Replay | null,
 ): Placement[] {
   const results = new Map<string, Placement>();
   const containers = new Set(layers.map((layer) => layer.parentId));
@@ -152,13 +154,20 @@ export function scenePlacements(
       frame.x + ax * frame.width + layer.x * frame.unit,
       frame.y + ay * frame.height + layer.y * frame.unit,
     ]);
+    const footer = scene === 'results' && layer.name === 'ArgonResultsFooter';
+    if (footer) {
+      pivot[0] = area.width / 2;
+      pivot[1] = area.height;
+    }
     const transform = attached(matrix, pivot, layer.rotation, [
       layer.scaleX * frame.unit,
       layer.scaleY * frame.unit,
     ]);
-    const [ox, oy] = anchorPoint(layer.origin);
+    const [ox, oy] = footer ? ([0.5, 1] as const) : anchorPoint(layer.origin);
+    const result =
+      scene === 'results' ? resultSize(layer.name, frame.width / frame.unit) : undefined;
     const texture = sprite(layer, skin);
-    const text = sceneText(layer, title, grade);
+    const text = sceneText(layer, title, grade, replay);
     const size = layer.name === 'BeatmapAttributeText' || layer.name === 'PlayerName' ? 40 : 26;
     // Native text sizes describe a line box. Use the same cap height for
     // fallback measurement, the editor hit rectangle and the painted label.
@@ -199,6 +208,7 @@ export function scenePlacements(
         : undefined) ??
       progress?.width ??
       layer.width ??
+      result?.[0] ??
       (box || wedge
         ? 400
         : layer.name === 'PlayerAvatar'
@@ -213,6 +223,7 @@ export function scenePlacements(
       (health ? (typeof bar === 'number' ? Math.max(0, Math.min(64, bar)) : 20) : undefined) ??
       progress?.height ??
       layer.height ??
+      result?.[1] ??
       (box
         ? 80
         : wedge
@@ -410,6 +421,7 @@ export function drawSceneLayers(
   ctx: CanvasRenderingContext2D,
   placements: Placement[],
   replay?: Replay | null,
+  result?: ScorePreview,
 ) {
   const unit = ctx.canvas.height / logicalHeight;
   ctx.save();
@@ -426,6 +438,10 @@ export function drawSceneLayers(
     ctx.save();
     ctx.transform(...matrix);
     ctx.globalAlpha = layer.opacity;
+    if (result && drawResultComponent(ctx, item, result)) {
+      ctx.restore();
+      continue;
+    }
     if (layer.name === 'PlayerFlag' && replay)
       drawFlag(ctx, replay, area.x, area.y, area.width, area.height);
     else if (image && layer.name === 'SkinnableSprite')

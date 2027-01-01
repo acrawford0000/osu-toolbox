@@ -156,3 +156,26 @@ test('real screen proportions, field templates and layer edits share one anchor 
   expect(placement(moved, 'Moonlit Station').text).toBe('Max PP: 48 · 138 BPM');
   expect(placement(moved).anchor[1]).toBeCloseTo(p.anchor[1] + 4 * unit);
 });
+
+test('every catalog Results layer has preview geometry and stays in the global scene', async () => {
+  const { hudCatalog } = await import('../modules/skin-studio/src/catalog.ts');
+  const { resultSize, scoreText } = await import('../modules/skin-studio/src/result-components.ts');
+  let files = newLazer('Results');
+  const entries = hudCatalog.filter((entry) => entry.scene === 'results');
+  expect(entries).toHaveLength(15);
+  const { recording } = await import('./replay-recording');
+  expect(scoreText({ attribute: 6, template: '{Label} {Value}' }, 'XH', recording().replay)).toBe(
+    'Rank SS',
+  );
+  for (const entry of entries) {
+    expect(entry.addable).toBe(true);
+    if (entry.id !== 'ScoreAttributeText') expect(resultSize(entry.id, 1024)).toBeDefined();
+    files = addLayer(files, 0, entry.id, entry.type, undefined, 'results');
+  }
+  const placements = scenePlacements(layers(files, 3, 'results'), 4 / 3, 'results', 3, emptySkin);
+  expect(placements.map((item) => item.layer.name)).toEqual(entries.map((entry) => entry.id));
+  const footer = placements.find((item) => item.layer.name === 'ArgonResultsFooter')!;
+  expect(footer.layer.movable).toBe(false);
+  expect(footer.bottomRight).toEqual([1024, 768]);
+  expect(files['MainHUDComponents.json']).toBeUndefined();
+});

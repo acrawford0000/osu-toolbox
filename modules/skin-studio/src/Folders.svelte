@@ -30,30 +30,49 @@
   });
   let open = $state(false);
   let name = $state('');
-  let action = $state<'copy' | 'delete' | 'rename' | 'create'>('create');
+  let action = $state<'right' | 'copy' | 'delete' | 'rename' | 'create'>('create');
   let file = $state('');
   let preview = $state(false);
   let source = $state.raw<Draft>();
-  let dest = $derived(view.paths[0] ?? '');
+  let target = $state.raw<Draft>();
+  let dest = $state('');
+  let writing = $state(false);
+  const right = $derived(action === 'right');
   const destination = $derived(
     dest + name + (action === 'create' || file.endsWith('/') ? '/' : ''),
   );
   let issue = $state('');
   let confirm = $derived.by(() => {
-    if (!open || !s.draft || !source) return;
-    if (s.draft !== base || (action === 'copy' && s.donor !== source))
+    if (!open || !s.draft || !source || !target) return;
+    if (
+      s.draft !== base ||
+      (action === 'copy' && s.donor !== source) ||
+      (right && s.editableDonor?.draft !== target) ||
+      dest !== view.paths[right ? 1 : 0]
+    )
       return 'The skin changed. Close this dialog and select the item again.';
     if (action === 'create' && !name) return;
     if (action !== 'delete' && (!validPart(name) || (dest + name).length > 240))
       return 'Choose a valid, shorter name without path separators.';
     if (action === 'create') return;
     try {
-      return proposal(s.draft.files, source.files, file, destination, action, view.empty);
+      return proposal(
+        target.files,
+        source.files,
+        file,
+        destination,
+        action === 'right' ? 'copy' : action,
+        right ? [] : view.empty,
+      );
     } catch (e) {
       return String(e);
     }
   });
   function choose(op: typeof action, d: Draft, path: string, key: string) {
+    if (s.busy) return;
+    target = op === 'right' ? s.editableDonor?.draft : s.draft;
+    if (!target) return;
+    dest = view.paths[op === 'right' ? 1 : 0] ?? '';
     trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     base = s.draft;
     file = path + key;
@@ -63,8 +82,8 @@
     issue = '';
     open = true;
   }
-  function apply() {
-    if (typeof confirm === 'string' || (action === 'create' && !name)) return;
+  async function apply() {
+    if (s.busy || typeof confirm === 'string' || (action === 'create' && !name)) return;
     if (action === 'create') {
       if (
         entries(s.draft!.files, dest, view.empty).some(
@@ -77,6 +96,23 @@
       view.empty = [...view.empty, destination];
     } else if (confirm) {
       const change = confirm;
+      if (right && source && target) {
+        const from = source,
+          to = target;
+        writing = true;
+        let done = false;
+        await s.run(async () => {
+          await s.copyRight(from, to, change.next);
+          done = true;
+        });
+        writing = false;
+        if (!done) {
+          issue = s.problem + ' Close this dialog and choose Skin 2 again before retrying.';
+          return;
+        }
+        open = false;
+        return;
+      }
       if (change.count) s.edit(change.next);
       view.empty = change.folders;
       s.notice =
@@ -94,7 +130,8 @@
 
 <Layout kind="between">
   <Note>
-    Changes apply to your working copy. Empty folders last until you switch working copies or close
+    {#if s.editableDonor}Both panes are Studio working copies.{:else}Choose a different Studio
+      working copy to enable Copy right.{/if} Empty folders last until you switch working copies or close
     Studio. Copy a file into one to keep it.
   </Note>
   <Select
@@ -105,7 +142,9 @@
     ]}
     bind:value={view.size}
   />
-  <Button bind:ref={create} onclick={() => choose('create', s.draft!, dest, '')}>New folder</Button>
+  <Button bind:ref={create} onclick={() => choose('create', s.draft!, view.paths[0] ?? '', '')}>
+    New folder
+  </Button>
   <Button
     variant="outline"
     bind:ref={picker}
@@ -172,6 +211,17 @@
                   Copy left
                 </Button>
               {:else}
+                {#if s.editableDonor && (!folder || Object.keys(skin.files).some( (file) => file.startsWith(path + key) ))}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={s.busy}
+                    aria-label={'Copy right · ' + key}
+                    onclick={() => choose('right', skin, path, key)}
+                  >
+                    Copy right
+                  </Button>
+                {/if}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -206,10 +256,16 @@
   {/each}
 </Layout>
 <Modal
-  bind:open
+  bind:open={
+    () => open,
+    (v) => {
+      if (!writing) open = v;
+    }
+  }
   returnFocus={() => (trigger?.isConnected ? trigger : create)}
   title={{
     copy: 'Copy to working skin',
+    right: 'Copy right to Skin 2',
     rename: 'Rename',
     delete: 'Delete from working skin',
     create: 'New folder',
@@ -218,8 +274,11 @@
 >
   <Layout kind="inset">
     {#if action !== 'create'}<Note>{source?.name} / {file}</Note>{/if}
-    {#if action !== 'delete'}<Note>Destination · {s.draft?.name} / {destination}</Note><Field
+    {#if action !== 'delete'}<Note>
+        Destination · {target?.name} / {destination} · osu!{target?.client}
+      </Note><Field
         label="Name"
+        disabled={writing}
         bind:value={
           () => name,
           (value) => {
@@ -233,9 +292,12 @@
         {:else}
           {confirm.count}
           {confirm.count === 1 ? 'file' : 'files'}
-          {#if action === 'copy'}
+          {#if action === 'copy' || right}
             · {confirm.overwritten} will be overwritten{/if}
-          · Undo restores the previous files.
+          {#if right}
+            · Switch skin → Restore previous revision recovers Skin 2 until its next edit. Saved
+            edits stay pinned.
+          {:else}· Undo restores the previous files.{/if}
         {/if}
       </Note>{/if}
     {#if issue}<Note live>{issue}</Note>{/if}

@@ -16,7 +16,7 @@ Open **Collection Manager** in Toolbox. It uses Toolbox copies, shared game fold
 
 **Missing only** counts every missing occurrence in the copy, including repeats. Search narrows the visible rows while the count stays copy-wide. Numbers always show positions in the draft. If details could not be read, the count is unavailable.
 
-After installing a difficulty, choose **Game collections** → **Refresh all sources** and reopen the copy. The shared catalog checks exact MD5s across stable and lazer for open drafts and their Undo history. Finding the original restores its details without editing the copy. A different revision with the same title stays separate.
+After installing a difficulty, choose **Missing only** → **Refresh & recheck** in the editor. The result counts recovered occurrences across the entire draft, even with a search active. **Game collections** → **Refresh all sources** also rechecks open copies. The shared catalog checks exact MD5s across stable and lazer for open drafts and their Undo history. Finding the original restores its details without editing the copy. A different revision with the same title stays separate.
 
 To use a different difficulty, select the numbered missing entry and choose **Replace…**. Search installed beatmaps, choose a candidate and compare both MD5s and the position. **Cancel** returns to search. **Back to copy** leaves the draft untouched. **Replace entry** changes only that occurrence. If the original has returned or the candidate is unavailable, replacement stops. Review the change or **Undo** before saving.
 
@@ -25,6 +25,14 @@ To use a different difficulty, select the numbered missing entry and choose **Re
 **Copy history** opens the current copy. **Backups & restore** includes a copy picker. Choose a previous version by timestamp, inspect its ordered rows, then cancel or **Restore local copy**. Save or discard a draft first. Restore appends a new version and preserves the prior head, so you can restore it again. A stale version, failed write or damaged backup blocks replacement. Keep the draft open to retry a transient failure. Reloading a newer version from another window requires discarding your local changes.
 
 The dedicated shared database `collection-copies-v1.sqlite` stores immutable snapshots with metadata, ordered 16-byte hashes and a SHA-256 checksum. A SQLite immediate transaction checks the expected head and verifies the previous and new snapshots before committing. The history protects against editing mistakes. It cannot recover a lost database, missing audio, deleted beatmap files or identity-free null slots. There is no game write or synchronization.
+
+## Import difficulty IDs
+
+Open **Backups & restore** → **Import ID list**. Choose one indexed installation. Paste a list or open a UTF-8 text, CSV or TSV file without a header. Use one positive online difficulty ID per line, optionally followed by its 32-digit MD5 separated by whitespace or a comma. Blank lines are ignored. The list can hold 512 entries and up to 64 KiB.
+
+**Check installation** verifies each ID against the selected installation. A single verified revision works even when its audio is missing. Conflicting revisions or sets produce an ambiguous ID. A missing or ambiguous ID without an MD5 blocks creation. Use **Edit list** to return to the first such line, or select another installation. A supplied MD5 always takes precedence. Review any unverified hashes carefully. An unavailable revision is kept even if the same ID has a newer local revision.
+
+**Create new Toolbox copy** rechecks the matches before saving. A change requires another review. The new copy keeps ordered hashes and repeats and omits IDs. The editor can find matching hashes across all indexed installations. The original list stays in memory through a visit to Home until you cancel, create the copy or close Toolbox. Keep the source file for future checks.
 
 ## Portable backups
 

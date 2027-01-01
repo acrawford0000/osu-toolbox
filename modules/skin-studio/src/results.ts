@@ -39,6 +39,7 @@ export function drawResults(
   replay: Replay,
   grade: Grade,
   stable: boolean,
+  customLayout = false,
 ) {
   const { width, height } = ctx.canvas;
   if (!width || !height) return;
@@ -74,6 +75,10 @@ export function drawResults(
   box(0, 0, 1, 1, '#151b2d');
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, width, height);
+  if (customLayout) {
+    ctx.restore();
+    return;
+  }
   box(0, 0, 1, 0.19, 'rgba(13, 20, 37, .8)');
   text(map.artist + ' – ' + map.title + ' [' + map.version + ']', 0.045, 0.095, 0.028);
   text('Results · Preview score', 0.045, 0.146, 0.016, '#a1abcd', 480);

@@ -339,6 +339,7 @@ export const collectionManager:
         read: (id, version) => copies('read', { id, version }),
         page: (id, revision, offset) => copies('page', { id, revision, offset }),
         maps: (hashes, source) => copies('maps', { hashes, source }),
+        checkIds: (source, ids) => invoke('tournament_check', { source, ids }),
         create: (id, revision, name) => copies('create', { id, revision, name }),
         createFromHashes: (name, hashes) => copies('createFromHashes', { name, hashes }),
         previewOsdb: () => copies('previewOsdb'),

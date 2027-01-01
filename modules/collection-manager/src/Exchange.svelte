@@ -2,12 +2,14 @@
   import { tick } from 'svelte';
   import { Button, Field, Layout, Note, Pager, Panel, SearchPicker } from '@osu-toolbox/ui';
   import { Draft } from './draft.svelte';
-  import type { Session } from './session.svelte';
+  import { ImportList, type Session } from './session.svelte';
+  import IdImport from './IdImport.svelte';
   import Track from './Track.svelte';
 
   let { s }: { s: Session } = $props();
   let field = $state<HTMLInputElement | null>(null);
   let trigger = $state<HTMLButtonElement | null>(null);
+  let idTrigger = $state<HTMLButtonElement | null>(null);
   let page = $state(0);
   const selected = $derived(s.backup?.[Number(s.backupIndex)]);
   const hashes = $derived(selected?.hashes ?? []);
@@ -81,7 +83,18 @@
   }
 </script>
 
-{#if s.backup && selected}
+{#if s.ids}
+  <IdImport
+    {s}
+    list={s.ids}
+    cancel={async () => {
+      s.ids = undefined;
+      s.error = '';
+      await tick();
+      idTrigger?.focus();
+    }}
+  />
+{:else if s.backup && selected}
   <Panel compact title="Preview collection backup">
     {#if s.backup.length > 1}
       <SearchPicker
@@ -149,6 +162,17 @@
   <Layout kind="row">
     <Button bind:ref={trigger} variant="outline" disabled={!!s.busy} onclick={() => choose()}>
       Import backup
+    </Button>
+    <Button
+      bind:ref={idTrigger}
+      variant="outline"
+      disabled={!!s.busy}
+      onclick={() => {
+        s.error = '';
+        s.ids = new ImportList(s.sources.find((item) => item.available)?.id ?? '');
+      }}
+    >
+      Import ID list
     </Button>
     <Note>Preview a CollectionManager v8 .osdb or osu!stable collection.db file.</Note>
   </Layout>
