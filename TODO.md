@@ -20,7 +20,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### Global Settings
 
-- [ ] Evaluate a shared beatmap mirror list with enable, priority, connection test and fallback controls. Give each provider an adapter for its own search, ID resolution, downloads, limits and errors. Show capabilities and use only compatible mirrors for each step. Keep official osu! credentials separate.
+- [ ] Implement and verify [shared beatmap mirror settings](docs/briefs/global-settings.md#beatmap-mirror-assessment) with enable, priority, connection test and fallback controls. Give each provider an adapter for its own search, ID resolution, downloads, limits and errors. Show capabilities and use only compatible mirrors for each step. Keep official osu! credentials separate.
 
 ### Foundation and consistency
 

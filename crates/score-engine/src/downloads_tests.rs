@@ -44,7 +44,7 @@ fn options(songs: &Path) -> Options {
     }
 }
 fn server(
-    responses: Vec<(u16, &'static str, Vec<u8>)>,
+    responses: Vec<(u16, impl std::fmt::Display + Send + 'static, Vec<u8>)>,
 ) -> (String, Arc<Mutex<Vec<String>>>, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -239,14 +239,27 @@ fn api_fallback_uses_checksum_oauth_and_caches_ids_without_saving_credentials() 
                 .to_string()
                 .into_bytes(),
         ),
-        (200, "", zip),
     ]);
+    let (primary, first_requests, first_worker) = server(vec![(404, "", vec![])]);
+    let (cdn, cdn_requests, cdn_worker) = server(vec![(200, "", zip)]);
+    let (fallback, next_requests, next_worker) = server(vec![(
+        302,
+        format!("Location: {cdn}/archive.osz\r\n"),
+        vec![],
+    )]);
+    let mirrors = [primary.replace("127.0.0.1", "localhost"), fallback]
+        .into_iter()
+        .map(|origin| osu_downloader::Mirror::custom(format!("{origin}/{{id}}?noVideo=1")).unwrap())
+        .collect();
     let mut o = options(&songs);
     o.api = osu_api::OsuApi::fixture(base.rsplit_once(':').unwrap().1.parse().unwrap());
     o.api.connect("123", "test-client-secret".into()).unwrap();
     let ctl = Arc::new(Controller::default());
-    run_http(&cache, o.clone(), ctl.clone(), local_http(&o, &base)).unwrap();
+    queue::run_with(&cache, o, ctl, mirrors).unwrap();
     worker.join().unwrap();
+    first_worker.join().unwrap();
+    next_worker.join().unwrap();
+    cdn_worker.join().unwrap();
     let requests = requests.lock().unwrap();
     assert!(requests[0].starts_with("POST /oauth/token "));
     assert!(requests[0].contains("grant_type=client_credentials"));
@@ -256,8 +269,20 @@ fn api_fallback_uses_checksum_oauth_and_caches_ids_without_saving_credentials() 
             .to_ascii_lowercase()
             .contains("authorization: bearer test-access-token")
     );
-    assert!(!requests[2].contains("test-access-token"));
-    assert!(!requests[2].contains("test-client-secret"));
+    for (captured, path) in [
+        (first_requests, "/5?noVideo=1"),
+        (next_requests, "/5?noVideo=1"),
+        (cdn_requests, "/archive.osz"),
+    ] {
+        let requests = captured.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        let request = &requests[0];
+        assert!(request.starts_with(&format!("GET {path} ")));
+        assert!(!request.to_ascii_lowercase().contains("authorization:"));
+        assert!(!request.contains("test-access-token"));
+        assert!(!request.contains("test-client-secret"));
+        assert!(!request.contains(&hash));
+    }
     let origin: String = c
         .query_row("SELECT origin FROM map_ids WHERE hash=?1", [hash], |r| {
             r.get(0)
