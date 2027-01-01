@@ -4,7 +4,7 @@
 
 **Stage** Implementation · **Owner** Main agent
 
-**Next action** Verify the packaged Toolbox workflow and monitor launcher failures. Keep previous standalone results as historical evidence.
+**Next action** Verify the packaged Toolbox workflow with disposable installations. Keep previous standalone results as historical evidence.
 
 ## User goal and scope
 
@@ -26,7 +26,8 @@ Three workers share the native request budget, including a rolling [ten replay r
 
 - **Done** Implemented B in Toolbox and standalone. Shared score lookup, batch controls, map lookup and Viewer return use the existing bridge. Tested one public stable-format play on an installed map. Backed up both live databases first, verified the original replay in both stores and observed both source records in Score Explorer. No personal fixtures are checked in.
 - **Automation** Choose the first stable database, lazer or both. One registered score location skips the destination prompts. Save & watch uses the same selection path. Missing sets go through the shared mirror queue and bounded ZIP checks. Stable verifies its backup and map before publishing a replay. Lazer imports the set through the launcher and must confirm active membership and exact bytes before receiving the recording. Partial results keep the successful half on retry. Viewer-only fallback charts stay out of the game.
-- **Open** A missing historical revision can require manual location. Lazer handoff is asynchronous and targets the configured launcher. Stable database import is Windows only. In-game playback and non-Windows launcher tests remain open. See [Replay Viewer](replay-viewer.md).
+- **Launcher checks** The import worker monitors the child during the existing confirmation windows. Synthetic process tests cover a failing exit after a successful spawn and a clean exit. A delayed game confirmation still wins. The Toolbox browser test simulates success in stable and a failed lazer launcher, then checks that retry requests only lazer.
+- **Open** In the packaged app, check an unavailable launcher, a failed exit after spawn, late game confirmation, a successful retry and a launcher that stays open. Verify that the replay is withheld for an unconfirmed map and check in-game playback. A missing historical revision can require manual location. Stable database import is Windows only. Non-Windows launcher tests remain open. See [Replay Viewer](replay-viewer.md).
 
 ## Acceptance and verification
 

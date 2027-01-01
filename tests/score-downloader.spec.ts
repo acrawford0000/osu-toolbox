@@ -163,7 +163,8 @@ async function install(
                 if (args.target !== 'nativeGrant') throw 'Invalid destination';
                 if (scenario === 'partial')
                   return {
-                    message: 'Installed in stable · lazer: mapset not confirmed',
+                    message:
+                      'Installed in stable · lazer: The launcher exited with an error. Check the game and retry.',
                     failed: true,
                     partial: true,
                     retry: 'lazer',
@@ -178,6 +179,8 @@ async function install(
                 };
               case 'score_storage':
                 return { ready: false, choices: [] };
+              case 'score_update':
+                return { completed: 1, skipped: true, cancelled: false, errors: [] };
               case 'score_progress':
                 return { scan: { phase: 'idle' }, calculation: { running: false, updates: [] } };
               case 'update_startup':
@@ -411,6 +414,7 @@ for (const scenario of ['stable', 'lazer', 'partial', 'offline', 'disconnected']
       await select.selectOption('both');
       await button('Import 1 into game').click();
       await expect(page.getByText(/1 partial/)).toBeVisible();
+      await expect(page.getByText(/The launcher exited with an error/)).toBeVisible();
       await button('Retry failed').click();
       await expect(page.getByText(/1 saved/)).toBeVisible({ timeout: 12000 });
       expect(await grants()).toEqual([

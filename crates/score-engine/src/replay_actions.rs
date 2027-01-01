@@ -4,7 +4,7 @@ use std::{
     collections::VecDeque,
     fs,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
     time::SystemTime,
 };
@@ -184,7 +184,30 @@ impl ReplayActions {
         let Some(client) = destination.client() else {
             return Ok(false);
         };
-        launch_explicit(settings, client, &self.exported_path(path)?)?;
+        let launch = launch_explicit(settings, client, &self.exported_path(path)?)?;
+        // Direct exports retain the immediate Launch Services error. Imports
+        // instead monitor /usr/bin/open during their normal confirmation wait.
+        #[cfg(target_os = "macos")]
+        if settings
+            .launcher(client)
+            .is_some_and(|path| has_extension(path, "app"))
+        {
+            let mut launch = launch;
+            if let Some(child) = launch.0.as_mut() {
+                let status = child
+                    .wait()
+                    .map_err(|err| format!("Could not open {}: {err}", client.label()))?;
+                launch.0 = None;
+                if !status.success() {
+                    return Err(format!(
+                        "macOS could not open this replay with {} ({status}).",
+                        client.label()
+                    ));
+                }
+            }
+            return Ok(true);
+        }
+        drop(launch);
         Ok(true)
     }
 
@@ -274,11 +297,46 @@ pub(super) fn shell_path(path: PathBuf) -> PathBuf {
     path
 }
 
+// Importers observe the launcher only while waiting for a game confirmation.
+// A successful exit can mean the launcher handed off to an existing client.
+pub(super) struct Launch(Option<Child>);
+
+impl Launch {
+    pub(super) fn check(&mut self) -> Result<(), String> {
+        let Some(child) = &mut self.0 else {
+            return Ok(());
+        };
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|_| "Could not check the launcher. Check the game before retrying.")?
+        {
+            self.0 = None;
+            if !status.success() {
+                return Err("The launcher exited with an error. Check the game and retry.".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+// Windows releases the process handle on drop. Reap a live child on Unix
+// without making the caller wait for the player to close the game.
+#[cfg(unix)]
+impl Drop for Launch {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+    }
+}
+
 pub(super) fn launch_explicit(
     settings: &Launchers,
     client: Client,
     replay: &Path,
-) -> Result<(), String> {
+) -> Result<Launch, String> {
     let launcher = settings.launcher(client).ok_or_else(|| {
         format!(
             "Choose an {} launcher in Library & settings first.",
@@ -296,35 +354,10 @@ pub(super) fn launch_explicit(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    #[cfg(target_os = "macos")]
-    if has_extension(&launcher, "app") {
-        let status = command
-            .status()
-            .map_err(|err| format!("Could not open {}: {err}", client.label()))?;
-        return if status.success() {
-            Ok(())
-        } else {
-            Err(format!(
-                "macOS could not open this replay with {} ({status}).",
-                client.label()
-            ))
-        };
-    }
     let child = command
         .spawn()
         .map_err(|err| format!("Could not open {}: {err}", client.label()))?;
-    #[cfg(unix)]
-    std::thread::spawn(move || {
-        // Reap the launcher when it exits without waiting for it in the app.
-        let mut child = child;
-        let _ = child.wait();
-    });
-    #[cfg(not(unix))]
-    {
-        // Windows closes the process handle on drop without terminating it.
-        drop(child);
-    }
-    Ok(())
+    Ok(Launch(Some(child)))
 }
 
 #[cfg(test)]
@@ -385,6 +418,35 @@ mod tests {
                 .unwrap_err()
                 .contains("Could not locate")
         );
+    }
+
+    #[test]
+    fn detects_asynchronous_launcher_failure_without_opening_a_game() {
+        // Use the native test runner as a disposable launcher. Neither argument
+        // executes tests, and both cases succeed at the OS spawn boundary.
+        let mut settings = Launchers::default();
+        settings.set_launcher(Client::Lazer, Some(std::env::current_exe().unwrap()));
+        for (argument, success) in [("--invalid-launcher-fixture", false), ("--help", true)] {
+            let mut process =
+                launch_explicit(&settings, Client::Lazer, Path::new(argument)).unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let status = loop {
+                let state = process.check();
+                if state.is_err() || process.0.is_none() {
+                    break state;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "launcher did not exit"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            };
+            assert_eq!(status.is_ok(), success);
+            if let Err(message) = status {
+                assert!(message.contains("retry"));
+                assert!(!message.contains(argument));
+            }
+        }
     }
 
     #[test]

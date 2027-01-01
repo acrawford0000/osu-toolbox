@@ -18,6 +18,8 @@ In Tauri, choose **Beatmaps** to look up a difficulty ID or link. Use **View lea
 - Lazer manages its own Realm. Toolbox uses your configured launcher and may open the game. It checks that the exact map is active before sending the replay and refuses to replace a different local revision. If map confirmation times out, check the installation and retry. **Sent** means a replay is awaiting confirmation.
 - **Downloads** shows both outcomes. **Partial** means one destination succeeded or accepted a replay and another could not. **Retry failed** skips successful destinations and incompatible stable formats. Score Explorer refreshes after a batch. If the game still holds its database, close it and scan scores.
 
+Toolbox waits up to 45 seconds for the exact map and up to eight seconds for the recording. If the launcher exits with an error, Toolbox keeps checking until the game confirms the import or the wait expires. An unconfirmed failure appears in **Downloads**. Check the selected installation, then use **Retry failed**. A clean launcher exit alone leaves an unconfirmed recording marked **Sent**. Check the game before sending it again.
+
 Score Explorer checks registered installations after import, at startup and on return. Use Scan scores after the client has finished importing. Saving .osr files alone does not add scores to a game. Rate-limited requests wait and retry. Cancellation keeps completed items.
 
 ## Ownership and checks
