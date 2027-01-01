@@ -76,4 +76,6 @@ Browser IPC is simulated. Native tests exercise real SQLite with synthetic input
 
 ## Native search and results
 
+Select an installed difficulty in the visible list and choose **Play song**. In **Add beatmap** this plays the highlighted candidate, even if another entry is selected for replacement. **Pause song** controls that revision in the shared Slint player. Selecting another entry during loading discards the pending track. Playback leaves the draft, list order and queue position intact.
+
 Press `/` to select the search query. Typing edits a draft. Enter or Search applies it. The clear button applies an empty query and keeps the other filters. While the worker is busy the query is read-only and Cancel stays available. Entry positions, titles and details come from the active copy. Choose 20, 40 or 80 entries per page in the editor or beatmap browser. The editor shows this control above 20 entries. Each view keeps its own size. Changing it returns to the first page without changing the copy. The thumbnail uses the installed map revision. Missing and unreadable artwork shows a music symbol.

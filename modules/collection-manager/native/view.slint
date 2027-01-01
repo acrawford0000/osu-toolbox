@@ -1,3 +1,4 @@
+import { MusicState } from "../../../packages/ui/native/music.slint";
 import { MediaCard } from "../../../packages/ui/native/media-card.slint";
 import { MediaCover } from "../../../packages/ui/native/media-cover.slint";
 import { LibrarySearch } from "../../../packages/ui/native/library-search.slint";
@@ -26,6 +27,7 @@ export global CollectionManagerState {
     in-out property <string> status: "Start a copy here or open a saved collection.";
     in-out property <string> selection;
     in-out property <string> candidate;
+    in-out property <string> audio-revision;
     in-out property <[string]> options;
     in-out property <int> option: -1;
     in-out property <[string]> rows;
@@ -184,7 +186,14 @@ component Entries inherits Panel {
         }
         HorizontalLayout {
             spacing: 6px;
-            Note { text: CollectionManagerState.summary; }
+            Note { text: CollectionManagerState.summary; horizontal-stretch: 1; }
+            Action {
+                label: MusicState.loading-song(CollectionManagerState.audio-revision) ? "Loading…"
+                    : CollectionManagerState.selected >= 0 && CollectionManagerState.audio-revision == "" ? (CollectionManagerState.missing-count < 0 ? "Unavailable" : "No audio")
+                    : MusicState.playing && MusicState.revision != "" && MusicState.revision == CollectionManagerState.audio-revision ? "Pause song" : "Play song";
+                enabled: !CollectionManagerState.busy && !MusicState.loading && CollectionManagerState.audio-revision != "";
+                clicked => { CollectionManagerState.send("audio"); }
+            }
             if CollectionManagerState.collapsed: Action { label: "Expand all"; clicked => { CollectionManagerState.send("expand"); } }
         }
         if CollectionManagerState.options.length > 0: ComboBox {

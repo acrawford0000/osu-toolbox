@@ -26,7 +26,7 @@ struct Request {
     inspecting: bool,
     selection: i32,
     page_size: usize,
-    audio_revision: String,
+    song: Option<Arc<crate::music::SongRequest>>,
     copy_name: String,
     destination: usize,
     index: i32,
@@ -155,8 +155,7 @@ impl View {
 
 struct Library {
     profile: Profile,
-    audio: Option<tempfile::TempPath>,
-    temp: tempfile::TempDir,
+    _temp: tempfile::TempDir,
     atlas: Atlas,
     matches: Vec<usize>,
     siblings: Vec<String>,
@@ -186,8 +185,7 @@ impl Library {
             .map_err(|_| "Cannot open the shared catalog.")?;
         Ok(Self {
             profile,
-            audio: None,
-            temp,
+            _temp: temp,
             atlas: Atlas::default(),
             matches: vec![],
             siblings: vec![],
@@ -207,8 +205,7 @@ impl Library {
         })
     }
 
-    fn prepare_audio(&mut self, revision: &str) -> Result<PathBuf> {
-        use std::io::Write;
+    fn prepare_audio(&self, revision: &str) -> Result<crate::music::Track> {
         const MISSING: &str = "Audio unavailable. Reconnect the folder and refresh.";
         let point = self
             .selected
@@ -225,34 +222,7 @@ impl Library {
             .first()
             .filter(|row| row.has_audio && row.revision == revision)
             .ok_or(MISSING)?;
-        self.profile
-            .beatmap_bytes(revision)
-            .ok()
-            .flatten()
-            .ok_or(EXPIRED)?;
-        let bytes = self
-            .profile
-            .song_bytes(revision)
-            .ok()
-            .flatten()
-            .ok_or(MISSING)?;
-        // Keep one bounded scratch file alive for the shared asynchronous decoder.
-        // A unique stem distinguishes even different revisions with identical titles.
-        let title: String = row
-            .title
-            .chars()
-            .filter(|c| c.is_alphanumeric() || *c == ' ')
-            .take(32)
-            .collect();
-        let mut file = tempfile::Builder::new()
-            .prefix(&format!("Song {title} - "))
-            .rand_bytes(10)
-            .tempfile_in(self.temp.path())
-            .map_err(|_| MISSING)?;
-        file.write_all(&bytes).map_err(|_| MISSING)?;
-        let path = file.path().to_owned();
-        self.audio = Some(file.into_temp_path());
-        Ok(path)
+        crate::music::read_song(&self.profile, row)
     }
 
     fn update(&mut self, r: &Request) -> Result<View> {
@@ -622,18 +592,12 @@ impl Library {
                 .join(" + ");
             view.difficulties = set.total as i32;
             // An indexed reference can point at a missing file. Probe only in the inspector.
-            let audio = if r.inspecting && row.has_audio {
-                if self.profile.song_bytes(&p.id).ok().flatten().is_some() {
-                    view.audio_revision = p.id.clone();
-                    "Audio available"
-                } else {
-                    "Audio unavailable"
-                }
-            } else if row.has_audio {
-                "Audio indexed"
-            } else {
-                "No audio indexed"
-            };
+            if r.inspecting
+                && row.has_audio
+                && self.profile.song_bytes(&p.id).ok().flatten().is_some()
+            {
+                view.audio_revision = p.id.clone();
+            }
             let stats = match self.profile.beatmap_details(&p.id) {
                 Ok(Some(d)) => format!(
                     "{}   CS {:.1}   AR {:.1}   OD {:.1}   HP {:.1}",
@@ -646,11 +610,10 @@ impl Library {
                 _ => "File offline or changed. Reconnect and refresh for live details.".into(),
             };
             view.details = format!(
-                "{} · {} · Folder {} · {}\n{}\n{}\n{}\n{} difficulties in set",
+                "{} · {} · Folder {}\n{}\n{}\n{}\n{} difficulties in set",
                 row.mapper,
                 mode,
                 names,
-                audio,
                 stats,
                 self.atlas.describe(p, self.estimates),
                 p.id,
@@ -697,39 +660,14 @@ impl Worker {
             .spawn(move || {
                 let mut session: Option<Library> = None;
                 for request in receiver {
-                    if request.op == "audio" {
+                    if let Some(song) = request.song {
                         let result = session
-                            .as_mut()
+                            .as_ref()
                             .ok_or(EXPIRED)
-                            .and_then(|library| library.prepare_audio(&request.audio_revision));
+                            .and_then(|library| library.prepare_audio(&song.revision));
                         if weak
                             .upgrade_in_event_loop(move |ui| {
-                                let s = ui.global::<State>();
-                                s.set_busy(false);
-                                s.set_status(Default::default());
-                                let music = ui.global::<crate::bindings::MusicState>();
-                                if !s.get_inspecting()
-                                    || s.get_audio_revision() != request.audio_revision.as_str()
-                                    || s.get_search() != request.search.as_str()
-                                    || music.get_loading()
-                                {
-                                    return;
-                                }
-                                match result {
-                                    Ok(path) => {
-                                        let Some(title) = path.file_stem().and_then(|t| t.to_str())
-                                        else {
-                                            return;
-                                        };
-                                        s.set_track_title(title.into());
-                                        s.set_track_revision(request.audio_revision.into());
-                                        crate::music::play_local(&ui, path);
-                                    }
-                                    Err(message) => {
-                                        s.set_audio_revision(Default::default());
-                                        s.set_status(message.into());
-                                    }
-                                }
+                                crate::music::finish_song(&ui, &song, result)
                             })
                             .is_err()
                         {
@@ -799,18 +737,36 @@ pub(crate) fn connect(ui: &Toolbox) {
         if s.get_busy() {
             return;
         }
-        if op == "audio" {
-            let music = ui.global::<crate::bindings::MusicState>();
-            if !s.get_inspecting() || s.get_audio_revision().is_empty() || music.get_loading() {
+        let song = if op == "audio" {
+            let revision = s.get_audio_revision().to_string();
+            let search = s.get_search().to_string();
+            let Some(song) = crate::music::request_song(
+                &ui,
+                s.get_audio_revision().as_str(),
+                move |ui| {
+                    let current = ui.global::<State>();
+                    ui.get_route() == "beatmap-explorer"
+                        && !ui.get_settings_open()
+                        && current.get_inspecting()
+                        && !current.get_busy()
+                        && current.get_audio_revision() == revision.as_str()
+                        && current.get_search() == search.as_str()
+                },
+                |ui, message, missing| {
+                    let state = ui.global::<State>();
+                    state.set_status(message.into());
+                    if missing {
+                        state.set_audio_revision(Default::default());
+                    }
+                },
+            ) else {
                 return;
-            }
-            if s.get_current_track() {
-                music.invoke_toggle();
-                return;
-            }
+            };
+            s.set_status(Default::default());
+            Some(song)
         } else {
-            s.set_audio_revision(Default::default());
-        }
+            None
+        };
         let folder = if op == "add" {
             let Some(folder) = rfd::FileDialog::new()
                 .set_title("Choose a local beatmap folder")
@@ -824,24 +780,26 @@ pub(crate) fn connect(ui: &Toolbox) {
         };
         let job = Arc::new(BeatmapRefresh::default());
         active.replace(job.clone());
-        s.set_busy(true);
-        s.set_cancellable(matches!(op.as_str(), "add" | "refresh" | "analyze"));
-        s.set_status(
-            match op.as_str() {
-                "audio" => "Opening local audio…",
-                "add" | "refresh" => "Refreshing local beatmaps…",
-                "analyze" => "Analyzing local beatmaps…",
-                "restore" | "filter" | "select" | "point" | "sibling" | "page" | "resize" => "",
-                _ => "Loading difficulties…",
-            }
-            .into(),
-        );
+        if song.is_none() {
+            s.set_audio_revision(Default::default());
+            s.set_busy(true);
+            s.set_cancellable(matches!(op.as_str(), "add" | "refresh" | "analyze"));
+            s.set_status(
+                match op.as_str() {
+                    "add" | "refresh" => "Refreshing local beatmaps…",
+                    "analyze" => "Analyzing local beatmaps…",
+                    "restore" | "filter" | "select" | "point" | "sibling" | "page" | "resize" => "",
+                    _ => "Loading difficulties…",
+                }
+                .into(),
+            );
+        }
         let request = Request {
             op: op.to_string(),
             inspecting: s.get_inspecting(),
             selection: s.get_selected(),
             page_size: s.get_page_size() as usize,
-            audio_revision: s.get_audio_revision().to_string(),
+            song: song.clone(),
             copy_name: s.get_copy_name().to_string(),
             destination: s.get_destination().max(0) as usize,
             index,
@@ -865,6 +823,9 @@ pub(crate) fn connect(ui: &Toolbox) {
             .and_then(|w| w.sender.as_ref())
             .is_some_and(|sender| sender.send(request).is_ok())
         {
+            if let Some(song) = song {
+                crate::music::finish_song(&ui, &song, Err(EXPIRED));
+            }
             *slot = None;
             s.set_status("The catalog worker stopped. Refresh to retry.".into());
             s.set_busy(false);
@@ -893,7 +854,7 @@ mod tests {
             inspecting: true,
             selection: -1,
             page_size: 20,
-            audio_revision: String::new(),
+            song: None,
             copy_name: "Synthetic".into(),
             destination: 0,
             index: 0,
@@ -921,7 +882,8 @@ mod tests {
         assert_eq!(library.update(&request)?.audio_revision, revision);
         assert!(library.prepare_audio("stale").is_err());
         let staged = library.prepare_audio(&revision)?;
-        assert_eq!(std::fs::read(&staged)?, b"OggSsynthetic");
+        assert_eq!(staged.bytes, b"OggSsynthetic");
+        assert_eq!(staged.title, "Lake");
         std::fs::write(&file, "changed")?;
         assert!(library.prepare_audio(&revision).is_err());
         std::fs::write(&file, data)?;

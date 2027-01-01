@@ -8,6 +8,11 @@ export global MusicState {
     in-out property <length> left: 260px;
     in-out property <length> top: 100px;
     in-out property <string> title;
+    in-out property <string> revision;
+    in-out property <string> pending-revision;
+    public pure function loading-song(id: string) -> bool {
+        return loading && id != "" && id == pending-revision;
+    }
     in-out property <string> problem;
     in-out property <bool> loading;
     in-out property <bool> picking;

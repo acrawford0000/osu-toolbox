@@ -183,6 +183,24 @@ impl Session {
             _ => &self.preview,
         }
     }
+    // In Catalog the draft selection is the replacement target, not the candidate.
+    fn selected_song(&self) -> Option<&Beatmap> {
+        let draft = self.draft();
+        let index = draft.selected?;
+        if !self
+            .rows
+            .iter()
+            .any(|(i, group)| *i == index && group.is_none())
+        {
+            return None;
+        }
+        let map = match &self.mode {
+            Mode::Catalog(items, _) => items.get(index)?,
+            _ => &self.metadata.get(draft.entries.get(index)?)?.beatmap,
+        };
+        map.has_audio.then_some(map)
+    }
+
     fn reset(&mut self, mode: Mode) {
         self.mode = mode;
         self.scopes.clear();
@@ -802,6 +820,11 @@ impl Session {
         refresh: bool,
     ) -> impl FnOnce(Toolbox) + Send + 'static + use<> {
         let (rows, total, missing) = self.page();
+        let audio_revision = self
+            .selected_song()
+            .filter(|_| resolved)
+            .map(|map| map.revision.clone())
+            .unwrap_or_default();
         let d = self.draft();
         let l = self.local();
         let dirty = self.locals.iter().any(Local::dirty);
@@ -1066,6 +1089,7 @@ impl Session {
             s.set_changes(model(changes));
             s.set_missing_count(if resolved { missing as i32 } else { -1 });
             s.set_selected(selected);
+            s.set_audio_revision(audio_revision.into());
             s.set_change(change.into());
             s.set_name(name.into());
             s.set_baseline(baseline.into());
@@ -1120,6 +1144,7 @@ struct ListPosition {
 }
 
 struct Job {
+    song: Option<Arc<crate::music::SongRequest>>,
     position: Option<ListPosition>,
     command: String,
     index: usize,
@@ -1133,11 +1158,29 @@ struct Job {
 
 fn worker(rx: mpsc::Receiver<Job>, ui: slint::Weak<Toolbox>) {
     let mut session = Session::new();
-    let mut store = None;
+    let mut store = None::<Store>;
     let mut lease = None;
     while let Ok(job) = rx.recv() {
         if lease.is_none() {
             lease = toolbox_storage::work().ok();
+        }
+        if let Some(song) = job.song {
+            let result = match (lease.as_ref(), store.as_ref(), session.selected_song()) {
+                (Some(_), Some(store), Some(map)) if map.revision == song.revision => {
+                    crate::music::read_song(&store.profile, map)
+                }
+                _ => Err("Select an installed difficulty and retry."),
+            };
+            if !session.locals.iter().any(Local::dirty) {
+                lease = None;
+            }
+            if ui
+                .upgrade_in_event_loop(move |ui| crate::music::finish_song(&ui, &song, result))
+                .is_err()
+            {
+                break;
+            }
+            continue;
         }
         if matches!(session.mode, Mode::Edit) {
             session.locals[session.active].draft.name = job.name.clone();
@@ -1311,7 +1354,24 @@ pub(crate) fn connect(ui: &Toolbox) {
         stop.store(false, Ordering::Relaxed);
         let task = Arc::new(BeatmapRefresh::default());
         *refresh.borrow_mut() = task.clone();
+        let song = if cmd == "audio" {
+            let revision = s.get_audio_revision().to_string();
+            let position = s.get_position();
+            let Some(song) = crate::music::request_song(&ui, s.get_audio_revision().as_str(), move |ui| {
+                let current = ui.global::<State>();
+                ui.get_route() == "collection-manager" && !ui.get_settings_open()
+                    && !current.get_busy() && current.get_selected() >= 0
+                    && current.get_position() == position && current.get_audio_revision() == revision.as_str()
+            }, |ui, message, missing| {
+                let state = ui.global::<State>();
+                state.set_status(message.into());
+                if missing { state.set_audio_revision(Default::default()); }
+            }) else { return };
+            s.set_status(Default::default());
+            Some(song)
+        } else { None };
         let job = Job {
+            song: song.clone(),
             position: cmd.starts_with("navigate-").then(||ListPosition{
                 option:s.get_option().max(0) as usize,
                 size:s.get_page_size() as usize,
@@ -1329,8 +1389,12 @@ pub(crate) fn connect(ui: &Toolbox) {
             refresh: task,
         };
         if tx.try_send(job).is_ok() {
-            s.set_busy(true);
-            s.set_status("Working…".into());
+            if song.is_none() {
+                s.set_busy(true);
+                s.set_status("Working…".into());
+            }
+        } else if let Some(song) = song {
+            crate::music::finish_song(&ui, &song, Err("Audio unavailable. Retry."));
         } else {
             s.set_status("Collection worker unavailable. Reopen the app.".into());
         }
@@ -1339,6 +1403,53 @@ pub(crate) fn connect(ui: &Toolbox) {
 #[cfg(test)]
 mod history_tests {
     use super::*;
+
+    #[test]
+    fn song_uses_visible_occurrence_or_catalog_candidate_even_without_artwork() {
+        let map = |id: &str, has_audio| Beatmap {
+            revision: id.into(),
+            mode: Some(0),
+            title: "Same".into(),
+            title_reading: None,
+            title_romanized: None,
+            artist: "Artist".into(),
+            difficulty: "Normal".into(),
+            mapper: "Creator".into(),
+            installations: vec![],
+            has_audio,
+            has_background: false,
+        };
+        let mut session = Session::new();
+        session.locals[0].draft = Draft::new("Unsaved".into(), vec!["A".into(), "A".into()]);
+        session.metadata.insert(
+            "A".into(),
+            score_engine::collection_copies::Map {
+                beatmap: map("A", true),
+                set_key: None,
+            },
+        );
+        session.rows = vec![(0, Some("group".into())), (0, None), (1, None)];
+        for index in [0, 1] {
+            session.locals[0].draft.selected = Some(index);
+            assert_eq!(
+                session.selected_song().map(|m| m.revision.as_str()),
+                Some("A")
+            );
+        }
+        session.rows.truncate(1);
+        assert!(session.selected_song().is_none());
+        session.mode = Mode::Catalog(vec![map("B", true), map("C", false)], 2);
+        session.rows = vec![(0, None), (1, None)];
+        session.preview.selected = Some(0);
+        assert_eq!(
+            session.selected_song().map(|m| m.revision.as_str()),
+            Some("B")
+        );
+        session.preview.selected = Some(1);
+        assert!(session.selected_song().is_none());
+        assert_eq!(session.local().draft.selected, Some(1));
+        assert_eq!(session.local().draft.entries, ["A", "A"]);
+    }
 
     #[test]
     fn stale_save_preserves_draft_and_winner_until_explicit_reload()
@@ -1364,6 +1475,7 @@ mod history_tests {
         first.locals[0] = Local::saved(peer_store.profile.collection_copy(id, 1)?);
         second.locals[0] = Local::saved(store.profile.collection_copy(id, 1)?);
         let job = |command: &str| Job {
+            song: None,
             position: None,
             command: command.into(),
             index: 0,

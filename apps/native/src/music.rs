@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use crate::{
-    audio::{AudioController, AudioStatus},
+    audio::{AudioController, AudioStatus, Song},
     bindings::{Draft, MusicState, Player, StudioState, Toolbox},
 };
 use slint::{ComponentHandle, Timer, TimerMode};
@@ -12,11 +12,18 @@ use std::{
     hash::{BuildHasher, RandomState},
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 const MAX_FILES: usize = 128;
 const AUTO_ATTEMPTS: u8 = 3;
+
+#[derive(Clone)]
+enum OneOff {
+    File(PathBuf),
+    Beatmap { revision: String, title: String },
+}
 
 // Only explicitly selected paths are retained. A one-off song never moves the queue cursor.
 #[derive(Clone, Default)]
@@ -25,7 +32,7 @@ struct Queue {
     matches: Vec<usize>,
     order: Vec<usize>,
     cursor: usize,
-    temporary: Option<PathBuf>,
+    temporary: Option<OneOff>,
 }
 
 impl Queue {
@@ -80,11 +87,15 @@ impl Queue {
     }
 
     fn selected(&self) -> Option<&PathBuf> {
-        self.temporary.as_ref().or_else(|| self.queued())
+        match &self.temporary {
+            Some(OneOff::File(path)) => Some(path),
+            Some(OneOff::Beatmap { .. }) => None,
+            None => self.queued(),
+        }
     }
 
     fn take_over(&mut self, path: PathBuf) {
-        self.temporary = (self.queued() != Some(&path)).then_some(path);
+        self.temporary = (self.queued() != Some(&path)).then_some(OneOff::File(path));
     }
 
     fn can_previous(&self) -> bool {
@@ -95,7 +106,7 @@ impl Queue {
         if forward {
             let mut next = self.cursor + 1;
             if automatic
-                && let Some(path) = &self.temporary
+                && let Some(OneOff::File(path)) = &self.temporary
                 && self.order.get(next).and_then(|i| self.files.get(*i)) == Some(path)
             {
                 next += 1;
@@ -134,7 +145,50 @@ fn claim_playback(ui: &Toolbox) {
     ui.global::<Draft>().set_playing(false);
 }
 
+// The same request must still own the transport after both catalog lookup and decode.
+pub(crate) struct SongRequest {
+    pub revision: String,
+    selected: Box<dyn Fn(&Toolbox) -> bool + Send + Sync>,
+    failed: fn(&Toolbox, &'static str, bool),
+}
+
+pub(crate) struct Track {
+    pub title: String,
+    pub bytes: Vec<u8>,
+}
+
+pub(crate) fn read_song(
+    profile: &score_engine::Profile,
+    map: &score_engine::catalog::Beatmap,
+) -> Result<Track, &'static str> {
+    if !map.has_audio
+        || profile
+            .beatmap_bytes(&map.revision)
+            .ok()
+            .flatten()
+            .is_none()
+    {
+        return Err("Map changed. Refresh the library.");
+    }
+    let bytes = profile
+        .song_bytes(&map.revision)
+        .ok()
+        .flatten()
+        .ok_or("Audio unavailable. Refresh the library.")?;
+    Ok(Track {
+        title: map
+            .title
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(120)
+            .collect(),
+        bytes,
+    })
+}
+
 struct Pending {
+    song: Option<Arc<SongRequest>>,
+    reading: bool,
     queue: Queue,
     retries: u8,
     other_players: u8,
@@ -225,6 +279,8 @@ impl Music {
         let audio = self.standby().get_or_init(AudioController::default);
         audio.open(path.clone());
         self.pending.replace(Some(Pending {
+            song: None,
+            reading: false,
             queue,
             retries: if skip_unavailable {
                 AUTO_ATTEMPTS - 1
@@ -234,6 +290,7 @@ impl Music {
             other_players: other_players(ui),
         }));
         let state = ui.global::<MusicState>();
+        state.set_pending_revision(Default::default());
         state.set_problem(Default::default());
         state.set_loading(true);
         self.watch(ui);
@@ -253,6 +310,9 @@ impl Music {
         let Some(request) = slot.as_mut() else {
             return Resolution::Wait;
         };
+        if request.reading {
+            return Resolution::Wait;
+        }
         match status {
             AudioStatus::Idle | AudioStatus::Loading => Resolution::Wait,
             AudioStatus::Ready => {
@@ -289,18 +349,35 @@ impl Music {
                 return;
             };
             // A newer viewer/editor Play takes precedence over a slow selection.
-            if others & !request.other_players != 0 {
+            if others & !request.other_players != 0
+                || request
+                    .song
+                    .as_ref()
+                    .is_some_and(|song| !(song.selected)(ui))
+            {
                 drop(pending);
                 self.cancel_pending();
                 state.set_loading(false);
                 return;
             }
             request.other_players = others;
+            if request.reading {
+                return;
+            }
         }
         let Some(audio) = self.standby().get() else {
             return;
         };
         let report = audio.sync(0.0, 1.0, false, true, false);
+        let failed = if matches!(report.status, AudioStatus::Failed(_)) {
+            self.pending
+                .borrow()
+                .as_ref()
+                .and_then(|p| p.song.as_ref())
+                .map(|s| s.failed)
+        } else {
+            None
+        };
         match self.resolve(report.status) {
             Resolution::Wait => {}
             Resolution::Retry(path) => audio.open(path),
@@ -308,6 +385,9 @@ impl Music {
                 audio.clear();
                 state.set_loading(false);
                 state.set_problem(problem(message).into());
+                if let Some(notify) = failed {
+                    notify(ui, problem(message), false);
+                }
             }
             Resolution::Commit { new_library } => {
                 if new_library {
@@ -329,7 +409,11 @@ impl Music {
                 } else {
                     format!("{} of {count}", queue.cursor + 1)
                 };
-                if let Some(path) = queue.selected() {
+                if let Some(OneOff::Beatmap { revision, title }) = &queue.temporary {
+                    state.set_revision(revision.as_str().into());
+                    state.set_title(title.as_str().into());
+                } else if let Some(path) = queue.selected() {
+                    state.set_revision(Default::default());
                     state.set_title(title(path).into());
                 }
                 state.set_queue_label(label.into());
@@ -356,6 +440,7 @@ impl Music {
         self.clear_session();
         let state = ui.global::<MusicState>();
         state.set_title(Default::default());
+        state.set_revision(Default::default());
         state.set_query(Default::default());
         state.set_queue_label(Default::default());
         state.set_results(Default::default());
@@ -410,6 +495,7 @@ impl Music {
                 self.playing_since.set(None);
                 state.set_playing(false);
                 state.set_duration_ms(0.0);
+                state.set_revision(Default::default());
                 state.set_position(0.0);
                 state.set_problem(problem(message).into());
             } else {
@@ -429,13 +515,84 @@ thread_local! {
     static TRANSPORT: RefCell<std::rc::Weak<Music>> = const { RefCell::new(std::rc::Weak::new()) };
 }
 
-/// Stage a local song selected through an app's validated library grant.
-pub(crate) fn play_local(ui: &Toolbox, path: PathBuf) {
-    if let Some(player) = TRANSPORT.with(|cell| cell.borrow().upgrade()) {
-        player.discard_pick.set(true);
-        let mut queue = player.queue.borrow().clone();
-        queue.take_over(path);
-        player.stage(ui, queue, false);
+/// Reserve the shared transport before asking the owning catalog worker for bytes.
+pub(crate) fn request_song(
+    ui: &Toolbox,
+    revision: &str,
+    selected: impl Fn(&Toolbox) -> bool + Send + Sync + 'static,
+    failed: fn(&Toolbox, &'static str, bool),
+) -> Option<Arc<SongRequest>> {
+    let player = TRANSPORT.with(|cell| cell.borrow().upgrade())?;
+    let state = ui.global::<MusicState>();
+    if revision.is_empty() || state.get_loading() || !selected(ui) {
+        return None;
+    }
+    if state.get_revision() == revision {
+        state.invoke_toggle();
+        return None;
+    }
+    let song = Arc::new(SongRequest {
+        revision: revision.into(),
+        selected: Box::new(selected),
+        failed,
+    });
+    player.discard_pick.set(true);
+    player.pending.replace(Some(Pending {
+        queue: player.queue.borrow().clone(),
+        song: Some(Arc::clone(&song)),
+        reading: true,
+        retries: 0,
+        other_players: other_players(ui),
+    }));
+    state.set_problem(Default::default());
+    state.set_pending_revision(revision.into());
+    state.set_loading(true);
+    player.watch(ui);
+    Some(song)
+}
+
+/// Discard callbacks superseded by Stop, another selection or a newer file.
+pub(crate) fn finish_song(
+    ui: &Toolbox,
+    song: &Arc<SongRequest>,
+    result: Result<Track, &'static str>,
+) {
+    let Some(player) = TRANSPORT.with(|cell| cell.borrow().upgrade()) else {
+        return;
+    };
+    let mut slot = player.pending.borrow_mut();
+    let Some(request) = slot.as_mut().filter(|p| {
+        p.reading
+            && p.song
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, song))
+    }) else {
+        return;
+    };
+    let state = ui.global::<MusicState>();
+    if !(song.selected)(ui) || other_players(ui) & !request.other_players != 0 {
+        *slot = None;
+        state.set_loading(false);
+        return;
+    }
+    match result {
+        Ok(track) => {
+            request.queue.temporary = Some(OneOff::Beatmap {
+                revision: song.revision.clone(),
+                title: track.title,
+            });
+            request.reading = false;
+            player
+                .standby()
+                .get_or_init(AudioController::default)
+                .open(Song::Library(Arc::new(track.bytes)));
+        }
+        Err(message) => {
+            *slot = None;
+            state.set_loading(false);
+            state.set_problem(message.into());
+            (song.failed)(ui, message, true);
+        }
     }
 }
 
@@ -608,6 +765,8 @@ mod tests {
 
     fn request(queue: Queue) -> Pending {
         Pending {
+            song: None,
+            reading: false,
             queue,
             retries: 0,
             other_players: 0,
@@ -656,7 +815,7 @@ mod tests {
         assert_eq!(music.live.get(), 1);
         assert_eq!(music.queue.borrow().cursor, 0);
         assert_eq!(
-            music.queue.borrow().temporary.as_deref(),
+            music.queue.borrow().selected().map(PathBuf::as_path),
             Some(Path::new("Guest.wav"))
         );
         assert_eq!(music.resolve(AudioStatus::Ready), Resolution::Wait);
@@ -698,12 +857,78 @@ mod tests {
     }
 
     #[test]
+    fn catalog_read_and_decode_cannot_outlive_the_selection()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let ui = crate::smoke::headless()?;
+        connect(&ui);
+        let player = TRANSPORT
+            .with(|cell| cell.borrow().upgrade())
+            .ok_or("no transport")?;
+        let state = ui.global::<MusicState>();
+        ui.set_route("beatmap-explorer".into());
+        let selected = |ui: &Toolbox| ui.get_route() == "beatmap-explorer";
+        let failed = |ui: &Toolbox, message: &'static str, missing: bool| {
+            let state = ui.global::<crate::BeatmapExplorerState>();
+            state.set_status(message.into());
+            if missing {
+                state.set_audio_revision(Default::default());
+            }
+        };
+        let explorer = ui.global::<crate::BeatmapExplorerState>();
+        explorer.set_audio_revision("A".into());
+        let first = request_song(&ui, "A", selected, failed).ok_or("first request")?;
+        assert!(state.get_loading());
+        assert_eq!(player.resolve(AudioStatus::Ready), Resolution::Wait);
+        state.invoke_stop();
+        finish_song(&ui, &first, Err("obsolete"));
+        assert!(!state.get_loading() && state.get_problem().is_empty());
+
+        player.queue.replace(example_queue());
+        state.set_revision("live".into());
+        state.set_title("Current".into());
+        let second = request_song(&ui, "A", selected, failed).ok_or("second request")?;
+        finish_song(&ui, &first, Err("superseded"));
+        assert!(state.get_loading() && state.get_problem().is_empty());
+        assert_eq!(explorer.get_audio_revision(), "A");
+        finish_song(&ui, &second, Err("missing"));
+        assert!(explorer.get_audio_revision().is_empty());
+        assert_eq!(explorer.get_status(), "missing");
+        assert_eq!(state.get_problem(), "missing");
+        assert_eq!(state.get_revision(), "live");
+        assert_eq!(player.queue.borrow().cursor, 0);
+
+        let _third = request_song(&ui, "B", selected, failed).ok_or("third request")?;
+        // Simulate an in-flight decoder without opening a device.
+        player
+            .pending
+            .borrow_mut()
+            .as_mut()
+            .ok_or("no pending request")?
+            .reading = false;
+        ui.set_route("".into());
+        player.poll_pending(&ui);
+        assert!(!state.get_loading());
+        assert_eq!(player.resolve(AudioStatus::Ready), Resolution::Wait);
+        assert_eq!(
+            player.resolve(AudioStatus::Failed("late")),
+            Resolution::Wait
+        );
+        assert_eq!(state.get_revision(), "live");
+        assert_eq!(state.get_title(), "Current");
+        assert!(state.get_problem().is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn single_selection_preserves_queue_for_previous_and_next() {
         let mut queue = example_queue();
         assert!(!queue.step(false, false));
         assert!(queue.step(true, false));
         queue.select(vec!["Guest.mp3".into()]);
-        assert_eq!(queue.temporary.as_deref(), Some(Path::new("Guest.mp3")));
+        assert_eq!(
+            queue.selected().map(PathBuf::as_path),
+            Some(Path::new("Guest.mp3"))
+        );
         assert!(queue.step(false, false));
         assert_eq!(queue.cursor, 1);
         assert!(queue.temporary.is_none());
@@ -714,16 +939,32 @@ mod tests {
     }
 
     #[test]
-    fn explorer_scratch_songs_never_become_resume_targets() {
+    fn installed_songs_preserve_previous_next_and_filtered_library() {
+        let song = |rev: &str| OneOff::Beatmap {
+            revision: rev.into(),
+            title: "Same".into(),
+        };
         let mut queue = Queue::default();
-        queue.take_over("A.wav".into());
-        queue.take_over("B.wav".into());
+        queue.temporary = Some(song("A"));
+        queue.temporary = Some(song("B"));
         assert!(!queue.can_previous());
         assert!(!queue.step(false, false));
         assert!(queue.queued().is_none());
+        let mut queue = example_queue();
+        queue.filter("second");
+        assert!(queue.step(true, false));
+        queue.temporary = Some(song("A"));
+        queue.temporary = Some(song("B"));
+        assert!(queue.selected().is_none());
+        let mut next = queue.clone();
+        assert!(next.step(true, false));
+        assert_eq!(next.cursor, 2);
+        assert!(queue.step(false, false));
+        assert_eq!(queue.cursor, 1);
+        assert_eq!(queue.matches, [1]);
         assert_eq!(
             queue.selected().map(PathBuf::as_path),
-            Some(Path::new("B.wav"))
+            Some(Path::new("Second.ogg"))
         );
     }
 

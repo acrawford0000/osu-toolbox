@@ -46,6 +46,8 @@ User approved the released Toolbox layout for Toolbox and standalone and waived 
 
 ### Compiled evidence
 
+- Slint Play song uses the active list's visible occurrence and the shared transport. Catalog candidates and draft targets are separate. Synthetic tests cover duplicate rows, a collapsed group, missing audio and a candidate without artwork. Actual device playback remains open.
+
 - Run hosts15, ff44def, Toolbox and standalone, WGPU and software. The callback checks passed with temporary data. Adding one hash enables undo. Save version 1, check clean state and reopen the ordered copy.
 - Next release comparison against v0.10.1, a1b3b61. Edit the same copy in two windows. Save one and verify the stale save preserves the other draft without overwriting.
 

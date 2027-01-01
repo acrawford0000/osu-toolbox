@@ -20,7 +20,7 @@ User approved the released Toolbox layout for Toolbox and standalone and waived 
 
 - Run hosts15, ff44def, Toolbox and standalone, WGPU and software. The callback checks passed with temporary data. Reject excess search terms, filter the atlas and publish two collection revisions with the pinned copy preserved.
 - Next release comparison against v0.10.1, a1b3b61. Clear the error, select an atlas point and filter by collection. Verify the surviving point keeps its coordinates.
-- 005eb54 adds the selected map soundtrack, with the transport connected in 571f965. Verify selection changes while loading and inspect the queue after leaving the app.
+- 005eb54 and 571f965 added the selected map soundtrack. The shared player now rechecks the request during read and decode and commits revision identity only on success. Headless tests exercise superseded and stopped requests, queue position and missing or changed files. Check real device playback, navigation during loading and keyboard retry on each desktop.
 
 ### Shared search and results
 

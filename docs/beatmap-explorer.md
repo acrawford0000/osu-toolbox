@@ -116,4 +116,6 @@ These early experiments motivated the compact overview. Use the native results a
 
 ## Native search and results
 
+Open **Details** and choose **Play audio** or **Pause audio**. The Slint player checks the selected difficulty again before playing. Leaving the inspector or changing selection cancels a pending song. A song already playing continues across apps. **Previous** returns to the current queue entry after a one-off selection. If the file has moved, reconnect the folder and refresh the library.
+
 Press `/` to select the search query. Editing or clearing it schedules a filter after 280 ms. Enter applies the search immediately when the library is ready. Source, mode, collection and gameplay tag remain separate filters. List view starts with 20 difficulties per page. Choose 10, 20, 30, 40 or 50 to return to the first page without losing the inspected difficulty. The selection and details use the same installed background when available.
