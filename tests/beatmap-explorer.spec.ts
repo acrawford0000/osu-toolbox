@@ -1,3 +1,4 @@
+import { checkSearchSession } from './search-session';
 import { atlasMetrics } from './atlas-metrics';
 import { copies, exerciseCopy, append } from './copy-fixture';
 import { expect, test, type Page } from '@playwright/test';
@@ -209,6 +210,11 @@ async function open(page: Page, count = 64000) {
   await page.goto('http://127.0.0.1:4420/');
   await page.getByRole('link', { name: 'Open Beatmap Explorer' }).click();
 }
+test('toolbox · search survives Home and resets with keyboard focus', async ({ page }) => {
+  await open(page, 120);
+  await checkSearchSession(page, 'Search beatmaps');
+});
+
 test('the beatmap canvas keeps its size throughout a delayed selection', async ({ page }) => {
   await open(page, 120);
   const atlas = page.locator('canvas[aria-label="Beatmap atlas"]');

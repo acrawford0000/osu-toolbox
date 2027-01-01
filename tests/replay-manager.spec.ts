@@ -1,3 +1,4 @@
+import { checkSearchSession } from './search-session';
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
 import { copies, key } from './copy-fixture';
@@ -326,6 +327,11 @@ async function snap(page: Page, name: string) {
     await page.screenshot({ path: capture + '/' + name + '.png', animations: 'disabled' });
   }
 }
+
+test('toolbox · search survives Home and resets with keyboard focus', async ({ page }) => {
+  await start(page);
+  await checkSearchSession(page, 'Search beatmap or player');
+});
 
 test('toolbox filters recorded copies by played AR and stars before paging', async ({ page }) => {
   await start(page);

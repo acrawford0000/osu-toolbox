@@ -497,7 +497,14 @@
                 </Text>
               {/if}
             </Layout>
-            <Button size="sm" variant="ghost" onclick={() => filters.reset()}>
+            <Button
+              size="sm"
+              variant="ghost"
+              onclick={() => {
+                filters.reset();
+                input?.focus();
+              }}
+            >
               <Icon name="RotateCcw" />Reset filters
             </Button>
           </Layout>

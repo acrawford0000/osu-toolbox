@@ -1,3 +1,4 @@
+import { checkSearchSession } from './search-session';
 import { copies, exerciseCopy, append, capture } from './copy-fixture';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
@@ -162,6 +163,12 @@ test('toolbox · search comparisons and difficulty fields stay in sync', async (
   await button(page, 'Done').click();
   await expect(search).toHaveValue('glow stars>5 ar=10');
   await expect(page.getByRole('article')).toContainText('Afterglow');
+});
+
+test('toolbox · search survives Home and resets with keyboard focus', async ({ page }) => {
+  await start(page);
+  await button(page, 'Try sample').click();
+  await checkSearchSession(page, 'Search scores');
 });
 
 test('toolbox · filters span the toolbar and search the played AR without covering results', async ({

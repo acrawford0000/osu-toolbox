@@ -1,3 +1,4 @@
+import { checkSearchSession } from './search-session';
 import { FramePacer } from '../modules/replay-viewer/src/frame-pacer';
 import { copies, exerciseCopy, append, key } from './copy-fixture';
 import { expect, test, type Page } from '@playwright/test';
@@ -1114,6 +1115,12 @@ test('toolbox · browse all difficulties, watch Auto, return to an exact page an
   await button(page, 'Reset filters').click();
   await expect(page.getByRole('searchbox', { name: 'Search replays' })).toHaveValue('');
   await expect(page.getByLabel('Collection', { exact: true })).toHaveValue('');
+});
+
+test('toolbox · search survives Home and resets with keyboard focus', async ({ page }) => {
+  await open(page);
+  await button(page, 'Search replays').click();
+  await checkSearchSession(page, 'Search replays');
 });
 
 test('toolbox · replay filters send played bounds separately and restore Auto after clearing', async ({

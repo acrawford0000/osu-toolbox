@@ -16,7 +16,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 - [ ] Extend the [played comparison syntax](docs/search.md#search-played-difficulty-in-toolbox) to Beatmap Explorer, Auto maps and other eligible map pickers using clearly labeled base difficulty. Keep the list, map, counts and paging in sync.
 - [ ] Evaluate a [Fun mods shortcut](docs/search.md#mod-filters) for lazer alongside the individual boxes under **More mods**. Decide how subsets behave in strict mode.
-- [ ] Check return navigation, reset and focus across routes with shared fixtures, including detached skin pickers when the primary replay changes. See [search behavior](docs/search.md).
+- [ ] Repeat the [search recovery checks](docs/search.md#state-and-recovery-examples) in native webviews, including four taiko slots with distinct skins and a detached window during primary replay replacement.
 
 ### Global Settings
 

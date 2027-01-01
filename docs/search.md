@@ -65,6 +65,10 @@ The DT / NC grouping only affects filtering. Display, difficulty, playback and s
 
 ## State and recovery examples
 
+The [shared browser fixture](../tests/search-session.ts) checks Beatmap Explorer, Score Explorer, Replay Manager and Replay Viewer. Focus **Filters**, press **/** and type `glass`. Press Escape inside the filter panel and check that **Filters** regains focus without clearing the query. Go to Home and navigate Back. **Reset filters** should clear the restored query and put the cursor in search.
+
+The [viewer tests](../tests/replay-viewer.spec.ts) also open a taiko preview in a separate browser window. The main picker searches for `artist` on stable and the preview searches for `editor` on lazer. Escape returns focus to each picker. Loading another primary replay clears only the main search. Repeat with native windows and four slots before signing off on desktop behavior.
+
 - **Stars.** With ratings 4.99, 5.00, 5.50, 6.00, 6.01 and unknown, `stars>5` finds 5.50, 6.00 and 6.01. The inclusive range 5–6 finds 5.00, 5.50 and 6.00. Unknown ratings return when the bound clears. Try reversed bounds, both sort directions and a change of calculator.
 - **Sparse results.** Put the only match at candidate 257. The current replay engine can return an empty group with a continuation after 256 candidates. Keep Next reachable and distinguish filtered results from unreadable files.
 - **Skins.** Compare four taiko replays. Type `taiko` once, choose a client and select four different skins. Reopening a slot keeps the text and client. Escape leaves that slot’s selection intact and returns focus. Resetting the main comparison clears its search. Detached windows keep their own search until closed.
