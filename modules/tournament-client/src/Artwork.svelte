@@ -12,8 +12,10 @@
     LabelValue,
   } from '@osu-toolbox/ui';
   import type { Board } from './match';
+  import { palette } from './stage';
   import {
     choices,
+    typefaces,
     motions,
     directions,
     gradients,
@@ -35,8 +37,8 @@
     board,
     tab,
     locked,
-    brand,
-    screen,
+    brand = $bindable(),
+    screen = $bindable(),
     book,
   }: {
     brand: Branding;
@@ -258,6 +260,11 @@
   <Button size="sm" variant="ghost" onclick={resetTint}>Reset gradient</Button>
 {:else if tab === 'Branding'}
   <Select label="Background animation" options={choices(motions)} bind:value={brand.motion} />
+  <Layout kind="pair">
+    <Select label="Stream font" options={choices(Object.keys(typefaces))} bind:value={brand.face} />
+    <Checkbox label="Bolder text" bind:checked={brand.bold} />
+  </Layout>
+  <Note>Uses local fonts. Missing fonts fall back to the system font for that style.</Note>
   <Field label="Tournament name" bind:value={brand.title} clearable />
   <Field label="Round (optional)" bind:value={brand.round} clearable />
   {@render artwork('logo', brand.logo, (v) => (brand.logo = v))}
@@ -266,10 +273,10 @@
   {#each board.teams as team (team.id)}
     {@render artwork(team.name + ' badge', brand.flags[team.id], (v) => (brand.flags[team.id] = v))}
     <MediaControl
-      label={team.name + ' color'}
+      label={team.name + ' team accent'}
       compactColor
       bind:value={
-        () => brand.colors[team.id] || (team.id ? '#69cfff' : '#ff627a'),
+        () => brand.colors[team.id] || palette().teams[team.id],
         (v) => (brand.colors[team.id] = String(v))
       }
     />

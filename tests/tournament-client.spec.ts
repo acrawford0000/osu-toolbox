@@ -252,6 +252,52 @@ test('Toolbox previews only confirmed post-game results and upgrades older scene
   await expect.poll(frame).toContain('Waiting for a recorded result');
 });
 
+test('Toolbox stream fonts follow shared branding and scoped scenes across a device save', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto(url);
+  const click = (name: string) => button(page, name).click();
+  const control = (name: string) => page.getByLabel(name, { exact: true });
+  await input(page, 'Left team').fill('Blue');
+  await input(page, 'Right team').fill('Red');
+  await click('Start match');
+  await click('Set up capture');
+  await control('Controls').selectOption('Branding');
+  const font = control('Stream font');
+  await expect(font).toHaveValue('Segoe UI');
+  await font.selectOption('Georgia');
+  await control('Scene').selectOption('soon');
+  await expect(font).toHaveValue('Georgia');
+  await click('Customize this scene');
+  await font.selectOption('Consolas');
+  await control('Bolder text').check();
+  const preview = control('Gameplay preview');
+  await preview.evaluate((node) => {
+    const ctx = (node as HTMLCanvasElement).getContext('2d')!;
+    const draw = ctx.fillText.bind(ctx);
+    ctx.fillText = (...args) => {
+      if (args[0] === 'Starting soon') node.setAttribute('data-face', ctx.font);
+      draw(...args);
+    };
+  });
+  await expect(preview).toHaveAttribute('data-face', /900 .*Consolas/);
+  await click('Save layout');
+  await expect(page.getByText('Stream layout saved on this device.')).toBeVisible();
+  await font.selectOption('Arial');
+  await click('Load layout');
+  await expect(page.getByText('Stream layout loaded in preview.')).toBeVisible();
+  await expect(font).toHaveValue('Consolas');
+  await expect(control('Bolder text')).toBeChecked();
+  if (process.env.TOURNEY_SHOTS) {
+    await preview.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+    await page.screenshot({ path: process.env.TOURNEY_SHOTS + '/toolbox-stream-fonts.png' });
+  }
+  await click('Use shared branding');
+  await expect(font).toHaveValue('Georgia');
+  await expect(control('Bolder text')).not.toBeChecked();
+});
+
 test('Toolbox previews optional scene fades and respects reduced motion', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto(url);

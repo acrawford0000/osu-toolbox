@@ -154,8 +154,8 @@
   let layouts = $derived(library[group]![size]!);
   const styles = $state<Record<string, string>>(untrack(() => session?.styles ?? {}));
   let book = $state(untrack(() => session?.book ?? makeBook()));
-  const screen = $derived(book.screens.find((s) => s.id === book.selected)!);
-  const brand = $derived(screen.branding ?? studio);
+  let screen = $derived(book.screens.find((s) => s.id === book.selected)!);
+  let brand = $derived(screen.branding ?? studio);
   const sceneOptions = $derived(book.screens.map((s) => ({ value: s.id, label: s.name })));
   function ensureLayouts() {
     for (const item of book.screens) layouts[item.id] ??= template(item, group, size);
@@ -1432,8 +1432,8 @@
                     {studio}
                     {board}
                     {locked}
-                    {brand}
-                    {screen}
+                    bind:brand
+                    bind:screen
                     {book}
                   />
                   {#if tab === 'Scenes'}<SceneTools

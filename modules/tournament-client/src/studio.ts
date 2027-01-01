@@ -70,7 +70,18 @@ export function gradients(): Pair<Gradient> {
     },
   ];
 }
+// Local font stacks only. No paths, web fonts or user-provided CSS.
+export const typefaces: Record<string, string> = {
+  'Segoe UI': '"Segoe UI", sans-serif',
+  Arial: 'Arial, Helvetica, sans-serif',
+  Georgia: 'Georgia, "Times New Roman", serif',
+  Consolas: 'Consolas, "Liberation Mono", monospace',
+};
+export const defaultFace = 'Segoe UI';
+
 export type Branding = {
+  face: string;
+  bold: boolean;
   gradients: Pair<Gradient>;
   title: string;
   round: string;
@@ -129,6 +140,8 @@ export function defaults(scene: SceneName): Record<string, Box> {
 export function blankStudio(): Studio {
   return {
     scene: 'Gameplay',
+    face: defaultFace,
+    bold: false,
     gradients: gradients(),
     title: '',
     round: '',
@@ -310,6 +323,8 @@ export function cloneBranding(b: Branding): Branding {
     motion,
     showNames,
     showPP,
+    face: b.face,
+    bold: b.bold,
     gradients: [{ ...b.gradients[0] }, { ...b.gradients[1] }],
     colors: [...b.colors],
     flags: [...b.flags],
