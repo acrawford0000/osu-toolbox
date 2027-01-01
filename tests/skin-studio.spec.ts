@@ -1541,6 +1541,53 @@ test('folder picker keeps the destination and confirms overwrites on the working
   await expect(button(page, 'Rename Illustrations/')).toBeVisible();
 });
 
+test('lazer Results edits apply to the preview without replacing the gameplay HUD', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(studioUrl);
+  await create(page, 'lazer', 'Garden');
+  const scene = picker(page, 'Scene');
+  const insert = async (name: string) => {
+    await button(page, 'Element library').click();
+    await page.getByRole('searchbox', { name: 'Search elements' }).fill(name);
+    await button(page, 'Add to Results').press('Enter');
+    await expect(scene).toHaveValue('results');
+  };
+  await insert('LegacyRankingGrade');
+  const row = page.getByRole('button', { name: /^Ranking Grade global/ });
+  await expect(row).toBeFocused();
+  const canvas = page.locator('canvas[aria-label="Results preview"]');
+  const pixels = () => canvas.evaluate((el: HTMLCanvasElement) => el.toDataURL());
+  const first = await pixels();
+  await picker(page, 'Result grade').selectOption('SH');
+  await expect.poll(pixels).not.toBe(first);
+  const x = page.getByRole('spinbutton', { name: 'X', exact: true });
+  await x.fill('328');
+  await x.blur();
+  await insert('ArgonTotalScorePanel');
+  await x.fill('-226');
+  await x.blur();
+  await expect(x).toHaveValue('-226');
+  await capture(page, 'results-components');
+  await button(page, 'Undo').click();
+  await expect(x).toHaveValue('0');
+  await button(page, 'Undo').click();
+  await expect(x).toHaveValue('328');
+  await button(page, 'Redo').click();
+  await scene.selectOption('hud');
+  await expect(row).toHaveCount(0);
+  await scene.selectOption('results');
+  await expect(row).toBeVisible();
+  await insert('ArgonResultsFooter');
+  await expect(page.getByText(/Lazer positions the footer/)).toBeVisible();
+  await expect(x).toHaveCount(0);
+  await page.reload();
+  await scene.selectOption('results');
+  await expect(row).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Total Score Panel global/ })).toBeVisible();
+});
+
 test('Copy right updates only the chosen working copy, preserves Undo and restores overwritten files', async ({
   page,
 }) => {

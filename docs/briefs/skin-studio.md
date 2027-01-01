@@ -10,6 +10,8 @@ Layer actions use the existing layout editor. Use Actions, right-click or Shift+
 
 The approved workspace now adds Player Info and Current Map Info from the lazer gameplay Layers list. Studio stores a movable parent in the working copy and saved layouts. Export composes its transform onto native elements. Replay data has no team artwork, so only lazer resolves that flag. Verify with the linked HUD groups tests in both hosts and the Studio layout tests. Native import remains a release check.
 
+**Results** The existing scene supports the global Argon and Legacy layouts. Browser fixtures cover catalog insertion, focus, editing, grade changes, Undo, reload and geometry for the 15 results entries. [Support and evidence](../skin-studio.md#lazer-results) track the upstream target and remaining fidelity checks.
+
 ### Editor precision
 
 Keep the approved A editor. B playtest is the second choice for unobstructed viewing. C remains the separate comparison workflow. This fixes the existing controls and geometry within those views. Window shortcuts and the Workspace button share confirmed host state. Keep the exit action in its own sticky row after both host reviews found that a floating exit obscured Properties. Entering fullscreen keeps the editor mounted.

@@ -81,7 +81,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### [Skin Studio](docs/skin-studio.md)
 
-- [ ] **Skin Studio — lazer results screens.** Review the latest osu!lazer skinning updates and support previewing and editing each newly skinnable results screen.
+- [ ] **Skin Studio — lazer results screens.** Verify exported Argon and Legacy Results.json layouts in the current client. Compare native placement, score attributes, grade artwork, animations and footer behavior with the illustrative editor.
 - [ ] **Second monitor.** Pop out just the editor or viewer and allow fullscreen. Keep changes from the main workspace visible live in the detached window.
 - [ ] **Folder view.** Open an image in the system image viewer on double-click. Verify safe file handling and cleanup for working copies and read-only sources.
 - [ ] Skin Studio generation and themes — rasterize SVG to PNG, generate sets of matching elements, and save reusable themes. Keep white originals and per-element theme bindings in Studio, including circles, health bars and lazer text. Bake colors into game exports so themes remain editable without recoloring previous exports.

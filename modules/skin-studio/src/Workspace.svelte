@@ -35,6 +35,7 @@
 
   import type { Studio } from './studio.svelte';
 
+  import { skinPath } from './layout-text';
   import { SongScene } from './song';
   import { grades, drawResults, type Grade } from './results';
   import {
@@ -137,6 +138,7 @@
           grade,
           measurement(),
           p.replay && !p.replay.auto && p.replay.version < 30_000_000 ? 8 : 0,
+          p.replay,
         ),
   );
   const otherPlacements = $derived(
@@ -150,6 +152,9 @@
           other?.getContext('2d') ?? undefined,
           title,
           grade,
+          undefined,
+          0,
+          p.replay,
         )
       : [],
   );
@@ -240,6 +245,7 @@
       }
       if (!p.map || !p.replay) return;
       if (results) {
+        const files = el === canvas ? (s.layoutReview?.files ?? s.draft?.files) : s.donor?.files;
         drawResults(
           ctx,
           skin,
@@ -247,8 +253,10 @@
           p.replay,
           grade,
           isStable || !!(skin.lazer && ['classic', 'retro'].includes(skin.lazer.base)),
+          !isStable && !!files && !!skinPath(files, 'Results.json'),
         );
-        if (!isStable) drawSceneLayers(ctx, overlay, p.replay);
+        if (!isStable)
+          drawSceneLayers(ctx, overlay, p.replay, { skin, map: p.map, replay: p.replay, grade });
         return;
       }
       paint(ctx, {
@@ -373,6 +381,10 @@
   let mounted = false;
   onMount(() => {
     mounted = true;
+    if (s.focusAddedLayer) {
+      s.focusAddedLayer = false;
+      void tick().then(() => rows.get(s.layerId)?.focus());
+    }
     const root = document.documentElement;
     const attribute = 'data-window-fullscreen';
     const sync = () => {
@@ -560,7 +572,7 @@
       ...(!stable ? [{ label: 'Playfield', value: 'playfield' }] : []),
       { label: 'Song select', value: 'song-select' },
       ...(stable ? [{ label: 'Mods menu', value: 'mods' }] : []),
-      { label: stable ? 'Results' : 'Results (reference)', value: 'results' },
+      { label: 'Results', value: 'results' },
     ]}
     bind:value={
       () => (stable && songSelect && s.modsOpen ? 'mods' : s.scene),
@@ -952,6 +964,13 @@
           <Button size="sm" variant="outline" onclick={() => s.changeReplay()}>
             Change map or replay
           </Button>
+          {#if !stable}
+            <Note>
+              {layer?.name === 'ArgonResultsFooter'
+                ? 'Lazer positions the footer at the bottom.'
+                : 'Illustrative Results preview · One layout for all modes.'}
+            </Note>
+          {/if}
         </Layout>
       {:else}
         <MediaControl

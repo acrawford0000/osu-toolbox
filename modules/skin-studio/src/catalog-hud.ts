@@ -55,7 +55,7 @@ function layout(
     client: 'lazer',
     scene: scene ?? undefined,
     modes: mode === null ? [] : [mode],
-    addable: supported.has(id),
+    addable: scene === 'results' || supported.has(id),
     type: `${namespace}.${id}, ${assembly}`,
     fallback: legacySprites[id],
     source: reference + path,

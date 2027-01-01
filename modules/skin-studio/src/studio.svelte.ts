@@ -270,6 +270,7 @@ export class Studio {
     );
   }
   layerId = $state('');
+  focusAddedLayer = false;
   stack = $derived(
     this.draft?.client === 'lazer'
       ? layers(this.layoutReview?.files ?? this.draft.files, this.mode, this.scene)
@@ -758,13 +759,23 @@ export class Studio {
       scene === 'playfield' || (scene === 'hud' && entry?.modes.length)
         ? (['osu', 'taiko', 'fruits', 'mania'][this.mode] as LayoutScope)
         : undefined;
-    this.scene = scene;
-    this.edit(
-      addLayer(this.draft.files, this.mode, entry?.id ?? 'SkinnableSprite', entry?.type, image, {
+    const files = addLayer(
+      this.draft.files,
+      this.mode,
+      entry?.id ?? 'SkinnableSprite',
+      entry?.type,
+      image,
+      {
         scope,
         scene,
-      }),
+      },
     );
+    this.scene = scene;
+    if (scene === 'results') {
+      if (!this.links.slots.length) this.p.pause();
+      this.focusAddedLayer = true;
+    }
+    this.edit(files);
     this.layerId = this.stack.filter((l) => l.scope === (scope ?? 'global')).at(-1)?.id ?? '';
     this.page = 'workspace';
     this.view = 'edit';
