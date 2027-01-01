@@ -94,7 +94,7 @@
     const current = collection;
     untrack(() => {
       current.syncStars();
-      if (current.chosen) void current.manage('refresh');
+      if (current.chosen || current.provider === 'tosu') void current.manage('refresh');
     });
   });
   const storage = 'osu-toolbox.pp-counter.starters.v1';
@@ -111,7 +111,7 @@
     return [];
   }
   let page = $state<Page>('overlays');
-  let installed = $state<string[]>(load());
+  let installed = $state<string[]>(untrack(() => (host.native ? [] : load())));
   let output = $state.raw<Output | null>(null);
   let active = $derived(counters.find((c) => c.id === output?.id));
   let shot = $derived(active ? thumbnail(active) : undefined);
@@ -163,6 +163,7 @@
       const next = await host.status();
       if (serial !== request) return;
       report = next;
+      installed = next.installed;
       offline = '';
     } catch (reason) {
       if (serial === request) {
@@ -232,6 +233,14 @@
   function install(id: string, add: boolean) {
     const counter = counters.find((c) => c.id === id);
     if (!counter || output?.id === id || busy) return;
+    if (host.native) {
+      if (add)
+        void run(
+          { kind: 'publish', id },
+          counter.name + ' installed in tosu. Choose Show to open it in your browser.',
+        );
+      return;
+    }
     const next = installed.filter((value) => value !== id);
     if (add) next.push(id);
     try {
@@ -290,13 +299,26 @@
       const result = await host.action(action);
       if (result !== null) {
         if (action.kind === 'theme' || action.kind === 'preset') selection = String(result);
+        if (action.kind === 'publish') {
+          selected = action.id;
+          if (statusFilter === 'missing') statusFilter = '';
+        }
         notice = message;
       }
     } catch (reason) {
       error = explain(reason);
     } finally {
       busy = false;
-      void scan();
+      await scan();
+      if (
+        action.kind === 'publish' &&
+        installed.includes(action.id) &&
+        visible &&
+        page === 'overlays'
+      ) {
+        await tick();
+        document.getElementById('tosu-show')?.focus({ preventScroll: true });
+      }
     }
   }
   async function manage(action: Operation) {
@@ -571,7 +593,7 @@
           </Note>
         </Layout>
         {#if collection}
-          {#key collection.provider}<Community library={collection} />{/key}
+          {#key collection.provider}<Community library={collection} folderChanged={scan} />{/key}
         {:else}
           <Gallery
             {counters}
@@ -586,11 +608,8 @@
             native={host.native}
             {install}
             show={(id) => manage({ kind: 'show', id })}
-            publish={(id) =>
-              run(
-                { kind: 'publish', id },
-                'Copied to the selected folder. Refresh the tosu dashboard to find your overlay.',
-              )}
+            openTosu={(id) =>
+              run({ kind: 'show', id }, 'Opened in your browser. Start playing for live PP.')}
           />
         {/if}
       {:else if page === 'tosu'}
@@ -625,11 +644,7 @@
               <Button
                 variant="outline"
                 disabled={busy}
-                onclick={() =>
-                  run(
-                    { kind: 'locate', program: 'tosu' },
-                    'Selected tosu for this Toolbox session.',
-                  )}
+                onclick={() => run({ kind: 'locate', program: 'tosu' }, 'Saved the tosu location.')}
               >
                 <Icon name="FolderOpen" />Locate tosu
               </Button>
@@ -644,6 +659,31 @@
                   <Icon name="Play" />Start tosu
                 </Button>{/if}
               {#if ready}{@render refresh()}{/if}
+            </Layout>
+            <Note>
+              {report?.customStatic
+                ? 'Using your custom static folder.'
+                : 'Counters install in the static folder beside tosu.'}
+            </Note>
+            <Layout kind="row">
+              <Button
+                variant="link"
+                size="sm"
+                disabled={busy}
+                onclick={() => run({ kind: 'staticFolder' }, 'Saved the custom static folder.')}
+              >
+                {report?.customStatic ? 'Change static folder' : 'Static folder somewhere else?'}
+              </Button>
+              {#if report?.customStatic}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onclick={() => run({ kind: 'defaultStatic' }, 'Using static beside tosu.')}
+                >
+                  Use default folder
+                </Button>
+              {/if}
             </Layout>
           {:else}<Note>
               Use the desktop app to locate or start tosu. You can still preview and install Toolbox
@@ -689,11 +729,7 @@
               <Button
                 variant="outline"
                 disabled={busy}
-                onclick={() =>
-                  run(
-                    { kind: 'locate', program: 'jkps' },
-                    'Selected JKPS for this Toolbox session.',
-                  )}
+                onclick={() => run({ kind: 'locate', program: 'jkps' }, 'Saved the JKPS location.')}
               >
                 Locate JKPS
               </Button>

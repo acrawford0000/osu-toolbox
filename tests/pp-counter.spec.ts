@@ -97,6 +97,8 @@ async function mockDesktop(page: Page) {
       'stream-template': 'conflict',
     };
     let pending: (() => void) | undefined;
+    const starters: string[] = JSON.parse(sessionStorage.getItem('nativeInstalls') ?? '[]');
+    let customStatic = false;
     let retry = false;
     let owned = false;
     let theme = false;
@@ -169,6 +171,8 @@ async function mockDesktop(page: Page) {
           if (cmd === 'pp_ready') return !Reflect.get(window, 'ppConflict');
           if (cmd === 'pp_status')
             return {
+              installed: [...starters],
+              customStatic,
               tosu: { external: true, installed: true },
               jkps: { installed: true, owned },
               themes: theme ? [{ name: 'Local theme 1', color: '#203040', text: '#fffaaa' }] : [],
@@ -197,7 +201,13 @@ async function mockDesktop(page: Page) {
             }
             if (action?.kind === 'launch') owned = true;
             if (action?.kind === 'closeJkps') owned = false;
-            if (action?.kind === 'publish') return null;
+            if (action?.kind === 'publish') {
+              starters.push(action.id!);
+              sessionStorage.setItem('nativeInstalls', JSON.stringify(starters));
+            }
+            if (action?.kind === 'staticFolder') customStatic = true;
+            if (action?.kind === 'defaultStatic') customStatic = false;
+            if (action?.kind === 'show') calls.push('browser:' + action.id);
             return 0;
           }
           if (cmd === 'window_fullscreen') return false;
@@ -227,15 +237,16 @@ test('Existing companion, deferred update, pin, replacement and JKPS ownership',
   await button(page, 'Check releases').click();
   await expect(page.getByText(/Latest stable release/)).toBeVisible();
   await button(page, 'Install Orbit').click();
-  await button(page, 'Copy to tosu').click();
-  await expect(page.getByText(/Copied to the selected/)).toHaveCount(0);
+  await expect(button(page, 'Copy to tosu')).toHaveCount(0);
   await button(page, 'Show Orbit').click();
+  await expect(button(page, 'Desktop window')).toBeVisible();
+  await button(page, 'Desktop window').click();
   const pin = page.getByRole('checkbox', { name: 'Always on top' });
   await pin.click();
   await expect(pin).toBeChecked();
   await button(page, 'Preview Needle, not installed').click();
   await button(page, 'Install Needle').click();
-  await button(page, 'Show Needle').click();
+  await button(page, 'Desktop window').click();
   await button(page, 'Replace Orbit').click();
   await expect(page.locator('[data-dialog-close]')).toHaveCount(0);
   await expect(button(page, 'Preview Needle, visible')).toBeVisible();
@@ -252,6 +263,24 @@ test('Existing companion, deferred update, pin, replacement and JKPS ownership',
   const calls: string[] = await page.evaluate(() => Reflect.get(window, 'ppCalls'));
   expect(calls.filter((call) => call.endsWith(':launch'))).toHaveLength(1);
   expect(calls).toContain('pp_open:dashboard');
+});
+test('Prism installs in tosu and opens in the browser', async ({ page }) => {
+  await mockDesktop(page);
+  await page.routeWebSocket('ws://127.0.0.1:24050/websocket/v2', () => {});
+  await page.goto(route);
+  await button(page, 'tosu').click();
+  await button(page, 'Static folder somewhere else?').click();
+  await button(page, 'Use default folder').click();
+  await expect(button(page, 'Static folder somewhere else?')).toBeVisible();
+  await button(page, 'Overlays').click();
+  await button(page, 'Preview Lazer Prism, not installed').click();
+  await button(page, 'Install Lazer Prism').click();
+  await button(page, 'Show Lazer Prism').click();
+  await expect(page.getByText(/Opened in your browser/)).toBeVisible();
+  const calls: string[] = await page.evaluate(() => Reflect.get(window, 'ppCalls'));
+  expect(calls).toContain('pp_companion_action:publish');
+  expect(calls).toContain('browser:prism');
+  expect(calls).not.toContain('pp_window:show');
 });
 test('Output discards stale values and never mounts the launcher', async ({ page }) => {
   await mockDesktop(page);
@@ -333,7 +362,7 @@ test('Provider folders, cancellation, retry, archive, conflicts and bundled copi
   await source.selectOption('tosu');
   await page.getByRole('searchbox', { name: 'Search overlays' }).fill('Simplistic');
   await expect(page.getByText(/Preview unavailable/)).toBeVisible();
-  await button(page, 'Choose folder').click();
+  await button(page, 'Change folder').click();
   await filter.selectOption('available');
   await button(page, 'Download').click();
   await expect(source).toBeDisabled();
@@ -376,6 +405,7 @@ test('startup merges local counters and remote designs once, before opening the 
   await button(page, 'Preview Aurora, not installed').click();
   await button(page, 'Install Aurora').click();
   await button(page, 'Show Aurora').click();
+  await button(page, 'Desktop window').click();
   await expect(button(page, 'Reset position')).toBeVisible();
   await button(page, 'Close').click();
   await button(page, 'JKPS').click();
@@ -404,7 +434,8 @@ test('bundled theme palettes agree with their repository folders', async () => {
 test('Lazer Prism animates and freezes on reduced motion', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto(root + '#pp-output-prism');
-  const frame = () => page.locator('canvas').evaluate((el) => el.toDataURL());
+  const frame = () =>
+    page.locator('canvas').evaluate((el) => (el as HTMLCanvasElement).toDataURL());
   const before = await frame();
   await expect.poll(async () => (await frame()) !== before).toBe(true);
   await page.emulateMedia({ reducedMotion: 'reduce' });

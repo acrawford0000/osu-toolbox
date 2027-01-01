@@ -18,7 +18,8 @@
   } from '@osu-toolbox/ui';
   import type { Library } from './library.svelte';
 
-  let { library }: { library: Library } = $props();
+  let { library, folderChanged }: { library: Library; folderChanged: () => Promise<void> } =
+    $props();
   const compactView = new MediaQuery('(max-width: 60rem)');
   const size = 12;
   const labels = {
@@ -245,9 +246,20 @@
 
 {#if library.native}
   <Layout kind="between">
-    <Note>{library.chosen ? 'Using' : 'Download prompts you to choose'} {destination}.</Note>
+    <Note>
+      {tosu && !library.chosen
+        ? 'Locate tosu or choose its static folder.'
+        : (library.chosen ? 'Using ' : 'Download prompts you to choose ') + destination + '.'}
+    </Note>
     <Layout kind="row">
-      <Button variant="outline" disabled={library.busy} onclick={() => library.manage('choose')}>
+      <Button
+        variant="outline"
+        disabled={library.busy}
+        onclick={async () => {
+          await library.manage('choose');
+          if (tosu) await folderChanged();
+        }}
+      >
         <Icon name="FolderOpen" />
         {library.chosen ? 'Change folder' : 'Choose folder'}
       </Button>

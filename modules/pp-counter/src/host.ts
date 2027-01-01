@@ -1,6 +1,8 @@
 export type Report = { installed: boolean; owned: boolean; external: boolean; multiple: boolean };
 export type Theme = { name: string; color: string; text: string };
 export type Snapshot = {
+  installed: string[];
+  customStatic: boolean;
   tosu: Report;
   jkps: Report;
   windows: boolean;
@@ -15,7 +17,8 @@ export type Action =
   | { kind: 'launch'; program: Program; theme: number }
   | { kind: 'theme' | 'closeJkps' }
   | { kind: 'preset'; id: string }
-  | { kind: 'publish'; id: string };
+  | { kind: 'staticFolder' | 'defaultStatic' }
+  | { kind: 'publish' | 'show'; id: string };
 export type Output = { id: string; pinned: boolean };
 export type Operation =
   | { kind: 'show'; id: string }

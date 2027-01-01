@@ -32,7 +32,7 @@
     native,
     install,
     show,
-    publish,
+    openTosu,
     editCounter,
   }: {
     counters: readonly Counter[];
@@ -46,7 +46,7 @@
     native: boolean;
     install: (id: string, add: boolean) => void;
     show: (id: string) => void;
-    publish: (id: string) => void;
+    openTosu: (id: string) => void;
     editCounter?: (id: string, favorite: boolean) => void;
   } = $props();
 
@@ -150,42 +150,38 @@
           <Icon name="Download" /> Install {counter.name}
         </Button>
       {:else}
+        {#if native}
+          <Button id="tosu-show" disabled={busy} onclick={() => openTosu(counter.id)}>
+            <Icon name="ExternalLink" /> Show {counter.name}
+          </Button>
+        {/if}
         {#if !onScreen}
           {#if shown}
             <Dialog
               variant="default"
               icon="Monitor"
               disabled={busy}
-              trigger="Show {counter.name}"
+              trigger={native ? 'Desktop window' : 'Show ' + counter.name}
               title="Replace {shown.name} with {counter.name}?"
               description="{shown.name} will close and stay installed. {counter.name} will take its place on the desktop."
               confirm="Replace {shown.name}"
               onconfirm={() => show(counter.id)}
             />
           {:else}
-            <Button disabled={busy} onclick={() => show(counter.id)}>
-              <Icon name="Monitor" /> Show {counter.name}
+            <Button
+              variant={native ? 'outline' : 'default'}
+              disabled={busy}
+              onclick={() => show(counter.id)}
+            >
+              <Icon name="Monitor" />
+              {native ? 'Desktop window' : 'Show ' + counter.name}
             </Button>
           {/if}
         {/if}
-        {#if native || !onScreen}
-          <Layout kind="between">
-            {#if native}
-              <Button
-                variant="outline"
-                title="Create a new folder for {counter.name} in tosu"
-                disabled={busy}
-                onclick={() => publish(counter.id)}
-              >
-                <Icon name="Copy" /> Copy to tosu
-              </Button>
-            {/if}
-            {#if !onScreen}
-              <Button variant="ghost" disabled={busy} onclick={() => install(counter.id, false)}>
-                Remove
-              </Button>
-            {/if}
-          </Layout>
+        {#if !native && !onScreen}
+          <Button variant="ghost" disabled={busy} onclick={() => install(counter.id, false)}>
+            Remove
+          </Button>
         {/if}
       {/if}
       {#if editCounter}

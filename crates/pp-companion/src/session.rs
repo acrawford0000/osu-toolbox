@@ -1,3 +1,4 @@
+mod locations;
 use super::Result;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -34,6 +35,7 @@ impl Program {
 /// Native handles and grants expire with the Toolbox session.
 #[derive(Default)]
 pub struct Session {
+    settings: Option<(PathBuf, locations::Locations)>,
     tosu: Slot,
     jkps: Slot,
     themes: Vec<(PathBuf, Theme)>,
@@ -230,7 +232,10 @@ impl Slot {
         }
         let owned = self.child.is_some();
         Ok(Report {
-            installed: self.selected.as_ref().is_some_and(|p| p.is_file()),
+            installed: self
+                .selected
+                .as_ref()
+                .is_some_and(|p| executable(program, p).is_ok()),
             owned,
             external: external > 0,
             multiple: external + usize::from(owned) > 1,

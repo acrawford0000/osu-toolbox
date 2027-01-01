@@ -10,6 +10,26 @@ pub(crate) struct Catalog(
     tokio::sync::OnceCell<Snapshot>,
 );
 impl Catalog {
+    pub(super) fn installed(&self, root: &std::path::Path) -> Vec<String> {
+        let mut ids = Vec::new();
+        for id in [
+            "orbit", "needle", "ribbon", "delta", "split", "mono", "retro", "sakura", "prism",
+        ] {
+            if pp_companion::installed(root, id, None).is_some() {
+                ids.push(id.to_owned());
+            }
+        }
+        if let Ok(items) = self.0.lock() {
+            for row in items.iter().filter(|r| !r.theme()) {
+                if !ids.iter().any(|id| id == row.id())
+                    && pp_companion::installed(root, row.id(), Some(row)).is_some()
+                {
+                    ids.push(row.id().to_owned());
+                }
+            }
+        }
+        ids
+    }
     pub(crate) fn find(&self, id: &str) -> Option<Recipe> {
         self.0.lock().ok()?.iter().find(|r| r.id() == id).cloned()
     }

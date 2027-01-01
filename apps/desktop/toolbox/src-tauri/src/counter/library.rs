@@ -78,15 +78,51 @@ fn report(root: &Destination, provider: Provider) -> Reply<Option<Report>> {
 
 fn prepare(window: &Window, provider: Provider, action: Action, id: &str) -> Reply<Plan> {
     let library = window.state::<Library>();
-    let existing = library
-        .folders
-        .lock()
-        .map_err(|_| FAILED)?
-        .get(&provider)
-        .cloned();
     let entry = match action {
         Action::Download | Action::Reveal | Action::Archive => Some(lookup(provider, id)?),
         _ => None,
+    };
+    let existing = if provider == Provider::Tosu {
+        let state = window.state::<Mutex<pp_companion::Session>>();
+        let mut session = state.try_lock().map_err(|_| BUSY)?;
+        super::restore(window, &mut session)?;
+        if action == Action::Choose {
+            let Some(folder) = pick(window, provider.prompt())? else {
+                return Ok(Plan::Done(None));
+            };
+            session.set_static(Some(folder.path()?.to_owned()))?;
+            return report(&folder, provider).map(Plan::Done);
+        }
+        match super::destination(window, &session, false) {
+            Ok(root) => Some(Arc::new(root)),
+            Err(_) if action == Action::Refresh => None,
+            Err(message) if session.custom_static() || action != Action::Download => {
+                return Err(message);
+            }
+            Err(_) => {
+                let path = session.static_root()?;
+                if !matches!(path.try_exists(), Ok(false)) {
+                    return Err("Check the static folder on the tosu page.");
+                }
+                let parent = Destination::new(path.parent().ok_or(FAILED)?.to_owned())?;
+                score_bridge::managed::check_companion_folder(window, parent.path()?)?;
+                if !confirm(
+                    window,
+                    format!("Create tosu’s static folder?\n{}", path.display()),
+                ) {
+                    return Ok(Plan::Done(None));
+                }
+                parent.path()?;
+                Some(Arc::new(super::destination(window, &session, true)?))
+            }
+        }
+    } else {
+        library
+            .folders
+            .lock()
+            .map_err(|_| FAILED)?
+            .get(&provider)
+            .cloned()
     };
     let root = match existing {
         Some(root) if action != Action::Choose => root,

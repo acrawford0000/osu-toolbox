@@ -19,6 +19,27 @@ pub(super) struct Snapshot {
     themes: Vec<pp_companion::Theme>,
     active_theme: Option<usize>,
     windows: bool,
+    installed: Vec<String>,
+    custom_static: bool,
+}
+fn restore(window: &Window, session: &mut Session) -> Reply<()> {
+    session.restore(&window.path().app_local_data_dir().map_err(|_| FAILED)?);
+    Ok(())
+}
+fn destination(
+    window: &Window,
+    session: &Session,
+    create: bool,
+) -> Reply<pp_companion::community::Destination> {
+    let root = session.static_root()?;
+    if create && !session.custom_static() && matches!(root.try_exists(), Ok(false)) {
+        let parent = root.parent().ok_or(FAILED)?;
+        score_bridge::managed::check_companion_folder(window, parent)?;
+        std::fs::create_dir(&root)
+            .map_err(|_| "Cannot create static beside tosu. Check folder permissions.")?;
+    }
+    score_bridge::managed::check_companion_folder(window, &root)?;
+    pp_companion::community::Destination::new(root)
 }
 fn main_only(window: &Window) -> Reply<()> {
     if window.label() == "main" {
@@ -34,8 +55,14 @@ pub(super) async fn pp_status(window: Window) -> Reply<Snapshot> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = window.state::<Mutex<Session>>();
         let mut session = state.try_lock().map_err(|_| BUSY)?;
+        restore(&window, &mut session)?;
         let (tosu, jkps, active_theme) = session.status()?;
+        let installed = destination(&window, &session, false)
+            .and_then(|root| Ok(window.state::<catalog::Catalog>().installed(root.path()?)))
+            .unwrap_or_default();
         Ok(Snapshot {
+            installed,
+            custom_static: session.custom_static(),
             tosu,
             jkps,
             active_theme,
@@ -90,6 +117,9 @@ pub(super) enum Action {
     Preset { id: String },
     CloseJkps,
     Publish { id: String },
+    Show { id: String },
+    StaticFolder,
+    DefaultStatic,
 }
 fn confirm(window: &Window, message: String) -> bool {
     window
@@ -113,6 +143,25 @@ fn local(file: tauri_plugin_dialog::FilePath) -> Reply<PathBuf> {
 #[tauri::command]
 pub(super) async fn pp_companion_action(window: Window, action: Action) -> Reply<Option<usize>> {
     main_only(&window)?;
+    if let Action::Show { id } = action {
+        let overlay = tauri::async_runtime::spawn_blocking(move || {
+            let state = window.state::<Mutex<Session>>();
+            let mut session = state.try_lock().map_err(|_| BUSY)?;
+            restore(&window, &mut session)?;
+            let root = destination(&window, &session, false)?;
+            let recipe = window.state::<catalog::Catalog>().find(&id);
+            pp_companion::installed(root.path()?, &id, recipe.as_ref())
+                .ok_or("Counter missing or incomplete. Refresh and check your static folder.")
+        })
+        .await
+        .map_err(|_| FAILED)??;
+        let url = overlay.served_url().await?;
+        tauri::async_runtime::spawn_blocking(move || opener::open_browser(url))
+            .await
+            .map_err(|_| FAILED)?
+            .map_err(|_| "Could not open your browser.")?;
+        return Ok(Some(0));
+    }
     if matches!(
         action,
         Action::Launch {
@@ -132,6 +181,7 @@ pub(super) async fn pp_companion_action(window: Window, action: Action) -> Reply
 fn perform(window: Window, action: Action) -> Reply<Option<usize>> {
     let state = window.state::<Mutex<Session>>();
     let mut session = state.try_lock().map_err(|_| BUSY)?;
+    restore(&window, &mut session)?;
     let picker = || window.dialog().file().set_parent(&window);
     match action {
         Action::Locate { program } => {
@@ -142,7 +192,20 @@ fn perform(window: Window, action: Action) -> Reply<Option<usize>> {
             let Some(file) = picker().set_title(title).blocking_pick_file() else {
                 return Ok(None);
             };
-            session.locate(program, local(file)?)?;
+            session.remember(program, local(file)?)?;
+        }
+        Action::Show { .. } => return Err(FAILED),
+        Action::DefaultStatic => session.set_static(None)?,
+        Action::StaticFolder => {
+            let Some(folder) = picker()
+                .set_title("Choose tosu’s static folder")
+                .blocking_pick_folder()
+            else {
+                return Ok(None);
+            };
+            let path = local(folder)?;
+            score_bridge::managed::check_companion_folder(&window, &path)?;
+            session.set_static(Some(path))?;
         }
         Action::Preset { id } => {
             if session.themes().len() >= 16 {
@@ -216,13 +279,14 @@ fn perform(window: Window, action: Action) -> Reply<Option<usize>> {
             if pp_companion::catalog::size(&id, recipe.as_ref()).is_none() {
                 return Err("Unknown overlay.");
             }
-            let Some(folder) = picker()
-                .set_title("Choose tosu’s static folder")
-                .blocking_pick_folder()
-            else {
-                return Ok(None);
+            let root = session.static_root()?;
+            let anchor = if !session.custom_static() && matches!(root.try_exists(), Ok(false)) {
+                root.parent().ok_or(FAILED)?
+            } else {
+                root.as_path()
             };
-            let root = local(folder)?;
+            score_bridge::managed::check_companion_folder(&window, anchor)?;
+            let pin = pp_companion::community::Destination::new(anchor.to_owned())?;
             if !confirm(
                 &window,
                 format!(
@@ -232,8 +296,9 @@ fn perform(window: Window, action: Action) -> Reply<Option<usize>> {
             ) {
                 return Ok(None);
             }
-            score_bridge::managed::check_companion_folder(&window, &root)?;
-            pp_companion::publish_recipe(&root, &id, recipe.as_ref())?;
+            pin.path()?;
+            let grant = destination(&window, &session, true)?;
+            pp_companion::publish_recipe(grant.path()?, &id, recipe.as_ref())?;
         }
     }
     Ok(Some(0))
