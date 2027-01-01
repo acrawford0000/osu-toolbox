@@ -71,8 +71,9 @@
       <strong>Performance calculator</strong>
       {#if session.current.calculator === 'rosu'}
         <Note>
-          This shared library still uses rosu-pp. Switching to Lazer 2026 recalculates PP and stars
-          in the background for installed maps. You can’t switch back here.
+          This shared library still uses rosu-pp. Switching to Lazer 2026 keeps your scores. PP and
+          stars may be unavailable until the exact map is installed and recalculated. You can’t
+          switch back here.
         </Note>
         <Layout kind="row">
           <Button {disabled} onclick={() => session.useLazer()}>Use Lazer 2026</Button>
