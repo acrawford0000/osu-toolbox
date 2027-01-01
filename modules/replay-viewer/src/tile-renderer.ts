@@ -29,6 +29,7 @@ export type TileMessage =
         | 'time'
         | 'colors'
         | 'trails'
+        | 'analysisCursor'
         | 'flyingNotes'
         | 'cursorSize'
         | 'showHidden'
@@ -262,6 +263,7 @@ export class TileRenderer {
     const {
       time,
       colors,
+      analysisCursor,
       trails,
       flyingNotes,
       cursorSize,
@@ -282,6 +284,7 @@ export class TileRenderer {
         view: {
           time,
           colors,
+          analysisCursor,
           trails,
           flyingNotes,
           cursorSize,

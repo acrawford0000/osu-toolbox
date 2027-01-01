@@ -13,6 +13,7 @@ export type DrawSet = {
   offsets: number[];
   clock: Clock;
   cursorSize: number;
+  analysisCursor?: boolean;
   trails: boolean;
   colors: PaintView['colors'][];
   showHidden: boolean;
@@ -123,6 +124,7 @@ async function open({ width, height, tiles, layers }: Extract<BeamRequest, { typ
           time: times[i]!,
           colors: data.colors[i]!,
           cursorSize: data.cursorSize,
+          analysisCursor: data.analysisCursor,
           trails: data.trails,
           showFlashlight: data.showFlashlight,
           showHidden: data.showHidden,

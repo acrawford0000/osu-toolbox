@@ -1,3 +1,4 @@
+import { analysisCursors } from './analysis-cursor.ts';
 import { sharedField, sharedStandard } from './shared-renderer.ts';
 import { paintedRenderer, recordRenderer, sharedAvailable } from './gpu.ts';
 import { frameIndex, sample, type PaintView, type Replay, type Skin } from './model.ts';
@@ -660,7 +661,8 @@ function fieldFrame(
     if (field.flashlight && view.showFlashlight) flashlight(scene, shift);
     // The GPU already drew the trail. Composite the animated marker last so
     // it remains visible over judgement sprites, spinner art and Flashlight.
-    if (replay.mode === 0 && scene.frames[0]) {
+    if (replay.mode === 0 && scene.analysisCursor) analysisCursors(scene);
+    else if (replay.mode === 0 && scene.frames[0]) {
       const [, cx, cy, keys] = scene.frames[0];
       ctx.save();
       marker(scene, 0, cx, cy, (keys & 15 ? 10.25 : 8.8) * scene.cursorSize);
@@ -711,7 +713,9 @@ function fieldFrame(
         } else standard(scene);
     }
     if (field.flashlight && view.showFlashlight) flashlight(scene, shift);
-    if (replay.mode === 0 || replay.mode === 2) cursors(scene, sampleB);
+    if (replay.mode === 0 && (scene.analysisCursor || scene.analysisPlayers))
+      analysisCursors(scene);
+    else if (replay.mode === 0 || replay.mode === 2) cursors(scene, sampleB);
     ctx.translate(0, -shift);
   }
   // Tournament broadcasts supply the actual player score and PP in their own overlay.

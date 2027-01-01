@@ -88,6 +88,7 @@ type Action = {
   type:
     | 'gridSkin'
     | 'gridSize'
+    | 'gridAnalysis'
     | 'gridTile'
     | 'gridSearch'
     | 'inputs'
@@ -139,6 +140,7 @@ export const channelName = (id: string) => 'osu-toolbox.preview.' + id;
 export type Slot = {
   grid?: Grid;
   gridCache?: GridPrevious[];
+  analysisCache?: Map<string, Replay['frames']>;
   sentGrid?: Grid;
   sentSettings?: string;
   starting?: boolean;
@@ -714,6 +716,7 @@ export class Linked {
           slot.channel.postMessage({ type: 'choices', choices: this.choices });
           this.selection(slot);
           slot.gridCache = undefined;
+          slot.analysisCache = undefined;
           slot.sentRoster = undefined;
           slot.sentMap = undefined;
           slot.sentSkin = undefined;
@@ -744,6 +747,7 @@ export class Linked {
           }
           break;
         }
+        case 'gridAnalysis':
         case 'gridSize':
         case 'gridTile':
         case 'gridSkin':
@@ -751,6 +755,13 @@ export class Linked {
           if (!slot.grid || !this.session.enabled) break;
           const win = slot as GridSlot;
           const grids = this.session.grids;
+          if (data.type === 'gridAnalysis') {
+            if (win.grid.compare && win.grid.count === 2) {
+              win.grid = { ...win.grid, analysis: data.value === 1 };
+              this.sync(true, slot);
+            }
+            break;
+          }
           if (data.type === 'gridSize') {
             grids.resize(win, data.text ?? '');
             break;

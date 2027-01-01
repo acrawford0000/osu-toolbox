@@ -15,7 +15,9 @@
   let {
     p,
     workerStatus,
+    children,
   }: {
+    children?: import('svelte').Snippet;
     workerStatus?: () => string;
     p: Pick<
       Player,
@@ -103,5 +105,6 @@
   {#if p.replay?.mode === 0 || p.replay?.mode === 2}
     <MediaControl label="Cursor size" editable min={0.4} max={2} bind:value={p.cursorSize} />
     <Checkbox label="Cursor trails" bind:checked={p.trails} />
+    {@render children?.()}
   {/if}
 </Layout>

@@ -2,7 +2,7 @@ import type { Slot, Linked } from './linked.svelte';
 import type { Track } from './session.svelte';
 import { caption } from './session.svelte';
 
-export type Grid = { count: 2 | 4; ids: string[]; compare?: boolean };
+export type Grid = { count: 2 | 4; ids: string[]; compare?: boolean; analysis?: boolean };
 export type GridSlot = Slot & { grid: Grid };
 export const layoutOptions = [
   { label: 'Compare', value: 'compare' },
@@ -97,12 +97,17 @@ export class Grids {
     const from = id ? ids.indexOf(id) : -1;
     if (from >= 0) ids[from] = ids[i]!;
     ids[i] = id;
-    win.grid = { ...win.grid, ids };
+    win.grid = { ...win.grid, ids, analysis: false };
     this.changed();
   }
   resize(win: GridSlot, size: string) {
     if (size !== 'compare' && size !== '2' && size !== '4') return;
-    win.grid = { ...win.grid, count: size === '4' ? 4 : 2, compare: size === 'compare' };
+    win.grid = {
+      ...win.grid,
+      count: size === '4' ? 4 : 2,
+      compare: size === 'compare',
+      analysis: false,
+    };
     this.changed();
   }
   changed() {

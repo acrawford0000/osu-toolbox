@@ -166,13 +166,14 @@ export class BeamClient {
     if (this.stopped) return done();
     if (!this.pending.length) this.watch();
     this.pending.push(done);
-    const { cursorSize, trails, showHidden, showFlashlight } = fields[0]!.view;
+    const { cursorSize, trails, analysisCursor, showHidden, showFlashlight } = fields[0]!.view;
     void this.load
       .then(() => {
         if (!this.stopped)
           this.worker.postMessage({
             type: 'frame',
             continuous,
+            analysisCursor,
             clock,
             offsets: fields.map(({ view }) => view.time - clock.time),
             colors: fields.map(({ view }) => view.colors),

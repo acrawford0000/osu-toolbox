@@ -3,9 +3,15 @@ import { recording } from './replay-recording';
 
 const viewerUrl = 'http://127.0.0.1:4420/#replay-viewer';
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
-async function installReplays(page: Page, mania = false, drums = false, demo = false) {
+async function installReplays(
+  page: Page,
+  kind: 'mixed' | 'demo' | 'drums' | 'mania' | 'standard' = 'mixed',
+) {
   await page.addInitScript(
-    ({ beatmap, replay, mania, drums, demo }) => {
+    ({ beatmap, replay, kind }) => {
+      const mania = kind === 'mania',
+        drums = kind === 'drums',
+        demo = kind === 'demo';
       if (drums) beatmap.mode = replay.mode = 1;
       if (mania) {
         beatmap.mode = replay.mode = 3;
@@ -36,6 +42,27 @@ async function installReplays(page: Page, mania = false, drums = false, demo = f
         pp: 255,
         stars: 5.6,
       }));
+      if (kind === 'standard') {
+        replay.mods = 16;
+        replay.frames = replay.frames.map(([t, x, y, keys]) => [t, x, 384 - y, keys]);
+        for (const [i, row] of rows.entries()) {
+          row.mode = 0;
+          row.hash = replay.hash;
+          row.difficulty = beatmap.version;
+          row.mods = 16;
+          row.modsDisplay = 'HR';
+          if (i === 1) {
+            row.version = 30_000_019;
+            row.source = 'lazer';
+          }
+          row.frames = replay.frames.map(([time, x, y, keys]) => [
+            time,
+            x + i * 23,
+            y + i * 12,
+            i % 2 && keys ? 10 : keys,
+          ]);
+        }
+      }
       Object.assign(window, {
         isTauri: true,
         __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
@@ -118,16 +145,105 @@ async function installReplays(page: Page, mania = false, drums = false, demo = f
         },
       });
     },
-    { ...recording(), mania, drums, demo },
+    { ...recording(), kind },
   );
 }
+
+test('analysis cursor shows five same-map players, seeks backward and leaves grids alone', async ({
+  page,
+  context,
+}) => {
+  const errors: string[] = [];
+  context.on('weberror', (e) => errors.push(e.error().message));
+  await page.setViewportSize({ width: 1600, height: 980 });
+  await installReplays(page, 'standard');
+  await page.goto(viewerUrl);
+  await button(page, 'Open replay').click();
+  const seek = page.getByRole('slider', { name: 'Replay position' });
+  await seek.fill('84375');
+  const cursor = (win: Page) => win.getByRole('checkbox', { name: 'Analysis cursor' });
+  const solo = page.locator('canvas[aria-label="Replay playfield"]');
+  const pixels = () => solo.evaluate((c: HTMLCanvasElement) => c.toDataURL());
+  const original = await pixels();
+  await button(page, 'Viewer options').click();
+  await expect(cursor(page)).not.toBeChecked();
+  await cursor(page).press('Space');
+  await expect(cursor(page)).toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(button(page, 'Viewer options')).toBeFocused();
+  await expect.poll(async () => (await pixels()) !== original).toBe(true);
+  const folder = process.env.REPLAY_CAPTURE;
+  if (folder) await page.screenshot({ path: folder + '/analysis-solo.png' });
+  await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+  await page.getByRole('link', { name: 'Open Replay Viewer' }).click();
+  await expect(seek).toHaveValue('84375');
+  await button(page, 'Viewer options').click();
+  await expect(cursor(page)).toBeChecked();
+  await page.keyboard.press('Escape');
+  await button(page, 'Compare').click();
+  for (const [index, id] of [...'BCDE'].entries()) {
+    await button(page, 'Add replay').click();
+    const parent = index === 0 ? 'A' : index === 2 ? 'C' : 'window';
+    await page.getByLabel('Placement', { exact: true }).selectOption(parent);
+    const child = parent === 'window' ? context.waitForEvent('page') : null;
+    await page.locator('[data-watch="compare-' + (index + 1) + '"]').click();
+    if (child) await expect(button(await child, 'Skin for ' + id)).toBeVisible();
+    await expect(button(page, 'Hide players · ' + (index + 2) + '/10')).toBeVisible();
+  }
+  await page.getByLabel(/^A · Nori/).fill('#00ff00');
+  await page.getByLabel(/^B · Ren/).fill('#00ff00');
+  await button(page, 'Linked windows').click();
+  await page.getByLabel('New grid layout', { exact: true }).selectOption('compare');
+  const opened = context.waitForEvent('page');
+  await button(page, 'Open replay grid').click();
+  const grid = await opened;
+  await grid.setViewportSize({ width: 1200, height: 800 });
+  const fields = grid.getByRole('group', { name: 'Game views' }).locator('canvas');
+  await expect(fields).toHaveCount(1);
+  await expect(grid.getByText('Two cursors')).toBeVisible();
+  await button(grid, 'Viewer options').click();
+  await cursor(grid).check();
+  await button(grid, 'Done').click();
+  await expect(grid.getByText('Analysis · A + B + C + D + E')).toBeVisible();
+  const frame = () => fields.evaluate((c: HTMLCanvasElement) => c.toDataURL());
+  const initial = await frame();
+  if (folder) {
+    await grid.screenshot({ path: folder + '/analysis-five.png' });
+    await grid.setViewportSize({ width: 830, height: 580 });
+    await grid.emulateMedia({ colorScheme: 'dark' });
+    await grid.screenshot({ path: folder + '/analysis-narrow.png' });
+    await grid.setViewportSize({ width: 1200, height: 800 });
+    await grid.emulateMedia({ colorScheme: 'light' });
+  }
+  await button(page, 'Back to viewer').click();
+  await seek.fill('87000');
+  await expect.poll(async () => (await frame()) !== initial).toBe(true);
+  await seek.fill('84375');
+  await expect.poll(async () => (await frame()) === initial).toBe(true);
+  await page.getByLabel(/^E · Sora/).fill('#ff00ff');
+  await expect.poll(async () => (await frame()) !== initial).toBe(true);
+  await page.getByRole('button', { name: /^Remove E ·/ }).click();
+  await expect(grid.getByText('Analysis · A + B + C + D')).toBeVisible();
+  await grid.getByLabel('Grid layout', { exact: true }).selectOption('4');
+  await button(grid, 'Grid options').click();
+  await grid.getByLabel('Tile 3', { exact: true }).selectOption('C');
+  await grid.getByLabel('Tile 4', { exact: true }).selectOption('D');
+  await expect(fields).toHaveCount(4);
+  await button(grid, 'Grid options').click();
+  await button(grid, 'Viewer options').click();
+  await expect(cursor(grid)).toHaveCount(0);
+  await button(grid, 'Done').click();
+  await grid.getByLabel('Grid layout', { exact: true }).selectOption('compare');
+  await expect(grid.getByText('Two cursors')).toBeVisible();
+  expect(errors).toEqual([]);
+});
 
 test('toolbox · four-mode local demonstration verifies offsets and fills missing recordings', async ({
   page,
   context,
 }) => {
   await page.setViewportSize({ width: 1560, height: 980 });
-  await installReplays(page, false, false, true);
+  await installReplays(page, 'demo');
   await page.goto(viewerUrl);
   await button(page, 'Search replays').click();
   await button(page, 'Four-mode demo').click();
@@ -154,7 +270,7 @@ test('toolbox · ten attempts in stacked taiko with removal and skin access', as
 }) => {
   test.setTimeout(90000);
   await page.setViewportSize({ width: 1680, height: 1050 });
-  await installReplays(page, false, true);
+  await installReplays(page, 'drums');
   await page.goto(viewerUrl);
   await button(page, 'Open replay').click();
   await button(page, 'Compare').click();
@@ -581,7 +697,7 @@ test('toolbox keeps four mania grid speeds independent across two and four games
   page,
   context,
 }) => {
-  await installReplays(page, true);
+  await installReplays(page, 'mania');
   await context.addInitScript(() => {
     Object.defineProperty(window, 'Worker', {
       value: class {

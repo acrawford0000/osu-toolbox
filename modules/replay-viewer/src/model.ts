@@ -100,7 +100,17 @@ export type Skin = {
   warnings?: string[];
 };
 export type ComparisonView = 'overlay' | 'split';
+export type AnalysisCursor = {
+  id: string;
+  color: string;
+  offset: number;
+  flipX: boolean;
+  flipY: boolean;
+  frames: Frame[];
+};
 export type PaintView = {
+  analysisCursor?: boolean;
+  analysisPlayers?: AnalysisCursor[];
   secondSkin?: Skin;
   distinctCursors?: boolean;
   genericCatchers?: boolean;
@@ -138,7 +148,12 @@ export function frameIndex(frames: Frame[], time: number): number {
   }
   return lo - 1;
 }
-export function sample(replay: Replay, time: number): Frame | null {
+// K1 and M1 are one logical action, as are K2 and M2.
+export function standardActions(mask: number) {
+  return (mask & 5 ? 1 : 0) | (mask & 10 ? 2 : 0);
+}
+
+export function sample(replay: Pick<Replay, 'frames' | 'mode'>, time: number): Frame | null {
   const frames = replay.frames;
   const i = frameIndex(frames, time);
   if (i < 0 || time > frames[frames.length - 1]![0]) return null;

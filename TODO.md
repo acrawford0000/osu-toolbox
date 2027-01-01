@@ -121,7 +121,6 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### Playback and comparison
 
-- [ ] Add a lazer-style analysis cursor to single playback. In a pop-out comparison overlay of several standard replays on one map, tint each analysis cursor to the player's color. Test with five players. Exclude four-replay grids.
 - [ ] Make the main single-player timeline a difficulty graph over time. Preserve seeking and timing markers. The single-player expand arrow should enter true fullscreen and restore the previous window state on exit.
 - [ ] Add a remembered **Show timeline in fullscreen** option for solo playback. Use an original compact difficulty graph with elapsed and total time, play/pause, seek, volume and speed. Keep this overlay out of four-replay grids.
 

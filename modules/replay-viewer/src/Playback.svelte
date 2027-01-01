@@ -56,6 +56,8 @@
   let bookmark = $state('');
   let target = $state('');
   let replay = $derived(p.replay!);
+  const canAnalyze = $derived(replay.mode === 0 && !replay.auto && !p.visibleSecond);
+  const analysisCursor = $derived(canAnalyze && p.analysisCursor);
   let map = $derived(p.map!);
   const session = $derived(panels.links.session);
 
@@ -122,7 +124,8 @@
       time: p.time,
       colors: [p.colors[0], p.colors[1]],
       skin: p.skin,
-      trails: p.trails,
+      analysisCursor,
+      trails: p.trails && !analysisCursor,
       flyingNotes: p.flyingNotes,
       showHidden: p.showHidden,
       showFlashlight: p.showFlashlight,
@@ -525,7 +528,15 @@
               : 'Built-in hitsound · no matching skin sample')}
         </Note>
       </Layout>
-      <DisplayOptions {p} workerStatus={() => unlimited.status()} />
+      <DisplayOptions {p} workerStatus={() => unlimited.status()}>
+        {#if canAnalyze}
+          <Checkbox
+            label="Analysis cursor"
+            description="Show the recorded path, frame dots and clicks instead of the skin cursor. A cross marks the left action and a plus marks the right."
+            bind:checked={p.analysisCursor}
+          />
+        {/if}
+      </DisplayOptions>
     </Layout>
     <Checkbox
       label="Show input hold history in the main viewer"

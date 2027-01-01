@@ -1,6 +1,7 @@
 import {
   frameIndex,
   sample,
+  standardActions,
   type Beatmap,
   type Replay,
   type Frame,
@@ -233,7 +234,7 @@ function headInputs(r: Replay) {
     const mask = frame[3];
     // K1 and M1 both trigger the left action. Keep the original physical
     // key histories for inspection, even on a transfer with no new action.
-    const state = r.mode === 0 ? (mask & 5 ? 1 : 0) | (mask & 10 ? 2 : 0) : mask & 15;
+    const state = r.mode === 0 ? standardActions(mask) : mask & 15;
     const pressed = state & ~previous;
     // A double tap can contain two distinct actions in one standard frame.
     // Process each edge once so the second can reach the next object.

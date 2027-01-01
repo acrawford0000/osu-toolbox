@@ -202,6 +202,7 @@
     if (!c.rate) unlimited.stop();
     setReplayAcceleration(acceleration);
     const combined = comparison;
+    const analysisPlayers = combined === 'overlay' ? grid.cursors : undefined;
     const overrides = [...speeds];
     const cursorSize = grid.cursorSize,
       flyingNotes = grid.flyingNotes,
@@ -246,6 +247,7 @@
           secondSkin: other?.skin,
           secondOffset: other ? other.shift - t.shift : 0,
           comparisonView: combined,
+          analysisPlayers,
           labels: other ? [t.id, other.id] : undefined,
           colors: [t.color, other?.color ?? t.color],
           time: time + t.shift,
@@ -419,7 +421,9 @@
       <Layout kind="line">
         <Icon name="Monitor" /><strong>Replay grid</strong><Note>
           {comparison === 'overlay'
-            ? 'Two cursors'
+            ? grid.cursors
+              ? 'Analysis · ' + grid.cursors.map((t) => t.id).join(' + ')
+              : 'Two cursors'
             : comparison === 'split'
               ? 'Stacked lanes'
               : setup.compare
@@ -560,7 +564,17 @@
   description="Display and input preferences for this grid window."
 >
   <Layout kind="inset">
-    <DisplayOptions p={grid} workerStatus={() => unlimited.status()} />
+    <DisplayOptions p={grid} workerStatus={() => unlimited.status()}>
+      {#if comparison === 'overlay' && setup.analysisChoices}
+        <Checkbox
+          label="Analysis cursor"
+          description={'Show paths, frame dots and clicks for all recordings on this difficulty (' +
+            setup.analysisChoices.join(', ') +
+            '). A cross marks the left action and a plus marks the right.'}
+          bind:checked={() => !!grid.cursors, (active) => send('gridAnalysis', active ? 1 : 0)}
+        />
+      {/if}
+    </DisplayOptions>
     {#if taiko}
       <Layout kind="compact">
         <TaikoInputs
@@ -596,8 +610,11 @@
     <Layout kind="between">
       <Button
         variant="outline"
-        disabled={!Object.keys(grid.overrides).length && !Object.keys(byPlayer).length}
+        disabled={!grid.cursors &&
+          !Object.keys(grid.overrides).length &&
+          !Object.keys(byPlayer).length}
         onclick={() => {
+          if (grid.cursors) send('gridAnalysis', 0);
           grid.overrides = {};
           byPlayer = {};
         }}

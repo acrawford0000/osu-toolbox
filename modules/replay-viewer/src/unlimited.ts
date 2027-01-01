@@ -139,6 +139,7 @@ export class Unlimited {
           return (
             previous.maniaSpeed !== view.maniaSpeed ||
             previous.trails !== view.trails ||
+            previous.analysisCursor !== view.analysisCursor ||
             previous.flyingNotes !== view.flyingNotes ||
             previous.cursorSize !== view.cursorSize ||
             previous.showHidden !== view.showHidden ||

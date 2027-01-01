@@ -109,6 +109,7 @@ export class Player {
     if (!this.secondMap && this.replay) save('view.' + this.replay.mode, value);
   }
   tintPatterns = $state(stored<boolean>('tintPatterns', true) !== false);
+  analysisCursor = $state(false);
   distinctCursors = $state(stored<boolean>('distinctCursors', false) === true);
   genericCatchers = $state(stored<boolean>('genericCatchers', false) === true);
   highlightSkins = $state(false);

@@ -1,13 +1,14 @@
 import { applyReplicaFlag } from './flags';
 import { decodeVisual } from './preview-skin';
 import type { GridCell, GridClock, GridSetup, GridUpdate } from './grid-sync';
-import type { Skin } from './model';
+import type { AnalysisCursor, Skin } from './model';
 type Tile = Omit<GridCell, 'skin' | 'play'> & NonNullable<GridCell['play']> & { skin?: Skin };
 // One decoder per distinct visual in this window. Keep references stable across
 // clock corrections, reordering and gain changes. Never decode sounds here.
 export class GridReceiver {
   clock = $state.raw<GridClock>();
   setup = $state.raw<GridSetup>();
+  cursors = $state.raw<AnalysisCursor[]>();
   tiles = $state.raw<(Tile | null)[]>([]);
   // A grid follows the host until a local control overrides that setting.
   overrides = $state<
@@ -100,6 +101,14 @@ export class GridReceiver {
           });
       }
       return { ...rest, replay: game.replay, map: game.map, skin: ready };
+    });
+    const prior = this.cursors;
+    this.cursors = setup.analysis?.flatMap((cursor) => {
+      const frames =
+        cursor.frames ??
+        next.find((t) => t?.id === cursor.id)?.replay.frames ??
+        prior?.find((t) => t.id === cursor.id)?.frames;
+      return frames ? [{ ...cursor, frames }] : [];
     });
     this.materials = active;
     this.tiles = next;

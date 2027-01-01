@@ -1,5 +1,6 @@
 import type { InputOptions } from './input-display';
-import type { Beatmap, Replay, Skin } from './model';
+import type { AnalysisCursor, Beatmap, Replay, Skin } from './model';
+import { playfield } from './playfield';
 import { flagCode } from './flags';
 import { caption, type Track } from './session.svelte';
 import { visual, type Linked, type Visual } from './linked.svelte';
@@ -28,6 +29,8 @@ export type GridPrevious = {
 };
 export type GridSetup = {
   compare?: boolean;
+  analysisChoices?: string[];
+  analysis?: (Omit<AnalysisCursor, 'frames'> & { frames?: Replay['frames'] })[];
   cells: (GridCell | null)[];
   options: { value: string; label: string }[];
   inputs: InputOptions;
@@ -50,6 +53,45 @@ export type GridClock = {
   acceleration: ReplayAcceleration;
 };
 export type GridUpdate = { type: 'grid'; clock: GridClock; setup?: GridSetup };
+// A comparison owns two full views. Opting in adds only recorded cursor
+// inputs for other attempts at this exact difficulty, never maps or skins.
+function comparisonCursors(slot: GridSlot, tracks: Track[]) {
+  const previous = slot.analysisCache;
+  slot.analysisCache = undefined;
+  if (!slot.grid.compare || slot.grid.count !== 2) return;
+  const [a, b] = slot.grid.ids;
+  const base = tracks.find((t) => t.id === a);
+  if (!base || !/^[a-f0-9]{32}$/i.test(base.replay.hash)) return;
+  const matching = tracks.filter(
+    ({ replay: r }) =>
+      !r.auto &&
+      !r.live &&
+      r.mode === 0 &&
+      r.frames.length &&
+      r.hash.toLowerCase() === base.replay.hash.toLowerCase(),
+  );
+  if (!matching.includes(base) || !matching.some((t) => t.id === b)) return;
+  const analysisChoices = matching.map((t) => t.id);
+  if (!slot.grid.analysis) return { analysisChoices };
+  const origin = playfield(base.map, base.replay);
+  const cache = new Map<string, Replay['frames']>();
+  const analysis = matching.map((t) => {
+    const field = playfield(t.map, t.replay);
+    const extra = t.id !== a && t.id !== b;
+    if (extra) cache.set(t.id, t.replay.frames);
+    return {
+      id: t.id,
+      color: t.color,
+      offset: t.shift - base.shift,
+      flipX: field.flipX !== origin.flipX,
+      flipY: field.flipY !== origin.flipY,
+      frames: extra && previous?.get(t.id) !== t.replay.frames ? t.replay.frames : undefined,
+    };
+  });
+  slot.analysisCache = cache;
+  return { analysisChoices, analysis };
+}
+
 export function sendGrid(links: Linked, slot: GridSlot, now: number, force: boolean) {
   const { p, session } = links;
   const rate = p.playing ? p.speed : 0;
@@ -124,6 +166,7 @@ export function sendGrid(links: Linked, slot: GridSlot, now: number, force: bool
     };
     payload.setup = {
       compare: slot.grid.compare,
+      ...comparisonCursors(slot, tracks),
       cells: slot.grid.ids.slice(0, slot.grid.count).map((id) => cell(session.find(id))),
       options: tracks.map((t) => ({ label: caption(t), value: t.id })),
       inputs: { ...p.inputs },
