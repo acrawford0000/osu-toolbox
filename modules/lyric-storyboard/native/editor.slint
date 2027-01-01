@@ -16,6 +16,7 @@ export global Draft {
     in-out property <string> end-clock;
     in-out property <string> clock: current-clock + " / " + end-clock;
     callback parse-clock(string) -> int;
+    in-out property <bool> clock-focused;
     in-out property <int> duration;
     in-out property <int> time;
     in-out property <float> progress;
@@ -94,6 +95,7 @@ component PreviewClock inherits VerticalLayout {
                 horizontal-alignment: center;
                 text: root.live;
                 changed has-focus => {
+                    Draft.clock-focused = self.has-focus;
                     if self.has-focus {
                         self.text = root.live;
                         root.invalid = false;

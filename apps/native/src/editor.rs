@@ -584,21 +584,52 @@ mod tests {
     use std::{error::Error, fs};
 
     #[test]
-    fn subtitle_retry_preserves_edits_and_position() -> Result<(), Box<dyn Error>> {
-        use slint::platform::{
-            self,
-            software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
-        };
-        struct Headless;
-        impl platform::Platform for Headless {
-            fn create_window_adapter(
-                &self,
-            ) -> Result<Rc<dyn platform::WindowAdapter>, slint::PlatformError> {
-                Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+    fn clock_keyboard_rejects_malformed_input_and_seeks_on_enter() -> Result<(), Box<dyn Error>> {
+        use crate::smoke::key;
+        use slint::platform::{Key, update_timers_and_animations};
+        let ui = crate::smoke::headless()?;
+        ui.set_route("lyric-storyboard".into());
+        ui.show()?;
+        let _timer = connect(&ui);
+        let d = ui.global::<Draft>();
+        d.on_file(|_| panic!("Unexpected file action"));
+        d.on_srt(|_| panic!("Unexpected subtitle action"));
+        d.set_source("[00:01]First\n[01:05]Last".into());
+        d.invoke_edit();
+        d.invoke_seek(1400);
+        update_timers_and_animations();
+        ui.invoke_focus_page();
+        // Walk focus order without relying on the number of other controls.
+        for _ in 0..32 {
+            if d.get_clock_focused() {
+                break;
             }
+            key(&ui, Key::Tab.into());
+            update_timers_and_animations();
         }
-        platform::set_platform(Box::new(Headless))?;
-        let ui = Toolbox::new()?;
+        assert!(
+            d.get_clock_focused(),
+            "clock must be reachable from the text editor"
+        );
+        for (text, expected) in [("1:60", 1400), ("1:02.250", 62250)] {
+            for c in text.chars() {
+                key(&ui, c.to_string().into());
+            }
+            key(&ui, Key::Return.into());
+            update_timers_and_animations();
+            assert_eq!(d.get_time(), expected, "{text}");
+            assert_eq!(d.get_clock_focused(), expected == 1400, "{text}");
+        }
+        assert_eq!(d.get_current_clock(), "01:02.250");
+        assert!(!d.get_playing());
+        ui.hide()?;
+        Ok(())
+    }
+
+    #[test]
+    fn subtitle_retry_preserves_edits_and_position() -> Result<(), Box<dyn Error>> {
+        use slint::platform;
+        let ui = crate::smoke::headless()?;
         ui.set_route("lyric-storyboard".into());
         ui.show()?;
         let _timer = connect(&ui);

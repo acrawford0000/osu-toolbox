@@ -37,4 +37,4 @@ User approved the released Toolbox layout for Toolbox and standalone and waived 
 
 - Run hosts15, ff44def, Toolbox and standalone, WGPU and software. The callback checks passed with temporary data. Jumps reach 1400 and 3700 ms. ZIP cancellation keeps a playable draft. Invalid input stops playback.
 - Next release comparison against v0.10.1, a1b3b61. Cancel export and retry with the draft intact. Match storyboard.osb references to PNGs under sb/lyrics/ in the ZIP.
-- 21b32f2 adds an editable clock. Verify the last valid position survives malformed input.
+- 21b32f2 adds an editable clock. The compiled headless keyboard test reaches it by Tab, retains 1400 ms after invalid `1:60` and seeks to 62250 ms on Enter after correction. The clock parser tests also cover seconds and overflow.

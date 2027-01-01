@@ -6,6 +6,25 @@ use slint::{
 };
 use std::{path::Path, time::Duration};
 
+#[cfg(test)]
+pub(crate) fn headless() -> Result<Toolbox, Box<dyn std::error::Error>> {
+    use slint::platform::{
+        self,
+        software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
+    };
+    use std::rc::Rc;
+    struct Headless;
+    impl platform::Platform for Headless {
+        fn create_window_adapter(
+            &self,
+        ) -> Result<Rc<dyn platform::WindowAdapter>, slint::PlatformError> {
+            Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+        }
+    }
+    platform::set_platform(Box::new(Headless))?;
+    Ok(Toolbox::new()?)
+}
+
 pub(crate) fn key(ui: &impl ComponentHandle, text: slint::SharedString) {
     ui.window()
         .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
