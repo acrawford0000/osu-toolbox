@@ -117,6 +117,200 @@ test('toolbox spectator-only setup needs no credentials and rejects a different 
     (await calls(page)).filter((c) => /referee|stable_match|tournament_players/.test(c.command)),
   ).toHaveLength(0);
 });
+test('toolbox resolves confirmed lobby media privately and drops stale map results', async ({
+  page,
+}) => {
+  await start(page);
+  await page.evaluate(() => {
+    const bridge = Reflect.get(window, '__TAURI_INTERNALS__');
+    const previous = bridge.invoke;
+    const hash = 'f'.repeat(32);
+    let id = 341;
+    let release: (() => void) | undefined;
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    Reflect.set(window, 'releaseOldMap', release);
+    const revisions: number[] = [];
+    Reflect.set(window, 'lookups', revisions);
+    let plays = 0;
+    HTMLMediaElement.prototype.play = async () => {
+      Reflect.set(window, 'plays', ++plays);
+    };
+    bridge.invoke = async (
+      command: string,
+      args: {
+        action?: { type: string; beatmapId: number };
+        ids: number[];
+        hash: string;
+        kind: string;
+      },
+    ) => {
+      if (command === 'score_sources') return [{ id: 'l', kind: 'lazer', available: true }];
+      if (command === 'tournament_check') {
+        const beatmapId = args.ids[0]!;
+        revisions.push(beatmapId);
+        if (beatmapId === 341) await slow;
+        return [
+          {
+            beatmapId,
+            status: beatmapId === 700 ? 'missing' : 'ready',
+            revision: hash,
+            title: 'Track ' + beatmapId,
+            artist: 'Fixture',
+            difficulty: 'Easy',
+          },
+        ];
+      }
+      if (command === 'viewer_media') {
+        if (args.hash !== hash) throw Error('Unexpected chart revision');
+        if (args.kind === 'background') {
+          const canvas = document.createElement('canvas');
+          const art = canvas.getContext('2d')!;
+          art.fillStyle = 'midnightblue';
+          art.fillRect(0, 0, canvas.width, canvas.height);
+          art.fillStyle = 'gold';
+          art.beginPath();
+          art.arc(150, 75, 46, 0, 2 * Math.PI);
+          art.fill();
+          return Uint8Array.from(atob(canvas.toDataURL().split(',')[1]!), (c) => c.charCodeAt(0))
+            .buffer;
+        }
+        // A small silent mono WAV. Playback is intercepted above.
+        const buffer = new ArrayBuffer(8044);
+        const view = new DataView(buffer);
+        const ascii = (at: number, value: string) =>
+          [...value].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+        ascii(0, 'RIFF');
+        ascii(8, 'WAVEfmt ');
+        ascii(36, 'data');
+        for (const [at, n] of [
+          [4, 8036],
+          [16, 16],
+          [24, 8000],
+          [28, 8000],
+          [40, 8000],
+        ] as const)
+          view.setUint32(at, n, true);
+        for (const [at, n] of [
+          [20, 1],
+          [22, 1],
+          [32, 1],
+          [34, 8],
+        ] as const)
+          view.setUint16(at, n, true);
+        new Uint8Array(buffer, 44).fill(128);
+        return buffer;
+      }
+      const result = await previous(command, args);
+      if (command.startsWith('lazer_referee_')) {
+        if (args.action?.type === 'beatmap') id = args.action.beatmapId;
+        return { ...result, beatmapId: id };
+      }
+      return result;
+    };
+  });
+  await field(page, 'Game client').selectOption('lazer');
+  await field(page, 'Lobby ID or URL').fill('81421');
+  await button(page, 'Connect as referee').click();
+  await button(page, 'Join as referee').click();
+  await expect(page.getByText('Checking installed lobby media…')).toBeVisible();
+  await field(page, 'Referee controls').selectOption('beatmap');
+  await field(page, 'Beatmap ID').fill('342');
+  expect(await page.evaluate(() => Reflect.get(window, 'lookups'))).toEqual([341]);
+  await button(page, 'Set beatmap').click();
+  await expect(page.getByText('Artwork ready · Audio ready')).toBeVisible();
+  await page.evaluate(() => Reflect.get(window, 'releaseOldMap')());
+  await expect(page.getByText(/Lobby map · Fixture .*Track 342/)).toBeVisible();
+  await button(page, 'Use lineup').click();
+  await button(page, 'Open lobby').click();
+  await shot(page, 'lobby-media');
+  await button(page, 'Use in preview').click();
+  await expect(field(page, 'Song and difficulty')).toHaveValue('Fixture – Track 342 [Easy]');
+  await expect(button(page, 'Play preview')).toBeEnabled();
+  expect(await page.evaluate(() => Reflect.get(window, 'plays'))).toBeUndefined();
+  await button(page, 'Play preview').click();
+  await expect(button(page, 'Pause preview')).toBeVisible();
+  await field(page, 'Beatmap ID').fill('700');
+  await button(page, 'Set beatmap').click();
+  await expect(page.getByText(/Lobby map missing/)).toBeVisible();
+  await expect(button(page, 'Unload audio')).toHaveCount(0);
+  await expect(field(page, 'Song and difficulty')).toHaveValue('Fixture – Track 342 [Easy]');
+  await expect(button(page, 'Use in preview')).toHaveCount(0);
+  await button(page, 'Disconnect referee').click();
+  await button(page, 'Disconnect').click();
+  await expect(page.getByText(/Lobby map missing/)).toHaveCount(0);
+});
+
+test('toolbox drops superseded stable map snapshots when the score feed disconnects', async ({
+  page,
+}) => {
+  await start(page);
+  await page.routeWebSocket('ws://127.0.0.1:24050/websocket/v2', (ws) =>
+    ws.send(
+      JSON.stringify({
+        room: { roomID: 81421 },
+        beatmap: { checksum: 'b'.repeat(32) },
+        tourney: { clients: [] },
+      }),
+    ),
+  );
+  await page.evaluate(() => {
+    const bridge = Reflect.get(window, '__TAURI_INTERNALS__');
+    const previous = bridge.invoke;
+    bridge.invoke = async (command: string, args: unknown) => {
+      if (command === 'score_sources') return [{ id: 's', kind: 'stable', available: true }];
+      if (command === 'tournament_check')
+        return [
+          {
+            beatmapId: 341,
+            status: 'ready',
+            revision: 'a'.repeat(32),
+            title: 'Snapshot',
+            artist: 'Fixture',
+            difficulty: 'Hard',
+          },
+        ];
+      if (command === 'viewer_media') return new ArrayBuffer(0);
+      return previous(command, args);
+    };
+  });
+  await field(page, 'Left team').fill('Blue');
+  await field(page, 'Right team').fill('Red');
+  await button(page, 'Start match').click();
+  await button(page, 'Set up capture').click();
+  await field(page, 'Lobby ID or URL').fill('81421');
+  await field(page, 'Slots per side').selectOption('1');
+  const paste = () =>
+    field(page, 'Paste BanchoBot reply').evaluate((node) => {
+      const data = new DataTransfer();
+      data.setData(
+        'text/plain',
+        [
+          'BanchoBot: Room name: Winter, History: https://osu.ppy.sh/mp/81421',
+          'Players: 1',
+          'Slot 1 Ready https://osu.ppy.sh/u/110 North',
+          'BanchoBot: Beatmap: https://osu.ppy.sh/b/341 Synthetic [Hard]',
+        ].join('\n'),
+      );
+      node.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    });
+  await paste();
+  const old = page.getByText(/Lobby map · Fixture – Snapshot/);
+  await expect(old).toBeVisible();
+  await field(page, 'Controls').selectOption('Scores');
+  await button(page, 'Connect tosu').click();
+  await expect(page.getByText(/Lobby map missing/)).toBeVisible();
+  await expect(old).toHaveCount(0);
+  await button(page, 'Disconnect tosu').click();
+  await expect(page.getByText(/Lobby map missing/)).toHaveCount(0);
+  await expect(button(page, 'Use in preview')).toHaveCount(0);
+  await paste();
+  await expect(old).toBeVisible();
+});
+
 test('toolbox stable room safely separates past and current players', async ({ page }) => {
   await start(page);
   await field(page, 'Lobby ID or URL').fill('https://osu.ppy.sh/community/matches/81421');

@@ -20,8 +20,11 @@
   import { combined } from './spectate';
   import SceneTools from './SceneTools.svelte';
   import Artwork from './Artwork.svelte';
+  import type { LobbyMedia } from './lobby-media';
   import { score } from './match';
   import {
+    allowsLayer,
+    canPresent,
     blankStudio,
     groupNames,
     motions,
@@ -47,12 +50,14 @@
   import { saveProfile, loadProfile, type Profile } from './profiles';
   import { listen, type Telemetry } from './telemetry';
   import { draw, palette, playerKey, localBox, tileBoxes, type Slot } from './stage';
+  import { beginFade, paintFade, type Fade } from './scenery';
   import type { Board, Pair, Side } from './match';
   import type { connect } from './link';
 
   let {
     board,
     viewer,
+    lobbyMedia,
     link,
     connected,
     openOutput,
@@ -60,6 +65,7 @@
     remember,
     initialPool,
   }: {
+    lobbyMedia?: LobbyMedia;
     initialPool: Studio['pool'];
     board: Board;
     viewer: import('@osu-toolbox/module-replay-viewer/spectator').Viewer;
@@ -87,6 +93,8 @@
   let players = $state(untrack(() => slots(session?.roster ?? [[''], ['']])));
   let mode = $state('observer');
   let resolution = $state('1080');
+  let transitionMs = $state('0');
+  let previewFade = $state.raw<Fade>();
   let rate = $state(0);
   let size = $state(untrack(() => session?.count ?? '1'));
   let audio = $state('');
@@ -226,6 +234,25 @@
   let snap = $state(true);
   let profileBusy = $state(false);
   let frame = $state.raw<Telemetry | null>(null);
+  let artwork = $state<Artwork>();
+  export function roomRevision(id: number) {
+    if (!disconnect) return;
+    return frame?.identified && frame.room === 'Room ' + id ? (frame.revision ?? null) : null;
+  }
+  export async function stageSong(media: LobbyMedia) {
+    if (!expanded) await setup();
+    if (media !== lobbyMedia || profileBusy) return;
+    tab = 'Song & chat';
+    autoSong = false;
+    await tick();
+    if (media !== lobbyMedia || !artwork) return;
+    studio.song = media.title;
+    studio.stats = '';
+    studio.cover = media.cover;
+    artwork.stage(media);
+    controls?.focus();
+    controls?.scrollIntoView({ block: 'nearest' });
+  }
   let disconnect = $state.raw<(() => void) | undefined>();
   let feedStatus = $state('');
   let manual = $state<Pair<string>>(['', '']);
@@ -234,6 +261,8 @@
   let flip = $state(untrack(() => session?.flip ?? false));
   let air = $state.raw<{
     view: Studio;
+    confirmed?: Board;
+    fade?: Fade;
     id: string;
     name: string;
     roster?: Pair<Slot[]>;
@@ -286,9 +315,11 @@
   );
   let boxes = $derived(layouts[book.selected]!);
   let editing = $derived(tab === 'Layout');
-  const canTake = $derived(board.phase === 'Live' || studio.scene === 'Title');
+  const canTake = $derived(canPresent(studio.scene, board));
   let canShow = $derived(
-    studio.scene !== 'Gameplay' || (ready.length > 0 && !boxes.players?.hidden),
+    studio.scene === 'Post-game'
+      ? visible(boxes, 'result')
+      : studio.scene !== 'Gameplay' || (ready.length > 0 && !boxes.players?.hidden),
   );
   let mapCount = $derived(board.next + '-' + board.teams.reduce((sum, t) => sum + t.points, 0));
   let previous = '';
@@ -389,7 +420,10 @@
     studio: preview,
   });
   let tiles = $derived(
-    (!single || studio.scene === 'Lobby') && boxes.players && !boxes.players.hidden
+    allowsLayer(studio.scene, 'players') &&
+      (!single || studio.scene === 'Lobby') &&
+      boxes.players &&
+      !boxes.players.hidden
       ? tileBoxes(composition)
       : {},
   );
@@ -401,7 +435,7 @@
   });
   let layers = $derived([
     ...Object.keys(namesForBox)
-      .filter((key) => key !== 'players' || ['Gameplay', 'Lobby'].includes(studio.scene))
+      .filter((key) => allowsLayer(studio.scene, key))
       .map((value) => ({ value, label: namesForBox[value]! })),
     ...Object.keys(tiles).map((value) => ({ value, label: tileLabels.get(value) || 'Player' })),
   ]);
@@ -479,7 +513,10 @@
     if (b && !b.locked) setBox(id, shift(b, dx, dy, snap && !keyboard, sizing));
   }
   function changeScene(value: string) {
-    if (book.selected !== value) publishChat = false;
+    if (book.selected !== value) {
+      publishChat = false;
+      previewFade = beginFade(Number(transitionMs));
+    }
     book.selected = value;
     studio.scene = screen.kind;
     initialLayer();
@@ -529,8 +566,9 @@
     }
   }
   function stageScene() {
+    const postGame = studio.scene === 'Post-game';
     const roster =
-      studio.scene === 'Gameplay'
+      postGame || studio.scene === 'Gameplay'
         ? undefined
         : (players.map((team) => team.map(({ id, name }) => ({ id, name }))) as Pair<Slot[]>);
     obs?.clear();
@@ -539,10 +577,12 @@
       id: screen.id,
       name: screen.name,
       roster,
-      view: copyStudio(draft),
-      room: frame?.room,
-      autoSong,
-      publishChat: publishChat && visible(boxes, 'chat') && !hiddenLive.chat,
+      view: copyStudio(postGame ? preview : draft),
+      confirmed: postGame ? board : undefined,
+      fade: air?.id === screen.id ? undefined : beginFade(Number(transitionMs)),
+      room: postGame ? undefined : frame?.room,
+      autoSong: !postGame && autoSong,
+      publishChat: !postGame && publishChat && visible(boxes, 'chat') && !hiddenLive.chat,
       flip,
     };
   }
@@ -693,7 +733,12 @@
     (expanded ? takeButton : collapseButton)?.focus();
   }
   $effect(() => {
-    if ((!connected && !browserActive) || (board.phase !== 'Live' && air?.view.scene !== 'Title'))
+    // A corrected score can keep the same winner, map number and series
+    // points. Never silently substitute a new board in a confirmed result.
+    if (air?.confirmed && air.confirmed !== board) {
+      offAir();
+      message = 'Scoreboard changed. Review the result before showing it again.';
+    } else if ((!connected && !browserActive) || (air && !canPresent(air.view.scene, board)))
       offAir();
   });
   $effect(() => {
@@ -746,23 +791,28 @@
         draw(
           program!,
           {
-            board,
+            board: shot.confirmed ?? board,
             players: shot.roster ?? players,
             observer: single ? observer : undefined,
             studio,
           },
           colors,
         );
+        if (shot.fade) paintFade(program!, colors.base, shot.fade);
         if (browserActive) void obs?.picture(output);
-        if (connected) void link?.picture(output, view.scene === 'Title', studio.boxes.chat);
+        if (connected) void link?.picture(output, view.scene, studio.boxes.chat);
       }
-      if (expanded) draw(ctx!, composition, colors);
+      if (expanded) {
+        draw(ctx!, composition, colors);
+        if (previewFade && !paintFade(ctx!, colors.base, previewFade)) previewFade = undefined;
+      }
     }
     if (!expanded && !live && !(watching && assigned)) return;
     untrack(paint);
     const timer = setInterval(
       paint,
       live ||
+        (expanded && previewFade) ||
         assigned ||
         brand.motion !== 'Still' ||
         draft.gradients.some((g) => g.enabled && g.animate)
@@ -969,7 +1019,18 @@
                 move={moveLayer}
                 resize={(id, x, y, k) => moveLayer(id, x, y, k, true)}
               />
-              {#if preview.totals}
+              {#if studio.scene === 'Post-game'}
+                <Note live>
+                  {#if !canTake}
+                    Record a map result to prepare the post-game scene.
+                  {:else if !canShow}
+                    Enable Map result in Manage scenes before showing this scene.
+                  {:else}
+                    {board.detail} · {board.teams.map((t) => t.name + ' ' + t.total).join(' · ')} · Series
+                    {board.teams.map((t) => t.points).join(' – ')}
+                  {/if}
+                </Note>
+              {:else if preview.totals}
                 <Note>
                   {board.teams
                     .map((t) => t.name + ' ' + preview.totals![t.id].toLocaleString('en-US'))
@@ -1011,23 +1072,34 @@
                   </Button>
                 {/if}
               </Layout>
-              <Select
-                label="Output resolution"
-                options={[
-                  { value: '1080', label: '1080p · Full HD' },
-                  { value: '720', label: '720p · Lower load' },
-                ]}
-                disabled={browserActive}
-                bind:value={() => (browserActive ? '1080' : resolution), (v) => (resolution = v)}
-              />
+              <Layout kind="grid">
+                <Select
+                  label="Output resolution"
+                  options={[
+                    { value: '1080', label: '1080p · Full HD' },
+                    { value: '720', label: '720p · Lower load' },
+                  ]}
+                  disabled={browserActive}
+                  bind:value={() => (browserActive ? '1080' : resolution), (v) => (resolution = v)}
+                />
+                <Select
+                  label="Scene transition"
+                  options={[
+                    { value: '0', label: 'Cut' },
+                    { value: '250', label: 'Fade in · 250 ms' },
+                    { value: '500', label: 'Fade in · 500 ms' },
+                  ]}
+                  bind:value={transitionMs}
+                />
+              </Layout>
               {#if !supported && !watching}
                 <p role="alert">
                   Window capture is unavailable. Open the desktop app on a supported system.
                 </p>
-              {:else if board.phase !== 'Live'}
+              {:else if board.phase !== 'Live' && studio.scene !== 'Post-game'}
                 <Note>
-                  Use Starting Soon, Announcer or a custom title scene during breaks and after the
-                  final result.
+                  Use Post-game after recording a result, or show a title scene during breaks and
+                  after the final result.
                 </Note>
               {:else if ready.length && ready.length !== visibleSlots.length}
                 <Note>Missing players appear as waiting tiles in the broadcast.</Note>
@@ -1353,7 +1425,17 @@
                   {/if}
                 {/if}
                 {#key studio}
-                  <Artwork {tab} {studio} {board} {locked} {brand} {screen} {book} />
+                  <Artwork
+                    bind:this={artwork}
+                    {lobbyMedia}
+                    {tab}
+                    {studio}
+                    {board}
+                    {locked}
+                    {brand}
+                    {screen}
+                    {book}
+                  />
                   {#if tab === 'Scenes'}<SceneTools
                       {group}
                       {size}

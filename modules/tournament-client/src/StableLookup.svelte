@@ -8,8 +8,13 @@
 
   let {
     roomId,
+    onmap,
     onroster,
-  }: { roomId: number; onroster: (players: Roster, teams?: Pair<string>) => void } = $props();
+  }: {
+    roomId: number;
+    onmap: (revision?: string) => void;
+    onroster: (players: Roster, teams?: Pair<string>) => void;
+  } = $props();
   let busy = $state(false);
   let history = $state.raw<History>();
   let feed = $state.raw<Telemetry>();
@@ -39,6 +44,7 @@
     }
   }
   function preview() {
+    onmap();
     busy = true;
     feed = history = undefined;
     notice = 'Checking local tosu…';
@@ -59,6 +65,7 @@
         notice = 'tosu is showing another room.';
         return;
       }
+      onmap(frame.identified ? frame.revision : undefined);
       if (!frame.players.flat().some((p) => p.name)) {
         notice = 'No player names available yet.';
         return;

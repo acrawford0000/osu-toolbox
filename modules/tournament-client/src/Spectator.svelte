@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { Scoreboard, LabelValue, PreviewFrame } from '@osu-toolbox/ui';
-  import type { Box } from './studio';
+  import { canPresent, type Box } from './studio';
   import type { Frame } from './output';
   let { session }: { session: string } = $props();
   let frame = $state.raw<Frame>();
@@ -39,7 +39,7 @@
             !surface ||
             !frame?.board ||
             frame.board.phase !== data.phase ||
-            (frame.board.phase !== 'Live' && data.titleScreen !== true)
+            !canPresent(data.scene, frame.board)
           )
             return;
           if (surface.width !== image.width || surface.height !== image.height) {

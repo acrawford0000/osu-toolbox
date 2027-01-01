@@ -73,7 +73,7 @@ export function roomCommand(action: string, target: string, option = '') {
   }
 }
 
-type Preview = { roster: Pair<string[]>; warning: string } | { error: string };
+type Preview = { roster: Pair<string[]>; warning: string; beatmapId?: number } | { error: string };
 
 export function parseSettings(text: string, room: string, size: number): Preview {
   if (text.length > 16384 || !joinCommand(room) || !Number.isInteger(size) || size < 1 || size > 8)
@@ -84,6 +84,8 @@ export function parseSettings(text: string, room: string, size: number): Preview
   const names = new Set<string>();
   let count: number | undefined;
   let verified = false;
+  let beatmapId: number | undefined;
+  let mapLines = 0;
   let mismatch = false;
   for (const raw of text.split(/\r?\n/)) {
     if (raw.length > 1024) return { error: 'Paste one settings reply with one slot per line.' };
@@ -97,6 +99,12 @@ export function parseSettings(text: string, room: string, size: number): Preview
       if (verified || link?.[1] !== room)
         return { error: 'Check the History link and paste one reply from the selected room.' };
       verified = true;
+    }
+    if (/^Beatmap:/i.test(line)) {
+      ++mapLines;
+      const value =
+        /^Beatmap:\s+https:\/\/osu\.ppy\.sh\/(?:b|beatmaps)\/([1-9]\d{0,9})(?:\s|$)/i.exec(line);
+      if (value && Number(value[1]) <= 0xffffffff) beatmapId = Number(value[1]);
     }
     if (/^Players:/i.test(line)) {
       const amount = /^Players:\s*(\d{1,2})$/i.exec(line);
@@ -142,5 +150,7 @@ export function parseSettings(text: string, room: string, size: number): Preview
   ]
     .filter(Boolean)
     .join(' ');
-  return { roster, warning };
+  return verified && mapLines === 1 && beatmapId
+    ? { roster, warning, beatmapId }
+    : { roster, warning };
 }

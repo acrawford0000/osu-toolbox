@@ -225,8 +225,14 @@ export function draw(
       }
     });
     const logo = studio.logo;
-    const title = studio.title || board.next;
-    const detail = [studio.round, studio.title && board.next].filter(Boolean).join('   ·   ');
+    const summary =
+      studio.scene === 'Post-game'
+        ? board.phase === 'Live'
+          ? 'Post-game'
+          : board.phase
+        : board.next;
+    const title = studio.title || summary;
+    const detail = [studio.round, studio.title && summary].filter(Boolean).join('   ·   ');
     const max = 0.24 * w;
     ctx.font = '700 ' + 24 * size + 'px "Segoe UI", sans-serif';
     const titleWidth = ctx.measureText(title).width;
@@ -237,6 +243,62 @@ export function draw(
       image(logo, w / 2 - brandWidth / 2 - offset, middle - 26 * size, 52 * size, 52 * size);
     text(title, w / 2 + offset, middle - (detail ? 12 * size : 0), 24 * size, max, 'center', 700);
     text(detail, w / 2 + offset, middle + 15 * size, 18 * size, max, 'center', 500);
+  }
+
+  function result(w: number, h: number) {
+    const last = board.lastResult;
+    const scale = Math.min(w / 1000, h / 500);
+    const cx = w / 2;
+    const cy = h / 2;
+    // Keep the result legible even over bright, undimmed branding.
+    rect(base, 0, 0, w, h, 0.62);
+    if (!last) {
+      text('Waiting for a recorded result', cx, cy, 38 * scale, w * 0.95);
+      return;
+    }
+    const winner = board.teams.find((team) => team.id === last.winner);
+    const phase =
+      board.phase === 'Live' || board.phase === 'Intermission' ? 'Map result' : 'Final result';
+    const heading = last.title || 'Map ' + last.map;
+    text(
+      phase.toUpperCase() + (last.title ? '   /   MAP ' + last.map : ''),
+      cx,
+      cy - 205 * scale,
+      19 * scale,
+      w * 0.9,
+    );
+    text(heading, cx, cy - 151 * scale, 45 * scale, w * 0.94, 'center', 750);
+    board.teams.forEach(({ id, name, total }, side) => {
+      const accent = teamColor(id);
+      const x = cx + (side ? 250 : -250) * scale;
+      const left = x - 237 * scale;
+      rect(field, left, cy - 83 * scale, 474 * scale, 183 * scale, 0.88);
+      rect(accent, left, cy - 83 * scale, 474 * scale, 6 * scale);
+      text(name, x, cy - 35 * scale, 28 * scale, 430 * scale);
+      ctx.save();
+      ctx.fillStyle = ink;
+      ctx.font = '750 ' + 65 * scale + 'px "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      // Scores must never be ellipsized, including twelve-digit totals.
+      ctx.fillText(total, x, cy + 36 * scale, 426 * scale);
+      ctx.restore();
+    });
+    text(
+      winner ? winner.name + ' won the map' : 'Tie · replay this map',
+      cx,
+      cy + 155 * scale,
+      32 * scale,
+      w * 0.96,
+      'center',
+      700,
+    );
+    text(
+      'Series   ' + left.points + '  –  ' + right.points + '     ·     Best of ' + board.best,
+      cx,
+      cy + 208 * scale,
+      24 * scale,
+      w * 0.96,
+    );
   }
 
   function tile(
@@ -543,6 +605,11 @@ export function draw(
   for (const g of studio.gradients) gradientLayer(ctx, g);
   scenery(ctx, studio.motion, teamColor(left.id), teamColor(right.id), ink);
   layer(boxes.header, header);
+  if (studio.scene === 'Post-game') {
+    layer(boxes.result, result);
+    ctx.restore();
+    return;
+  }
   layer(boxes.pool, pool);
   layer(boxes.rosters, rosters);
   if (studio.scene === 'Gameplay' || studio.scene === 'Lobby') {

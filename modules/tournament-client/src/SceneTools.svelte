@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Button, Checkbox, Dialog, Field, Layout, Note, LabelValue } from '@osu-toolbox/ui';
-  import { visible, names, type Book, type Screen, type Box } from './studio';
+  import { allowsLayer, visible, names, type Book, type Screen, type Box } from './studio';
   let {
     screen,
     group,
@@ -65,7 +65,7 @@
   New scenes start with a title. Duplicate keeps this layout across team sizes. Live chat always
   starts off.
 </Note>
-{#if visible(boxes, 'headline')}
+{#if allowsLayer(screen.kind, 'headline') && visible(boxes, 'headline')}
   <Field
     label="Headline"
     bind:value={() => screen.headline, (v) => (screen.headline = v.slice(0, 180))}
@@ -81,17 +81,21 @@
   Preview layers · {group} · {size === 'custom' ? 'Custom' : size + 'v' + size}
 </LabelValue>
 <Layout kind="duo">
-  {#each ['chat', 'headline', 'header', 'song', 'lead', 'rosters', 'pool', 'players'].filter((k) => k !== 'players' || ['Gameplay', 'Lobby'].includes(screen.kind)) as key (key)}
+  {#each ['chat', 'headline', 'header', 'result', 'song', 'lead', 'rosters', 'pool', 'players'].filter( (k) => allowsLayer(screen.kind, k) ) as key (key)}
     <Checkbox
       label={names[key]!}
       bind:checked={() => visible(boxes, key), (v) => showLayer(key, v)}
     />
   {/each}
 </Layout>
-<Note>
-  Move or resize these layers in Edit layout. Use Song &amp; chat for manual messages and Scores for
-  live chat.
-</Note>
+{#if screen.kind === 'Post-game'}
+  <Note>Only the confirmed map result and team banner are available here.</Note>
+{:else}
+  <Note>
+    Move or resize these layers in Edit layout. Use Song &amp; chat for manual messages and Scores
+    for live chat.
+  </Note>
+{/if}
 {#if custom}
   <Dialog
     trigger="Delete scene"

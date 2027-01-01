@@ -66,6 +66,14 @@ test('settings preview preserves holes and slot order, discarding room and chat 
     ],
     warning: '',
   });
+  const mapLine = 'BanchoBot: Beatmap: https://osu.ppy.sh/b/341 Synthetic [Hard]';
+  expect(parseSettings(reply + '\n' + mapLine, room, 3)).toMatchObject({ beatmapId: 341 });
+  for (const mixed of [
+    reply.slice(reply.indexOf('Players:')) + '\n' + mapLine,
+    reply + '\n' + mapLine + '\n' + mapLine.replace('341', '123'),
+    reply + '\n' + mapLine.replace('osu.ppy.sh', 'example.org'),
+  ])
+    expect(parseSettings(mixed, room, 3)).not.toHaveProperty('beatmapId');
   const reversed = parseSettings(reply.replace('Team Red', 'Team Blue'), room, 3);
   expect(reversed).toMatchObject({ warning: expect.stringContaining('colours') });
   const partial = parseSettings(reply.slice(reply.indexOf('Players:')), room, 3);

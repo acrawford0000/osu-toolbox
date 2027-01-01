@@ -89,6 +89,7 @@ export function snapshot(m: Match) {
       points: points[id],
       total: last ? Number(last.scores[id]).toLocaleString('en-US') : '',
     })),
+    lastResult: last ? { map: last.map, title: last.title, winner: last.side } : null,
     layout: m.layout,
     best: m.best,
     target,

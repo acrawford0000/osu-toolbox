@@ -1,6 +1,29 @@
 import { directions, type Gradient } from './studio';
 // Design-space geometry is shared by preview and output, independent of resolution.
 let reduced: MediaQueryList | undefined;
+function reduceMotion() {
+  reduced ??= window.matchMedia('(prefers-reduced-motion: reduce)');
+  return reduced.matches;
+}
+
+export type Fade = { end: number; duration: number };
+export function beginFade(duration: number): Fade | undefined {
+  if (!duration || reduceMotion()) return;
+  return { end: performance.now() + duration, duration };
+}
+
+// Fade in only the newly composed frame. A hidden feed or revoked chat must
+// disappear immediately, so never retain a previous scene for blending.
+export function paintFade(ctx: CanvasRenderingContext2D, color: string, fade: Fade) {
+  const remaining = fade.end - performance.now();
+  if (remaining <= 0 || reduceMotion()) return false;
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, remaining / fade.duration);
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  ctx.restore();
+  return true;
+}
 
 // Rasterise the diagonal edges once. A one-period overscan lets the film
 // translate seamlessly without re-antialiasing long oblique strokes each frame.
@@ -82,8 +105,7 @@ export function scenery(
   ink: string,
 ) {
   if (!motion || motion === 'Still') return;
-  reduced ??= window.matchMedia('(prefers-reduced-motion: reduce)');
-  const time = reduced.matches ? 0 : performance.now() / 1000;
+  const time = reduceMotion() ? 0 : performance.now() / 1000;
   if (motion === 'Lines') {
     if (!lines || lines.left !== left || lines.right !== right || lines.ink !== ink) {
       lines = stripes(left, right, ink);
@@ -136,12 +158,11 @@ export function scenery(
 }
 export function gradientLayer(ctx: CanvasRenderingContext2D, g: Gradient) {
   if (!g.enabled || g.opacity === 0) return;
-  reduced ??= window.matchMedia('(prefers-reduced-motion: reduce)');
   const angle = (directions.indexOf(g.direction) * Math.PI) / 4;
   const x = Math.cos(angle),
     y = Math.sin(angle);
   const radius = Math.abs(x) * 640 + Math.abs(y) * 360;
-  const offset = g.animate && !reduced.matches ? Math.sin(performance.now() / 3200) * 0.35 : 0;
+  const offset = g.animate && !reduceMotion() ? Math.sin(performance.now() / 3200) * 0.35 : 0;
   const start = radius * (offset - 1),
     end = radius * (offset + 1);
   const fill = ctx.createLinearGradient(
