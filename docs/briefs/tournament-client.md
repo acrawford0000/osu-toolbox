@@ -34,6 +34,8 @@ The built-in Post-game scene uses the most recent confirmed round and series sco
 
 The session-only transition selector defaults to Cut. Rehearse the same neutral fade in private preview and apply it only on an explicit scene change. Keep emergency hides and returns to the scoreboard immediate. Respect reduced motion. Never cache prior frames to crossfade them.
 
+The portable stream layout is a single-scene template for one group and roster size. Keep validation separate from permissive device migrations. A small versioned JSON allowlist excludes names, messages, source IDs, media, results and pool contents. Add to preview creates a new scene with separate branding, hidden chat and muted capture audio. Existing device saves stay untouched. Fonts use fixed local stacks with a heavier text option. Rehearse native file handling and hidden-slot audio before release.
+
 ## Stream editor decision
 
 The user explicitly delegated approval. After workflow, reuse and independent visual review I selected A, canvas first, from the three 1440 × 900 local tournament-live/A.png, B.png and C.png previews. B dedicates more space to the layer list. C puts the controls below. Preserve the paired desk, Gameplay panel and separate scoreboard. Use PreviewFrame's private grid, move, resize and arrow keys with a layer selector in the inspector. Keep How to use in the sidebar. Stage lobby, gameplay and mappool changes before showing them. Keep tosu opt-in, series scoring manual and chat private by default. Verify the center-origin lead, missing feeds and swaps before release.

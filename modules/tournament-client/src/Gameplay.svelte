@@ -19,6 +19,8 @@
   import Direct from './Direct.svelte';
   import { combined } from './spectate';
   import SceneTools from './SceneTools.svelte';
+  import LayoutFiles from './LayoutFiles.svelte';
+  import type { LayoutFile } from './layout-file';
   import Artwork from './Artwork.svelte';
   import type { LobbyMedia } from './lobby-media';
   import { score } from './match';
@@ -190,6 +192,29 @@
     changeScene(id);
     message = name + ' added to preview.';
   }
+  function addLayout(file: LayoutFile) {
+    if (blockImport || file.counts?.some((n, i) => n !== players[i]!.length)) return;
+    const id = 'custom-' + crypto.randomUUID();
+    const label = 'Imported ' + file.kind;
+    let name = label,
+      index = 1;
+    while (book.screens.some((s) => s.name.toLowerCase() === name.toLowerCase()))
+      name = label + ' ' + ++index;
+    const boxes = cloneBoxes(file.boxes);
+    if (boxes.chat) boxes.chat.hidden = true;
+    const branding = {
+      ...cloneBranding(blankStudio()),
+      ...file.style,
+      showNames: studio.showNames,
+      showPP: studio.showPP,
+    };
+    layouts[id] = boxes;
+    book.screens.push({ id, name, kind: file.kind, headline: '', subtitle: '', branding });
+    publishChat = false;
+    audio = '';
+    changeScene(id);
+    message = name + ' added to private preview. Save layout to keep it on this device.';
+  }
   function deleteScene() {
     const id = book.selected;
     if (!id.startsWith('custom-') || air?.id === id) return;
@@ -254,6 +279,9 @@
     controls?.scrollIntoView({ block: 'nearest' });
   }
   let disconnect = $state.raw<(() => void) | undefined>();
+  const blockImport = $derived(
+    !!(assigned || busy || live || disconnect || profileBusy || watching),
+  );
   let feedStatus = $state('');
   let manual = $state<Pair<string>>(['', '']);
   let publishChat = $state(false);
@@ -741,11 +769,18 @@
     } else if ((!connected && !browserActive) || (air && !canPresent(air.view.scene, board)))
       offAir();
   });
+  function audible(view: Studio) {
+    if (!visible(view.boxes, 'players') || hiddenLive.players) return false;
+    if (single) return audio === observer.id;
+    return players.some((team, id) =>
+      team.some((entry, i) => entry.id === audio && !view.boxes[playerKey(id as Side, i)]?.hidden),
+    );
+  }
   $effect(() => {
     const source =
       live &&
-      !hiddenLive.players &&
       air?.view.scene === 'Gameplay' &&
+      audible(air.view) &&
       ready.find((entry) => entry.id === audio);
     const track = source && sound(source.feed);
     if (!track) return;
@@ -1005,6 +1040,14 @@
               >
                 Load layout
               </Button>
+              <LayoutFiles
+                view={draft}
+                {scope}
+                {group}
+                counts={[players[0].length, players[1].length]}
+                blocked={blockImport}
+                add={addLayout}
+              />
             </Layout>
           </Layout>
           <Layout kind="inspector">

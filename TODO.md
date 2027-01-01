@@ -137,7 +137,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 - [ ] Rehearse [Post-game and scene transitions](docs/tournament-client.md#prepare-a-broadcast) on the linked window and OBS browser source, including corrected scores, undo, swaps and reduced motion.
 - [ ] Explore an original post-game stats screen with the map result, player performance and updated series score.
-- [ ] Add font controls and import/export for custom stream layout files.
+- [ ] Verify [stream layout files](docs/tournament-client.md#prepare-a-broadcast) on shipping desktop hosts, including native downloads, local font fallback and hidden-slot audio isolation.
 
 ## Planned apps
 

@@ -280,7 +280,7 @@ function validId(id: string) {
     (makeBook().screens.some((s) => s.id === id) || /^custom-[a-f0-9-]{36}$/.test(id))
   );
 }
-function gradient(g: Gradient): Gradient {
+export function gradient(g: Gradient): Gradient {
   const { from, to, direction, enabled, animate, opacity } = g;
   if (
     ![from, to].every((c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)) ||
