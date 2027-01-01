@@ -4,6 +4,7 @@ use std::time::Duration;
 use tauri::{
     Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent,
     ipc::Invoke,
+    menu::{CheckMenuItem, Menu, MenuItem},
     webview::{NewWindowResponse, PermissionResponse},
 };
 use tokio::sync::Mutex;
@@ -60,6 +61,57 @@ fn step(child: &WebviewWindow, x: i32, y: i32) -> Reply<()> {
     child.set_position(pos).map_err(|_| ERROR)
 }
 
+fn menu(child: &WebviewWindow) -> tauri::Result<()> {
+    let check = CheckMenuItem::with_id(
+        child,
+        format!("{}:top", child.label()),
+        "Always on top",
+        true,
+        child.is_always_on_top()?,
+        None::<&str>,
+    )?;
+    let reset = MenuItem::with_id(
+        child,
+        format!("{}:reset", child.label()),
+        "Reset position",
+        true,
+        None::<&str>,
+    )?;
+    let close = MenuItem::with_id(
+        child,
+        format!("{}:close", child.label()),
+        "Close overlay",
+        true,
+        None::<&str>,
+    )?;
+    let popup = Menu::with_items(child, &[&check, &reset, &close])?;
+    child.popup_menu(&popup)
+}
+// The external page gets no IPC permissions. Both gesture URLs are intercepted
+// before any request. Only a native menu selection changes window state.
+const GESTURES: &str = r"
+  (() => {
+    if (window !== window.top || location.href !== __COUNTER_URL__) return;
+    const signal = action => location.replace('?pp-' + action);
+    addEventListener('contextmenu', event => {
+      event.preventDefault();
+      if (event.isTrusted) signal('menu');
+    }, true);
+    addEventListener('keydown', event => {
+      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+        event.preventDefault();
+        if (event.isTrusted && !event.repeat) signal('menu');
+      }
+    }, true);
+    addEventListener('mousedown', event => {
+      if (event.isTrusted && event.button === 0) {
+        event.preventDefault();
+        signal('drag');
+      }
+    }, true);
+  })();
+";
+
 fn create(
     owner: &Window,
     id: &str,
@@ -71,16 +123,21 @@ fn create(
     let label = format!("{PREFIX}{id}");
     let expected = tauri::Url::parse(address).map_err(|_| ERROR)?;
     let route = WebviewUrl::External(expected.clone());
+    let menu_url = expected.join("?pp-menu").map_err(|_| ERROR)?;
+    let drag_url = expected.join("?pp-drag").map_err(|_| ERROR)?;
+    let app = owner.app_handle().clone();
+    let target = label.clone();
+    let active = std::sync::Arc::new(std::sync::Mutex::new(()));
     let pinned = old.is_some_and(|w| w.is_always_on_top().unwrap_or(false));
     let child = WebviewWindowBuilder::new(owner.app_handle(), label, route)
         .title(format!("tosu · {id}"))
         .decorations(false)
         .shadow(false)
         .incognito(true)
-        // WebView2 handles dragging locally. The served page needs no Toolbox permissions.
-        .initialization_script(
-            "document.addEventListener('DOMContentLoaded', () => { document.querySelector('canvas')?.style.setProperty('app-region', 'drag'); }, { once: true });",
-        )
+        .initialization_script(GESTURES.replace(
+            "__COUNTER_URL__",
+            &serde_json::to_string(expected.as_str()).map_err(|_| ERROR)?,
+        ))
         .maximizable(false)
         .resizable(false)
         .inner_size(width.into(), height.into())
@@ -88,7 +145,43 @@ fn create(
         .focused(false)
         .visible(false)
         .always_on_top(pinned)
-        .on_navigation(move |url| url == &expected)
+        .on_navigation(move |url| {
+            if url == &expected {
+                return true;
+            }
+            let popup = url == &menu_url;
+            if (popup || url == &drag_url)
+                && let Some(child) = app.get_webview_window(&target)
+            {
+                // Return from WebView2's navigation callback before entering a native modal loop.
+                let active = active.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let Ok(_guard) = active.try_lock() else {
+                        return;
+                    };
+                    if popup {
+                        let _ = menu(&child);
+                    } else {
+                        let _ = child.start_dragging();
+                    }
+                });
+            }
+            false
+        })
+        .on_menu_event(|window, e| match e.id().as_ref().split_once(':') {
+            Some((label, "top")) if label == window.label() => {
+                if let Ok(value) = window.is_always_on_top() {
+                    let _ = window.set_always_on_top(!value);
+                }
+            }
+            Some((label, "reset")) if label == window.label() => {
+                let _ = window.center();
+            }
+            Some((label, "close")) if label == window.label() => {
+                let _ = window.destroy();
+            }
+            _ => {}
+        })
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_permission_request(|_, _| PermissionResponse::Deny)
         .on_download(|_, _| false)
