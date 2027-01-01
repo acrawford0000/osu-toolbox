@@ -58,8 +58,12 @@ fn generation(db: &Connection) -> Result<Option<String>, Error> {
     let mut state = md5::Context::new();
     state.consume(commit.as_bytes());
     state.consume(sources::checked_value(db, "beatmap_tag_generation")?.unwrap_or_default());
+    Ok(Some(with_collections(db, state)?))
+}
+
+pub(super) fn with_collections(db: &Connection, mut state: md5::Context) -> Result<String, Error> {
     let mut q = db
-        .prepare("SELECT id,revision FROM game_collections ORDER BY id")
+        .prepare("SELECT id,revision,ordinal FROM game_collections ORDER BY id")
         .map_err(sql)?;
     let mut rows = q.query([]).map_err(sql)?;
     while let Some(row) = rows.next().map_err(sql)? {
@@ -71,8 +75,9 @@ fn generation(db: &Connection) -> Result<Option<String>, Error> {
                     .map_err(|_| Error::Unmanaged)?,
             );
         }
+        state.consume(row.get::<_, i64>(2).map_err(sql)?.to_le_bytes());
     }
-    Ok(Some(format!("{:x}", state.finalize())))
+    Ok(format!("{:x}", state.finalize()))
 }
 
 fn valid(hash: &str) -> Result<(), Error> {

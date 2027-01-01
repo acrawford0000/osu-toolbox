@@ -70,7 +70,7 @@
   } from './catalog';
   import { version } from '../package.json';
 
-  onMount(startScoreUpdates);
+  onMount(() => startScoreUpdates(() => playback.invalidate()));
   onMount(() => {
     const syncMusic = () => playback.invalidate();
     window.addEventListener('toolbox-scores-updated', syncMusic);

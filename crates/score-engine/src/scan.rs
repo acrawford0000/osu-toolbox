@@ -24,6 +24,10 @@ pub(crate) fn stamp(source: &GameSource) -> Option<String> {
     let root = Path::new(&source.root);
     let stamp = if source.kind == "lazer" {
         crate::lazer::fingerprint(root).ok()?
+    } else if !source.score_destination() {
+        // A missing database is normal for a registered Songs-only folder.
+        // A newly created scores.db must still invalidate this hint.
+        "music-only".to_owned()
     } else {
         let file = osu_media::safe_file(root, Path::new("scores.db"))?;
         library::stamp(&file).ok()?
@@ -38,9 +42,18 @@ pub(crate) fn stamp(source: &GameSource) -> Option<String> {
     ))
 }
 
+fn collection_stamp(root: &Path) -> String {
+    osu_media::safe_file(root, Path::new("collection.db"))
+        .and_then(|file| library::stamp(&file).ok())
+        .unwrap_or_else(|| "missing".to_owned())
+}
+
 pub(crate) fn current(c: &rusqlite::Connection, source: &GameSource) -> bool {
     stamp(source).is_some_and(|stamp| {
         sources::value(c, &format!("auto_stamp:{}", source.id())).as_ref() == Some(&stamp)
+            && (source.kind != "stable"
+                || sources::value(c, &format!("collection_stamp:{}", source.id())).as_ref()
+                    == Some(&collection_stamp(Path::new(&source.root))))
     })
 }
 
@@ -212,12 +225,42 @@ pub struct Outcome {
 pub struct Summary {
     #[serde(skip)]
     pub(crate) catalog: crate::catalog::Refresh,
+    #[serde(skip)]
+    pub(crate) collection_stamps: Vec<(String, String)>,
     pub(crate) stats: Stats,
     pub(crate) collections_only: bool,
     pub elapsed_ms: u128,
     pub completed: usize,
     pub errors: Vec<String>,
     pub cancelled: bool,
+}
+
+impl Summary {
+    pub(crate) fn publish(
+        &self,
+        profile: &crate::Profile,
+        db: &rusqlite::Connection,
+    ) -> Result<(), crate::Error> {
+        if self.cancelled || self.catalog.incomplete {
+            return Ok(());
+        }
+        let published = profile.publish_catalog(self.collections_only, &self.catalog)?;
+        if !published || self.collection_stamps.is_empty() {
+            return Ok(());
+        }
+        let tx = db
+            .unchecked_transaction()
+            .map_err(crate::collections::sql)?;
+        for (key, stamp) in &self.collection_stamps {
+            tx.execute(
+                "INSERT INTO metadata VALUES(?1,?2)
+                 ON CONFLICT(key) DO UPDATE SET data=excluded.data WHERE data<>excluded.data",
+                [key, stamp],
+            )
+            .map_err(crate::collections::sql)?;
+        }
+        tx.commit().map_err(crate::collections::sql)
+    }
 }
 
 pub(crate) struct Session<'a> {
@@ -229,7 +272,6 @@ pub(crate) struct Session<'a> {
     pub(crate) media_warning: Option<String>,
     catalog: crate::catalog::Refresh,
     pub(crate) scores_only: bool,
-    collections_changed: bool,
     pub(crate) detached: Option<std::path::PathBuf>,
 }
 impl<'a> Session<'a> {
@@ -249,7 +291,6 @@ impl<'a> Session<'a> {
             index: None,
             inventory: None,
             scores_only: false,
-            collections_changed: false,
             detached: None,
             changes_since: None,
             media_warning: None,
@@ -498,6 +539,7 @@ impl Controller {
                 ..Stats::default()
             };
             let mut cancelled = false;
+            let mut collection_stamps = Vec::new();
             while let Some(source) = pending.sources.first() {
                 c.execute(
                     "INSERT OR REPLACE INTO metadata VALUES(?1,?2)",
@@ -523,15 +565,15 @@ impl Controller {
                     continue;
                 }
                 let root = Path::new(&source.root);
-                let collections = osu_media::safe_file(root, Path::new("collection.db"))
-                    .and_then(|file| library::stamp(&file).ok())
-                    .unwrap_or_else(|| "missing".to_owned());
+                let collections = collection_stamp(root);
                 let collection_key = format!("collection_stamp:{}", source.id());
                 let refresh = source.kind == "stable"
                     && (!session.scores_only
                         || sources::checked_value(&c, &collection_key)?.as_ref()
                             != Some(&collections));
-                if refresh && crate::collections::stable(&c, root, self).is_err() {
+                if refresh
+                    && crate::collections::stable(&c, root, self, &mut session.catalog).is_err()
+                {
                     if self.status()?.phase == Phase::Cancelling {
                         cancelled = true;
                         break;
@@ -541,12 +583,11 @@ impl Controller {
                         "stable folder {folder} — Could not refresh collections"
                     ));
                 } else if refresh {
-                    c.execute(
-                        "INSERT OR REPLACE INTO metadata VALUES(?1,?2)",
-                        rusqlite::params![collection_key, collections],
-                    )
-                    .map_err(|e| e.to_string())?;
-                    session.collections_changed = true;
+                    // Only acknowledge the stamp after the shared transaction commits.
+                    collection_stamps.push((collection_key, collections));
+                } else if session.scores_only {
+                    // A peer may have published a newer list than our staging copy.
+                    session.catalog.keep_collections.push(source.id());
                 }
                 let before = stamp(source);
                 let part = match source.kind.as_str() {
@@ -584,7 +625,9 @@ impl Controller {
                         break;
                     }
                     Err(error) => {
-                        session.catalog.incomplete = true;
+                        // A failed score decode doesn't invalidate a completed
+                        // media inventory. Failed media reads remain blocking.
+                        session.catalog.incomplete |= session.inventory.is_none();
                         errors.push(format!("{} folder {folder} — {error}", source.kind));
                     }
                 }
@@ -592,7 +635,7 @@ impl Controller {
             }
             let media_warning = session.media_warning.take();
             let mut catalog = std::mem::take(&mut session.catalog);
-            let collections_only = session.scores_only && session.collections_changed;
+            let collections_only = session.scores_only && !collection_stamps.is_empty();
             catalog.incomplete |=
                 session.inventory.is_none() || (session.scores_only && !collections_only);
             drop(session);
@@ -606,6 +649,7 @@ impl Controller {
                 data,
                 Summary {
                     collections_only,
+                    collection_stamps,
                     catalog,
                     stats,
                     elapsed_ms: started.elapsed().as_millis(),

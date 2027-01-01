@@ -297,12 +297,28 @@ async function musicIndexFixture(page: Page) {
     scanTotal: 0,
     offline: false,
     cancel: false,
+    revision: null as string | null,
+    unreadable: false,
+    title: 'Afterglow',
+    background: undefined as ((maintenance: boolean) => Promise<void>) | undefined,
+    publish(title: string) {
+      state.title = title;
+      state.revision = title;
+      indexed = true;
+    },
     finish: () => complete(),
     calls: (command: string) => calls.filter((name) => name === command).length,
   };
-  await page.exposeFunction('musicFixture', async (command: string) => {
+  await page.exposeFunction('musicFixture', async (command: string, maintenance: boolean) => {
     calls.push(command);
     switch (command) {
+      case 'music_revision':
+        if (state.unreadable) throw Error('Catalog temporarily unavailable.');
+        return state.revision;
+      case 'score_update':
+        if (!state.background) throw Error('No background check configured.');
+        await state.background(maintenance);
+        return { completed: 4, skipped: true, cancelled: false, errors: [] };
       case 'osu_api_status':
         return { saved: false, clientId: '', enabled: false, connected: false, message: '' };
       case 'score_sources':
@@ -333,7 +349,7 @@ async function musicIndexFixture(page: Page) {
         return [];
       case 'music_songs':
         return indexed
-          ? { total: 1, tracks: [{ id: 'found', title: 'Afterglow', artist: 'Mori' }] }
+          ? { total: 1, tracks: [{ id: 'found', title: state.title, artist: 'Mori' }] }
           : { total: 0, tracks: [] };
       case 'score_scan':
       case 'music_refresh':
@@ -355,7 +371,7 @@ async function musicIndexFixture(page: Page) {
     Object.assign(window, {
       isTauri: true,
       __TAURI_INTERNALS__: {
-        invoke(command: string) {
+        invoke(command: string, args?: { maintenance?: boolean }) {
           if (command === 'update_startup')
             return Promise.resolve({
               enabled: true,
@@ -368,14 +384,86 @@ async function musicIndexFixture(page: Page) {
             return Promise.resolve({ mode: 'manual', always: false, configured: true });
           if (command === 'score_storage') return Promise.resolve({ ready: false, choices: [] });
           return (
-            window as unknown as { musicFixture(name: string): Promise<unknown> }
-          ).musicFixture(command);
+            window as unknown as {
+              musicFixture(name: string, maintenance: boolean): Promise<unknown>;
+            }
+          ).musicFixture(command, !!args?.maintenance);
         },
       },
     });
   });
   return state;
 }
+
+test('Home retries a refused startup once without resuming an interrupted import', async ({
+  page,
+}) => {
+  const state = await musicIndexFixture(page);
+  const modes: boolean[] = [];
+  state.background = async (maintenance) => {
+    modes.push(maintenance);
+    throw Error('Writer unavailable');
+  };
+  await page.clock.install();
+  await page.goto(toolbox);
+  await expect.poll(() => state.calls('music_revision')).toBeGreaterThanOrEqual(2);
+  await page.clock.fastForward(5_500);
+  await expect.poll(() => modes.length).toBe(2);
+  await page.clock.fastForward(30_000);
+  expect(modes).toEqual([false, false]);
+  expect(state.calls('score_scan') + state.calls('score_scan_control')).toBe(0);
+});
+
+test('Home observes skipped-score music changes, overdue maintenance and peer publications', async ({
+  page,
+}) => {
+  const state = await musicIndexFixture(page);
+  const checks: boolean[] = [];
+  const focus = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  let release: () => void;
+  const slow = new Promise<void>((resolve) => (release = resolve));
+  state.background = async (maintenance) => {
+    checks.push(maintenance);
+    if (maintenance) state.publish('Inventory');
+    else if (checks.length === 1) state.publish('First');
+    else if (checks.length === 3) await slow;
+  };
+  await page.clock.install();
+  await page.goto(toolbox);
+  await button(page, 'Browse music').click();
+  const dialog = browser(page);
+  await expect(dialog).toContainText('First');
+  expect(checks).toEqual([false]);
+  await page.clock.fastForward(7_000);
+  await focus();
+  await page.clock.fastForward(800);
+  await expect.poll(() => checks.length).toBe(2);
+  await page.clock.fastForward(4_000);
+  await focus();
+  await page.clock.fastForward(800);
+  await expect.poll(() => checks.length).toBe(3);
+  await page.clock.fastForward(4_000);
+  expect(checks).toEqual([false, false, false]);
+  release!();
+  await expect(dialog).toContainText('Inventory');
+  expect(checks).toEqual([false, false, false, true]);
+  const reads = state.calls('music_songs');
+  state.unreadable = true;
+  state.publish('Peer');
+  const probes = state.calls('music_revision');
+  await page.clock.fastForward(5_000);
+  await expect.poll(() => state.calls('music_revision')).toBeGreaterThan(probes);
+  await expect(dialog).toContainText('Inventory');
+  expect(state.calls('music_songs')).toBe(reads);
+  state.unreadable = false;
+  await page.clock.fastForward(5_000);
+  await expect(dialog).toContainText('Peer');
+  expect(state.calls('music_songs')).toBe(reads + 1);
+  expect(checks).toHaveLength(4);
+  expect(
+    state.calls('score_snapshot') + state.calls('score_progress') + state.calls('score_scan'),
+  ).toBe(0);
+});
 
 for (const duringScan of ['stay in Score Explorer', 'return to Toolbox'] as const) {
   test(

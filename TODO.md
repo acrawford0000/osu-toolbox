@@ -8,8 +8,7 @@ Open work only. Start with the [app index](docs/README.md) and the current app b
 
 ### Automatic library updates
 
-- [ ] Verify and close gaps in background updates on every Tauri Toolbox launch, including opening Home without entering Score Explorer. Check approved stable and lazer installations asynchronously, skip unchanged data and publish changed scores, maps, songs and collections. Test changes to maps or collections with identical scores, missing roots, interrupted imports, recovery and concurrent windows. Compare with a forced scan using disposable profiles. Start from the [existing incremental path](docs/score-explorer.md#update-saved-scores).
-- [ ] Verify [Music library](docs/music.md) indexing without imported scores, publication by other windows, unchanged scores with changed songs, offline data and failed replacements. The active Toolbox window already listens for score updates.
+- [ ] Run the [background update](docs/score-explorer.md#verify-the-update-path) and [Music](docs/music.md#when-the-library-changes) checks in two real Tauri windows with disposable stable and lazer installations. Stay on Home with Music open, publish changed songs and collections in the other window, then interrupt and resume an import. Check pending history selection on upgrade and compare the resulting library with **Force rescan**.
 
 ### Tauri search and session state
 
@@ -28,7 +27,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 - [ ] Keep the shared [Pager](packages/ui/src/components/Pager.svelte) the same width as users change pages. Reserve space for page numbers and ellipses so the page-size selector, arrows and surrounding controls stay put. Verify pages 1, 3, 4 and 40 with 9 items per page, including at narrow widths.
 - [ ] Enable automatic Toolbox updates through the shared updater. Verify signed releases, update prompts and portable fallback.
 - [ ] Before publishing, provision the Toolbox signing key and feed, then verify installed upgrades on Windows, both restart choices, a metered connection and preservation of shared data on uninstall.
-- [ ] Investigate sharing entire staging rows across independently published snapshots while retaining offline history, private recovery and interrupted scans.
+- [ ] Measure whether additional independent publishers justify [per-snapshot staging references](docs/shared-score-storage.md#history-schema-3). Test two different prior values for one path, offline history, private recovery, interrupted cleanup and separate restores before expanding the single-suite overlay.
 - [ ] **Global Japanese romanization.** Generate real Japanese readings and romaji for titles, including kanji and kana, when the supplied Latin metadata is missing, unchanged or incorrect. Research an offline tokenizer and dictionary, licensing, names and ambiguous readings. Add a reversible Toolbox-wide setting that updates every app immediately without a rescan, keeps the original metadata intact and lets users search both forms. Verify with real titles where the old switch had no effect.
 - [ ] Verify native webviews on Linux X11, Wayland and macOS, including high DPI and assistive technology.
 - [ ] Rehearse a collection-manager change in a fresh agent session. Confirm it locates map, path, audio and database owners before generating code.

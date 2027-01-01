@@ -204,9 +204,14 @@ fn simultaneous_install_orders_and_process_termination() -> Test {
             initial["scores"][0]["id"]
         );
         assert_eq!(progress(&p)?["peerBusy"], true);
+        assert!(matches!(p.scan(Scan::Automatic), Err(Error::Busy)));
         assert!(matches!(p.scan(Scan::Force), Err(Error::Busy)));
         child.kill()?;
         child.wait()?;
+        assert_eq!(progress(&second)?["scan"]["phase"], "interrupted");
+        for mode in [Scan::Automatic, Scan::Maintenance] {
+            assert!(matches!(second.scan(mode), Err(Error::Busy)));
+        }
         assert_eq!(progress(&second)?["scan"]["phase"], "interrupted");
         assert_eq!(progress(&p)?["changed"], true);
         assert_eq!(history(&p)?["calculator"], "rosu");

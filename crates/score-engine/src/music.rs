@@ -68,10 +68,11 @@ pub(super) fn schema(c: &Connection) -> Result<(), String> {
 // Stream the existing map index, grouping difficulties by their audio reference.
 // Duplicate revisions across installations choose the first available copy.
 // No directory traversal, game database decoding or audio hashing at query time.
-pub(super) fn rebuild(
-    tx: &rusqlite::Transaction<'_>,
+fn projection(
+    tx: &Connection,
     session: &scan::Session<'_>,
-) -> Result<(), String> {
+    mut visit: impl FnMut(&maps::LocalMap, &str, &str, u32) -> Result<(), String>,
+) -> Result<String, String> {
     let roots = maps::media_roots(tx)?;
     // Stable maps store canonical paths. The picker can omit a Windows verbatim
     // prefix or use a macOS alias. Always validate files under a granted root.
@@ -84,14 +85,6 @@ pub(super) fn rebuild(
         .map_err(|e| e.to_string())?;
     let mut rows = read
         .query_map([], |r| r.get::<_, String>(0))
-        .map_err(|e| e.to_string())?;
-    tx.execute_batch("DELETE FROM music_maps; DELETE FROM music_songs;")
-        .map_err(|e| e.to_string())?;
-    let mut insert = tx
-        .prepare("INSERT OR IGNORE INTO music_songs VALUES(?1,?2,?3,?4,?5,?6)")
-        .map_err(|e| e.to_string())?;
-    let mut link = tx
-        .prepare("INSERT OR IGNORE INTO music_maps VALUES(?1,?2)")
         .map_err(|e| e.to_string())?;
     let mut n = 0usize;
     let mut previous = String::new();
@@ -147,20 +140,46 @@ pub(super) fn rebuild(
                 revision.consume(field.len().to_le_bytes());
                 revision.consume(field.as_bytes());
             }
-            insert
-                .execute(params![
-                    asset, map.hash, map.title, map.artist, terms, random
-                ])
-                .map_err(|e| e.to_string())?;
-            link.execute(params![map.hash, asset])
-                .map_err(|e| e.to_string())?;
+            visit(map, &asset, &terms, random)?;
             previous.clone_from(&map.hash);
         }
     }
     session.control.checkpoint("Indexing music", n, n)?;
+    Ok(format!("{:x}", revision.finalize()))
+}
+
+// Audio can disappear or arrive separately from the .osu file. Only probe it
+// during an inventory pass. A match needs no write to the music tables.
+pub(super) fn is_current(db: &Connection, session: &scan::Session<'_>) -> Result<bool, String> {
+    let saved = sources::checked_value(db, "music_revision")?;
+    Ok(saved == Some(projection(db, session, |_, _, _, _| Ok(()))?))
+}
+
+pub(super) fn rebuild(
+    tx: &rusqlite::Transaction<'_>,
+    session: &scan::Session<'_>,
+) -> Result<(), String> {
+    tx.execute_batch("DELETE FROM music_maps; DELETE FROM music_songs;")
+        .map_err(|e| e.to_string())?;
+    let mut insert = tx
+        .prepare("INSERT OR IGNORE INTO music_songs VALUES(?1,?2,?3,?4,?5,?6)")
+        .map_err(|e| e.to_string())?;
+    let mut link = tx
+        .prepare("INSERT OR IGNORE INTO music_maps VALUES(?1,?2)")
+        .map_err(|e| e.to_string())?;
+    let revision = projection(tx, session, |map, asset, terms, random| {
+        insert
+            .execute(params![
+                asset, map.hash, map.title, map.artist, terms, random
+            ])
+            .map_err(|e| e.to_string())?;
+        link.execute(params![map.hash, asset])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    })?;
     tx.execute(
         "INSERT OR REPLACE INTO metadata VALUES('music_revision',?1)",
-        [format!("{:x}", revision.finalize())],
+        [revision],
     )
     .map_err(|e| e.to_string())?;
     tx.execute(
@@ -238,7 +257,7 @@ impl Profile {
         for source in sources.iter().filter(|s| s.kind == "stable") {
             ctl.checkpoint("Checking stable collections", 0, 0)?;
             if !source.available()
-                || collections::stable(&db, Path::new(&source.root), ctl).is_err()
+                || collections::stable(&db, Path::new(&source.root), ctl, &mut refresh).is_err()
             {
                 refresh.keep_collections.push(source.id());
                 warnings += 1;

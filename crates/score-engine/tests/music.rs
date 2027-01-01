@@ -1,6 +1,6 @@
 //! Synthetic installations exercise audio without loading or importing a play.
 use osu_db::{CollectionList, collection::Collection};
-use score_engine::{Installation, Profile, Scan, SongQuery};
+use score_engine::{Calculator, Installation, Profile, Scan, SongQuery, catalog::Query};
 use std::{error::Error, fs, path::Path};
 use tempfile::tempdir;
 type Test = Result<(), Box<dyn Error>>;
@@ -23,6 +23,94 @@ fn collections(root: &Path, hashes: &[&str]) -> Test {
         collections: vec![collection(hashes), collection(&[])],
     }
     .to_file(root.join("collection.db"))?;
+    Ok(())
+}
+
+#[test]
+fn home_updates_songs_and_collections_without_scores_or_a_game_database() -> Test {
+    let sandbox = tempdir()?;
+    let root = sandbox.path();
+    let shared = root.join("shared");
+    let game = root.join("game");
+    let songs = game.join("Songs");
+    fs::create_dir_all(&songs)?;
+    let host = Profile::open_suite(&shared, &[])?;
+    host.select(Calculator::Rosu)?;
+    let peer = Profile::open_shared(&root.join("peer"), &shared)?;
+    let token = || Profile::published_music_revision(&shared);
+    assert_eq!(token()?, None);
+    let a = map(&songs, "First", "Easy")?;
+    collections(&game, &[&a])?;
+    host.add(Installation::Stable(&game, None))?;
+    let query = SongQuery {
+        limit: 12,
+        ..Default::default()
+    };
+    let first = host.scan(Scan::Automatic)?;
+    assert!(first.skipped && first.errors.is_empty(), "{first:?}");
+    assert_eq!(peer.songs(&query)?.tracks[0].id, a);
+    let initial = token()?.ok_or("no music publication")?;
+    let previous = peer.collections()?.remove(0);
+    // A new media reader has no local lists when a writer is replacing the file.
+    fs::rename(game.join("collection.db"), game.join("collection.bak"))?;
+    peer.refresh_collections()?;
+    assert_eq!(peer.collections()?[0].revision, previous.revision);
+    fs::rename(game.join("collection.bak"), game.join("collection.db"))?;
+    // A no-op focus event must take the fast path without reserving the publisher.
+    let lock = fs::File::open(shared.join("beatmaps-v1.lock"))?;
+    lock.try_lock()?;
+    assert!(host.scan(Scan::Automatic)?.skipped);
+    drop(lock);
+    assert_eq!(token()?.as_deref(), Some(initial.as_str()));
+
+    let b = map(&songs, "Second", "Hard")?;
+    collections(&game, &[&a, &b])?;
+    let catalog = rusqlite::Connection::open(shared.join("beatmaps-v1.sqlite"))?;
+    catalog.execute_batch(
+        "CREATE TRIGGER refuse BEFORE INSERT ON game_collections
+        BEGIN SELECT RAISE(ABORT, 'test rollback'); END;",
+    )?;
+    assert!(!host.scan(Scan::Automatic)?.errors.is_empty());
+    assert_eq!(token()?.as_deref(), Some(initial.as_str()));
+    assert_eq!(peer.collections()?[0].revision, previous.revision);
+    catalog.execute_batch("DROP TRIGGER refuse")?;
+    let changed = host.scan(Scan::Automatic)?;
+    assert!(changed.skipped && changed.errors.is_empty(), "{changed:?}");
+    assert_ne!(token()?.as_deref(), Some(initial.as_str()));
+    assert_eq!(peer.collections()?[0].count, 2);
+    assert_eq!(peer.songs(&query)?.total, 1);
+    let membership = token()?;
+    assert!(host.scan(Scan::Maintenance)?.errors.is_empty());
+    assert_ne!(token()?, membership);
+    assert_eq!(peer.songs(&query)?.total, 2);
+    assert_eq!(peer.beatmaps(&Query::default())?.total, 2);
+    let both = token()?;
+    fs::remove_file(songs.join("First.ogg"))?;
+    assert!(host.scan(Scan::Maintenance)?.skipped);
+    assert_eq!(peer.songs(&query)?.total, 1);
+    assert_ne!(token()?, both);
+    fs::write(songs.join("First.ogg"), b"OggSFirst")?;
+    host.scan(Scan::Maintenance)?;
+    assert_eq!(token()?, both);
+    let warm = serde_json::to_value(peer.songs(&query)?)?;
+    assert!(host.scan(Scan::Force)?.errors.is_empty());
+    assert_eq!(serde_json::to_value(peer.songs(&query)?)?, warm);
+    assert_eq!(token()?, both);
+
+    let offline = root.join("away");
+    fs::rename(&game, &offline)?;
+    assert!(!host.scan(Scan::Maintenance)?.errors.is_empty());
+    assert_eq!(token()?, both);
+    assert_eq!(serde_json::to_value(peer.songs(&query)?)?, warm);
+    assert!(peer.song_bytes(&a)?.is_none());
+    fs::rename(offline, &game)?;
+    fs::write(game.join("scores.db"), b"unfinished save")?;
+    map(&songs, "Third", "Normal")?;
+    let partial = host.scan(Scan::Maintenance)?;
+    assert!(!partial.errors.is_empty());
+    assert_eq!(peer.songs(&query)?.total, 3);
+    assert_eq!(host.play_count()?, 0);
+    assert_eq!(peer.play_count()?, 0);
     Ok(())
 }
 

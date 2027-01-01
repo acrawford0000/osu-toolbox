@@ -103,6 +103,44 @@ pub(super) fn connect_file(home: &Path, file: &str) -> Result<Connection, Error>
 }
 
 impl Profile {
+    /// Read the last committed song and collection token without opening score history.
+    ///
+    /// Pass the native shared directory. A missing or older catalog has no token.
+    ///
+    /// # Errors
+    /// Rejects unsafe locations, unreadable storage or malformed tokens.
+    ///
+    /// ```
+    /// # fn example(shared: &std::path::Path) -> Result<(), score_engine::Error> {
+    /// let revision = score_engine::Profile::published_music_revision(shared)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn published_music_revision(shared: &Path) -> Result<Option<String>, Error> {
+        if !shared.try_exists()? {
+            return Ok(None);
+        }
+        let path = checked_path(shared)?;
+        if !path.try_exists()? {
+            return Ok(None);
+        }
+        let db = Self::reader_at(&path)?;
+        if !db
+            .table_exists(None, "metadata")
+            .map_err(collections::sql)?
+        {
+            return Ok(None);
+        }
+        let revision = sources::checked_value(&db, "music_publication")?;
+        if revision
+            .as_deref()
+            .is_some_and(|id| osu_source::revision_md5(id).is_none())
+        {
+            return Err(Error::Unmanaged);
+        }
+        Ok(revision)
+    }
+
     pub(super) fn catalog_home(&self) -> Result<&Path, Error> {
         self.shared_folders
             .as_ref()
@@ -252,13 +290,13 @@ impl Profile {
         &self,
         only_collections: bool,
         status: &Refresh,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         let local = self.music_reader()?;
         let folders = sources::list(&local)?;
         if status.incomplete
             || (!folders.is_empty() && !folders.iter().any(crate::GameSource::available))
         {
-            return Ok(());
+            return Ok(false);
         }
         let mut db = self.catalog_connection()?;
         schema(&db)?;
@@ -276,7 +314,7 @@ impl Profile {
         let commit = sources::checked_value(&tx, "catalog_commit")?;
         let same = sources::list(&tx)? == folders && commit.is_some();
         if only_collections && !same {
-            return Ok(());
+            return Ok(false);
         }
         let mut published_maps = false;
         if !only_collections {
@@ -349,6 +387,18 @@ impl Profile {
         ",
         )
         .map_err(collections::sql)?;
+        // Publish a content token atomically. Do not wake players for score-only
+        // changes, unrelated cache writes or a new publisher of identical data.
+        let mut music = md5::Context::new();
+        music.consume(sources::checked_value(&tx, "music_revision")?.unwrap_or_default());
+        music.consume(sources::checked_value(&tx, "game_sources")?.unwrap_or_default());
+        let token = atlas::with_collections(&tx, music)?;
+        tx.execute(
+            "INSERT INTO metadata VALUES('music_publication',?1)
+             ON CONFLICT(key) DO UPDATE SET data=excluded.data WHERE data<>excluded.data",
+            [token],
+        )
+        .map_err(collections::sql)?;
         tx.commit().map_err(collections::sql)?;
         if !only_collections {
             overlay::compact(&mut db, false)?;
@@ -361,7 +411,7 @@ impl Profile {
                 [],
             );
         }
-        Ok(())
+        Ok(true)
     }
 }
 

@@ -389,7 +389,7 @@ impl Profile {
         // calculator, reserve the catalog, or create a recovery checkpoint.
         let detached = crate::catalog::overlay::detached(&c)?;
         let initialized = !detached && sources::checked_value(&c, "music_revision")?.is_some();
-        if !detached
+        if initialized
             && matches!(mode, Scan::Automatic)
             && folders.iter().all(|s| scan::current(&c, s))
         {
@@ -420,11 +420,7 @@ impl Profile {
         );
         if let Ok(s) = &mut outcome {
             self.calculations.discard_published_updates();
-            if !s.cancelled
-                && s.completed > 0
-                && !s.catalog.incomplete
-                && let Err(e) = self.publish_catalog(s.collections_only, &s.catalog)
-            {
+            if let Err(e) = s.publish(self, &c) {
                 s.errors.push(format!("Shared beatmap catalog: {e}"));
             }
         }
