@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { difficultyRequest } from './performance';
   import { Unlimited } from './unlimited';
   import { observeSurface } from './render-size';
   import TaikoInputs from './TaikoInputs.svelte';
@@ -60,6 +61,31 @@
   const analysisCursor = $derived(canAnalyze && p.analysisCursor);
   let map = $derived(p.map!);
   const session = $derived(panels.links.session);
+  let difficulty = $state.raw<number[]>();
+  let pendingChart = Promise.resolve();
+  $effect(() => {
+    difficulty = undefined;
+    const read = viewer.difficulty;
+    if (!read || p.layout === 'compare' || !map || !replay) return;
+    const request = difficultyRequest(map, replay, p.end);
+    if (!request) return;
+    // The native worker admits one graph at a time. Skip superseded charts
+    // in the queue and discard late responses without blocking playback.
+    let stale = false;
+    pendingChart = pendingChart.then(async () => {
+      if (stale) return;
+      try {
+        const bins = await read(request);
+        if (!stale && bins?.length === 600 && bins.every((n) => n >= 0 && n <= 1))
+          difficulty = bins;
+      } catch {
+        // Missing revisions and unsupported charts keep the density rail.
+      }
+    });
+    return () => {
+      stale = true;
+    };
+  });
 
   const comparingWindows = $derived(p.layout === 'compare' && session.rooms.length > 0);
   const lanes = $derived(
@@ -352,11 +378,14 @@
   background={p.background}
   dim={p.dim}
   mode={p.layout}
+  enterFullscreen={p.layout === 'compare' ? undefined : viewer.enterFullscreen}
+  fullscreenError={(message) => (p.problem = message)}
   playing={p.playing}
   position={p.time}
   duration={p.end}
   markers={session.timeline}
   selected={session.timelineIndex}
+  {difficulty}
   density={p.showWave && p.waveform ? p.waveform : p.density}
   waveform={p.showWave}
   bind:compact={p.compactTimeline}
@@ -629,7 +658,9 @@
       </Layout>
       <Note>Set A and B up to two minutes apart to record a clip with audio.</Note>
       <Layout kind="between">
-        <Note>Timeline · {p.showWave ? 'Audio waveform' : 'Object density'}</Note>
+        <Note>
+          Timeline · {p.showWave ? 'Audio waveform' : difficulty ? 'Difficulty' : 'Object density'}
+        </Note>
         <Button
           size="sm"
           variant="outline"
@@ -643,7 +674,9 @@
           {p.readingWave
             ? 'Reading audio…'
             : p.showWave
-              ? 'Show object density'
+              ? difficulty
+                ? 'Show difficulty'
+                : 'Show object density'
               : 'Show audio waveform'}
         </Button>
       </Layout>

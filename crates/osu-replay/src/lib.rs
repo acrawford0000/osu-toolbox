@@ -18,7 +18,7 @@ mod performance;
 #[cfg(feature = "playback")]
 mod scoring;
 #[cfg(feature = "playback")]
-pub use performance::{Progress, live_performance};
+pub use performance::{DifficultySettings, Progress, difficulty_timeline, live_performance};
 #[cfg(feature = "playback")]
 pub use scoring::{ScoreInput, score_curve};
 #[cfg(feature = "playback")]

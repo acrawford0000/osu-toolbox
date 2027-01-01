@@ -35,16 +35,24 @@ fn read_samples<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Sample
     deserializer.deserialize_seq(Checkpoints)
 }
 
-/// A bounded attempt summary sampled at nondecreasing object counts.
+/// Native ruleset and recorded, fixed clock rate shared by both charts.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Progress {
+pub struct DifficultySettings {
     mode: u8,
     mods: u32,
     rate: f64,
     lazer: bool,
     #[serde(default)]
     classic_slider: bool,
+}
+
+/// A bounded attempt summary sampled at nondecreasing object counts.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    #[serde(flatten)]
+    settings: DifficultySettings,
     #[serde(deserialize_with = "read_samples")]
     samples: Vec<Sample>,
 }
@@ -82,6 +90,55 @@ impl Sample {
     }
 }
 
+fn prepare(
+    bytes: &[u8],
+    settings: &DifficultySettings,
+    cancelled: &impl Fn() -> bool,
+) -> Result<(Beatmap, Difficulty, crate::Beatmap), Error> {
+    if bytes.len() > 8 << 20 || !(0.1..=4.0).contains(&settings.rate) {
+        return Err(Error::Limit);
+    }
+    if cancelled() {
+        return Err(Error::Cancelled);
+    }
+    // Apply the same line, slider expansion and geometry limits as playback.
+    let chart = crate::beatmap_with_cancel(bytes, cancelled)?;
+    if chart.mode != settings.mode {
+        return Err(Error::Invalid);
+    }
+    let map = Beatmap::from_bytes(bytes).map_err(|_| Error::Beatmap)?;
+    if map.mode as u8 != settings.mode {
+        return Err(Error::Invalid);
+    }
+    if map.mode == GameMode::Catch {
+        // Overlapping sliders and showers independently expand to tiny
+        // droplets / bananas. rosu-pp 4.0.1 advances shower times in f32
+        // where adding 1ms at 2^24 ms could stop making progress.
+        let mut total = 0.0;
+        for object in &chart.objects {
+            total += object.end - object.time;
+            if total > 6_000_000.0
+                || (matches!(object.kind.as_str(), "spinner" | "hold")
+                    && object.time.abs().max(object.end.abs()) >= 16_777_216.0)
+            {
+                return Err(Error::Limit);
+            }
+        }
+    }
+    let mut mods = rosu_mods::GameModsIntermode::from_bits(settings.mods);
+    if settings.classic_slider {
+        if !settings.lazer || map.mode != GameMode::Osu {
+            return Err(Error::Invalid);
+        }
+        mods.insert(rosu_mods::GameModIntermode::Classic);
+    }
+    let difficulty = Difficulty::new()
+        .mods(mods)
+        .clock_rate(settings.rate)
+        .lazer(settings.lazer);
+    Ok((map, difficulty, chart))
+}
+
 /// Calculate one seekable series of estimated PP for a native ruleset.
 ///
 /// # Errors
@@ -93,36 +150,10 @@ pub fn live_performance(
     progress: &Progress,
     cancelled: impl Fn() -> bool,
 ) -> Result<Vec<f64>, Error> {
-    if progress.samples.is_empty()
-        || progress.samples.len() > MAX_SAMPLES
-        || bytes.len() > 8 << 20
-        || !(0.1..=4.0).contains(&progress.rate)
-    {
+    if progress.samples.is_empty() || progress.samples.len() > MAX_SAMPLES {
         return Err(Error::Limit);
     }
-    if cancelled() {
-        return Err(Error::Cancelled);
-    }
-    // Apply the same line, slider expansion and geometry limits as playback.
-    let mode = crate::beatmap_with_cancel(bytes, &cancelled)?.mode;
-    if mode != progress.mode {
-        return Err(Error::Invalid);
-    }
-    let map = Beatmap::from_bytes(bytes).map_err(|_| Error::Beatmap)?;
-    if map.mode as u8 != progress.mode {
-        return Err(Error::Invalid);
-    }
-    let mut mods = rosu_mods::GameModsIntermode::from_bits(progress.mods);
-    if progress.classic_slider {
-        if !progress.lazer || map.mode != GameMode::Osu {
-            return Err(Error::Invalid);
-        }
-        mods.insert(rosu_mods::GameModIntermode::Classic);
-    }
-    let difficulty = Difficulty::new()
-        .mods(mods)
-        .clock_rate(progress.rate)
-        .lazer(progress.lazer);
+    let (map, difficulty, _) = prepare(bytes, &progress.settings, &cancelled)?;
     let mut gradual = difficulty
         .clone()
         .checked_gradual_difficulty(&map)
@@ -132,7 +163,7 @@ pub fn live_performance(
     let mut consumed = 0;
     let mut previous = 0;
     let mut prefix = None;
-    let modern_holds = map.mode == GameMode::Mania && progress.lazer;
+    let modern_holds = map.mode == GameMode::Mania && progress.settings.lazer;
     // Different mania lanes can be judged out of chart order. A short hold
     // can finish before an earlier tap expires, even within a single chord.
     let holds = if modern_holds {
@@ -217,7 +248,9 @@ pub fn live_performance(
             }
             // A passed lazer slider head is a timed judgement. Keep its
             // head in the accuracy denominator and exclude future parts.
-            DifficultyAttributes::Osu(a) if progress.lazer && !progress.classic_slider => {
+            DifficultyAttributes::Osu(a)
+                if progress.settings.lazer && !progress.settings.classic_slider =>
+            {
                 if let Some([ticks, ends]) = sample.judged_slider_parts {
                     if ticks > 250_000
                         || ends > sample.passed
@@ -254,11 +287,14 @@ pub fn live_performance(
     Ok(points)
 }
 
+mod strain;
+pub use strain::difficulty_timeline;
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn fixture(mode: u8, lazer: bool) -> (String, Progress) {
+    pub(super) fn fixture(mode: u8, lazer: bool) -> (String, Progress) {
         let map = format!(
             "osu file format v14\n[General]\nMode:{mode}\n[Difficulty]\nCircleSize:4\nOverallDifficulty:6\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n64,192,1000,1,0\n192,192,1200,1,0\n320,192,1400,1,0\n448,192,1600,1,0\n"
         );
@@ -277,14 +313,32 @@ mod tests {
         (
             map,
             Progress {
-                mode,
-                mods: 0,
-                rate: 1.0,
-                lazer,
-                classic_slider: false,
+                settings: DifficultySettings {
+                    mode,
+                    mods: 0,
+                    rate: 1.0,
+                    lazer,
+                    classic_slider: false,
+                },
                 samples,
             },
         )
+    }
+
+    #[test]
+    fn bound_catch_expansion_before_starting_either_calculation() {
+        let (chart, input) = fixture(2, false);
+        for shower in [
+            "64,192,16777216,8,0,16777217",
+            "64,192,16777216,128,0,16777217:0:0:0:0:",
+            "64,192,2000,8,0,3202000\n64,192,2100,8,0,3202100",
+        ] {
+            let map = format!("{chart}{shower}\n");
+            assert!(matches!(
+                prepare(map.as_bytes(), &input.settings, &|| false),
+                Err(Error::Limit)
+            ));
+        }
     }
 
     #[test]
@@ -389,7 +443,7 @@ mod tests {
             let (chart, mut input) = fixture(0, true);
             let chart = chart.replace("448,192,1600,1,0", "448,192,1600,2,0,L|308:192,1,140");
             let map = Beatmap::from_bytes(chart.as_bytes()).expect("slider");
-            input.classic_slider = classic;
+            input.settings.classic_slider = classic;
             let mut mods = rosu_mods::GameModsIntermode::from_bits(0);
             if classic {
                 mods.insert(rosu_mods::GameModIntermode::Classic);

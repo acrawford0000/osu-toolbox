@@ -114,7 +114,8 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### Playback and comparison
 
-- [ ] Make the main single-player timeline a difficulty graph over time. Preserve seeking and timing markers. The single-player expand arrow should enter true fullscreen and restore the previous window state on exit.
+- [x] Make the [main single-player timeline](docs/replay-viewer.md) a difficulty graph over time, preserving seeking and timing markers.
+- [ ] Verify the solo expand arrow restores window bounds and maximization on desktop, including a secondary display. Native fullscreen entry, exit and pre-existing fullscreen are covered at the command boundary.
 - [ ] Add a remembered **Show timeline in fullscreen** option for solo playback. Use an original compact difficulty graph with elapsed and total time, play/pause, seek, volume and speed. Keep this overlay out of four-replay grids.
 
 ## Tournament Client

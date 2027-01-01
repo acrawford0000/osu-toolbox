@@ -126,29 +126,32 @@ type Checkpoint = {
   judgedSliderParts?: [number, number];
 };
 
-export type PerformanceRequest = {
+export type DifficultyRequest = {
   hash: string;
-  progress: {
+  duration: number;
+  settings: {
     mode: number;
     lazer: boolean;
     classicSlider: boolean;
     mods: number;
     rate: number;
-    samples: Checkpoint[];
   };
 };
 
-// Only send aggregate checkpoints. Never send input frames or player identifiers.
-// A chart can have 250k nested events. Sample at most 4096 prefixes once per play.
-export function performanceRequest(map: Beatmap, replay: Replay) {
+export type PerformanceRequest = {
+  hash: string;
+  progress: DifficultyRequest['settings'] & { samples: Checkpoint[] };
+};
+
+function chartSettings(map: Beatmap, replay: Replay) {
   if (
-    replay.auto ||
     map.mode !== replay.mode ||
     !fixedGeometry(replay) ||
-    replay.mods & (128 | 2048 | 8192 | (1 << 29)) ||
+    replay.mods & (128 | (replay.auto ? 0 : 2048) | 8192 | (1 << 29)) ||
     replay.lazer?.mods?.some(
       (m) =>
-        ![
+        !(replay.auto && m.acronym === 'AT') &&
+        (![
           'NF',
           'EZ',
           'TD',
@@ -166,26 +169,41 @@ export function performanceRequest(map: Beatmap, replay: Replay) {
           'FI',
           'CL',
         ].includes(m.acronym) ||
-        (m.acronym === 'CL' && m.settings?.no_slider_head_accuracy === false && replay.mode === 0),
+          (m.acronym === 'CL' &&
+            m.settings?.no_slider_head_accuracy === false &&
+            replay.mode === 0)),
     )
   )
     return;
-  const { events, available } = analysisFor(map, replay);
-  if (!available || !events.length) return;
-  const samples: Checkpoint[] = [];
-  const times: number[] = [];
-  const progress = {
+  return {
     mode: replay.mode,
     lazer: replay.version >= 30_000_000,
     classicSlider: replay.mode === 0 && replay.version >= 30_000_000 && classicSlider(replay),
     mods:
-      replay.mods |
+      (replay.mods & ~2048) |
       (replay.mods & 512 ? 64 : 0) |
       (replay.mods & 16384 ? 32 : 0) |
       (replay.lazer?.mods?.some((m) => m.acronym === 'DC') ? 256 : 0),
     rate: replay.rate,
-    samples,
   };
+}
+
+export function difficultyRequest(map: Beatmap, replay: Replay, duration: number) {
+  const settings = chartSettings(map, replay);
+  if (settings) return { hash: replay.hash, duration, settings };
+}
+
+// Only send aggregate checkpoints. Never send input frames or player identifiers.
+// A chart can have 250k nested events. Sample at most 4096 prefixes once per play.
+export function performanceRequest(map: Beatmap, replay: Replay) {
+  if (replay.auto) return;
+  const settings = chartSettings(map, replay);
+  if (!settings) return;
+  const { events, available } = analysisFor(map, replay);
+  if (!available || !events.length) return;
+  const samples: Checkpoint[] = [];
+  const times: number[] = [];
+  const progress = { ...settings, samples };
   // Downsample whole instants. A stride through raw events can land inside
   // a chord, crediting only some of its lanes until the next checkpoint.
   const limit = 4096;

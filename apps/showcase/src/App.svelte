@@ -136,6 +136,7 @@
       <ReplayWorkspace
         position={demoTime}
         duration={12}
+        difficulty={[0, 0.1, 0.23, 0.04, 0.52, 0.2, 0.85, 0.61, 0.35, 1, 0.22, 0]}
         bind:volume={demoVolume}
         format={(v) => v.toFixed(1) + ' s'}
         seek={(n) => (demoTime = n)}

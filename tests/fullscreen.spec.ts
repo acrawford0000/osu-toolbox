@@ -61,6 +61,12 @@ async function openReplay(page: Page) {
               return play;
             case 'viewer_search':
               return { rows: [], next: null, unavailable: false };
+            case 'viewer_difficulty':
+              return Array.from({ length: 600 }, (_, i) =>
+                i < 25 || i > 570
+                  ? 0
+                  : Math.sin(i * 0.025) ** 2 * (0.65 + 0.35 * Math.cos(i * 0.4)),
+              );
             case 'viewer_media':
               return new ArrayBuffer(0);
             case 'viewer_installed_skins':
@@ -77,6 +83,53 @@ async function openReplay(page: Page) {
   await page.goto(toolbox + '#replay-viewer');
   await button(page, 'Open replay').click();
 }
+
+test('solo difficulty keeps the seek range and marker actions', async ({ page }) => {
+  await openReplay(page);
+  const position = page.getByRole('slider', { name: 'Replay position' });
+  await expect(position).toHaveAccessibleDescription('Relative difficulty over time');
+  await position.fill('25000');
+  await expect(position).toHaveValue('25000');
+  await button(page, 'Collapse timeline').click();
+  await expect(position).toHaveValue('25000');
+  await button(page, 'Expand timeline').click();
+  await expect(position).toHaveAccessibleDescription('Relative difficulty over time');
+  const timeline = page.getByRole('region', { name: 'Replay timeline' });
+  await timeline
+    .getByRole('button', { name: /^Estimated miss/ })
+    .first()
+    .click();
+  await expect(position).toHaveValue('38250');
+  if (process.env.REPLAY_CAPTURE)
+    await page.screenshot({ path: process.env.REPLAY_CAPTURE + '/difficulty.png' });
+  await button(page, 'Compare').click();
+  await expect(position).not.toHaveAccessibleDescription('Relative difficulty over time');
+});
+
+test('solo expand owns only the native fullscreen it entered', async ({ page }) => {
+  await openReplay(page);
+  await button(page, 'Full screen').click();
+  await expect(fullscreen(page)).toHaveCount(1);
+  await expect(button(page, 'Exit full screen')).toBeVisible();
+  const options = button(page, 'Viewer options');
+  await expect(options.locator('xpath=ancestor::*[@inert][1]')).toHaveCount(1);
+  await expect(page.getByRole('complementary', { name: 'Replay inspector' })).toHaveCount(0);
+  expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
+  await button(page, 'Exit full screen').click();
+  await expect(fullscreen(page)).toHaveCount(0);
+  await expect(button(page, 'Full screen')).toBeFocused();
+  await button(page, 'Full screen').click();
+  await expect(fullscreen(page)).toHaveCount(1);
+  await page.keyboard.press('F11');
+  await expect(button(page, 'Full screen')).toBeVisible();
+  await expect(fullscreen(page)).toHaveCount(0);
+  expect(await page.evaluate(() => Reflect.get(window, 'fullscreenActions'))).toEqual([
+    { action: 'toggle' },
+    { action: 'exit' },
+    { action: 'toggle' },
+    { action: 'toggle' },
+  ]);
+});
 
 test('native shortcuts stay with the focused replay or popout and preserve playback', async ({
   page,

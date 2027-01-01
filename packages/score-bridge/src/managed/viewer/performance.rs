@@ -40,6 +40,37 @@ pub async fn viewer_performance(
     .await
 }
 
+/// Native chart settings only. Performance checkpoints are independent.
+#[derive(Deserialize)]
+pub struct DifficultyRequest {
+    hash: Revision,
+    settings: osu_replay::DifficultySettings,
+    duration: f64,
+}
+
+/// Calculate the solo seek rail from an exact local chart revision.
+///
+/// # Errors
+/// Rejects missing, incompatible or superseded charts and excessive work.
+#[tauri::command]
+pub async fn viewer_difficulty(window: Window, request: DifficultyRequest) -> Reply<Vec<f64>> {
+    let generation = window.state::<Managed>().viewer.current(false);
+    blocking(window, move |state, window| {
+        let cancelled = || state.viewer.stale(generation);
+        let _guard = state
+            .viewer
+            .requests(false)
+            .difficulty
+            .try_lock()
+            .map_err(|_| STORAGE)?;
+        let home = window.path().app_local_data_dir().ok();
+        let bytes = playback_chart(state, home.as_deref(), &request.hash.0)?.ok_or(STORAGE)?;
+        osu_replay::difficulty_timeline(&bytes, &request.settings, request.duration, cancelled)
+            .map_err(super::decode_error)
+    })
+    .await
+}
+
 /// Build a seekable gauge from chart and judgement events only.
 ///
 /// # Errors

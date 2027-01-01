@@ -248,6 +248,8 @@ export type FlagRecord = { cached: string | null; manual: string | null; linked?
 export type Viewer = {
   healthCurve?: (input: import('./health').HealthInput) => Promise<import('./health').HealthCurve>;
   scoreCurve?: (input: import('./performance').ScoreInput) => Promise<number[]>;
+  enterFullscreen?: () => Promise<() => Promise<void>>;
+  difficulty?: (request: import('./performance').DifficultyRequest) => Promise<number[]>;
   performance?: (request: import('./performance').PerformanceRequest) => Promise<number[]>;
   rankedStatus?: (hash: string) => Promise<string | null>;
   details?: import('@osu-toolbox/ui').ReadBeatmapDetails;

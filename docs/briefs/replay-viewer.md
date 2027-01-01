@@ -21,6 +21,8 @@ Use Rust for stable and lazer gameplay across standard, taiko, catch and mania. 
 
 ## Current work
 
+- **Solo seek rail in Toolbox** — Use the recorded rate and native ruleset for bounded rosu-pp section peaks. Preserve event markers, seeking and the optional waveform. Density is the fallback for unsupported charts and remains the default for comparisons and detached timelines. The expand arrow owns only the native fullscreen transition it requested. Check browser behavior with synthetic recordings and the native boundary with a mock. Real multi-monitor, maximized and restored window bounds still need desktop verification.
+
 - **Linked windows and playback in Slint** — Compare the same installed difficulty in A–B or A–D. Keep playback running across Viewer, Linked windows and All inputs. Preserve other slots when changing layout. The hitsounds level remains session-wide. Verify with the viewer-ui comparison script and the native viewer-pages scenarios.
 - **Installed library in Slint** — Dalton chose the released Tauri layout for both contexts. Reuse the shared folder registry, exact-revision score engine reads and renderer skin loaders. Replays, Beatmaps and Skins must work without manual file export. Validate source revocation, partial or unavailable media, stale searches, keyboard recovery, Auto playback and replacing a linked track without disturbing other tracks. Native modded and converted replay playback remains a separate gap.
 

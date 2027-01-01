@@ -20,6 +20,8 @@
     hideSide = false,
     overlay,
     fullActions,
+    enterFullscreen,
+    fullscreenError,
     background = '',
     dim = 0.55,
     skinHud = false,
@@ -30,6 +32,7 @@
     markers = [],
     selected = -1,
     density = [],
+    difficulty,
     format,
     seek,
     scrub,
@@ -55,6 +58,8 @@
     timelineOnly?: boolean;
     overlay?: Snippet;
     fullActions?: Snippet;
+    enterFullscreen?: () => Promise<() => Promise<void>>;
+    fullscreenError?: (message: string) => void;
     background?: string;
     dim?: number;
     skinHud?: boolean;
@@ -65,6 +70,8 @@
     markers?: Marker[];
     selected?: number;
     density?: number[];
+    /** Relative strain over equal time bins normalized to the map's peak. */
+    difficulty?: number[];
     format: (t: number, precise?: boolean) => string;
     seek: (t: number) => void;
     scrub: (value: boolean) => void;
@@ -86,7 +93,23 @@
   let lastJump = $state.raw<{ index: number; markers: Marker[] }>();
   const hasBreaks = $derived(markers.some((marker) => marker.kind === 'break'));
   const visible = $derived(groupMarkers(markers, duration, railWidth));
+  const uid = $props.id();
+  const played = uid + '-played';
+  const strain = $derived(waveform ? undefined : difficulty);
   let plot = $derived.by(() => {
+    if (strain?.length) {
+      const step = 1200 / strain.length;
+      return (
+        'M0 44' +
+        strain
+          .map(
+            (n, i) =>
+              'L' + ((i + 0.5) * step).toFixed(1) + ' ' + (43 - 40 * Math.sqrt(n)).toFixed(1),
+          )
+          .join('') +
+        'L1200 44Z'
+      );
+    }
     const max = Math.max(1, ...density);
     return density
       .map((n, i) => {
@@ -101,26 +124,79 @@
       scrub(false);
     }
   }
+  let release = $state.raw<() => Promise<void>>();
+  let changing = false;
+  let mounted = false;
   onMount(() => {
+    mounted = true;
     function change() {
-      full = document.fullscreenElement === outer;
+      if (!release) full = document.fullscreenElement === outer;
     }
+    const observer = new MutationObserver(() => {
+      if (release && !document.documentElement.hasAttribute('data-window-fullscreen')) {
+        release = undefined;
+        full = false;
+      }
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-window-fullscreen'],
+    });
     document.addEventListener('fullscreenchange', change);
     return () => {
+      mounted = false;
+      observer.disconnect();
       document.removeEventListener('fullscreenchange', change);
+      if (!changing) void release?.().catch(() => {});
       finish();
     };
   });
-  async function fullscreen() {
-    if (full) {
-      if (document.fullscreenElement === outer) await document.exitFullscreen();
-      full = false;
-    } else {
-      try {
-        await outer.requestFullscreen();
-      } catch {
-        full = true;
+  // Native fullscreen has no browser top layer. Keep Tab and screen readers
+  // inside the expanded workspace, restoring existing inert states on exit.
+  $effect(() => {
+    if (!release) return;
+    const hidden: HTMLElement[] = [];
+    for (
+      let node: HTMLElement = outer;
+      node.parentElement && node !== document.body;
+      node = node.parentElement
+    ) {
+      for (const sibling of node.parentElement.children) {
+        if (sibling !== node && sibling instanceof HTMLElement && !sibling.inert) {
+          hidden.push(sibling);
+          sibling.inert = true;
+        }
       }
+    }
+    return () => {
+      for (const element of hidden) element.inert = false;
+    };
+  });
+  async function fullscreen() {
+    if (changing) return;
+    changing = true;
+    try {
+      if (release) {
+        await release();
+        release = undefined;
+        full = false;
+      } else if (document.fullscreenElement === outer) {
+        await document.exitFullscreen();
+      } else if (enterFullscreen) {
+        const restore = await enterFullscreen();
+        if (!mounted) return await restore();
+        release = restore;
+        full = true;
+      } else {
+        await outer.requestFullscreen();
+      }
+    } catch {
+      if (mounted)
+        fullscreenError?.(
+          full ? 'Could not leave fullscreen. Try F11.' : 'Could not enter fullscreen. Try F11.',
+        );
+    } finally {
+      changing = false;
     }
   }
 </script>
@@ -130,12 +206,24 @@
   onpointercancel={finish}
   onblur={finish}
   onkeydown={(e) => {
-    if (e.key === 'Escape' && full) void fullscreen();
+    if (
+      e.key === 'Escape' &&
+      full &&
+      !e.repeat &&
+      !e.defaultPrevented &&
+      !document.querySelector(
+        'dialog[open],:is([role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]):not([data-state="closed"])',
+      )
+    ) {
+      e.preventDefault();
+      void fullscreen();
+    }
   }}
 />
 <div
   bind:this={outer}
   data-view={mode}
+  data-replay-expanded={release ? true : undefined}
   class={['replay-workspace', hideTimeline && 'roomy', full && 'fullscreen', skinHud && 'skin-hud']}
 >
   {#if floating && readout}
@@ -199,7 +287,9 @@
             <strong class="text-foreground text-sm">Replay timeline</strong>{summary}
           </div>
           <span class="flex items-center gap-2">
-            {waveform ? 'Waveform' : 'Object density'} · {format(duration - position)} remaining
+            {waveform ? 'Waveform' : strain ? 'Difficulty' : 'Object density'} · {format(
+              duration - position,
+            )} remaining
             {@render timelineAction?.()}
           </span>
         </div>
@@ -233,17 +323,19 @@
                 preserveAspectRatio="none"
               >
                 <defs>
-                  <clipPath id="played"><rect x="0" width={progress * 12} height="44" /></clipPath>
+                  <clipPath id={played}><rect x="0" width={progress * 12} height="44" /></clipPath>
                 </defs>
-                <path stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d={plot} />
-                <path
-                  class="text-primary"
+                <g
+                  fill={strain ? 'currentColor' : 'none'}
+                  fill-opacity="0.48"
                   stroke="currentColor"
-                  stroke-width="2.4"
+                  stroke-width={strain ? 1.3 : 2.4}
                   stroke-linecap="round"
-                  d={plot}
-                  clip-path="url(#played)"
-                />
+                  stroke-linejoin="round"
+                >
+                  <path d={plot} />
+                  <path class="text-primary" d={plot} clip-path={'url(#' + played + ')'} />
+                </g>
               </svg>
             {/if}
             {#if loopStart !== undefined}<div
@@ -256,10 +348,14 @@
                 style:left={(loopEnd / duration) * 100 + '%'}
               ></div>{/if}
             <div class="needle" style:left={progress + '%'}></div>
+            {#if strain && !compact}
+              <span id={uid + '-description'} class="sr-only">Relative difficulty over time</span>
+            {/if}
             <input
               type="range"
               class="seek"
               aria-label="Replay position"
+              aria-describedby={strain && !compact ? uid + '-description' : undefined}
               aria-valuetext={format(position)}
               min="0"
               max={duration}
